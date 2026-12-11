@@ -23,10 +23,12 @@ use ide_workbench::model::views::{self, Dock, VIEWS};
 
 use super::{AxiomApp, NameKind};
 use crate::explorer::{self, ExplorerAction};
+use crate::icons;
 use crate::labels::Labels;
 use crate::style;
 use ide_editor_view::Label;
 use ide_workbench::model::explorer::Key as TreeKey;
+use ide_workbench::model::icons::Icon;
 
 /// Views the native workbench draws so far; the others arrive with their
 /// packages (outline NF-014, development environment
@@ -43,13 +45,6 @@ pub(super) const NATIVE_VIEWS: &[&str] = &[
     "terminal",
     "output",
 ];
-
-/// Width of a rail.
-const RAIL: f32 = 40.0;
-
-/// Splitter ranges (the WebView workbench's).
-const SIDE_RANGE: (f32, f32) = (120.0, 800.0);
-const PANEL_RANGE: (f32, f32) = (60.0, 1200.0);
 
 /// A tab being dragged: its group and document.
 #[derive(Debug, Clone, Copy)]
@@ -183,15 +178,20 @@ impl AxiomApp {
         self.labels.begin_frame(ui.ctx());
         let available = self.available_views();
         let avail = |v: &str| available.contains(v);
-        egui::Panel::top("menu").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                self.menu_bar(ui);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    self.run_toolbar(ui);
+        let chrome = crate::style::colors(ui.ctx());
+        egui::Panel::top("menu")
+            .frame(egui::Frame::side_top_panel(ui.style()).fill(chrome.toolbar))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    self.menu_bar(ui);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        self.run_toolbar(ui);
+                    });
                 });
             });
-        });
-        egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
+        egui::Panel::bottom("status")
+            .frame(egui::Frame::side_top_panel(ui.style()).fill(chrome.status))
+            .show(ui, |ui| self.status_bar(ui));
 
         let layout = self.shell.layout().clone();
         let zen = layout.zen;
@@ -208,15 +208,21 @@ impl AxiomApp {
                 Dock::Left => egui::Panel::left("rail-left"),
                 _ => egui::Panel::right("rail-right"),
             };
-            panel.resizable(false).exact_size(RAIL).show(ui, |ui| {
-                ui.vertical_centered(|ui| {
-                    for v in &listed {
-                        if let Some(a) = rail_button(ui, v.id, v.title, shown == Some(v.id)) {
-                            actions.push(a);
+            let rail = crate::style::sizes(ui.ctx()).activity_bar;
+            let fill = crate::style::colors(ui.ctx()).rail;
+            panel
+                .resizable(false)
+                .exact_size(rail)
+                .frame(egui::Frame::side_top_panel(ui.style()).fill(fill))
+                .show(ui, |ui| {
+                    ui.vertical_centered(|ui| {
+                        for v in &listed {
+                            if let Some(a) = rail_button(ui, v.id, v.title, shown == Some(v.id)) {
+                                actions.push(a);
+                            }
                         }
-                    }
+                    });
                 });
-            });
         }
 
         let shown = self.shell.views.frame(&layout, &avail);
@@ -235,10 +241,14 @@ impl AxiomApp {
             let Some(s) = shown.iter().find(|s| s.dock == dock) else {
                 continue;
             };
+            // Splitter ranges (the WebView workbench's), from the tokens.
+            let sizes = crate::style::sizes(ui.ctx());
+            let side_range = (sizes.side_min, sizes.side_max);
+            let dock_range = (sizes.dock_min, sizes.dock_max);
             let (salt, want, range) = match dock {
-                Dock::Left => ("dock-left", layout.sidebar_width as f32, SIDE_RANGE),
-                Dock::Right => ("dock-right", layout.right_width as f32, SIDE_RANGE),
-                Dock::Bottom => ("dock-bottom", layout.panel_height as f32, PANEL_RANGE),
+                Dock::Left => ("dock-left", layout.sidebar_width as f32, side_range),
+                Dock::Right => ("dock-right", layout.right_width as f32, side_range),
+                Dock::Bottom => ("dock-bottom", layout.panel_height as f32, dock_range),
             };
             forget_stale_size(ui, salt, want, dock);
             let panel = match dock {
@@ -281,7 +291,9 @@ impl AxiomApp {
         for action in actions {
             self.view_action(action, &avail);
         }
-        egui::CentralPanel::default().show(ui, |ui| self.editor_area(ui));
+        egui::CentralPanel::default()
+            .frame(egui::Frame::central_panel(ui.style()).fill(chrome.editor))
+            .show(ui, |ui| self.editor_area(ui));
         self.palette_popup(ui.ctx());
 
         // Sizes are written when a drag ends, not on every frame of it.
@@ -367,7 +379,7 @@ impl AxiomApp {
             ui.weak("No messages.");
             return;
         }
-        let theme = self.ide.theme().app.clone();
+        let c = style::colors(ui.ctx());
         egui::ScrollArea::vertical()
             .id_salt("output")
             .stick_to_bottom(true)
@@ -375,8 +387,8 @@ impl AxiomApp {
                 for line in self.output.lines() {
                     use ide_core::output::OutputLevel;
                     let color = match line.level {
-                        OutputLevel::Error | OutputLevel::Stderr => Some(style::color(theme.error)),
-                        OutputLevel::Warning => Some(style::color(theme.accent)),
+                        OutputLevel::Error | OutputLevel::Stderr => Some(c.error),
+                        OutputLevel::Warning => Some(c.warning),
                         OutputLevel::Info | OutputLevel::Log => None,
                     };
                     let time = line
@@ -414,23 +426,19 @@ impl AxiomApp {
         ui.horizontal(|ui| {
             let color = ui.visuals().strong_text_color();
             self.labels.show(ui, &title, color);
-            let file = ui.small_button("+").on_hover_text("New File…");
-            file.widget_info(|| WidgetInfo::labeled(Role::Button, true, "New File…"));
-            if file.clicked() {
+            if icons::button(ui, Icon::Plus, "New File…").clicked() {
                 header_action = Some(NameKind::NewFile);
             }
-            let folder = ui.small_button("+ Folder").on_hover_text("New Folder…");
-            folder.widget_info(|| WidgetInfo::labeled(Role::Button, true, "New Folder…"));
-            if folder.clicked() {
+            if icons::button(ui, Icon::Folder, "New Folder…").clicked() {
                 header_action = Some(NameKind::NewFolder);
             }
         });
-        let theme = self.ide.theme().clone();
+        let c = style::colors(ui.ctx());
         let vcs_color = move |change: &str| match change {
-            "added" | "untracked" => style::color(theme.editor.info),
-            "deleted" | "conflicted" => style::color(theme.app.error),
-            "ignored" => style::color(theme.app.text_muted),
-            _ => style::color(theme.editor.warning),
+            "added" | "untracked" => c.success,
+            "deleted" | "conflicted" => c.error,
+            "ignored" => c.muted,
+            _ => c.warning,
         };
         let active = self.active();
         let actions = explorer::show(
@@ -604,12 +612,12 @@ impl AxiomApp {
     /// command.
     pub(super) fn status_bar(&mut self, ui: &mut egui::Ui) {
         let entries = status::entries(&self.ide, self.active());
-        let theme = self.ide.theme().app.clone();
+        let error = style::colors(ui.ctx()).error;
         let mut run = None;
         let labels = &mut self.labels;
         let mut item = |ui: &mut egui::Ui, e: &status::Entry| {
             let color = if e.problem {
-                style::color(theme.error)
+                error
             } else {
                 ui.visuals().text_color()
             };
@@ -678,7 +686,7 @@ impl AxiomApp {
         ui.horizontal(|ui| {
             egui::ScrollArea::horizontal()
                 .id_salt(("tabs", group))
-                .max_width(ui.available_width() - 28.0)
+                .max_width(ui.available_width() - crate::style::sizes(ui.ctx()).icon_button)
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         for doc in &g.tabs {
@@ -896,7 +904,7 @@ impl AxiomApp {
         };
         let mut outcome = Outcome::Stay;
         let modal = egui::Modal::new(egui::Id::unique("sorite-palette")).show(ctx, |ui| {
-            ui.set_width(560.0);
+            ui.set_width(crate::style::sizes(ui.ctx()).dialog);
             let mut query = p.query().to_owned();
             let field = ui.add(
                 egui::TextEdit::singleline(&mut query)
@@ -929,7 +937,7 @@ impl AxiomApp {
                 }
             });
             egui::ScrollArea::vertical()
-                .max_height(360.0)
+                .max_height(crate::style::sizes(ui.ctx()).list)
                 .show(ui, |ui| {
                     if let Some(text) = &empty
                         && rows.is_empty()
@@ -1016,7 +1024,7 @@ fn tab_widget(
     let text = match labels.as_deref_mut() {
         Some(labels) => {
             let color = ui.visuals().strong_text_color();
-            Text::User(labels.lay(ui.ctx(), text, color, MAX_TAB_WIDTH))
+            Text::User(labels.lay(ui.ctx(), text, color, crate::style::sizes(ui.ctx()).max_tab))
         }
         None => Text::Ui(egui::WidgetText::from(text).into_galley(
             ui,
@@ -1056,9 +1064,6 @@ fn tab_widget(
     mark_selected(ui, &response, selected);
     response
 }
-
-/// Widest tab title, in points: a longer one ends in an ellipsis.
-pub(super) const MAX_TAB_WIDTH: f32 = 240.0;
 
 /// A status bar item: user text laid out by the editor view's layout, a
 /// flat button when it runs a command.
@@ -1125,27 +1130,30 @@ fn rail_button(
     title: &str,
     shown: bool,
 ) -> Option<ViewAction> {
-    let size = egui::vec2(RAIL - 8.0, RAIL - 8.0);
+    let t = style::tokens(ui.ctx());
+    let side = t.sizes.activity_bar - t.spacing.m;
+    let size = egui::vec2(side, side);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     response.widget_info(|| WidgetInfo::labeled(Role::Tab, true, title));
     mark_selected(ui, &response, shown);
     let visuals = ui.style().interact_selectable(&response, shown);
     if shown || response.hovered() || response.has_focus() {
-        ui.painter().rect_filled(rect, 4.0, visuals.weak_bg_fill);
+        ui.painter()
+            .rect_filled(rect, style::radius(t.shape.radius), visuals.weak_bg_fill);
     }
     if response.has_focus() {
         ui.painter().rect_stroke(
             rect,
-            4.0,
+            style::radius(t.shape.radius),
             ui.visuals().selection.stroke,
             egui::StrokeKind::Inside,
         );
     }
-    paint_icon(
+    let icon = t.sizes.icon;
+    icons::paint(
         ui.painter(),
-        rect.shrink(8.0),
-        id,
-        title,
+        egui::Rect::from_center_size(rect.center(), egui::vec2(icon, icon)),
+        icons::of_view(id),
         visuals.fg_stroke.color,
     );
     let response = response.on_hover_text(title);
@@ -1195,18 +1203,14 @@ fn view_header(ui: &mut egui::Ui, id: &'static str, dock: Dock) -> Option<ViewAc
     ui.horizontal(|ui| {
         ui.strong(title.to_uppercase());
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let close = ui.small_button("×").on_hover_text("Close side bar");
-            close.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Close side bar"));
-            if close.clicked() {
+            if icons::button(ui, Icon::Close, "Close side bar").clicked() {
                 action = Some(ViewAction::CloseDock(dock));
             }
-            let (more, _) = egui::containers::menu::MenuButton::new("...").ui(ui, |ui| {
+            let more = icons::button(ui, Icon::More, &format!("{title} view actions"));
+            egui::Popup::menu(&more).show(|ui| {
                 if let Some(a) = view_menu(ui, id) {
                     action = Some(a);
                 }
-            });
-            more.widget_info(|| {
-                WidgetInfo::labeled(Role::Button, true, format!("{title} view actions"))
             });
         });
     });
@@ -1233,59 +1237,10 @@ fn panel_tabs(
             });
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let close = ui.small_button("×").on_hover_text("Close panel");
-            close.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Close panel"));
-            if close.clicked() {
+            if icons::button(ui, Icon::Close, "Close panel").clicked() {
                 action = Some(ViewAction::CloseDock(Dock::Bottom));
             }
         });
     });
     action
-}
-
-/// The WebView's rail icons, drawn as strokes; other views show their
-/// initial.
-fn paint_icon(painter: &egui::Painter, r: egui::Rect, id: &str, title: &str, color: egui::Color32) {
-    let stroke = egui::Stroke::new(1.6, color);
-    let p = |x: f32, y: f32| egui::pos2(r.min.x + r.width() * x, r.min.y + r.height() * y);
-    let line = |pts: &[(f32, f32)]| {
-        painter.add(egui::Shape::line(
-            pts.iter().map(|&(x, y)| p(x, y)).collect(),
-            stroke,
-        ));
-    };
-    match id {
-        "explorer" => line(&[
-            (0.0, 0.1),
-            (0.4, 0.1),
-            (0.5, 0.25),
-            (1.0, 0.25),
-            (1.0, 0.95),
-            (0.0, 0.95),
-            (0.0, 0.1),
-        ]),
-        "search" => {
-            painter.circle_stroke(p(0.42, 0.42), r.width() * 0.32, stroke);
-            line(&[(0.66, 0.66), (1.0, 1.0)]);
-        }
-        "debug" => line(&[(0.2, 0.05), (0.2, 0.95), (0.95, 0.5), (0.2, 0.05)]),
-        "ai" => line(&[
-            (0.0, 0.05),
-            (1.0, 0.05),
-            (1.0, 0.7),
-            (0.3, 0.7),
-            (0.0, 0.95),
-            (0.0, 0.05),
-        ]),
-        _ => {
-            let initial = title.chars().next().unwrap_or('?').to_string();
-            painter.text(
-                r.center(),
-                egui::Align2::CENTER_CENTER,
-                initial,
-                egui::FontId::proportional(r.height()),
-                color,
-            );
-        }
-    }
 }

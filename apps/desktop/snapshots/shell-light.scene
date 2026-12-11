@@ -58,11 +58,11 @@ MultilineTextInput "Editor: main.rs"
   TextRun "}\n"
   TextRun "\n"
 # fills
-0 0 1280 24 #eef0f3ff
-0 776 1280 24 #eef0f3ff
-0 24 44 752 #eef0f3ff
-1236 24 44 752 #eef0f3ff
-36 24 240 752 #eef0f3ff
-276 700 968 76 #eef0f3ff
-276 24 968 672 #eef0f3ff
-284 32 788 32 #fff3c4ff
+0 0 1280 28 #eef1f5ff
+0 776 1280 28 #e8edf3ff
+0 28 48 748 #e8edf3ff
+1232 28 48 748 #e8edf3ff
+40 28 240 748 #eef1f5ff
+280 688 964 84 #eef1f5ff
+280 28 964 660 #f8f9fbff
+288 36 792 40 #dfdad0ff

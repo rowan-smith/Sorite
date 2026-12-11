@@ -128,11 +128,14 @@ pub(super) fn chat_panel(
         );
     }
     ui.separator();
-    let input_height = 150.0;
+    let input_height = crate::style::sizes(ui.ctx()).chat_input;
     egui::ScrollArea::vertical()
         .id_salt("ai-conversation")
         .stick_to_bottom(true)
-        .max_height((ui.available_height() - input_height).max(80.0))
+        .max_height(
+            (ui.available_height() - input_height)
+                .max(crate::style::sizes(ui.ctx()).transcript_min),
+        )
         .show(ui, |ui| {
             for turn in &chat.turns {
                 let (who, weak) = match turn.role {
@@ -153,7 +156,7 @@ pub(super) fn chat_panel(
                             .wrap(),
                     );
                 }
-                ui.add_space(6.0);
+                ui.add_space(crate::style::spacing(ui.ctx()).s);
             }
         });
     ui.separator();
@@ -186,7 +189,7 @@ pub(super) fn chat_panel(
         let file = ui.add(
             egui::TextEdit::singleline(&mut panel.file_input)
                 .hint_text("path/in/folder")
-                .desired_width(180.0),
+                .desired_width(crate::style::sizes(ui.ctx()).field_narrow),
         );
         workflows::named(file, "File to attach");
         if ui.small_button("Attach File").clicked() {
@@ -324,7 +327,6 @@ fn highlighted(ui: &egui::Ui, tag: &str, code: &str) -> egui::text::LayoutJob {
     let spans = grammar_for_fence(tag)
         .map(|g| highlight_snippet(g, code, HIGHLIGHT_LIMIT))
         .unwrap_or_default();
-    let dark = ui.visuals().dark_mode;
     let mut cursor = 0;
     for span in spans {
         let (start, end) = (span.bytes.start.max(cursor), span.bytes.end.min(code.len()));
@@ -337,7 +339,7 @@ fn highlighted(ui: &egui::Ui, tag: &str, code: &str) -> egui::text::LayoutJob {
         job.append(
             &code[start..end],
             0.0,
-            format(class_color(span.class, dark, plain)),
+            format(class_color(ui.ctx(), span.class, plain)),
         );
         cursor = end;
     }
@@ -348,24 +350,11 @@ fn highlighted(ui: &egui::Ui, tag: &str, code: &str) -> egui::text::LayoutJob {
 }
 
 fn class_color(
+    ctx: &egui::Context,
     class: ide_core::languages::HighlightClass,
-    dark: bool,
     plain: egui::Color32,
 ) -> egui::Color32 {
-    use ide_core::languages::HighlightClass as C;
-    let pick = |d: (u8, u8, u8), l: (u8, u8, u8)| {
-        let (r, g, b) = if dark { d } else { l };
-        egui::Color32::from_rgb(r, g, b)
-    };
-    match class {
-        C::Keyword => pick((197, 134, 192), (175, 0, 219)),
-        C::String => pick((206, 145, 120), (163, 21, 21)),
-        C::Comment => pick((106, 153, 85), (0, 128, 0)),
-        C::Number => pick((181, 206, 168), (9, 134, 88)),
-        C::Function => pick((220, 220, 170), (121, 94, 38)),
-        C::Type => pick((78, 201, 176), (38, 127, 153)),
-        _ => plain,
-    }
+    crate::style::syntax(ctx, class).unwrap_or(plain)
 }
 
 /// Workspace files named in `text` (as `path` or `path:line`) that exist

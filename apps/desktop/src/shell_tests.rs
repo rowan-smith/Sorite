@@ -418,7 +418,7 @@ fn tab_titles_are_laid_out_by_the_editor_layout() {
     h.get_by_role_and_label(Role::Tab, "שלום 🎉.md");
     let tab = h.get_by_role_and_label(Role::Tab, &long);
     assert!(
-        tab.rect().width() <= super::super::shell_ui::MAX_TAB_WIDTH + 24.0,
+        tab.rect().width() <= ide_workbench::model::tokens::sorite_dark().sizes.max_tab + 24.0,
         "a long title is cut: {:?}",
         tab.rect()
     );
@@ -501,4 +501,38 @@ fn the_shell_scene_in_both_themes() {
             panic!("the {theme} shell differs from {}:\n{diff}", path.display());
         }
     }
+}
+
+/// UI-002: switching theme at run time restyles the chrome from the
+/// tokens on the next frame, without a restart, and the editor follows.
+#[test]
+fn a_theme_switch_restyles_the_chrome_at_once() {
+    use ide_workbench::model::tokens;
+    let ws = workspace().settings("theme = \"builtin.dark\"\n");
+    let mut h = opened(&ws);
+    open(&mut h, &ws, "src/main.rs");
+    frames(&mut h, 2);
+    let dark = tokens::sorite_dark().palette;
+    assert_eq!(
+        h.ctx.global_style().visuals.panel_fill,
+        crate::style::color(dark.panel)
+    );
+    command(&mut h, "view.toggleTheme");
+    frames(&mut h, 2);
+    let light = tokens::sorite_light().palette;
+    assert_eq!(crate::style::tokens(&h.ctx).palette, light);
+    assert_eq!(
+        h.ctx.global_style().visuals.panel_fill,
+        crate::style::color(light.panel)
+    );
+    assert_eq!(
+        tokens::theme_label(h.state().ide.theme()),
+        "Sorite Light",
+        "the built-in light theme is shown as Sorite Light"
+    );
+    let background = tokens::editor_theme(h.state().ide.theme()).background;
+    assert_eq!(
+        background, light.editor,
+        "the editor takes the token surface"
+    );
 }

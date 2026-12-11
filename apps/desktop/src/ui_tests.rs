@@ -1949,3 +1949,107 @@ fn views_reach_files_only_through_the_core() {
     let problems = check(&src, &skip, ALLOWED);
     assert!(problems.is_empty(), "{problems:#?}");
 }
+
+/// UI-002: views take colours, sizes and fonts from the design tokens
+/// (`style.rs`, `icons.rs`), never from literals. A number that is not a
+/// size (a ratio, a time conversion) says so with `// not a size: why`.
+#[test]
+fn views_use_tokens_only() {
+    const VIEWS: &[&str] = &[
+        "agent_ui.rs",
+        "ai_ui.rs",
+        "app.rs",
+        "debug_ui.rs",
+        "editor_host.rs",
+        "explorer.rs",
+        "history_ui.rs",
+        "labels.rs",
+        "prediction_ui.rs",
+        "shell_ui.rs",
+        "tasks_ui.rs",
+        "workflows.rs",
+    ];
+    const COLOURS: &[&str] = &[
+        "Color32::from_",
+        "Color32::WHITE",
+        "Color32::BLACK",
+        "Color32::RED",
+        "Color32::GREEN",
+        "Color32::YELLOW",
+        "Color32::GRAY",
+        "Color32::LIGHT",
+        "Color32::DARK",
+        "Rgba::rgb(",
+        "Rgba::from_rgba(",
+    ];
+    const FONTS: &[&str] = &[
+        "FontId::new(",
+        "FontId::proportional(",
+        "FontId::monospace(",
+    ];
+    let allowed_numbers = ["0.0", "1.0", "0.5", "2.0"];
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut problems = Vec::new();
+    for file in VIEWS {
+        let text = std::fs::read_to_string(src.join(file)).unwrap();
+        let mut in_tests = false;
+        for (n, line) in text.lines().enumerate() {
+            let code = line.split("//").next().unwrap_or("");
+            // A test module at the end of the file (not a test-only item).
+            if line.starts_with("#[cfg(test)]") {
+                in_tests = true;
+            }
+            if in_tests || line.contains("// not a size") {
+                continue;
+            }
+            let at = format!("{file}:{}: {}", n + 1, line.trim());
+            if COLOURS.iter().any(|c| code.contains(c)) {
+                problems.push(format!("colour literal: {at}"));
+            }
+            let sized = code
+                .match_indices(".size(")
+                .any(|(i, m)| code[i + m.len()..].starts_with(|c: char| c.is_ascii_digit()));
+            if FONTS.iter().any(|f| code.contains(f)) || sized {
+                problems.push(format!("font size: {at}"));
+            }
+            if code.contains("inner_margin(") && code.contains(|c: char| c.is_ascii_digit()) {
+                problems.push(format!("margin literal: {at}"));
+            }
+            // Float literals: a digit run, a dot, a digit run, not part of
+            // an identifier or a version.
+            let bytes = code.as_bytes();
+            let mut i = 0;
+            while i < bytes.len() {
+                if bytes[i].is_ascii_digit()
+                    && (i == 0
+                        || !(bytes[i - 1].is_ascii_alphanumeric()
+                            || bytes[i - 1] == b'_'
+                            || bytes[i - 1] == b'.'))
+                {
+                    let start = i;
+                    while i < bytes.len() && bytes[i].is_ascii_digit() {
+                        i += 1;
+                    }
+                    if i + 1 < bytes.len() && bytes[i] == b'.' && bytes[i + 1].is_ascii_digit() {
+                        i += 1;
+                        while i < bytes.len() && bytes[i].is_ascii_digit() {
+                            i += 1;
+                        }
+                        let number = &code[start..i];
+                        if !allowed_numbers.contains(&number) {
+                            problems.push(format!("size literal {number}: {at}"));
+                        }
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+        }
+    }
+    assert!(
+        problems.is_empty(),
+        "{} literals:\n{}",
+        problems.len(),
+        problems.join("\n")
+    );
+}

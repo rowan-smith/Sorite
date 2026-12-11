@@ -1,0 +1,122 @@
+//! The icon set (`ide_workbench::model::icons`) drawn with egui: each icon
+//! is stroked from its polylines at the token stroke weight, scaled to
+//! its rectangle, so it is sharp at every scale and never depends on a
+//! font having a glyph. Icon-only buttons carry an accessible name and a
+//! tooltip (U21).
+
+use eframe::egui::{self, Role, Sense, WidgetInfo};
+use ide_workbench::model::icons::{self, Icon, MARK};
+
+use crate::style;
+
+/// Stroke an icon into `rect` (square or not: it is centred).
+pub fn paint(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: egui::Color32) {
+    let tokens = style::tokens(painter.ctx());
+    let side = rect.width().min(rect.height());
+    let scale = side / 24.0;
+    let origin = rect.center() - egui::vec2(side, side) / 2.0;
+    let stroke = egui::Stroke::new(tokens.shape.icon_stroke * scale, color);
+    for line in icons::outline(icon) {
+        let points: Vec<egui::Pos2> = line
+            .iter()
+            .map(|[x, y]| origin + egui::vec2(x * scale, y * scale))
+            .collect();
+        if points.len() == 2 && points[0].distance(points[1]) < stroke.width {
+            // A dot (the "more" icon): a round cap.
+            painter.circle_filled(points[0], stroke.width * 0.75, color);
+        } else {
+            painter.add(egui::Shape::line(points, stroke));
+        }
+    }
+}
+
+/// The Sorite mark in `rect`, in its own colours.
+pub fn paint_mark(painter: &egui::Painter, rect: egui::Rect) {
+    let side = rect.width().min(rect.height());
+    let scale = side / 28.0;
+    let origin = rect.center() - egui::vec2(side, side) / 2.0;
+    for (points, [r, g, b]) in MARK {
+        let points = points
+            .iter()
+            .map(|[x, y]| origin + egui::vec2(x * scale, y * scale))
+            .collect();
+        painter.add(egui::Shape::convex_polygon(
+            points,
+            egui::Color32::from_rgb(r, g, b),
+            egui::Stroke::NONE,
+        ));
+    }
+}
+
+/// A square icon-only button with an accessible name and a tooltip.
+pub fn button(ui: &mut egui::Ui, icon: Icon, name: &str) -> egui::Response {
+    button_enabled(ui, icon, name, true)
+}
+
+pub fn button_enabled(ui: &mut egui::Ui, icon: Icon, name: &str, enabled: bool) -> egui::Response {
+    let t = style::tokens(ui.ctx());
+    let c = style::colors(ui.ctx());
+    let side = t
+        .sizes
+        .icon_button
+        .min(ui.spacing().interact_size.y + t.spacing.s);
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(side, side), sense);
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, name));
+    if enabled && (response.hovered() || response.has_focus()) {
+        let fill = if response.is_pointer_button_down_on() {
+            c.pressed
+        } else {
+            c.hover
+        };
+        ui.painter()
+            .rect_filled(rect, style::radius(t.shape.radius), fill);
+    }
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            rect,
+            style::radius(t.shape.radius),
+            egui::Stroke::new(t.shape.focus_ring, c.focus),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let color = if !enabled {
+        c.disabled
+    } else if response.hovered() {
+        c.strong
+    } else {
+        c.text
+    };
+    let icon_side = t.sizes.icon.min(side);
+    paint(
+        ui.painter(),
+        egui::Rect::from_center_size(rect.center(), egui::vec2(icon_side, icon_side)),
+        icon,
+        color,
+    );
+    response.on_hover_text(name)
+}
+
+/// The icon of a built-in view.
+pub fn of_view(id: &str) -> Icon {
+    match id {
+        "explorer" => Icon::Folder,
+        "search" => Icon::Search,
+        "debug" => Icon::Bug,
+        "history" => Icon::Clock,
+        "outline" => Icon::Outline,
+        "toolchains" => Icon::Box,
+        "ai" => Icon::Sparkle,
+        "preview" => Icon::Eye,
+        "problems" => Icon::Problems,
+        "locations" => Icon::Target,
+        "tasks" => Icon::Tasks,
+        "terminal" => Icon::Terminal,
+        "output" => Icon::Output,
+        _ => Icon::Layers,
+    }
+}

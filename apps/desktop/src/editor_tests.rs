@@ -662,11 +662,9 @@ fn large_files_and_long_lines_are_edited() {
 #[test]
 fn syntax_colours_arrive_after_opening() {
     let (_dir, mut h) = editor_in("main.rs", "fn main() {\n    let x = 1;\n}\n", "", None);
-    let keyword = h
-        .state()
-        .ide
-        .theme()
-        .editor
+    // The colour the editor draws with: the built-in themes take theirs
+    // from the design tokens (UI-002).
+    let keyword = ide_workbench::model::tokens::editor_theme(h.state().ide.theme())
         .syntax_color(ide_core::languages::HighlightClass::Keyword)
         .0;
     wait_until(&mut h, "keyword colour", |app| {

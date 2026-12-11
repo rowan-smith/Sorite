@@ -1126,7 +1126,12 @@ impl AxiomApp {
                         .ide
                         .themes()
                         .iter()
-                        .map(|t| (t.id.clone(), t.label.clone()))
+                        .map(|t| {
+                            (
+                                t.id.clone(),
+                                ide_workbench::model::tokens::theme_label(t).to_owned(),
+                            )
+                        })
                         .collect();
                     for (id, label) in themes {
                         if ui.radio(current == id, label).clicked() {
@@ -1542,10 +1547,20 @@ impl AxiomApp {
     }
 
     fn editor_area(&mut self, ui: &mut egui::Ui) {
+        /// The empty editor's brand (unified UI reference): the Sorite
+        /// mark, the name and the tagline, a little above the middle.
+        fn brand(ui: &mut egui::Ui) {
+            ui.add_space(ui.available_height() * 0.35); // not a size: a share of the free height
+            let side = crate::style::sizes(ui.ctx()).toolbar;
+            let (mark, _) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::hover());
+            crate::icons::paint_mark(ui.painter(), mark);
+            ui.heading("Sorite");
+            ui.label(egui::RichText::new(ide_workbench::model::icons::TAGLINE).weak());
+        }
+
         let Some(workspace) = self.ide.workspace() else {
             ui.vertical_centered(|ui| {
-                ui.add_space(ui.available_height() * 0.35);
-                ui.heading("Sorite");
+                brand(ui);
                 ui.label("Open a folder to start editing.");
                 if ui.button("Open Folder…").clicked() {
                     self.run_command(ids::OPEN_FOLDER, &ui.ctx().clone());
@@ -1554,9 +1569,8 @@ impl AxiomApp {
             return;
         };
         if !workspace.trust().is_trusted() {
-            let theme = self.ide.theme().app.clone();
             let mut trust = false;
-            egui::Frame::new().fill(style::color(theme.warning_banner)).inner_margin(6).show(ui, |ui| {
+            egui::Frame::new().fill(style::banner(ui.ctx())).inner_margin(style::margin(ui.ctx())).show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.label("Restricted mode: files are editable, but language servers and other tools that can run code from this folder are off.");
                     trust = ui.button("Trust this folder").clicked();
@@ -1568,7 +1582,8 @@ impl AxiomApp {
         }
 
         let Some(active) = self.active() else {
-            ui.centered_and_justified(|ui| {
+            ui.vertical_centered(|ui| {
+                brand(ui);
                 let palette = self
                     .ide
                     .commands()
@@ -1584,14 +1599,13 @@ impl AxiomApp {
         if let Some(doc) = self.ide.document(active)
             && doc.disk_state != DiskState::InSync
         {
-            let theme = self.ide.theme().app.clone();
             let mut reload = false;
             let mut keep = false;
             let mut compare = false;
             let mut save_as = false;
             egui::Frame::new()
-                .fill(style::color(theme.warning_banner))
-                .inner_margin(6)
+                .fill(style::banner(ui.ctx()))
+                .inner_margin(style::margin(ui.ctx()))
                 .show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| match doc.disk_state {
                         DiskState::ModifiedOnDisk => {
@@ -1724,7 +1738,10 @@ impl AxiomApp {
                     ui.heading("Open Folder");
                     let label = ui.label("Folder path:");
                     let response = ui
-                        .add(egui::TextEdit::singleline(&mut input).desired_width(480.0))
+                        .add(
+                            egui::TextEdit::singleline(&mut input)
+                                .desired_width(crate::style::sizes(ui.ctx()).field_wide),
+                        )
                         .labelled_by(label.id);
                     response.request_focus();
                     let enter = response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
@@ -2013,7 +2030,7 @@ impl AxiomApp {
                             ui.strong(title);
                             egui::ScrollArea::both()
                                 .id_salt(title)
-                                .max_height(420.0)
+                                .max_height(crate::style::sizes(ui.ctx()).list_max)
                                 .show(ui, |ui| {
                                     ui.add(
                                         egui::Label::new(egui::RichText::new(text).monospace())
@@ -2042,7 +2059,10 @@ impl AxiomApp {
                     ui.heading("Save As");
                     let label = ui.label("New file path (must not exist yet):");
                     let response = ui
-                        .add(egui::TextEdit::singleline(&mut input).desired_width(480.0))
+                        .add(
+                            egui::TextEdit::singleline(&mut input)
+                                .desired_width(crate::style::sizes(ui.ctx()).field_wide),
+                        )
                         .labelled_by(label.id);
                     response.request_focus();
                     let enter = response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
@@ -2084,7 +2104,10 @@ impl AxiomApp {
                 modal.show(ctx, |ui| {
                     ui.heading("Rename Symbol");
                     let response = workflows::named(
-                        ui.add(egui::TextEdit::singleline(&mut input).desired_width(360.0)),
+                        ui.add(
+                            egui::TextEdit::singleline(&mut input)
+                                .desired_width(crate::style::sizes(ui.ctx()).field),
+                        ),
                         "New name",
                     );
                     response.request_focus();
@@ -2128,7 +2151,7 @@ impl AxiomApp {
                 let shown: Vec<String> = filtered.iter().map(|&i| labels[i].clone()).collect();
                 let mut picked = Picked::Nothing;
                 modal.show(ctx, |ui| {
-                    ui.set_width(520.0);
+                    ui.set_width(crate::style::sizes(ui.ctx()).dialog);
                     ui.strong("Quick Fix");
                     picked = workflows::picker(ui, &mut picker, "Filter actions", &shown);
                 });
@@ -2163,7 +2186,7 @@ impl AxiomApp {
                 let shown: Vec<String> = filtered.iter().map(|&i| configs[i].1.clone()).collect();
                 let mut picked = Picked::Nothing;
                 modal.show(ctx, |ui| {
-                    ui.set_width(520.0);
+                    ui.set_width(crate::style::sizes(ui.ctx()).dialog);
                     ui.strong("Run Task");
                     picked = workflows::picker(ui, &mut picker, "Filter tasks", &shown);
                 });
@@ -2180,7 +2203,7 @@ impl AxiomApp {
             Dialog::TaskEditor(mut draft) => {
                 let mut action = DraftAction::None;
                 modal.show(ctx, |ui| {
-                    ui.set_width(560.0);
+                    ui.set_width(crate::style::sizes(ui.ctx()).dialog);
                     action = tasks_ui::task_editor(ui, &mut draft);
                 });
                 match action {
@@ -2236,7 +2259,7 @@ impl AxiomApp {
                     .collect();
                 let mut picked = Picked::Nothing;
                 modal.show(ctx, |ui| {
-                    ui.set_width(560.0);
+                    ui.set_width(crate::style::sizes(ui.ctx()).dialog);
                     ui.strong(list.as_ref().map_or("Definitions", |l| l.title.as_str()));
                     picked = workflows::picker(ui, &mut picker, "Filter", &items);
                 });
@@ -2259,7 +2282,10 @@ impl AxiomApp {
                 modal.show(ctx, |ui| {
                     let label = ui.label(format!("Go to line (1–{lines}), optionally line:column"));
                     let response = ui
-                        .add(egui::TextEdit::singleline(&mut input).desired_width(240.0))
+                        .add(
+                            egui::TextEdit::singleline(&mut input)
+                                .desired_width(crate::style::sizes(ui.ctx()).field),
+                        )
                         .labelled_by(label.id);
                     response.request_focus();
                     submit = ui.input(|i| i.key_pressed(Key::Enter));
@@ -2288,7 +2314,10 @@ impl AxiomApp {
                     ui.heading(title);
                     ui.label(path.display().to_string());
                     let response = workflows::named(
-                        ui.add(egui::TextEdit::singleline(&mut input).desired_width(360.0)),
+                        ui.add(
+                            egui::TextEdit::singleline(&mut input)
+                                .desired_width(crate::style::sizes(ui.ctx()).field),
+                        ),
                         title,
                     );
                     response.request_focus();
@@ -2342,7 +2371,10 @@ impl AxiomApp {
                     let from = files::place_text(&self.ide, &key);
                     self.labels.show(ui, &from, ui.visuals().text_color());
                     let response = workflows::named(
-                        ui.add(egui::TextEdit::singleline(&mut input).desired_width(360.0)),
+                        ui.add(
+                            egui::TextEdit::singleline(&mut input)
+                                .desired_width(crate::style::sizes(ui.ctx()).field),
+                        ),
                         "Destination",
                     );
                     response.request_focus();
@@ -2519,7 +2551,7 @@ impl AxiomApp {
                 let mut send_at = None;
                 if let Some((destination, redactions, history, title, text)) = shown {
                     modal.show(ctx, |ui| {
-                    ui.set_width(620.0);
+                    ui.set_width(crate::style::sizes(ui.ctx()).dialog);
                     ui.heading(title.as_str());
                     ui.label(format!(
                         "The request below is sent to {destination}, exactly as shown. Nothing else from your workspace is sent, and no file will be changed without your review."
@@ -2533,7 +2565,7 @@ impl AxiomApp {
                             format!("{redactions} secret-looking value(s) were replaced with [REDACTED] before sending."),
                         );
                     }
-                    egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                    egui::ScrollArea::vertical().max_height(crate::style::sizes(ui.ctx()).list).show(ui, |ui| {
                         ui.add(egui::Label::new(RichText::new(text.as_str()).monospace()).selectable(true).wrap());
                     });
                     ui.horizontal(|ui| {
@@ -2563,7 +2595,7 @@ impl AxiomApp {
             Dialog::AiInstruction { mut input } => {
                 let mut submit = false;
                 modal.show(ctx, |ui| {
-                    ui.set_width(520.0);
+                    ui.set_width(crate::style::sizes(ui.ctx()).dialog);
                     ui.heading("Edit with AI");
                     ui.label("Describe the change. The answer is a proposal you review; nothing changes until you apply it.");
                     let field = ui.add(
@@ -2592,7 +2624,7 @@ impl AxiomApp {
             } => {
                 let mut allow = false;
                 modal.show(ctx, |ui| {
-                    ui.set_width(560.0);
+                    ui.set_width(crate::style::sizes(ui.ctx()).dialog);
                     ui.heading("Allow inline suggestions in this folder?");
                     ui.label(format!(
                         "Each suggestion sends about 50 lines around the caret of the file you are editing to {destination}. Ignored and secret files are never sent, and nothing is saved."
@@ -2623,7 +2655,7 @@ impl AxiomApp {
             Dialog::AllowDebugger { destinations, then } => {
                 let mut allow = false;
                 modal.show(ctx, |ui| {
-                    ui.set_width(560.0);
+                    ui.set_width(crate::style::sizes(ui.ctx()).dialog);
                     ui.heading("Allow sharing debugger state with AI?");
                     ui.label("When you ask a debugger question, the paused program's stack, the values of the selected frame that were read without running program code, and Sorite's prediction may be sent to:");
                     for destination in &destinations {
@@ -2650,7 +2682,7 @@ impl AxiomApp {
             Dialog::Extensions => {
                 let mut toggle = None;
                 modal.show(ctx, |ui| {
-                    ui.set_width(560.0);
+                    ui.set_width(crate::style::sizes(ui.ctx()).dialog);
                     ui.heading("Extensions");
                     ui.label(format!(
                         "User extensions are read from {}",
@@ -2715,12 +2747,12 @@ impl AxiomApp {
                     lines = dev_environment_lines(&mut self.ide);
                 }
                 modal.show(ctx, |ui| {
-                    ui.set_width(640.0);
+                    ui.set_width(crate::style::sizes(ui.ctx()).dialog);
                     ui.heading("Development Environment");
                     ui.label("Choosing, installing and overrides are in the WebView frontend.");
                     ui.separator();
                     egui::ScrollArea::vertical()
-                        .max_height(420.0)
+                        .max_height(crate::style::sizes(ui.ctx()).list_max)
                         .show(ui, |ui| {
                             for (problem, line) in &lines {
                                 if *problem {
@@ -2768,7 +2800,10 @@ impl AxiomApp {
         }
         let mut dismiss = None;
         egui::Area::new(egui::Id::unique("notices"))
-            .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-12.0, -36.0))
+            .anchor(egui::Align2::RIGHT_BOTTOM, {
+                let t = crate::style::tokens(ctx);
+                -egui::vec2(t.spacing.l, t.sizes.status_bar + t.spacing.l)
+            })
             .show(ctx, |ui| {
                 for (index, (notice, _)) in self.notices.iter().enumerate() {
                     let color = match notice {
@@ -2777,7 +2812,7 @@ impl AxiomApp {
                         Notice::Info(_) => ui.visuals().text_color(),
                     };
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
-                        ui.set_max_width(420.0);
+                        ui.set_max_width(crate::style::sizes(ui.ctx()).popup);
                         ui.horizontal(|ui| {
                             let label = ui.add(
                                 egui::Label::new(RichText::new(notice.text()).color(color)).wrap(),
@@ -2855,14 +2890,14 @@ impl AxiomApp {
                 let ui_ms = self
                     .perf
                     .frame_started
-                    .map_or(0.0, |t| t.elapsed().as_secs_f64() * 1000.0);
+                    .map_or(0.0, |t| t.elapsed().as_secs_f64() * 1000.0); // not a size: seconds to ms
                 // cpu_usage describes the previous frame (ui + tessellation + paint submission).
                 // Parsing runs on the syntax worker; this is its latest
                 // parse, not time spent in this frame.
                 let parse_ms = self
                     .active()
                     .and_then(|d| self.ide.syntax_parse_time(d))
-                    .map_or(0.0, |d| d.as_secs_f64() * 1000.0);
+                    .map_or(0.0, |d| d.as_secs_f64() * 1000.0); // not a size: seconds to ms
                 self.perf
                     .typing_samples
                     .push((ui_ms, frame.info().cpu_usage, parse_ms));
@@ -2879,7 +2914,7 @@ impl AxiomApp {
                 .typing_samples
                 .iter()
                 .filter_map(|s| s.1)
-                .map(|c| f64::from(c) * 1000.0)
+                .map(|c| f64::from(c) * 1000.0) // not a size: seconds to ms
                 .collect();
             let stats = |v: &mut Vec<f64>| {
                 v.sort_by(f64::total_cmp);
@@ -2890,7 +2925,7 @@ impl AxiomApp {
                 format!(
                     "{{\"median_ms\":{:.3},\"p95_ms\":{:.3},\"max_ms\":{:.3},\"samples\":{}}}",
                     q(0.5),
-                    q(0.95),
+                    q(0.95), // not a size: a percentile
                     v[v.len() - 1],
                     v.len()
                 )
@@ -2924,8 +2959,8 @@ impl AxiomApp {
                 println!(
                     "{{\"metric\":\"startup\",\"renderer\":{:?},\"first_ui_built_ms\":{:.1},\"first_frame_presented_ms\":{:.1},\"rss_kib\":{},\"pss_kib\":{}}}",
                     self.perf.renderer,
-                    self.perf.first_ui_done.unwrap_or_default().as_secs_f64() * 1000.0,
-                    presented.as_secs_f64() * 1000.0,
+                    self.perf.first_ui_done.unwrap_or_default().as_secs_f64() * 1000.0, // not a size: seconds to ms
+                    presented.as_secs_f64() * 1000.0, // not a size: seconds to ms
                     memory.as_ref().map_or(0, ProcessTreeMemory::total_rss_kib),
                     memory
                         .as_ref()
@@ -3013,7 +3048,7 @@ impl eframe::App for AxiomApp {
             eprintln!(
                 "frame {} at {:.0} ms causes {:?}",
                 self.perf.frames,
-                self.perf.process_start.elapsed().as_secs_f64() * 1000.0,
+                self.perf.process_start.elapsed().as_secs_f64() * 1000.0, // not a size: seconds to ms
                 ctx.repaint_causes()
             );
         }

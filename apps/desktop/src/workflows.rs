@@ -80,85 +80,87 @@ pub fn find_bar(
 ) -> Option<FindAction> {
     let mut action = None;
     bar.fields_ids.clear();
-    egui::Frame::new().inner_margin(4).show(ui, |ui| {
-        ui.horizontal(|ui| {
-            let response = named(
-                ui.add(
-                    egui::TextEdit::singleline(&mut bar.fields.pattern)
-                        .hint_text("Find")
-                        .desired_width(240.0),
-                ),
-                "Find",
-            );
-            bar.fields_ids.push(response.id);
-            if std::mem::take(&mut bar.focus) {
-                response.request_focus();
-            }
-            if response.has_focus() || response.lost_focus() {
-                ui.input(|i| {
-                    if i.key_pressed(Key::Enter) {
-                        action = Some(if i.modifiers.shift {
-                            FindAction::Previous
-                        } else {
-                            FindAction::Next
-                        });
-                    }
-                    if i.key_pressed(Key::Escape) {
-                        action = Some(FindAction::Close);
-                    }
-                });
-                if action == Some(FindAction::Next) || action == Some(FindAction::Previous) {
+    egui::Frame::new()
+        .inner_margin(crate::style::margin_small(ui.ctx()))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let response = named(
+                    ui.add(
+                        egui::TextEdit::singleline(&mut bar.fields.pattern)
+                            .hint_text("Find")
+                            .desired_width(crate::style::sizes(ui.ctx()).field),
+                    ),
+                    "Find",
+                );
+                bar.fields_ids.push(response.id);
+                if std::mem::take(&mut bar.focus) {
                     response.request_focus();
                 }
-            }
-            bar.fields.options(ui);
-            match status {
-                Ok(0) if !bar.fields.pattern.is_empty() => {
-                    ui.label(RichText::new("No results").weak());
+                if response.has_focus() || response.lost_focus() {
+                    ui.input(|i| {
+                        if i.key_pressed(Key::Enter) {
+                            action = Some(if i.modifiers.shift {
+                                FindAction::Previous
+                            } else {
+                                FindAction::Next
+                            });
+                        }
+                        if i.key_pressed(Key::Escape) {
+                            action = Some(FindAction::Close);
+                        }
+                    });
+                    if action == Some(FindAction::Next) || action == Some(FindAction::Previous) {
+                        response.request_focus();
+                    }
                 }
-                Ok(n) if *n > 0 => {
-                    ui.label(RichText::new(format!("{n} found")).weak());
+                bar.fields.options(ui);
+                match status {
+                    Ok(0) if !bar.fields.pattern.is_empty() => {
+                        ui.label(RichText::new("No results").weak());
+                    }
+                    Ok(n) if *n > 0 => {
+                        ui.label(RichText::new(format!("{n} found")).weak());
+                    }
+                    Err(err) if !bar.fields.pattern.is_empty() => {
+                        ui.label(RichText::new(err).color(ui.visuals().warn_fg_color));
+                    }
+                    _ => {}
                 }
-                Err(err) if !bar.fields.pattern.is_empty() => {
-                    ui.label(RichText::new(err).color(ui.visuals().warn_fg_color));
+                if ui
+                    .button("Prev")
+                    .on_hover_text("Previous (Shift+Enter)")
+                    .clicked()
+                {
+                    action = Some(FindAction::Previous);
                 }
-                _ => {}
-            }
-            if ui
-                .button("Prev")
-                .on_hover_text("Previous (Shift+Enter)")
-                .clicked()
-            {
-                action = Some(FindAction::Previous);
-            }
-            if ui.button("Next").on_hover_text("Next (Enter)").clicked() {
-                action = Some(FindAction::Next);
-            }
-            ui.toggle_value(&mut bar.replace, "Replace");
-            if ui.button("×").on_hover_text("Close (Escape)").clicked() {
-                action = Some(FindAction::Close);
-            }
-        });
-        if bar.replace {
-            ui.horizontal(|ui| {
-                let field = named(
-                    ui.add(
-                        egui::TextEdit::singleline(&mut bar.fields.replacement)
-                            .hint_text("Replace with")
-                            .desired_width(240.0),
-                    ),
-                    "Replace with",
-                );
-                bar.fields_ids.push(field.id);
-                if ui.button("Replace").clicked() {
-                    action = Some(FindAction::Replace);
+                if ui.button("Next").on_hover_text("Next (Enter)").clicked() {
+                    action = Some(FindAction::Next);
                 }
-                if ui.button("Replace All").clicked() {
-                    action = Some(FindAction::ReplaceAll);
+                ui.toggle_value(&mut bar.replace, "Replace");
+                if ui.button("×").on_hover_text("Close (Escape)").clicked() {
+                    action = Some(FindAction::Close);
                 }
             });
-        }
-    });
+            if bar.replace {
+                ui.horizontal(|ui| {
+                    let field = named(
+                        ui.add(
+                            egui::TextEdit::singleline(&mut bar.fields.replacement)
+                                .hint_text("Replace with")
+                                .desired_width(crate::style::sizes(ui.ctx()).field),
+                        ),
+                        "Replace with",
+                    );
+                    bar.fields_ids.push(field.id);
+                    if ui.button("Replace").clicked() {
+                        action = Some(FindAction::Replace);
+                    }
+                    if ui.button("Replace All").clicked() {
+                        action = Some(FindAction::ReplaceAll);
+                    }
+                });
+            }
+        });
     action
 }
 
@@ -254,7 +256,8 @@ pub fn search_panel(
                         .weak(),
                 );
             }
-            let row = ui.text_style_height(&egui::TextStyle::Body) + 4.0;
+            let row =
+                ui.text_style_height(&egui::TextStyle::Body) + crate::style::spacing(ui.ctx()).s;
             egui::ScrollArea::vertical()
                 .id_salt("search-results")
                 .auto_shrink(false)
@@ -325,7 +328,7 @@ pub fn picker(ui: &mut egui::Ui, picker: &mut Picker, hint: &str, items: &[Strin
         }
     });
     egui::ScrollArea::vertical()
-        .max_height(360.0)
+        .max_height(crate::style::sizes(ui.ctx()).list)
         .show(ui, |ui| {
             for (index, item) in items.iter().enumerate() {
                 let selected = index == picker.selected;
@@ -380,7 +383,7 @@ pub enum ReviewAction {
 
 pub fn review(ui: &mut egui::Ui, review: &mut Review, root: Option<&Path>) -> Option<ReviewAction> {
     let mut action = None;
-    ui.set_width(720.0);
+    ui.set_width(crate::style::sizes(ui.ctx()).dialog_wide);
     ui.heading(&review.proposal.title);
     if !review.proposal.explanation.is_empty() {
         ui.label(&review.proposal.explanation);
@@ -394,10 +397,10 @@ pub fn review(ui: &mut egui::Ui, review: &mut Review, root: Option<&Path>) -> Op
             .weak(),
     );
     ui.separator();
-    let added = egui::Color32::from_rgb(0x3f, 0xb9, 0x50);
-    let removed = egui::Color32::from_rgb(0xf8, 0x51, 0x49);
+    let added = crate::style::colors(ui.ctx()).success;
+    let removed = crate::style::colors(ui.ctx()).error;
     egui::ScrollArea::vertical()
-        .max_height(420.0)
+        .max_height(crate::style::sizes(ui.ctx()).list_max)
         .show(ui, |ui| {
             for file in &review.preview {
                 let shown = root
@@ -420,7 +423,7 @@ pub fn review(ui: &mut egui::Ui, review: &mut Review, root: Option<&Path>) -> Op
                 }
                 for edit in &file.edits {
                     ui.horizontal_top(|ui| {
-                        ui.add_space(16.0);
+                        ui.add_space(crate::style::spacing(ui.ctx()).xl);
                         ui.checkbox(&mut review.accepted[file.change][edit.edit], "");
                         ui.vertical(|ui| {
                             ui.label(

@@ -264,7 +264,7 @@ pub fn debug_panel(
         ui.strong("Call stack");
         egui::ScrollArea::vertical()
             .id_salt("debug-frames")
-            .max_height(200.0)
+            .max_height(crate::style::sizes(ui.ctx()).list_short)
             .show(ui, |ui| {
                 if !paused {
                     ui.weak("Shown while paused.");
@@ -297,7 +297,7 @@ pub fn debug_panel(
         ui.strong("Variables");
         egui::ScrollArea::vertical()
             .id_salt("debug-variables")
-            .max_height(200.0)
+            .max_height(crate::style::sizes(ui.ctx()).list_short)
             .show(ui, |ui| {
                 for scope in session.scopes() {
                     let title = if scope.expensive {
@@ -317,7 +317,7 @@ pub fn debug_panel(
             let input = crate::workflows::named(
                 ui.add(
                     egui::TextEdit::singleline(&mut panel.watch_input)
-                        .desired_width(160.0)
+                        .desired_width(crate::style::sizes(ui.ctx()).field_narrow)
                         .hint_text("expression"),
                 ),
                 "Watch expression",
@@ -355,7 +355,7 @@ pub fn debug_panel(
     ui.strong("Debug console");
     egui::ScrollArea::vertical()
         .id_salt("debug-console")
-        .max_height(120.0)
+        .max_height(crate::style::sizes(ui.ctx()).list_short)
         .stick_to_bottom(true)
         .show(ui, |ui| {
             if session.console_dropped() > 0 {

@@ -115,7 +115,10 @@ fn commands() -> Vec<Command> {
 
 /// (id, title) of the core's built-in views, status items and settings
 /// sections.
-fn presentation() -> (Vec<(String, String)>, Vec<String>, Vec<(String, String)>) {
+/// Views (id, title), status item ids, settings sections (id, title).
+type Presentation = (Vec<(String, String)>, Vec<String>, Vec<(String, String)>);
+
+fn presentation() -> Presentation {
     let dir = tempfile::tempdir().unwrap();
     let ide = Ide::new(IdeOptions::new(ConfigPaths::at(dir.path())));
     let p = ide.presentation();

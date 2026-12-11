@@ -12,6 +12,8 @@ use ide_core::documents::DocumentId;
 use ide_workbench::model::explorer::{Explorer, Key, Nav, Row, Run};
 
 use crate::labels::Labels;
+use crate::{icons, style};
+use ide_workbench::model::icons::Icon;
 
 pub enum ExplorerAction {
     Open(Key),
@@ -26,8 +28,6 @@ pub enum ExplorerAction {
     /// removal.
     Root(ide_workbench::model::roots::RootAction<ide_core::workspace::RootId>),
 }
-
-const INDENT: f32 = 14.0;
 
 /// The menu of a row (`Explorer.tsx` entry menu): where new entries go is
 /// the folder itself, or a file's folder.
@@ -101,7 +101,13 @@ pub fn show(
     vcs_colors: &dyn Fn(&str) -> Color32,
 ) -> Vec<ExplorerAction> {
     let mut actions = Vec::new();
-    let row_h = (ui.text_style_height(&egui::TextStyle::Body) + 6.0).round();
+    let t = style::tokens(ui.ctx());
+    let c = style::colors(ui.ctx());
+    // A row is the token row height, taller when the text is.
+    let row_h = t
+        .sizes
+        .row
+        .max((ui.text_style_height(&egui::TextStyle::Body) + t.spacing.s).round());
     let focus_index = model.focus_index(ide);
     let mut scroll = egui::ScrollArea::vertical()
         .id_salt("explorer")
@@ -146,50 +152,36 @@ pub fn show(
             }
             let visuals = ui.visuals();
             if row.active {
-                ui.painter()
-                    .rect_filled(rect, 0.0, visuals.selection.bg_fill.gamma_multiply(0.6));
+                ui.painter().rect_filled(rect, 0.0, c.selection);
             } else if response.hovered() {
-                ui.painter()
-                    .rect_filled(rect, 0.0, visuals.widgets.hovered.weak_bg_fill);
+                ui.painter().rect_filled(rect, 0.0, c.hover);
             }
             if response.has_focus() {
                 ui.painter().rect_stroke(
-                    rect.shrink(1.0),
+                    rect.shrink(t.shape.border),
                     0.0,
                     visuals.selection.stroke,
                     egui::StrokeKind::Inside,
                 );
             }
-            let text_color = if row.ignored {
-                visuals.weak_text_color()
-            } else {
-                visuals.text_color()
-            };
-            let x0 = rect.left() + 6.0 + row.depth as f32 * INDENT;
-            // Twisty: a painted triangle (no glyph needed).
+            let text_color = if row.ignored { c.muted } else { c.text };
+            let x0 = rect.left() + t.spacing.m + row.depth as f32 * t.sizes.indent;
+            // Twisty: the chevron icon (no glyph needed).
+            let icon = t.sizes.icon.min(row_h);
             if row.folder {
-                let c = egui::pos2(x0 + 5.0, rect.center().y);
-                let points = if row.expanded {
-                    vec![
-                        c + egui::vec2(-4.0, -2.0),
-                        c + egui::vec2(4.0, -2.0),
-                        c + egui::vec2(0.0, 3.0),
-                    ]
+                let at = egui::Rect::from_min_size(
+                    egui::pos2(x0, rect.center().y - icon / 2.0),
+                    egui::vec2(icon, icon),
+                );
+                let glyph = if row.expanded {
+                    Icon::Down
                 } else {
-                    vec![
-                        c + egui::vec2(-2.0, -4.0),
-                        c + egui::vec2(3.0, 0.0),
-                        c + egui::vec2(-2.0, 4.0),
-                    ]
+                    Icon::Chevron
                 };
-                ui.painter().add(egui::Shape::convex_polygon(
-                    points,
-                    visuals.weak_text_color(),
-                    egui::Stroke::NONE,
-                ));
+                icons::paint(ui.painter(), at, glyph, c.muted);
             }
-            let mut x = x0 + 14.0;
-            let room = (rect.right() - x - 24.0).max(8.0);
+            let mut x = x0 + icon + t.spacing.s;
+            let room = (rect.right() - x - t.sizes.badge).max(t.spacing.m);
             let name = labels.lay(ui.ctx(), &row.name, text_color, room);
             let size = Labels::size(ui.ctx(), &name);
             labels.paint(
@@ -197,10 +189,10 @@ pub fn show(
                 egui::pos2(x, rect.center().y - size.y / 2.0),
                 &name,
             );
-            x += size.x + 6.0;
+            x += size.x + t.spacing.m;
             let mut note = |text: &str, color: Color32, x: &mut f32| {
-                let room = (rect.right() - *x - 4.0).max(0.0);
-                if room < 8.0 {
+                let room = (rect.right() - *x - t.spacing.s).max(0.0);
+                if room < t.spacing.m {
                     return;
                 }
                 let l = labels.lay(ui.ctx(), text, color, room);
@@ -210,9 +202,9 @@ pub fn show(
                     egui::pos2(*x, rect.center().y - s.y / 2.0),
                     &l,
                 );
-                *x += s.x + 6.0;
+                *x += s.x + t.spacing.m;
             };
-            let weak = visuals.weak_text_color();
+            let weak = c.muted;
             if row.symlink {
                 note("(link)", weak, &mut x);
             }
@@ -225,16 +217,24 @@ pub fn show(
             if row.loading {
                 note("Loading…", weak, &mut x);
             } else if let Some(error) = &row.error {
-                note(error, visuals.warn_fg_color, &mut x);
+                note(error, c.warning, &mut x);
             } else if row.expanded && row.omitted > 0 {
                 note(&format!("{} more not shown", row.omitted), weak, &mut x);
             }
             if let Some(badge) = &row.vcs {
-                let l = labels.lay(ui.ctx(), badge.mark, vcs_colors(badge.change), 24.0);
+                let l = labels.lay(
+                    ui.ctx(),
+                    badge.mark,
+                    vcs_colors(badge.change),
+                    t.sizes.badge,
+                );
                 let s = Labels::size(ui.ctx(), &l);
                 labels.paint(
                     ui.painter(),
-                    egui::pos2(rect.right() - s.x - 8.0, rect.center().y - s.y / 2.0),
+                    egui::pos2(
+                        rect.right() - s.x - t.spacing.m,
+                        rect.center().y - s.y / 2.0,
+                    ),
                     &l,
                 );
             }

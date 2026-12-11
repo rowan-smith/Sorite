@@ -536,7 +536,7 @@ pub fn task_editor(ui: &mut egui::Ui, draft: &mut TaskDraft) -> DraftAction {
                 ui.add(
                     egui::TextEdit::singleline(&mut draft.program)
                         .hint_text("a name on PATH, or a path")
-                        .desired_width(380.0),
+                        .desired_width(crate::style::sizes(ui.ctx()).field_wide),
                 )
                 .labelled_by(label.id);
             }
@@ -549,7 +549,7 @@ pub fn task_editor(ui: &mut egui::Ui, draft: &mut TaskDraft) -> DraftAction {
             ui.add(
                 egui::TextEdit::multiline(&mut draft.args)
                     .desired_rows(3)
-                    .desired_width(380.0)
+                    .desired_width(crate::style::sizes(ui.ctx()).field_wide)
                     .font(egui::TextStyle::Monospace),
             )
             .labelled_by(label.id);
@@ -558,7 +558,7 @@ pub fn task_editor(ui: &mut egui::Ui, draft: &mut TaskDraft) -> DraftAction {
             ui.add(
                 egui::TextEdit::singleline(&mut draft.cwd)
                     .hint_text("relative to the workspace (empty: default)")
-                    .desired_width(380.0),
+                    .desired_width(crate::style::sizes(ui.ctx()).field_wide),
             )
             .labelled_by(label.id);
             ui.end_row();
@@ -570,7 +570,7 @@ pub fn task_editor(ui: &mut egui::Ui, draft: &mut TaskDraft) -> DraftAction {
             named(
                 ui.add(
                     egui::TextEdit::singleline(name)
-                        .desired_width(140.0)
+                        .desired_width(crate::style::sizes(ui.ctx()).field_narrow)
                         .hint_text("NAME"),
                 ),
                 &format!("Variable {} name", i + 1),
@@ -578,7 +578,7 @@ pub fn task_editor(ui: &mut egui::Ui, draft: &mut TaskDraft) -> DraftAction {
             named(
                 ui.add(
                     egui::TextEdit::singleline(value)
-                        .desired_width(200.0)
+                        .desired_width(crate::style::sizes(ui.ctx()).field_narrow)
                         .password(*secret)
                         .hint_text("value"),
                 ),
