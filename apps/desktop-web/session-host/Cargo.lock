@@ -634,6 +634,7 @@ dependencies = [
 name = "ide-lang-javascript"
 version = "0.1.0"
 dependencies = [
+ "ide-artifacts",
  "ide-language-api",
  "ide-toolchains",
  "regex",
@@ -648,6 +649,7 @@ dependencies = [
 name = "ide-lang-python"
 version = "0.1.0"
 dependencies = [
+ "ide-artifacts",
  "ide-language-api",
  "ide-toolchains",
  "roxmltree",

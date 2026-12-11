@@ -18,6 +18,7 @@ ide-extensions = ["manifest_fuzz", "registry"]
 ide-core = ["access", "agent_scans", "ai", "ai_interop", "ai_privacy", "ai_tools", "appearance", "artifacts", "breakpoints", "capabilities", "commands", "contracts", "debug_inspection", "debugger", "declared_adapters", "exclusions", "extensions", "files", "foundations", "history", "languages", "lazy_start", "managed_toolchains", "multi_root", "nested_trust", "notifications", "output", "prediction", "presentation", "project_requirements", "proposals", "replica", "resources", "run_configs", "run_configs_providers", "search", "search_scope", "semantics", "session", "subsystems", "supporting_files", "targets", "tasks", "tool_discovery", "toolchains", "transactions", "vcs", "vcs_diff", "vcs_history", "vcs_merge", "vcs_ops", "watch"]
 ide-lang-dotnet = ["assembly"]
 ide-lang-java = ["bytecode"]
+ide-lang-javascript = ["generated"]
 ide-languages = ["lsp_semantic", "toolchain_probes"]
 ide-process = ["console", "outbound", "supervisor"]
 ide-private-file = ["owner_only"]
@@ -28,7 +29,7 @@ ide-toolchains = ["discovery", "path_lookups"]
 ide-vcs = ["conflicts", "git", "history", "modules", "operations", "staging", "synthetic"]
 
 [deep]
-# native_real, rust_real, dotnet_real, python_real, java_real, javascript_real, cpp_real, jvm_real, debug_real, bytecode_real,
+# generated_real, native_real, rust_real, dotnet_real, python_real, java_real, javascript_real, cpp_real, jvm_real, debug_real, bytecode_real,
 # run_configs_real, predict_real: opt-in (#[ignore])
 # tests; the real-toolchains job runs them.
 ide-artifacts-native = ["native_real"]
@@ -36,5 +37,6 @@ ide-core = ["async_core", "cpp_real", "debug_real", "dotnet_real", "hardening_ac
 ide-languages = ["declared_lsp", "lsp_lifecycle"]
 ide-lang-cpp = ["predict_real"]
 ide-lang-java = ["bytecode_real", "jvm_real", "predict_real"]
-ide-lang-javascript = ["predict_real"]
+ide-lang-python = ["bytecode_real"]
+ide-lang-javascript = ["generated_real", "predict_real"]
 ide-toolchains = ["shell_import"]

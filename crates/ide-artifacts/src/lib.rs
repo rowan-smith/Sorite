@@ -17,6 +17,7 @@
 
 pub mod archive;
 mod archive_provider;
+pub mod listing;
 pub mod model;
 mod registry;
 
@@ -24,6 +25,10 @@ use std::fmt;
 
 pub use archive_provider::ArchiveProvider;
 pub use ide_contracts::CancelToken;
+pub use listing::{
+    BuildProfile, FunctionChange, LISTING_KEY, ListingInput, ListingKindInfo, ListingOutput,
+    ListingPlan, ListingProvider, ListingRequest,
+};
 pub use model::*;
 pub use registry::{Refusal, Registration, Registry};
 

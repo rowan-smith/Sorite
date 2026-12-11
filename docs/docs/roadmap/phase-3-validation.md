@@ -2088,6 +2088,8 @@ Local runs: `ide-lang-java` (all non-ignored tests, `bytecode` 7, `bytecode_real
 - Generic signatures are shown for the class, not applied to member types. Classes of nested archives stay listed, not decoded. `.ear` and `.aar` are left to the archive inspector.
 - **Unified UI:** bytecode and Java open as read-only tabs in the editor workspace (U8) with the shared read-only indicator and the provenance label. The entry points are the registered `artifact.inspect` command (Explorer context menu, Search Everywhere) and go-to-definition. Decompiling reports progress through the notification service and can be cancelled. The native view is built after NF-018; the WebView workbench is not extended.
 
+**Extended CI 48816131246 (on 2b8887d):** Plan, Rust on Linux and Windows, both .NET SDK jobs (with `ilspycmd`), licences, the unsafe boundary check and the WebView on Linux and Windows passed. The real-toolchains job could not test Java or Node.js: the new adapter cache key missed, Maven Central answered the java-debug download with HTTP 429, and the failed step skipped the js-debug and Vineflower installs after it. Maven also answered the Java slices' own builds with 429. Fixed in 025: the adapter cache restores earlier keys and is saved on its own, and each adapter installs even when another download fails. The documentation job hit its 15-minute limit (the build takes 15 s locally; it passed on the next run), and the macOS WebView job never got a runner. The run ended cancelled before its last steps.
+
 ## 024 — Rust and C/C++ assembly, disassembly and IR
 
 **Result:** done in the core and a new crate, `ide-artifacts-native`, through the 021 artifact contract. The native viewer comes with the native workbench after NF-018. Design: [Artifact inspection, native binaries](../architecture/artifact-inspection.md#native-binaries) and [compiler listings](../architecture/artifact-inspection.md#compiler-listings).
@@ -2119,3 +2121,36 @@ Local runs: `ide-artifacts-native` (unit 7, `native` 8, `native_real` 3 with `--
 - Native: DWARF only (MSVC PDB lines are not read); compressed debug sections are refused with a warning; relocatable objects have no line mappings; only x86, x86-64 and AArch64 are disassembled; machine code is never decompiled. The load bias for `artifact_address` comes from the debugger, and the native Debugger workspace does not show the artifact view yet.
 - Listings: a Rust file is compiled alone, not with its Cargo package and dependencies. When several compilers fit equally, the person must select one. Only Rust, C and C++.
 - **Unified UI:** assembly and listings open as read-only tabs in the editor workspace (U8) with the shared read-only indicator and the provenance label. The entry points are the registered `artifact.inspect` and `artifact.showListing` commands. Compiling reports progress through the notification service and can be cancelled. The native view is built after NF-018; the WebView workbench is not extended.
+
+## 025 — Python bytecode and generated JavaScript viewers
+
+**Result:** done in the core, the Python and JavaScript modules and the artifact contract. The native viewers come with the native workbench after NF-018. Design: [Artifact inspection, Python bytecode](../architecture/artifact-inspection.md#python-bytecode) and [generated JavaScript](../architecture/artifact-inspection.md#generated-javascript-and-source-maps).
+
+### What was built
+
+- **Listing providers** (`ide_artifacts::ListingProvider`, additive to contract 1.0; proposed [ADR 0075](../adr/0075-listing-providers.md)): a provider names the listings a file can have, plans the tool run and reads its output; the host resolves the tool, checks `WorkspaceExecution` trust, reads up to 4 named context files, runs it supervised and keeps the result as an artifact. The 024 Rust/C/C++ logic moved out of the core into `ide-artifacts-native` (`sorite.artifacts/compiler`), so the core has no language knowledge. Language modules contribute providers through `ide_languages::provider::bundled_listing_providers`.
+- **Python bytecode** (`sorite.python/bytecode`): the selected interpreter runs a fixed script with `-I -S -B` that compiles the source (`compile()` only) or reads a same-version `.pyc` (`marshal` only) and lists every code object with `dis`: metadata, offsets, operations, resolved arguments, jump targets and source lines. Other `.pyc` versions and Python older than 3.8 are refused with the reason.
+- **Generated JavaScript** (`sorite.javascript/generated`): generated text mapped to the original lines, embedded sources mapped back to generated lines, source anchors, map metadata, and warnings for malformed or unsupported maps. The host now resolves a recorded relative path from the artifact's folder first (a map's `../src/cart.ts`).
+- **024 follow-up:** assembly from MSVC targets maps lines through CodeView `.cv_file`/`.cv_loc` directives (extended CI 48821409317 on Windows found the Rust listing test unmapped).
+- **CI:** the real-toolchains job runs `bytecode_real` (Python) and `generated_real` (tsc 5.9.3). The debug adapter cache is restored and saved separately and each adapter installs on its own (see 023).
+- **Flaky test:** `declared_lsp` `a_replaced_program_is_not_restarted_after_a_crash` (reported from the native frontend's CI run) gets a 3 s restart backoff and 30 s waits (043283d).
+
+### Tests
+
+| Requirement | Evidence |
+|---|---|
+| Real Python fixture with an import sentinel never executed | core `python_bytecode_is_listed_without_importing_or_running_the_module` (refused untrusted; Python 3.13 here; symbols, version, line 9 both ways; no `SENTINEL`, no `__pycache__`); `bytecode_real` `source_and_pyc_list_the_same_code_and_nothing_runs` (source and `.pyc` give the same listing) |
+| Code metadata and navigation | `ide-lang-python` unit tests (records to code objects, jump targets, mappings, isolated plan); the core test above |
+| Unsupported Python version | core `a_pyc_of_another_python_version_is_refused_with_the_reason` (a Python 2.7 `.pyc`); the script refuses Python older than 3.8 |
+| Real TypeScript transpile and source map with navigation | fixtures from TypeScript 7.0.2 (`out/` external map, `out-inline/` inline map with sources); `generated.rs` (line 20 of `cart.ts` both ways, embedded source to generated and back); core `generated_javascript_navigates_to_its_typescript_and_back` (through the workspace from `../src/cart.ts`); `generated_real` `every_mapped_typescript_line_round_trips` (tsc run by the test; passed locally with TypeScript 7.0.2) |
+| Malformed and oversized maps | `generated.rs` `malformed_oversized_and_missing_maps_are_reported_not_fatal` (truncated JSON, bad VLQ, version 2, indexed map, remote URL, more segments than the limit) |
+| Cancellation | `generated.rs` `only_text_javascript_is_taken_and_cancellation_stops_it`; listings use the subsystem's cancel, deadline and kill paths (024) |
+
+Local runs: `ide-lang-python`, `ide-lang-javascript`, `ide-languages`, `ide-artifacts`, `ide-artifacts-native` (with `native_real`), `ide-contracts`, `ide-language-api`, and `ide-core` lib, `artifacts` (21), `subsystems`, `commands`, `access`, `capabilities`, `tool_discovery` and `toolchains` pass; `bytecode_real` and `generated_real` pass with `--ignored`. Clippy `-D warnings` and `cargo fmt` are clean, the `tools/ci` tests and `check-tiers` pass, and the documentation build passes.
+
+### Limits
+
+- Python: a `.pyc` needs an interpreter of its own version; `marshal` is not hardened against crafted input, so a damaged `.pyc` can crash the (supervised) interpreter. Code objects are never executed.
+- JavaScript: only inline maps and `<name>.map` beside the file are read; indexed maps are not supported; generated lines without a segment are not mapped (nothing is inferred). TypeScript is not transpiled on demand: the inspector reads a build's output.
+- No engine-internal bytecode (V8 Ignition), as the package allows.
+- **Unified UI:** listings and generated files open as read-only tabs in the editor workspace (U8) with the shared read-only indicator and the provenance label. The entry points are the registered `artifact.inspect` and `artifact.showListing` commands, contributed through the language modules' providers. Making a listing reports progress through the notification service and can be cancelled. The native views are built after NF-018; the WebView workbench is not extended.

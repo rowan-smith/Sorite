@@ -17,6 +17,7 @@ use std::sync::Arc;
 use ide_language_api::prelude::{LanguageProvider, ServerConfig};
 
 pub mod debug;
+pub mod generated;
 mod model;
 mod predict;
 mod providers;
@@ -44,6 +45,12 @@ pub fn typescript_language_server() -> ServerConfig {
     )
     .inheriting(&["NODE_OPTIONS", "TSS_"])
     .needing(&["node"])
+}
+
+/// Artifact inspectors: generated JavaScript with its source map (Phase 3
+/// 025).
+pub fn artifact_providers() -> Vec<Arc<dyn ide_artifacts::ArtifactProvider>> {
+    vec![Arc::new(generated::GeneratedProvider::new())]
 }
 
 /// The JavaScript and TypeScript providers.

@@ -168,6 +168,13 @@ fn compiler_listings_name_functions_and_map_lines() {
         );
         maps_line_11(&document);
     }
+    // CodeView line directives (MSVC targets: `.cv_file`, `.cv_loc`).
+    let (_, document) = listing_of(
+        "clang",
+        &["-O0", "--target=x86_64-pc-windows-msvc"],
+        ListingKind::Assembly,
+    );
+    maps_line_11(&document);
     // Debug against release: the optimiser changes `sum`'s loop.
     let (_, debug) = listing_of("clang", &["-O0"], ListingKind::Assembly);
     let (_, release) = listing_of("clang", &["-O2"], ListingKind::Assembly);
