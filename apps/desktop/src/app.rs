@@ -79,6 +79,9 @@ enum Dialog {
     },
     Compare {
         id: DocumentId,
+        /// Heading, and the title of the left column.
+        title: String,
+        left: String,
         disk: String,
         /// Buffer text captured when the dialog opened, not on every frame.
         mine: String,
@@ -194,6 +197,8 @@ pub struct AxiomApp {
     /// The Output view: the core's output channels and this window's own
     /// messages (bounded).
     output: ide_workbench::model::output::OutputView,
+    /// The Local History view's waiting read and Clear confirmation.
+    history: ide_workbench::model::history::HistoryView,
     /// The reference list last seen (title, length): a new one shows the
     /// References view.
     locations_seen: Option<(String, usize)>,
@@ -253,6 +258,7 @@ impl AxiomApp {
             agent: agent_ui::AgentPanel::default(),
             ai: AiSession::new(std::sync::Arc::new(move || repaint.request_repaint())),
             output: Default::default(),
+            history: Default::default(),
             locations_seen: None,
             tasks: TasksPanel::default(),
             debug: DebugPanel::default(),
@@ -474,7 +480,13 @@ impl AxiomApp {
                     .document(id)
                     .map(|d| d.text.text())
                     .unwrap_or_default();
-                self.dialog = Some(Dialog::Compare { id, disk, mine });
+                self.dialog = Some(Dialog::Compare {
+                    id,
+                    title: "Compare with disk".into(),
+                    left: "On disk".into(),
+                    disk,
+                    mine,
+                });
             }
             Err(err) => self.notify(Notice::Error(err.to_string())),
         }
@@ -950,7 +962,9 @@ impl AxiomApp {
                 )));
             }
             self.explorer = Default::default();
+            self.history = Default::default();
         }
+        self.poll_history();
         // What the core changed: built views refresh when next drawn.
         let fx = ide_workbench::model::events::route(
             self.ide.take_invalidations(),
@@ -1981,14 +1995,20 @@ impl AxiomApp {
                     next = Some(Dialog::ConfirmReload(id));
                 }
             }
-            Dialog::Compare { id, disk, mine } => {
+            Dialog::Compare {
+                id,
+                title,
+                left,
+                disk,
+                mine,
+            } => {
                 modal.show(ctx, |ui| {
-                    ui.heading("Compare with disk");
+                    ui.heading(&title);
                     ui.label(compare_summary(&disk, &mine));
                     ui.columns(2, |columns| {
                         for (ui, (title, text)) in columns
                             .iter_mut()
-                            .zip([("On disk", disk.as_str()), ("Yours", mine.as_str())])
+                            .zip([(left.as_str(), disk.as_str()), ("Yours", mine.as_str())])
                         {
                             ui.strong(title);
                             egui::ScrollArea::both()
@@ -2007,7 +2027,13 @@ impl AxiomApp {
                     }
                 });
                 if keep_open {
-                    next = Some(Dialog::Compare { id, disk, mine });
+                    next = Some(Dialog::Compare {
+                        id,
+                        title,
+                        left,
+                        disk,
+                        mine,
+                    });
                 }
             }
             Dialog::SaveAs { id, mut input } => {
@@ -2330,7 +2356,8 @@ impl AxiomApp {
                             }
                         }
                         Ok(Preview::Unsaved(name)) => {
-                            self.labels.show(ui, &format!("{name} has unsaved changes"), warn);
+                            self.labels
+                                .show(ui, &format!("{name} has unsaved changes"), warn);
                         }
                         Ok(Preview::Refused(why)) => {
                             for line in why {
@@ -2344,7 +2371,9 @@ impl AxiomApp {
                     let ready = matches!(preview, Ok(Preview::Steps(_)));
                     let enter = ui.input(|i| i.key_pressed(Key::Enter));
                     ui.horizontal(|ui| {
-                        if ui.add_enabled(ready, egui::Button::new(title)).clicked() || (enter && ready) {
+                        if ui.add_enabled(ready, egui::Button::new(title)).clicked()
+                            || (enter && ready)
+                        {
                             submit = true;
                         }
                         if ui.button("Cancel").clicked() {
@@ -3042,6 +3071,9 @@ mod agent_ui;
 
 #[path = "shell_ui.rs"]
 mod shell_ui;
+
+#[path = "history_ui.rs"]
+mod history_ui;
 
 #[path = "perf_workloads.rs"]
 mod perf_workloads;

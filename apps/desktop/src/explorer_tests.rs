@@ -227,3 +227,78 @@ fn duplicate_and_move_to_show_the_steps_before_running() {
     wait_until(&mut h, "the move", |_| moved.is_file());
     assert!(!ws.path("notes.md").exists());
 }
+
+fn by_prefix<'a>(h: &'a Harness<'static, AxiomApp>, prefix: &'a str) -> egui_kittest::Node<'a> {
+    h.query_all_by(move |n| n.label().is_some_and(|l| l.starts_with(prefix)))
+        .next()
+        .unwrap_or_else(|| panic!("no control named {prefix}…"))
+}
+
+/// The Local History view: copies are opt-in per folder, Compare shows a
+/// copy beside the buffer, Restore is a reviewed change, Clear asks first.
+#[test]
+fn local_history_compares_and_restores_through_review() {
+    let ws = workspace();
+    let mut h = opened(&ws);
+    let file = ws.path("notes.md");
+    h.state_mut().open_file(&file);
+    h.state_mut().show_view("history");
+    frames(&mut h, 3);
+    h.get_by_label("Copies stay on this computer, in a private folder, and are never uploaded.");
+    h.get_by_label("Local history is off for this folder.");
+    by_prefix(&h, "Keep local copies for ").click();
+    frames(&mut h, 2);
+    let doc = h.state().active().expect("notes.md is active");
+    for line in ["one\n", "two\n"] {
+        let app = h.state_mut();
+        app.ide
+            .edit(doc, ide_core::text::EditCommand::Type(line.into()));
+        assert!(app.save(doc));
+    }
+    wait_for_copies(&mut h, "two copies", |n| n >= 2);
+    frames(&mut h, 2);
+    assert_every_control_named(h.root().accesskit_node());
+
+    by_prefix(&h, "Compare with the copy from ").click();
+    wait_until(&mut h, "the comparison", |app| {
+        matches!(app.dialog, Some(super::super::Dialog::Compare { .. }))
+    });
+    h.state_mut().dialog = None;
+    frames(&mut h, 2);
+
+    by_prefix(&h, "Restore the copy from ").click();
+    wait_until(&mut h, "the review", |app| {
+        matches!(app.dialog, Some(super::super::Dialog::Review(_)))
+    });
+    h.state_mut().dialog = None;
+    frames(&mut h, 2);
+
+    h.get_by_label("Clear History…").click();
+    frames(&mut h, 2);
+    h.get_by_label("Remove every kept copy of this folder's files?");
+    h.get_by_label("Remove copies").click();
+    wait_for_copies(&mut h, "the copies to go", |n| n == 0);
+}
+
+/// Copies of the active file the core lists (0 while off or loading).
+fn wait_for_copies(h: &mut Harness<'static, AxiomApp>, what: &str, done: impl Fn(usize) -> bool) {
+    use ide_workbench::model::history::{Copies, file_state};
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let app = h.state_mut();
+        let active = app.active();
+        let n = match file_state(&mut app.ide, active).map(|s| s.copies) {
+            Some(Copies::Ready(e)) => e.len(),
+            _ => 0,
+        };
+        if done(n) {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for {what}"
+        );
+        h.step();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
