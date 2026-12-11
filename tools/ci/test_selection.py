@@ -9,8 +9,9 @@ import selection as ci
 
 WS = ci.load_workspace()
 EVERY = sorted(WS)
-TEXT_DEPENDANTS = ["axiom-desktop", "axiom-perf", "ide-core", "ide-languages", "ide-schemas", "ide-text", "ide-workbench"]
-AI_DEPENDANTS = ["axiom-desktop", "axiom-perf", "ide-ai", "ide-core", "ide-workbench"]
+# Plans also include the packages whose tests scan every crate.
+TEXT_DEPENDANTS = ["axiom-desktop", "axiom-perf", "ide-core", "ide-languages", "ide-schemas", "ide-text", "ide-toolchains", "ide-workbench"]
+AI_DEPENDANTS = ["axiom-desktop", "axiom-perf", "ide-ai", "ide-core", "ide-toolchains", "ide-workbench"]
 
 
 def plan(event, changed, **kw):
@@ -23,6 +24,12 @@ class Events(unittest.TestCase):
         self.assertEqual(p["tier"], "fast")
         self.assertEqual(p["packages"].split(), TEXT_DEPENDANTS)
         self.assertFalse(p["desktop_smoke"] or p["other_os"] or p["dependencies"])
+
+    def test_repository_scans_run_with_any_rust_change(self):
+        p = plan("push", ["crates/ide-contracts/src/lib.rs"], ref="refs/heads/feature")
+        self.assertIn("ide-toolchains", p["packages"].split())
+        p = plan("push", ["docs/docs/index.md"], ref="refs/heads/feature")
+        self.assertEqual(p["packages"], "")
 
     def test_draft_pull_request_relies_on_branch_push(self):
         p = plan("pull_request", ["crates/ide-text/src/lib.rs"], draft=True)
@@ -49,7 +56,7 @@ class Events(unittest.TestCase):
     def test_main_push_is_affected_smoke(self):
         p = plan("push", ["apps/desktop/src/app.rs"], ref="refs/heads/main")
         self.assertEqual(p["tier"], "main")
-        self.assertEqual(p["packages"], "axiom-desktop")
+        self.assertEqual(p["packages"], "axiom-desktop ide-toolchains")
         self.assertTrue(p["desktop_smoke"])
         self.assertFalse(p["other_os"])
         self.assertFalse(plan("push", ["docs/a.md"], ref="refs/heads/main")["docs"], "docs.yml publishes main")

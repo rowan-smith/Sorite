@@ -23,18 +23,22 @@ use ide_ai::edit::parse_edit_plan;
 use ide_ai::host::{AiHost, ContextRequest};
 use ide_ai::inline::{GhostKey, InlineLimits, clean_suggestion};
 use ide_ai::permission::{Operation, PathScope};
-use ide_ai::registry::{AiRegistry, Purpose, ResolvedRoute, default_factory};
+use ide_ai::registry::{AiRegistry, Purpose, ResolvedRoute, factory_for};
 use ide_ai::run::{RunId, RunKind, RunLimits, RunState, Runs, RunsLimits};
 use ide_ai::service::{AiJobId, AiService, Answer, Instruction, Prepared, SchedulerLimits};
 use ide_ai::workflows::{TaskKind, Workflows};
 use ide_ai::{AiError, AiEvent, ChatMessage};
 
 use crate::ai_tools::{AgentTools, ToolSession};
+
+#[path = "ai_interop.rs"]
+mod interop;
 use crate::config::{AI_HISTORY_BYTES, AI_HISTORY_TURNS, AiInlineSettings};
 use crate::documents::DocumentId;
 use crate::languages::provider::TaskAction;
 use crate::transaction::{ChangeTarget, EditProposal, FileChange, ProposalSource, TextChange};
 use crate::{Ide, Notice};
+pub use interop::{ExternalToolInfo, Interop, MAX_ACTIVITY};
 
 /// How long an inline opt-in lasts.
 pub const INLINE_GRANT: Duration = Duration::from_secs(12 * 60 * 60);
@@ -233,6 +237,8 @@ pub struct AiSession {
     job_runs: std::collections::HashMap<AiJobId, RunId>,
     /// The run of the current agent.
     agent_run: Option<RunId>,
+    /// Interoperability adapters and their runs.
+    interop: Interop,
     /// Produced by polling, until the frontend takes them (bounded).
     outputs: std::collections::VecDeque<AiOutput>,
     /// Moves whenever the state above may have changed.
@@ -278,6 +284,7 @@ impl AiSession {
             job_runs: std::collections::HashMap::new(),
             agent_run: None,
             outputs: std::collections::VecDeque::new(),
+            interop: Interop::default(),
             version: 0,
         }
     }
@@ -310,9 +317,14 @@ impl AiSession {
                 ));
             };
             let config = settings.to_config().map_err(|e| e.to_string())?;
-            let registry =
-                AiRegistry::new(config, default_factory(), Arc::new(ide_ai::process_env))
-                    .map_err(|e| e.to_string())?;
+            let providers = self.interop.model_providers.clone();
+            let registry = AiRegistry::with_providers(
+                config,
+                factory_for(providers.clone()),
+                Arc::new(ide_ai::process_env),
+                providers,
+            )
+            .map_err(|e| e.to_string())?;
             let wake = self.wake.clone();
             self.service = Some(AiService::new(
                 registry,
@@ -785,6 +797,9 @@ impl AiSession {
     /// agent, and advance the agent.
     /// Nothing to poll: no service, or no run in flight.
     pub fn idle(&self) -> bool {
+        if self.interop_busy() {
+            return false;
+        }
         self.service.is_none()
             || (self.runs.active().next().is_none()
                 && self.service.as_ref().is_some_and(|s| s.active_jobs() == 0))
@@ -832,6 +847,10 @@ impl AiSession {
 
     fn poll(&mut self, ide: &mut Ide, now: Instant) -> Vec<AiOutput> {
         let mut out = Vec::new();
+        for _ in self.runs.expire(now) {
+            self.changed();
+        }
+        self.interop_tick(ide, now);
         let Some(service) = &mut self.service else {
             return out;
         };
@@ -855,9 +874,6 @@ impl AiSession {
         }
         self.agent_tick(ide, now, &mut out);
         self.sync_agent_run();
-        for _ in self.runs.expire(now) {
-            self.changed();
-        }
         out
     }
 
@@ -970,6 +986,8 @@ impl AiSession {
             }
         }
         consider(self.inline.due.as_ref().map(|(t, _)| *t));
+        consider(self.interop_deadline(now));
+        consider(self.runs.next_deadline());
         next
     }
 

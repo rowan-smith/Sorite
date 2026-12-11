@@ -138,6 +138,11 @@ pub const BUNDLED_EXTENSIONS: &[&str] = &[
     include_str!("../../../extensions/cpp-language/extension.toml"),
 ];
 
+/// Longest key chord text [`Ide::set_keybinding`] accepts.
+const MAX_CHORD_BYTES: usize = 64;
+/// Most entries in `[keybindings]` [`Ide::set_keybinding`] adds.
+const MAX_KEYBINDINGS: usize = 1_000;
+
 /// Folders searched upwards from a file for a project root marker.
 const ROOT_SEARCH_DEPTH: usize = 8;
 /// Names read per folder when a marker is a file-name suffix.
@@ -3552,7 +3557,7 @@ impl Ide {
     fn commands_changed(&mut self) {
         let (keymap, _) = crate::keybindings::Keymap::build_with(
             &self.settings.keybindings,
-            &self.commands.extension_defaults(),
+            &self.commands.contributed_defaults(),
             |id| self.commands.get(id).is_some(),
         );
         self.commands.apply_keymap(&keymap);
@@ -3858,10 +3863,49 @@ impl Ide {
         &self.keymap
     }
 
+    /// Set the person's key for `command` in `[keybindings]` and save the
+    /// settings: `Some(chord)` binds it (taking the chord from any other
+    /// command), `Some("")` removes the command's default key, `None` drops
+    /// the override so the default comes back. The keymap is rebuilt, with
+    /// the usual notices for conflicts.
+    pub fn set_keybinding(&mut self, command: &str, chord: Option<&str>) -> Result<(), String> {
+        if self.commands.get(command).is_none() {
+            return Err(format!("unknown command `{command}`"));
+        }
+        let bindings = &mut self.settings.keybindings;
+        match chord.map(str::trim) {
+            None => {
+                if bindings.remove(command).is_none() {
+                    return Ok(());
+                }
+            }
+            Some(text) => {
+                let text = if text.is_empty() {
+                    String::new()
+                } else {
+                    if text.len() > MAX_CHORD_BYTES {
+                        return Err("the key is too long".into());
+                    }
+                    crate::keybindings::KeyChord::parse(text)?.to_string()
+                };
+                if bindings.len() >= MAX_KEYBINDINGS && !bindings.contains_key(command) {
+                    return Err("too many key bindings".into());
+                }
+                bindings.insert(command.to_owned(), text);
+            }
+        }
+        self.persist_settings();
+        self.rebuild_keymap();
+        self.mark(crate::invalidations::Invalidation::Registry {
+            registry: crate::invalidations::RegistryKind::Commands,
+        });
+        Ok(())
+    }
+
     fn rebuild_keymap(&mut self) {
         let (keymap, warnings) = crate::keybindings::Keymap::build_with(
             &self.settings.keybindings,
-            &self.commands.extension_defaults(),
+            &self.commands.contributed_defaults(),
             |id| self.commands.get(id).is_some(),
         );
         self.notices

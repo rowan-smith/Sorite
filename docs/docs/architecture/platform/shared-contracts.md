@@ -7,7 +7,7 @@ sidebar_label: Shared contracts
 
 :::info[Status]
 
-Proposed in ADRs [0050](../../adr/0050-platform-contracts-crate.md) to [0054](../../adr/0054-subsystem-ownership.md) and [0058](../../adr/0058-unified-proposals.md). Existing mechanisms are marked.
+Accepted in ADRs [0050](../../adr/0050-platform-contracts-crate.md) to [0054](../../adr/0054-subsystem-ownership.md) and [0058](../../adr/0058-unified-proposals.md). All ten pieces are **Existing** since Phase 3A (PF-002 to PF-015); what each package left out is listed in its section of the [validation ledger](../../roadmap/phase-3a-validation.md).
 
 :::
 

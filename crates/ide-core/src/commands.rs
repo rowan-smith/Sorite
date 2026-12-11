@@ -286,6 +286,14 @@ impl CommandDescriptor {
             },
         }
     }
+
+    /// A default key for this command. Like an extension's, it gives way
+    /// to a built-in default that uses the same chord (with a notice), and
+    /// the person's `[keybindings]` override it.
+    pub fn with_default_shortcut(mut self, chord: &str) -> Self {
+        self.meta.default_shortcut = Some(chord.to_owned());
+        self
+    }
 }
 
 /// What a command needs before it can run.
@@ -791,12 +799,20 @@ impl CommandRegistry {
         Availability::Available
     }
 
-    /// Default shortcuts of extension commands, for the keymap.
-    pub fn extension_defaults(&self) -> Vec<(String, String)> {
-        self.iter()
-            .filter(|c| matches!(c.source, CommandSource::Extension(_)))
-            .filter_map(|c| Some((c.id.clone(), c.meta.default_shortcut.clone()?)))
-            .collect()
+    /// Default shortcuts of frontend and extension commands, for the
+    /// keymap: frontend commands first, so on a clash between the two the
+    /// first-party key stays.
+    pub fn contributed_defaults(&self) -> Vec<(String, String)> {
+        let defaults = |frontend: bool| {
+            self.iter()
+                .filter(move |c| match c.source {
+                    CommandSource::Frontend(_) => frontend,
+                    CommandSource::Extension(_) => !frontend,
+                    CommandSource::BuiltIn => false,
+                })
+                .filter_map(|c| Some((c.id.clone(), c.meta.default_shortcut.clone()?)))
+        };
+        defaults(true).chain(defaults(false)).collect()
     }
 
     /// Show the effective shortcuts.
@@ -936,7 +952,7 @@ mod tests {
         assert_eq!(command.meta.menus, [MenuLocation::Palette]);
         assert_eq!(command.meta.category, "Extensions");
         assert_eq!(
-            registry.extension_defaults(),
+            registry.contributed_defaults(),
             [("ex.one/hi".to_owned(), "Ctrl+Alt+H".to_owned())]
         );
         let editor = CommandState {

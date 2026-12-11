@@ -172,11 +172,12 @@ impl Keymap {
         Self::build_with(overrides, &[], known)
     }
 
-    /// [`Keymap::build`] with extension commands' default keys, which give
-    /// way to built-in defaults using the same chord.
+    /// [`Keymap::build`] with frontend and extension commands' default
+    /// keys, which give way to built-in defaults (and to earlier entries)
+    /// using the same chord.
     pub fn build_with(
         overrides: &BTreeMap<String, String>,
-        extension_defaults: &[(String, String)],
+        contributed_defaults: &[(String, String)],
         known: impl Fn(&str) -> bool,
     ) -> (Self, Vec<String>) {
         let mut warnings = Vec::new();
@@ -184,7 +185,7 @@ impl Keymap {
             .iter()
             .map(|(c, k)| ((*c).to_owned(), KeyChord::parse(k).expect("valid defaults")))
             .collect();
-        for (command, chord) in extension_defaults {
+        for (command, chord) in contributed_defaults {
             match KeyChord::parse(chord) {
                 Ok(chord) => {
                     if let Some((other, _)) = by_command.iter().find(|(_, k)| **k == chord) {

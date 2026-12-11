@@ -174,8 +174,9 @@ fn a_declared_language_server_runs_after_consent_with_its_program_shown() {
     let f = fixture();
     let program = install_tool(&f.tools, "fake-ls", "ide-languages", "ide-fake-lsp");
     let args_file = f.tools.join("args.txt");
+    // A TOML literal string: a Windows path's backslashes are not escapes.
     let args = format!(
-        r#""--record-args", "{}", "$(touch pwned)", "a;b|c""#,
+        r#""--record-args", '{}', "$(touch pwned)", "a;b|c""#,
         args_file.display()
     );
     install_extension(&f, &manifest(&args, ""));

@@ -53,6 +53,8 @@ In the **AI** menu and the command palette. Each builds its context through the 
 | Explain Prediction | the same snapshot | words |
 | Suggest Fix from Debugger | the snapshot and the code around the caret | edit proposal with a regression test |
 
+The commands are **workflows**: data entries (an instruction, a context recipe, an answer kind and a tool allow-list) in a registry the core's AI session holds. Later features add entries; none adds code paths. A snapshot test keeps the built-in entries' prompts and recipes byte-identical.
+
 When a source is unavailable the command says why instead of sending less than it claims; a request left with nothing to share says "Nothing to send" and the reason (it is not a provider error). Review Changes always explains that this version has no version-control integration. The debugger commands need their own permission (see [Debugger assistance](#debugger-assistance)).
 
 ### Edit proposals
@@ -294,6 +296,31 @@ The editor has no version-control integration until Phase 3, so `.gitignore` is 
 ### Conversation history
 
 Earlier turns can be sent with a follow-up question. History is bounded (turns and bytes) and redacted before it is stored. It is kept in memory unless `[ai] keep_history = true`, which writes it to `ai-history.json` in the configuration folder, readable only by you. Clearing history deletes the file. Context items are never stored.
+
+## Runs and the AI session
+
+The core owns the AI session (`Ide::ai`) and polls it with everything else; frontends read its state and send intents, and hold no session of their own. Every chat answer, workflow, edit, inline suggestion and agent run is a **run** in one table with typed states:
+
+```mermaid
+stateDiagram-v2
+  [*] --> Queued
+  [*] --> AwaitingApproval: a request preview
+  Queued --> Running
+  Running --> AwaitingApproval: plan, task or proposal
+  Running --> AwaitingTool
+  AwaitingApproval --> Running
+  AwaitingTool --> Running
+  Running --> Completed
+  Queued --> Cancelled
+  Running --> Cancelled
+  AwaitingApproval --> Cancelled
+  AwaitingTool --> Cancelled
+  Running --> Failed
+```
+
+A terminal state is final, so a late event cannot revive a cancelled run. Each run has limits on turns, tool calls, bytes and time, and the table bounds runs in flight (eight). Observers receive a bounded summary after each change and cannot modify a run.
+
+Model providers, agents and workflows are registries ([AI platform](./platform/ai-platform.md#registration)). A provider `kind` in the settings names a registered entry; the four built-in kinds are entries like any other.
 
 ## Permissions and grants
 
