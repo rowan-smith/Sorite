@@ -1,6 +1,7 @@
 //! B3: editing goes through the core, and the view never diverges from it.
 
 use std::cell::RefCell;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use ide_core::config::ConfigPaths;
@@ -317,4 +318,61 @@ fn line_operations_go_through_the_core_as_one_undo_step() {
     assert_eq!(rig.text(), "one\ntwo\nthree");
     let heads: Vec<_> = view.selections().iter().map(|s| s.head).collect();
     assert_eq!(heads, vec![Pos::new(1, 1), Pos::new(2, 2)]);
+}
+
+#[test]
+fn folds_follow_their_block_through_edits() {
+    use ide_workbench::model::folding::{self, FoldCommand, Folding};
+    let text = "fn a() {\n    one\n    two\n}\nfn b() {\n    three\n}\n";
+    let mut rig = rig("folds", text, "");
+    let mut view = View::new();
+    let mut folding = Folding::default();
+    folding.update(&mut rig.ide, rig.id, std::time::Instant::now());
+    view.set_selections(vec![Sel::caret(Pos::new(1, 2))]);
+    {
+        let src = CoreSource {
+            ide: &rig.ide,
+            id: rig.id,
+            cache: &rig.cache,
+        };
+        // The caret's block folds under its header; the caret moves out.
+        folding.run(&mut view, &src, 4, FoldCommand::Fold);
+    }
+    assert_eq!(view.folds(), &[Range { start: 1, end: 3 }]);
+    assert_eq!(view.selections()[0].head.line, 0);
+    let rev = rig.ide.document(rig.id).unwrap().revision().0;
+    let marks = folding::fold_offsets(&rig.ide, rig.id, view.folds());
+    // A line added above and text typed at the end of the header: the
+    // fold stays on its block.
+    view.set_selections(vec![Sel::caret(Pos::new(0, 0))]);
+    rig.act(&mut view, Action::Text("// x".into()), &mut []);
+    rig.act(&mut view, Action::Newline, &mut []);
+    let at_header_end = Sel::caret(Pos::new(1, 8));
+    view.set_selections(vec![at_header_end]);
+    doc::push_selections(&mut rig.ide, rig.id, &view);
+    rig.act(&mut view, Action::Text(" ".into()), &mut []);
+    assert!(rig.text().starts_with("// x\nfn a() { \n    one"));
+    let mapped = folding::map_folds(&mut rig.ide, rig.id, rev, marks);
+    assert_eq!(mapped, vec![2..4]);
+    // Fold All folds every top-level block; Unfold All opens them.
+    view.set_folds(mapped);
+    folding.update(&mut rig.ide, rig.id, std::time::Instant::now());
+    {
+        let src = CoreSource {
+            ide: &rig.ide,
+            id: rig.id,
+            cache: &rig.cache,
+        };
+        folding.run(&mut view, &src, 4, FoldCommand::FoldAll);
+        assert_eq!(view.folds(), &[2..4, 6..7]);
+        folding.run(&mut view, &src, 4, FoldCommand::UnfoldAll);
+        assert!(view.folds().is_empty());
+    }
+    // A fold whose lines were deleted is dropped.
+    let rev = rig.ide.document(rig.id).unwrap().revision().0;
+    let marks = folding::fold_offsets(&rig.ide, rig.id, &[Range { start: 6, end: 7 }]);
+    view.set_selections(vec![Sel::new(Pos::new(5, 0), Pos::new(7, 0))]);
+    doc::push_selections(&mut rig.ide, rig.id, &view);
+    rig.act(&mut view, Action::Backspace, &mut []);
+    assert!(folding::map_folds(&mut rig.ide, rig.id, rev, marks).is_empty());
 }

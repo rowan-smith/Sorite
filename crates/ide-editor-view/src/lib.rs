@@ -12,6 +12,7 @@ mod atlas;
 mod layout;
 mod lines;
 pub mod raster;
+pub mod structure;
 pub mod testing;
 mod view;
 
@@ -126,6 +127,9 @@ pub enum MarkShape {
     Arrow,
     /// One character (a predicted step, a failure).
     Glyph(char),
+    /// A fold marker: a chevron pointing down (`true`, open) or at the
+    /// text (folded).
+    Chevron(bool),
 }
 
 /// A gutter mark. `column` is the mark column, counted from the left

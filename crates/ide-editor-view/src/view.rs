@@ -477,6 +477,46 @@ impl View {
         &self.folds
     }
 
+    /// Fold lines `header + 1..=end` under `header`. Carets inside move to
+    /// the end of the header line.
+    pub fn fold(&mut self, header: usize, end: usize) {
+        if end <= header {
+            return;
+        }
+        let mut folds = self.folds.clone();
+        folds.push(header + 1..end + 1);
+        self.set_folds(folds);
+    }
+
+    /// The fold under `header`, if that line is folded.
+    pub fn fold_under(&self, header: usize) -> Option<Range<usize>> {
+        self.folds.iter().find(|r| r.start == header + 1).cloned()
+    }
+
+    /// Unfold the fold under `line` or hiding it. Returns whether one was.
+    pub fn unfold(&mut self, line: usize) -> bool {
+        let before = self.folds.len();
+        self.folds
+            .retain(|r| r.start != line + 1 && !r.contains(&line));
+        self.folds.len() != before
+    }
+
+    /// Unfold everything.
+    pub fn unfold_all(&mut self) {
+        self.folds.clear();
+    }
+
+    /// Lines of the carets, primary first, each once.
+    pub fn caret_lines(&self) -> Vec<usize> {
+        let mut out: Vec<usize> = Vec::new();
+        for s in &self.sels {
+            if !out.contains(&s.head.line) {
+                out.push(s.head.line);
+            }
+        }
+        out
+    }
+
     /// Inline completion shown after the primary caret (its first line).
     pub fn set_ghost(&mut self, ghost: Option<String>) {
         self.ghost = ghost.filter(|g| !g.is_empty());
@@ -494,6 +534,14 @@ impl View {
     /// [`crate::Mark`]s.
     pub fn set_mark_columns(&mut self, columns: u8) {
         self.mark_cols = columns;
+    }
+
+    /// The gutter mark column under `x` (view pixels), as marks are
+    /// painted: each column one character wide after a quarter-character
+    /// margin. `None` outside the mark columns.
+    pub fn mark_column_at(&self, sh: &Shared, x: f32) -> Option<u8> {
+        let col = (x / sh.char_w - 0.25).floor();
+        (col >= 0.0 && col < f32::from(self.mark_cols)).then_some(col as u8)
     }
 
     /// Width of the gutter in view pixels, as of the last frame.
@@ -2223,6 +2271,35 @@ impl View {
                     let len = (r - mid.abs()) * 1.6;
                     row(dy, cx - r * 0.8, cx - r * 0.8 + len);
                     dy += 1.0;
+                }
+            }
+            MarkShape::Chevron(open) => {
+                // Two strokes of one pixel, `r` long: a "v" or a ">".
+                let span = (r * 0.6).round().max(2.0);
+                let mut i = -span;
+                while i <= span {
+                    let k = span - i.abs();
+                    if open {
+                        // "v": the middle column lowest.
+                        let y0 = cy - span * 0.5 + k;
+                        scene.above.push(Rect {
+                            x: cx + i,
+                            y: y0,
+                            w: 1.0,
+                            h: 1.0,
+                            color: m.color,
+                        });
+                    } else {
+                        let x0 = cx - span * 0.5 + k;
+                        scene.above.push(Rect {
+                            x: x0,
+                            y: cy + i,
+                            w: 1.0,
+                            h: 1.0,
+                            color: m.color,
+                        });
+                    }
+                    i += 1.0;
                 }
             }
             MarkShape::Glyph(c) => {

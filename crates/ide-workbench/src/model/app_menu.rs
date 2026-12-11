@@ -114,6 +114,16 @@ pub fn structure() -> Vec<Node> {
                 C("view.togglePinEditor"),
                 C("view.reopenClosedEditor"),
                 S,
+                M(
+                    "Folding",
+                    vec![
+                        C("editor.fold"),
+                        C("editor.unfold"),
+                        C("editor.foldAll"),
+                        C("editor.unfoldAll"),
+                    ],
+                ),
+                S,
                 C(ids::TOGGLE_THEME),
                 M("Theme", vec![Node::Themes]),
                 C(ids::MANAGE_EXTENSIONS),

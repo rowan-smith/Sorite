@@ -10,7 +10,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 **Native state:** *working* means the native application reaches it from the model or the core; *partial* means it is reached but drawn by the egui application's own older view or only part of it is there; *missing* means the native application has no entry point yet. Every registered command is also reached from the command palette, which becomes Search Everywhere's actions (UI-005).
 
-Totals: 144 working, 27 partial, 30 missing.
+Totals: 148 working, 27 partial, 30 missing.
 
 ## Commands
 
@@ -187,6 +187,10 @@ Totals: 144 working, 27 partial, 30 missing.
 | Application Menu | `app.menu` | toolbar | none (native shell only) | working | Toolbar: Sorite mark and menu button | UI-005 |
 | Next Editor | `app.nextTab` | palette, application menu, key | palette, main menu, key | working | Editor tabs: keys | UI-007 |
 | Previous Editor | `app.previousTab` | palette, application menu, key | palette, main menu, key | working | Editor tabs: keys | UI-007 |
+| Fold | `editor.fold` | palette, application menu, key, gutter | none (native shell only) | working | Editor: gutter and keys; View > Folding | NF-013 |
+| Fold All | `editor.foldAll` | palette, application menu, key, gutter | none (native shell only) | working | Editor: gutter and keys; View > Folding | NF-013 |
+| Unfold | `editor.unfold` | palette, application menu, key, gutter | none (native shell only) | working | Editor: gutter and keys; View > Folding | NF-013 |
+| Unfold All | `editor.unfoldAll` | palette, application menu, key, gutter | none (native shell only) | working | Editor: gutter and keys; View > Folding | NF-013 |
 | Open Markdown Preview | `markdown.preview` | none | page command (palette) | missing | Editor workspace: Markdown preview tab | NF-021 |
 | Command Palette | `view.commandPalette` | palette, application menu, key | palette, main menu, key | working | Search Everywhere: actions (one picker) | UI-005 |
 | Toggle Distraction-Free Mode | `view.distractionFree` | palette, application menu | page command (palette) | working | Application menu: View | UI-005 |

@@ -302,6 +302,34 @@
    "package": "NF-013",
    "note": "CodeMirror's keys and behaviour; every caret's lines, one undo step"
   },
+  "editor.fold": {
+   "native": "working",
+   "native_entry": "palette, application menu, key, gutter",
+   "place": "Editor: gutter and keys; View > Folding",
+   "package": "NF-013",
+   "note": "CodeMirror's fold key Ctrl+Shift+[ (kept by the editor: the key map has no bracket keys yet); server ranges, else indentation"
+  },
+  "editor.foldAll": {
+   "native": "working",
+   "native_entry": "palette, application menu, key, gutter",
+   "place": "Editor: gutter and keys; View > Folding",
+   "package": "NF-013",
+   "note": "CodeMirror's fold key Ctrl+Alt+[ (kept by the editor: the key map has no bracket keys yet); server ranges, else indentation"
+  },
+  "editor.unfold": {
+   "native": "working",
+   "native_entry": "palette, application menu, key, gutter",
+   "place": "Editor: gutter and keys; View > Folding",
+   "package": "NF-013",
+   "note": "CodeMirror's fold key Ctrl+Shift+] (kept by the editor: the key map has no bracket keys yet); server ranges, else indentation"
+  },
+  "editor.unfoldAll": {
+   "native": "working",
+   "native_entry": "palette, application menu, key, gutter",
+   "place": "Editor: gutter and keys; View > Folding",
+   "package": "NF-013",
+   "note": "CodeMirror's fold key Ctrl+Alt+] (kept by the editor: the key map has no bracket keys yet); server ranges, else indentation"
+  },
   "editor.moveLineDown": {
    "native": "working",
    "native_entry": "palette, application menu, key",

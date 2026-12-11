@@ -18,6 +18,7 @@ pub mod explorer;
 pub mod file_icons;
 pub mod files;
 pub mod focus;
+pub mod folding;
 pub mod geometry;
 pub mod history;
 pub mod icons;
