@@ -757,9 +757,16 @@ fn the_editor_context_menu_runs_language_and_clipboard_commands() {
     h.step();
     h.step();
     // Titles, shortcuts and order from the registry and the key map.
-    h.get_by_label("Go to Definition F12");
-    h.get_by_label("Rename Symbol… F2");
-    h.get_by_label("Find References Shift+F12").click();
+    let key = |text: &str| {
+        ide_workbench::keys::label(
+            &ide_core::keybindings::KeyChord::parse(text).unwrap(),
+            ide_workbench::keys::Platform::current(),
+        )
+    };
+    h.get_by_label(&format!("Go to Definition {}", key("F12")));
+    h.get_by_label(&format!("Rename Symbol… {}", key("F2")));
+    h.get_by_label(&format!("Find References {}", key("Shift+F12")))
+        .click();
     h.step();
     assert_eq!(h.state().ide.document(id).unwrap().selection.head, 31);
     wait_until(&mut h, "the references of `helper`", |app| {
