@@ -3,12 +3,7 @@
 
 use ide_workbench::lint::{Allowed, check};
 
-const ALLOWED: &[Allowed] = &[Allowed {
-    file: "slice.rs",
-    token: "std::fs",
-    reason: "the experiment's comparison slice: its file tree reads folders and its memory probe reads /proc",
-    removed_by: "NF-011 (the shell replaces the slice) and NF-012 (the Explorer reads the core)",
-}];
+const ALLOWED: &[Allowed] = &[];
 
 #[test]
 fn the_workbench_model_reaches_files_only_through_the_core() {

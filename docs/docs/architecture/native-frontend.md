@@ -154,7 +154,42 @@ flowchart LR
 | `focus` | Focus regions (docks, editor groups, status bar), F6 cycling over visible regions, focus history, and one modal (menu, palette or dialog) that traps focus and returns it | 16 history entries |
 | `events` | Routes the core's typed invalidations (PF-004) to views and to the shell (command list, status, closed documents) | The core's coalesced batch |
 
-Some views have no core event yet: Development Environment, Output, and References (which shows its own request's result). They pull when shown. `events::WITHOUT_EVENTS` lists them, and a test fails if a view has neither an event nor a listed reason. The core does not mark `DocumentClosed` yet, so the workbench forgets tabs of documents it closed itself. Both gaps are requests to the Phase 3 queue (NF-R3 in the [ledger](../roadmap/native-frontend-validation.md#requests-for-shared-crate-changes)).
+Every view has a core event except References, which shows the result of its own request (`events::WITHOUT_EVENTS`; a test fails if a view has neither an event nor a listed reason). Development Environment follows `Toolchains`, and Output follows `Output { channel }` and the output-channel registry (PF-011). The core marks `DocumentClosed`, and the shell forgets the tabs of a document the core closed on its own (PF-010). These were the NF-R3 requests in the [ledger](../roadmap/native-frontend-validation.md#requests-for-shared-crate-changes); the polling adapters are gone.
+
+## Shell
+
+The native application draws the shell from the model (NF-011). `ide_workbench::model::shell::Shell` owns everything the frame decides: the layout of the open workspace, the editor groups, the closed-file list, focus, the set of built views and the open picker. `apps/desktop/src/shell_ui.rs` draws it with egui and forwards input. egui keeps no state that the model does not also own: panel sizes are copied back into the layout after a drag, and a size egui remembers from another layout is dropped.
+
+```mermaid
+flowchart TB
+  subgraph frame[Window]
+    top[Menu bar and run toolbar]
+    lr[Left rail] --- ld[Left dock]
+    ld --- groups[Editor groups: tab strip and editor per group]
+    groups --- rd[Right dock]
+    rd --- rr[Right rail]
+    groups --- bd[Bottom dock: panel tabs]
+    status[Status bar]
+  end
+  shell[model::shell::Shell] --> frame
+  pal[model::palette] --> frame
+  st[model::status] --> status
+  out[model::output] --> bd
+```
+
+| Part | Model | Notes |
+|---|---|---|
+| Rails and docks | `views` and `layouts` through `Shell` | Three docks with splitters. Show, hide, move, reorder, reset and distraction-free run as commands (`view.*`), so the palette, menus and keys share one path. A view is offered only when the core's presentation registry says its conditions hold (`shell::offered`). The layout is saved per workspace in the core's `workbench.toml` (the same file and view ids as the WebView workbench), after the pointer is released |
+| Editor groups | `tabs::Groups<DocumentId>` | Pin, reorder, drag within and between groups, close, reopen closed (20), split (8 groups), next and previous. Closing a tab closes the document in the core only when no other group shows it. A tab strip's overflow menu lists every tab |
+| Pickers | `palette::Palette` | One modal picker for commands, quick open (files, and `#` for workspace symbols, asked 150 ms after the last key) and choices. At most 50 rows; a query is cut at 512 bytes. The picker traps focus and returns it to the editor |
+| Status bar | `status::entries` | The core's presentation registry orders the items (side, priority, id). Each built-in item is filled from the core: trust, sharing, profile, version control, caret, language, language service, generated file, editing settings, schema, saved state, revision, and the folder's target connection. Items with a command run it through the core. Items whose text comes from a capability wait for NF-022 |
+| Output | `output::OutputView` | Reads the core's output channels incrementally (`Ide::output_since`, at most four pages a pull, trimmed to the core's line bound) and adds a Workbench channel for this window's own messages (200 lines) |
+| Run toolbar | Commands | Debug or Continue, Pause, Stop, Test and Build call the existing task and debug commands |
+
+User text in the shell (tab titles, the path in a tab's tooltip, status bar text) is laid out by the editor view's layout (`ide_editor_view::Shared::label`), not by egui's text engine, so it has the editor's shaping, font fallback, emoji and bidirectional text. A label is one row, at most 1,024 characters are shaped, control characters show as spaces, and text wider than its room ends in an ellipsis. Labels share the layout cache and its bound. Fixed interface words (menu names, view titles) stay with the toolkit.
+
+Accessibility: every control has a role and a name. Editor and panel tabs report `selected`, rail buttons and status items are buttons, the picker is a combo box with list-box options, and tabs have a named close button. `apps/desktop/src/shell_tests.rs` walks the tree, drives the shell from the keyboard and pointer, and keeps a scene snapshot (the tree and the large filled areas) in a dark and a light theme.
+
 
 ## Workspace service boundary
 
@@ -195,4 +230,4 @@ This table lists what in the core and the application assumes a workspace on thi
 
 ## What is not yet here
 
-The workbench around the editor is still the egui application's own (NF-011 replaces it), the application does not use the workbench model yet (NF-011 builds the shell on it; the experiment's slice model in `ide_workbench::workbench` goes then), and nothing in the native application talks to a preview host (NF-021). See [known limitations](../roadmap/limitations.md#native-workbench-in-progress).
+Most views inside the shell are still the egui application's own, and draw names with the toolkit; they move to the model and to editor-view labels in NF-012 to NF-017. There is no native macOS menu bar, popups stay inside the window, and nothing in the native application talks to a preview host (NF-021). See [known limitations](../roadmap/limitations.md#native-workbench-in-progress).
