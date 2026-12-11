@@ -255,6 +255,14 @@ pub struct SourceAnchor {
     pub document_line: u32,
 }
 
+/// Addresses `start..end` of the image, shown by `document`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddressRange {
+    pub start: u64,
+    pub end: u64,
+    pub document: String,
+}
+
 /// What one inspection found.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Inspection {
@@ -269,6 +277,9 @@ pub struct Inspection {
     pub warnings: Vec<String>,
     /// Source lines and where they appear (bounded like mappings).
     pub anchors: Vec<SourceAnchor>,
+    /// Machine-code ranges and the document that shows them (native
+    /// code; bounded like items).
+    pub ranges: Vec<AddressRange>,
     /// A limit was reached: the lists are incomplete.
     pub truncated: bool,
 }
@@ -306,6 +317,10 @@ pub struct VirtualDocument {
     pub unmapped: Option<String>,
     /// The text was cut at [`Limits::max_document_bytes`].
     pub truncated: bool,
+    /// Machine-code address of each instruction line, sorted by line
+    /// (native disassembly; empty otherwise). The way from a debugger's
+    /// instruction pointer to a line.
+    pub addresses: Vec<(u32, u64)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -349,6 +364,11 @@ impl Inspection {
                 "the result has {} source anchors, more than allowed",
                 self.anchors.len()
             )));
+        }
+        if self.ranges.len() > limits.max_items || self.ranges.iter().any(|r| r.start >= r.end) {
+            return Err(ArtifactError::Provider(
+                "the result's address ranges are too many or empty".into(),
+            ));
         }
         let items = self.nodes.len() + self.symbols.len() + self.documents.len();
         if items > limits.max_items.saturating_mul(3) || self.summary.len() > limits.max_items {
@@ -394,6 +414,14 @@ impl VirtualDocument {
         {
             return Err(ArtifactError::Provider(
                 "the document's mappings are out of order or past its end".into(),
+            ));
+        }
+        if self.addresses.len() > limits.max_mappings
+            || self.addresses.windows(2).any(|w| w[0].0 >= w[1].0)
+            || self.addresses.iter().any(|(l, _)| *l == 0 || *l > lines)
+        {
+            return Err(ArtifactError::Provider(
+                "the document's addresses are too many, out of order or past its end".into(),
             ));
         }
         Ok(())

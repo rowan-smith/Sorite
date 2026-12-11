@@ -538,6 +538,7 @@ impl ArtifactProvider for ArchiveProvider {
                     mappings: Vec::new(),
                     unmapped: None,
                     truncated,
+                    addresses: Vec::new(),
                 });
             }
             data = Cow::Owned(read);

@@ -40,6 +40,10 @@ Direct dependencies with a security or platform role:
 | `ureq` (`ide-process`, feature `outbound`) | MIT OR Apache-2.0 | The one outbound HTTP client (PF-012), used only inside `ide_process::outbound`; crates that make requests enable the feature. `deny.toml` bans other client crates (`reqwest`, `hyper` and others), allowing Tauri's own `reqwest` and `hyper` only as Tauri's dependencies. |
 | `flate2`, `tar` (`ide-toolchains`) | MIT OR Apache-2.0 | Read `.tar.gz` tool archives. `flate2` was already in the tree through `ureq`. Sorite reads entries itself (it never uses `tar`'s own unpack) to enforce its path, link and size rules. |
 | `zip` (`ide-toolchains`) | MIT | Read `.zip` tool archives (Windows builds), Deflate only, default features off. |
+| `object`, `gimli`, `addr2line` (`ide-artifacts-native`) | MIT OR Apache-2.0 | Read ELF, PE/COFF and Mach-O files and their DWARF line tables for the native inspector (Phase 3 024). The gimli-rs readers used by the Rust standard library's backtraces; read-only features, default features off. |
+| `iced-x86` (`ide-artifacts-native`) | MIT | x86 and x86-64 instruction decoder (decoder and Intel formatter only). Complete and maintained; safe Rust. |
+| `yaxpeax-arm`, `yaxpeax-arch` (`ide-artifacts-native`) | 0BSD | AArch64 instruction decoder. 0BSD is a public-domain-equivalent permissive licence. |
+| `rustc-demangle`, `cpp_demangle` (`ide-artifacts-native`) | MIT OR Apache-2.0 | Demangle Rust (legacy and v0) and Itanium C++ symbol names; `cpp_demangle` with default features off. |
 | `rustix` (`ide-core`, `ide-process`, Unix only) | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | Safe wrappers for `O_NOFOLLOW`/`O_NONBLOCK` opens, Linux `renameat2` exchange, process-group signals and `waitid(WNOWAIT)`, so the workspace keeps `unsafe_code = "forbid"`. Already in the tree through `tempfile`. |
 
 ### WebView candidate (`apps/desktop-web`)

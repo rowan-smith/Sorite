@@ -315,7 +315,7 @@ jobs:
       - name: Install pnpm and typescript-language-server
         run: npm install --global pnpm@10.34.10 typescript-language-server@5.3.0 typescript@5.9.3
       - name: Install C and C++ tools (CMake, Ninja, Meson, GoogleTest, clangd)
-        run: sudo apt-get install --yes cmake ninja-build meson libgtest-dev clangd-18
+        run: sudo apt-get install --yes cmake ninja-build meson libgtest-dev clangd-18 clang-18 llvm-18
       - name: Install debug adapters (lldb-dap, netcoredbg)
         run: |
           sudo apt-get install --yes lldb-18
@@ -346,12 +346,17 @@ jobs:
       # Debug adapters are downloaded once and kept (Maven Central answers
       # shared runners with HTTP 429 at times); the checksums are checked
       # on every run.
-      - name: Cache debug adapter downloads
-        uses: actions/cache@v4
+      # Restored and saved separately: a cache step saves only when the
+      # whole job passes, and an older key still holds the earlier jars.
+      - name: Restore debug adapter downloads
+        id: adapters
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/sorite-ci/adapters
           key: debug-adapters-java-debug-0.53.1-js-debug-1.105.0-vineflower-1.12.0
+          restore-keys: debug-adapters-
       - name: Install the java-debug plugin 0.53.1 for JDT LS (checksum pinned)
+        id: java-debug
         run: |
           mkdir -p ~/.cache/sorite-ci/adapters "$RUNNER_TEMP/java-debug"
           jar=~/.cache/sorite-ci/adapters/com.microsoft.java.debug.plugin-0.53.1.jar
@@ -361,6 +366,9 @@ jobs:
           cp "$jar" "$RUNNER_TEMP/java-debug/"
           echo "JAVA_DEBUG_HOME=$RUNNER_TEMP/java-debug" >> "$GITHUB_ENV"
       - name: Install js-debug 1.105.0 (the js-debug-dap release, checksum pinned)
+        # Each adapter installs even when an earlier download failed.
+        id: js-debug
+        if: ${{ !cancelled() }}
         run: |
           mkdir -p ~/.cache/sorite-ci/adapters "$RUNNER_TEMP/js-debug"
           archive=~/.cache/sorite-ci/adapters/js-debug-dap-v1.105.0.tar.gz
@@ -373,6 +381,8 @@ jobs:
       # Vineflower (Apache-2.0), the optional Java decompiler of 023, as the
       # `vineflower` command a person would install.
       - name: Install Vineflower 1.12.0 (checksum pinned)
+        id: vineflower
+        if: ${{ !cancelled() }}
         run: |
           mkdir -p ~/.cache/sorite-ci/adapters "$RUNNER_TEMP/vineflower/bin"
           jar=~/.cache/sorite-ci/adapters/vineflower-1.12.0.jar
@@ -380,9 +390,23 @@ jobs:
             https://repo1.maven.org/maven2/org/vineflower/vineflower/1.12.0/vineflower-1.12.0.jar
           echo "1dfcfe974395734fa467ce620661c7623d05ba83670de0529b1fbd63ff548b9d  $jar" | sha256sum -c -
           cp "$jar" "$RUNNER_TEMP/vineflower/vineflower.jar"
-          printf '#!/bin/sh\nexec java -jar "%s" "$@"\n' "$RUNNER_TEMP/vineflower/vineflower.jar" > "$RUNNER_TEMP/vineflower/bin/vineflower"
+          # Tools run with a minimal environment in which `java` was not
+          # found (run 48824505819); JAVA_ variables are kept, so the
+          # wrapper finds Java through JAVA_HOME.
+          printf '#!/bin/sh\nexec "${JAVA_HOME:-/usr}/bin/java" -jar "%s" "$@"\n' "$RUNNER_TEMP/vineflower/vineflower.jar" > "$RUNNER_TEMP/vineflower/bin/vineflower"
           chmod +x "$RUNNER_TEMP/vineflower/bin/vineflower"
           echo "$RUNNER_TEMP/vineflower/bin" >> "$GITHUB_PATH"
+      - name: Save debug adapter downloads
+        # Only a complete set is saved.
+        if: >-
+          ${{ !cancelled() && steps.adapters.outputs.cache-hit != 'true'
+          && steps.java-debug.outcome == 'success' && steps.js-debug.outcome == 'success'
+          && steps.vineflower.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/sorite-ci/adapters
+          key: debug-adapters-java-debug-0.53.1-js-debug-1.105.0-vineflower-1.12.0
       # Maven Central rate-limits shared runners (HTTP 429 seen on eee71b9):
       # keep the artefacts the Java tests download between runs.
       - name: Cache Maven and Gradle downloads
@@ -416,7 +440,9 @@ jobs:
       - name: Python vertical slice against a real interpreter and Pyright
         # Each slice reports even when an earlier one failed.
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p ide-core --test python_real -- --ignored
+        run: |
+          cargo test --locked -p ide-core --test python_real -- --ignored
+          cargo test --locked -p ide-lang-python --test bytecode_real -- --ignored
       - name: Java vertical slice against a real JDK, Maven, Gradle and JDT LS
         # Each slice reports even when an earlier one failed.
         if: ${{ !cancelled() }}
@@ -430,6 +456,7 @@ jobs:
         run: |
           cargo test --locked -p ide-core --test javascript_real -- --ignored --test-threads=1
           cargo test --locked -p ide-lang-javascript --test predict_real -- --ignored
+          cargo test --locked -p ide-lang-javascript --test generated_real -- --ignored
       - name: Run configurations against .NET and Node.js (API + TypeScript frontend compound)
         if: ${{ !cancelled() }}
         env:
@@ -441,6 +468,11 @@ jobs:
         run: |
           cargo test --locked -p ide-core --test cpp_real -- --ignored --test-threads=1
           cargo test --locked -p ide-lang-cpp --test predict_real -- --ignored
+      - name: Native binaries and compiler listings against llvm-objdump, clang and GCC
+        if: ${{ !cancelled() }}
+        env:
+          LLVM_OBJDUMP: llvm-objdump-18
+        run: cargo test --locked -p ide-artifacts-native --test native_real -- --ignored
       - name: Managed installs from the bundled catalogue (Node.js, .NET SDK)
         # Real downloads from the vendors, verified, then discovered (013C).
         if: ${{ !cancelled() }}

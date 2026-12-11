@@ -142,7 +142,7 @@ class Impact(unittest.TestCase):
         self.assertEqual(sorted(ci.dependants(WS, {"axiom-perf"})), ["axiom-perf"])
         # The shared contract crate is a leaf under most of the workspace.
         self.assertEqual(sorted(ci.dependants(WS, {"ide-contracts"})),
-                         ["axiom-desktop", "axiom-perf", "ide-ai", "ide-artifacts", "ide-contracts", "ide-core", "ide-debug",
+                         ["axiom-desktop", "axiom-perf", "ide-ai", "ide-artifacts", "ide-artifacts-native", "ide-contracts", "ide-core", "ide-debug",
                           "ide-extensions", "ide-lang-cpp", "ide-lang-dotnet", "ide-lang-java", "ide-lang-javascript", "ide-lang-python", "ide-lang-rust",
                           "ide-language-api", "ide-languages", "ide-process", "ide-schemas", "ide-terminal",
                           "ide-toolchains", "ide-vcs", "ide-workbench"])
@@ -151,11 +151,16 @@ class Impact(unittest.TestCase):
                          ["axiom-desktop", "axiom-perf", "ide-core", "ide-lang-cpp", "ide-lang-dotnet",
                           "ide-lang-java", "ide-lang-javascript", "ide-lang-python", "ide-lang-rust", "ide-language-api",
                           "ide-languages", "ide-schemas", "ide-workbench"])
-        # The artifact contract sits under the .NET and Java modules (their
-        # inspectors), the registry and the core.
+        # The artifact contract sits under the .NET, Java, JavaScript and Python
+        # modules (their inspectors and listings), the native inspector, the
+        # registry and the core.
         self.assertEqual(sorted(ci.dependants(WS, {"ide-artifacts"})),
-                         ["axiom-desktop", "axiom-perf", "ide-artifacts", "ide-core", "ide-lang-dotnet",
-                          "ide-lang-java", "ide-languages", "ide-schemas", "ide-workbench"])
+                         ["axiom-desktop", "axiom-perf", "ide-artifacts", "ide-artifacts-native", "ide-core",
+                          "ide-lang-dotnet", "ide-lang-java", "ide-lang-javascript", "ide-lang-python",
+                          "ide-languages", "ide-schemas", "ide-workbench"])
+        # The native inspector sits under the core only.
+        self.assertEqual(sorted(ci.dependants(WS, {"ide-artifacts-native"})),
+                         ["axiom-desktop", "axiom-perf", "ide-artifacts-native", "ide-core", "ide-workbench"])
         # An ecosystem crate affects only the registry and what sits above it.
         self.assertEqual(sorted(ci.dependants(WS, {"ide-lang-rust"})),
                          ["axiom-desktop", "axiom-perf", "ide-core", "ide-lang-rust",

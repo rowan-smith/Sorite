@@ -337,4 +337,15 @@ fn sniffing_and_companions() {
         head: b"PK\x03\x04"
     }));
     assert_eq!(p.companions("Fix.dll"), ["Fix.pdb"]);
+    // A PE image without a CLI header (a native DLL) is left to the
+    // native inspector.
+    let mut native = head[..512].to_vec();
+    let pe = u32::from_le_bytes(native[0x3c..0x40].try_into().unwrap()) as usize;
+    let magic = u16::from_le_bytes(native[pe + 24..pe + 26].try_into().unwrap());
+    let cli = pe + 24 + if magic == 0x20b { 112 } else { 96 } + 14 * 8;
+    native[cli..cli + 8].fill(0);
+    assert!(!p.sniff(&Probe {
+        name: "native.dll",
+        head: &native
+    }));
 }
