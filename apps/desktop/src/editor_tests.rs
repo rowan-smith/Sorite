@@ -7,6 +7,7 @@ use eframe::egui::accesskit::Role;
 use egui_kittest::kittest::NodeT;
 use ide_core::text::{EditCommand, Selection};
 use ide_editor_view::Pos;
+use std::ops::Range;
 
 use super::*;
 
@@ -337,6 +338,66 @@ fn split_panes_show_one_document_and_keep_their_own_carets() {
     let paints = h.state().editor.paints;
     frames(&mut h, 1);
     assert_eq!(h.state().editor.paints - paints, 1);
+}
+
+#[test]
+fn blocks_fold_by_key_and_gutter_and_stay_folded_through_edits() {
+    let text = "fn a() {\n    one\n    two\n}\nfn b() {\n    three\n}\n";
+    let (_dir, mut h) = editor_in("doc.rs", text, "", None);
+    caret(&mut h, 12); // in "one"
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::OpenBracket);
+    frames(&mut h, 2);
+    let folds = |h: &Harness<'static, AxiomApp>| {
+        let id = doc_id(h);
+        h.state().views[&id].view(0).unwrap().folds().to_vec()
+    };
+    assert_eq!(folds(&h), vec![1..3]);
+    // The caret moved out of the hidden lines, to the header's end.
+    assert_eq!(core_selection(&h).1, 8);
+    // Typing above keeps the fold on its block.
+    caret(&mut h, 0);
+    h.event(egui::Event::Text("//\n".into()));
+    h.key_press(Key::Enter);
+    frames(&mut h, 2);
+    assert!(active_text(h.state()).starts_with("//\n"));
+    assert_eq!(folds(&h), vec![3..5], "{:?}", active_text(h.state()));
+    // A click on the header's chevron unfolds it; another folds it again.
+    let char_w = h.state().editor.shared.as_ref().unwrap().char_w;
+    let ppp = h.ctx.pixels_per_point();
+    let editor = h.get_by_role(Role::MultilineTextInput).accesskit_node();
+    let header = editor.children().nth(2).unwrap().bounding_box().unwrap();
+    let x = editor.bounding_box().unwrap().x0 as f32 + char_w * (2.0 + 0.75) / ppp;
+    let y = ((header.y0 + header.y1) / 2.0) as f32;
+    for expected in [vec![], vec![Range { start: 3, end: 5 }]] {
+        h.event(egui::Event::PointerMoved(egui::pos2(x, y)));
+        for pressed in [true, false] {
+            h.event(egui::Event::PointerButton {
+                pos: egui::pos2(x, y),
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+        }
+        frames(&mut h, 2);
+        assert_eq!(folds(&h), expected);
+    }
+    // No breakpoint was set by the fold column.
+    let path = h.state().ide.document(doc_id(&h)).unwrap().path.clone();
+    assert!(
+        h.state()
+            .ide
+            .breakpoints()
+            .get(&path)
+            .is_none_or(|b| b.is_empty())
+    );
+    // Fold All and Unfold All, from the command.
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command("editor.foldAll", &ctx);
+    frames(&mut h, 2);
+    assert_eq!(folds(&h), vec![3..5, 7..8]);
+    h.state_mut().run_command("editor.unfoldAll", &ctx);
+    frames(&mut h, 2);
+    assert!(folds(&h).is_empty());
 }
 
 #[test]

@@ -710,6 +710,15 @@ impl AxiomApp {
             ctx.request_repaint();
             return;
         }
+        if let Some(command) = ide_workbench::model::folding::fold_command(id) {
+            if let Some(doc) = self.active() {
+                let view = self.views.entry(doc).or_default();
+                view.fold_commands.push(command);
+                view.request_focus = true;
+            }
+            ctx.request_repaint();
+            return;
+        }
         if self.run_shell_command(id) {
             ctx.request_repaint();
             return;

@@ -27,6 +27,7 @@ use ide_editor_view::{
     Rgba, Scene, Sel, Shared, Source, Style, View,
 };
 use ide_workbench::doc::{self, CoreSource, DecoCache};
+use ide_workbench::model::folding::{self, FoldCommand, Folding};
 
 use crate::present::{self, Presenter, Target};
 use crate::style::color;
@@ -39,6 +40,14 @@ const COMPLETION_ROWS: f32 = 10.0; // not a size: a row count
 const CLICK_SLOP: f32 = 4.0; // not a size: a pointer tolerance
 /// Lines per block of core decorations fetched at once (per frame).
 const DECO_BLOCK: usize = 64;
+
+/// Folds recorded at a revision: their edges as UTF-16 offsets, and the
+/// hidden line ranges they were.
+type FoldMarks = (u64, Vec<(usize, usize)>, Vec<Range<usize>>);
+
+/// The gutter mark column of fold markers (after breakpoints and the
+/// debugger's marks).
+const FOLD_COLUMN: u8 = 2;
 /// The AccessKit id of a text run: its line and the byte it starts at,
 /// so that positions stay valid while the tree changes around them.
 fn run_id(editor: egui::Id, run: &ide_editor_view::A11yLine) -> egui::Id {
@@ -48,7 +57,7 @@ fn run_id(editor: egui::Id, run: &ide_editor_view::A11yLine) -> egui::Id {
 /// What every editor of the window shares: fonts, layout cache, glyph
 /// atlas and its texture, the scene being built. Created on first use.
 pub struct Host {
-    shared: Option<Shared>,
+    pub(crate) shared: Option<Shared>,
     presenter: Box<dyn Presenter>,
     /// Caret phase (blink after input).
     pub caret: crate::caret::Caret,
@@ -163,6 +172,9 @@ pub struct ViewState {
     /// frame, through the same path as input.
     pub scripted_carets: Option<Vec<usize>>,
     pub scripted: Vec<Action>,
+    /// Folding commands for the focused pane, on the next frame.
+    pub fold_commands: Vec<FoldCommand>,
+    folding: Folding,
 }
 
 #[derive(Debug, Default)]
@@ -172,6 +184,8 @@ struct PaneView {
     /// What assistive technology was last given, to resolve its requests.
     a11y: Option<A11yTree>,
     thumb_drag: Option<f32>,
+    /// The folds as last recorded: revision, edges as offsets, lines.
+    fold_marks: Option<FoldMarks>,
 }
 
 impl ViewState {
@@ -323,6 +337,8 @@ impl Extras {
 struct AppSource<'a> {
     core: CoreSource<'a>,
     extras: &'a Extras,
+    folding: &'a Folding,
+    tab: usize,
 }
 
 impl AppSource<'_> {
@@ -476,6 +492,15 @@ impl Source for AppSource<'_> {
                 column: 1,
             });
         }
+        // Fold markers: open blocks that can fold, and folded ones.
+        let folded = self.folding.is_folded(line);
+        if folded || self.folding.end(&self.core, line, self.tab).is_some() {
+            out.gutter.push(Mark {
+                shape: MarkShape::Chevron(!folded),
+                color: rgba(theme.gutter_foreground),
+                column: FOLD_COLUMN,
+            });
+        }
     }
 }
 
@@ -573,13 +598,42 @@ pub fn show(
 
     let mut view = std::mem::take(&mut state.panes[pane].view);
     view.set_size(size.x, size.y);
-    view.set_mark_columns(2);
+    view.set_mark_columns(FOLD_COLUMN + 1);
+    if main {
+        let now = Instant::now();
+        state.folding.update(ide, id, now);
+        // Ask the server for folding ranges at the end of a typing pause.
+        if let Some(at) = state.folding.next_update() {
+            ctx.request_repaint_after(at.saturating_duration_since(now));
+        }
+    }
+    // Folds follow the text: carried from the revision they were recorded
+    // at, then recorded again.
+    if let Some(rev) = ide.document(id).map(|d| d.revision().0) {
+        let pv = &mut state.panes[pane];
+        if let Some((at, offsets, lines)) = pv.fold_marks.take()
+            && at != rev
+            && view.folds() == lines.as_slice()
+        {
+            view.set_folds(folding::map_folds(ide, id, at, offsets));
+        }
+        pv.fold_marks = (!view.folds().is_empty()).then(|| {
+            (
+                rev,
+                folding::fold_offsets(ide, id, view.folds()),
+                view.folds().to_vec(),
+            )
+        });
+    }
+    let tab = host.shared.as_ref().map_or(4, |sh| sh.style.tab_width);
     let cache = &state.cache;
     macro_rules! src {
         () => {
             AppSource {
                 core: CoreSource { ide, id, cache },
                 extras: &extras,
+                folding: &state.folding,
+                tab,
             }
         };
     }
@@ -654,10 +708,15 @@ pub fn show(
                 Event::Ime(_) => actions.push(Action::Preedit(String::new())),
                 Event::Key {
                     key,
+                    physical_key,
                     pressed: true,
                     modifiers,
                     ..
                 } => {
+                    if let Some(command) = fold_key(physical_key.unwrap_or(key), modifiers) {
+                        state.fold_commands.push(command);
+                        continue;
+                    }
                     // The semantic popups own keys first; then the inline
                     // suggestion; then the editor.
                     if popup_key(ide, id, key, modifiers, &mut output).is_some() {
@@ -726,7 +785,7 @@ pub fn show(
         if pressed && response.contains_pointer() {
             response.request_focus();
             if x < view.gutter_width() {
-                gutter_click = view.line_at(y);
+                gutter_click = view.line_at(y).map(|line| (line, x));
             } else {
                 let pv = &mut state.panes[pane];
                 let clicks = match pv.last_press {
@@ -805,9 +864,13 @@ pub fn show(
             dy: -scroll.y * ppp,
         });
     }
-    if let Some(line) = gutter_click {
-        // A click in the gutter sets or clears a breakpoint.
-        if let Some(path) = ide.document(id).map(|d| d.path.clone())
+    if let Some((line, x)) = gutter_click {
+        if view.mark_column_at(shared, x) == Some(FOLD_COLUMN) {
+            // The fold column folds or unfolds the block.
+            state.folding.toggle(&mut view, &src!(), tab, line);
+            doc::push_selections(ide, id, &view);
+            state.agreed = doc::selection_state(ide, id);
+        } else if let Some(path) = ide.document(id).map(|d| d.path.clone())
             && let Err(err) = ide.toggle_breakpoint(&path, line as u32 + 1)
         {
             output.notice = Some(Notice::Warning(err));
@@ -870,6 +933,19 @@ pub fn show(
     // Input or a focus change restarts the blink (as the WebView's editor).
     if has_focus && (!actions.is_empty() || response.gained_focus()) {
         host.caret.input(Instant::now());
+    }
+
+    // Folding commands (keys, menu, palette): presentation only.
+    if main {
+        let commands = std::mem::take(&mut state.fold_commands);
+        for command in &commands {
+            state.folding.run(&mut view, &src!(), tab, *command);
+        }
+        if !commands.is_empty() {
+            // Carets inside a new fold moved to its header.
+            doc::push_selections(ide, id, &view);
+            state.agreed = doc::selection_state(ide, id);
+        }
     }
 
     // Apply: each action is one view step; each intent one core
@@ -946,6 +1022,7 @@ pub fn show(
     if has_focus && let Some(next) = next_phase {
         ctx.request_repaint_after(next);
     }
+    state.folding.show_folded(view.folds());
     view.paint(shared, &src!(), &mut host.scene);
     host.paints += 1;
     let caret = view.caret_rect(shared, &src!());
@@ -1210,6 +1287,26 @@ pub fn show(
         popups(ui, ide, id, state, &font_id, &mut output);
     }
     output
+}
+
+/// CodeMirror's fold keys, as in the WebView editor: Ctrl+Shift+[ and ]
+/// fold and unfold at the carets, Ctrl+Alt+[ and ] everything.
+fn fold_key(key: Key, m: Modifiers) -> Option<FoldCommand> {
+    if !m.command {
+        return None;
+    }
+    let open = match key {
+        Key::OpenBracket | Key::OpenCurlyBracket => true,
+        Key::CloseBracket | Key::CloseCurlyBracket => false,
+        _ => return None,
+    };
+    Some(match (m.shift, m.alt, open) {
+        (true, false, true) => FoldCommand::Fold,
+        (true, false, false) => FoldCommand::Unfold,
+        (false, true, true) => FoldCommand::FoldAll,
+        (false, true, false) => FoldCommand::UnfoldAll,
+        _ => return None,
+    })
 }
 
 fn key_action(key: Key, m: Modifiers) -> Option<Action> {
