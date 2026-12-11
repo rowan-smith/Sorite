@@ -5,7 +5,7 @@ title: Extension management
 # Extension management
 
 :::info[Status]
-**Accepted direction, not implemented.** The owner accepted ADRs [0070](../../adr/0070-extension-metadata-classification-and-discovery.md), [0071](../../adr/0071-first-party-functionality-as-bundled-extensions.md) and [0072](../../adr/0072-extension-deactivation-enablement-and-resource-attribution.md) on 2026-12-11 with amendments, which this page includes. [ADR 0073](../../adr/0073-editor-decoration-providers-and-nesting-colour-roles.md) (decoration providers) was accepted the same day with clarifications; [ADR 0074](../../adr/0074-declarative-extension-settings.md) (extension settings) was accepted the same day with clarifications. Plan, audit and placement: [Extension management and modularity](../../roadmap/extension-management.md).
+**Accepted direction, partly implemented.** Done: manifest format 5 and derived trust (EM-002), categories, the display status and the query (EM-003), and the view model (EM-004); evidence in the [extension management ledger](../../roadmap/extension-management-validation.md). The owner accepted ADRs [0070](../../adr/0070-extension-metadata-classification-and-discovery.md), [0071](../../adr/0071-first-party-functionality-as-bundled-extensions.md) and [0072](../../adr/0072-extension-deactivation-enablement-and-resource-attribution.md) on 2026-12-11 with amendments, which this page includes. [ADR 0073](../../adr/0073-editor-decoration-providers-and-nesting-colour-roles.md) (decoration providers) was accepted the same day with clarifications; [ADR 0074](../../adr/0074-declarative-extension-settings.md) (extension settings) was accepted the same day with clarifications. Plan, audit and placement: [Extension management and modularity](../../roadmap/extension-management.md).
 :::
 
 Sorite is the platform; languages, version control systems, services, themes and other specialised capabilities are extensions to it, including Sorite's own. This page defines what an extension tells the manager about itself, what the manager derives from trusted data, how the user finds and filters extensions, what "disabled" guarantees and what the manager can honestly measure.
@@ -92,7 +92,7 @@ One pure, bounded query in `ide-extensions` (`ExtensionQuery`): the core parses 
 Authors, publishers, categories and tags are searchable and sortable through this one model (`@sort:author`, `@sort:publisher`, `@sort:category`). Both supported frontends send the query text to the core and render its result; neither filters or sorts on its own.
 | `@sort:name\|author\|publisher\|category\|status\|version\|memory\|cpu\|activation` | ordering; resource sorts only where measured |
 
-Different keys combine with AND; repeated values of the same key combine with OR (`@category:languages @category:themes`). Unknown terms are reported in the view and ignored. Bounds: 256 bytes, 16 terms.
+Different keys combine with AND; repeated values of the same key combine with OR (`@category:languages @category:themes`). Unknown terms are reported in the view and ignored. Bounds: 256 bytes, 16 terms. Free words must each match (AND). Double quotes keep a value with spaces together (`@author:"Acme Ltd"`). Keys and values are case-insensitive. An unknown category id is reported and matches nothing. A resource sort is accepted but reported as unavailable until EM-015 measures something, and the result is ordered by name. Ties are ordered by name, then id, and records without the sorted value (no author, no publisher) go last. `ExtensionQuery::to_text` writes the canonical text back, so chips and text stay one state.
 
 Selectable chips in the view write the same terms into the query, so the text and the chips are one state. Clear filters empties both.
 
@@ -220,21 +220,32 @@ Improvements are reported only where measured. The numbers are advisory and neve
 
 The core owns lifecycle, enablement, the query, filtering, sorting and details. The native view (built in NF-022, as agreed) and the WebView list both use the same core contracts; neither implements its own lifecycle or filtering.
 
+The contract (EM-004) is two calls, both built on request and never kept, so nothing is computed while no view is open:
+
+- `Ide::extensions_view(query)` returns `ExtensionsView`: rows in the query's order, chip counts over every installed record, the parsed query, its problems and whether its sort is measured. A row has the name, id, version, authors, publisher, categories, tags, trust, status with its reason, and `has_settings`.
+- `Ide::extension_details(id)` returns `ExtensionDetails`: the description, authors, licence, links and platforms. It also lists dependencies (each marked satisfied or not), reverse dependents, conflicts, contributions by kind, requested permissions with their reasons, grants per workspace (the open one first), origin (built in, or folder with digest and times), the signer (always none) and activation events.
+
+A frontend refetches both on `Invalidation::Extensions`. To come back from an extension's settings, it keeps a `ListState` (query, selection, scroll anchor) and passes it to `ExtensionsView::restore`.
+
+:::note[WebView]
+The WebView workbench has been feature-frozen since Phase 3 013E (fixes only), and the owner confirmed the freeze at NF-018. Its list shows the registry's records as they are and does no filtering or sorting of its own, so the rule above holds. It does not get the query (no bridge addition) unless the owner asks for one before its disposition at NF-028.
+:::
+
 ## Editor enhancement extensions
 
 Rainbow brackets (`sorite.rainbow-brackets`) and rainbow indentation guides (`sorite.rainbow-indents`) are bundled extensions on the compiled-in first-party model, through `sorite.decorations` version 2 ([ADR 0073](../../adr/0073-editor-decoration-providers-and-nesting-colour-roles.md), accepted with clarifications). Both are **disabled by default** and independent of each other.
 
 | | Rainbow Brackets | Rainbow Indents |
 |---|---|---|
-| Colours | brackets by nesting depth, skipping strings and comments (syntax spans) | guides by indentation depth |
+| Colours | brackets by nesting depth, skipping strings and comments (the provider's lexical rules) | guides by indentation depth |
 | Default | disabled | disabled |
 | Roles | `editor.bracketNesting.1-6` | `editor.indentNesting.1-6`, user-customisable in appearance settings |
-| Input | the core's syntax spans and text | `Ide::indent_unit_of`, language tab size and spaces/tabs settings; mixed indentation measured in visual columns |
+| Input | the document text, scanned from checkpoints with the provider's lexical rules | `Ide::indent_unit_of`, language tab size and spaces/tabs settings; mixed indentation measured in visual columns |
 | Options | none | highlight the active indentation scope (off by default) |
 | When disabled | brackets use the base text style; generic bracket matching is unaffected | ordinary guides return if `editor.indent_guides` is on |
 | Migration | `editor.rainbow_brackets` initialises enablement only if no explicit extension preference exists; idempotent; never overrides a later choice; the old key is read as a deprecated alias, never written | new |
 
-Both compute only visible lines from valid incremental checkpoints or syntax nesting; where the correct depth is not known yet, they omit the affected colouring rather than guess. Each keeps one generation-checked cache that is dropped on disable, and does no work while disabled. Colours follow theme roles, user overrides and high-contrast themes (ADR 0065 layering) and never carry meaning on their own. The Rust providers are authoritative; a frozen WebView TypeScript copy may remain only as a documented transitional exception.
+Both compute only visible lines from valid incremental checkpoints (the contract and the cache are described in [themes and decorations](../theming.md#computed-decorations-and-nesting-roles); EM-005A); where the correct depth is not known yet, they omit the affected colouring rather than guess. Each keeps one generation-checked cache that is dropped on disable, and does no work while disabled. Colours follow theme roles, user overrides and high-contrast themes (ADR 0065 layering) and never carry meaning on their own. The Rust providers are authoritative; a frozen WebView TypeScript copy may remain only as a documented transitional exception.
 
 Markdown preview is a bundled extension enabled by default; future spell checking is an independently manageable bundled extension. Ordinary guides, bracket matching, folding and the minimap stay core settings.
 
@@ -261,8 +272,16 @@ Extension settings extend the existing `SettingContribution`, `SettingValue`, `S
 | Sensitive values | ordinary settings never hold passwords, keys, tokens or credentials; such declarations are refused; the credential store is used instead; sensitive values never reach diagnostics, logs or the search index |
 | Disabled extensions | readable and editable without activation, providers or background work; host previews work without activation; the cog depends on visible settings, not enablement |
 | Accessibility | keyboard navigation throughout, accessible colour controls (names, text entry, contrast information), keyboard reordering of colours |
-| Changes | one `Settings { extension, keys }` invalidation; providers re-read only their keys; no restart |
+| Changes | one `ExtensionSettings { extension, keys }` invalidation (vocabulary 1.6; named so it is not confused with the core settings); providers re-read only their keys; no restart |
 | Permissions | settings never change grants, trust or access |
+
+**Implementation (EM-004A).**
+
+- **Manifest.** Format 5 adds `setting_groups`, `group`, `order`, `visible_when`, `scopes` (a list, instead of format 4's single `scope`; `workspace` and `language` together also offer the workspace's value per language), integer `step` and `slider`, list `reorderable`, and the `colour` and `colour_sequence` value types. Formats 1 to 4 refuse them.
+- **Role ownership.** Which extension owns a role sequence is decided by the host, never by a manifest. The built-in table is `ide_contracts::colour_roles`: `editor.bracketNesting` belongs to `sorite.rainbow-brackets`, `editor.indentNesting` to `sorite.rainbow-indents`, six roles each, with dark and light fallbacks until themes define the roles (EM-005A). A setting may bind only roles its own extension owns, and never `safety.*`.
+- **Credentials.** A text or list setting whose id or title names a password, passphrase, secret, token, API key, access key, private key or credential is refused at validation.
+- **Model.** `ide_extensions::settings` holds the value store (`ExtensionSettingValues`), validation (`validate`, typed `SettingError`), resolution (`effective`, with the source `SettingLayer` and a note for an ignored value) and `ExtensionSettingsView` (groups in order, fields with value, default, source, writable layers, stored layers, visibility, note, roles and colour preview; search over titles, descriptions and ids).
+- **Host.** `Ide::extension_settings_view`, `extension_setting` (the read API for providers), `set_extension_setting`, `reset_extension_setting` and `reset_extension_settings`. Writes change a copy of the settings, save it atomically, and only then replace the running settings and mark the invalidation. Values stored under an old extension id are read for the new id and moved on the next write. Role-bound colours write `[appearance.overrides.colours]`; `Ide::set_appearance` refuses unknown and `safety.*` roles there.
 
 **Navigation.** A cog beside Enable/Disable, only for extensions with a visible setting, replaces the Extensions tool window's frame with that extension's settings. The frame header shows *Extensions > [name] > Settings*; choosing *Extensions* restores the list with its query, filters, sort, selection and scroll position. The tool window keeps its size; the settings view scrolls independently; changes apply immediately where supported. Settings > Extensions > [name] embeds the same component and model. Quick settings may use anchored popovers. The frame-replacement navigation is a shared workbench component.
 

@@ -19,7 +19,7 @@ Deliverables:
 | ADR 0074: declarative extension settings | [0074](../adr/0074-declarative-extension-settings.md) (accepted with clarifications) |
 | Queue EM-001 to EM-018, plus EM-005A to EM-005C (amendment after NF-013) and EM-004A (extension settings) | `/next-impl/extension-management/` |
 
-Repository state audited: `claude/project-thread-yyz7ay` at 0739726 (Phase 3, after 019), and `claude/project-thread-i1tcbp` at be11049 (native frontend, NF-013) for the native views. Names below marked *existing* were read in the code; everything else is a proposal.
+Repository state audited: `claude/project-thread-yyz7ay` at 0739726 (re-checked at 2ca4ba4 by EM-001; corrections marked *Corrected* or *Verified* or *Added in EM-001*) (Phase 3, after 019), and `claude/project-thread-i1tcbp` at be11049 (native frontend, NF-013) for the native views. Names below marked *existing* were read in the code; everything else is a proposal.
 
 The owner's sections are referred to as R1 (metadata) to R9 (planning and delivery).
 
@@ -57,9 +57,10 @@ The extension platform is further along than the proposal assumes. The parts to 
 | **AI model providers** | `ide-ai` `ModelProviders::built_in()` registers four kinds (OpenAI, Anthropic, OpenAI-compatible, local) unconditionally. | Not listed in Extensions; cannot be turned off individually (only by configuration). |
 | **Built-in agent and workflows** | `BUILT_IN_AGENT`, `built_in_workflows()` in `ide-ai`. | Same. |
 | **Built-in colour themes** | `theme.rs` `builtin_light` / `builtin_dark`; unified UI themes on the native branch. | Correctly core as the fallback; the additional first-party themes are not separately manageable. |
-| **Keymap** | One `Keymap` with user overrides (`keybindings.rs`); no contribution point for alternative keymaps. | No keymap extensions possible. |
+| **Keymap** | *Corrected in EM-001:* a format 4 `contributes.keymaps` point now exists (brought forward from EM-010 at the owner's request, 2026-12-11), and the IntelliJ keymap is the bundled extension `sorite.keymap-intellij`. The default keymap stays core. | Keymaps participate; EM-002 reconciles the contribution with format 5. |
 | **Supporting-file languages** (JSON, TOML, YAML, Markdown, ...) | `LanguageRegistry::with_builtins()` (ADR 0043). | Intentionally core: plain-text and supporting-file editing is the fallback. Stays core. |
-| **Toolchain probes** | `tool_discovery.rs` runs the probes of the ecosystems that project discovery needs. | To verify in EM-001: whether a disabled language extension still lets its ecosystem's probes run (they are selected by detected languages, not by extension state). |
+| **Toolchain probes** | `tool_discovery.rs` runs the probes of the ecosystems that project discovery needs. | *Verified in EM-001:* discovery only finds projects of active languages, so a disabled language's probes do not run from discovery. Two gaps remain for EM-008 and EM-011: opening the toolchain list (`toolchains_activate_all`) probes every compiled-in ecosystem, disabled or not, and an ecosystem activated before a disable stays active until the session ends. |
+| **Artifact inspectors and listing providers** (Phase 3 021 to 025) | *Added in EM-001:* `sorite.csharp/assembly`, `sorite.java/bytecode`, `sorite.javascript/generated` and `sorite.python/bytecode` are registered from the bundled language modules at session start, and stay registered when their language extension is disabled. `sorite.artifacts/*` (archive, native, compiler) are core built-ins. | Gap for EM-008 and EM-011: bind them to their extension's enablement. |
 | **Debug adapter catalogue, test and coverage providers** | Through language extensions' provider roles and `sorite.testing.coverage`. | Participate indirectly; no separate identity per adapter or framework. |
 | **Built-in commands, views, run-configuration importers** | Core registries with native handlers (ADR 0051). | Core features; correct, not extension candidates. |
 

@@ -1,5 +1,21 @@
 //! Editor decorations: ordered, bounded layers over the text.
 //!
+//! Two kinds of provider feed them (`sorite.decorations`):
+//!
+//! - **Version 1, pattern decorations**: a manifest regular expression
+//!   painted as a background ([`PatternDecorationProvider`]).
+//! - **Version 2, computed decorations** (ADR 0073): a compiled-in
+//!   [`ScanProvider`] bound by an extension through
+//!   `contributes.capabilities`. The [`Decorations`] subsystem keeps each
+//!   provider's scan state at checkpoints every [`CHECKPOINT_LINES`]
+//!   lines per document, so decorating the visible lines resumes from the
+//!   nearest valid checkpoint. An edit drops only the checkpoints after
+//!   it. Where no valid checkpoint is near the visible lines, the
+//!   provider's decorations are omitted for that request, and later turns
+//!   fill the checkpoints in bounded steps ([`FILL_LINES_PER_TURN`]) and
+//!   mark `Invalidation::Decorations` when they can be drawn. Nothing is
+//!   guessed.
+//!
 //! Providers compute decorations for the visible lines only and are capped
 //! at [`MAX_DECORATIONS_PER_PROVIDER`]. Providers never draw: the UI owns
 //! rendering and paints layers in ascending [`DecorationLayer`] order, so a
@@ -7,8 +23,13 @@
 //! highlights). Syntax colouring is not a decoration; it is the base text
 //! style.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
+use std::sync::{Arc, Mutex};
 
+use ide_contracts::decorations::{
+    ComputedDecoration, ComputedKind, Line, MAX_PER_LINE, ScanContext, ScanProvider, ScanState,
+};
 use ide_extensions::{Contributed, DecorationContribution, DecorationStyle};
 use ide_languages::LanguageId;
 use ide_text::Document;
@@ -32,6 +53,10 @@ pub enum DecorationKind {
     Background(DecorationStyle),
     /// Wavy underline (diagnostics).
     Underline(DecorationStyle),
+    /// A computed decoration (`sorite.decorations` 2): a foreground role
+    /// or an indentation guide. Colours are theme roles
+    /// ([`crate::Ide::colour_role`]).
+    Computed(ComputedKind),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -120,6 +145,415 @@ impl DecorationProvider for PatternDecorationProvider {
                 });
             }
         }
+    }
+}
+
+/// The contract id of decorations.
+pub(crate) const CONTRACT: &str = "sorite.decorations";
+
+/// Lines between checkpoints of a provider's scan state.
+pub const CHECKPOINT_LINES: usize = 256;
+/// Checkpoints kept per document and provider (about a million lines);
+/// past the last one decorations are omitted.
+pub const MAX_CHECKPOINTS: usize = 4_096;
+/// Lines one request may scan beyond the visible ones to reach them from
+/// a checkpoint (the gap to the next checkpoint, at most).
+pub const MAX_REQUEST_SCAN: usize = CHECKPOINT_LINES + 2_048;
+/// Lines filled per owner turn while a request waits for checkpoints.
+pub const FILL_LINES_PER_TURN: usize = 8_192;
+/// Document and provider pairs with cached checkpoints; the least
+/// recently used is dropped past this.
+pub const MAX_CACHES: usize = 128;
+/// Lines longer than this end a computed scan: decorations after it are
+/// omitted rather than scanning an unbounded line.
+pub const MAX_SCANNED_LINE_CHARS: usize = 65_536;
+
+/// The text a computed scan reads, with what the context needs.
+pub(crate) struct ScanInput<'a> {
+    pub(crate) document: &'a Document,
+    pub(crate) revision: u64,
+    pub(crate) language: &'a str,
+    pub(crate) tab_size: u32,
+}
+
+/// The settings of one extension, as a provider reads them.
+pub(crate) type SettingsOf<'a> =
+    &'a dyn Fn(&str, &str) -> Option<ide_contracts::decorations::SettingValue>;
+
+#[derive(Debug, Default)]
+struct Cache {
+    /// The revision the checkpoints are valid for.
+    revision: u64,
+    /// The state at the start of line `k * CHECKPOINT_LINES`, contiguous
+    /// from the start of the document.
+    checkpoints: Vec<ScanState>,
+    /// The scan stopped at this line: nothing after it is resolved.
+    unresolved_at: Option<usize>,
+    last_used: u64,
+}
+
+#[derive(Debug, Default)]
+struct Caches {
+    entries: BTreeMap<(u64, String), Cache>,
+    /// Requests that found no checkpoint near enough: (document, provider)
+    /// and the line they wait for.
+    pending: BTreeMap<(u64, String), usize>,
+    clock: u64,
+}
+
+/// The decorations subsystem (ADR 0054): pattern providers, bound
+/// computed providers and their checkpoint caches. Built from the active
+/// extensions; a provider exists only while its extension is active.
+#[derive(Debug, Default)]
+pub(crate) struct Decorations {
+    patterns: Vec<PatternDecorationProvider>,
+    /// Computed providers compiled into this build, by id.
+    available: BTreeMap<String, Arc<dyn ScanProvider>>,
+    /// Bound by active extensions, in binding order.
+    bound: Vec<Arc<dyn ScanProvider>>,
+    /// Interior: requests take `&self` and fill caches as they go.
+    caches: Mutex<Caches>,
+}
+
+impl crate::subsystem::Subsystem for Decorations {}
+
+impl Decorations {
+    pub(crate) fn new(available: Vec<Arc<dyn ScanProvider>>) -> Self {
+        Self {
+            available: available
+                .into_iter()
+                .map(|p| (p.id().to_owned(), p))
+                .collect(),
+            ..Self::default()
+        }
+    }
+
+    /// Whether a provider with this id is compiled in.
+    pub(crate) fn is_available(&self, id: &str) -> bool {
+        self.available.contains_key(id)
+    }
+
+    pub(crate) fn set_patterns(&mut self, patterns: Vec<PatternDecorationProvider>) {
+        self.patterns = patterns;
+    }
+
+    /// Bind the computed providers active extensions name. Caches of
+    /// providers no longer bound are dropped. Whether the set changed.
+    pub(crate) fn bind(&mut self, ids: &[String]) -> bool {
+        let bound: Vec<Arc<dyn ScanProvider>> = ids
+            .iter()
+            .filter_map(|id| self.available.get(id).cloned())
+            .collect();
+        let before: Vec<&str> = self.bound.iter().map(|p| p.id()).collect();
+        let after: Vec<&str> = bound.iter().map(|p| p.id()).collect();
+        if before == after {
+            return false;
+        }
+        let keep: BTreeSet<String> = after.iter().map(|s| (*s).to_owned()).collect();
+        self.bound = bound;
+        let caches = self.caches.get_mut().unwrap_or_else(|e| e.into_inner());
+        caches.entries.retain(|(_, p), _| keep.contains(p));
+        caches.pending.retain(|(_, p), _| keep.contains(p));
+        true
+    }
+
+    /// The bound computed providers' ids.
+    pub(crate) fn bound_ids(&self) -> Vec<String> {
+        self.bound.iter().map(|p| p.id().to_owned()).collect()
+    }
+
+    /// Lines of `document` changed from `line` on: drop the checkpoints
+    /// after it and move the rest to `revision`.
+    pub(crate) fn edited(&mut self, document: u64, line: usize, revision: u64) {
+        let caches = self.caches.get_mut().unwrap_or_else(|e| e.into_inner());
+        for ((doc, _), cache) in caches.entries.iter_mut() {
+            if *doc != document {
+                continue;
+            }
+            // Checkpoint k holds the state before line k * CHECKPOINT_LINES,
+            // which depends only on the lines before it.
+            let keep = line / CHECKPOINT_LINES + 1;
+            cache.checkpoints.truncate(keep);
+            if cache.unresolved_at.is_some_and(|u| u >= line) {
+                cache.unresolved_at = None;
+            }
+            cache.revision = revision;
+        }
+    }
+
+    pub(crate) fn document_closed(&mut self, document: u64) {
+        let caches = self.caches.get_mut().unwrap_or_else(|e| e.into_inner());
+        caches.entries.retain(|(d, _), _| *d != document);
+        caches.pending.retain(|(d, _), _| *d != document);
+    }
+
+    /// Settings of `extension` changed: drop the caches of its providers
+    /// whose scan state depends on one of `keys` (empty: every key).
+    pub(crate) fn settings_changed(&mut self, extension: &str, keys: &[String]) {
+        let prefix = format!("{extension}/");
+        let affected: BTreeSet<String> = self
+            .bound
+            .iter()
+            .filter(|p| p.id().starts_with(&prefix))
+            .filter(|p| {
+                keys.is_empty()
+                    || p.state_settings()
+                        .iter()
+                        .any(|k| keys.iter().any(|c| c == k))
+            })
+            .map(|p| p.id().to_owned())
+            .collect();
+        let caches = self.caches.get_mut().unwrap_or_else(|e| e.into_inner());
+        caches.entries.retain(|(_, p), _| !affected.contains(p));
+    }
+
+    /// Computed decorations of the visible `lines`, appended to `out`.
+    pub(crate) fn computed(
+        &self,
+        document: u64,
+        input: &ScanInput,
+        settings: SettingsOf,
+        lines: Range<usize>,
+        out: &mut Vec<Decoration>,
+    ) {
+        let mut caches = self.caches.lock().unwrap_or_else(|e| e.into_inner());
+        for provider in self.bound.iter().filter(|p| p.applies_to(input.language)) {
+            let extension = provider.id().split_once('/').map_or("", |(e, _)| e);
+            let lookup = |key: &str| settings(extension, key);
+            let cx = ScanContext {
+                language: input.language,
+                tab_size: input.tab_size,
+                settings: &lookup,
+            };
+            caches.clock += 1;
+            let clock = caches.clock;
+            let key = (document, provider.id().to_owned());
+            let cache = caches.entries.entry(key.clone()).or_default();
+            prepare(cache, provider.as_ref(), &cx, input.revision);
+            cache.last_used = clock;
+            let wanted = lines.start / CHECKPOINT_LINES;
+            let start = (cache.checkpoints.len() - 1).min(wanted) * CHECKPOINT_LINES;
+            if lines.start - start > MAX_REQUEST_SCAN {
+                // Too far from a valid checkpoint: omit now, fill later.
+                if cache.unresolved_at.is_none() {
+                    caches.pending.insert(key, lines.start);
+                }
+                continue;
+            }
+            let mut state = cache.checkpoints[start / CHECKPOINT_LINES].clone();
+            let mut found = Vec::new();
+            let end = lines.end.min(input.document.len_lines());
+            let resolved = scan(
+                provider.as_ref(),
+                &cx,
+                input.document,
+                start..end,
+                &mut state,
+                cache,
+                Some((lines.start, &mut found)),
+            );
+            // After an unresolved line nothing is drawn; before it the
+            // decorations are correct.
+            let stop = match resolved {
+                Ok(()) => usize::MAX,
+                Err(()) => cache
+                    .unresolved_at
+                    .map_or(0, |u| input.document.line_to_char(u)),
+            };
+            out.extend(
+                found
+                    .into_iter()
+                    .filter(|d| d.range.end <= stop)
+                    .map(|d| Decoration {
+                        layer: DecorationLayer::Extension,
+                        range: d.range,
+                        kind: DecorationKind::Computed(d.kind),
+                        tooltip: None,
+                    }),
+            );
+        }
+        evict(&mut caches);
+    }
+
+    /// Documents with requests waiting for checkpoints.
+    pub(crate) fn pending_documents(&self) -> Vec<u64> {
+        let caches = self.caches.lock().unwrap_or_else(|e| e.into_inner());
+        let mut docs: Vec<u64> = caches.pending.keys().map(|(d, _)| *d).collect();
+        docs.dedup();
+        docs
+    }
+
+    /// Fill checkpoints for waiting requests, at most
+    /// [`FILL_LINES_PER_TURN`] lines this turn. Returns the documents
+    /// whose waiting request can now be served (to mark), and whether
+    /// work remains.
+    pub(crate) fn fill(
+        &self,
+        inputs: &BTreeMap<u64, ScanInput>,
+        settings: &dyn Fn(u64, &str, &str) -> Option<ide_contracts::decorations::SettingValue>,
+    ) -> (Vec<u64>, bool) {
+        let mut caches = self.caches.lock().unwrap_or_else(|e| e.into_inner());
+        let mut budget = FILL_LINES_PER_TURN;
+        let mut ready = Vec::new();
+        let pending: Vec<((u64, String), usize)> = caches
+            .pending
+            .iter()
+            .map(|(k, v)| (k.clone(), *v))
+            .collect();
+        for (key, line) in pending {
+            if budget == 0 {
+                break;
+            }
+            let (document, id) = (key.0, key.1.as_str());
+            let provider = self.bound.iter().find(|p| p.id() == id);
+            let (Some(provider), Some(input)) = (provider, inputs.get(&document)) else {
+                caches.pending.remove(&key);
+                continue;
+            };
+            let extension = id.split_once('/').map_or("", |(e, _)| e);
+            let lookup = |k: &str| settings(document, extension, k);
+            let cx = ScanContext {
+                language: input.language,
+                tab_size: input.tab_size,
+                settings: &lookup,
+            };
+            let cache = caches.entries.entry(key.clone()).or_default();
+            prepare(cache, provider.as_ref(), &cx, input.revision);
+            let target = line.min(input.document.len_lines());
+            let from = (cache.checkpoints.len() - 1) * CHECKPOINT_LINES;
+            let to = target.min(from + budget);
+            let mut state = cache.checkpoints[from / CHECKPOINT_LINES].clone();
+            let result = scan(
+                provider.as_ref(),
+                &cx,
+                input.document,
+                from..to,
+                &mut state,
+                cache,
+                None,
+            );
+            budget = budget.saturating_sub(to.saturating_sub(from));
+            let reached = (cache.checkpoints.len() - 1) * CHECKPOINT_LINES;
+            if result.is_err()
+                || cache.checkpoints.len() >= MAX_CHECKPOINTS
+                || target.saturating_sub(reached) <= MAX_REQUEST_SCAN
+            {
+                caches.pending.remove(&key);
+                ready.push(document);
+            }
+        }
+        ready.sort_unstable();
+        ready.dedup();
+        (ready, !caches.pending.is_empty())
+    }
+
+    /// Pattern decorations of the visible `lines`.
+    pub(crate) fn patterns(
+        &self,
+        document: &Document,
+        language: &LanguageId,
+        lines: Range<usize>,
+        out: &mut Vec<Decoration>,
+    ) {
+        for provider in self.patterns.iter().filter(|p| p.applies_to(language)) {
+            provider.decorate(document, lines.clone(), out);
+        }
+    }
+
+    /// Cached checkpoints, for resource reports.
+    pub(crate) fn cached(&self) -> Vec<(u64, String, usize)> {
+        let caches = self.caches.lock().unwrap_or_else(|e| e.into_inner());
+        caches
+            .entries
+            .iter()
+            .map(|((d, p), c)| (*d, p.clone(), c.checkpoints.len()))
+            .collect()
+    }
+}
+
+/// Make `cache` valid for `revision`, starting from the provider's
+/// initial state when it has no checkpoint.
+fn prepare(cache: &mut Cache, provider: &dyn ScanProvider, cx: &ScanContext, revision: u64) {
+    if cache.revision != revision {
+        // Not told of the edit: nothing cached can be trusted.
+        cache.checkpoints.clear();
+        cache.unresolved_at = None;
+        cache.revision = revision;
+    }
+    if cache.checkpoints.is_empty() {
+        cache.checkpoints.push(provider.initial(cx));
+    }
+}
+
+/// Scan `lines` from `state` (the state at `lines.start`), recording each
+/// checkpoint the scan passes that extends the contiguous run, and
+/// collecting decorations of lines from `collect.0` on. Stops at the
+/// first unresolved line.
+fn scan(
+    provider: &dyn ScanProvider,
+    cx: &ScanContext,
+    document: &Document,
+    lines: Range<usize>,
+    state: &mut ScanState,
+    cache: &mut Cache,
+    mut collect: Option<(usize, &mut Vec<ComputedDecoration>)>,
+) -> Result<(), ()> {
+    let mut text = String::new();
+    for number in lines {
+        if number % CHECKPOINT_LINES == 0 && number > 0 {
+            let k = number / CHECKPOINT_LINES;
+            if k == cache.checkpoints.len() && k < MAX_CHECKPOINTS {
+                cache.checkpoints.push(state.clone());
+            }
+        }
+        let Some(slice) = document.line(number) else {
+            break;
+        };
+        if slice.len_chars() > MAX_SCANNED_LINE_CHARS {
+            cache.unresolved_at = Some(number);
+            return Err(());
+        }
+        text.clear();
+        text.extend(slice.chunks());
+        let trimmed = text.trim_end_matches(['\n', '\r']);
+        let line = Line {
+            number,
+            text: trimmed,
+            start: document.line_to_char(number),
+        };
+        let out = match &mut collect {
+            Some((from, out)) if number >= *from => Some(&mut **out),
+            _ => None,
+        };
+        let before = out.as_ref().map_or(0, |o| o.len());
+        let result = match out {
+            Some(out) => {
+                let r = provider.scan(cx, line, state, Some(out));
+                out.truncate(before + MAX_PER_LINE);
+                r
+            }
+            None => provider.scan(cx, line, state, None),
+        };
+        if result.is_err() {
+            cache.unresolved_at = Some(number);
+            return Err(());
+        }
+    }
+    Ok(())
+}
+
+fn evict(caches: &mut Caches) {
+    while caches.entries.len() > MAX_CACHES {
+        let Some(oldest) = caches
+            .entries
+            .iter()
+            .min_by_key(|(_, c)| c.last_used)
+            .map(|(k, _)| k.clone())
+        else {
+            break;
+        };
+        caches.entries.remove(&oldest);
+        caches.pending.remove(&oldest);
     }
 }
 

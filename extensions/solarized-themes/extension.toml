@@ -1,12 +1,22 @@
-manifest_version = 4
+manifest_version = 5
 id = "sorite.solarized"
 name = "Solarized Editor Themes"
 version = "0.1.0"
 publisher = "sorite"
 description = "Solarized light and dark editor colours (palette by Ethan Schoonover, MIT)."
+categories = ["themes"]
+tags = ["solarized", "colour-theme"]
+license = "AGPL-3.0-or-later AND MIT"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
 
 # Built in: active from start-up, as before format 4. Data only.
 activation = ["onStartup"]
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
 
 [host]
 api = "^0.1"
@@ -24,6 +34,19 @@ gutter_foreground = "#93a1a1"
 line_highlight = "#eee8d5"
 selection = "#268bd240"
 caret = "#586e75"
+# Nesting colour roles (ADR 0073).
+"bracketNesting.1" = "#b58900"
+"bracketNesting.2" = "#d33682"
+"bracketNesting.3" = "#268bd2"
+"bracketNesting.4" = "#2aa198"
+"bracketNesting.5" = "#cb4b16"
+"bracketNesting.6" = "#859900"
+"indentNesting.1" = "#b5890040"
+"indentNesting.2" = "#d3368240"
+"indentNesting.3" = "#268bd240"
+"indentNesting.4" = "#2aa19840"
+"indentNesting.5" = "#cb4b1640"
+"indentNesting.6" = "#85990040"
 
 [contributes.themes.syntax]
 keyword = "#859900"
@@ -50,6 +73,19 @@ gutter_foreground = "#586e75"
 line_highlight = "#073642"
 selection = "#268bd255"
 caret = "#93a1a1"
+# Nesting colour roles (ADR 0073).
+"bracketNesting.1" = "#b58900"
+"bracketNesting.2" = "#d33682"
+"bracketNesting.3" = "#268bd2"
+"bracketNesting.4" = "#2aa198"
+"bracketNesting.5" = "#cb4b16"
+"bracketNesting.6" = "#859900"
+"indentNesting.1" = "#b5890055"
+"indentNesting.2" = "#d3368255"
+"indentNesting.3" = "#268bd255"
+"indentNesting.4" = "#2aa19855"
+"indentNesting.5" = "#cb4b1655"
+"indentNesting.6" = "#85990055"
 
 [contributes.themes.syntax]
 keyword = "#859900"

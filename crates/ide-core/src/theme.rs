@@ -76,6 +76,10 @@ pub struct EditorTheme {
     pub warning: Rgba,
     pub error: Rgba,
     pub highlight: Rgba,
+    /// Colour roles of role sequences (`editor.bracketNesting.1` ...,
+    /// ADR 0073): every bundled theme defines all of them. A contributed
+    /// theme sets them as `bracketNesting.1` and so on under `editor`.
+    pub roles: BTreeMap<String, Rgba>,
 }
 
 impl EditorTheme {
@@ -111,6 +115,10 @@ impl EditorTheme {
                 "warning" => &mut self.warning,
                 "error" => &mut self.error,
                 "highlight" => &mut self.highlight,
+                role if ide_contracts::colour_roles::role(&format!("editor.{role}")).is_some() => {
+                    self.roles.insert(format!("editor.{role}"), color);
+                    continue;
+                }
                 _ => {
                     unknown.push(format!("editor.{key}"));
                     continue;
@@ -208,6 +216,19 @@ pub fn builtin_light() -> Theme {
             warning: Rgba::rgb(0xb0, 0x76, 0x00),
             error: Rgba::rgb(0xd1, 0x24, 0x2f),
             highlight: Rgba::from_rgba(0xff, 0xd3, 0x3d, 0x66),
+            roles: nesting_roles(
+                &[
+                    "#a37f00", "#a626a4", "#0b6bcb", "#098658", "#c4511a", "#4f7a00",
+                ],
+                &[
+                    "#a37f0040",
+                    "#a626a440",
+                    "#0b6bcb40",
+                    "#09865840",
+                    "#c4511a40",
+                    "#4f7a0040",
+                ],
+            ),
         },
     }
 }
@@ -264,8 +285,37 @@ pub fn builtin_dark() -> Theme {
             warning: Rgba::rgb(0xe5, 0xc0, 0x7b),
             error: Rgba::rgb(0xff, 0x6b, 0x6b),
             highlight: Rgba::from_rgba(0xe5, 0xc0, 0x7b, 0x40),
+            roles: nesting_roles(
+                &[
+                    "#ffd700", "#da70d6", "#179fff", "#4ec9b0", "#f78c6c", "#c3e88d",
+                ],
+                &[
+                    "#ffd70040",
+                    "#da70d640",
+                    "#179fff40",
+                    "#4ec9b040",
+                    "#f78c6c40",
+                    "#c3e88d40",
+                ],
+            ),
         },
     }
+}
+
+/// The twelve nesting roles from six bracket and six indent colours.
+fn nesting_roles(brackets: &[&str; 6], indents: &[&str; 6]) -> BTreeMap<String, Rgba> {
+    let mut roles = BTreeMap::new();
+    for (prefix, colours) in [
+        ("editor.bracketNesting", brackets),
+        ("editor.indentNesting", indents),
+    ] {
+        for (i, colour) in colours.iter().enumerate() {
+            if let Some(rgba) = Rgba::parse(colour) {
+                roles.insert(format!("{prefix}.{}", i + 1), rgba);
+            }
+        }
+    }
+    roles
 }
 
 /// Build a theme from an extension contribution layered over the built-in

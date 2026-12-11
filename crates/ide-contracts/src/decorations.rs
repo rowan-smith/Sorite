@@ -1,0 +1,230 @@
+//! `sorite.decorations` version 2 (ADR 0073): computed editor decorations
+//! from compiled-in providers.
+//!
+//! A provider is a line scanner. The host keeps the scan state at
+//! checkpoints, so decorating the visible lines starts from the nearest
+//! valid checkpoint instead of the top of the document; where no valid
+//! checkpoint is near enough, the host leaves the colouring out until
+//! later turns have filled the checkpoints, and never guesses a state.
+//! A provider only computes: colours are theme roles ([`RoleRef`]),
+//! frontends draw the result, and nothing here runs extension code.
+//!
+//! Version 1 (pattern decorations from the manifest) is unchanged.
+
+use std::ops::Range;
+
+use crate::colour_roles;
+
+/// The decoration contract version this build implements.
+pub const DECORATIONS_VERSION: u32 = 2;
+/// Most bytes of scan state a provider may keep per checkpoint.
+pub const MAX_STATE_BYTES: usize = 256;
+/// Most decorations one line may produce.
+pub const MAX_PER_LINE: usize = 256;
+
+/// One colour role of a role sequence: `editor.bracketNesting.3`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct RoleRef {
+    /// The sequence prefix, from [`colour_roles::ROLE_SEQUENCES`].
+    pub sequence: &'static str,
+    /// 1-based position in the sequence.
+    pub index: u8,
+}
+
+impl RoleRef {
+    /// The role at `level` (0-based nesting level) of `prefix`, cycling
+    /// through the sequence; `None` for an unknown sequence.
+    pub fn cycling(prefix: &str, level: usize) -> Option<RoleRef> {
+        let sequence = colour_roles::sequence(prefix)?;
+        let index = u8::try_from(level % sequence.len() + 1).ok()?;
+        Some(RoleRef {
+            sequence: sequence.prefix,
+            index,
+        })
+    }
+
+    /// `editor.bracketNesting.3`.
+    pub fn name(&self) -> String {
+        format!("{}.{}", self.sequence, self.index)
+    }
+}
+
+/// How an indentation guide is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum GuideStyle {
+    /// A thin vertical line.
+    #[default]
+    Line,
+    /// A band filling the indentation column.
+    Band,
+}
+
+/// What a computed decoration draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ComputedKind {
+    /// Text of the range drawn in the role's colour.
+    Foreground(RoleRef),
+    /// Text of the range drawn in the theme's error colour, such as an
+    /// unmatched bracket.
+    Error,
+    /// An indentation guide segment on the range's line.
+    Guide {
+        /// Display column of the guide (tabs expanded).
+        column: u32,
+        /// Nesting level, 0 for the outermost.
+        level: u16,
+        role: RoleRef,
+        /// The guide of the scope the caret is in.
+        active: bool,
+        style: GuideStyle,
+        /// 10 to 100 percent.
+        opacity: u8,
+    },
+}
+
+/// One decoration, in chars from the start of the document.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ComputedDecoration {
+    pub range: Range<usize>,
+    pub kind: ComputedKind,
+}
+
+/// A provider's state between lines: opaque bytes, at most
+/// [`MAX_STATE_BYTES`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+pub struct ScanState(Vec<u8>);
+
+impl ScanState {
+    /// Bytes past [`MAX_STATE_BYTES`] are refused: the line is unresolved.
+    pub fn new(bytes: Vec<u8>) -> Result<ScanState, Unresolved> {
+        if bytes.len() > MAX_STATE_BYTES {
+            Err(Unresolved)
+        } else {
+            Ok(ScanState(bytes))
+        }
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+/// The provider cannot give a correct state or decorations from here
+/// (deeper than it tracks, a state that would not fit): the host omits
+/// the affected decorations instead of guessing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Unresolved;
+
+/// A setting value as a provider reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SettingValue {
+    Bool(bool),
+    Integer(i64),
+    Text(String),
+    List(Vec<String>),
+}
+
+/// What a provider knows about the document it scans.
+#[derive(Clone, Copy)]
+pub struct ScanContext<'a> {
+    /// The document's language id.
+    pub language: &'a str,
+    /// Columns per tab for guide columns.
+    pub tab_size: u32,
+    /// The extension's effective settings for this document.
+    pub settings: &'a dyn Fn(&str) -> Option<SettingValue>,
+}
+
+impl std::fmt::Debug for ScanContext<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ScanContext")
+            .field("language", &self.language)
+            .field("tab_size", &self.tab_size)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ScanContext<'_> {
+    pub fn bool(&self, key: &str, default: bool) -> bool {
+        match (self.settings)(key) {
+            Some(SettingValue::Bool(b)) => b,
+            _ => default,
+        }
+    }
+
+    pub fn integer(&self, key: &str, default: i64) -> i64 {
+        match (self.settings)(key) {
+            Some(SettingValue::Integer(n)) => n,
+            _ => default,
+        }
+    }
+
+    pub fn text(&self, key: &str) -> Option<String> {
+        match (self.settings)(key) {
+            Some(SettingValue::Text(t)) => Some(t),
+            _ => None,
+        }
+    }
+}
+
+/// One line handed to a provider.
+#[derive(Debug, Clone, Copy)]
+pub struct Line<'a> {
+    /// 0-based line number.
+    pub number: usize,
+    /// The line's text without its line break.
+    pub text: &'a str,
+    /// Char offset of the line's start in the document.
+    pub start: usize,
+}
+
+/// A compiled-in provider of `sorite.decorations` version 2.
+///
+/// `scan` must be a pure function of the state, the line and the context:
+/// the host relies on that to resume from checkpoints and to drop them
+/// after an edit.
+pub trait ScanProvider: Send + Sync + std::fmt::Debug {
+    /// `extension/name`, as manifests bind it.
+    fn id(&self) -> &str;
+
+    /// Whether the provider decorates documents of `language`.
+    fn applies_to(&self, language: &str) -> bool;
+
+    /// Setting ids whose value changes the scan state (so the host drops
+    /// its checkpoints when one changes); other settings change only the
+    /// output.
+    fn state_settings(&self) -> &[&str] {
+        &[]
+    }
+
+    /// The state at the start of the document.
+    fn initial(&self, cx: &ScanContext) -> ScanState;
+
+    /// Advance `state` over `line`, pushing at most [`MAX_PER_LINE`]
+    /// decorations to `out` when it is given.
+    fn scan(
+        &self,
+        cx: &ScanContext,
+        line: Line,
+        state: &mut ScanState,
+        out: Option<&mut Vec<ComputedDecoration>>,
+    ) -> Result<(), Unresolved>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn roles_cycle_through_the_sequence() {
+        let role = RoleRef::cycling("editor.bracketNesting", 0).unwrap();
+        assert_eq!(role.name(), "editor.bracketNesting.1");
+        assert_eq!(
+            RoleRef::cycling("editor.bracketNesting", 7).unwrap().name(),
+            "editor.bracketNesting.2"
+        );
+        assert!(RoleRef::cycling("safety", 0).is_none());
+        assert!(ScanState::new(vec![0; MAX_STATE_BYTES + 1]).is_err());
+        assert!(ScanState::new(vec![0; MAX_STATE_BYTES]).is_ok());
+    }
+}

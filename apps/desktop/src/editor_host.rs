@@ -621,6 +621,9 @@ impl Source for AppSource<'_> {
                     out.squiggles
                         .push((bytes.start..end, rgba(theme.decoration_color(style))));
                 }
+                // Foreground roles and guides (decoration contract 2) are
+                // drawn natively in EM-005B; no provider computes them yet.
+                DecorationKind::Computed(_) => {}
             }
         }
         if !self.extras.brackets.is_empty()

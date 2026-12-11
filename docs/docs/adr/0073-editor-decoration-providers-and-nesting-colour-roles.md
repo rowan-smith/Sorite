@@ -1,6 +1,6 @@
 # 0073: Editor decoration providers and nesting colour roles
 
-- Status: Accepted by the owner on 2026-12-11 with the clarifications below. Before: Proposed (2026-12-11).
+- Status: Accepted by the owner on 2026-12-11 with the clarifications below. Before: Proposed (2026-12-11). Contract, roles, cache and crate implemented in EM-005A (2026-12-12); see "Implementation notes".
 - Date: 2026-12-11
 - Builds on [0033](./0033-capability-and-command-contracts.md), [0051](./0051-contribution-registries.md), [0052](./0052-core-invalidation-events.md), [0071](./0071-first-party-functionality-as-bundled-extensions.md) and [0072](./0072-extension-deactivation-enablement-and-resource-attribution.md), and on ADR 0065 (appearance packs, accepted); plan: [Extension management, amendment after NF-013](../roadmap/extension-management.md#amendment-after-nf-013)
 
@@ -63,3 +63,12 @@ The agreed scheduling and checkpoints stand (Stage A, owner stop at EM-006). No 
 ## Addition (2026-12-11, with ADR 0074): accepted
 
 To support the guide appearance settings the owner asked for, `Guide` gains `style` (`line` or `band`) and `opacity` (10 to 100 percent), both rendered by the frontends. Rainbow colour sequences are edited as settings bound to the nesting roles (ADR 0074 decision 6), so the colours stay theme-defined by default and user overrides stay in the ADR 0065 appearance layer. Accepted by the owner on 2026-12-11 with ADR 0074.
+
+## Implementation notes (EM-005A, 2026-12-12)
+
+- **The provider contract** is `ide_contracts::decorations` (`ScanProvider`, `ComputedKind`, `RoleRef`, `ScanState` of at most 256 bytes, `Unresolved`). It lives in the shared contract crate so that the provider crate depends only on `ide-contracts`.
+- **Text, not syntax spans.** Decision 5 named the syntax spans the core passes in as a provider input. Providers instead scan the text with their own lexical rules (strings and comments). Syntax highlighting is computed for a window around the view and arrives asynchronously, so a checkpoint built on it would not be a pure function of the text, and resuming from it could give a wrong depth. This is put to the owner at EM-006.
+- **Checkpoints and omission.** The core subsystem (`ide-core/src/decorations.rs`) checkpoints every 256 lines, scans at most one checkpoint gap plus the visible lines per request, and leaves a provider's decorations out when no checkpoint is near. It fills checkpoints 8 192 lines per owner turn and marks `Invalidation::Decorations { doc }` (vocabulary 1.7) when they can be drawn. The bounds are 128 caches and 4 096 checkpoints each. Work runs on the owner thread in these bounded steps; there is no worker thread.
+- **Ownership.** Which extension owns a role sequence is a host table (`ide_contracts::colour_roles`), and a version 2 binding must name a provider of its own extension.
+- **High contrast.** No high-contrast colour theme is bundled yet, so "high-contrast themes define the roles explicitly" applies once one exists.
+

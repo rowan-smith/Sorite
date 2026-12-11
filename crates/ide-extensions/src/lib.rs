@@ -23,13 +23,18 @@
 pub mod activation;
 pub mod adapters;
 pub mod aliases;
+pub mod categories;
 pub mod contracts;
 mod diagnostics;
 pub mod install;
 mod lifecycle;
 mod manifest;
+pub mod metadata;
 pub mod permissions;
-mod settings;
+pub mod query;
+pub mod settings;
+mod status;
+pub mod view;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -41,7 +46,7 @@ use ide_contracts::{ExtensionId, InstallId};
 pub use activation::ActivationEvent;
 pub use adapters::{AdapterContribution, AdapterKind};
 pub use diagnostics::{Diagnostic, Severity, validate};
-pub use install::{AdapterApproval, Grants, Installations, Provenance};
+pub use install::{AdapterApproval, Grants, InstallRecord, Installations, Provenance};
 pub use lifecycle::{Lifecycle, TransitionError};
 pub use manifest::{
     COMMAND_ICONS, CapabilityContribution, CommandAction, CommandContext, CommandContribution,
@@ -49,10 +54,18 @@ pub use manifest::{
     HOST_LIMITS, Host, LanguageContribution, Limits, MANIFEST_FORMAT, MAX_COMMAND_CATEGORY,
     MAX_COMMAND_DESCRIPTION, MAX_CONTRIBUTIONS_PER_KIND, MAX_REQUIRES, MIN_MANIFEST_FORMAT,
     Manifest, ManifestError, MenuLocation, PermissionRequest, Problem, ProviderRefs, RunsOn,
-    SettingContribution, SettingScope, SettingValue, ThemeContribution, ThemeKind, check,
+    SettingContribution, SettingGroup, SettingLiteral, SettingScope, SettingValue,
+    ThemeContribution, ThemeKind, VisibleWhen, check,
 };
 pub use permissions::Permission;
-pub use settings::{SettingControl, SettingField, setting_fields};
+pub use query::ExtensionQuery;
+pub use settings::{
+    Effective, ExtensionSettingValues, ExtensionSettingsView, SettingControl, SettingData,
+    SettingError, SettingField, SettingGroupView, SettingLayer, SettingView, SettingsContext,
+    setting_fields,
+};
+pub use status::{DisplayStatus, Status};
+pub use view::{ExtensionDetails, ExtensionRow, ExtensionsView, Facets, ListState};
 
 pub const MANIFEST_FILE: &str = "extension.toml";
 
@@ -69,6 +82,33 @@ pub enum ExtensionSource {
     Bundled,
     /// Installed by the user in their extension directory.
     User(PathBuf),
+}
+
+/// How far an extension is trusted, derived by the host from where it came
+/// from (ADR 0070), never from anything a manifest declares.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Trust {
+    /// Compiled into this build (`BUNDLED_EXTENSIONS`).
+    Bundled,
+    /// Published by Sorite through a trust anchor. No anchor exists yet,
+    /// so nothing is classified Official today; bundled extensions count
+    /// as official ([`Trust::is_official`]).
+    Official,
+    /// Everything else: a folder in the user's extension directory.
+    ThirdParty,
+}
+
+impl Trust {
+    /// Bundled or published by Sorite.
+    pub fn is_official(self) -> bool {
+        matches!(self, Self::Bundled | Self::Official)
+    }
+
+    /// "Verified" needs signing, which is deferred: nothing is verified,
+    /// and frontends show no badge.
+    pub fn is_verified(self) -> bool {
+        false
+    }
 }
 
 /// The outcome of resolution for one record.
@@ -122,6 +162,16 @@ impl ExtensionRecord {
 
     pub fn is_built_in(&self) -> bool {
         self.provenance == Some(Provenance::BuiltIn)
+    }
+
+    /// Trust derived from provenance (or, for a manifest that could not be
+    /// read, from where the host found it). A signer is not a trust anchor
+    /// yet, so a signed folder is still third party.
+    pub fn trust(&self) -> Trust {
+        match (&self.provenance, &self.source) {
+            (Some(Provenance::BuiltIn), _) | (None, ExtensionSource::Bundled) => Trust::Bundled,
+            _ => Trust::ThirdParty,
+        }
     }
 }
 
@@ -229,6 +279,10 @@ impl ExtensionRegistry {
             .iter()
             .find(|r| r.id == id && r.is_enabled())
             .or_else(|| self.records.iter().find(|r| r.id == id))
+    }
+
+    pub fn installations(&self) -> &Installations {
+        &self.installs
     }
 
     pub fn installations_mut(&mut self) -> &mut Installations {
