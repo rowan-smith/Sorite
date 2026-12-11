@@ -8,7 +8,7 @@ Formatting and lints are enforced by CI; this page covers what tools cannot chec
 
 ## Rust
 
-- Safe Rust only. `unsafe_code` is forbidden in the workspace; a change that needs it requires an ADR, isolation in one module, documented invariants and tests.
+- Safe Rust by default; `unsafe` only as an approved exception under [ADR 0064](../adr/0064-unsafe-rust-exception-policy.md), limited to the registered modules and operations in the [unsafe exception register](./unsafe-exceptions.md). Every crate lints `unsafe_code` at `forbid` (`deny` in an exception crate), and CI's boundary check enforces the register. Safe Rust removes whole classes of memory errors from our own code; it does not make the application free of memory-safety bugs, since dependencies and the platform are still involved.
 - Library code returns `Result` with a `thiserror` error type that says what failed and where (`{path}: permission denied`). The session turns errors into user-visible notices. No `unwrap` on input from files, servers, users or extensions; `expect` only for invariants the code itself guarantees, with a message saying which.
 - No `todo!()`, `unimplemented!()` or placeholder panics on reachable paths (clippy warns).
 - Name the unit of every offset: `char_*`, `byte_*`, `utf16_*`. Never mix coordinate systems without a conversion function from `ide-text`.

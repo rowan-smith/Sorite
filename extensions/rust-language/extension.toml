@@ -17,6 +17,14 @@ api = "^0.1"
 id = "rust"
 name = "Rust"
 icon = { badge = "RS", tone = "orange" }
+classify = [
+  { name = "Cargo.toml", role = "build-manifest" },
+  { name = "Cargo.lock", role = "lockfile" },
+  { name = "rust-toolchain.toml", role = "config" },
+  { name = "rustfmt.toml", role = "config" },
+  { name = "clippy.toml", role = "config" },
+  { folder = "tests", role = "test" },
+]
 extensions = ["rs"]
 grammar = "rust"
 provider_contract = 3

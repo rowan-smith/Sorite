@@ -104,3 +104,15 @@ Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundati
 ## Amendment 2026-12-11: appearance and icon packs
 
 Requested by the owner on 2026-12-11; ADR 0065 accepted with conditions the same day (/docs/docs/adr/0065-appearance-packs-and-semantic-icons.md). Specification /docs/docs/architecture/appearance-packs.md; order of work /docs/docs/roadmap/appearance-packs.md#4-order-of-work-in-the-queues. **Resolver seam only.** Depends on NF-R11 (the classification contract and built-in resolver, delivered by the Phase 3 queue owner before this package starts; ask for it as for NF-R10). Every native icon (explorer, tabs, quick open, search results, structure, completion, toolbar, activity bars) is drawn from the `IconRef` the resolver returns; extend the token lint so no view chooses an icon by item kind; the Appearance category shows colour theme and icon size from `[appearance]`. Build no mapping of your own: if the UI-008 file-type icon fix exists, replace it with the resolver here. No third-party packs, SVG or format 5 (P4-035). Acceptance: scenes unchanged apart from intended icons; no added I/O at startup; redraw on `Invalidation::Appearance`.
+
+## Amendment 2026-12-11: rainbow extensions
+
+Owner request after NF-013 (/docs/docs/roadmap/extension-management.md#amendment-after-nf-013; ADR 0073 accepted with clarifications; package EM-005B; both rainbow extensions disabled by default). Once EM-005B has landed, the appearance settings page lets the user customise the colour sequence of Rainbow Indents (`editor.indentNesting.1-6`, and the bracket roles if the owner wants them editable), within ADR 0065 layering and contrast checks. The editor renders the core's `Foreground` and `Guide` decorations; the frontend copy of the rainbow bracket algorithm (`ide-workbench` `rainbow_spans`) is retired in EM-005B.
+
+## Amendment 2026-12-11: extension-specific settings (ADR 0074, accepted 2026-12-11)
+
+Settings > Extensions > [name] embeds the same extension settings component and `ExtensionSettingsView` model as the Extensions tool window (NF-022, EM-005): groups, search, scopes, reset one, reset all with confirmation, validation messages, colour and colour-sequence controls bound to appearance roles (ADR 0065 overrides, not a second store) and host previews. The Settings > Extensions page lists extensions with visible settings.
+
+## Amendment 2026-12-11: owner clarifications (ADR 0074 accepted)
+
+ADR 0074 accepted with clarifications: EM-004A is the prerequisite for the settings view; scope precedence with source shown and only declared scopes offered; reset removes overrides (theme-bound colours: the appearance override); no credentials in ordinary settings and none in search or diagnostics; disabled extensions configurable and previewable without activation; keyboard navigation, accessible colour controls and keyboard colour reordering; return to the Extensions list restores query, filters, sort, selection and scroll; frame replacement and breadcrumb stay a reusable component. No custom extension UI, runtime or replacement settings framework.

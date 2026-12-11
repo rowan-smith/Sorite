@@ -17,6 +17,10 @@
 //!   data. Across a process boundary a host sends [`CancelRequest`] and
 //!   [`TimeBudget`] instead and converts at each end.
 //!
+//! [`appearance`] is a third, small kind: fixed-size, process-local values
+//! (keys interned per process) that are neither serialised nor tied to a
+//! thread.
+//!
 //! # Internal, not public
 //!
 //! Being in this crate does not make a type a public extension contract. A
@@ -55,6 +59,7 @@
 //! wire::<ide_contracts::Deadline>();
 //! ```
 
+pub mod appearance;
 pub mod runtime;
 pub mod wire;
 

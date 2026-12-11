@@ -390,6 +390,12 @@ impl Sink<'_> {
     /// Links are made last: no file was written through one.
     fn make_links(&mut self) -> Result<(), UnpackError> {
         self.check_link_chains()?;
+        #[cfg(not(unix))]
+        if !self.links.is_empty() {
+            return Err(UnpackError::Refused(
+                "symbolic links are not unpacked on Windows".into(),
+            ));
+        }
         for (path, target) in std::mem::take(&mut self.links) {
             if let Some(parent) = path.parent() {
                 fs::create_dir_all(parent).map_err(io_err)?;
@@ -403,12 +409,7 @@ impl Sink<'_> {
             #[cfg(unix)]
             std::os::unix::fs::symlink(&target, &path).map_err(io_err)?;
             #[cfg(not(unix))]
-            {
-                let _ = target;
-                return Err(UnpackError::Refused(
-                    "symbolic links are not unpacked on Windows".into(),
-                ));
-            }
+            let _ = target;
         }
         // A link may sit above a later entry's folder (`a -> b`, then
         // `a/x`): every unpacked path must still be inside without links.

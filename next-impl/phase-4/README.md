@@ -17,6 +17,10 @@ Canonical requirements: /docs/docs/roadmap/phase-4.md. Evidence ledger: /docs/do
 
 The owner approved the Docker services plan (/docs/docs/roadmap/docker-services.md, ADRs 0067 to 0069) with Phase 4 placement. Its packages live in `../docker-services/` (DS-001 to DS-023) and are taken at the points marked "DS" in the order below, lowest remaining DS file first. The Docker work is optional (P2) and **never blocks the critical path**: while a DS checkpoint waits, packages that do not depend on it continue; a DS package whose prerequisite decision is open is deferred with a blocker note; DS packages unfinished when the queue reaches 040 move behind 043 with the owner's agreement. Commits for those packages use `ds(NNN): …`.
 
+## Extension management queue (owner approval 2026-12-11)
+
+The owner approved the extension management plan (/docs/docs/roadmap/extension-management.md, ADRs 0070 to 0072). Stage A runs in Phase 3 (between 025 and 026). Stages B and C (`../extension-management/` EM-007 to EM-016) run here before P4-035, at the point marked "EM", lowest remaining EM file first, with owner stops at EM-013 and EM-016. Stage D (EM-017, EM-018) waits for an explicit runtime decision after P4-036. Commits use `em(NNN): …`.
+
 ## Checks
 
 - Rust: `cargo fmt --all -- --check`; `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked` for affected crates (flags as CI uses them).
@@ -72,7 +76,8 @@ The Phase 3 invariants in /docs/docs/roadmap/phase-3.md still hold: authoritativ
 - 033: Repository-aware AI: semantic context and native tools (`033-repository-aware-ai-context.md`; depends: P4-006, P4-007, P4-011, P4-016, P4-024; Phase 3 036)
 - 034: AI workflows grounded in deterministic evidence (`034-ai-workflows-evidence.md`; depends: P4-033, P4-030)
   - **Checkpoint: stop for owner review.** Database (if approved), differentiation features and AI (028–034): security review of new data flows and owner confirmation of which experimental features stay enabled.
-- 035: Extension API maturity (`035-extension-api-maturity.md`; depends: P4-001)
+- EM Stages B and C: `../extension-management/` EM-007 to EM-016 (first-party modularity, disable contract, scopes, diagnostics); checkpoints at EM-013 and EM-016
+- 035: Extension API maturity (`035-extension-api-maturity.md`; depends: P4-001; EM-016)
 - DS Stage A (if it did not run before 028): `../docker-services/` DS-001 to DS-006; checkpoint at DS-006
 - 036: Executable extension runtime: evaluation and isolated prototype (`036-executable-extension-runtime-evaluation.md`; depends: P4-035)
 - DS Stages B and C: `../docker-services/` DS-007 to DS-016; checkpoints at DS-010 and DS-016

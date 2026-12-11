@@ -407,6 +407,8 @@ Authorised bounded version control status/diff/history/annotation through the pr
 
 Mock/local HTTP tests for scope/revision/epoch, ignored and secret files, hostile tool output and provider-contributed schema, reviewed VCS/config edits, VCS context from Git and the synthetic provider, cost/usage, revoke/cancel, no destructive tools, model selection/credentials and disabled functionality. No paid API CI.
 
+**Amendment 2026-12-11 (unsafe policy, [ADR 0064](../adr/0064-unsafe-rust-exception-policy.md)):** on Windows the credential store replaces the run secrets file and unsafe exception E-01 (`ide-private-file`) retires with it. If the store cannot be used on Windows, secrets are refused with a visible error, never stored in a weaker place. The private-file fallback stays for Unix only (`0600`), and is shown to the person.
+
 ## 037 — Hosted Git integration and outstanding advanced features
 
 **Priority:** P2. **Dependencies:** 008, 009, 010, 019, 027, 031, 035, 036.

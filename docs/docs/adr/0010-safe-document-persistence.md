@@ -39,7 +39,7 @@ flowchart TD
 - **Anchored (Unix).** The parent folder is opened without following links; creating, linking, exchanging and removing are relative to that handle, so a parent swapped for a link cannot redirect them. The folder path is re-verified before publishing.
 - **Exchange where supported.** Linux `renameat2(RENAME_EXCHANGE)` and macOS `renameatx_np(RENAME_SWAP)`; other Unix and filesystems without exchange re-verify the target's content and then rename.
 - **New files** are published with `linkat` (fails if the name exists), so a file created since the check is never clobbered.
-- **Windows** uses path operations (no handle-relative API in `std`, and `unsafe` is forbidden): the folder and the target's content are re-checked immediately before a replacing rename. A writer racing that rename can lose its change; file identity is not compared (no stable file ID in stable `std`).
+- **Windows** uses path operations (no handle-relative API in `std`; a handle-based save would need `unsafe`, register entry E-03, which is unapproved and conditional on UP-005's safe pinning, see [ADR 0064](./0064-unsafe-rust-exception-policy.md)): the folder and the target's content are re-checked immediately before a replacing rename. A writer racing that rename can lose its change; file identity is not compared (no stable file ID in stable `std`).
 - **Errors.** A kept file is reported with its location as a save error; the document stays dirty. A failed folder flush after publishing is logged, not reported, because the content is already in place; durability then depends on the filesystem.
 
 ## Alternatives considered

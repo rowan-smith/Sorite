@@ -49,6 +49,19 @@ debug = "sorite.javascript/debug"
 id = "javascript"
 name = "JavaScript"
 icon = { badge = "JS", tone = "yellow" }
+classify = [
+  { name = "package.json", role = "build-manifest" },
+  { name = "package-lock.json", role = "lockfile" },
+  { name = "pnpm-lock.yaml", role = "lockfile" },
+  { name = "yarn.lock", role = "lockfile" },
+  { name = "tsconfig.json", role = "config" },
+  { suffix = ".test.ts", role = "test" },
+  { suffix = ".spec.ts", role = "test" },
+  { suffix = ".test.tsx", role = "test" },
+  { suffix = ".test.js", role = "test" },
+  { suffix = ".spec.js", role = "test" },
+  { folder = "__tests__", role = "test" },
+]
 extensions = ["js", "mjs", "cjs", "jsx"]
 grammar = "javascript"
 provider_contract = 3

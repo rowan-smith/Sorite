@@ -116,6 +116,11 @@ grammar = "javascript"
 provider_contract = 1
 providers = { project = "sorite.rust/project" }
 icon = { badge = "ML", tone = "teal" }  # file-type icon (format 4)
+classify = [                            # roles for appearance (format 4)
+  { name = "MyLang.toml", role = "build-manifest" },
+  { suffix = "_test.myl", role = "test" },
+  { folder = "migrations", role = "migration" },
+]
 
 [[contributes.settings]]            # typed settings with bounded defaults
 id = "mode"

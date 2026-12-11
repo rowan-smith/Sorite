@@ -229,7 +229,7 @@ def plan(
 
     selected = sorted(scope["packages"]) if tier != "none" else []
     rust = bool(selected)
-    return {
+    result = {
         "tier": tier,
         "reason": reason,
         "rust": rust,
@@ -237,6 +237,11 @@ def plan(
         "desktop_smoke": rust and tier in ("main", "deep", "extended") and "axiom-desktop" in selected,
         "other_os": rust and tier in ("deep", "extended"),
         "other_os_tests": rust and tier == "extended",
+        # Clippy on Windows and macOS for every Rust change, whatever the
+        # tier (ADR 0064): code behind platform conditions is only linted
+        # there. Changes to lint tables, the unsafe register, CI tooling
+        # or workflows count as Rust changes (they select every package).
+        "platform_lint": rust,
         "real_toolchains": tier == "extended",
         # The advisory database changes over time, so ready PRs always audit.
         "dependencies": tier in ("deep", "extended") or (tier != "none" and scope["dependencies"]),
@@ -244,6 +249,37 @@ def plan(
         "docs": tier in ("fast", "extended") and scope["docs"],
         "web": tier != "none" and scope["web"],
     }
+    result["required_jobs"] = required_jobs(result)
+    return result
+
+
+# Job names as they appear in a run (matrix legs expanded). test_selection
+# checks them against .github/workflows/ci.yml.
+OTHER_OS = ("macos-latest", "windows-latest")
+DOTNET_SDKS = ("10.0", "11.0")
+
+
+def required_jobs(flags: dict) -> list[str]:
+    """Every job (and matrix leg) the plan selected: `CI result` fails when
+    one of them did not run and pass, so a skipped job never counts as
+    success where it applied."""
+    jobs = ["Unsafe boundary check"]
+    if flags["rust"]:
+        jobs.append("Rust (Linux)")
+    if flags["other_os"] or flags["platform_lint"]:
+        jobs += [f"Rust ({os})" for os in OTHER_OS]
+    if flags["real_toolchains"]:
+        jobs.append("Real toolchains (opt-in tests)")
+        jobs += [f".NET SDK {sdk} (opt-in tests)" for sdk in DOTNET_SDKS]
+    if flags["dependencies"]:
+        jobs.append("Licences and advisories")
+    if flags["docs"]:
+        jobs.append("Documentation build")
+    if flags["web"]:
+        jobs.append("WebView candidate (Linux)")
+        if flags["other_os"]:
+            jobs += [f"WebView candidate ({os})" for os in OTHER_OS]
+    return jobs
 
 
 def changed_files(base: str, head: str) -> list[str] | None:
@@ -299,7 +335,12 @@ def test_commands(tier: str, selected: list[str], packages: dict | None = None) 
 def write_outputs(result: dict, path: str) -> None:
     with open(path, "a", encoding="utf-8") as out:
         for key, value in result.items():
-            text = str(value).lower() if isinstance(value, bool) else str(value)
+            if isinstance(value, bool):
+                text = str(value).lower()
+            elif isinstance(value, list):
+                text = json.dumps(value)
+            else:
+                text = str(value)
             out.write(f"{key}={text}\n")
 
 

@@ -36,6 +36,18 @@ debug = "sorite.cpp/native-debug"
 id = "cpp"
 name = "C++"
 icon = { badge = "C++", tone = "blue" }
+classify = [
+  { name = "CMakeLists.txt", role = "build-manifest" },
+  { name = "meson.build", role = "build-manifest" },
+  { name = "Makefile", role = "build-manifest" },
+  { name = "CMakePresets.json", role = "config" },
+  { name = ".clang-format", role = "config" },
+  { name = ".clangd", role = "config" },
+  { name = "compile_commands.json", role = "generated" },
+  { suffix = "_test.cpp", role = "test" },
+  { suffix = "_test.cc", role = "test" },
+  { suffix = "_test.c", role = "test" },
+]
 extensions = ["cpp", "cc", "cxx", "c++", "h", "hpp", "hh", "hxx", "ipp", "ixx", "cppm"]
 grammar = "cpp"
 provider_contract = 3

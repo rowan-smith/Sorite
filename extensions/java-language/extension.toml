@@ -18,6 +18,16 @@ api = "^0.1"
 id = "java"
 name = "Java"
 icon = { badge = "J", tone = "red" }
+classify = [
+  { name = "pom.xml", role = "build-manifest" },
+  { name = "build.gradle", role = "build-manifest" },
+  { name = "build.gradle.kts", role = "build-manifest" },
+  { name = "settings.gradle", role = "build-manifest" },
+  { name = "settings.gradle.kts", role = "build-manifest" },
+  { name = "gradle.lockfile", role = "lockfile" },
+  { suffix = "Test.java", role = "test" },
+  { suffix = "Tests.java", role = "test" },
+]
 extensions = ["java"]
 grammar = "java"
 provider_contract = 3

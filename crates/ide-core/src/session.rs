@@ -529,6 +529,7 @@ pub struct Ide {
     pub(crate) notifications: crate::notifications::Notifications,
     pub(crate) run_configs: crate::run_configs::RunConfigState,
     pub(crate) breakpoints: crate::breakpoints::BreakpointStore,
+    pub(crate) appearance: crate::appearance::Appearance,
     /// Wakes the UI from background threads.
     waker: Arc<dyn Fn() + Send + Sync>,
     syntax: SyntaxService,
@@ -760,6 +761,10 @@ impl Ide {
             notifications: crate::notifications::Notifications::default(),
             run_configs: crate::run_configs::RunConfigState::new(&paths),
             breakpoints: crate::breakpoints::BreakpointStore::new(&paths),
+            appearance: crate::appearance::Appearance::new(
+                settings.appearance.clone(),
+                &base_languages,
+            ),
             tools: tool_discovery::ToolDiscovery::new(
                 Arc::clone(&waker),
                 options.toolchain_host.clone(),
@@ -3635,9 +3640,107 @@ impl Ide {
             .cloned()
             .ok_or_else(|| format!("theme `{id}` is not available"))?;
         self.theme = theme;
-        self.settings.theme = Some(id.to_owned());
+        self.settings.theme = None;
+        self.settings.appearance.color_theme = Some(id.to_owned());
+        let slots = self
+            .appearance
+            .set_settings(self.settings.appearance.clone(), &self.languages);
         self.persist_settings();
+        for slot in slots {
+            self.mark(crate::invalidations::Invalidation::Appearance { slot });
+        }
         Ok(())
+    }
+
+    /// Icon packs, the colour theme and the icon look (ADR 0065).
+    pub fn appearance(&self) -> &crate::appearance::Appearance {
+        &self.appearance
+    }
+
+    /// Replace the `[appearance]` settings and save them. A colour theme
+    /// that is not available is refused; an icon pack that is not
+    /// installed is kept as the choice and its slot uses the built-in
+    /// pack (see [`crate::appearance::Appearance::diagnostics`]).
+    pub fn set_appearance(
+        &mut self,
+        settings: crate::appearance::AppearanceSettings,
+    ) -> Result<(), String> {
+        let theme = match &settings.color_theme {
+            Some(id) => {
+                let id = ide_extensions::aliases::resolve(id).0;
+                Some(
+                    self.themes
+                        .iter()
+                        .find(|t| t.id == id)
+                        .cloned()
+                        .ok_or_else(|| format!("theme `{id}` is not available"))?,
+                )
+            }
+            None => self
+                .themes
+                .iter()
+                .find(|t| t.id == self.profile.theme)
+                .cloned(),
+        };
+        let slots = self
+            .appearance
+            .set_settings(settings.clone(), &self.languages);
+        self.settings.appearance = settings;
+        self.settings.theme = None;
+        if let Some(theme) = theme {
+            self.theme = theme;
+        }
+        self.persist_settings();
+        for slot in slots {
+            self.mark(crate::invalidations::Invalidation::Appearance { slot });
+        }
+        Ok(())
+    }
+
+    /// Clear `[appearance]`: built-in packs and the profile's theme.
+    pub fn restore_appearance_defaults(&mut self) -> Result<(), String> {
+        self.set_appearance(crate::appearance::AppearanceSettings::default())
+    }
+
+    /// What the file or folder at `path` is, from the facts the core
+    /// holds: its language, exclusions, version control attributes and
+    /// the language modules' classification rules. Project, framework and
+    /// symbol facts come from their subsystems ([`crate::appearance::Facts`]).
+    pub fn classify_path(
+        &self,
+        path: &std::path::Path,
+        is_dir: bool,
+    ) -> ide_contracts::appearance::Classification {
+        use ide_contracts::appearance::ItemKind;
+        let root = self
+            .roots
+            .iter()
+            .map(Workspace::root)
+            .filter(|r| path.starts_with(r))
+            .max_by_key(|r| r.components().count());
+        let kind = match (is_dir, root) {
+            (true, Some(r)) if r == path => ItemKind::Root,
+            (true, _) => ItemKind::Folder,
+            (false, _) if path.is_symlink() => ItemKind::Symlink,
+            (false, _) => ItemKind::File,
+        };
+        let relative = root
+            .and_then(|r| path.strip_prefix(r).ok())
+            .filter(|r| !r.as_os_str().is_empty())
+            .unwrap_or(path);
+        let language = (!is_dir).then(|| self.languages.detect(path).id.as_str());
+        let status = self.exclusions.status(path, is_dir);
+        let generated = !is_dir && self.exclusions.generated(path);
+        // Output folders count when excluded from indexing or ignored by
+        // version control.
+        let excluded = status.excluded || status.ignored();
+        let mut facts =
+            crate::appearance::path_facts(kind, relative, language, excluded, generated);
+        if root.is_none() {
+            // Folder rules look only inside a root.
+            facts.path = path.file_name().map(std::path::Path::new);
+        }
+        self.appearance.classify(&facts)
     }
 
     /// Switch between the built-in light and dark themes.
@@ -3793,6 +3896,7 @@ impl Ide {
                 providers,
                 source: DefinitionSource::Extension(contributed.extension_id.clone()),
                 icon: item.icon(),
+                classify: item.classify_rules(),
             };
             if let Err(err) = languages.register(definition) {
                 self.notices.push(Notice::Warning(format!(
@@ -3817,6 +3921,9 @@ impl Ide {
             }
         }
         self.apply_language_changes();
+        // Language badges, ids and classification rules.
+        self.appearance.rebuild(&self.languages);
+        self.mark(crate::invalidations::Invalidation::Appearance { slot: None });
 
         let mut themes = vec![theme::builtin_dark(), theme::builtin_light()];
         for contributed in &contributions.themes {
@@ -3833,8 +3940,7 @@ impl Ide {
         self.themes = themes;
         let wanted = self
             .settings
-            .theme
-            .as_deref()
+            .color_theme()
             .map(|t| ide_extensions::aliases::resolve(t).0)
             .unwrap_or_else(|| self.profile.theme.clone());
         self.theme = self
@@ -4089,6 +4195,7 @@ pub(crate) struct Parts<'a> {
     pub(crate) output: &'a mut crate::output::OutputLog,
     pub(crate) run_configs: &'a mut crate::run_configs::RunConfigState,
     pub(crate) breakpoints: &'a mut crate::breakpoints::BreakpointStore,
+    pub(crate) appearance: &'a mut crate::appearance::Appearance,
 }
 
 impl Ide {
@@ -4114,6 +4221,7 @@ impl Ide {
             output: &mut self.output,
             run_configs: &mut self.run_configs,
             breakpoints: &mut self.breakpoints,
+            appearance: &mut self.appearance,
         }
     }
 
@@ -4134,8 +4242,9 @@ impl Ide {
             output,
             run_configs,
             breakpoints,
+            appearance,
         } = self.parts(now);
-        let all: [&mut dyn Subsystem; 8] = [
+        let all: [&mut dyn Subsystem; 9] = [
             tasks,
             terminals,
             vcs,
@@ -4144,6 +4253,7 @@ impl Ide {
             output,
             run_configs,
             breakpoints,
+            appearance,
         ];
         for subsystem in all {
             step(subsystem, &mut cx);

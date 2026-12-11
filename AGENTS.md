@@ -9,7 +9,8 @@ Inspect the relevant implementation, requirements and accepted ADRs. Read /docs/
 - Prefer safe Rust for performance-critical shared code, but evaluate alternatives. Keep language-specific semantics out of the shared core.
 - Treat total process-tree memory, CPU, startup and input latency as requirements. Prefer incremental computation, bounded caches, cancellation and lazy loading. Never fabricate benchmark or test results.
 - Preserve workspace trust, extension isolation and least privilege. Do not expose secrets or execute untrusted workspace code without consent.
-- Deliver small tested vertical slices; justify dependencies, unsafe code and significant abstractions. Respect AGPL-3.0-or-later and commercial relicensing constraints.
+- Safe Rust by default: `unsafe` only as an approved exception under ADR 0064, in the modules and operations of the register (/docs/docs/development/unsafe-exceptions.md, mirrored in /unsafe-exceptions.toml); never lower the policy lints.
+- Deliver small tested vertical slices; justify dependencies and significant abstractions. Respect AGPL-3.0-or-later and commercial relicensing constraints.
 - A new core feature is a subsystem (ADR 0054): a struct that owns its state, takes a `Cx`, implements the `Subsystem` lifecycle and never reaches another subsystem. A subsystem changed materially is migrated in that change; do not add fields to `Ide` (the allow-list test says how).
 - Shared subsystems mark core invalidations (`ide_core::invalidations`, ADR 0052) where they change observable state; never add a fingerprint or per-turn comparison to tell a frontend what changed.
 - Distinguish accepted decisions from proposals. Record significant decisions as proposed ADRs and report tests, limitations and unresolved decisions.
