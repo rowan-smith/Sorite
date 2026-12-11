@@ -13,15 +13,26 @@
 //!
 //! With one folder open its entries are the top level; with several, each
 //! folder is a top-level row named by its label (as in the WebView).
+//!
+//! The project tool window shows the same tree in three [`View`]s (UI-007):
+//! the focused project view (the projects the project providers found,
+//! their targets and references, then their files), All Files (the tree
+//! above) and Open Files (the open documents from the tab model, grouped by
+//! project or folder). Rows that are not files carry a logical [`Key`]
+//! (one whose path starts with `/`, which no relative path does), so focus,
+//! expansion and keys work the same in every view.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
+use std::path::PathBuf;
 
-use ide_core::Ide;
 use ide_core::documents::DocumentId;
+use ide_core::languages::provider::{ProjectDescriptor, TargetKind};
 use ide_core::trust::Permission;
 use ide_core::workspace::{NodeId, NodeKind, RootId};
+use ide_core::{Ide, ProjectsState};
 
 use super::roots::{RootRow, root_badge};
+use super::tabs::Groups;
 
 /// A place in the Explorer: a workspace folder and a `/`-separated path
 /// inside it (empty for the folder itself).
@@ -53,6 +64,12 @@ impl Key {
         } else {
             Key::new(self.root, format!("{}/{name}", self.rel))
         }
+    }
+
+    /// A row that is not a file or folder (a project, a target, a group of
+    /// open files): its path starts with `/`, which no relative path does.
+    pub fn is_logical(&self) -> bool {
+        self.rel.starts_with('/')
     }
 
     /// Whether `self` is `other` or inside it.
@@ -139,12 +156,52 @@ pub struct Row {
     /// An open document with unsaved changes.
     pub dirty: bool,
     pub focused: bool,
+    /// What the row stands for.
+    pub kind: Kind,
+    /// Words shown after the name (a project's language and provider, a
+    /// target's kind, an open file's folder).
+    pub detail: String,
+    /// The folder or file a logical row stands for (a project's folder).
+    pub place: Option<Key>,
+    /// An open document (Open Files).
+    pub doc: Option<DocumentId>,
+    /// Pinned in an editor group (Open Files).
+    pub pinned: bool,
+}
+
+/// What a row stands for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// A file or folder of the workspace.
+    File,
+    /// A workspace folder (focused and open-files views, several folders).
+    Root,
+    /// A project a project provider found.
+    Project,
+    /// A group of rows: a project's targets, open files of one project.
+    Group,
+    /// A target of a project (package, library, binary, test, example).
+    Target,
+    /// A target another one references.
+    Reference,
+    /// A fact the provider could not read without building.
+    Fact,
+    /// Words about the view itself ("No project provider describes…").
+    Note,
+    /// An open document.
+    Document,
 }
 
 impl Row {
     /// The name assistive technology reads: the name and its states.
     pub fn accessible_name(&self) -> String {
         let mut name = self.name.clone();
+        if !self.detail.is_empty() {
+            name.push_str(&format!(", {}", self.detail));
+        }
+        if self.pinned {
+            name.push_str(", pinned");
+        }
         if self.symlink {
             name.push_str(", link");
         }
@@ -168,6 +225,19 @@ impl Row {
 
     /// The tooltip: the path, then its states (`Explorer.tsx` title).
     pub fn tooltip(&self, label: Option<&str>) -> String {
+        if self.kind != Kind::File {
+            let place = self.place.as_ref().map_or(String::new(), |p| match label {
+                Some(l) if p.rel.is_empty() => format!(" ({l})"),
+                Some(l) => format!(" ({l}/{})", p.rel),
+                None if p.rel.is_empty() => String::new(),
+                None => format!(" ({})", p.rel),
+            });
+            return if self.detail.is_empty() {
+                format!("{}{place}", self.name)
+            } else {
+                format!("{}, {}{place}", self.name, self.detail)
+            };
+        }
         let mut text = match label {
             Some(l) if self.key.rel.is_empty() => l.to_string(),
             Some(l) => format!("{l}/{}", self.key.rel),
@@ -216,11 +286,130 @@ pub enum Run {
     Menu(Key),
 }
 
+/// A shown row: a node of a folder's tree, or a logical item.
 #[derive(Debug, Clone, Copy)]
-struct Flat {
-    root: usize,
-    node: NodeId,
-    depth: u16,
+enum Flat {
+    File {
+        root: usize,
+        node: NodeId,
+        depth: u16,
+    },
+    Item {
+        index: u32,
+        depth: u16,
+    },
+}
+
+impl Flat {
+    fn depth(self) -> u16 {
+        match self {
+            Flat::File { depth, .. } | Flat::Item { depth, .. } => depth,
+        }
+    }
+}
+
+/// A logical row of the focused or open-files view.
+#[derive(Debug, Clone)]
+struct Item {
+    key: Key,
+    name: String,
+    detail: String,
+    kind: Kind,
+    expandable: bool,
+    place: Option<Key>,
+    doc: Option<DocumentId>,
+    pinned: bool,
+}
+
+/// An open document: its id, path and whether a group pins it.
+type OpenDoc = (DocumentId, PathBuf, bool);
+
+/// A group of the open-files view: id, root for its key, title, detail,
+/// documents.
+type OpenGroup = (String, RootId, String, String, Vec<OpenDoc>);
+
+/// The three views of the project tool window.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum View {
+    /// The projects the providers found, then their files.
+    #[default]
+    Project,
+    /// Every file of every workspace folder.
+    Files,
+    /// The open documents.
+    Open,
+}
+
+impl View {
+    pub const ALL: [View; 3] = [View::Project, View::Files, View::Open];
+
+    /// The stored value.
+    pub fn id(self) -> &'static str {
+        match self {
+            View::Project => "project",
+            View::Files => "files",
+            View::Open => "open",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<View> {
+        View::ALL.into_iter().find(|v| v.id() == id)
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            View::Project => "Project",
+            View::Files => "All Files",
+            View::Open => "Open Files",
+        }
+    }
+}
+
+/// Layout option keys (`WorkbenchLayout::options`, per workspace).
+pub const VIEW_OPTION: &str = "explorer.view";
+pub const FOLLOW_OPTION: &str = "explorer.follow";
+
+/// The words of a target kind.
+pub fn target_kind(kind: TargetKind) -> &'static str {
+    match kind {
+        TargetKind::Package => "package",
+        TargetKind::Solution => "solution",
+        TargetKind::Library => "library",
+        TargetKind::Binary => "binary",
+        TargetKind::Test => "test",
+        TargetKind::Example => "example",
+    }
+}
+
+/// A project id in a logical key: `/` and `%` escaped.
+fn escape(id: &str) -> String {
+    id.replace('%', "%25").replace('/', "%2F")
+}
+
+/// Logical rows that start open (a workspace folder, a project, a group of
+/// open files); others start closed.
+fn starts_open(key: &Key) -> bool {
+    let rel = key.rel.as_str();
+    rel == "/r"
+        || rel.strip_prefix("/p/").is_some_and(|r| !r.contains('/'))
+        || rel.strip_prefix("/o/").is_some_and(|r| !r.contains('/'))
+}
+
+/// The node of folder `rel` in a tree: `Err(Some(node))` when a folder on
+/// the way is not read yet (read it), `Err(None)` when it is not there.
+fn find_dir(tree: &ide_core::workspace::FileTree, rel: &str) -> Result<NodeId, Option<NodeId>> {
+    let mut at = tree.root();
+    for part in rel.split('/').filter(|p| !p.is_empty()) {
+        let node = tree.node(at);
+        let Some(children) = &node.children else {
+            return Err((!node.loading).then_some(at));
+        };
+        match children.iter().find(|c| tree.node(**c).name == part) {
+            Some(c) => at = *c,
+            None => return Err(None),
+        }
+    }
+    Ok(at)
 }
 
 /// The Explorer's own state: what is expanded and focused, and the
@@ -228,35 +417,104 @@ struct Flat {
 #[derive(Debug, Default)]
 pub struct Explorer {
     expanded: HashSet<Key>,
+    /// Logical rows that start open and were closed.
+    collapsed: HashSet<Key>,
     focus: Option<Key>,
     /// Index of the focused row when last found (a hint, checked).
     focus_hint: usize,
     flat: Vec<Flat>,
+    items: Vec<Item>,
     stamp: Option<Vec<u64>>,
+    /// What the focused or open-files rows were built from.
+    sources: Option<(ProjectsState, Vec<OpenDoc>)>,
     expansion: u64,
+    view: View,
+    /// Follow Active File: the tree selects the active editor's file.
+    pub follow: bool,
+    /// The document last followed.
+    followed: Option<DocumentId>,
     /// Times the rows were flattened since start (a hidden Explorer
     /// flattens nothing).
     pub flattens: u64,
     /// Focus moved by a key or [`Explorer::reveal`]: the host scrolls the
     /// focused row into view, gives it keyboard focus and clears this.
     pub focus_requested: bool,
+    /// The focused row moved without the person asking (Follow Active
+    /// File): the host scrolls it into view, leaves keyboard focus where
+    /// it is and clears this.
+    pub scroll_requested: bool,
 }
 
 impl Explorer {
-    /// Whether a folder is expanded.
+    /// An Explorer showing `view`, following the active file.
+    pub fn new(view: View) -> Self {
+        Self {
+            view,
+            follow: true,
+            ..Self::default()
+        }
+    }
+
+    /// The view shown.
+    pub fn view(&self) -> View {
+        self.view
+    }
+
+    /// Show another view. Expansion is kept: a folder open in one view is
+    /// open in the others.
+    pub fn set_view(&mut self, view: View) {
+        if self.view != view {
+            self.view = view;
+            self.expansion += 1;
+            self.focus_requested = false;
+            self.scroll_requested = self.focus.is_some();
+        }
+    }
+
+    /// Read the view and Follow Active File from a workspace's layout
+    /// options (unknown or missing values give the defaults: the focused
+    /// view, following on).
+    pub fn load_options(&mut self, options: &BTreeMap<String, String>) {
+        self.set_view(
+            options
+                .get(VIEW_OPTION)
+                .and_then(|v| View::from_id(v))
+                .unwrap_or_default(),
+        );
+        self.follow = options.get(FOLLOW_OPTION).is_none_or(|v| v != "false");
+    }
+
+    /// Write the view and Follow Active File into layout options.
+    pub fn save_options(&self, options: &mut BTreeMap<String, String>) {
+        options.insert(VIEW_OPTION.into(), self.view.id().into());
+        options.insert(FOLLOW_OPTION.into(), self.follow.to_string());
+    }
+
+    /// Whether a folder or logical row is expanded.
     pub fn is_expanded(&self, key: &Key) -> bool {
-        self.expanded.contains(key)
+        if starts_open(key) {
+            !self.collapsed.contains(key)
+        } else {
+            self.expanded.contains(key)
+        }
     }
 
     /// Expand or collapse a folder (`open` None toggles). Collapsing a
     /// folder collapses everything inside it.
     pub fn toggle(&mut self, key: &Key, open: Option<bool>) {
-        let is_open = self.expanded.contains(key);
+        let is_open = self.is_expanded(key);
         let want = open.unwrap_or(!is_open);
         if want == is_open {
             return;
         }
-        if want {
+        if starts_open(key) {
+            if want {
+                self.collapsed.remove(key);
+            } else {
+                self.collapsed.insert(key.clone());
+                self.expanded.retain(|k| !k.within(key));
+            }
+        } else if want {
             self.expanded.insert(key.clone());
         } else {
             self.expanded.retain(|k| !k.within(key));
@@ -264,19 +522,40 @@ impl Explorer {
         self.expansion += 1;
     }
 
+    /// Collapse everything: folders, targets, projects and groups of open
+    /// files. Workspace folders of the focused view stay open, so the
+    /// projects stay in sight.
+    pub fn collapse_all(&mut self) {
+        self.expanded.clear();
+        for item in &self.items {
+            if starts_open(&item.key) && item.kind != Kind::Root {
+                self.collapsed.insert(item.key.clone());
+            }
+        }
+        self.expansion += 1;
+        if self
+            .focus
+            .as_ref()
+            .is_some_and(|f| self.index_of_key(f).is_none())
+        {
+            self.focus = None;
+        }
+    }
+
     /// Forget expansion and focus of a folder of the workspace that went
     /// away, and of entries that no longer exist.
     pub fn retain_roots(&mut self, ide: &Ide) {
-        let before = self.expanded.len();
-        self.expanded
-            .retain(|k| ide.roots().iter().any(|r| r.id() == k.root));
-        if self.expanded.len() != before {
+        let before = self.expanded.len() + self.collapsed.len();
+        let live = |k: &Key| ide.roots().iter().any(|r| r.id() == k.root);
+        self.expanded.retain(live);
+        self.collapsed.retain(live);
+        if self.expanded.len() + self.collapsed.len() != before {
             self.expansion += 1;
         }
         if self
             .focus
             .as_ref()
-            .is_some_and(|f| !ide.roots().iter().any(|r| r.id() == f.root))
+            .is_some_and(|f| !f.is_logical() && !live(f))
         {
             self.focus = None;
         }
@@ -284,70 +563,453 @@ impl Explorer {
 
     /// Bring the rows up to date with the core's trees. Returns the
     /// folders that are expanded but not read yet, for the host to ask the
-    /// core to read (`Ide::expand_root_directory`).
+    /// core to read (`Ide::expand_root_directory`). The open-files view
+    /// reads no tab model here: use [`Explorer::refresh_with`].
     pub fn refresh(&mut self, ide: &Ide) -> Vec<(RootId, NodeId)> {
+        self.refresh_with(ide, &Groups::default())
+    }
+
+    /// [`Explorer::refresh`] with the editor groups the open-files view
+    /// lists.
+    pub fn refresh_with(&mut self, ide: &Ide, tabs: &Groups<DocumentId>) -> Vec<(RootId, NodeId)> {
         let mut stamp = vec![ide.roots_generation(), self.expansion];
         stamp.extend(ide.roots().iter().map(|r| r.tree.version()));
-        if self.stamp.as_ref() == Some(&stamp) {
+        let sources = match self.view {
+            View::Files => None,
+            View::Project => Some((ide.projects().clone(), Vec::new())),
+            View::Open => Some((ide.projects().clone(), open_documents(ide, tabs))),
+        };
+        if self.stamp.as_ref() == Some(&stamp) && self.sources == sources {
             return Vec::new();
         }
         self.stamp = Some(stamp);
+        self.sources = sources;
         self.flattens += 1;
-        let mut load = Vec::new();
         self.flat.clear();
+        self.items.clear();
+        let mut load = Vec::new();
+        match self.view {
+            View::Files => self.flatten_files(ide, &mut load),
+            View::Project => self.flatten_projects(ide, &mut load),
+            View::Open => self.flatten_open(ide),
+        }
+        load
+    }
+
+    fn flatten_files(&mut self, ide: &Ide, load: &mut Vec<(RootId, NodeId)>) {
         let multi = ide.roots().len() > 1;
-        for (index, root) in ide.roots().iter().enumerate() {
-            let tree = &root.tree;
+        for index in 0..ide.roots().len() {
+            let root = &ide.roots()[index];
             let top = Key::new(root.id(), "");
-            let mut pending: Vec<(NodeId, u16, Key)> = Vec::new();
             if multi {
-                self.flat.push(Flat {
+                self.flat.push(Flat::File {
                     root: index,
-                    node: tree.root(),
+                    node: root.tree.root(),
                     depth: 0,
                 });
                 if !self.expanded.contains(&top) {
                     continue;
                 }
             }
-            let root_node = tree.node(tree.root());
-            match &root_node.children {
-                None if !root_node.loading => load.push((root.id(), tree.root())),
+            self.walk(ide, index, root.tree.root(), top, u16::from(multi), load);
+        }
+    }
+
+    /// Push the entries of folder `dir` (key `key`) at `depth`, and of
+    /// every expanded folder inside it.
+    fn walk(
+        &mut self,
+        ide: &Ide,
+        index: usize,
+        dir: NodeId,
+        key: Key,
+        depth: u16,
+        load: &mut Vec<(RootId, NodeId)>,
+    ) {
+        let root = &ide.roots()[index];
+        let tree = &root.tree;
+        let mut pending: Vec<(NodeId, u16, Key)> = Vec::new();
+        let node = tree.node(dir);
+        match &node.children {
+            None if !node.loading => load.push((root.id(), dir)),
+            None => {}
+            Some(children) => {
+                pending.extend(children.iter().rev().map(|c| (*c, depth, key.clone())))
+            }
+        }
+        while let Some((id, depth, parent)) = pending.pop() {
+            let node = tree.node(id);
+            self.flat.push(Flat::File {
+                root: index,
+                node: id,
+                depth,
+            });
+            if node.kind != NodeKind::Directory {
+                continue;
+            }
+            let key = parent.child(&node.name);
+            if !self.expanded.contains(&key) {
+                continue;
+            }
+            match &node.children {
+                None if !node.loading => load.push((root.id(), id)),
                 None => {}
                 Some(children) => pending.extend(
                     children
                         .iter()
                         .rev()
-                        .map(|c| (*c, u16::from(multi), top.clone())),
+                        .map(|c| (*c, depth.saturating_add(1), key.clone())),
                 ),
             }
-            while let Some((id, depth, parent)) = pending.pop() {
-                let node = tree.node(id);
-                self.flat.push(Flat {
+        }
+    }
+
+    fn push_item(&mut self, item: Item, depth: u16) -> bool {
+        let open = item.expandable && self.is_expanded(&item.key);
+        self.items.push(item);
+        self.flat.push(Flat::Item {
+            index: (self.items.len() - 1) as u32,
+            depth,
+        });
+        open
+    }
+
+    fn note(&mut self, root: RootId, name: &str, depth: u16) {
+        self.push_item(
+            Item {
+                key: Key::new(root, format!("/n/{}", self.items.len())),
+                name: name.into(),
+                detail: String::new(),
+                kind: Kind::Note,
+                expandable: false,
+                place: None,
+                doc: None,
+                pinned: false,
+            },
+            depth,
+        );
+    }
+
+    /// The focused view: per workspace folder, the projects the providers
+    /// found there (targets, references, then the project's files); a
+    /// folder no provider describes says so and shows its files.
+    fn flatten_projects(&mut self, ide: &Ide, load: &mut Vec<(RootId, NodeId)>) {
+        let multi = ide.roots().len() > 1;
+        let (projects, status): (Vec<&ProjectDescriptor>, Option<String>) = match ide.projects() {
+            ProjectsState::Ready(report) => (
+                report.projects.iter().collect(),
+                report.truncated.then(|| {
+                    "Some projects may be missing: the workspace is too large to read in full."
+                        .to_string()
+                }),
+            ),
+            ProjectsState::NotRequested | ProjectsState::Discovering => {
+                (Vec::new(), Some("Finding projects…".into()))
+            }
+            ProjectsState::Failed(why) => (
+                Vec::new(),
+                Some(format!("Projects could not be found: {why}")),
+            ),
+        };
+        let ready = matches!(ide.projects(), ProjectsState::Ready(_));
+        for index in 0..ide.roots().len() {
+            let root = &ide.roots()[index];
+            let id = root.id();
+            let top = Key::new(id, "");
+            let base = u16::from(multi);
+            if multi {
+                let open = self.push_item(
+                    Item {
+                        key: Key::new(id, "/r"),
+                        name: root.label().to_string(),
+                        detail: String::new(),
+                        kind: Kind::Root,
+                        expandable: true,
+                        place: Some(top.clone()),
+                        doc: None,
+                        pinned: false,
+                    },
+                    0,
+                );
+                if !open {
+                    continue;
+                }
+            }
+            if let Some(status) = &status {
+                self.note(id, status, base);
+            }
+            let mut mine: Vec<(Key, &ProjectDescriptor)> = projects
+                .iter()
+                .filter_map(|p| {
+                    let path = if p.root.is_absolute() {
+                        p.root.clone()
+                    } else {
+                        root.root().join(&p.root)
+                    };
+                    Key::from_local(ide, &path)
+                        .filter(|k| k.root == id)
+                        .map(|k| (k, *p))
+                })
+                .collect();
+            mine.sort_by(|a, b| a.0.rel.cmp(&b.0.rel).then(a.1.id.cmp(&b.1.id)));
+            if mine.is_empty() {
+                if ready {
+                    self.note(
+                        id,
+                        "No project provider describes this folder. Showing its files.",
+                        base,
+                    );
+                }
+                self.walk(ide, index, root.tree.root(), top, base, load);
+                continue;
+            }
+            let covered = mine.iter().any(|(k, _)| k.rel.is_empty());
+            for (dir, project) in mine {
+                self.project(ide, index, dir, project, base, load);
+            }
+            if !covered {
+                // Files outside every project: the folder itself, closed
+                // until asked for.
+                self.flat.push(Flat::File {
                     root: index,
-                    node: id,
-                    depth,
+                    node: root.tree.root(),
+                    depth: base,
                 });
-                if node.kind != NodeKind::Directory {
-                    continue;
-                }
-                let key = parent.child(&node.name);
-                if !self.expanded.contains(&key) {
-                    continue;
-                }
-                match &node.children {
-                    None if !node.loading => load.push((root.id(), id)),
-                    None => {}
-                    Some(children) => pending.extend(
-                        children
-                            .iter()
-                            .rev()
-                            .map(|c| (*c, depth.saturating_add(1), key.clone())),
-                    ),
+                if self.expanded.contains(&top) {
+                    self.walk(ide, index, root.tree.root(), top, base + 1, load);
                 }
             }
         }
-        load
+    }
+
+    fn project(
+        &mut self,
+        ide: &Ide,
+        index: usize,
+        dir: Key,
+        p: &ProjectDescriptor,
+        depth: u16,
+        load: &mut Vec<(RootId, NodeId)>,
+    ) {
+        let root = &ide.roots()[index];
+        let id = root.id();
+        let base = format!("/p/{}", escape(&p.id));
+        let name = if dir.rel.is_empty() {
+            root.label().to_string()
+        } else {
+            dir.rel.rsplit('/').next().unwrap_or(&dir.rel).to_string()
+        };
+        let open = self.push_item(
+            Item {
+                key: Key::new(id, base.clone()),
+                name,
+                detail: format!("{} · {}", p.language.as_str(), p.provider),
+                kind: Kind::Project,
+                expandable: true,
+                place: Some(dir.clone()),
+                doc: None,
+                pinned: false,
+            },
+            depth,
+        );
+        if !open {
+            return;
+        }
+        if !p.targets.is_empty() {
+            let open = self.push_item(
+                Item {
+                    key: Key::new(id, format!("{base}/t")),
+                    name: "Targets".into(),
+                    detail: p.targets.len().to_string(),
+                    kind: Kind::Group,
+                    expandable: true,
+                    place: Some(dir.clone()),
+                    doc: None,
+                    pinned: false,
+                },
+                depth + 1,
+            );
+            if open {
+                for (i, t) in p.targets.iter().enumerate() {
+                    let key = Key::new(id, format!("{base}/t/{i}"));
+                    let mut detail = target_kind(t.kind).to_string();
+                    if let Some(package) = &t.package {
+                        detail.push_str(&format!(" in {package}"));
+                    }
+                    if !t.frameworks.is_empty() {
+                        detail.push_str(&format!(", {}", t.frameworks.join(", ")));
+                    }
+                    let open = self.push_item(
+                        Item {
+                            key: key.clone(),
+                            name: t.name.clone(),
+                            detail,
+                            kind: Kind::Target,
+                            expandable: !t.references.is_empty() || !t.unresolved.is_empty(),
+                            place: Some(dir.clone()),
+                            doc: None,
+                            pinned: false,
+                        },
+                        depth + 2,
+                    );
+                    if !open {
+                        continue;
+                    }
+                    for (j, r) in t.references.iter().enumerate() {
+                        self.push_item(
+                            Item {
+                                key: Key::new(id, format!("{}/r/{j}", key.rel)),
+                                name: r.clone(),
+                                detail: "referenced".into(),
+                                kind: Kind::Reference,
+                                expandable: false,
+                                place: None,
+                                doc: None,
+                                pinned: false,
+                            },
+                            depth + 3,
+                        );
+                    }
+                    for (j, f) in t.unresolved.iter().enumerate() {
+                        self.push_item(
+                            Item {
+                                key: Key::new(id, format!("{}/u/{j}", key.rel)),
+                                name: f.clone(),
+                                detail: "not known without building".into(),
+                                kind: Kind::Fact,
+                                expandable: false,
+                                place: None,
+                                doc: None,
+                                pinned: false,
+                            },
+                            depth + 3,
+                        );
+                    }
+                }
+            }
+        }
+        match find_dir(&root.tree, &dir.rel) {
+            Ok(node) => self.walk(ide, index, node, dir, depth + 1, load),
+            Err(Some(node)) => load.push((id, node)),
+            Err(None) => {}
+        }
+    }
+
+    /// The open-files view: open documents in tab order, grouped by the
+    /// project that contains them, else by workspace folder.
+    fn flatten_open(&mut self, ide: &Ide) {
+        let Some((_, docs)) = self.sources.clone() else {
+            return;
+        };
+        let projects: Vec<(PathBuf, String, String)> = match ide.projects() {
+            ProjectsState::Ready(report) => report
+                .projects
+                .iter()
+                .map(|p| {
+                    let path = match ide.roots().first() {
+                        Some(r) if !p.root.is_absolute() => r.root().join(&p.root),
+                        _ => p.root.clone(),
+                    };
+                    let name = path
+                        .file_name()
+                        .map_or_else(|| p.id.clone(), |n| n.to_string_lossy().into_owned());
+                    (path, p.id.clone(), name)
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        let fallback = ide.roots().first().map_or(RootId(0), |r| r.id());
+        // Group id -> (key root, title, detail, docs).
+        let mut groups: Vec<OpenGroup> = Vec::new();
+        for (doc, path, pinned) in docs {
+            let untitled = ide.document(doc).is_none_or(|d| d.untitled);
+            let place = (!untitled).then(|| Key::from_local(ide, &path)).flatten();
+            let project = (!untitled)
+                .then(|| {
+                    projects
+                        .iter()
+                        .filter(|(dir, ..)| path.starts_with(dir))
+                        .max_by_key(|(dir, ..)| dir.components().count())
+                })
+                .flatten();
+            let (gid, root, title, detail) = match (project, &place) {
+                (Some((_, id, name)), place) => (
+                    format!("p:{id}"),
+                    place.as_ref().map_or(fallback, |k| k.root),
+                    name.clone(),
+                    "project".to_string(),
+                ),
+                (None, Some(k)) => (
+                    format!("r:{}", k.root.0),
+                    k.root,
+                    ide.roots()
+                        .iter()
+                        .find(|r| r.id() == k.root)
+                        .map_or_else(String::new, |r| r.label().to_string()),
+                    "folder".to_string(),
+                ),
+                (None, None) if untitled => {
+                    ("u".into(), fallback, "Not saved".into(), String::new())
+                }
+                (None, None) => (
+                    "o".into(),
+                    fallback,
+                    "Outside the workspace".into(),
+                    String::new(),
+                ),
+            };
+            match groups.iter_mut().find(|g| g.0 == gid) {
+                Some(g) => g.4.push((doc, path, pinned)),
+                None => groups.push((gid, root, title, detail, vec![(doc, path, pinned)])),
+            }
+        }
+        for (gid, root, title, detail, docs) in groups {
+            let open = self.push_item(
+                Item {
+                    key: Key::new(root, format!("/o/{}", escape(&gid))),
+                    name: title,
+                    detail,
+                    kind: Kind::Group,
+                    expandable: true,
+                    place: None,
+                    doc: None,
+                    pinned: false,
+                },
+                0,
+            );
+            if !open {
+                continue;
+            }
+            for (doc, path, pinned) in docs {
+                let untitled = ide.document(doc).is_none_or(|d| d.untitled);
+                let place = (!untitled).then(|| Key::from_local(ide, &path)).flatten();
+                let name = ide
+                    .document(doc)
+                    .map_or_else(String::new, |d| d.file_name());
+                let detail = match &place {
+                    Some(k) => parent_of(&k.rel).to_string(),
+                    None if untitled => String::new(),
+                    None => path
+                        .parent()
+                        .map_or_else(String::new, |p| p.display().to_string()),
+                };
+                self.push_item(
+                    Item {
+                        key: place
+                            .clone()
+                            .unwrap_or_else(|| Key::new(root, format!("/d/{doc:?}"))),
+                        name,
+                        detail,
+                        kind: Kind::Document,
+                        expandable: false,
+                        place,
+                        doc: Some(doc),
+                        pinned,
+                    },
+                    1,
+                );
+            }
+        }
     }
 
     /// Rows shown.
@@ -361,15 +1023,37 @@ impl Explorer {
 
     /// The key of row `i`.
     pub fn key_of(&self, ide: &Ide, i: usize) -> Option<Key> {
-        let flat = self.flat.get(i)?;
-        let root = ide.roots().get(flat.root)?;
-        let node = root.tree.node(flat.node);
-        let rel = node.path.strip_prefix(root.root()).ok()?;
-        let parts: Vec<&str> = rel
-            .components()
-            .map(|c| c.as_os_str().to_str())
-            .collect::<Option<_>>()?;
-        Some(Key::new(root.id(), parts.join("/")))
+        match *self.flat.get(i)? {
+            Flat::Item { index, .. } => Some(self.items.get(index as usize)?.key.clone()),
+            Flat::File { root, node, .. } => {
+                let root = ide.roots().get(root)?;
+                let node = root.tree.node(node);
+                let rel = node.path.strip_prefix(root.root()).ok()?;
+                let parts: Vec<&str> = rel
+                    .components()
+                    .map(|c| c.as_os_str().to_str())
+                    .collect::<Option<_>>()?;
+                Some(Key::new(root.id(), parts.join("/")))
+            }
+        }
+    }
+
+    /// The open document a row stands for (Open Files).
+    pub fn document_of(&self, key: &Key) -> Option<DocumentId> {
+        self.items
+            .iter()
+            .find(|i| &i.key == key)
+            .and_then(|i| i.doc)
+    }
+
+    fn index_of_key(&self, key: &Key) -> Option<usize> {
+        self.flat.iter().position(|f| match f {
+            Flat::Item { index, .. } => self
+                .items
+                .get(*index as usize)
+                .is_some_and(|i| &i.key == key),
+            Flat::File { .. } => false,
+        })
     }
 
     /// The row index of `key`, if shown.
@@ -377,24 +1061,64 @@ impl Explorer {
         if self.key_of(ide, self.focus_hint).as_ref() == Some(key) {
             return Some(self.focus_hint);
         }
+        if key.is_logical() || self.view == View::Open {
+            return self.index_of_key(key);
+        }
         // Compare nodes' paths in place, as bytes: building every row's
         // key costs a quarter of a second at a million rows, comparing
         // paths by component a third of that (`explorer_scale`).
         let index = ide.roots().iter().position(|r| r.id() == key.root)?;
         let tree = &ide.roots()[index].tree;
         let path = key.to_local(ide)?;
-        self.flat
-            .iter()
-            .position(|f| f.root == index && tree.node(f.node).path.as_os_str() == path.as_os_str())
+        self.flat.iter().position(|f| match f {
+            Flat::File { root, node, .. } => {
+                *root == index && tree.node(*node).path.as_os_str() == path.as_os_str()
+            }
+            Flat::Item { .. } => false,
+        })
     }
 
     /// Everything a host draws for row `i`. `active` is the active editor's
     /// document.
     pub fn row(&self, ide: &Ide, i: usize, active: Option<DocumentId>) -> Option<Row> {
-        let flat = self.flat.get(i)?;
-        let root = ide.roots().get(flat.root)?;
-        let node = root.tree.node(flat.node);
+        let flat = *self.flat.get(i)?;
         let key = self.key_of(ide, i)?;
+        let focused = self.focus.as_ref() == Some(&key);
+        let (root, node, depth) = match flat {
+            Flat::File { root, node, depth } => (root, node, depth),
+            Flat::Item { index, depth } => {
+                let item = self.items.get(index as usize)?;
+                let doc = item.doc.and_then(|d| ide.document(d));
+                return Some(Row {
+                    name: doc.map_or_else(|| item.name.clone(), |d| d.file_name()),
+                    depth: usize::from(depth),
+                    folder: item.expandable,
+                    expanded: item.expandable && self.is_expanded(&key),
+                    symlink: false,
+                    ignored: false,
+                    loading: false,
+                    error: None,
+                    omitted: 0,
+                    vcs: None,
+                    root_badge: if item.kind == Kind::Root {
+                        root_badge(&root_row(ide, key.root))
+                    } else {
+                        String::new()
+                    },
+                    active: item.doc.is_some() && item.doc == active,
+                    dirty: doc.is_some_and(|d| d.is_dirty()),
+                    focused,
+                    kind: item.kind,
+                    detail: item.detail.clone(),
+                    place: item.place.clone(),
+                    doc: item.doc,
+                    pinned: item.pinned,
+                    key,
+                });
+            }
+        };
+        let root = ide.roots().get(root)?;
+        let node = root.tree.node(node);
         let is_root = key.rel.is_empty();
         let folder = node.kind == NodeKind::Directory;
         let open_doc = ide.documents().find(|d| d.path == node.path);
@@ -422,7 +1146,7 @@ impl Explorer {
             } else {
                 node.name.clone()
             },
-            depth: usize::from(flat.depth),
+            depth: usize::from(depth),
             folder,
             expanded: folder && self.expanded.contains(&key),
             symlink: node.is_symlink,
@@ -438,7 +1162,12 @@ impl Explorer {
             },
             active: open_doc.is_some_and(|d| Some(d.id) == active),
             dirty: open_doc.is_some_and(|d| d.is_dirty()),
-            focused: self.focus.as_ref() == Some(&key),
+            focused,
+            kind: Kind::File,
+            detail: String::new(),
+            place: None,
+            doc: None,
+            pinned: false,
             key,
         })
     }
@@ -496,11 +1225,18 @@ impl Explorer {
         let Some(key) = self.key_of(ide, at) else {
             return Run::Nothing;
         };
-        let folder = self
-            .flat
-            .get(at)
-            .and_then(|f| ide.roots().get(f.root).map(|r| r.tree.node(f.node).kind))
-            == Some(NodeKind::Directory);
+        let folder = match self.flat.get(at) {
+            Some(Flat::File { root, node, .. }) => {
+                ide.roots().get(*root).map(|r| r.tree.node(*node).kind) == Some(NodeKind::Directory)
+            }
+            Some(Flat::Item { index, .. }) => self
+                .items
+                .get(*index as usize)
+                .is_some_and(|i| i.expandable),
+            None => false,
+        };
+        let document = matches!(self.flat.get(at), Some(Flat::Item { index, .. })
+            if self.items.get(*index as usize).is_some_and(|i| i.doc.is_some()));
         let last = self.flat.len().saturating_sub(1);
         match nav {
             Nav::Down => self.move_to(ide, (at + 1).min(last)),
@@ -510,7 +1246,7 @@ impl Explorer {
             Nav::PageDown(n) => self.move_to(ide, (at + n.max(1)).min(last)),
             Nav::PageUp(n) => self.move_to(ide, at.saturating_sub(n.max(1))),
             Nav::Right if folder => {
-                if self.expanded.contains(&key) {
+                if self.is_expanded(&key) {
                     self.move_to(ide, (at + 1).min(last))
                 } else {
                     self.toggle(&key, Some(true));
@@ -520,10 +1256,17 @@ impl Explorer {
             }
             Nav::Right => Run::Nothing,
             Nav::Left => {
-                if folder && self.expanded.contains(&key) {
+                if folder && self.is_expanded(&key) {
                     self.toggle(&key, Some(false));
                     self.focus = Some(key);
                     Run::Moved
+                } else if self.view != View::Files {
+                    // The row above at a lower level.
+                    let depth = self.flat[at].depth();
+                    match (0..at).rev().find(|j| self.flat[*j].depth() < depth) {
+                        Some(j) => self.move_to(ide, j),
+                        None => Run::Nothing,
+                    }
                 } else if let Some(parent) = key
                     .parent()
                     .filter(|p| !p.rel.is_empty() || ide.roots().len() > 1)
@@ -539,29 +1282,140 @@ impl Explorer {
                 self.focus = Some(key);
                 Run::Moved
             }
-            Nav::Enter => Run::Open(key),
+            Nav::Enter if document || !key.is_logical() => Run::Open(key),
+            Nav::Enter => Run::Nothing,
             Nav::Menu => Run::Menu(key),
         }
     }
 
     /// Expand every folder above `key` so that it is shown, and focus it.
     pub fn reveal(&mut self, key: Key, multi_root: bool) {
+        self.show_path(&key, multi_root);
+        self.focus = Some(key);
+        self.focus_requested = true;
+    }
+
+    /// Open what is above `key` in the view shown, and no more: in the
+    /// focused view only the folders between the file's project and the
+    /// file.
+    fn show_path(&mut self, key: &Key, multi_root: bool) {
+        if self.view == View::Open {
+            return;
+        }
+        let floor = if self.view == View::Project {
+            // The deepest project above the file, from the last rows built.
+            let project = self
+                .items
+                .iter()
+                .filter(|i| i.kind == Kind::Project)
+                .filter_map(|i| i.place.clone().map(|p| (i.key.clone(), p)))
+                .filter(|(_, p)| key.within(p) && key != p)
+                .max_by_key(|(_, p)| p.rel.len());
+            match project {
+                Some((pkey, place)) => {
+                    if self.collapsed.remove(&pkey) {
+                        self.expansion += 1;
+                    }
+                    if multi_root && self.collapsed.remove(&Key::new(key.root, "/r")) {
+                        self.expansion += 1;
+                    }
+                    Some(place)
+                }
+                None => {
+                    if multi_root && self.collapsed.remove(&Key::new(key.root, "/r")) {
+                        self.expansion += 1;
+                    }
+                    // Outside every project: the folder's own row, when
+                    // the view shows one.
+                    let covered = self.items.iter().any(|i| {
+                        i.kind == Kind::Project
+                            && i.place.as_ref().is_some_and(|p| p.root == key.root)
+                    });
+                    if covered {
+                        None
+                    } else {
+                        Some(Key::new(key.root, ""))
+                    }
+                }
+            }
+        } else {
+            None
+        };
         let mut parent = key.parent();
         while let Some(p) = parent {
-            if (!p.rel.is_empty() || multi_root) && self.expanded.insert(p.clone()) {
+            if floor.as_ref() == Some(&p) {
+                break;
+            }
+            let shown_root = p.rel.is_empty() && (multi_root || self.view == View::Project);
+            if (!p.rel.is_empty() || shown_root) && self.expanded.insert(p.clone()) {
                 self.expansion += 1;
             }
             parent = p.parent();
         }
-        self.focus = Some(key);
-        self.focus_requested = true;
     }
+
+    /// Follow Active File: when the active document changed, select its
+    /// row (opening only the folders above it) and scroll to it, leaving
+    /// keyboard focus where it is.
+    pub fn follow_active(&mut self, ide: &Ide, active: Option<DocumentId>) {
+        if !self.follow || active == self.followed {
+            self.followed = active;
+            return;
+        }
+        self.followed = active;
+        let Some(doc) = active.and_then(|d| ide.document(d)) else {
+            return;
+        };
+        let key = match Key::from_local(ide, &doc.path).filter(|_| !doc.untitled) {
+            Some(key) => key,
+            None if self.view == View::Open => match self.items.iter().find(|i| i.doc == active) {
+                Some(item) => item.key.clone(),
+                None => return,
+            },
+            None => return,
+        };
+        self.show_path(&key, ide.roots().len() > 1);
+        self.focus = Some(key);
+        self.scroll_requested = true;
+    }
+
+    /// Reveal Active File: as following, once, and focus the row.
+    pub fn reveal_active(&mut self, ide: &Ide, active: Option<DocumentId>) {
+        let follow = std::mem::replace(&mut self.follow, true);
+        self.followed = None;
+        self.follow_active(ide, active);
+        self.follow = follow;
+        if self.scroll_requested {
+            self.scroll_requested = false;
+            self.focus_requested = true;
+        }
+    }
+}
+
+/// The open documents in tab order, each once, with whether it is pinned
+/// in any group.
+fn open_documents(ide: &Ide, tabs: &Groups<DocumentId>) -> Vec<OpenDoc> {
+    let mut out: Vec<OpenDoc> = Vec::new();
+    for group in &tabs.groups {
+        for doc in &group.tabs {
+            let pinned = group.pinned.contains(doc);
+            if let Some(entry) = out.iter_mut().find(|e| e.0 == *doc) {
+                entry.2 |= pinned;
+            } else if let Some(d) = ide.document(*doc) {
+                out.push((*doc, d.path.clone(), pinned));
+            }
+        }
+    }
+    out
 }
 
 impl Key {
     /// The local path the core uses for this place, while the core works
     /// on local paths (the one crossing, as `resources::to_local`).
     pub fn to_local(&self, ide: &Ide) -> Option<std::path::PathBuf> {
+        if self.is_logical() {
+            return None;
+        }
         let root = ide.roots().iter().find(|r| r.id() == self.root)?;
         let mut path = root.root().to_path_buf();
         path.extend(self.rel.split('/').filter(|p| !p.is_empty()));
@@ -656,7 +1510,7 @@ mod tests {
 
     #[test]
     fn reveal_expands_the_folders_above() {
-        let mut e = Explorer::default();
+        let mut e = Explorer::new(View::Files);
         e.reveal(Key::new(RootId(1), "a/b/c.rs"), false);
         assert!(e.is_expanded(&Key::new(RootId(1), "a")));
         assert!(e.is_expanded(&Key::new(RootId(1), "a/b")));

@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use ide_core::config::ConfigPaths;
 use ide_core::text::EditCommand;
 use ide_core::{Ide, IdeOptions};
-use ide_workbench::model::explorer::{Explorer, Key, Nav, Run};
+use ide_workbench::model::explorer::{Explorer, Key, Nav, Run, View};
 
 fn dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("nf-explorer-{}-{name}", std::process::id()));
@@ -76,7 +76,7 @@ fn folders_are_read_when_expanded_and_keys_walk_the_tree() {
     write(&ws.join("README.md"), "# x\n");
     let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(d.join("config"))));
     ide.open_workspace(&ws).unwrap();
-    let mut e = Explorer::default();
+    let mut e = Explorer::new(View::Files);
     settle(&mut ide, &mut e);
     assert_eq!(names(&ide, &e), ["src", "README.md"]);
     let root = ide.roots()[0].id();
@@ -129,7 +129,7 @@ fn several_folders_are_top_level_rows_with_their_state() {
     let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(d.join("config"))));
     ide.open_workspace(&d.join("app")).unwrap();
     ide.add_roots(vec![d.join("lib")]).unwrap();
-    let mut e = Explorer::default();
+    let mut e = Explorer::new(View::Files);
     settle(&mut ide, &mut e);
     assert_eq!(names(&ide, &e), ["app", "lib"]);
     let row = e.row(&ide, 1, None).unwrap();

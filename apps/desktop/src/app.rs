@@ -273,6 +273,7 @@ impl AxiomApp {
             options.server_overrides = args.language_servers.clone();
         }
         let layouts = Layouts::load(&config_layouts, None);
+        let explorer = explorer_for(&layouts.layout.options);
         let mut ide = Ide::new(options);
         for err in ide_workbench::model::shell::register_commands(&mut ide) {
             log::error!("shell command not registered: {err}");
@@ -289,7 +290,7 @@ impl AxiomApp {
                 args.presenter.unwrap_or_default(),
                 args.caret.unwrap_or_default(),
             ),
-            explorer: Default::default(),
+            explorer,
             workspace_epoch: 0,
             notifications: Default::default(),
             toasts: Vec::new(),
@@ -392,7 +393,7 @@ impl AxiomApp {
                 self.shell.groups = Default::default();
                 self.shell.closed.clear();
                 self.views.clear();
-                self.explorer = Default::default();
+                self.explorer = explorer_for(&self.shell.layout().options);
                 if let Some(file) = file {
                     self.open_file(&file);
                 }
@@ -1062,7 +1063,7 @@ impl AxiomApp {
                     "The layout could not be saved: {err}"
                 )));
             }
-            self.explorer = Default::default();
+            self.explorer = explorer_for(&self.shell.layout().options);
             self.history = Default::default();
         }
         self.poll_history();
@@ -3346,4 +3347,14 @@ fn dev_environment_lines(ide: &mut Ide) -> Vec<(bool, String)> {
         lines.push((false, "No projects found.".to_owned()));
     }
     lines
+}
+
+/// The project tool window of a workspace, in the view and with the
+/// Follow Active File setting its layout stored (UI-007).
+fn explorer_for(
+    options: &std::collections::BTreeMap<String, String>,
+) -> ide_workbench::model::explorer::Explorer {
+    let mut explorer = ide_workbench::model::explorer::Explorer::default();
+    explorer.load_options(options);
+    explorer
 }

@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use ide_core::config::ConfigPaths;
 use ide_core::{Ide, IdeOptions};
-use ide_workbench::model::explorer::{Explorer, Key, Nav};
+use ide_workbench::model::explorer::{Explorer, Key, Nav, View};
 
 fn rss_mib() -> f64 {
     std::fs::read_to_string("/proc/self/status")
@@ -67,7 +67,7 @@ fn main() {
     let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(base.join("config"))));
     ide.open_workspace(&root).unwrap();
     let rid = ide.workspace().unwrap().id();
-    let mut explorer = Explorer::default();
+    let mut explorer = Explorer::new(View::Files);
     for d in 0..dirs {
         explorer.toggle(&Key::new(rid, format!("d{d:04}")), Some(true));
     }

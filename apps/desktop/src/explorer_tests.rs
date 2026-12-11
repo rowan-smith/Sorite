@@ -20,11 +20,18 @@ fn workspace() -> Workspace {
         .file("notes.md", "# Notes\n")
 }
 
+/// The folder open in the All Files view: these tests are about the file
+/// tree itself (UI-007 made the focused project view the default; its
+/// rows have their own tests in `project_window_tests`).
 fn opened(ws: &Workspace) -> Harness<'static, AxiomApp> {
     let mut h = ws.open();
     wait_until(&mut h, "the folder to open", |app| {
         app.ide.workspace().is_some()
     });
+    frames(&mut h, 2);
+    h.get_by_role_and_label(Role::Button, "All Files View")
+        .click();
+    frames(&mut h, 2);
     wait_for_row(&mut h, "notes.md");
     h
 }
@@ -60,8 +67,9 @@ fn the_tree_is_named_with_levels_and_expansion() {
     assert_eq!(main.accesskit_node().level(), Some(2));
     assert_eq!(main.accesskit_node().data().is_expanded(), None);
     // Header buttons are named for what they do.
-    h.get_by_role_and_label(Role::Button, "New File…");
-    h.get_by_role_and_label(Role::Button, "New Folder…");
+    for name in ["Project View", "All Files View", "Open Files View"] {
+        h.get_by_role_and_label(Role::Button, name);
+    }
 }
 
 /// Arrows move, Right expands and enters, Left collapses and leaves,
