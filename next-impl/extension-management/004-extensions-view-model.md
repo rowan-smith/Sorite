@@ -71,3 +71,7 @@ Plan and audit: /docs/docs/roadmap/extension-management.md (approved 2026-12-11 
 - Run the checks in the queue README for every affected crate, plus the docs build. Report exact commands and real outcomes; disclose anything not run.
 - Append a section for this package to /docs/docs/roadmap/extension-management-validation.md (created by EM-001).
 - Commit as `em(004): …` and delete this file and its README line in the same commit. A blocked package keeps its file with a blocker note.
+
+## Amendment 2026-12-11: extension-specific settings (ADR 0074, proposed)
+
+- Rows carry `has_settings` (at least one visible setting) so the frontend shows the cog only then. The list state (query, filters, sort, selection, scroll anchor) is restorable when returning from an extension's settings.

@@ -1,6 +1,6 @@
 # Extension management queue — Sorite
 
-**Plan, decisions D1 to D9 and ADRs 0070 to 0072 approved by the owner on 2026-12-11 with amendments (plan section "Owner decision"), for staged implementation at the agreed checkpoints. EM-005A to EM-005C come from the owner's amendment after NF-013, approved on 2026-12-11 with clarifications together with ADR 0073 (see that ADR's "Owner decisions"). Both rainbow extensions are disabled by default; the real-Git disable test belongs to EM-009 and EM-013, not Stage A.** Plan, audit, gap assessment, reconciliation and placement: /docs/docs/roadmap/extension-management.md. Specification: /docs/docs/architecture/platform/extension-management.md. Evidence: /docs/docs/roadmap/extension-management-validation.md (created by EM-001).
+**Plan, decisions D1 to D9 and ADRs 0070 to 0072 approved by the owner on 2026-12-11 with amendments (plan section "Owner decision"), for staged implementation at the agreed checkpoints. EM-005A to EM-005C come from the owner's amendment after NF-013, approved on 2026-12-11 with clarifications together with ADR 0073 (see that ADR's "Owner decisions"). Both rainbow extensions are disabled by default; the real-Git disable test belongs to EM-009 and EM-013, not Stage A. EM-004A (extension-specific settings, ADR 0074) is proposed: until the owner accepts ADR 0074 it keeps its file with that blocker note, and EM-005/EM-005B build without the settings parts.** Plan, audit, gap assessment, reconciliation and placement: /docs/docs/roadmap/extension-management.md. Specification: /docs/docs/architecture/platform/extension-management.md. Evidence: /docs/docs/roadmap/extension-management-validation.md (created by EM-001).
 
 ## Who works it and when (approved)
 
@@ -8,7 +8,7 @@
 - Stages B and C (EM-007 to EM-016): in Phase 4, before P4-035, by the Phase 4 queue owner. P4-035 then builds on format 5, the scopes and the diagnostics instead of redoing them.
 - Stage D (EM-017, EM-018): only after an explicit owner decision on the runtime following P4-036. This approval selects no runtime.
 - An owner review stop ends every stage (EM-006, EM-013, EM-016, EM-018).
-- **Within this directory, always take the lowest remaining file** (005A, 005B, 005C sort after 005 and before 006). Identifiers EM-001 to EM-018 and EM-005A to EM-005C are unique across queues.
+- **Within this directory, always take the lowest remaining file** (004A sorts after 004; 005A, 005B, 005C after 005 and before 006). Identifiers EM-001 to EM-018, EM-004A and EM-005A to EM-005C are unique across queues.
 
 ## Standing rules
 
@@ -35,6 +35,7 @@
 - 002 — Manifest format 5 metadata and trusted classification (`002-manifest-format-5.md`)
 - 003 — Category vocabulary and the extension query (`003-categories-query.md`)
 - 004 — Extensions view model in the core (`004-extensions-view-model.md`)
+- 004A — Extension settings model (`004A-extension-settings-model.md`; waits for ADR 0074)
 - 005 — Native Extensions view (amendment to NF-022) (`005-native-extensions-view.md`)
 - 005A — Decoration provider contract version 2 and nesting colour roles (`005A-decoration-contract-v2.md`)
 - 005B — Bundled extensions Rainbow Brackets and Rainbow Indents (`005B-rainbow-extensions.md`)

@@ -16,7 +16,8 @@ Deliverables:
 | ADR 0071: first-party functionality as bundled extensions | [0071](../adr/0071-first-party-functionality-as-bundled-extensions.md) (accepted with amendments) |
 | ADR 0072: extension deactivation, enablement scopes and resource attribution | [0072](../adr/0072-extension-deactivation-enablement-and-resource-attribution.md) (accepted with amendments) |
 | ADR 0073: editor decoration providers and nesting colour roles | [0073](../adr/0073-editor-decoration-providers-and-nesting-colour-roles.md) (accepted with clarifications) |
-| Queue EM-001 to EM-018, plus EM-005A to EM-005C (amendment after NF-013) | `/next-impl/extension-management/` |
+| ADR 0074: declarative extension settings | [0074](../adr/0074-declarative-extension-settings.md) (proposed) |
+| Queue EM-001 to EM-018, plus EM-005A to EM-005C (amendment after NF-013) and EM-004A (extension settings) | `/next-impl/extension-management/` |
 
 Repository state audited: `claude/project-thread-yyz7ay` at 0739726 (Phase 3, after 019), and `claude/project-thread-i1tcbp` at be11049 (native frontend, NF-013) for the native views. Names below marked *existing* were read in the code; everything else is a proposal.
 
@@ -199,3 +200,30 @@ A feature becomes a bundled extension when at least two hold: it is specialised 
 | Spell checking (future) | **Independently manageable bundled extension** when built (owner decision) | Dictionaries, background work |
 | Bracket matching, auto-close, indentation guides, folding, multi-caret, find and replace, sticky scroll, word wrap, whitespace rendering, minimap, line numbers, breadcrumbs | **Core setting** | Essential editor infrastructure or a cheap toggle |
 | Local history, search, indexing, terminal, tasks, run configurations, notifications | **Core** | Shared infrastructure (ADR 0071) |
+
+## Amendment: extension-specific settings
+
+Requested by the owner on 2026-12-11, with an addendum on navigation. **Proposed** ([ADR 0074](../adr/0074-declarative-extension-settings.md) and package EM-004A); awaiting the owner's review. Specification: [extension settings](../architecture/platform/extension-management.md#extension-settings).
+
+### What exists and what is missing
+
+The manifest already declares settings (`SettingContribution`, `SettingValue`, `SettingScope`) and `ide_extensions::setting_fields` generates `SettingField`s with a `SettingControl`. But the core has **no value store, no effective-value resolution, no change notification and no read API** for extension settings; declarations come from **active** extensions only (`Ide::contributed_settings`); and **no frontend draws** the generated fields. There are no groups, colours, sequences, sliders, reorderable lists, conditional visibility, validation messages, reset or search.
+
+### Is a new ADR or package needed?
+
+Yes to both. The value store, scope resolution, schema additions and the appearance binding are architectural, so ADR 0074 (proposed); ADR 0073 gets a small proposed addition (guide `style` and `opacity`). One new package, **EM-004A** (core settings model), sits between EM-004 and EM-005 so the views have a model to render; nothing in the approved order moves.
+
+### Reconciliation
+
+| Item | Change |
+|---|---|
+| EM-002 | Format 5 reserves the settings additions; one schema change shared with ADR 0065 and ADR 0070 |
+| EM-004 | `ExtensionsView` rows say whether an extension has visible settings (for the cog) |
+| **EM-004A (new)** | Value store, scopes, effective values, schema additions, validation, upgrades, invalidation, `ExtensionSettingsView` with groups, search and reset; declarations of disabled extensions |
+| EM-005 / NF-022 | Cog beside Enable/Disable; frame replacement with breadcrumb in the tool window header; state restored on return; shared navigation component |
+| NF-023 | Settings > Extensions > [name] embeds the same settings component |
+| EM-005A | Guide `style` and `opacity` (ADR 0073 addition); providers read settings through the core API |
+| EM-005B | Rainbow Brackets and Rainbow Indents settings and live previews, as in the specification |
+| EM-012 | Enablement scopes and setting scopes are separate; both are user-owned and never read from workspace files |
+
+The order stays: Stage A after the Phase 3 stop following 025, owner stop at EM-006. No runtime is involved.
