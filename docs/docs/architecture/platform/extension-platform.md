@@ -1,5 +1,5 @@
 ---
-title: Extension platform (proposed)
+title: Extension platform
 sidebar_label: Extension platform
 ---
 
@@ -7,7 +7,7 @@ sidebar_label: Extension platform
 
 :::info[Status]
 
-Proposed in [ADR 0055](../../adr/0055-extension-platform.md). Manifest formats 1 to 3, discovery, enablement and the contract table are **Existing** ([extensions](../extensions.md)). The executable runtime is **Open**: requirements and candidates are below, and no runtime is selected.
+Accepted in [ADR 0055](../../adr/0055-extension-platform.md). Manifest format 4 (host API range, `requires` and `conflicts`, permissions with reasons, per-workspace grants with native consent, activation events, limits), the typed lifecycle and install identity are **Existing** since PF-013 ([extensions](../extensions.md)); formats 1 to 3 still load. Adapters and views declared in manifests are **Proposed** (P4 packages). The executable runtime is **Open**: requirements and candidates are below, and no runtime is selected.
 
 :::
 
@@ -62,9 +62,13 @@ Tiers 0 and 1 need no new runtime and cover a large part of the ecosystem: most 
 Views, activities, status items and settings sections now register in the core ([shapes](./interfaces.md#presentation-in-ide-core)). A declarative view names a registered query for its data; the core bounds and attributes every page, and frontends draw it as text. The tree kind is drawn by the WebView; the other kinds are specified and come with NF-022 and P4-035. Manifest format 3 has no `[[contributes.views]]` yet, so only in-process registrants (tests today) can add views; isolated views stay refused until an enforceable boundary exists.
 :::
 
-## Manifest (format 4, proposed)
+## Manifest (format 4)
 
-Format 4 adds what any model beyond pure data needs. Formats 1 to 3 keep loading unchanged, as today. Unknown fields stay errors.
+Format 4 adds what any model beyond pure data needs. Formats 1 to 3 keep loading, upgraded in memory to format 4 with no permissions and start-up activation. Unknown fields stay errors.
+
+:::note[What PF-013 implemented]
+Everything in the example below except `[[contributes.adapters]]` and `[[contributes.views]]`, which stay unknown fields (errors) until their packages, and the `onContract`, `onDebug` and `onTask` events, which need an executable runtime. The [extensions reference](../extensions.md#manifest-reference-format-4) is the authoritative field list. The lifecycle below is the target; today an extension moves through Installed, Resolved, Inactive, Activating, Active, Deactivating, Failed and Disabled, and the idle and crash states arrive with a runtime.
+:::
 
 ```toml
 manifest_version = 4
@@ -119,7 +123,7 @@ Reserved and rejected until the runtime is decided: a `[runtime]` table naming a
 ### Identity
 
 - An extension id is `publisher.name`. One validator, in `ide-contracts`.
-- Built-in ids move from `axiom.*` to `sorite.*` with an alias table, the way formats 1 and 2 were migrated, so saved settings keep working.
+- Built-in ids moved from `axiom.*` to `sorite.*` (PF-013) with an alias table, the way formats 1 and 2 were migrated, so saved settings keep working; each old id in use produces one warning.
 - Ids become security principals once permissions attach to them, so a publisher is verified before any distribution channel exists ([security model](./security-model.md#extension-identity-and-package-integrity)).
 
 ## Lifecycle
