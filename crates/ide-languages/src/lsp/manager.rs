@@ -33,7 +33,7 @@ use lsp_types::{
 };
 use serde_json::Value;
 
-use ide_process::Supervisor;
+use ide_process::{Decision, ExecutionTarget, ServicePolicy, Stop, Supervision, Supervisor};
 
 use super::client::{ClientError, LspClient, PendingKind, TransportEvent, TransportLimits};
 use super::inbox::{InboundBudget, Inbox, Terminal};
@@ -72,6 +72,18 @@ pub struct ResourcePolicy {
     pub poll_budget: Duration,
 }
 
+impl ResourcePolicy {
+    /// The shared supervised-service policy with this policy's restart
+    /// limits ([`ServicePolicy::LANGUAGE_SERVER`] by default).
+    pub fn service_policy(&self) -> ServicePolicy {
+        ServicePolicy {
+            max_restarts: self.max_restarts,
+            restart_backoff: self.restart_backoff,
+            ..ServicePolicy::LANGUAGE_SERVER
+        }
+    }
+}
+
 impl Default for ResourcePolicy {
     fn default() -> Self {
         Self {
@@ -94,6 +106,9 @@ impl Default for ResourcePolicy {
 pub struct ServiceKey {
     pub root: PathBuf,
     pub server_id: String,
+    /// Where the server runs (PF-011). Only `Local` starts; a service of
+    /// any other target is refused at launch, never run here instead.
+    pub target: ExecutionTarget,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -199,8 +214,8 @@ struct Service {
     /// not a suitable map key.
     documents: HashMap<String, TrackedDocument>,
     idle_since: Option<Instant>,
-    restarts: u32,
-    restart_at: Option<Instant>,
+    /// Crash budget and scheduled restart (the shared policy).
+    supervision: Supervision,
     started_at: Instant,
     stop_deadline: Option<Instant>,
     capabilities: Option<ServerCapabilities>,
@@ -304,9 +319,6 @@ fn stderr_cause(stderr: &str) -> String {
     }
     out
 }
-
-/// Uptime after which a crash no longer counts towards `max_restarts`.
-const STABLE_RUN: Duration = Duration::from_secs(120);
 
 type Waker = Arc<dyn Fn() + Send + Sync>;
 
@@ -732,7 +744,7 @@ impl LanguageServiceManager {
             &mut self.outbox,
         );
         service.state = ServiceState::Stopped;
-        service.restarts = 0;
+        service.supervision.reset();
         for document in service.documents.values_mut() {
             document.opened_on_server = false;
         }
@@ -742,6 +754,65 @@ impl LanguageServiceManager {
             let mut fresh = self.start(key, &config)?;
             fresh.documents = documents;
             self.services.insert(key.clone(), fresh);
+        }
+        Ok(())
+    }
+
+    /// The services of `target` cannot be reached: their connections end,
+    /// each is marked unavailable and none restarts until
+    /// [`Self::target_reconnected`] (no restart loop while away).
+    pub fn target_disconnected(&mut self, target: &ExecutionTarget) {
+        let mut events = std::mem::take(&mut self.outbox);
+        for (key, service) in self
+            .services
+            .iter_mut()
+            .filter(|(k, _)| &k.target == target)
+        {
+            service.supervision.suspend();
+            if matches!(
+                service.state,
+                ServiceState::Stopped | ServiceState::Failed { .. }
+            ) && service.client.is_none()
+            {
+                continue;
+            }
+            retire(
+                service,
+                "the target of the language server disconnected",
+                &mut events,
+            );
+            for document in service.documents.values_mut() {
+                document.opened_on_server = false;
+            }
+            let state = ServiceState::Failed {
+                message: "its target disconnected; it starts again when the target is back".into(),
+            };
+            service.state = state.clone();
+            events.push(ManagerEvent::StateChanged {
+                key: key.clone(),
+                state,
+            });
+        }
+        self.outbox = events;
+    }
+
+    /// `target` is back: services suspended by its disconnection start
+    /// again (with a fresh budget) if documents still need them.
+    pub fn target_reconnected(&mut self, target: &ExecutionTarget) -> Result<(), ServiceError> {
+        let keys: Vec<ServiceKey> = self
+            .services
+            .iter_mut()
+            .filter(|(k, _)| &k.target == target)
+            .filter_map(|(k, s)| s.supervision.resume().then(|| k.clone()))
+            .collect();
+        for key in keys {
+            self.restart(&key)?;
+            if let Some(service) = self.services.get(&key) {
+                self.outbox.push(ManagerEvent::StateChanged {
+                    key: key.clone(),
+                    state: service.state.clone(),
+                });
+            }
         }
         Ok(())
     }
@@ -817,7 +888,7 @@ impl LanguageServiceManager {
                 s.idle_since.map(|t| t + self.policy.idle_grace)
             }
             ServiceState::Stopping => s.stop_deadline,
-            ServiceState::Crashed { .. } => s.restart_at,
+            ServiceState::Crashed { .. } => s.supervision.restart_at(),
             ServiceState::Starting => Some(s.started_at + self.policy.init_timeout),
             _ => None,
         });
@@ -924,6 +995,7 @@ impl LanguageServiceManager {
         let spawned = LspClient::spawn(
             config,
             &key.root,
+            &key.target,
             &self.supervisor,
             generation,
             self.policy.transport,
@@ -945,8 +1017,7 @@ impl LanguageServiceManager {
                         generation,
                         documents: HashMap::new(),
                         idle_since: None,
-                        restarts: 0,
-                        restart_at: None,
+                        supervision: Supervision::new(),
                         started_at: Instant::now(),
                         stop_deadline: None,
                         capabilities: None,
@@ -974,8 +1045,11 @@ impl LanguageServiceManager {
             generation,
             documents: HashMap::new(),
             idle_since: None,
-            restarts: 0,
-            restart_at: None,
+            supervision: {
+                let mut supervision = Supervision::new();
+                supervision.started(Instant::now());
+                supervision
+            },
             started_at: Instant::now(),
             stop_deadline: None,
             capabilities: None,
@@ -1192,12 +1266,6 @@ impl LanguageServiceManager {
         let state = if service.state == ServiceState::Stopping {
             ServiceState::Stopped
         } else {
-            // A server that ran stably for a while gets a fresh budget;
-            // one that crashes right after start (e.g. on didOpen) does not.
-            if service.started_at.elapsed() >= STABLE_RUN {
-                service.restarts = 0;
-            }
-            service.restarts += 1;
             let status = exit.clone().unwrap_or_else(|| "unknown status".to_owned());
             let mut message = match &protocol_error {
                 Some(error) => format!("language server connection closed: {error}"),
@@ -1224,15 +1292,22 @@ impl LanguageServiceManager {
                     " (it exited before it finished starting; not restarted automatically)",
                 );
             }
-            if !never_started
-                && service.restarts <= policy.max_restarts
-                && !service.documents.is_empty()
-            {
-                service.restart_at =
-                    Some(Instant::now() + policy.restart_backoff * service.restarts);
-                ServiceState::Crashed { message }
+            // The shared policy: a stable run earns a fresh budget, a
+            // crash right after start (e.g. on didOpen) does not; capped
+            // backoff; no restart nobody needs.
+            let stop = if never_started {
+                Stop::LaunchFailure
             } else {
-                ServiceState::Failed { message }
+                Stop::Crash
+            };
+            match service.supervision.stopped(
+                &policy.service_policy(),
+                stop,
+                !service.documents.is_empty(),
+                Instant::now(),
+            ) {
+                Decision::Restart { .. } => ServiceState::Crashed { message },
+                Decision::GiveUp => ServiceState::Failed { message },
             }
         };
         service.state = state.clone();
@@ -1265,16 +1340,17 @@ impl LanguageServiceManager {
                 for document in service.documents.values_mut() {
                     document.opened_on_server = false;
                 }
-                service.restarts += 1;
                 let message =
                     "language server fell behind; restarting it to resynchronise".to_owned();
-                let state =
-                    if service.restarts <= policy.max_restarts && !service.documents.is_empty() {
-                        service.restart_at = Some(now);
-                        ServiceState::Crashed { message }
-                    } else {
-                        ServiceState::Failed { message }
-                    };
+                let state = match service.supervision.stopped(
+                    &policy.service_policy(),
+                    Stop::LostSync,
+                    !service.documents.is_empty(),
+                    now,
+                ) {
+                    Decision::Restart { .. } => ServiceState::Crashed { message },
+                    Decision::GiveUp => ServiceState::Failed { message },
+                };
                 service.state = state.clone();
                 // Late events of the old connection are ignored.
                 *next_generation += 1;
@@ -1320,7 +1396,7 @@ impl LanguageServiceManager {
                 ServiceState::Crashed { .. } => {
                     if service.documents.is_empty() {
                         to_remove.push(key.clone());
-                    } else if service.restart_at.is_some_and(|t| now >= t) {
+                    } else if service.supervision.restart_due(now) {
                         to_restart.push(key.clone());
                     }
                 }
@@ -1363,7 +1439,7 @@ impl LanguageServiceManager {
             let Some(mut old) = self.services.remove(&key) else {
                 continue;
             };
-            let restarts = old.restarts;
+            let supervision = old.supervision.clone();
             let mut documents = std::mem::take(&mut old.documents);
             match self.start(&key, &old.config) {
                 Ok(mut service) => {
@@ -1371,7 +1447,9 @@ impl LanguageServiceManager {
                         document.opened_on_server = false;
                     }
                     service.documents = documents;
-                    service.restarts = restarts;
+                    // The budget carries over; the new start is recorded.
+                    service.supervision = supervision;
+                    service.supervision.started(Instant::now());
                     self.services.insert(key.clone(), service);
                     events.push(ManagerEvent::StateChanged {
                         key,

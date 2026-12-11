@@ -18,6 +18,7 @@ pub use manager::{
 };
 pub use uri::{normalize_uri, path_to_uri, uri_to_path};
 
+pub use ide_process::ExecutionTarget;
 pub use lsp_types;
 
 /// How to launch a language server; defined in `ide-language-api`.

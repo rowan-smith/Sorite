@@ -563,6 +563,7 @@ impl Ide {
         let key = ServiceKey {
             root: project.root.clone(),
             server_id: server.id.clone(),
+            target: self.target_of(&project.root),
         };
         let config = self.server_config_for(&server, &project.language, &project.root);
         if let Err(err) = self.services.reconfigure(&key, &config) {

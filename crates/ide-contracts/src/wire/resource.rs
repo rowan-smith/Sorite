@@ -27,7 +27,7 @@ pub struct DocumentId(pub u64);
 pub struct LooseFileId(pub u64);
 
 /// Where work runs and where files live.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Default, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[non_exhaustive]
 pub enum ExecutionTarget {

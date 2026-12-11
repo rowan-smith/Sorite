@@ -2042,6 +2042,7 @@ dependencies = [
 name = "ide-process"
 version = "0.1.0"
 dependencies = [
+ "ide-contracts",
  "log",
  "regex",
  "rustix 1.1.6",

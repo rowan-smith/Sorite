@@ -286,3 +286,23 @@ fn shutdown_reaps_everything_and_refuses_new_work() {
         Err(SpawnError::ShuttingDown)
     ));
 }
+
+#[test]
+fn only_the_local_target_launches() {
+    let supervisor = Supervisor::new();
+    let named = |name: &str| ide_process::ExecutionTarget::Named {
+        id: ide_contracts::wire::TargetId::parse(name).unwrap(),
+    };
+    let mut remote = spec(&["exit", "0"]);
+    remote.target = named("elsewhere");
+    match supervisor.spawn(remote, None) {
+        Err(SpawnError::Target { target, .. }) => assert_eq!(target, named("elsewhere")),
+        other => panic!("{other:?}"),
+    }
+    // A synthetic test target runs here.
+    ide_process::emulate_target_locally(named("emulated"));
+    let mut emulated = spec(&["exit", "0"]);
+    emulated.target = named("emulated");
+    let handle = supervisor.spawn(emulated, None).unwrap();
+    assert!(handle.wait_timeout(Duration::from_secs(10)).is_some());
+}

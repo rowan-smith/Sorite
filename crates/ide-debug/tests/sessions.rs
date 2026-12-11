@@ -72,6 +72,7 @@ impl Fixture {
             adapter_id: "fake".into(),
             request: RequestKind::Launch,
             arguments: json!({ "program": self.program }),
+            target: ide_process::ExecutionTarget::Local,
         };
         let mut initial = BTreeMap::new();
         if !breakpoints.is_empty() {
@@ -377,6 +378,28 @@ fn broken_adapters_fail_the_session_with_a_reason() {
         "{:?}",
         session.state()
     );
+    // The shared policy counted the crash and did not restart the adapter.
+    assert_eq!(session.supervision().restarts(), 1);
+    assert_eq!(session.supervision().restart_at(), None);
+
+    // The target went away: the session ends and nothing restarts.
+    let f = fixture(PROGRAM);
+    let mut session = f.start(&[], Limits::default(), &[1]).unwrap();
+    pump(&mut session, "the stop", |s| stopped_at(s, 1));
+    let pid = session.adapter_pid();
+    session.target_lost();
+    assert!(
+        matches!(session.state(), SessionState::Failed(m) if m.contains("target disconnected")),
+        "{:?}",
+        session.state()
+    );
+    assert!(session.supervision().is_suspended());
+    assert!(session.continue_().is_err());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while alive(pid) {
+        assert!(std::time::Instant::now() < deadline, "adapter still alive");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
 }
 
 #[test]

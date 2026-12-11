@@ -55,6 +55,7 @@ fn key(root: &Path) -> ServiceKey {
     ServiceKey {
         root: root.to_path_buf(),
         server_id: "fake".into(),
+        target: ide_languages::lsp::ExecutionTarget::Local,
     }
 }
 
