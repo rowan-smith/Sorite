@@ -2040,7 +2040,24 @@ impl View {
             }
             self.marks.background = None;
             self.marks.gutter.clear();
+            self.marks.guides = None;
             src.marks(line, &mut self.marks);
+            if let Some(g) = self.marks.guides {
+                // One pixel wide, the line's full height, at each level's
+                // first column (text columns are `char_w` wide).
+                for level in 0..g.levels {
+                    let x = (text_x + f32::from(level) * f32::from(g.unit) * sh.char_w).round();
+                    if x >= clip_l && x < self.width {
+                        scene.below.push(Rect {
+                            x,
+                            y,
+                            w: 1.0,
+                            h,
+                            color: g.color,
+                        });
+                    }
+                }
+            }
             if let Some(color) = self.marks.background {
                 scene.below.push(Rect {
                     x: 0.0,

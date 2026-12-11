@@ -19,11 +19,15 @@ struct Rig {
 }
 
 fn rig(name: &str, text: &str, settings: &str) -> Rig {
+    rig_file(name, "doc.txt", text, settings)
+}
+
+fn rig_file(name: &str, file_name: &str, text: &str, settings: &str) -> Rig {
     let dir = std::env::temp_dir().join(format!("sorite-exp-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("config")).unwrap();
     std::fs::write(dir.join("config/settings.toml"), settings).unwrap();
-    let file = dir.join("doc.txt");
+    let file = dir.join(file_name);
     std::fs::write(&file, text).unwrap();
     let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(dir.join("config"))));
     let id = ide.open_file(Path::new(&file)).unwrap();
@@ -375,4 +379,40 @@ fn folds_follow_their_block_through_edits() {
     doc::push_selections(&mut rig.ide, rig.id, &view);
     rig.act(&mut view, Action::Backspace, &mut []);
     assert!(folding::map_folds(&mut rig.ide, rig.id, rev, marks).is_empty());
+}
+
+#[test]
+fn rainbow_brackets_count_depth_and_skip_strings_and_comments() {
+    let text = "f(a[1], \")\") // (\n{\n  g()\n}\n";
+    let mut rig = rig_file("rainbow", "lib.rs", text, "");
+    // Strings and comments come from the syntax tree, parsed in the
+    // background.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while rig.ide.syntax_spans(rig.id, 0..1).is_empty() && std::time::Instant::now() < until {
+        rig.ide.poll(std::time::Instant::now());
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let colours = [
+        [0, 0, 0, 0],
+        [1, 0, 0, 0],
+        [2, 0, 0, 0],
+        [3, 0, 0, 0],
+        [4, 0, 0, 0],
+        [5, 0, 0, 0],
+    ];
+    let depth = |line: usize, byte: usize| {
+        doc::rainbow_spans(&rig.ide, rig.id, 0..4, &colours)
+            .into_iter()
+            .find(|(l, r, _)| *l == line && r.start == byte)
+            .map(|(_, _, c)| c[0])
+    };
+    assert_eq!(depth(0, 1), Some(0)); // (
+    assert_eq!(depth(0, 3), Some(1)); // [
+    assert_eq!(depth(0, 5), Some(1)); // ]
+    assert_eq!(depth(0, 11), Some(0)); // ) after the string
+    assert_eq!(depth(0, 16), None, "in a comment");
+    assert_eq!(depth(2, 3), Some(1)); // ( inside { }
+    // A later block counts the depth from the lines before it.
+    let later = doc::rainbow_spans(&rig.ide, rig.id, 2..3, &colours);
+    assert_eq!(later.first().map(|(_, r, c)| (r.start, c[0])), Some((3, 1)));
 }
