@@ -1,0 +1,3920 @@
+{
+ "package": "PF-016",
+ "commit_measured": "eee71b9 + b16ad8c (measurement code identical; b16ad8c touches a declared-adapter lookup, a test and CI selection)",
+ "machine": "Linux VM container, 4 vCPU (Intel Xeon @ 2.10GHz), 15 GiB RAM, kernel 6.18, rustc 1.97.0, Node 22.23.5; Xvfb :99 1600x1000x24, WebKitGTK software rendering",
+ "class": "virtual machine",
+ "core_axiom_perf_runs": [
+  {
+   "arch": "x86_64",
+   "build": "release",
+   "cpus": 4,
+   "iterations": 20,
+   "memory": [
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 6.26171875
+      }
+     ],
+     "name": "process baseline (before Ide)",
+     "processes": 1,
+     "pss_mib": 5.212890625,
+     "rss_mib": 6.26171875
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 15.15234375
+      }
+     ],
+     "name": "after workspace open (no documents)",
+     "processes": 1,
+     "pss_mib": 13.5849609375,
+     "rss_mib": 15.15234375
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 21.37890625
+      }
+     ],
+     "name": "small/medium files + 1 MB text open (fresh)",
+     "processes": 1,
+     "pss_mib": 19.9404296875,
+     "rss_mib": 21.37890625
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 23.1953125
+      }
+     ],
+     "name": "  + one 900 KB Rust file (syntax tree)",
+     "processes": 1,
+     "pss_mib": 21.6552734375,
+     "rss_mib": 23.1953125
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 27.93359375
+      }
+     ],
+     "name": "  + one 2 MB Rust file (over syntax limit)",
+     "processes": 1,
+     "pss_mib": 26.3662109375,
+     "rss_mib": 27.93359375
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 27.98046875
+      }
+     ],
+     "name": "after closing them (allocator may retain pages)",
+     "processes": 1,
+     "pss_mib": 26.4130859375,
+     "rss_mib": 27.98046875
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 31.375
+      }
+     ],
+     "name": "all sample files open, no language server",
+     "processes": 1,
+     "pss_mib": 29.8115234375,
+     "rss_mib": 31.375
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 78.29296875
+      }
+     ],
+     "name": "after agent listing and search",
+     "processes": 1,
+     "pss_mib": 76.7255859375,
+     "rss_mib": 78.29296875
+    }
+   ],
+   "notes": [
+    "fake server binary not found next to axiom-perf; build it with `cargo build --release -p ide-languages --bin ide-fake-lsp`"
+   ],
+   "os": "linux",
+   "results": [
+    {
+     "max_ms": 14.689,
+     "median_ms": 2.121,
+     "min_ms": 2.046,
+     "name": "ide_new_plus_workspace_open",
+     "p95_ms": 2.271,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.113,
+     "median_ms": 0.026,
+     "min_ms": 0.018,
+     "name": "open_file_rust_small_2KB",
+     "p95_ms": 0.038,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.278,
+     "median_ms": 0.174,
+     "min_ms": 0.17,
+     "name": "open_file_rust_medium_100KB",
+     "p95_ms": 0.195,
+     "samples": 20
+    },
+    {
+     "max_ms": 2.584,
+     "median_ms": 1.811,
+     "min_ms": 1.51,
+     "name": "open_file_rust_900KB_near_syntax_limit",
+     "p95_ms": 2.06,
+     "samples": 20
+    },
+    {
+     "max_ms": 4.625,
+     "median_ms": 4.343,
+     "min_ms": 4.274,
+     "name": "open_file_rust_large_2MB",
+     "p95_ms": 4.593,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.236,
+     "median_ms": 0.179,
+     "min_ms": 0.171,
+     "name": "open_file_ts_medium_100KB",
+     "p95_ms": 0.202,
+     "samples": 20
+    },
+    {
+     "max_ms": 4.519,
+     "median_ms": 4.113,
+     "min_ms": 4.047,
+     "name": "open_file_ts_large_2MB",
+     "p95_ms": 4.451,
+     "samples": 20
+    },
+    {
+     "max_ms": 2.206,
+     "median_ms": 1.706,
+     "min_ms": 1.67,
+     "name": "open_file_text_1MB",
+     "p95_ms": 1.928,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.405,
+     "median_ms": 0.025,
+     "min_ms": 0.013,
+     "name": "type_char_rust_medium_100KB",
+     "p95_ms": 0.041,
+     "samples": 500
+    },
+    {
+     "max_ms": 16.158,
+     "median_ms": 0.418,
+     "min_ms": 0.376,
+     "name": "  of_which_incremental_reparse_rust_medium_100KB",
+     "p95_ms": 0.551,
+     "samples": 500
+    },
+    {
+     "max_ms": 0.032,
+     "median_ms": 0.006,
+     "min_ms": 0.003,
+     "name": "backspace_rust_medium_100KB",
+     "p95_ms": 0.014,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.028,
+     "median_ms": 0.006,
+     "min_ms": 0.005,
+     "name": "undo_plus_redo_rust_medium_100KB",
+     "p95_ms": 0.015,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.016,
+     "median_ms": 0.004,
+     "min_ms": 0.003,
+     "name": "type_char_invalid_code_rust_medium_100KB",
+     "p95_ms": 0.005,
+     "samples": 100
+    },
+    {
+     "max_ms": 0.075,
+     "median_ms": 0.027,
+     "min_ms": 0.014,
+     "name": "type_char_rust_900KB_near_syntax_limit",
+     "p95_ms": 0.038,
+     "samples": 500
+    },
+    {
+     "max_ms": 9.161,
+     "median_ms": 3.76,
+     "min_ms": 3.256,
+     "name": "  of_which_incremental_reparse_rust_900KB_near_syntax_limit",
+     "p95_ms": 4.797,
+     "samples": 500
+    },
+    {
+     "max_ms": 0.03,
+     "median_ms": 0.005,
+     "min_ms": 0.004,
+     "name": "backspace_rust_900KB_near_syntax_limit",
+     "p95_ms": 0.01,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.017,
+     "median_ms": 0.008,
+     "min_ms": 0.007,
+     "name": "undo_plus_redo_rust_900KB_near_syntax_limit",
+     "p95_ms": 0.013,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.015,
+     "median_ms": 0.004,
+     "min_ms": 0.003,
+     "name": "type_char_invalid_code_rust_900KB_near_syntax_limit",
+     "p95_ms": 0.006,
+     "samples": 100
+    },
+    {
+     "max_ms": 0.037,
+     "median_ms": 0.011,
+     "min_ms": 0.011,
+     "name": "type_char_rust_large_2MB",
+     "p95_ms": 0.013,
+     "samples": 500
+    },
+    {
+     "max_ms": 0.024,
+     "median_ms": 0.012,
+     "min_ms": 0.005,
+     "name": "backspace_rust_large_2MB",
+     "p95_ms": 0.016,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.037,
+     "median_ms": 0.014,
+     "min_ms": 0.014,
+     "name": "undo_plus_redo_rust_large_2MB",
+     "p95_ms": 0.019,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.024,
+     "median_ms": 0.012,
+     "min_ms": 0.004,
+     "name": "type_char_invalid_code_rust_large_2MB",
+     "p95_ms": 0.015,
+     "samples": 100
+    },
+    {
+     "max_ms": 0.035,
+     "median_ms": 0.011,
+     "min_ms": 0.011,
+     "name": "type_char_ts_large_2MB",
+     "p95_ms": 0.012,
+     "samples": 500
+    },
+    {
+     "max_ms": 0.023,
+     "median_ms": 0.012,
+     "min_ms": 0.005,
+     "name": "backspace_ts_large_2MB",
+     "p95_ms": 0.018,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.035,
+     "median_ms": 0.018,
+     "min_ms": 0.016,
+     "name": "undo_plus_redo_ts_large_2MB",
+     "p95_ms": 0.031,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.019,
+     "median_ms": 0.011,
+     "min_ms": 0.004,
+     "name": "type_char_invalid_code_ts_large_2MB",
+     "p95_ms": 0.013,
+     "samples": 100
+    },
+    {
+     "max_ms": 0.346,
+     "median_ms": 0.046,
+     "min_ms": 0.029,
+     "name": "switch_document_visible_60_lines",
+     "p95_ms": 0.096,
+     "samples": 140
+    },
+    {
+     "max_ms": 0.007,
+     "median_ms": 0.001,
+     "min_ms": 0.001,
+     "name": "caret_moves_rust_large_2MB",
+     "p95_ms": 0.002,
+     "samples": 20
+    },
+    {
+     "max_ms": 2.183,
+     "median_ms": 1.403,
+     "min_ms": 1.332,
+     "name": "agent_list_files_workspace",
+     "p95_ms": 1.544,
+     "samples": 20
+    },
+    {
+     "max_ms": 38.291,
+     "median_ms": 25.34,
+     "min_ms": 24.394,
+     "name": "agent_search_text_no_match",
+     "p95_ms": 33.401,
+     "samples": 20
+    }
+   ],
+   "tool": "axiom-perf",
+   "version": "0.1.0"
+  },
+  {
+   "arch": "x86_64",
+   "build": "release",
+   "cpus": 4,
+   "iterations": 20,
+   "memory": [
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 6.51953125
+      }
+     ],
+     "name": "process baseline (before Ide)",
+     "processes": 1,
+     "pss_mib": 5.322265625,
+     "rss_mib": 6.51953125
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 16.00390625
+      }
+     ],
+     "name": "after workspace open (no documents)",
+     "processes": 1,
+     "pss_mib": 14.4365234375,
+     "rss_mib": 16.00390625
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 22.40234375
+      }
+     ],
+     "name": "small/medium files + 1 MB text open (fresh)",
+     "processes": 1,
+     "pss_mib": 20.8701171875,
+     "rss_mib": 22.40234375
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 24.01953125
+      }
+     ],
+     "name": "  + one 900 KB Rust file (syntax tree)",
+     "processes": 1,
+     "pss_mib": 22.4521484375,
+     "rss_mib": 24.01953125
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 28.359375
+      }
+     ],
+     "name": "  + one 2 MB Rust file (over syntax limit)",
+     "processes": 1,
+     "pss_mib": 26.7919921875,
+     "rss_mib": 28.359375
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 28.359375
+      }
+     ],
+     "name": "after closing them (allocator may retain pages)",
+     "processes": 1,
+     "pss_mib": 26.7919921875,
+     "rss_mib": 28.359375
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 31.7265625
+      }
+     ],
+     "name": "all sample files open, no language server",
+     "processes": 1,
+     "pss_mib": 30.1669921875,
+     "rss_mib": 31.7265625
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 78.390625
+      }
+     ],
+     "name": "after agent listing and search",
+     "processes": 1,
+     "pss_mib": 76.8232421875,
+     "rss_mib": 78.390625
+    }
+   ],
+   "notes": [
+    "fake server binary not found next to axiom-perf; build it with `cargo build --release -p ide-languages --bin ide-fake-lsp`"
+   ],
+   "os": "linux",
+   "results": [
+    {
+     "max_ms": 5.83,
+     "median_ms": 2.082,
+     "min_ms": 2.01,
+     "name": "ide_new_plus_workspace_open",
+     "p95_ms": 3.346,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.172,
+     "median_ms": 0.035,
+     "min_ms": 0.032,
+     "name": "open_file_rust_small_2KB",
+     "p95_ms": 0.082,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.485,
+     "median_ms": 0.286,
+     "min_ms": 0.239,
+     "name": "open_file_rust_medium_100KB",
+     "p95_ms": 0.374,
+     "samples": 20
+    },
+    {
+     "max_ms": 2.998,
+     "median_ms": 1.812,
+     "min_ms": 1.706,
+     "name": "open_file_rust_900KB_near_syntax_limit",
+     "p95_ms": 1.942,
+     "samples": 20
+    },
+    {
+     "max_ms": 5.403,
+     "median_ms": 4.677,
+     "min_ms": 4.341,
+     "name": "open_file_rust_large_2MB",
+     "p95_ms": 4.98,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.252,
+     "median_ms": 0.181,
+     "min_ms": 0.171,
+     "name": "open_file_ts_medium_100KB",
+     "p95_ms": 0.213,
+     "samples": 20
+    },
+    {
+     "max_ms": 4.77,
+     "median_ms": 4.462,
+     "min_ms": 4.112,
+     "name": "open_file_ts_large_2MB",
+     "p95_ms": 4.733,
+     "samples": 20
+    },
+    {
+     "max_ms": 2.208,
+     "median_ms": 1.946,
+     "min_ms": 1.667,
+     "name": "open_file_text_1MB",
+     "p95_ms": 1.993,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.085,
+     "median_ms": 0.027,
+     "min_ms": 0.013,
+     "name": "type_char_rust_medium_100KB",
+     "p95_ms": 0.041,
+     "samples": 500
+    },
+    {
+     "max_ms": 14.438,
+     "median_ms": 0.41,
+     "min_ms": 0.385,
+     "name": "  of_which_incremental_reparse_rust_medium_100KB",
+     "p95_ms": 0.469,
+     "samples": 500
+    },
+    {
+     "max_ms": 0.036,
+     "median_ms": 0.005,
+     "min_ms": 0.003,
+     "name": "backspace_rust_medium_100KB",
+     "p95_ms": 0.026,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.022,
+     "median_ms": 0.007,
+     "min_ms": 0.006,
+     "name": "undo_plus_redo_rust_medium_100KB",
+     "p95_ms": 0.016,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.01,
+     "median_ms": 0.004,
+     "min_ms": 0.003,
+     "name": "type_char_invalid_code_rust_medium_100KB",
+     "p95_ms": 0.005,
+     "samples": 100
+    },
+    {
+     "max_ms": 0.093,
+     "median_ms": 0.027,
+     "min_ms": 0.014,
+     "name": "type_char_rust_900KB_near_syntax_limit",
+     "p95_ms": 0.039,
+     "samples": 500
+    },
+    {
+     "max_ms": 9.545,
+     "median_ms": 3.58,
+     "min_ms": 3.158,
+     "name": "  of_which_incremental_reparse_rust_900KB_near_syntax_limit",
+     "p95_ms": 4.373,
+     "samples": 500
+    },
+    {
+     "max_ms": 0.03,
+     "median_ms": 0.005,
+     "min_ms": 0.004,
+     "name": "backspace_rust_900KB_near_syntax_limit",
+     "p95_ms": 0.01,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.021,
+     "median_ms": 0.008,
+     "min_ms": 0.007,
+     "name": "undo_plus_redo_rust_900KB_near_syntax_limit",
+     "p95_ms": 0.016,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.018,
+     "median_ms": 0.004,
+     "min_ms": 0.003,
+     "name": "type_char_invalid_code_rust_900KB_near_syntax_limit",
+     "p95_ms": 0.008,
+     "samples": 100
+    },
+    {
+     "max_ms": 0.037,
+     "median_ms": 0.012,
+     "min_ms": 0.011,
+     "name": "type_char_rust_large_2MB",
+     "p95_ms": 0.018,
+     "samples": 500
+    },
+    {
+     "max_ms": 0.02,
+     "median_ms": 0.011,
+     "min_ms": 0.005,
+     "name": "backspace_rust_large_2MB",
+     "p95_ms": 0.016,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.035,
+     "median_ms": 0.016,
+     "min_ms": 0.015,
+     "name": "undo_plus_redo_rust_large_2MB",
+     "p95_ms": 0.034,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.023,
+     "median_ms": 0.012,
+     "min_ms": 0.005,
+     "name": "type_char_invalid_code_rust_large_2MB",
+     "p95_ms": 0.023,
+     "samples": 100
+    },
+    {
+     "max_ms": 0.04,
+     "median_ms": 0.011,
+     "min_ms": 0.011,
+     "name": "type_char_ts_large_2MB",
+     "p95_ms": 0.013,
+     "samples": 500
+    },
+    {
+     "max_ms": 0.022,
+     "median_ms": 0.012,
+     "min_ms": 0.012,
+     "name": "backspace_ts_large_2MB",
+     "p95_ms": 0.016,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.041,
+     "median_ms": 0.015,
+     "min_ms": 0.015,
+     "name": "undo_plus_redo_ts_large_2MB",
+     "p95_ms": 0.026,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.033,
+     "median_ms": 0.01,
+     "min_ms": 0.003,
+     "name": "type_char_invalid_code_ts_large_2MB",
+     "p95_ms": 0.014,
+     "samples": 100
+    },
+    {
+     "max_ms": 0.137,
+     "median_ms": 0.052,
+     "min_ms": 0.029,
+     "name": "switch_document_visible_60_lines",
+     "p95_ms": 0.103,
+     "samples": 140
+    },
+    {
+     "max_ms": 0.009,
+     "median_ms": 0.001,
+     "min_ms": 0.001,
+     "name": "caret_moves_rust_large_2MB",
+     "p95_ms": 0.003,
+     "samples": 20
+    },
+    {
+     "max_ms": 1.763,
+     "median_ms": 1.364,
+     "min_ms": 1.296,
+     "name": "agent_list_files_workspace",
+     "p95_ms": 1.481,
+     "samples": 20
+    },
+    {
+     "max_ms": 29.072,
+     "median_ms": 26.008,
+     "min_ms": 24.296,
+     "name": "agent_search_text_no_match",
+     "p95_ms": 27.8,
+     "samples": 20
+    }
+   ],
+   "tool": "axiom-perf",
+   "version": "0.1.0"
+  },
+  {
+   "arch": "x86_64",
+   "build": "release",
+   "cpus": 4,
+   "iterations": 20,
+   "memory": [
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 6.39453125
+      }
+     ],
+     "name": "process baseline (before Ide)",
+     "processes": 1,
+     "pss_mib": 5.322265625,
+     "rss_mib": 6.39453125
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 15.9453125
+      }
+     ],
+     "name": "after workspace open (no documents)",
+     "processes": 1,
+     "pss_mib": 14.3779296875,
+     "rss_mib": 15.9453125
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 22.57421875
+      }
+     ],
+     "name": "small/medium files + 1 MB text open (fresh)",
+     "processes": 1,
+     "pss_mib": 21.0498046875,
+     "rss_mib": 22.57421875
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 24.19140625
+      }
+     ],
+     "name": "  + one 900 KB Rust file (syntax tree)",
+     "processes": 1,
+     "pss_mib": 22.6240234375,
+     "rss_mib": 24.19140625
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 28.53125
+      }
+     ],
+     "name": "  + one 2 MB Rust file (over syntax limit)",
+     "processes": 1,
+     "pss_mib": 26.9638671875,
+     "rss_mib": 28.53125
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 28.53125
+      }
+     ],
+     "name": "after closing them (allocator may retain pages)",
+     "processes": 1,
+     "pss_mib": 26.9638671875,
+     "rss_mib": 28.53125
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 31.8359375
+      }
+     ],
+     "name": "all sample files open, no language server",
+     "processes": 1,
+     "pss_mib": 30.2763671875,
+     "rss_mib": 31.8359375
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 78.6796875
+      }
+     ],
+     "name": "after agent listing and search",
+     "processes": 1,
+     "pss_mib": 77.1123046875,
+     "rss_mib": 78.6796875
+    }
+   ],
+   "notes": [
+    "fake server binary not found next to axiom-perf; build it with `cargo build --release -p ide-languages --bin ide-fake-lsp`"
+   ],
+   "os": "linux",
+   "results": [
+    {
+     "max_ms": 5.485,
+     "median_ms": 2.247,
+     "min_ms": 2.016,
+     "name": "ide_new_plus_workspace_open",
+     "p95_ms": 2.46,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.105,
+     "median_ms": 0.038,
+     "min_ms": 0.019,
+     "name": "open_file_rust_small_2KB",
+     "p95_ms": 0.053,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.312,
+     "median_ms": 0.197,
+     "min_ms": 0.189,
+     "name": "open_file_rust_medium_100KB",
+     "p95_ms": 0.218,
+     "samples": 20
+    },
+    {
+     "max_ms": 2.559,
+     "median_ms": 1.751,
+     "min_ms": 1.543,
+     "name": "open_file_rust_900KB_near_syntax_limit",
+     "p95_ms": 1.945,
+     "samples": 20
+    },
+    {
+     "max_ms": 5.539,
+     "median_ms": 4.76,
+     "min_ms": 4.312,
+     "name": "open_file_rust_large_2MB",
+     "p95_ms": 5.193,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.249,
+     "median_ms": 0.183,
+     "min_ms": 0.171,
+     "name": "open_file_ts_medium_100KB",
+     "p95_ms": 0.244,
+     "samples": 20
+    },
+    {
+     "max_ms": 4.745,
+     "median_ms": 4.049,
+     "min_ms": 3.967,
+     "name": "open_file_ts_large_2MB",
+     "p95_ms": 4.378,
+     "samples": 20
+    },
+    {
+     "max_ms": 2.241,
+     "median_ms": 1.704,
+     "min_ms": 1.66,
+     "name": "open_file_text_1MB",
+     "p95_ms": 1.803,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.107,
+     "median_ms": 0.024,
+     "min_ms": 0.012,
+     "name": "type_char_rust_medium_100KB",
+     "p95_ms": 0.036,
+     "samples": 500
+    },
+    {
+     "max_ms": 13.87,
+     "median_ms": 0.407,
+     "min_ms": 0.381,
+     "name": "  of_which_incremental_reparse_rust_medium_100KB",
+     "p95_ms": 0.45,
+     "samples": 500
+    },
+    {
+     "max_ms": 0.026,
+     "median_ms": 0.004,
+     "min_ms": 0.003,
+     "name": "backspace_rust_medium_100KB",
+     "p95_ms": 0.009,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.019,
+     "median_ms": 0.006,
+     "min_ms": 0.006,
+     "name": "undo_plus_redo_rust_medium_100KB",
+     "p95_ms": 0.014,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.018,
+     "median_ms": 0.004,
+     "min_ms": 0.003,
+     "name": "type_char_invalid_code_rust_medium_100KB",
+     "p95_ms": 0.009,
+     "samples": 100
+    },
+    {
+     "max_ms": 0.059,
+     "median_ms": 0.026,
+     "min_ms": 0.014,
+     "name": "type_char_rust_900KB_near_syntax_limit",
+     "p95_ms": 0.036,
+     "samples": 500
+    },
+    {
+     "max_ms": 9.151,
+     "median_ms": 3.638,
+     "min_ms": 3.106,
+     "name": "  of_which_incremental_reparse_rust_900KB_near_syntax_limit",
+     "p95_ms": 4.351,
+     "samples": 500
+    },
+    {
+     "max_ms": 0.028,
+     "median_ms": 0.005,
+     "min_ms": 0.004,
+     "name": "backspace_rust_900KB_near_syntax_limit",
+     "p95_ms": 0.008,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.015,
+     "median_ms": 0.007,
+     "min_ms": 0.006,
+     "name": "undo_plus_redo_rust_900KB_near_syntax_limit",
+     "p95_ms": 0.01,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.031,
+     "median_ms": 0.004,
+     "min_ms": 0.003,
+     "name": "type_char_invalid_code_rust_900KB_near_syntax_limit",
+     "p95_ms": 0.008,
+     "samples": 100
+    },
+    {
+     "max_ms": 0.057,
+     "median_ms": 0.011,
+     "min_ms": 0.011,
+     "name": "type_char_rust_large_2MB",
+     "p95_ms": 0.014,
+     "samples": 500
+    },
+    {
+     "max_ms": 0.015,
+     "median_ms": 0.012,
+     "min_ms": 0.005,
+     "name": "backspace_rust_large_2MB",
+     "p95_ms": 0.015,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.039,
+     "median_ms": 0.016,
+     "min_ms": 0.007,
+     "name": "undo_plus_redo_rust_large_2MB",
+     "p95_ms": 0.029,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.032,
+     "median_ms": 0.011,
+     "min_ms": 0.005,
+     "name": "type_char_invalid_code_rust_large_2MB",
+     "p95_ms": 0.023,
+     "samples": 100
+    },
+    {
+     "max_ms": 0.037,
+     "median_ms": 0.011,
+     "min_ms": 0.011,
+     "name": "type_char_ts_large_2MB",
+     "p95_ms": 0.014,
+     "samples": 500
+    },
+    {
+     "max_ms": 0.015,
+     "median_ms": 0.012,
+     "min_ms": 0.005,
+     "name": "backspace_ts_large_2MB",
+     "p95_ms": 0.015,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.037,
+     "median_ms": 0.017,
+     "min_ms": 0.015,
+     "name": "undo_plus_redo_ts_large_2MB",
+     "p95_ms": 0.033,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.023,
+     "median_ms": 0.01,
+     "min_ms": 0.004,
+     "name": "type_char_invalid_code_ts_large_2MB",
+     "p95_ms": 0.014,
+     "samples": 100
+    },
+    {
+     "max_ms": 0.137,
+     "median_ms": 0.046,
+     "min_ms": 0.029,
+     "name": "switch_document_visible_60_lines",
+     "p95_ms": 0.094,
+     "samples": 140
+    },
+    {
+     "max_ms": 0.007,
+     "median_ms": 0.001,
+     "min_ms": 0.001,
+     "name": "caret_moves_rust_large_2MB",
+     "p95_ms": 0.002,
+     "samples": 20
+    },
+    {
+     "max_ms": 1.986,
+     "median_ms": 1.477,
+     "min_ms": 1.344,
+     "name": "agent_list_files_workspace",
+     "p95_ms": 1.747,
+     "samples": 20
+    },
+    {
+     "max_ms": 31.555,
+     "median_ms": 25.663,
+     "min_ms": 24.886,
+     "name": "agent_search_text_no_match",
+     "p95_ms": 29.754,
+     "samples": 20
+    }
+   ],
+   "tool": "axiom-perf",
+   "version": "0.1.0"
+  },
+  {
+   "arch": "x86_64",
+   "build": "release",
+   "cpus": 4,
+   "iterations": 20,
+   "memory": [
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 6.3359375
+      }
+     ],
+     "name": "process baseline (before Ide)",
+     "processes": 1,
+     "pss_mib": 5.263671875,
+     "rss_mib": 6.3359375
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 15.98828125
+      }
+     ],
+     "name": "after workspace open (no documents)",
+     "processes": 1,
+     "pss_mib": 14.4208984375,
+     "rss_mib": 15.98828125
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 22.37890625
+      }
+     ],
+     "name": "small/medium files + 1 MB text open (fresh)",
+     "processes": 1,
+     "pss_mib": 20.8154296875,
+     "rss_mib": 22.37890625
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 23.98046875
+      }
+     ],
+     "name": "  + one 900 KB Rust file (syntax tree)",
+     "processes": 1,
+     "pss_mib": 22.4716796875,
+     "rss_mib": 23.98046875
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 28.45703125
+      }
+     ],
+     "name": "  + one 2 MB Rust file (over syntax limit)",
+     "processes": 1,
+     "pss_mib": 26.8896484375,
+     "rss_mib": 28.45703125
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 28.45703125
+      }
+     ],
+     "name": "after closing them (allocator may retain pages)",
+     "processes": 1,
+     "pss_mib": 26.8896484375,
+     "rss_mib": 28.45703125
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 31.2578125
+      }
+     ],
+     "name": "all sample files open, no language server",
+     "processes": 1,
+     "pss_mib": 29.6982421875,
+     "rss_mib": 31.2578125
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 78.9140625
+      }
+     ],
+     "name": "after agent listing and search",
+     "processes": 1,
+     "pss_mib": 77.3466796875,
+     "rss_mib": 78.9140625
+    }
+   ],
+   "notes": [
+    "fake server binary not found next to axiom-perf; build it with `cargo build --release -p ide-languages --bin ide-fake-lsp`"
+   ],
+   "os": "linux",
+   "results": [
+    {
+     "max_ms": 5.321,
+     "median_ms": 2.229,
+     "min_ms": 2.074,
+     "name": "ide_new_plus_workspace_open",
+     "p95_ms": 2.811,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.166,
+     "median_ms": 0.027,
+     "min_ms": 0.016,
+     "name": "open_file_rust_small_2KB",
+     "p95_ms": 0.038,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.306,
+     "median_ms": 0.179,
+     "min_ms": 0.172,
+     "name": "open_file_rust_medium_100KB",
+     "p95_ms": 0.198,
+     "samples": 20
+    },
+    {
+     "max_ms": 1.864,
+     "median_ms": 1.549,
+     "min_ms": 1.479,
+     "name": "open_file_rust_900KB_near_syntax_limit",
+     "p95_ms": 1.86,
+     "samples": 20
+    },
+    {
+     "max_ms": 4.384,
+     "median_ms": 3.391,
+     "min_ms": 3.347,
+     "name": "open_file_rust_large_2MB",
+     "p95_ms": 3.68,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.415,
+     "median_ms": 0.204,
+     "min_ms": 0.188,
+     "name": "open_file_ts_medium_100KB",
+     "p95_ms": 0.222,
+     "samples": 20
+    },
+    {
+     "max_ms": 3.891,
+     "median_ms": 3.253,
+     "min_ms": 3.124,
+     "name": "open_file_ts_large_2MB",
+     "p95_ms": 3.878,
+     "samples": 20
+    },
+    {
+     "max_ms": 2.149,
+     "median_ms": 1.714,
+     "min_ms": 1.661,
+     "name": "open_file_text_1MB",
+     "p95_ms": 1.926,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.069,
+     "median_ms": 0.024,
+     "min_ms": 0.012,
+     "name": "type_char_rust_medium_100KB",
+     "p95_ms": 0.03,
+     "samples": 500
+    },
+    {
+     "max_ms": 14.626,
+     "median_ms": 0.409,
+     "min_ms": 0.358,
+     "name": "  of_which_incremental_reparse_rust_medium_100KB",
+     "p95_ms": 0.527,
+     "samples": 500
+    },
+    {
+     "max_ms": 0.038,
+     "median_ms": 0.004,
+     "min_ms": 0.003,
+     "name": "backspace_rust_medium_100KB",
+     "p95_ms": 0.012,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.022,
+     "median_ms": 0.006,
+     "min_ms": 0.005,
+     "name": "undo_plus_redo_rust_medium_100KB",
+     "p95_ms": 0.015,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.017,
+     "median_ms": 0.004,
+     "min_ms": 0.003,
+     "name": "type_char_invalid_code_rust_medium_100KB",
+     "p95_ms": 0.007,
+     "samples": 100
+    },
+    {
+     "max_ms": 0.129,
+     "median_ms": 0.026,
+     "min_ms": 0.013,
+     "name": "type_char_rust_900KB_near_syntax_limit",
+     "p95_ms": 0.033,
+     "samples": 500
+    },
+    {
+     "max_ms": 8.847,
+     "median_ms": 3.648,
+     "min_ms": 3.151,
+     "name": "  of_which_incremental_reparse_rust_900KB_near_syntax_limit",
+     "p95_ms": 4.116,
+     "samples": 500
+    },
+    {
+     "max_ms": 0.029,
+     "median_ms": 0.004,
+     "min_ms": 0.004,
+     "name": "backspace_rust_900KB_near_syntax_limit",
+     "p95_ms": 0.024,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.019,
+     "median_ms": 0.007,
+     "min_ms": 0.006,
+     "name": "undo_plus_redo_rust_900KB_near_syntax_limit",
+     "p95_ms": 0.015,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.035,
+     "median_ms": 0.004,
+     "min_ms": 0.003,
+     "name": "type_char_invalid_code_rust_900KB_near_syntax_limit",
+     "p95_ms": 0.012,
+     "samples": 100
+    },
+    {
+     "max_ms": 0.034,
+     "median_ms": 0.011,
+     "min_ms": 0.011,
+     "name": "type_char_rust_large_2MB",
+     "p95_ms": 0.012,
+     "samples": 500
+    },
+    {
+     "max_ms": 0.022,
+     "median_ms": 0.012,
+     "min_ms": 0.005,
+     "name": "backspace_rust_large_2MB",
+     "p95_ms": 0.014,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.031,
+     "median_ms": 0.016,
+     "min_ms": 0.008,
+     "name": "undo_plus_redo_rust_large_2MB",
+     "p95_ms": 0.026,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.035,
+     "median_ms": 0.011,
+     "min_ms": 0.004,
+     "name": "type_char_invalid_code_rust_large_2MB",
+     "p95_ms": 0.012,
+     "samples": 100
+    },
+    {
+     "max_ms": 0.039,
+     "median_ms": 0.012,
+     "min_ms": 0.011,
+     "name": "type_char_ts_large_2MB",
+     "p95_ms": 0.014,
+     "samples": 500
+    },
+    {
+     "max_ms": 0.033,
+     "median_ms": 0.013,
+     "min_ms": 0.006,
+     "name": "backspace_ts_large_2MB",
+     "p95_ms": 0.017,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.027,
+     "median_ms": 0.022,
+     "min_ms": 0.015,
+     "name": "undo_plus_redo_ts_large_2MB",
+     "p95_ms": 0.023,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.091,
+     "median_ms": 0.005,
+     "min_ms": 0.003,
+     "name": "type_char_invalid_code_ts_large_2MB",
+     "p95_ms": 0.012,
+     "samples": 100
+    },
+    {
+     "max_ms": 0.124,
+     "median_ms": 0.044,
+     "min_ms": 0.029,
+     "name": "switch_document_visible_60_lines",
+     "p95_ms": 0.092,
+     "samples": 140
+    },
+    {
+     "max_ms": 0.006,
+     "median_ms": 0.001,
+     "min_ms": 0.001,
+     "name": "caret_moves_rust_large_2MB",
+     "p95_ms": 0.002,
+     "samples": 20
+    },
+    {
+     "max_ms": 1.835,
+     "median_ms": 1.349,
+     "min_ms": 1.294,
+     "name": "agent_list_files_workspace",
+     "p95_ms": 1.519,
+     "samples": 20
+    },
+    {
+     "max_ms": 29.148,
+     "median_ms": 25.562,
+     "min_ms": 24.661,
+     "name": "agent_search_text_no_match",
+     "p95_ms": 28.913,
+     "samples": 20
+    }
+   ],
+   "tool": "axiom-perf",
+   "version": "0.1.0"
+  },
+  {
+   "arch": "x86_64",
+   "build": "release",
+   "cpus": 4,
+   "iterations": 20,
+   "memory": [
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 6.51953125
+      }
+     ],
+     "name": "process baseline (before Ide)",
+     "processes": 1,
+     "pss_mib": 5.322265625,
+     "rss_mib": 6.51953125
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 16.0078125
+      }
+     ],
+     "name": "after workspace open (no documents)",
+     "processes": 1,
+     "pss_mib": 14.4404296875,
+     "rss_mib": 16.0078125
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 22.40625
+      }
+     ],
+     "name": "small/medium files + 1 MB text open (fresh)",
+     "processes": 1,
+     "pss_mib": 20.8779296875,
+     "rss_mib": 22.40625
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 24.03125
+      }
+     ],
+     "name": "  + one 900 KB Rust file (syntax tree)",
+     "processes": 1,
+     "pss_mib": 22.4638671875,
+     "rss_mib": 24.03125
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 28.37109375
+      }
+     ],
+     "name": "  + one 2 MB Rust file (over syntax limit)",
+     "processes": 1,
+     "pss_mib": 26.8037109375,
+     "rss_mib": 28.37109375
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 28.37109375
+      }
+     ],
+     "name": "after closing them (allocator may retain pages)",
+     "processes": 1,
+     "pss_mib": 26.8037109375,
+     "rss_mib": 28.37109375
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 32.5859375
+      }
+     ],
+     "name": "all sample files open, no language server",
+     "processes": 1,
+     "pss_mib": 31.0224609375,
+     "rss_mib": 32.5859375
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 78.3828125
+      }
+     ],
+     "name": "after agent listing and search",
+     "processes": 1,
+     "pss_mib": 76.8154296875,
+     "rss_mib": 78.3828125
+    }
+   ],
+   "notes": [
+    "fake server binary not found next to axiom-perf; build it with `cargo build --release -p ide-languages --bin ide-fake-lsp`"
+   ],
+   "os": "linux",
+   "results": [
+    {
+     "max_ms": 5.227,
+     "median_ms": 2.086,
+     "min_ms": 1.989,
+     "name": "ide_new_plus_workspace_open",
+     "p95_ms": 2.193,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.101,
+     "median_ms": 0.025,
+     "min_ms": 0.013,
+     "name": "open_file_rust_small_2KB",
+     "p95_ms": 0.039,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.302,
+     "median_ms": 0.178,
+     "min_ms": 0.17,
+     "name": "open_file_rust_medium_100KB",
+     "p95_ms": 0.199,
+     "samples": 20
+    },
+    {
+     "max_ms": 1.833,
+     "median_ms": 1.537,
+     "min_ms": 1.502,
+     "name": "open_file_rust_900KB_near_syntax_limit",
+     "p95_ms": 1.827,
+     "samples": 20
+    },
+    {
+     "max_ms": 5.411,
+     "median_ms": 4.589,
+     "min_ms": 4.333,
+     "name": "open_file_rust_large_2MB",
+     "p95_ms": 5.096,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.414,
+     "median_ms": 0.195,
+     "min_ms": 0.164,
+     "name": "open_file_ts_medium_100KB",
+     "p95_ms": 0.413,
+     "samples": 20
+    },
+    {
+     "max_ms": 9.388,
+     "median_ms": 3.355,
+     "min_ms": 3.117,
+     "name": "open_file_ts_large_2MB",
+     "p95_ms": 5.881,
+     "samples": 20
+    },
+    {
+     "max_ms": 2.027,
+     "median_ms": 1.858,
+     "min_ms": 1.673,
+     "name": "open_file_text_1MB",
+     "p95_ms": 1.993,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.06,
+     "median_ms": 0.024,
+     "min_ms": 0.013,
+     "name": "type_char_rust_medium_100KB",
+     "p95_ms": 0.033,
+     "samples": 500
+    },
+    {
+     "max_ms": 13.808,
+     "median_ms": 0.405,
+     "min_ms": 0.372,
+     "name": "  of_which_incremental_reparse_rust_medium_100KB",
+     "p95_ms": 0.539,
+     "samples": 500
+    },
+    {
+     "max_ms": 0.031,
+     "median_ms": 0.004,
+     "min_ms": 0.004,
+     "name": "backspace_rust_medium_100KB",
+     "p95_ms": 0.019,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.021,
+     "median_ms": 0.008,
+     "min_ms": 0.006,
+     "name": "undo_plus_redo_rust_medium_100KB",
+     "p95_ms": 0.015,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.022,
+     "median_ms": 0.004,
+     "min_ms": 0.003,
+     "name": "type_char_invalid_code_rust_medium_100KB",
+     "p95_ms": 0.005,
+     "samples": 100
+    },
+    {
+     "max_ms": 0.062,
+     "median_ms": 0.026,
+     "min_ms": 0.013,
+     "name": "type_char_rust_900KB_near_syntax_limit",
+     "p95_ms": 0.034,
+     "samples": 500
+    },
+    {
+     "max_ms": 10.08,
+     "median_ms": 3.722,
+     "min_ms": 3.167,
+     "name": "  of_which_incremental_reparse_rust_900KB_near_syntax_limit",
+     "p95_ms": 5.302,
+     "samples": 500
+    },
+    {
+     "max_ms": 0.018,
+     "median_ms": 0.004,
+     "min_ms": 0.004,
+     "name": "backspace_rust_900KB_near_syntax_limit",
+     "p95_ms": 0.015,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.03,
+     "median_ms": 0.007,
+     "min_ms": 0.006,
+     "name": "undo_plus_redo_rust_900KB_near_syntax_limit",
+     "p95_ms": 0.013,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.012,
+     "median_ms": 0.003,
+     "min_ms": 0.003,
+     "name": "type_char_invalid_code_rust_900KB_near_syntax_limit",
+     "p95_ms": 0.005,
+     "samples": 100
+    },
+    {
+     "max_ms": 0.035,
+     "median_ms": 0.011,
+     "min_ms": 0.011,
+     "name": "type_char_rust_large_2MB",
+     "p95_ms": 0.012,
+     "samples": 500
+    },
+    {
+     "max_ms": 0.023,
+     "median_ms": 0.012,
+     "min_ms": 0.011,
+     "name": "backspace_rust_large_2MB",
+     "p95_ms": 0.015,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.035,
+     "median_ms": 0.016,
+     "min_ms": 0.015,
+     "name": "undo_plus_redo_rust_large_2MB",
+     "p95_ms": 0.035,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.024,
+     "median_ms": 0.011,
+     "min_ms": 0.004,
+     "name": "type_char_invalid_code_rust_large_2MB",
+     "p95_ms": 0.013,
+     "samples": 100
+    },
+    {
+     "max_ms": 0.033,
+     "median_ms": 0.011,
+     "min_ms": 0.011,
+     "name": "type_char_ts_large_2MB",
+     "p95_ms": 0.012,
+     "samples": 500
+    },
+    {
+     "max_ms": 0.02,
+     "median_ms": 0.012,
+     "min_ms": 0.012,
+     "name": "backspace_ts_large_2MB",
+     "p95_ms": 0.014,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.027,
+     "median_ms": 0.015,
+     "min_ms": 0.008,
+     "name": "undo_plus_redo_ts_large_2MB",
+     "p95_ms": 0.02,
+     "samples": 20
+    },
+    {
+     "max_ms": 0.035,
+     "median_ms": 0.01,
+     "min_ms": 0.003,
+     "name": "type_char_invalid_code_ts_large_2MB",
+     "p95_ms": 0.023,
+     "samples": 100
+    },
+    {
+     "max_ms": 0.131,
+     "median_ms": 0.044,
+     "min_ms": 0.029,
+     "name": "switch_document_visible_60_lines",
+     "p95_ms": 0.087,
+     "samples": 140
+    },
+    {
+     "max_ms": 0.007,
+     "median_ms": 0.001,
+     "min_ms": 0.001,
+     "name": "caret_moves_rust_large_2MB",
+     "p95_ms": 0.002,
+     "samples": 20
+    },
+    {
+     "max_ms": 2.623,
+     "median_ms": 1.595,
+     "min_ms": 1.307,
+     "name": "agent_list_files_workspace",
+     "p95_ms": 2.291,
+     "samples": 20
+    },
+    {
+     "max_ms": 38.129,
+     "median_ms": 25.118,
+     "min_ms": 24.537,
+     "name": "agent_search_text_no_match",
+     "p95_ms": 37.098,
+     "samples": 20
+    }
+   ],
+   "tool": "axiom-perf",
+   "version": "0.1.0"
+  }
+ ],
+ "extensions_memory": [
+  {
+   "active": 0,
+   "extensions": 0,
+   "installed": 0,
+   "memory": [
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 4.41796875
+      }
+     ],
+     "name": "process baseline (before Ide)",
+     "processes": 1,
+     "pss_mib": 3.474609375,
+     "rss_mib": 4.41796875
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 15.1015625
+      }
+     ],
+     "name": "session with an empty folder",
+     "processes": 1,
+     "pss_mib": 13.6123046875,
+     "rss_mib": 15.1015625
+    }
+   ]
+  },
+  {
+   "active": 0,
+   "extensions": 0,
+   "installed": 0,
+   "memory": [
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 4.24609375
+      }
+     ],
+     "name": "process baseline (before Ide)",
+     "processes": 1,
+     "pss_mib": 3.177734375,
+     "rss_mib": 4.24609375
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 15.2265625
+      }
+     ],
+     "name": "session with an empty folder",
+     "processes": 1,
+     "pss_mib": 13.7373046875,
+     "rss_mib": 15.2265625
+    }
+   ]
+  },
+  {
+   "active": 0,
+   "extensions": 0,
+   "installed": 0,
+   "memory": [
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 4.41796875
+      }
+     ],
+     "name": "process baseline (before Ide)",
+     "processes": 1,
+     "pss_mib": 3.474609375,
+     "rss_mib": 4.41796875
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 15.0703125
+      }
+     ],
+     "name": "session with an empty folder",
+     "processes": 1,
+     "pss_mib": 13.5810546875,
+     "rss_mib": 15.0703125
+    }
+   ]
+  },
+  {
+   "active": 0,
+   "extensions": 0,
+   "installed": 0,
+   "memory": [
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 4.359375
+      }
+     ],
+     "name": "process baseline (before Ide)",
+     "processes": 1,
+     "pss_mib": 3.416015625,
+     "rss_mib": 4.359375
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 15.09375
+      }
+     ],
+     "name": "session with an empty folder",
+     "processes": 1,
+     "pss_mib": 13.6044921875,
+     "rss_mib": 15.09375
+    }
+   ]
+  },
+  {
+   "active": 0,
+   "extensions": 0,
+   "installed": 0,
+   "memory": [
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 4.28515625
+      }
+     ],
+     "name": "process baseline (before Ide)",
+     "processes": 1,
+     "pss_mib": 3.341796875,
+     "rss_mib": 4.28515625
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 14.90234375
+      }
+     ],
+     "name": "session with an empty folder",
+     "processes": 1,
+     "pss_mib": 13.4130859375,
+     "rss_mib": 14.90234375
+    }
+   ]
+  },
+  {
+   "active": 0,
+   "extensions": 10,
+   "installed": 10,
+   "memory": [
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 4.25390625
+      }
+     ],
+     "name": "process baseline (before Ide)",
+     "processes": 1,
+     "pss_mib": 3.185546875,
+     "rss_mib": 4.25390625
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 15.4296875
+      }
+     ],
+     "name": "session with an empty folder",
+     "processes": 1,
+     "pss_mib": 13.9404296875,
+     "rss_mib": 15.4296875
+    }
+   ]
+  },
+  {
+   "active": 0,
+   "extensions": 10,
+   "installed": 10,
+   "memory": [
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 4.140625
+      }
+     ],
+     "name": "process baseline (before Ide)",
+     "processes": 1,
+     "pss_mib": 3.072265625,
+     "rss_mib": 4.140625
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 15.32421875
+      }
+     ],
+     "name": "session with an empty folder",
+     "processes": 1,
+     "pss_mib": 13.8349609375,
+     "rss_mib": 15.32421875
+    }
+   ]
+  },
+  {
+   "active": 0,
+   "extensions": 10,
+   "installed": 10,
+   "memory": [
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 4.14453125
+      }
+     ],
+     "name": "process baseline (before Ide)",
+     "processes": 1,
+     "pss_mib": 3.076171875,
+     "rss_mib": 4.14453125
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 15.265625
+      }
+     ],
+     "name": "session with an empty folder",
+     "processes": 1,
+     "pss_mib": 13.7763671875,
+     "rss_mib": 15.265625
+    }
+   ]
+  },
+  {
+   "active": 0,
+   "extensions": 10,
+   "installed": 10,
+   "memory": [
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 4.421875
+      }
+     ],
+     "name": "process baseline (before Ide)",
+     "processes": 1,
+     "pss_mib": 3.478515625,
+     "rss_mib": 4.421875
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 15.12890625
+      }
+     ],
+     "name": "session with an empty folder",
+     "processes": 1,
+     "pss_mib": 13.6396484375,
+     "rss_mib": 15.12890625
+    }
+   ]
+  },
+  {
+   "active": 0,
+   "extensions": 10,
+   "installed": 10,
+   "memory": [
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 4.3125
+      }
+     ],
+     "name": "process baseline (before Ide)",
+     "processes": 1,
+     "pss_mib": 3.369140625,
+     "rss_mib": 4.3125
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 15.359375
+      }
+     ],
+     "name": "session with an empty folder",
+     "processes": 1,
+     "pss_mib": 13.8701171875,
+     "rss_mib": 15.359375
+    }
+   ]
+  },
+  {
+   "active": 0,
+   "extensions": 100,
+   "installed": 100,
+   "memory": [
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 4.42578125
+      }
+     ],
+     "name": "process baseline (before Ide)",
+     "processes": 1,
+     "pss_mib": 3.482421875,
+     "rss_mib": 4.42578125
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 15.62890625
+      }
+     ],
+     "name": "session with an empty folder",
+     "processes": 1,
+     "pss_mib": 14.1396484375,
+     "rss_mib": 15.62890625
+    }
+   ]
+  },
+  {
+   "active": 0,
+   "extensions": 100,
+   "installed": 100,
+   "memory": [
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 4.2578125
+      }
+     ],
+     "name": "process baseline (before Ide)",
+     "processes": 1,
+     "pss_mib": 3.189453125,
+     "rss_mib": 4.2578125
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 15.67578125
+      }
+     ],
+     "name": "session with an empty folder",
+     "processes": 1,
+     "pss_mib": 14.1865234375,
+     "rss_mib": 15.67578125
+    }
+   ]
+  },
+  {
+   "active": 0,
+   "extensions": 100,
+   "installed": 100,
+   "memory": [
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 4.3046875
+      }
+     ],
+     "name": "process baseline (before Ide)",
+     "processes": 1,
+     "pss_mib": 3.255859375,
+     "rss_mib": 4.3046875
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 15.6171875
+      }
+     ],
+     "name": "session with an empty folder",
+     "processes": 1,
+     "pss_mib": 14.1279296875,
+     "rss_mib": 15.6171875
+    }
+   ]
+  },
+  {
+   "active": 0,
+   "extensions": 100,
+   "installed": 100,
+   "memory": [
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 4.25
+      }
+     ],
+     "name": "process baseline (before Ide)",
+     "processes": 1,
+     "pss_mib": 3.185546875,
+     "rss_mib": 4.25
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 15.55859375
+      }
+     ],
+     "name": "session with an empty folder",
+     "processes": 1,
+     "pss_mib": 14.0693359375,
+     "rss_mib": 15.55859375
+    }
+   ]
+  },
+  {
+   "active": 0,
+   "extensions": 100,
+   "installed": 100,
+   "memory": [
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 4.3125
+      }
+     ],
+     "name": "process baseline (before Ide)",
+     "processes": 1,
+     "pss_mib": 3.369140625,
+     "rss_mib": 4.3125
+    },
+    {
+     "by_process": [
+      {
+       "name": "axiom-perf",
+       "rss_mib": 15.58203125
+      }
+     ],
+     "name": "session with an empty folder",
+     "processes": 1,
+     "pss_mib": 14.0927734375,
+     "rss_mib": 15.58203125
+    }
+   ]
+  }
+ ],
+ "owner_turns": "documents run job  p50_us  p95_us  p99_us  max_us\n        0   0 noop    23.1    29.6    57.9  1632.7\n        0   1 noop    21.5    27.0    46.9   738.6\n        0   2 noop    24.0    30.9    93.3   600.9\n        0   3 noop    21.1    26.2    50.0   523.3\n        0   4 noop    21.6    26.7    52.5   494.2\n       10   0 noop    16.9    23.0    35.0   151.0\n       10   0 edit    62.8    79.6   130.6   952.0\n       10   1 noop    18.6    25.7    43.8   173.9\n       10   1 edit    70.7   100.4   133.0  1938.4\n       10   2 noop    16.9    22.8    44.2   162.2\n       10   2 edit    63.7    86.9   101.7  1548.2\n       10   3 noop    16.6    19.6    34.2    78.1\n       10   3 edit    63.7    81.1    93.6  1111.5\n       10   4 noop    16.3    19.0    32.3   176.1\n       10   4 edit    66.2    82.4    94.5  1585.5\n      100   0 noop    65.5    85.0   106.4   281.6\n      100   0 edit   212.2   278.0   304.4  2052.2\n      100   1 noop    66.0    80.4    97.0   243.0\n      100   1 edit   215.6   274.0   316.8  1476.8\n      100   2 noop    72.3   108.6   187.3  1541.2\n      100   2 edit   215.9   277.8   325.7  1306.4\n      100   3 noop    73.7    89.6   102.8   221.2\n      100   3 edit   223.6   297.4   326.0  2309.9\n      100   4 noop    65.3    78.6    93.2   235.8\n      100   4 edit   216.0   288.6   310.9   348.4\n",
+ "webview_compare": [
+  {
+   "app": "web",
+   "workload": "startup empty folder",
+   "run": 0,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 149.3,
+   "host_setup_ms": 3753.6,
+   "bundle_start_ms": 5663.1,
+   "script_ms": 5688.7,
+   "ready_ms": 6120.1,
+   "processes": 5,
+   "rss_kib": 387600,
+   "pss_kib": 248535
+  },
+  {
+   "app": "web",
+   "workload": "startup empty folder",
+   "run": 1,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 11.5,
+   "host_setup_ms": 353.1,
+   "bundle_start_ms": 487.2,
+   "script_ms": 501.9,
+   "ready_ms": 562.2,
+   "processes": 5,
+   "rss_kib": 399052,
+   "pss_kib": 252703
+  },
+  {
+   "app": "web",
+   "workload": "startup empty folder",
+   "run": 2,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 13.8,
+   "host_setup_ms": 111.2,
+   "bundle_start_ms": 232.8,
+   "script_ms": 248.9,
+   "ready_ms": 322.1,
+   "processes": 5,
+   "rss_kib": 398704,
+   "pss_kib": 252459
+  },
+  {
+   "app": "web",
+   "workload": "startup empty folder",
+   "run": 3,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 12.5,
+   "host_setup_ms": 119.3,
+   "bundle_start_ms": 262.6,
+   "script_ms": 280.0,
+   "ready_ms": 343.5,
+   "processes": 5,
+   "rss_kib": 400132,
+   "pss_kib": 256577
+  },
+  {
+   "app": "web",
+   "workload": "startup empty folder",
+   "run": 4,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 17.2,
+   "host_setup_ms": 128.5,
+   "bundle_start_ms": 251.6,
+   "script_ms": 265.9,
+   "ready_ms": 332.9,
+   "processes": 5,
+   "rss_kib": 398976,
+   "pss_kib": 255461
+  },
+  {
+   "app": "web",
+   "workload": "startup small.rs",
+   "run": 0,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 12.6,
+   "host_setup_ms": 121.8,
+   "bundle_start_ms": 246.4,
+   "script_ms": 262.3,
+   "ready_ms": 433.0,
+   "processes": 5,
+   "rss_kib": 422504,
+   "pss_kib": 272976
+  },
+  {
+   "app": "web",
+   "workload": "startup small.rs",
+   "run": 1,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 14.6,
+   "host_setup_ms": 129.3,
+   "bundle_start_ms": 256.1,
+   "script_ms": 268.8,
+   "ready_ms": 396.7,
+   "processes": 5,
+   "rss_kib": 423908,
+   "pss_kib": 274340
+  },
+  {
+   "app": "web",
+   "workload": "startup small.rs",
+   "run": 2,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 11.8,
+   "host_setup_ms": 113.8,
+   "bundle_start_ms": 250.8,
+   "script_ms": 264.6,
+   "ready_ms": 388.3,
+   "processes": 5,
+   "rss_kib": 422496,
+   "pss_kib": 273516
+  },
+  {
+   "app": "web",
+   "workload": "startup small.rs",
+   "run": 3,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 12.1,
+   "host_setup_ms": 110.6,
+   "bundle_start_ms": 233.3,
+   "script_ms": 248.2,
+   "ready_ms": 373.9,
+   "processes": 5,
+   "rss_kib": 422696,
+   "pss_kib": 273131
+  },
+  {
+   "app": "web",
+   "workload": "startup small.rs",
+   "run": 4,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 11.9,
+   "host_setup_ms": 111.5,
+   "bundle_start_ms": 241.9,
+   "script_ms": 255.4,
+   "ready_ms": 379.3,
+   "processes": 5,
+   "rss_kib": 424472,
+   "pss_kib": 275279
+  },
+  {
+   "app": "web",
+   "workload": "startup t1m.txt",
+   "run": 0,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 12.1,
+   "host_setup_ms": 111.1,
+   "bundle_start_ms": 235.2,
+   "script_ms": 249.3,
+   "ready_ms": 383.7,
+   "processes": 5,
+   "rss_kib": 430552,
+   "pss_kib": 280929
+  },
+  {
+   "app": "web",
+   "workload": "startup t1m.txt",
+   "run": 1,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 12.0,
+   "host_setup_ms": 109.8,
+   "bundle_start_ms": 245.0,
+   "script_ms": 260.9,
+   "ready_ms": 415.5,
+   "processes": 5,
+   "rss_kib": 431832,
+   "pss_kib": 282138
+  },
+  {
+   "app": "web",
+   "workload": "startup t1m.txt",
+   "run": 2,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 12.2,
+   "host_setup_ms": 107.2,
+   "bundle_start_ms": 243.3,
+   "script_ms": 257.1,
+   "ready_ms": 395.9,
+   "processes": 5,
+   "rss_kib": 431408,
+   "pss_kib": 281875
+  },
+  {
+   "app": "web",
+   "workload": "startup t10m.txt",
+   "run": 0,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 12.2,
+   "host_setup_ms": 112.4,
+   "bundle_start_ms": 229.2,
+   "script_ms": 243.3,
+   "ready_ms": 472.9,
+   "processes": 5,
+   "rss_kib": 528804,
+   "pss_kib": 377270
+  },
+  {
+   "app": "web",
+   "workload": "startup t10m.txt",
+   "run": 1,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 15.0,
+   "host_setup_ms": 118.4,
+   "bundle_start_ms": 255.1,
+   "script_ms": 270.6,
+   "ready_ms": 510.9,
+   "processes": 5,
+   "rss_kib": 532172,
+   "pss_kib": 380348
+  },
+  {
+   "app": "web",
+   "workload": "startup t10m.txt",
+   "run": 2,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 12.0,
+   "host_setup_ms": 109.0,
+   "bundle_start_ms": 238.1,
+   "script_ms": 252.1,
+   "ready_ms": 481.5,
+   "processes": 5,
+   "rss_kib": 528624,
+   "pss_kib": 378655
+  },
+  {
+   "app": "web",
+   "workload": "startup longline.txt",
+   "run": 0,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 12.1,
+   "host_setup_ms": 123.5,
+   "bundle_start_ms": 244.4,
+   "script_ms": 258.9,
+   "ready_ms": 382.8,
+   "processes": 5,
+   "rss_kib": 425060,
+   "pss_kib": 275253
+  },
+  {
+   "app": "web",
+   "workload": "startup longline.txt",
+   "run": 1,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 13.6,
+   "host_setup_ms": 112.2,
+   "bundle_start_ms": 239.8,
+   "script_ms": 253.5,
+   "ready_ms": 375.3,
+   "processes": 5,
+   "rss_kib": 426160,
+   "pss_kib": 276369
+  },
+  {
+   "app": "web",
+   "workload": "startup longline.txt",
+   "run": 2,
+   "metric": "startup",
+   "frontend": "web",
+   "owner_ready_ms": 12.2,
+   "host_setup_ms": 115.7,
+   "bundle_start_ms": 237.9,
+   "script_ms": 251.7,
+   "ready_ms": 376.2,
+   "processes": 5,
+   "rss_kib": 426904,
+   "pss_kib": 277023
+  },
+  {
+   "app": "web",
+   "workload": "idle memory small.rs",
+   "metric": "idle_memory_process",
+   "pid": 7926,
+   "name": "sorite-web",
+   "rss_kib": 185548,
+   "pss_kib": 124322
+  },
+  {
+   "app": "web",
+   "workload": "idle memory small.rs",
+   "metric": "idle_memory_process",
+   "pid": 7974,
+   "name": "bwrap",
+   "rss_kib": 2168,
+   "pss_kib": 311
+  },
+  {
+   "app": "web",
+   "workload": "idle memory small.rs",
+   "metric": "idle_memory_process",
+   "pid": 7976,
+   "name": "bwrap",
+   "rss_kib": 1596,
+   "pss_kib": 294
+  },
+  {
+   "app": "web",
+   "workload": "idle memory small.rs",
+   "metric": "idle_memory_process",
+   "pid": 7987,
+   "name": "WebKitWebProces",
+   "rss_kib": 182636,
+   "pss_kib": 123296
+  },
+  {
+   "app": "web",
+   "workload": "idle memory small.rs",
+   "metric": "idle_memory_process",
+   "pid": 7946,
+   "name": "WebKitNetworkPr",
+   "rss_kib": 48312,
+   "pss_kib": 22037
+  },
+  {
+   "app": "web",
+   "workload": "idle memory small.rs",
+   "metric": "idle_memory",
+   "frontend": "web",
+   "after_s": 5,
+   "processes": 5,
+   "rss_kib": 420260,
+   "pss_kib": 270260
+  },
+  {
+   "app": "web",
+   "workload": "idle cpu small.rs",
+   "processes": 5,
+   "threads": 62,
+   "cpu_seconds": 0.19,
+   "window_s": 10.0,
+   "pss_start_kib": {
+    "total": 271461,
+    "by_process": {
+     "sorite-web": 125127,
+     "bwrap": 607,
+     "WebKitWebProces": 123693,
+     "WebKitNetworkPr": 22034
+    }
+   },
+   "pss_end_kib": {
+    "total": 270396,
+    "by_process": {
+     "sorite-web": 124616,
+     "bwrap": 607,
+     "WebKitWebProces": 123089,
+     "WebKitNetworkPr": 22084
+    }
+   }
+  },
+  {
+   "app": "web",
+   "workload": "sustained idle 10s small.rs",
+   "processes": 5,
+   "threads": 61,
+   "cpu_seconds": 0.17,
+   "window_s": 10.0,
+   "pss_start_kib": {
+    "total": 271592,
+    "by_process": {
+     "sorite-web": 125451,
+     "bwrap": 609,
+     "WebKitWebProces": 123548,
+     "WebKitNetworkPr": 21984
+    }
+   },
+   "pss_end_kib": {
+    "total": 270765,
+    "by_process": {
+     "sorite-web": 124894,
+     "bwrap": 609,
+     "WebKitWebProces": 123230,
+     "WebKitNetworkPr": 22032
+    }
+   }
+  },
+  {
+   "app": "web",
+   "workload": "bridge",
+   "run": 0,
+   "metric": "memory_after_cycles",
+   "frontend": "web",
+   "processes": 5,
+   "rss_kib": 633684,
+   "pss_kib": 483914
+  },
+  {
+   "app": "web",
+   "workload": "bridge",
+   "run": 0,
+   "edit_undo_round_trip": {
+    "max_ms": 5,
+    "median_ms": 2,
+    "p95_ms": 3,
+    "p99_ms": 5,
+    "samples": 100
+   },
+   "frontend": "web",
+   "js_heap_kib": {
+    "after_cycles": null,
+    "before_cycles": null
+   },
+   "metric": "bridge",
+   "open": {
+    "longline.txt": {
+     "lenUtf16": 1000001,
+     "ms": 18
+    },
+    "r100k.rs": {
+     "lenUtf16": 100242,
+     "ms": 7
+    },
+    "r900k.rs": {
+     "lenUtf16": 900144,
+     "ms": 10
+    },
+    "small.rs": {
+     "lenUtf16": 1368,
+     "ms": 0
+    },
+    "t10m.txt": {
+     "lenUtf16": 10000012,
+     "ms": 127
+    },
+    "t1m.txt": {
+     "lenUtf16": 1000008,
+     "ms": 11
+    }
+   },
+   "open_close_cycle": {
+    "file": "t10m.txt",
+    "max_ms": 109,
+    "median_ms": 90,
+    "p95_ms": 108,
+    "p99_ms": null,
+    "samples": 20
+   }
+  },
+  {
+   "app": "web",
+   "workload": "bridge",
+   "run": 1,
+   "metric": "memory_after_cycles",
+   "frontend": "web",
+   "processes": 5,
+   "rss_kib": 628416,
+   "pss_kib": 478825
+  },
+  {
+   "app": "web",
+   "workload": "bridge",
+   "run": 1,
+   "edit_undo_round_trip": {
+    "max_ms": 5,
+    "median_ms": 2,
+    "p95_ms": 2,
+    "p99_ms": 5,
+    "samples": 100
+   },
+   "frontend": "web",
+   "js_heap_kib": {
+    "after_cycles": null,
+    "before_cycles": null
+   },
+   "metric": "bridge",
+   "open": {
+    "longline.txt": {
+     "lenUtf16": 1000001,
+     "ms": 20
+    },
+    "r100k.rs": {
+     "lenUtf16": 100242,
+     "ms": 6
+    },
+    "r900k.rs": {
+     "lenUtf16": 900144,
+     "ms": 15
+    },
+    "small.rs": {
+     "lenUtf16": 1368,
+     "ms": 1
+    },
+    "t10m.txt": {
+     "lenUtf16": 10000012,
+     "ms": 128
+    },
+    "t1m.txt": {
+     "lenUtf16": 1000008,
+     "ms": 11
+    }
+   },
+   "open_close_cycle": {
+    "file": "t10m.txt",
+    "max_ms": 124,
+    "median_ms": 92,
+    "p95_ms": 120,
+    "p99_ms": null,
+    "samples": 20
+   }
+  },
+  {
+   "app": "web",
+   "workload": "bridge",
+   "run": 2,
+   "metric": "memory_after_cycles",
+   "frontend": "web",
+   "processes": 5,
+   "rss_kib": 608940,
+   "pss_kib": 459161
+  },
+  {
+   "app": "web",
+   "workload": "bridge",
+   "run": 2,
+   "edit_undo_round_trip": {
+    "max_ms": 6,
+    "median_ms": 1,
+    "p95_ms": 3,
+    "p99_ms": 5,
+    "samples": 100
+   },
+   "frontend": "web",
+   "js_heap_kib": {
+    "after_cycles": null,
+    "before_cycles": null
+   },
+   "metric": "bridge",
+   "open": {
+    "longline.txt": {
+     "lenUtf16": 1000001,
+     "ms": 19
+    },
+    "r100k.rs": {
+     "lenUtf16": 100242,
+     "ms": 6
+    },
+    "r900k.rs": {
+     "lenUtf16": 900144,
+     "ms": 14
+    },
+    "small.rs": {
+     "lenUtf16": 1368,
+     "ms": 1
+    },
+    "t10m.txt": {
+     "lenUtf16": 10000012,
+     "ms": 129
+    },
+    "t1m.txt": {
+     "lenUtf16": 1000008,
+     "ms": 11
+    }
+   },
+   "open_close_cycle": {
+    "file": "t10m.txt",
+    "max_ms": 110,
+    "median_ms": 88,
+    "p95_ms": 102,
+    "p99_ms": null,
+    "samples": 20
+   }
+  },
+  {
+   "app": "web",
+   "workload": "typing r100k.rs",
+   "run": 0,
+   "converged": true,
+   "core_revision": "300",
+   "document_lines": 3758,
+   "drain_after_last_ms": 1,
+   "frontend": "web",
+   "idle_frame_interval": {
+    "max_ms": 17,
+    "median_ms": 16,
+    "p95_ms": 17,
+    "p99_ms": null,
+    "samples": 60
+   },
+   "ipc_round_trip": {
+    "max_ms": 9,
+    "median_ms": 0,
+    "p95_ms": 1,
+    "p99_ms": 4,
+    "samples": 100
+   },
+   "js_transaction": {
+    "max_ms": 6,
+    "median_ms": 1,
+    "p95_ms": 3,
+    "p99_ms": 3,
+    "samples": 300
+   },
+   "metric": "typing",
+   "to_next_frame": {
+    "max_ms": 22,
+    "median_ms": 12,
+    "p95_ms": 17,
+    "p99_ms": 18,
+    "samples": 300
+   }
+  },
+  {
+   "app": "web",
+   "workload": "typing r100k.rs",
+   "run": 1,
+   "converged": true,
+   "core_revision": "300",
+   "document_lines": 3758,
+   "drain_after_last_ms": 0,
+   "frontend": "web",
+   "idle_frame_interval": {
+    "max_ms": 17,
+    "median_ms": 16,
+    "p95_ms": 17,
+    "p99_ms": null,
+    "samples": 60
+   },
+   "ipc_round_trip": {
+    "max_ms": 6,
+    "median_ms": 0,
+    "p95_ms": 1,
+    "p99_ms": 5,
+    "samples": 100
+   },
+   "js_transaction": {
+    "max_ms": 5,
+    "median_ms": 1,
+    "p95_ms": 3,
+    "p99_ms": 3,
+    "samples": 300
+   },
+   "metric": "typing",
+   "to_next_frame": {
+    "max_ms": 22,
+    "median_ms": 12,
+    "p95_ms": 17,
+    "p99_ms": 21,
+    "samples": 300
+   }
+  },
+  {
+   "app": "web",
+   "workload": "typing r100k.rs",
+   "run": 2,
+   "converged": true,
+   "core_revision": "300",
+   "document_lines": 3758,
+   "drain_after_last_ms": 0,
+   "frontend": "web",
+   "idle_frame_interval": {
+    "max_ms": 17,
+    "median_ms": 16,
+    "p95_ms": 17,
+    "p99_ms": null,
+    "samples": 60
+   },
+   "ipc_round_trip": {
+    "max_ms": 5,
+    "median_ms": 0,
+    "p95_ms": 1,
+    "p99_ms": 4,
+    "samples": 100
+   },
+   "js_transaction": {
+    "max_ms": 5,
+    "median_ms": 1,
+    "p95_ms": 3,
+    "p99_ms": 3,
+    "samples": 300
+   },
+   "metric": "typing",
+   "to_next_frame": {
+    "max_ms": 22,
+    "median_ms": 12,
+    "p95_ms": 17,
+    "p99_ms": 18,
+    "samples": 300
+   }
+  },
+  {
+   "app": "web",
+   "workload": "typing r900k.rs",
+   "run": 0,
+   "converged": true,
+   "core_revision": "300",
+   "document_lines": 33463,
+   "drain_after_last_ms": 0,
+   "frontend": "web",
+   "idle_frame_interval": {
+    "max_ms": 17,
+    "median_ms": 16,
+    "p95_ms": 17,
+    "p99_ms": null,
+    "samples": 60
+   },
+   "ipc_round_trip": {
+    "max_ms": 4,
+    "median_ms": 0,
+    "p95_ms": 1,
+    "p99_ms": 3,
+    "samples": 100
+   },
+   "js_transaction": {
+    "max_ms": 5,
+    "median_ms": 1,
+    "p95_ms": 3,
+    "p99_ms": 3,
+    "samples": 300
+   },
+   "metric": "typing",
+   "to_next_frame": {
+    "max_ms": 21,
+    "median_ms": 12,
+    "p95_ms": 17,
+    "p99_ms": 19,
+    "samples": 300
+   }
+  },
+  {
+   "app": "web",
+   "workload": "typing r900k.rs",
+   "run": 1,
+   "converged": true,
+   "core_revision": "300",
+   "document_lines": 33463,
+   "drain_after_last_ms": 7,
+   "frontend": "web",
+   "idle_frame_interval": {
+    "max_ms": 18,
+    "median_ms": 16,
+    "p95_ms": 17,
+    "p99_ms": null,
+    "samples": 60
+   },
+   "ipc_round_trip": {
+    "max_ms": 9,
+    "median_ms": 0,
+    "p95_ms": 1,
+    "p99_ms": 6,
+    "samples": 100
+   },
+   "js_transaction": {
+    "max_ms": 6,
+    "median_ms": 1,
+    "p95_ms": 3,
+    "p99_ms": 3,
+    "samples": 300
+   },
+   "metric": "typing",
+   "to_next_frame": {
+    "max_ms": 26,
+    "median_ms": 12,
+    "p95_ms": 17,
+    "p99_ms": 18,
+    "samples": 300
+   }
+  },
+  {
+   "app": "web",
+   "workload": "typing r900k.rs",
+   "run": 2,
+   "converged": true,
+   "core_revision": "300",
+   "document_lines": 33463,
+   "drain_after_last_ms": 3,
+   "frontend": "web",
+   "idle_frame_interval": {
+    "max_ms": 17,
+    "median_ms": 16,
+    "p95_ms": 17,
+    "p99_ms": null,
+    "samples": 60
+   },
+   "ipc_round_trip": {
+    "max_ms": 4,
+    "median_ms": 0,
+    "p95_ms": 1,
+    "p99_ms": 2,
+    "samples": 100
+   },
+   "js_transaction": {
+    "max_ms": 5,
+    "median_ms": 1,
+    "p95_ms": 3,
+    "p99_ms": 3,
+    "samples": 300
+   },
+   "metric": "typing",
+   "to_next_frame": {
+    "max_ms": 26,
+    "median_ms": 12,
+    "p95_ms": 17,
+    "p99_ms": 18,
+    "samples": 300
+   }
+  }
+ ],
+ "webview_workloads": [
+  {
+   "error": null,
+   "frontend": "web",
+   "ipc": {
+    "arg_kib": 28,
+    "by_command": {
+     "ai_state": 2,
+     "breakpoints": 1,
+     "debug_state": 601,
+     "document_decorations": 1,
+     "document_diagnostics": 1,
+     "language_status": 2,
+     "list_folder": 2,
+     "open_document": 1,
+     "perf_mark": 3,
+     "selftest_report": 1,
+     "semantic_request": 9,
+     "syntax_spans": 101,
+     "toolchain_managed": 2,
+     "toolchain_requirements": 2,
+     "vcs_annotation": 1,
+     "vcs_document_changes": 1,
+     "vcs_state": 2
+    },
+    "by_event": {
+     "aiChanged": 1,
+     "changed": 23,
+     "explorerChanged": 2,
+     "languageChanged": 1,
+     "tasksChanged": 2,
+     "toolchainsChanged": 4,
+     "vcsChanged": 2
+    },
+    "calls": 732,
+    "event_kib": 1,
+    "events": 35,
+    "ms_by_command": {
+     "ai_state": 14,
+     "breakpoints": 45,
+     "debug_state": 511,
+     "document_decorations": 5,
+     "document_diagnostics": 44,
+     "language_status": 33,
+     "list_folder": 14,
+     "open_document": 21,
+     "perf_mark": 11,
+     "semantic_request": 12,
+     "syntax_spans": 97,
+     "toolchain_managed": 14,
+     "toolchain_requirements": 14,
+     "vcs_annotation": 40,
+     "vcs_document_changes": 40,
+     "vcs_state": 13
+    },
+    "reply_kib": 1831
+   },
+   "metric": "workload",
+   "name": "ipc",
+   "ok": true,
+   "render_ms": 15,
+   "renders": {
+    "App": 6,
+    "EditorSlot": 1,
+    "Explorer": 6
+   },
+   "steps": {
+    "burst_10": {
+     "max_ms": 2,
+     "median_ms": 1,
+     "p95_ms": 2,
+     "p99_ms": null,
+     "samples": 20
+    },
+    "debug_state": {
+     "max_ms": 34,
+     "median_ms": 16,
+     "p95_ms": 33,
+     "p99_ms": 33,
+     "samples": 200
+    },
+    "debug_state_no_frame": {
+     "max_ms": 2,
+     "median_ms": 0,
+     "p95_ms": 1,
+     "p99_ms": 1,
+     "samples": 200
+    },
+    "spans_60_lines": {
+     "max_ms": 2,
+     "median_ms": 1,
+     "p95_ms": 1,
+     "p99_ms": 2,
+     "samples": 100
+    }
+   },
+   "total_ms": 5367,
+   "pss_mib_peak": 318.0,
+   "cpu_s": 1.12,
+   "pss_mib_end": 318.0,
+   "pss_mib_start": 308.0,
+   "run": 0,
+   "app": "web"
+  },
+  {
+   "error": null,
+   "frontend": "web",
+   "ipc": {
+    "arg_kib": 28,
+    "by_command": {
+     "ai_state": 2,
+     "breakpoints": 1,
+     "debug_state": 601,
+     "document_decorations": 1,
+     "document_diagnostics": 1,
+     "language_status": 2,
+     "list_folder": 2,
+     "open_document": 1,
+     "perf_mark": 3,
+     "selftest_report": 1,
+     "semantic_request": 9,
+     "syntax_spans": 101,
+     "toolchain_managed": 2,
+     "toolchain_requirements": 2,
+     "vcs_annotation": 1,
+     "vcs_document_changes": 1,
+     "vcs_state": 2
+    },
+    "by_event": {
+     "aiChanged": 1,
+     "changed": 26,
+     "explorerChanged": 2,
+     "languageChanged": 1,
+     "tasksChanged": 2,
+     "toolchainsChanged": 4,
+     "vcsChanged": 2
+    },
+    "calls": 732,
+    "event_kib": 1,
+    "events": 38,
+    "ms_by_command": {
+     "ai_state": 14,
+     "breakpoints": 43,
+     "debug_state": 528,
+     "document_decorations": 5,
+     "document_diagnostics": 43,
+     "language_status": 32,
+     "list_folder": 13,
+     "open_document": 17,
+     "perf_mark": 11,
+     "semantic_request": 12,
+     "syntax_spans": 100,
+     "toolchain_managed": 86,
+     "toolchain_requirements": 14,
+     "vcs_annotation": 40,
+     "vcs_document_changes": 39,
+     "vcs_state": 13
+    },
+    "reply_kib": 1845
+   },
+   "metric": "workload",
+   "name": "ipc",
+   "ok": true,
+   "render_ms": 10,
+   "renders": {
+    "App": 6,
+    "EditorSlot": 1,
+    "Explorer": 6
+   },
+   "steps": {
+    "burst_10": {
+     "max_ms": 2,
+     "median_ms": 1,
+     "p95_ms": 2,
+     "p99_ms": null,
+     "samples": 20
+    },
+    "debug_state": {
+     "max_ms": 35,
+     "median_ms": 16,
+     "p95_ms": 33,
+     "p99_ms": 33,
+     "samples": 200
+    },
+    "debug_state_no_frame": {
+     "max_ms": 2,
+     "median_ms": 0,
+     "p95_ms": 1,
+     "p99_ms": 1,
+     "samples": 200
+    },
+    "spans_60_lines": {
+     "max_ms": 2,
+     "median_ms": 1,
+     "p95_ms": 2,
+     "p99_ms": 2,
+     "samples": 100
+    }
+   },
+   "total_ms": 5377,
+   "pss_mib_peak": 318.6,
+   "cpu_s": 1.18,
+   "pss_mib_end": 318.6,
+   "pss_mib_start": 304.7,
+   "run": 1,
+   "app": "web"
+  },
+  {
+   "error": null,
+   "frontend": "web",
+   "ipc": {
+    "arg_kib": 28,
+    "by_command": {
+     "ai_state": 2,
+     "breakpoints": 1,
+     "debug_state": 601,
+     "document_decorations": 1,
+     "document_diagnostics": 1,
+     "language_status": 2,
+     "list_folder": 3,
+     "open_document": 1,
+     "perf_mark": 3,
+     "selftest_report": 1,
+     "semantic_request": 9,
+     "syntax_spans": 101,
+     "toolchain_managed": 4,
+     "toolchain_requirements": 4,
+     "vcs_annotation": 1,
+     "vcs_document_changes": 1,
+     "vcs_state": 3
+    },
+    "by_event": {
+     "aiChanged": 1,
+     "changed": 23,
+     "explorerChanged": 2,
+     "languageChanged": 1,
+     "tasksChanged": 2,
+     "toolchainsChanged": 4,
+     "vcsChanged": 2
+    },
+    "calls": 738,
+    "event_kib": 1,
+    "events": 35,
+    "ms_by_command": {
+     "ai_state": 20,
+     "breakpoints": 49,
+     "debug_state": 512,
+     "document_decorations": 7,
+     "document_diagnostics": 48,
+     "language_status": 36,
+     "list_folder": 17,
+     "open_document": 21,
+     "perf_mark": 12,
+     "semantic_request": 10,
+     "syntax_spans": 115,
+     "toolchain_managed": 49,
+     "toolchain_requirements": 48,
+     "vcs_annotation": 44,
+     "vcs_document_changes": 44,
+     "vcs_state": 16
+    },
+    "reply_kib": 1813
+   },
+   "metric": "workload",
+   "name": "ipc",
+   "ok": true,
+   "render_ms": 11,
+   "renders": {
+    "App": 6,
+    "EditorSlot": 1,
+    "Explorer": 6
+   },
+   "steps": {
+    "burst_10": {
+     "max_ms": 2,
+     "median_ms": 1,
+     "p95_ms": 2,
+     "p99_ms": null,
+     "samples": 20
+    },
+    "debug_state": {
+     "max_ms": 35,
+     "median_ms": 17,
+     "p95_ms": 33,
+     "p99_ms": 33,
+     "samples": 200
+    },
+    "debug_state_no_frame": {
+     "max_ms": 2,
+     "median_ms": 0,
+     "p95_ms": 1,
+     "p99_ms": 2,
+     "samples": 200
+    },
+    "spans_60_lines": {
+     "max_ms": 4,
+     "median_ms": 1,
+     "p95_ms": 2,
+     "p99_ms": 3,
+     "samples": 100
+    }
+   },
+   "total_ms": 5429,
+   "pss_mib_peak": 319.1,
+   "cpu_s": 1.14,
+   "pss_mib_end": 319.2,
+   "pss_mib_start": 307.6,
+   "run": 2,
+   "app": "web"
+  },
+  {
+   "error": null,
+   "frontend": "web",
+   "ipc": {
+    "arg_kib": 28,
+    "by_command": {
+     "ai_state": 2,
+     "breakpoints": 1,
+     "debug_state": 601,
+     "document_decorations": 1,
+     "document_diagnostics": 1,
+     "language_status": 2,
+     "list_folder": 2,
+     "open_document": 1,
+     "perf_mark": 3,
+     "selftest_report": 1,
+     "semantic_request": 9,
+     "syntax_spans": 101,
+     "toolchain_managed": 3,
+     "toolchain_requirements": 3,
+     "vcs_annotation": 1,
+     "vcs_document_changes": 1,
+     "vcs_state": 2
+    },
+    "by_event": {
+     "aiChanged": 1,
+     "changed": 25,
+     "explorerChanged": 2,
+     "languageChanged": 1,
+     "tasksChanged": 2,
+     "toolchainsChanged": 4,
+     "vcsChanged": 2
+    },
+    "calls": 734,
+    "event_kib": 1,
+    "events": 37,
+    "ms_by_command": {
+     "ai_state": 41,
+     "breakpoints": 45,
+     "debug_state": 551,
+     "document_decorations": 5,
+     "document_diagnostics": 45,
+     "language_status": 33,
+     "list_folder": 79,
+     "open_document": 25,
+     "perf_mark": 9,
+     "semantic_request": 10,
+     "syntax_spans": 100,
+     "toolchain_managed": 42,
+     "toolchain_requirements": 44,
+     "vcs_annotation": 40,
+     "vcs_document_changes": 41,
+     "vcs_state": 39
+    },
+    "reply_kib": 1863
+   },
+   "metric": "workload",
+   "name": "ipc",
+   "ok": true,
+   "render_ms": 15,
+   "renders": {
+    "App": 6,
+    "EditorSlot": 1,
+    "Explorer": 6
+   },
+   "steps": {
+    "burst_10": {
+     "max_ms": 4,
+     "median_ms": 2,
+     "p95_ms": 3,
+     "p99_ms": null,
+     "samples": 20
+    },
+    "debug_state": {
+     "max_ms": 34,
+     "median_ms": 17,
+     "p95_ms": 33,
+     "p99_ms": 33,
+     "samples": 200
+    },
+    "debug_state_no_frame": {
+     "max_ms": 2,
+     "median_ms": 0,
+     "p95_ms": 1,
+     "p99_ms": 1,
+     "samples": 200
+    },
+    "spans_60_lines": {
+     "max_ms": 2,
+     "median_ms": 1,
+     "p95_ms": 2,
+     "p99_ms": 2,
+     "samples": 100
+    }
+   },
+   "total_ms": 5405,
+   "pss_mib_peak": 317.3,
+   "cpu_s": 1.13,
+   "pss_mib_end": 317.8,
+   "pss_mib_start": 305.6,
+   "run": 3,
+   "app": "web"
+  },
+  {
+   "error": null,
+   "frontend": "web",
+   "ipc": {
+    "arg_kib": 28,
+    "by_command": {
+     "ai_state": 2,
+     "breakpoints": 1,
+     "debug_state": 601,
+     "document_decorations": 1,
+     "document_diagnostics": 1,
+     "language_status": 2,
+     "list_folder": 2,
+     "open_document": 1,
+     "perf_mark": 3,
+     "selftest_report": 1,
+     "semantic_request": 9,
+     "syntax_spans": 101,
+     "toolchain_managed": 5,
+     "toolchain_requirements": 5,
+     "vcs_annotation": 1,
+     "vcs_document_changes": 1,
+     "vcs_state": 2
+    },
+    "by_event": {
+     "aiChanged": 1,
+     "changed": 22,
+     "explorerChanged": 2,
+     "languageChanged": 1,
+     "tasksChanged": 2,
+     "toolchainsChanged": 4,
+     "vcsChanged": 2
+    },
+    "calls": 738,
+    "event_kib": 1,
+    "events": 34,
+    "ms_by_command": {
+     "ai_state": 12,
+     "breakpoints": 44,
+     "debug_state": 538,
+     "document_decorations": 4,
+     "document_diagnostics": 43,
+     "language_status": 32,
+     "list_folder": 14,
+     "open_document": 20,
+     "perf_mark": 7,
+     "semantic_request": 10,
+     "syntax_spans": 94,
+     "toolchain_managed": 51,
+     "toolchain_requirements": 50,
+     "vcs_annotation": 39,
+     "vcs_document_changes": 39,
+     "vcs_state": 12
+    },
+    "reply_kib": 1823
+   },
+   "metric": "workload",
+   "name": "ipc",
+   "ok": true,
+   "render_ms": 10,
+   "renders": {
+    "App": 7,
+    "EditorSlot": 1,
+    "Explorer": 7
+   },
+   "steps": {
+    "burst_10": {
+     "max_ms": 2,
+     "median_ms": 1,
+     "p95_ms": 2,
+     "p99_ms": null,
+     "samples": 20
+    },
+    "debug_state": {
+     "max_ms": 35,
+     "median_ms": 17,
+     "p95_ms": 33,
+     "p99_ms": 33,
+     "samples": 200
+    },
+    "debug_state_no_frame": {
+     "max_ms": 3,
+     "median_ms": 0,
+     "p95_ms": 1,
+     "p99_ms": 2,
+     "samples": 200
+    },
+    "spans_60_lines": {
+     "max_ms": 3,
+     "median_ms": 1,
+     "p95_ms": 2,
+     "p99_ms": 3,
+     "samples": 100
+    }
+   },
+   "total_ms": 5374,
+   "pss_mib_peak": 320.0,
+   "cpu_s": 1.19,
+   "pss_mib_end": 320.0,
+   "pss_mib_start": 305.5,
+   "run": 4,
+   "app": "web"
+  },
+  {
+   "error": null,
+   "frontend": "web",
+   "idle_by_command": {
+    "semantic_request": 8
+   },
+   "idle_by_event": {},
+   "idle_calls": 8,
+   "idle_events": 0,
+   "idle_renders": {},
+   "ipc": {
+    "arg_kib": 1,
+    "by_command": {
+     "perf_mark": 1,
+     "selftest_report": 1,
+     "semantic_request": 8
+    },
+    "by_event": {},
+    "calls": 9,
+    "event_kib": 0,
+    "events": 0,
+    "ms_by_command": {
+     "perf_mark": 2,
+     "semantic_request": 8
+    },
+    "reply_kib": 1
+   },
+   "metric": "workload",
+   "name": "idle",
+   "ok": true,
+   "render_ms": 0,
+   "renders": {},
+   "steps": {
+    "idle_window": {
+     "max_ms": 10000,
+     "median_ms": 10000,
+     "p95_ms": 10000,
+     "p99_ms": null,
+     "samples": 1
+    }
+   },
+   "total_ms": 16083,
+   "pss_mib_peak": 264.4,
+   "cpu_s": 0.11,
+   "pss_mib_end": 257.9,
+   "pss_mib_start": 258.7,
+   "run": 0,
+   "app": "web"
+  },
+  {
+   "error": null,
+   "frontend": "web",
+   "idle_by_command": {
+    "semantic_request": 8
+   },
+   "idle_by_event": {},
+   "idle_calls": 8,
+   "idle_events": 0,
+   "idle_renders": {},
+   "ipc": {
+    "arg_kib": 1,
+    "by_command": {
+     "perf_mark": 1,
+     "selftest_report": 1,
+     "semantic_request": 8
+    },
+    "by_event": {},
+    "calls": 9,
+    "event_kib": 0,
+    "events": 0,
+    "ms_by_command": {
+     "perf_mark": 1,
+     "semantic_request": 7
+    },
+    "reply_kib": 1
+   },
+   "metric": "workload",
+   "name": "idle",
+   "ok": true,
+   "render_ms": 0,
+   "renders": {},
+   "steps": {
+    "idle_window": {
+     "max_ms": 10000,
+     "median_ms": 10000,
+     "p95_ms": 10000,
+     "p99_ms": null,
+     "samples": 1
+    }
+   },
+   "total_ms": 16088,
+   "pss_mib_peak": 263.9,
+   "cpu_s": 0.12,
+   "pss_mib_end": 257.4,
+   "pss_mib_start": 258.0,
+   "run": 1,
+   "app": "web"
+  },
+  {
+   "error": null,
+   "frontend": "web",
+   "idle_by_command": {
+    "semantic_request": 8
+   },
+   "idle_by_event": {},
+   "idle_calls": 8,
+   "idle_events": 0,
+   "idle_renders": {},
+   "ipc": {
+    "arg_kib": 1,
+    "by_command": {
+     "perf_mark": 1,
+     "selftest_report": 1,
+     "semantic_request": 8
+    },
+    "by_event": {},
+    "calls": 9,
+    "event_kib": 0,
+    "events": 0,
+    "ms_by_command": {
+     "perf_mark": 1,
+     "semantic_request": 10
+    },
+    "reply_kib": 1
+   },
+   "metric": "workload",
+   "name": "idle",
+   "ok": true,
+   "render_ms": 0,
+   "renders": {},
+   "steps": {
+    "idle_window": {
+     "max_ms": 10000,
+     "median_ms": 10000,
+     "p95_ms": 10000,
+     "p99_ms": null,
+     "samples": 1
+    }
+   },
+   "total_ms": 16070,
+   "pss_mib_peak": 265.5,
+   "cpu_s": 0.14,
+   "pss_mib_end": 257.1,
+   "pss_mib_start": 257.7,
+   "run": 2,
+   "app": "web"
+  },
+  {
+   "error": null,
+   "frontend": "web",
+   "idle_by_command": {
+    "semantic_request": 8
+   },
+   "idle_by_event": {},
+   "idle_calls": 8,
+   "idle_events": 0,
+   "idle_renders": {},
+   "ipc": {
+    "arg_kib": 1,
+    "by_command": {
+     "perf_mark": 1,
+     "selftest_report": 1,
+     "semantic_request": 8
+    },
+    "by_event": {},
+    "calls": 9,
+    "event_kib": 0,
+    "events": 0,
+    "ms_by_command": {
+     "perf_mark": 1,
+     "semantic_request": 9
+    },
+    "reply_kib": 1
+   },
+   "metric": "workload",
+   "name": "idle",
+   "ok": true,
+   "render_ms": 0,
+   "renders": {},
+   "steps": {
+    "idle_window": {
+     "max_ms": 10000,
+     "median_ms": 10000,
+     "p95_ms": 10000,
+     "p99_ms": null,
+     "samples": 1
+    }
+   },
+   "total_ms": 16056,
+   "pss_mib_peak": 267.8,
+   "cpu_s": 0.12,
+   "pss_mib_end": 259.1,
+   "pss_mib_start": 259.8,
+   "run": 3,
+   "app": "web"
+  },
+  {
+   "error": null,
+   "frontend": "web",
+   "idle_by_command": {
+    "semantic_request": 8
+   },
+   "idle_by_event": {},
+   "idle_calls": 8,
+   "idle_events": 0,
+   "idle_renders": {},
+   "ipc": {
+    "arg_kib": 1,
+    "by_command": {
+     "perf_mark": 1,
+     "selftest_report": 1,
+     "semantic_request": 8
+    },
+    "by_event": {},
+    "calls": 9,
+    "event_kib": 0,
+    "events": 0,
+    "ms_by_command": {
+     "perf_mark": 1,
+     "semantic_request": 8
+    },
+    "reply_kib": 1
+   },
+   "metric": "workload",
+   "name": "idle",
+   "ok": true,
+   "render_ms": 0,
+   "renders": {},
+   "steps": {
+    "idle_window": {
+     "max_ms": 10000,
+     "median_ms": 10000,
+     "p95_ms": 10000,
+     "p99_ms": null,
+     "samples": 1
+    }
+   },
+   "total_ms": 16074,
+   "pss_mib_peak": 267.6,
+   "cpu_s": 0.1,
+   "pss_mib_end": 258.8,
+   "pss_mib_start": 259.3,
+   "run": 4,
+   "app": "web"
+  }
+ ],
+ "webview_idle_cpu": [
+  {
+   "variant": "default",
+   "diag": "",
+   "env": "",
+   "runs": 5,
+   "window_s": 10,
+   "cpu_s_median": 0.08,
+   "cpu_s_all": [
+    0.09,
+    0.08,
+    0.06,
+    0.08,
+    0.1
+   ],
+   "processes": {
+    "WebKitNetworkPr": 0.0,
+    "WebKitWebProces": 0.04,
+    "bwrap": 0.0,
+    "sorite-web": 0.04
+   },
+   "top_threads": {
+    "WebKitWebProces/WebKitWebProces": 0.03,
+    "sorite-web/VBlankMonitor": 0.02,
+    "sorite-web/sorite-web": 0.02
+   }
+  },
+  {
+   "variant": "no-blink",
+   "diag": "no-blink",
+   "env": "",
+   "runs": 5,
+   "window_s": 10,
+   "cpu_s_median": 0.08,
+   "cpu_s_all": [
+    0.1,
+    0.06,
+    0.08,
+    0.08,
+    0.08
+   ],
+   "processes": {
+    "WebKitNetworkPr": 0.0,
+    "WebKitWebProces": 0.04,
+    "bwrap": 0.0,
+    "sorite-web": 0.04
+   },
+   "top_threads": {
+    "WebKitWebProces/WebKitWebProces": 0.03,
+    "sorite-web/sorite-web": 0.02
+   }
+  },
+  {
+   "variant": "no-focus",
+   "diag": "no-focus",
+   "env": "",
+   "runs": 5,
+   "window_s": 10,
+   "cpu_s_median": 0.01,
+   "cpu_s_all": [
+    0.01,
+    0.0,
+    0.01,
+    0.01,
+    0.0
+   ],
+   "processes": {
+    "WebKitNetworkPr": 0.0,
+    "WebKitWebProces": 0.0,
+    "bwrap": 0.0,
+    "sorite-web": 0.0
+   },
+   "top_threads": {}
+  },
+  {
+   "variant": "no-blink-active-gutter",
+   "diag": "no-blink,no-active-line,no-gutter",
+   "env": "",
+   "runs": 5,
+   "window_s": 10,
+   "cpu_s_median": 0.07,
+   "cpu_s_all": [
+    0.06,
+    0.07,
+    0.07,
+    0.08,
+    0.06
+   ],
+   "processes": {
+    "WebKitNetworkPr": 0.0,
+    "WebKitWebProces": 0.03,
+    "bwrap": 0.0,
+    "sorite-web": 0.03
+   },
+   "top_threads": {
+    "WebKitWebProces/WebKitWebProces": 0.03,
+    "sorite-web/sorite-web": 0.02
+   }
+  }
+ ],
+ "examples": {
+  "access_check": "measure                                   p50_us  p95_us\ncheck: user command                         0.34    0.39\ncheck: agent content query                  0.37    0.42\ncheck: user process step (trusted root)     0.38    0.43\ncommand lookup,     10 extension commands   0.05    0.05\ncommand lookup,   1000 extension commands   0.05    0.06\ncommand lookup,  10000 extension commands   0.06    0.06\n",
+  "command_dispatch": "measure (min-max over 5 rounds)          p50_us        p95_us\ndirect: select_all                             0.04-0.04     0.05-0.07  \ndispatch: execute_command(select all)          0.60-0.84     0.93-1.08  \ndispatch: execute_command_in(select all)       1.22-1.26     1.31-1.44  \nlookup,     10 extension commands              0.05-0.05     0.05-0.05  \nregister     10 extension commands: 0.01 ms\nlookup,   1000 extension commands              0.05-0.05     0.05-0.05  \nregister   1000 extension commands: 0.96 ms\nlookup,  10000 extension commands              0.05-0.06     0.06-0.06  \nregister  10000 extension commands: 7.32 ms\n",
+  "capability_dispatch": "measure (min-max over 5 rounds)          p50_us        p95_us\ndirect: known_tools                            3.79-6.10     3.96-6.81  \nregistry: sorite.toolchain_snapshot            5.62-5.71     6.20-6.72  \nlookup,     10 entries                         0.05-0.05     0.05-0.05  \nregister     10 entries: 0.01 ms\nlookup,   1000 entries                         0.05-0.06     0.05-0.06  \nregister   1000 entries: 0.66 ms\nlookup,  10000 entries                         0.05-0.05     0.05-0.05  \nregister  10000 entries: 8.09 ms\n",
+  "target_latency": "latency none: keystroke p50 0.003 ms, p95 0.014 ms, max 0.110 ms\nlatency 200 ms: keystroke p50 0.003 ms, p95 0.004 ms, max 0.062 ms\n"
+ },
+ "structural_counts": "== workspace members and internal edges (cargo metadata)\naxiom-desktop -> ide-ai, ide-core\naxiom-perf -> ide-core\nide-ai -> ide-contracts, ide-process\nide-contracts -> -\nide-core -> ide-ai, ide-contracts, ide-debug, ide-extensions, ide-languages, ide-process, ide-schemas, ide-terminal, ide-text, ide-toolchains, ide-vcs\nide-debug -> ide-process\nide-extensions -> ide-contracts\nide-lang-cpp -> ide-language-api, ide-toolchains\nide-lang-dotnet -> ide-language-api, ide-toolchains\nide-lang-java -> ide-language-api, ide-toolchains\nide-lang-javascript -> ide-language-api, ide-toolchains\nide-lang-python -> ide-language-api, ide-toolchains\nide-lang-rust -> ide-language-api, ide-toolchains\nide-language-api -> ide-contracts\nide-languages -> ide-contracts, ide-lang-cpp, ide-lang-dotnet, ide-lang-java, ide-lang-javascript, ide-lang-python, ide-lang-rust, ide-language-api, ide-process, ide-text, ide-toolchains\nide-process -> ide-contracts\nide-schemas -> ide-languages, ide-process\nide-terminal -> ide-process\nide-text -> -\nide-toolchains -> ide-process\nide-vcs -> ide-contracts, ide-process, ide-toolchains\nmembers: 21\n== Rust lines per crate (src only, wc -l)\ncrates/ide-ai 10223\ncrates/ide-contracts 1676\ncrates/ide-core 51192\ncrates/ide-debug 2480\ncrates/ide-extensions 5254\ncrates/ide-lang-cpp 3918\ncrates/ide-lang-dotnet 4091\ncrates/ide-lang-java 3165\ncrates/ide-lang-javascript 3639\ncrates/ide-lang-python 3208\ncrates/ide-lang-rust 2809\ncrates/ide-language-api 1930\ncrates/ide-languages 17307\ncrates/ide-process 3821\ncrates/ide-schemas 1123\ncrates/ide-terminal 825\ncrates/ide-text 2463\ncrates/ide-toolchains 7843\ncrates/ide-vcs 9269\napps/desktop 11829\napps/desktop-web/session-host 14142\napps/desktop-web/src-tauri 5881\ntools/perf 1286\n== ide-core modules (lines)\n  51192 total\n   4255 crates/ide-core/src/session.rs\n   3394 crates/ide-core/src/semantics.rs\n   1930 crates/ide-core/src/tasks.rs\n   1814 crates/ide-core/src/ai_session.rs\n   1647 crates/ide-core/src/fsio.rs\n   1579 crates/ide-core/src/ai_tools.rs\n   1452 crates/ide-core/src/resources.rs\n   1298 crates/ide-core/src/supporting.rs\n   1254 crates/ide-core/src/search.rs\n   1209 crates/ide-core/src/config.rs\n   1180 crates/ide-core/src/workspace_fs.rs\n   1179 crates/ide-core/src/vcs.rs\n   1162 crates/ide-core/src/proposals.rs\n   1124 crates/ide-core/src/transaction.rs\n   1109 crates/ide-core/src/history.rs\n   1051 crates/ide-core/src/workspace.rs\n   1030 crates/ide-core/src/commands.rs\n    956 crates/ide-core/src/vcs_diff.rs\n    952 crates/ide-core/src/capabilities.rs\n    937 crates/ide-core/src/presentation.rs\n    930 crates/ide-core/src/ai_host.rs\n    929 crates/ide-core/src/vcs_history.rs\n    838 crates/ide-core/src/recovery.rs\n    773 crates/ide-core/src/vcs_ops.rs\n    754 crates/ide-core/src/access.rs\n    749 crates/ide-core/src/project_requirements.rs\n    738 crates/ide-core/src/replica.rs\n    734 crates/ide-core/src/roots.rs\n    720 crates/ide-core/src/trust.rs\n    718 crates/ide-core/src/linefiles.rs\n    697 crates/ide-core/src/watch.rs\n    677 crates/ide-core/src/debug.rs\n    652 crates/ide-core/src/vcs_merge.rs\n    645 crates/ide-core/src/toolchains.rs\n    618 crates/ide-core/src/ai_interop.rs\n    596 crates/ide-core/src/background.rs\n    568 crates/ide-core/src/tool_discovery.rs\n    553 crates/ide-core/src/prediction.rs\n    542 crates/ide-core/src/capability_handlers.rs\n== pub fn on Ide (impl Ide blocks in ide-core)\npub fn on Ide: 465\n== bridge commands (src-tauri generate_handler entries)\nbridge commands: 196\n== fingerprint reporters in session host\n15\n8\n",
+ "build_times_raw": "root clean 332.866160096\ntimings report: /tmp/bt-root/cargo-timings\nroot incremental crates/ide-text/src/lib.rs 6.261974515\nroot incremental crates/ide-core/src/lib.rs 5.732120187\nroot incremental crates/ide-lang-rust/src/providers.rs 5.715953197\nwebview clean 408.928359204\ntimings report: /tmp/bt-webview/cargo-timings\nwebview incremental crates/ide-text/src/lib.rs 6.072667329\nwebview incremental crates/ide-core/src/lib.rs 6.308211614\nwebview incremental crates/ide-lang-rust/src/providers.rs 5.980487875\nsession-host clean 59.491803115\ntimings report: /tmp/bt-session-host/cargo-timings\nsession-host incremental crates/ide-text/src/lib.rs 3.480616251\nsession-host incremental crates/ide-core/src/lib.rs 3.707929919\nsession-host incremental crates/ide-lang-rust/src/providers.rs 3.462700373\nALLDONE\n"
+}
