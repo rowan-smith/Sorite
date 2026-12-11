@@ -1,42 +1,9 @@
 below col 0 row 0 w to the edge h 20.25 #171a20ff
 below col 0 row 1 w to the edge h 1 #202833ff
 below col 0 row 1 w to the edge h 1 #e5c07b40
-above col 0 row 1.5 w 1.25 h 0 #ff6b6bff
-above col 0 row 1.5 w 1.25 h 0 #ff6b6bff
-above col 0 row 4.5 w 0.25 h 0 #677386ff
-above col 0 row 4.5 w 0.25 h 0 #677386ff
-above col 0.25 row 1.25 w 0.75 h 0 #ff6b6bff
-above col 0.25 row 1.25 w 1 h 0 #ff6b6bff
-above col 0.25 row 1.5 w 1 h 0 #ff6b6bff
-above col 0.25 row 1.5 w 1.25 h 0 #ff6b6bff
-above col 0.25 row 1.5 w 1.25 h 0 #ff6b6bff
-above col 0.25 row 1.75 w 0.75 h 0 #ff6b6bff
-above col 0.25 row 4.25 w 0.25 h 0 #677386ff
-above col 0.25 row 4.25 w 0.75 h 0 #677386ff
-above col 0.25 row 4.5 w 0.25 h 0 #677386ff
-above col 0.25 row 4.5 w 0.25 h 0 #677386ff
-above col 0.25 row 4.5 w 0.25 h 0 #677386ff
-above col 0.25 row 4.75 w 0.75 h 0 #677386ff
-above col 0.5 row 1.25 w 0.5 h 0 #ff6b6bff
-above col 0.5 row 1.75 w 0.5 h 0 #ff6b6bff
-above col 0.5 row 4.25 w 0.5 h 0 #677386ff
-above col 0.5 row 4.75 w 0.5 h 0 #677386ff
-above col 1 row 4.25 w 0.25 h 0 #677386ff
-above col 1 row 4.5 w 0.25 h 0 #677386ff
-above col 1 row 4.5 w 0.25 h 0 #677386ff
-above col 1 row 4.5 w 0.25 h 0 #677386ff
-above col 1 row 4.5 w 0.25 h 0 #677386ff
-above col 1 row 4.5 w 0.25 h 0 #677386ff
-above col 1.25 row 1.25 w 0 h 0 #e5c07bff
-above col 1.25 row 1.25 w 0.25 h 0 #e5c07bff
-above col 1.25 row 1.25 w 0.5 h 0 #e5c07bff
-above col 1.25 row 1.5 w 0.5 h 0 #e5c07bff
-above col 1.25 row 1.5 w 0.75 h 0 #e5c07bff
-above col 1.25 row 1.5 w 0.75 h 0 #e5c07bff
-above col 1.25 row 1.5 w 0.75 h 0 #e5c07bff
-above col 1.25 row 1.5 w 0.75 h 0 #e5c07bff
-above col 1.25 row 1.75 w 0 h 0 #e5c07bff
-above col 1.25 row 1.75 w 0.25 h 0 #e5c07bff
+above mark col 0 row 1 filled #ff6b6bff
+above mark col 0 row 4 hollow #677386ff
+above mark col 1 row 1 filled #e5c07bff
 caret col 8.75 row 1 w 0.25 h 1 #699bffff
 glyphs row 0: #677386ff cols 6..7 #c9cfd9ff cols 9..14
 glyphs row 1: #c9cfd9ff cols 6..14

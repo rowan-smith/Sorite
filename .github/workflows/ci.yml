@@ -237,7 +237,8 @@ jobs:
       - name: Launch the desktop app and draw a first frame (NF-004)
         # The runner's own display, the automatic renderer (wgpu: Direct3D
         # 12 or Metal). The log line says what was chosen and why.
-        if: ${{ !cancelled() }}
+        # Only after "Build workspace and tests" built the app.
+        if: ${{ !cancelled() && needs.plan.outputs.other_os == 'true' }}
         shell: bash
         env:
           RUST_LOG: axiom=info
@@ -246,7 +247,8 @@ jobs:
           AXIOM_CONFIG_DIR="$RUNNER_TEMP/axiom-config" perl -e 'alarm shift; exec @ARGV' 120 \
             target/debug/axiom --perf-startup README.md
       - name: Accessibility tree the screen readers read (UI Automation / AX, NF-005)
-        if: ${{ !cancelled() }}
+        # Only after "Build workspace and tests" built the app.
+        if: ${{ !cancelled() && needs.plan.outputs.other_os == 'true' }}
         shell: bash
         run: |
           py="$(command -v python3 || command -v python)"

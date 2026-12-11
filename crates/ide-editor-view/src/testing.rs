@@ -148,6 +148,11 @@ pub fn ppm(pixels: &[u8], width: usize, height: usize) -> Vec<u8> {
 /// A glyph's cell comes from its middle, a glyph wider than a cell and a
 /// bit (a ligature such as `//`, a wide character) from its left edge, so
 /// ink bearings and ligatures of one font or another give the same cells.
+/// A small mark drawn as thin spans (a breakpoint's dot or ring in the
+/// gutter, sized from the row in pixels) is one line: the cell of its
+/// middle, whether its middle is filled, and its colour; its spans, which
+/// round to different quarters with another font's cell width, are not
+/// listed.
 /// Snapshot tests compare it on every platform; the picture comparison,
 /// which depends on the font, runs where the fonts are pinned.
 pub fn scene_summary(scene: &Scene, char_w: f32, row_h: f32) -> String {
@@ -167,23 +172,33 @@ pub fn scene_summary(scene: &Scene, char_w: f32, row_h: f32) -> String {
         ("above", &scene.above),
         ("caret", &scene.carets),
     ] {
-        let mut lines: Vec<String> = rects
+        let (marks, rects) = small_marks(rects, char_w, row_h);
+        let mut lines: Vec<String> = marks
             .iter()
-            .map(|r| {
-                let w = if r.w > 0.0 && r.x + r.w >= edge - 0.5 {
-                    "to the edge".to_string()
-                } else {
-                    q(r.w, char_w).to_string()
-                };
+            .map(|m| {
                 format!(
-                    "{layer} col {} row {} w {w} h {} #{}",
-                    q(r.x, char_w),
-                    q(r.y, row_h),
-                    q(r.h, row_h),
-                    hex(r.color)
+                    "{layer} mark col {} row {} {} #{}",
+                    (m.middle.0 / char_w).floor(),
+                    (m.middle.1 / row_h).floor(),
+                    if m.filled { "filled" } else { "hollow" },
+                    hex(m.color)
                 )
             })
             .collect();
+        lines.extend(rects.iter().map(|r| {
+            let w = if r.w > 0.0 && r.x + r.w >= edge - 0.5 {
+                "to the edge".to_string()
+            } else {
+                q(r.w, char_w).to_string()
+            };
+            format!(
+                "{layer} col {} row {} w {w} h {} #{}",
+                q(r.x, char_w),
+                q(r.y, row_h),
+                q(r.h, row_h),
+                hex(r.color)
+            )
+        }));
         lines.sort();
         for l in lines {
             let _ = writeln!(out, "{l}");
@@ -215,6 +230,88 @@ pub fn scene_summary(scene: &Scene, char_w: f32, row_h: f32) -> String {
         let _ = writeln!(out, "glyphs row {row}: {}", parts.join(" "));
     }
     out
+}
+
+/// A small mark drawn as thin spans: its middle (pixels), whether a span
+/// covers the middle, and its colour.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Mark {
+    middle: (f32, f32),
+    filled: bool,
+    color: crate::Rgba,
+}
+
+/// Split `rects` into small marks (connected thin spans of one colour that
+/// fit in two cells by a row and a half) and the other rectangles.
+fn small_marks(rects: &[crate::Rect], char_w: f32, row_h: f32) -> (Vec<Mark>, Vec<&crate::Rect>) {
+    // A span is thinner than an eighth of a row (it rounds to height 0).
+    let thin: Vec<usize> = (0..rects.len())
+        .filter(|&i| rects[i].h * 8.0 < row_h && rects[i].w > 0.0)
+        .collect();
+    // Union-find over the thin spans: same colour, touching rows, and
+    // overlapping columns (a pixel of slack).
+    let mut parent: Vec<usize> = (0..thin.len()).collect();
+    fn root(parent: &mut [usize], mut i: usize) -> usize {
+        while parent[i] != i {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        i
+    }
+    for a in 0..thin.len() {
+        for b in a + 1..thin.len() {
+            let (p, q) = (&rects[thin[a]], &rects[thin[b]]);
+            let touch_y = p.y <= q.y + q.h + 1.0 && q.y <= p.y + p.h + 1.0;
+            let touch_x = p.x <= q.x + q.w + 1.0 && q.x <= p.x + p.w + 1.0;
+            if p.color == q.color && touch_y && touch_x {
+                let (ra, rb) = (root(&mut parent, a), root(&mut parent, b));
+                parent[ra] = rb;
+            }
+        }
+    }
+    let mut groups: std::collections::BTreeMap<usize, Vec<usize>> = Default::default();
+    for (k, &i) in thin.iter().enumerate() {
+        let r = root(&mut parent, k);
+        groups.entry(r).or_default().push(i);
+    }
+    let mut marks = Vec::new();
+    let mut in_mark = vec![false; rects.len()];
+    for members in groups.values() {
+        let x0 = members.iter().map(|&i| rects[i].x).fold(f32::MAX, f32::min);
+        let y0 = members.iter().map(|&i| rects[i].y).fold(f32::MAX, f32::min);
+        let x1 = members
+            .iter()
+            .map(|&i| rects[i].x + rects[i].w)
+            .fold(f32::MIN, f32::max);
+        let y1 = members
+            .iter()
+            .map(|&i| rects[i].y + rects[i].h)
+            .fold(f32::MIN, f32::max);
+        // One span alone is a line (an underline, a border), not a mark.
+        if members.len() < 2 || x1 - x0 > 2.0 * char_w || y1 - y0 > 1.5 * row_h {
+            continue;
+        }
+        let middle = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+        let filled = members.iter().any(|&i| {
+            let r = &rects[i];
+            r.x <= middle.0
+                && middle.0 <= r.x + r.w
+                && (r.y + r.h / 2.0 - middle.1).abs() <= r.h.max(1.0)
+        });
+        for &i in members {
+            in_mark[i] = true;
+        }
+        marks.push(Mark {
+            middle,
+            filled,
+            color: rects[members[0]].color,
+        });
+    }
+    let rest = (0..rects.len())
+        .filter(|&i| !in_mark[i])
+        .map(|i| &rects[i])
+        .collect();
+    (marks, rest)
 }
 
 /// Pixels that differ by more than `channel` in any colour channel, as a

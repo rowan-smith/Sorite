@@ -597,12 +597,53 @@ fn scene_summary(h: &Harness<'static, AxiomApp>, ws: &Workspace) -> String {
     for clipped in &h.output().shapes {
         rects(&clipped.shape, &mut fills);
     }
+    // A tab is as wide as its name in the system's interface font (Segoe
+    // UI, SF, Ubuntu): a fill that is exactly a tab says so instead of
+    // giving its width.
+    fn tabs(node: egui_kittest::kittest::AccessKitNode<'_>, out: &mut Vec<egui::Rect>) {
+        if node.role() == egui::accesskit::Role::Tab
+            && let Some(b) = node.bounding_box()
+        {
+            out.push(egui::Rect::from_min_max(
+                egui::pos2(b.x0 as f32, b.y0 as f32),
+                egui::pos2(b.x1 as f32, b.y1 as f32),
+            ));
+        }
+        for child in node.children() {
+            tabs(child, out);
+        }
+    }
+    let mut tab_rects = Vec::new();
+    tabs(h.root().accesskit_node(), &mut tab_rects);
+    let ppp = h.ctx.pixels_per_point();
+    let is_tab = |r: egui::Rect| {
+        tab_rects.iter().any(|t| {
+            let t = egui::Rect::from_min_max(
+                (t.min.to_vec2() / ppp).to_pos2(),
+                (t.max.to_vec2() / ppp).to_pos2(),
+            );
+            (t.min - r.min).length() < 1.0 && (t.max - r.max).length() < 1.0
+        })
+    };
     for (r, c) in fills {
         let r = r.intersect(egui::Rect::from_min_size(
             egui::Pos2::ZERO,
             h.ctx.content_rect().size(),
         ));
         if r.width() * r.height() < 4000.0 {
+            continue;
+        }
+        if is_tab(r) {
+            scene.push_str(&format!(
+                "{} {} tab {} #{:02x}{:02x}{:02x}{:02x}\n",
+                snap(r.min.x),
+                snap(r.min.y),
+                snap(r.height()),
+                c.r(),
+                c.g(),
+                c.b(),
+                c.a()
+            ));
             continue;
         }
         scene.push_str(&format!(
