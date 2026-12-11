@@ -19,6 +19,8 @@ The native workbench (the new interface; the WebView workbench stays the default
 | Stop, Restart | Shown while something runs. **Ctrl+F2** stops the debug session or the run; **Ctrl+Shift+F5** restarts the run |
 | Settings | Open Settings File, Keyboard Shortcuts, Extensions, theme |
 
+On macOS the same menu also fills the system menu bar, under **Sorite**, **File** and the other menus, with the same keys; it follows your key map and the keyboard focus, and greys out what cannot run yet.
+
 An item only appears when there is something for it to act on: no project selector without an open folder, no branch selector outside a repository. In a narrow window the least-used items move into a **⋯** menu; the menu, Run, Debug and Stop stay longest.
 
 :::note[Interim run controls]

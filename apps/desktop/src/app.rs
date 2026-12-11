@@ -246,6 +246,9 @@ pub struct AxiomApp {
     was_focused: bool,
     allow_close: bool,
     perf: Perf,
+    /// The native menu bar, installed on the first frame.
+    #[cfg(target_os = "macos")]
+    menu_bar: Option<crate::macos_menu::MenuBar>,
 }
 
 impl AxiomApp {
@@ -308,6 +311,8 @@ impl AxiomApp {
             toolbar_open: None,
             vcs_pending: Vec::new(),
             gallery: args.gallery.then(Default::default),
+            #[cfg(target_os = "macos")]
+            menu_bar: None,
             locations_seen: None,
             tasks: TasksPanel::default(),
             debug: DebugPanel::default(),
@@ -998,11 +1003,12 @@ impl AxiomApp {
         ctx.request_repaint();
     }
 
-    fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        use ide_workbench::keys::{self, Focus, Mods, Platform, Press};
-        // The when-context: who has the keyboard (as drawn last frame).
+    /// The when-context of a key: who has the keyboard (as drawn last
+    /// frame). The macOS menu bar's key equivalents follow it too.
+    pub(super) fn key_focus(&self, ctx: &egui::Context) -> ide_workbench::keys::Focus {
+        use ide_workbench::keys::Focus;
         let focused = ctx.memory(|m| m.focused());
-        let focus = if self.dialog.is_some() || self.shell.palette.is_some() {
+        if self.dialog.is_some() || self.shell.palette.is_some() {
             Focus::Dialog
         } else if self.terminal.focused {
             Focus::Terminal
@@ -1014,7 +1020,73 @@ impl AxiomApp {
             Focus::TextField
         } else {
             Focus::Other
-        };
+        }
+    }
+
+    /// What the menu bar shows besides commands.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(super) fn menu_bar_inputs(&self) -> app_menu::BarInputs {
+        let available = self.available_views();
+        let layout = self.shell.layout();
+        let mut views_shown = Vec::new();
+        for dock in [Dock::Left, Dock::Right, Dock::Bottom] {
+            for v in views::views_in(layout, dock, &|id| available.contains(id)) {
+                let shown = views::is_shown(layout, v.id, &|id| available.contains(id));
+                views_shown.push((v.id.to_owned(), v.title.to_owned(), shown));
+            }
+        }
+        let current = &self.ide.theme().id;
+        app_menu::BarInputs {
+            recent: self.shell.layouts.recent().to_vec(),
+            views: views_shown,
+            themes: self
+                .ide
+                .themes()
+                .iter()
+                .map(|t| {
+                    (
+                        t.id.clone(),
+                        ide_workbench::model::tokens::theme_label(t).to_owned(),
+                        &t.id == current,
+                    )
+                })
+                .collect(),
+            ai: self.ide.settings().ai.as_ref().map(|a| a.enabled),
+        }
+    }
+
+    /// Carry out a menu bar entry: the same calls as the in-window menu.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(super) fn apply_bar_action(&mut self, action: app_menu::Action, ctx: &egui::Context) {
+        use app_menu::Action;
+        let mut picked = MenuPick::default();
+        match action {
+            Action::Command(id) => picked.command = Some(id),
+            Action::OpenRecent(folder) => picked.recent = Some(folder),
+            Action::ToggleView(id) => {
+                // The registry's id, as `views` names it.
+                picked.view = views::VIEWS.iter().find(|v| v.id == id).map(|v| v.id);
+            }
+            Action::Theme(id) => {
+                if let Err(err) = self.ide.set_theme(&id) {
+                    self.notify(Notice::Error(err));
+                }
+            }
+            Action::DevEnvironment => {
+                self.dialog = Some(Dialog::DevEnvironment {
+                    version: u64::MAX,
+                    lines: Vec::new(),
+                });
+            }
+            Action::SetAi(on) => self.set_ai_enabled(on),
+            Action::RefreshExplorer => picked.refresh = true,
+        }
+        self.apply_menu_pick(picked, ctx);
+    }
+
+    fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+        use ide_workbench::keys::{self, Focus, Mods, Platform, Press};
+        let focus = self.key_focus(ctx);
         if focus == Focus::Dialog {
             return; // dialogs own the keyboard
         }
@@ -1056,7 +1128,35 @@ impl AxiomApp {
             });
         });
         for command in commands {
+            #[cfg(target_os = "macos")]
+            if let Some(bar) = &mut self.menu_bar {
+                bar.note_shortcut(&command);
+            }
             self.run_command(&command, ctx);
+        }
+    }
+
+    /// Mirror the shared menu into the macOS menu bar and carry out what
+    /// was picked there (the in-window menu's calls).
+    #[cfg(target_os = "macos")]
+    fn native_menu_bar(&mut self, ctx: &egui::Context) {
+        let mut bar = self
+            .menu_bar
+            .take()
+            .unwrap_or_else(crate::macos_menu::MenuBar::new);
+        let keymap = self.keymap.get(&self.ide).clone();
+        let items = app_menu::bar(
+            &self.ide,
+            &keymap,
+            &self.command_scene(),
+            self.key_focus(ctx),
+            &self.menu_bar_inputs(),
+        );
+        bar.sync(items, &keymap);
+        let picks = bar.take_picks();
+        self.menu_bar = Some(bar);
+        for action in picks {
+            self.apply_bar_action(action, ctx);
         }
     }
 
@@ -3133,6 +3233,8 @@ impl eframe::App for AxiomApp {
         self.open_dropped(&ctx);
         self.handle_close_request(&ctx);
         self.handle_shortcuts(&ctx);
+        #[cfg(target_os = "macos")]
+        self.native_menu_bar(&ctx);
         self.semantic_dialogs();
 
         if let Some(gallery) = &mut self.gallery {
