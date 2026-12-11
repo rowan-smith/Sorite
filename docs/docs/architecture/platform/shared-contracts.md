@@ -86,7 +86,7 @@ The vocabulary is `ide_contracts::wire::Invalidation`. Since PF-004 the core mar
 A new subsystem marks invalidations where it changes observable state. It never adds a fingerprint or a version counter that a frontend compares after every job.
 :::
 
-PF-011 raised the vocabulary to version 1.1 (`INVALIDATION_VERSION`): `Toolchains` (discovery, managed installs and choices), `Output { channel }` (new lines in an output channel) and `Registry { OutputChannels }` (a channel appeared or went away).
+PF-011 raised the vocabulary to version 1.1 (`INVALIDATION_VERSION`): `Toolchains` (discovery, managed installs and choices), `Output { channel }` (new lines in an output channel) and `Registry { OutputChannels }` (a channel appeared or went away). NF-R8 raised it to 1.2 with `Notifications` (the notification store changed).
 
 The set holds at most 256 distinct values. Identical values merge, `Document` keeps the latest revision, `VcsDiff` merges its document lists, and an overflow collapses the whole set into one `Resync` for the local target until it is drained. A consumer that pulls everything on `Resync` ends in the same state as one that saw every value (tested).
 
@@ -220,6 +220,7 @@ Accepted with ADR 0058, which has the full rules. In short: such a proposal is *
 - One error enum for contract calls: cancelled, timed out, denied (with the reason and what would allow it), stale, unsupported, over limit, unavailable, failed. Providers map their own errors into it; details stay in the message.
 - Errors are values (Existing rule). A contribution that fails affects only its own result. Repeated failures trip the supervision policy.
 - **Output channels** (PF-011, `ide_core::output`): bounded logs a frontend pulls by sequence number with `Ide::output_channels` and `Ide::output_since`. `notices` holds every core notice; `language/<server id>` holds a server's `window/logMessage` lines and its redacted stderr. Each channel keeps at most 2,000 entries and 512 KiB, an entry at most 2,000 bytes; at most 64 channels exist. A reader whose position was evicted is told so.
+- **Notifications** (NF-R8, `ide_core::notifications`): one bounded store of what the person should know, with level, source, actions, a target and the progress of long operations. Frontends read it by revision with `Ide::notifications_since`. An extension's notification is attributed to its installation, and its actions run with that extension's grants. At most 500 entries; text is cut and redacted. See [Notifications](../notifications.md).
 - **Observability** is bounded and local: per origin, counts of calls, failures, time-outs, cancellations, time spent and peak memory where measurable; current activation state and why. It feeds the extension diagnostics view (P4-035), the resource monitor (Phase 3 030) and the AI audit log (Existing). No content is recorded and nothing is uploaded.
 
 ## What is deliberately absent

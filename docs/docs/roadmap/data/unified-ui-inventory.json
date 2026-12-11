@@ -1439,7 +1439,7 @@
   {
    "name": "Notification centre",
    "place": "Right bar: Notifications",
-   "missing": "Notices are a bounded list in each frontend; no shared notification service",
+   "missing": "Built in UI-006 on the core's notification service (NF-R8); no operating-system notifications, no persistence across restarts, no grouping by source",
    "package": "UI-006"
   },
   {

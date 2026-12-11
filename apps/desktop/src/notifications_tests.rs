@@ -16,7 +16,7 @@ use ide_core::notifications::{
 };
 
 use super::super::AxiomApp;
-use super::kit::{Workspace, frames, press, type_text, wait_until};
+use super::kit::{Workspace, frames, press, wait_until};
 
 fn workspace() -> Workspace {
     Workspace::new().file("src/main.rs", "fn main() {\n    helper();\n}\n")
@@ -317,17 +317,20 @@ fn a_flood_from_one_source_stays_bounded_and_typing_stays_responsive() {
     assert!(h.state().ide.notifications_since(0).live.len() <= MAX_NOTIFICATIONS);
     assert!(h.state().notifications.len() <= MAX_NOTIFICATIONS);
     // The editor gets the keyboard back; each typed key is one frame.
-    let editor = h.state().editor.focused_widget;
-    if let Some(id) = editor {
-        h.ctx.memory_mut(|m| m.request_focus(id));
-    }
-    frames(&mut h, 2);
+    h.get_by_label("Editor: main.rs").click();
+    h.step();
     let mut slowest = Duration::ZERO;
     for _ in 0..20 {
         let started = Instant::now();
-        type_text(&mut h, "x");
+        h.get_by_label("Editor: main.rs").type_text("x");
+        h.step();
         slowest = slowest.max(started.elapsed());
     }
+    assert!(
+        super::kit::active_text(h.state()).contains(&"x".repeat(20)),
+        "the keys reached the editor"
+    );
+    eprintln!("flood: slowest key {slowest:?}");
     // Generous for a debug build on a shared runner: the virtualised list
     // draws a screenful, not ten thousand rows (advisory, not a budget).
     assert!(
