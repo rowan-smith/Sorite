@@ -574,9 +574,9 @@ impl Ide {
         for key in &keys {
             self.services.stop(key);
         }
-        if self.debug_root().is_some_and(|r| r == removed) {
-            self.debug_kill("its folder was removed from the workspace");
-        }
+        self.debug_kill_where("its folder was removed from the workspace", |root, _| {
+            root == removed
+        });
         // Listings of the removed root and opens of files it alone owned.
         self.cancel_jobs(|job| match job {
             PendingJob::List { root, .. } => *root == id,
@@ -723,9 +723,7 @@ impl Ide {
             }
         }
         self.subsystems_permission_changed();
-        if self.debug_active_unauthorized() {
-            self.debug_kill("trust was revoked");
-        }
+        self.debug_kill_where("trust was revoked", |_, authorized| !authorized);
         if self.roots.iter().any(|r| r.trust() == TrustState::Trusted) {
             self.reported_failures.clear();
             self.attach_unattached();

@@ -388,7 +388,7 @@ impl Ide {
         &mut self,
     ) -> Result<Option<(Key, Arc<dyn LanguageProvider>, PredictInput, SourceCheck)>, PredictionView>
     {
-        let Some(active) = self.debug.active.as_ref() else {
+        let Some(active) = self.debug.focused() else {
             return Err(PredictionView::Hidden);
         };
         if *active.session.state() != SessionState::Stopped {
@@ -444,7 +444,7 @@ impl Ide {
             None if auto_locals && !scope.expensive => {
                 // Listing locals runs no program code with this adapter.
                 let reference = scope.reference;
-                if let Some(active) = self.debug.active.as_mut() {
+                if let Some(active) = self.debug.focused_mut() {
                     let _ = active.session.expand(reference);
                 }
                 return Err(PredictionView::Waiting);
@@ -474,8 +474,7 @@ impl Ide {
         }
         let snapshot = self
             .debug
-            .active
-            .as_ref()
+            .focused()
             .and_then(|a| a.session.snapshot())
             .ok_or(PredictionView::Hidden)?;
         let mut locals = Vec::new();
@@ -539,7 +538,7 @@ impl Ide {
             build,
             limits: self.prediction.limits,
         };
-        let active = self.debug.active.as_ref().expect("checked");
+        let active = self.debug.focused().expect("checked");
         let check = SourceCheck {
             hashes: Arc::clone(&active.evidence),
             built: active.built,
@@ -549,5 +548,5 @@ impl Ide {
 }
 
 fn active_evidence(ide: &Ide) -> Arc<Mutex<super::debug::Evidence>> {
-    Arc::clone(&ide.debug.active.as_ref().expect("checked").evidence)
+    Arc::clone(&ide.debug.focused().expect("checked").evidence)
 }

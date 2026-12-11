@@ -241,10 +241,8 @@ impl Ide {
                     (String::new(), config.args.clone(), None)
                 }
             };
-            if debugger && !config.env.is_empty() {
-                notes.push(
-                    "environment variables are not passed to a debug adapter yet (019)".into(),
-                );
+            if debugger && let Err(e) = self.debug_options_supported(&config) {
+                notes.push(e);
             }
             out.push(PreviewComponent {
                 configuration: config.id.clone(),
@@ -312,6 +310,11 @@ impl Ide {
         mode: RunMode,
     ) -> Result<RunSessionId, String> {
         let components = self.plan_components(id, mode)?;
+        // Nothing starts when a debugger cannot take what a configuration
+        // sets (the preview lists the same reasons).
+        for c in components.iter().filter(|c| c.debugger) {
+            self.debug_options_supported(&c.config)?;
+        }
         let entry = self.run_configuration(id).ok_or("no such configuration")?;
         let name = entry.config.name.clone();
         let session_id = RunSessionId(self.run_configs.next_session);
@@ -555,9 +558,10 @@ impl Ide {
             ));
         }
         let debugged = out.iter().filter(|c| c.debugger).count();
-        if debugged > 1 {
+        if debugged > crate::debug::MAX_LIVE_SESSIONS {
             return Err(format!(
-                "{debugged} components would be debugged at once; one debug session at a time until 019"
+                "{debugged} components would be debugged at once, but only {} debug sessions run at once",
+                crate::debug::MAX_LIVE_SESSIONS
             ));
         }
         Ok(out)
@@ -583,8 +587,32 @@ impl Ide {
             .ok_or_else(|| "no workspace is open".into())
     }
 
-    /// The task a configuration runs (Run mode, or a step before).
-    fn task_for(&self, config: &RunConfiguration, folder: &Path) -> Result<TaskConfig, String> {
+    /// Whether a debug session of `config` can take everything it sets:
+    /// attach takes no arguments, variables or folder, and a provider
+    /// written before contract 3.1 takes no variables or folder.
+    fn debug_options_supported(&self, config: &RunConfiguration) -> Result<(), String> {
+        if config.kind == RunKind::Attach {
+            return attach_takes_nothing(config);
+        }
+        let wants = !config.env.is_empty() || config.cwd.is_some() || config.toolchain.is_some();
+        let provider = config
+            .project
+            .as_deref()
+            .and_then(|id| self.debug_provider_contract(id));
+        match provider {
+            Some((id, version)) if wants && version < ide_contracts::ContractVersion::new(3, 1) => {
+                Err(format!(
+                    "the debugger of {id} cannot take environment variables or a working folder (it was written for provider contract {version})"
+                ))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// A configuration's variables as Run and Debug both pass them:
+    /// values, secrets read now (marked secret), then the toolchain's
+    /// variables (its `PATH` first) unless the configuration sets them.
+    fn resolved_env(&self, config: &RunConfiguration) -> Result<Vec<EnvOverride>, String> {
         let mut env: Vec<EnvOverride> = Vec::new();
         for entry in &config.env {
             let (value, secret) = match &entry.value {
@@ -625,6 +653,54 @@ impl Ide {
                 }
             }
         }
+        Ok(env)
+    }
+
+    /// What a debug session of `config` launches with: the same
+    /// arguments, variables (secrets masked in the console) and working
+    /// folder Run uses (ADR 0063, amendment 2). The working folder is
+    /// relative to the project's folder, as for Run.
+    fn debug_options(
+        &self,
+        config: &RunConfiguration,
+        folder: &Path,
+    ) -> Result<crate::debug::LaunchOptions, String> {
+        let env = self.resolved_env(config)?;
+        let base = config
+            .project
+            .as_deref()
+            .and_then(|id| {
+                self.current_or_stale_projects()?
+                    .projects
+                    .iter()
+                    .find(|p| p.id == id)
+                    .map(|p| p.root.clone())
+            })
+            .unwrap_or_else(|| folder.to_path_buf());
+        let cwd = config.cwd.as_deref().map(|c| base.join(c));
+        if let Some(cwd) = &cwd
+            && !cwd.is_dir()
+        {
+            return Err(format!(
+                "the working folder {} does not exist",
+                cwd.display()
+            ));
+        }
+        Ok(crate::debug::LaunchOptions {
+            args: config.args.clone(),
+            secret_values: env
+                .iter()
+                .filter(|e| e.secret)
+                .map(|e| e.value.clone())
+                .collect(),
+            env: env.into_iter().map(|e| (e.name, e.value)).collect(),
+            cwd,
+        })
+    }
+
+    /// The task a configuration runs (Run mode, or a step before).
+    fn task_for(&self, config: &RunConfiguration, folder: &Path) -> Result<TaskConfig, String> {
+        let env = self.resolved_env(config)?;
         // Relative to the folder the task runs in: the project's folder
         // for a project's task, the configuration's folder for a custom command.
         let cwd = config.cwd.clone().map(PathBuf::from);
@@ -789,13 +865,14 @@ impl Ide {
             match (&c.config.kind, &c.config.program, c.config.process) {
                 (RunKind::Attach, _, Some(pid)) => {
                     let project = project.ok_or("an attach needs a project (its debugger)")?;
+                    attach_takes_nothing(&c.config)?;
                     c.debug = Some(self.debug_attach(&project, pid)?);
                 }
                 (_, Some(program), _) => {
                     let project = project.ok_or("debugging a program needs its project")?;
                     let path = folder.join(program);
-                    c.debug =
-                        Some(self.debug_program_with(&project, &path, c.config.args.clone())?);
+                    let options = self.debug_options(&c.config, &folder)?;
+                    c.debug = Some(self.debug_program_options(&project, &path, options)?);
                 }
                 (_, None, _) => {
                     // Build the project, then debug the target it built.
@@ -847,7 +924,11 @@ impl Ide {
                 Some(RunState::Exited { success: true, .. }) => {
                     let run = *c.runs.last().expect("a build run");
                     let target = c.config.target.clone().unwrap_or_default();
-                    match self.debug_artifact(run, &target) {
+                    let started = self
+                        .configuration_folder(&c.config)
+                        .and_then(|folder| self.debug_options(&c.config, &folder))
+                        .and_then(|options| self.debug_artifact_options(run, &target, options));
+                    match started {
                         Ok(id) => {
                             c.debug = Some(id);
                             c.state = ComponentState::Started;
@@ -864,21 +945,14 @@ impl Ide {
             },
             ComponentState::Started | ComponentState::Ready => {
                 if let Some(id) = c.debug {
-                    match self.debug_label().map(|(active, _)| active) {
-                        Some(active) if active == id => {
-                            let ended = self.debug_session().map(|s| s.state().clone());
-                            match ended {
-                                Some(ide_debug::SessionState::Ended) => {
-                                    c.state = ComponentState::Exited
-                                }
-                                Some(ide_debug::SessionState::Failed(why)) => {
-                                    c.state = ComponentState::Failed(why)
-                                }
-                                _ => c.state = ComponentState::Ready,
-                            }
+                    match self.debug_session_by_id(id).map(|s| s.state().clone()) {
+                        Some(ide_debug::SessionState::Ended) => c.state = ComponentState::Exited,
+                        Some(ide_debug::SessionState::Failed(why)) => {
+                            c.state = ComponentState::Failed(why)
                         }
-                        // Replaced by another session or gone.
-                        _ => c.state = ComponentState::Exited,
+                        Some(_) => c.state = ComponentState::Ready,
+                        // Dropped to make room for newer sessions.
+                        None => c.state = ComponentState::Exited,
                     }
                     return;
                 }
@@ -940,10 +1014,9 @@ impl Ide {
                     self.cancel_task(run);
                 }
             }
-            if let Some(id) = c.debug
-                && self.debug_label().is_some_and(|(active, _)| active == id)
-            {
-                self.debug_stop();
+            if let Some(id) = c.debug {
+                // Only this session's own debug session; others keep going.
+                self.debug_stop_session(id);
             }
             if !c.state.is_finished() {
                 c.state = ComponentState::Cancelled;
@@ -1000,5 +1073,27 @@ impl Ide {
             run_disabled: reason(RunMode::Run),
             debug_disabled: reason(RunMode::Debug),
         })
+    }
+}
+
+/// Attaching joins a process that is already running: its arguments,
+/// variables and folder were set when it started.
+fn attach_takes_nothing(config: &RunConfiguration) -> Result<(), String> {
+    let set: Vec<&str> = [
+        (!config.args.is_empty()).then_some("arguments"),
+        (!config.env.is_empty()).then_some("environment variables"),
+        config.cwd.is_some().then_some("a working folder"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if set.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} attaches to a running process, which cannot take {}",
+            config.name,
+            set.join(", ")
+        ))
     }
 }

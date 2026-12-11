@@ -26,6 +26,13 @@
 //! `--duplicate-responses`, `--ignore-disconnect`, `--no-terminate`,
 //! `--delay <command>=<ms>` (repeatable), `--spawn-child <pid-file>`,
 //! `--record <file>` (every received message, one JSON per line).
+//!
+//! `attach` is answered like `launch`, with `program` optional (the
+//! "process" is the program, if given). `--echo-launch` makes `launch` and
+//! `attach` report what they were given as `stdout` output: `REQUEST
+//! launch|attach`, `ARGS <args joined by spaces>`, `CWD <cwd>`,
+//! `PROCESS <processId>` and one `ENV <name>=<value>` per variable of an
+//! `env` object (sorted).
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::{self, BufReader, Write};
@@ -243,7 +250,7 @@ fn main() {
                     let _ = adapter.out.flush();
                 }
             }
-            "launch" => {
+            "launch" | "attach" => {
                 if flag("--fail-launch") {
                     adapter.respond(seq, &command, Err("no such program".into()));
                     continue;
@@ -270,6 +277,32 @@ fn main() {
                     json!({ "name": "fake", "systemProcessId": std::process::id() }),
                 );
                 adapter.event("thread", json!({ "reason": "started", "threadId": 1 }));
+                if flag("--echo-launch") {
+                    let mut lines = vec![format!("REQUEST {command}")];
+                    if let Some(args) = arguments["args"].as_array() {
+                        let args: Vec<&str> = args.iter().filter_map(Value::as_str).collect();
+                        lines.push(format!("ARGS {}", args.join(" ")));
+                    }
+                    if let Some(cwd) = arguments["cwd"].as_str() {
+                        lines.push(format!("CWD {cwd}"));
+                    }
+                    if let Some(pid) = arguments["processId"].as_u64() {
+                        lines.push(format!("PROCESS {pid}"));
+                    }
+                    if let Some(env) = arguments["env"].as_object() {
+                        let mut env: Vec<_> = env.iter().collect();
+                        env.sort_by(|a, b| a.0.cmp(b.0));
+                        for (name, value) in env {
+                            lines.push(format!("ENV {name}={}", value.as_str().unwrap_or("")));
+                        }
+                    }
+                    for line in lines {
+                        adapter.event(
+                            "output",
+                            json!({ "category": "stdout", "output": format!("{line}\n") }),
+                        );
+                    }
+                }
                 adapter.respond(seq, &command, Ok(Value::Null));
             }
             "setBreakpoints" => {

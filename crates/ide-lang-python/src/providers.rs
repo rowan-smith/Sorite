@@ -1102,6 +1102,53 @@ impl PythonDebug {
             id: id("sorite.python/debugpy"),
         }
     }
+
+    /// debugpy attaching to a running process by id: the adapter injects
+    /// its server into the process (which needs the operating system to
+    /// let this user debug it), then talks to it over loopback.
+    fn attach_plan(&self, config: &DebugConfig) -> Result<LaunchPlan, ProviderError> {
+        config.check_attach_options()?;
+        let DebugRequest::Attach { process_id } = &config.request else {
+            unreachable!("only attach comes here")
+        };
+        let interpreter = config
+            .toolchain
+            .clone()
+            .or_else(|| config.tools.get("python").map(Path::to_path_buf))
+            .ok_or_else(|| {
+                ProviderError::Failed("no Python interpreter is selected or found".into())
+            })?;
+        if let Some(venv) = venv_of(&interpreter)
+            && venv_has(&venv, "debugpy") == Some(false)
+        {
+            return Err(ProviderError::Failed(
+                "debugpy is not installed in the selected environment. Install it yourself (`python -m pip install debugpy`); Sorite never installs packages.".into(),
+            ));
+        }
+        let cwd = interpreter
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
+        Ok(LaunchPlan {
+            adapter: Invocation {
+                program: interpreter,
+                args: vec!["-m".into(), "debugpy.adapter".into()],
+                cwd: cwd.clone(),
+                env: BTreeMap::new(),
+            },
+            adapter_id: "debugpy".into(),
+            request: config.request.clone(),
+            arguments: json!({
+                "name": config.name,
+                "type": "debugpy",
+                "request": "attach",
+                "processId": process_id,
+                "justMyCode": true,
+            }),
+            cwd,
+            locals_without_side_effects: false,
+        })
+    }
 }
 
 impl LanguageProvider for PythonDebug {
@@ -1120,9 +1167,7 @@ impl LanguageProvider for PythonDebug {
     /// talks to the program it starts over a loopback connection only.
     fn debug_plan(&self, config: &DebugConfig) -> Result<LaunchPlan, ProviderError> {
         let DebugRequest::Launch { program, .. } = &config.request else {
-            return Err(ProviderError::Invalid(
-                "attaching to a running Python process is not supported yet".into(),
-            ));
+            return self.attach_plan(config);
         };
         let script = program
             .extension()
@@ -1147,7 +1192,11 @@ impl LanguageProvider for PythonDebug {
                 "debugpy is not installed in the selected environment. Install it yourself (`python -m pip install debugpy`); Sorite never installs packages.".into(),
             ));
         }
-        let cwd = program.parent().map(Path::to_path_buf).unwrap_or_default();
+        let cwd = config
+            .cwd
+            .clone()
+            .or_else(|| program.parent().map(Path::to_path_buf))
+            .unwrap_or_default();
         let DebugRequest::Launch { args, .. } = &config.request else {
             unreachable!("attach was refused above")
         };
@@ -1165,6 +1214,7 @@ impl LanguageProvider for PythonDebug {
             "redirectOutput": true,
             "justMyCode": true,
             "showReturnValue": false,
+            "env": config.env,
         });
         // A module of a `src`-layout package imports the package as tasks
         // run it: with `src` on the import path.
@@ -1174,7 +1224,16 @@ impl LanguageProvider for PythonDebug {
                 path.push(if cfg!(windows) { ';' } else { ':' });
                 path.push_str(&existing.to_string_lossy());
             }
-            arguments["env"] = json!({ "PYTHONPATH": path });
+            // The configuration's own PYTHONPATH wins.
+            if !config.env.contains_key("PYTHONPATH") {
+                arguments["env"]["PYTHONPATH"] = json!(path);
+            }
+        }
+        // No variables: leave the key out, as before contract 3.1.
+        if arguments["env"].as_object().is_some_and(|e| e.is_empty())
+            && let Some(object) = arguments.as_object_mut()
+        {
+            object.remove("env");
         }
         Ok(LaunchPlan {
             adapter: Invocation {

@@ -4129,10 +4129,14 @@ impl Ide {
     /// suspended, a debug session on it ends (PF-011).
     pub(crate) fn supervised_target_lost(&mut self, target: &crate::targets::ExecutionTarget) {
         self.services.target_disconnected(target);
-        if let Some(active) = self.debug.active.as_mut()
-            && active.session.target() == target
-        {
-            active.session.target_lost();
+        let mut lost = false;
+        for active in &mut self.debug.sessions {
+            if active.session.target() == target {
+                active.session.target_lost();
+                lost = true;
+            }
+        }
+        if lost {
             self.mark(crate::contracts::Invalidation::Debug);
         }
     }
