@@ -61,6 +61,15 @@ impl LaunchEnvironment {
             path: host.path.clone(),
         }
     }
+
+    /// `program` in this launch environment's `PATH` (absolute entries
+    /// only), for a program no probe describes, such as a language server
+    /// an extension declares. The service built this `PATH`, so callers
+    /// outside this crate never search the process environment.
+    pub fn find(&self, program: &str) -> Option<PathBuf> {
+        let path = std::env::join_paths(&self.path).ok()?;
+        crate::path_search::find_on_path(program, Some(&path))
+    }
 }
 
 /// Bounds of the shell import.
@@ -229,6 +238,19 @@ mod tests {
                 .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
                 .collect(),
         )
+    }
+
+    #[test]
+    fn find_searches_only_absolute_entries_of_the_launch_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = format!("my-server{}", std::env::consts::EXE_SUFFIX);
+        std::fs::write(dir.path().join(&file), "").unwrap();
+        let mut env = LaunchEnvironment::of(&host(&[]));
+        env.path = vec![PathBuf::from("relative"), dir.path().to_path_buf()];
+        assert_eq!(env.find("my-server"), Some(dir.path().join(&file)));
+        assert_eq!(env.find("other"), None);
+        env.path = vec![PathBuf::from("relative")];
+        assert_eq!(env.find("my-server"), None);
     }
 
     #[test]
