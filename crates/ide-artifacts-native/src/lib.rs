@@ -14,6 +14,7 @@
 mod disasm;
 mod lines;
 pub mod listing;
+mod listings;
 mod names;
 
 use std::collections::BTreeMap;
@@ -29,6 +30,7 @@ use object::{Object, ObjectKind, ObjectSection, ObjectSymbol, SectionKind, Symbo
 
 pub use disasm::Isa;
 pub use listing::ListingKind;
+pub use listings::NativeListings;
 
 /// Members of a static library that are read.
 const MAX_MEMBERS: usize = 512;

@@ -168,6 +168,146 @@ pub fn mapping_url(file: &Path) -> Option<String> {
     })
 }
 
+/// The last `sourceMappingURL` comment in generated text.
+pub fn url_in(text: &str) -> Option<String> {
+    text.lines().rev().find_map(|l| {
+        let l = l.trim();
+        let rest = l
+            .strip_prefix("//# sourceMappingURL=")
+            .or_else(|| l.strip_prefix("//@ sourceMappingURL="))
+            .or_else(|| {
+                l.strip_prefix("/*# sourceMappingURL=")
+                    .map(|r| r.trim_end_matches("*/"))
+            })?;
+        Some(rest.trim().to_owned())
+    })
+}
+
+/// The map text of an inline `data:` URL (`None` when it is not one).
+pub fn inline_map(url: &str) -> Option<Result<String, String>> {
+    let data = url.strip_prefix("data:")?;
+    let Some((meta, payload)) = data.split_once(',') else {
+        return Some(Err("source map: bad data URL".into()));
+    };
+    let bytes = if meta.ends_with(";base64") {
+        match base64(payload) {
+            Some(b) => b,
+            None => return Some(Err("source map: bad base64".into())),
+        }
+    } else {
+        payload.as_bytes().to_vec()
+    };
+    if bytes.len() as u64 > MAX_MAP_BYTES {
+        return Some(Err("source map: too large".into()));
+    }
+    Some(Ok(String::from_utf8_lossy(&bytes).into_owned()))
+}
+
+/// One mapping of a recorded map: generated line and column, source
+/// index, source line (all zero-based).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecordedSegment {
+    pub line: u32,
+    pub column: u32,
+    pub source: u32,
+    pub source_line: u32,
+}
+
+/// A source map as written: source paths as recorded (joined with
+/// `sourceRoot`, relative ones kept relative to the map), embedded
+/// contents and segments. For inspecting a generated file without
+/// touching the file system.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordedMap {
+    pub file: Option<String>,
+    pub sources: Vec<String>,
+    pub contents: Vec<Option<String>>,
+    pub names: usize,
+    /// Sorted by generated line and column.
+    pub segments: Vec<RecordedSegment>,
+}
+
+/// Join `root` and `source` as text, resolving `.` and `..` while
+/// keeping leading `..` of a relative path.
+fn join_recorded(root: &str, source: &str) -> String {
+    let source = source.strip_prefix("file://").unwrap_or(source);
+    let joined = if root.is_empty() || source.starts_with('/') || root.contains("://") {
+        source.to_owned()
+    } else {
+        format!("{}/{source}", root.trim_end_matches('/'))
+    };
+    let absolute = joined.starts_with('/');
+    let mut parts: Vec<&str> = Vec::new();
+    for part in joined.split(['/', '\\']) {
+        match part {
+            "" | "." => {}
+            ".." => {
+                if parts.last().is_some_and(|p| *p != "..") {
+                    parts.pop();
+                } else if !absolute {
+                    parts.push("..");
+                }
+            }
+            other => parts.push(other),
+        }
+    }
+    let body = parts.join("/");
+    if absolute { format!("/{body}") } else { body }
+}
+
+/// Parse a map for inspection, keeping at most `max_segments` segments.
+pub fn parse_recorded(text: &str, max_segments: usize) -> Result<RecordedMap, String> {
+    let json: Value = serde_json::from_str(text).map_err(|e| format!("source map: {e}"))?;
+    if json.get("version").and_then(Value::as_u64) != Some(3) {
+        return Err("source map: only version 3 is supported".into());
+    }
+    if json.get("sections").is_some() {
+        return Err("source map: indexed maps (sections) are not supported".into());
+    }
+    let root = json.get("sourceRoot").and_then(Value::as_str).unwrap_or("");
+    let sources: Vec<String> = json
+        .get("sources")
+        .and_then(Value::as_array)
+        .ok_or("source map: no sources")?
+        .iter()
+        .map(|s| join_recorded(root, s.as_str().unwrap_or("")))
+        .collect();
+    let mut contents: Vec<Option<String>> = json
+        .get("sourcesContent")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().map(|c| c.as_str().map(str::to_owned)).collect())
+        .unwrap_or_default();
+    contents.resize(sources.len(), None);
+    let mappings = json
+        .get("mappings")
+        .and_then(Value::as_str)
+        .ok_or("source map: no mappings")?;
+    let mut segments: Vec<RecordedSegment> = decode(mappings)?
+        .into_iter()
+        .filter(|s| (s.source as usize) < sources.len())
+        .map(|s| RecordedSegment {
+            line: s.line,
+            column: s.column,
+            source: s.source,
+            source_line: s.source_line,
+        })
+        .collect();
+    if segments.len() > max_segments {
+        return Err(format!("source map: more than {max_segments} mappings"));
+    }
+    segments.sort_by_key(|s| (s.line, s.column));
+    Ok(RecordedMap {
+        file: json.get("file").and_then(Value::as_str).map(str::to_owned),
+        sources,
+        contents,
+        names: json
+            .get("names")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len),
+        segments,
+    })
+}
+
 fn lexical(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for part in path.components() {

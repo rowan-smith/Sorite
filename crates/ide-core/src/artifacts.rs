@@ -37,12 +37,13 @@ pub use ide_artifacts::{
     Probe, Provenance, Registration, Registry, SourceAnchor, ToolArg, ToolRequest, VirtualDocument,
 };
 
-pub use crate::artifact_listings::{BuildProfile, ListingRequest};
-pub use ide_artifacts_native::ListingKind;
+pub use crate::artifact_listings::{
+    BuildProfile, FunctionChange, ListingKindInfo, ListingProvider, ListingRequest,
+};
 
 use crate::Ide;
 use crate::access::CancelToken;
-use crate::artifact_listings::{Compile, LISTING_PROVIDER};
+use crate::artifact_listings::{Compile, ListingSource};
 use crate::contracts::QualifiedId;
 use crate::invalidations::Invalidation;
 use crate::subsystem::{Cx, Subsystem};
@@ -238,6 +239,8 @@ pub(crate) struct ArtifactState {
     calls: Arc<AtomicUsize>,
     /// External tools (decompilers) run here.
     supervisor: ide_process::Supervisor,
+    /// Listing providers, asked in order.
+    listings: Vec<ListingSource>,
 }
 
 impl std::fmt::Debug for ArtifactState {
@@ -271,6 +274,19 @@ impl ArtifactState {
         registrations.push(Registration::built_in(Arc::new(
             ide_artifacts_native::NativeProvider::new(),
         )));
+        // Listing providers: the bundled language modules', then the
+        // built-in compiler one (Rust, C, C++).
+        let mut listings: Vec<ListingSource> = ide_languages::provider::bundled_listing_providers()
+            .into_iter()
+            .map(|(module, provider)| ListingSource {
+                module: module.to_owned(),
+                provider,
+            })
+            .collect();
+        listings.push(ListingSource {
+            module: "sorite.artifacts".into(),
+            provider: Arc::new(ide_artifacts_native::NativeListings::new()),
+        });
         Self {
             registry: Registry::new(registrations),
             limits: Limits::default(),
@@ -283,6 +299,7 @@ impl ArtifactState {
             last_stale_check: None,
             calls: Arc::new(AtomicUsize::new(0)),
             supervisor: ide_process::Supervisor::new(),
+            listings,
         }
     }
 
@@ -351,6 +368,10 @@ impl ArtifactState {
 
     /// Compile a listing of the source `path` (already checked by the
     /// caller): again when one of the same kind is open and idle.
+    pub(crate) fn listing_sources(&self) -> &[ListingSource] {
+        &self.listings
+    }
+
     pub(crate) fn open_listing(
         &mut self,
         cx: &mut Cx<'_>,
@@ -358,11 +379,11 @@ impl ArtifactState {
         path: PathBuf,
         compile: Compile,
     ) -> Result<ArtifactId, String> {
-        let request = compile.request;
+        let request = compile.request.clone();
         if let Some(entry) = self
             .entries
             .iter_mut()
-            .find(|e| e.path == path && e.listing == Some(request))
+            .find(|e| e.path == path && e.listing.as_ref() == Some(&request))
         {
             let id = entry.id;
             if entry.busy() {
@@ -393,13 +414,10 @@ impl ArtifactState {
         self.admit()?;
         self.next += 1;
         let id = ArtifactId(self.next);
-        let file = path
-            .file_name()
-            .map_or_else(|| "source".into(), |n| n.to_string_lossy().into_owned());
         self.entries.push(ArtifactEntry {
             id,
             path,
-            name: format!("{file} ({})", request.label()),
+            name: compile.title.clone(),
             view: ArtifactView::Queued,
             provider: None,
             stale: false,
@@ -673,7 +691,10 @@ impl ArtifactState {
                     document,
                 }),
             ) => {
-                entry.provider = Some((LISTING_PROVIDER.into(), compile.tool));
+                entry.provider = Some((
+                    compile.source.qualified(),
+                    compile.source.provider.label().to_owned(),
+                ));
                 entry.provider_id = None;
                 entry.content = None;
                 entry.metadata = metadata;
@@ -1039,17 +1060,28 @@ fn compile_listing(spec: &Spec, compile: &Compile, budget: &Budget) -> Result<Do
         compile.args.clone(),
         dir.path(),
         &compile.env,
-        compile.prefixes,
+        &compile.prefixes,
     )?;
     budget.check()?;
-    let (inspection, document) = ide_artifacts_native::listing::inspection(
-        compile.request.kind,
-        text,
-        truncated,
-        compile.title.clone(),
-        compile.facts.clone(),
-        &spec.limits,
-    );
+    let provider = &compile.source.provider;
+    let (inspection, document) = guarded(provider.label(), || {
+        provider.read(
+            &compile.request,
+            ide_artifacts::ListingOutput {
+                text,
+                truncated,
+                title: compile.title.clone(),
+                facts: compile.facts.clone(),
+            },
+            &spec.limits,
+        )
+    })?;
+    if document.key != ide_artifacts::LISTING_KEY {
+        return Err(ArtifactError::Provider(format!(
+            "{} answered another document",
+            provider.label()
+        )));
+    }
     inspection
         .check(&spec.limits)
         .map_err(|e| provider_error(&compile.tool, e))?;
@@ -1102,6 +1134,21 @@ fn source_candidates(path: &Path) -> Vec<PathBuf> {
             if !out.contains(&candidate) {
                 out.push(candidate);
             }
+        }
+    }
+    out
+}
+
+/// `path` with `.` and `..` resolved as text (`..` at the top is dropped).
+fn lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
         }
     }
     out
@@ -1193,7 +1240,7 @@ impl ToolRun<'_> {
             args,
             dir.path(),
             env,
-            &["DOTNET_", "JAVA_"],
+            &["DOTNET_".to_owned(), "JAVA_".to_owned()],
         )
     }
 
@@ -1206,7 +1253,7 @@ impl ToolRun<'_> {
         args: Vec<std::ffi::OsString>,
         cwd: &Path,
         env: &[(String, String)],
-        prefixes: &[&str],
+        prefixes: &[String],
     ) -> Result<(String, bool), ArtifactError> {
         let mut process = ide_process::ProcessSpec::new(
             program,
@@ -1219,7 +1266,7 @@ impl ToolRun<'_> {
         )
         .args(args);
         process.env_policy = ide_process::EnvPolicy::Minimal;
-        process.inherit_prefixes = prefixes.iter().map(|p| (*p).to_owned()).collect();
+        process.inherit_prefixes = prefixes.to_vec();
         process.env = env.iter().map(|(k, v)| (k.into(), v.into())).collect();
         let limit = self.limits.max_document_bytes;
         process.stdout = ide_process::OutputMode::Capture { limit };
@@ -1432,7 +1479,7 @@ impl Ide {
         let (path, listing) = self
             .artifacts
             .entry(id)
-            .map(|e| (e.path.clone(), e.listing))
+            .map(|e| (e.path.clone(), e.listing.clone()))
             .ok_or("no such artifact")?;
         if let Some(request) = listing {
             return self.generate_listing(&path, request).map(|_| ());
@@ -1556,7 +1603,7 @@ impl Ide {
             return Err("the document is not open".into());
         };
         Ok(match document.mapping(line) {
-            Some(mapping) => self.resolve_mapping(&mapping.target),
+            Some(mapping) => self.resolve_mapping(&mapping.target, entry.path.parent()),
             None => ArtifactTarget::Unmapped(
                 document
                     .unmapped
@@ -1593,8 +1640,9 @@ impl Ide {
     }
 
     /// A recorded source path, found inside the open folders without
-    /// following links, or unmapped.
-    fn resolve_mapping(&self, target: &MappingTarget) -> ArtifactTarget {
+    /// following links, or unmapped. A relative path is tried first from
+    /// `base`, the artifact's folder (a source map's `../src/app.ts`).
+    fn resolve_mapping(&self, target: &MappingTarget, base: Option<&Path>) -> ArtifactTarget {
         let (path, line) = match target {
             MappingTarget::Document { key, line } => {
                 return ArtifactTarget::Document {
@@ -1608,7 +1656,10 @@ impl Ide {
             let Ok(files) = crate::workspace_fs::WorkspaceFs::open(root.root()) else {
                 continue;
             };
-            for candidate in source_candidates(path) {
+            let beside = base
+                .filter(|_| path.is_relative())
+                .map(|b| lexical(&b.join(path)));
+            for candidate in beside.into_iter().chain(source_candidates(path)) {
                 let Ok(rel) = files.relative(&candidate) else {
                     continue;
                 };
@@ -1686,10 +1737,13 @@ impl Ide {
                         .is_some_and(|n| n.eq_ignore_ascii_case(file_name));
                     let resolved = named
                         && matches!(
-                            self.resolve_mapping(&MappingTarget::Source {
-                                path: recorded.to_owned(),
-                                line: anchor.line,
-                            }),
+                            self.resolve_mapping(
+                                &MappingTarget::Source {
+                                    path: recorded.to_owned(),
+                                    line: anchor.line,
+                                },
+                                entry.path.parent()
+                            ),
                             ArtifactTarget::Source { ref path, .. } if path == source
                         );
                     if resolved {

@@ -63,6 +63,26 @@ pub fn bundled_artifact_providers() -> Vec<(&'static str, Arc<dyn ide_artifacts:
             .into_iter()
             .map(|p| ("sorite.java", p)),
     );
+    #[cfg(feature = "javascript")]
+    providers.extend(
+        ide_lang_javascript::artifact_providers()
+            .into_iter()
+            .map(|p| ("sorite.javascript", p)),
+    );
+    providers
+}
+
+/// Listing providers of the bundled language modules (Phase 3 025), with
+/// the module that contributes each.
+pub fn bundled_listing_providers() -> Vec<(&'static str, Arc<dyn ide_artifacts::ListingProvider>)> {
+    #[allow(unused_mut)]
+    let mut providers: Vec<(&'static str, Arc<dyn ide_artifacts::ListingProvider>)> = Vec::new();
+    #[cfg(feature = "python")]
+    providers.extend(
+        ide_lang_python::listing_providers()
+            .into_iter()
+            .map(|p| ("sorite.python", p)),
+    );
     providers
 }
 

@@ -151,11 +151,13 @@ class Impact(unittest.TestCase):
                          ["axiom-desktop", "axiom-perf", "ide-core", "ide-lang-cpp", "ide-lang-dotnet",
                           "ide-lang-java", "ide-lang-javascript", "ide-lang-python", "ide-lang-rust", "ide-language-api",
                           "ide-languages", "ide-schemas"])
-        # The artifact contract sits under the .NET and Java modules (their
-        # inspectors), the native inspector, the registry and the core.
+        # The artifact contract sits under the .NET, Java, JavaScript and Python
+        # modules (their inspectors and listings), the native inspector, the
+        # registry and the core.
         self.assertEqual(sorted(ci.dependants(WS, {"ide-artifacts"})),
                          ["axiom-desktop", "axiom-perf", "ide-artifacts", "ide-artifacts-native", "ide-core",
-                          "ide-lang-dotnet", "ide-lang-java", "ide-languages", "ide-schemas"])
+                          "ide-lang-dotnet", "ide-lang-java", "ide-lang-javascript", "ide-lang-python",
+                          "ide-languages", "ide-schemas"])
         # The native inspector sits under the core only.
         self.assertEqual(sorted(ci.dependants(WS, {"ide-artifacts-native"})),
                          ["axiom-desktop", "axiom-perf", "ide-artifacts-native", "ide-core"])

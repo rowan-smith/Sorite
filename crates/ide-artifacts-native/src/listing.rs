@@ -7,8 +7,8 @@
 use std::collections::{BTreeMap, HashMap};
 
 use ide_artifacts::{
-    ArtifactSymbol, DocumentEntry, Inspection, Mapping, MappingTarget, Provenance, SourceAnchor,
-    VirtualDocument,
+    ArtifactSymbol, DocumentEntry, FunctionChange, Inspection, LISTING_KEY, Mapping, MappingTarget,
+    Provenance, SourceAnchor, VirtualDocument,
 };
 
 use crate::names;
@@ -22,6 +22,21 @@ pub enum ListingKind {
 }
 
 impl ListingKind {
+    /// Stable id of the kind (`assembly`, `llvm-ir`, `mir`).
+    pub fn id(self) -> &'static str {
+        match self {
+            ListingKind::Assembly => "assembly",
+            ListingKind::LlvmIr => "llvm-ir",
+            ListingKind::Mir => "mir",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        [ListingKind::Assembly, ListingKind::LlvmIr, ListingKind::Mir]
+            .into_iter()
+            .find(|k| k.id() == id)
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             ListingKind::Assembly => "assembly",
@@ -99,6 +114,7 @@ fn join(dir: &str, name: &str) -> String {
 fn asm_mappings(text: &str, max: usize) -> Vec<Mapping> {
     let mut files: HashMap<String, String> = HashMap::new();
     let mut compilation: Option<String> = None;
+    let mut cv_files: HashMap<String, String> = HashMap::new();
     let mut current: Option<(String, u32)> = None;
     let mut out = Vec::new();
     for (i, line) in text.lines().enumerate() {
@@ -125,6 +141,26 @@ fn asm_mappings(text: &str, max: usize) -> Vec<Mapping> {
                     files.insert(ops[0].clone(), path);
                 }
             }
+            continue;
+        }
+        // CodeView (MSVC targets): `.cv_file N "path" ...` and
+        // `.cv_loc function file line column`.
+        if let Some(rest) = trimmed.strip_prefix(".cv_file") {
+            let ops = operands(rest);
+            if ops.len() >= 2 && files.len() < 100_000 {
+                cv_files.insert(ops[0].clone(), ops[1].clone());
+            }
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix(".cv_loc") {
+            let ops = operands(rest);
+            current = match (ops.get(1).and_then(|f| cv_files.get(f)), ops.get(2)) {
+                (Some(path), Some(n)) => match n.parse::<u32>() {
+                    Ok(0) | Err(_) => None,
+                    Ok(n) => Some((path.clone(), n)),
+                },
+                _ => None,
+            };
             continue;
         }
         if let Some(rest) = trimmed.strip_prefix(".loc") {
@@ -362,9 +398,6 @@ fn scan(kind: ListingKind, text: &str) -> Vec<(String, usize, u32)> {
     out
 }
 
-/// The key of a listing's one document.
-pub const LISTING_KEY: &str = "listing";
-
 /// A listing as an inspection with one read-only document: the summary
 /// (`facts`, name and value pairs the host knows), the functions as
 /// symbols on their lines, and source anchors from the mappings, so the
@@ -440,15 +473,6 @@ pub fn inspection(
     (inspection, document)
 }
 
-/// One function in two listings: instruction counts before and after
-/// (`None` where it does not appear, for example inlined in release).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FunctionChange {
-    pub name: String,
-    pub before: Option<usize>,
-    pub after: Option<usize>,
-}
-
 /// Functions whose instruction counts differ between two listings, by
 /// name, at most `limit`.
 pub fn compare(kind: ListingKind, before: &str, after: &str, limit: usize) -> Vec<FunctionChange> {
@@ -499,6 +523,21 @@ mod tests {
         assert_eq!(
             functions(ListingKind::Assembly, ASM),
             [("sq(int)".into(), 3)]
+        );
+    }
+
+    #[test]
+    fn codeview_lines_map_through_cv_loc() {
+        let asm = "\t.cv_file\t1 \"C:\\\\w\\\\src\\\\lib.rs\" \"AB\" 1\nf:\n\t.cv_func_id 0\n\t.cv_loc\t0 1 9 0\n\tret\n";
+        assert_eq!(
+            mappings(ListingKind::Assembly, asm, 10),
+            [Mapping {
+                line: 5,
+                target: MappingTarget::Source {
+                    path: "C:\\w\\src\\lib.rs".into(),
+                    line: 9
+                }
+            }]
         );
     }
 
