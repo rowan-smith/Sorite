@@ -263,7 +263,7 @@ pub fn show(
             if response.clicked() {
                 // A click puts keyboard focus on the row, as in the WebView.
                 response.request_focus();
-                focus_to = Some(row.key.clone());
+                focus_to = Some(i);
                 if row.folder {
                     toggles.push(row.key.clone());
                 } else {
@@ -304,7 +304,7 @@ pub fn show(
                 let menu_key =
                     ui.input_mut(|input| input.consume_key(egui::Modifiers::SHIFT, EKey::F10));
                 if let Some(nav) = pressed.or(menu_key.then_some(Nav::Menu)) {
-                    model.set_focus(ide, row.key.clone());
+                    model.focus_row(ide, i);
                     match model.nav(ide, nav) {
                         Run::Open(key) => actions.push(ExplorerAction::Open(key)),
                         Run::Menu(_) => {
@@ -319,8 +319,8 @@ pub fn show(
             }
         }
     });
-    if let Some(key) = focus_to {
-        model.set_focus(ide, key);
+    if let Some(i) = focus_to {
+        model.focus_row(ide, i);
     }
     for key in toggles {
         model.toggle(&key, None);

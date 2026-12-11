@@ -44,6 +44,7 @@ One row per claim that could not be verified where it should have been. Every ro
 | PV-6 | Real input methods (Japanese, Pinyin, Korean), emoji pickers, dead keys and AltGr with the native editor on Windows, macOS, X11 (IBus, Fcitx) and Wayland | No tester or physical machine; only X11 under Xvfb here | Injected composition tests; `tools/native-frontend/keyboard_check.py` on X11 (dead key, AltGr, primary selection) | The [input-method protocol](../testing/input-method-protocol.md) on each platform | NF-027; first run wanted at checkpoint A |
 | PV-7 | Start-up readiness and key-to-pixels measured from outside the process on Windows, macOS and Wayland | `xready` and `xlatency` use X11 screen capture and XTEST; no equivalent tool exists yet for the other systems | The app's own start-up and typing figures on all three CI systems (`kit.py --only self`); external figures on X11 under Xvfb | An external tool per system (or a high-speed camera on physical hardware), run with the kit | NF-027 |
 | PV-8 | The native shell in a real window: docks, splitter drags, tab drag between groups, the picker, the status bar, at 100 %, 150 % (fractional) and 200 % scale | No physical machine; NF-011 was checked headless only (egui_kittest), with no real-window run | `shell_tests.rs` (10 tests) and the scene snapshots on the CI runners of the three systems | The [native measurement kit](../development/native-benchmarks.md#native-application-and-the-measurement-kit) and a manual pass on each system at the three scales | NF-027 |
+| PV-9 | The native Explorer and Local History in a real window on the three systems: pointer and keyboard, file choosers for workspace folders, a large tree on real disks | No physical machine; NF-012 was checked headless only | `explorer_tests.rs` (7 tests) on the CI runners of the three systems; `explorer_scale` on the VM | A manual pass on each system; `explorer_scale` on physical machines | NF-027 |
 
 ## Requests for shared-crate changes
 
@@ -985,6 +986,92 @@ PV-8 added (the shell in a real window, three systems, three scales).
 
 - The gaps above; see [limitations](./limitations.md#native-workbench-in-progress).
 - Most views inside the shell are still the egui application's own and draw file names with the toolkit (boxes for characters its fonts lack), until NF-012 to NF-017.
+- Nothing here was seen in a real window or on hardware.
+
+## NF-012: Explorer, file operations, local history
+
+The Explorer, file operations and Local History are now the workbench model's, drawn by the native application, with the WebView's behaviour. How it works: [Explorer, file operations and local history](../architecture/native-frontend.md#explorer-file-operations-and-local-history).
+
+### Changed files
+
+- `crates/ide-workbench/src/model/`: `explorer` (new: `Key`, `Explorer` with lazy flattening, keyboard navigation, reveal, rows with change marks and badges, root rows), `files` (new: place parsing and display, duplicate names, transfer plans, preview, run, operations, undo), `history` (new: the active file's copies, deleted files, `HistoryView` with one waiting read, Clear confirmation, operation status, ages), `shell` (`workspace.addFolder`, `workspace.openFile`, `workspace.saveAs` as frontend commands). Tests: `tests/explorer.rs` and `tests/files.rs` (new), unit tests in each module.
+- `crates/ide-workbench/examples/explorer_scale.rs` (new): the million-entry measurement.
+- `apps/desktop/src/explorer.rs` (rewritten): the virtualised tree with editor-view labels, a roving tab stop, keys, row and folder menus. `history_ui.rs` (new): the Local History view. `app.rs`: dialogs `ConfirmRootPermission` and `Transfer`, Compare with a title (disk or a copy), workspace folder commands with native choosers, the layout switched when a saved workspace is opened. `shell_ui.rs`: the Explorer header and folder actions, the History view offered (`localHistory`).
+- `apps/desktop/src/explorer_tests.rs` (new, 7 tests); `ui_tests.rs`, `ui_kit.rs`, `editor_tests.rs` updated for tree items; shell snapshots gained the Local History rail tab.
+- `tools/ci/test-tiers.toml` (`explorer`, `files`).
+- Docs: [architecture](../architecture/native-frontend.md#explorer-file-operations-and-local-history), [limitations](./limitations.md#native-workbench-in-progress), this section.
+
+### Decisions
+
+- **Rows are named by folder and relative path** (`Key { root, rel }`); a local path is made only where the core is called (`to_local`, `from_local`), as NF-008's boundary requires.
+- **Move To… and Copy To… show the steps first.** The dialog shows the core's preview live as the destination is typed; the button is enabled only when the preview has steps. Duplicate runs at once (its name is chosen by the core's `duplicate_name`), as in the WebView.
+- **Local History restore is the review dialog**, as in the WebView: nothing is written until the change is applied and saved.
+- **Focus by row index.** A click or key gives the model the row's index (`focus_row`); finding a row by its key reads every row, which `explorer_scale` showed costs 256 ms at a million rows (now 27 ms when it is needed, after a change above the focus).
+
+### Requirement to evidence
+
+| Requirement | Evidence |
+|---|---|
+| Virtualised tree over lazily listed folders | `folders_are_read_when_expanded_and_keys_walk_the_tree`; `the_tree_is_named_with_levels_and_expansion`; `explorer_scale` (below) |
+| Multi-root with labels; per-root trust and permissions | `several_folders_are_top_level_rows_with_their_state`; `several_folders_are_rows_with_their_own_menu` (remove, reorder, trust asks first) |
+| Version-control and ignore badges | `badges_read_like_the_webview`; row names carry the change (`doc.txt, modified`) |
+| Create, rename, delete, duplicate, move to, copy to with preview; undo; partial failure | `duplicate_move_and_undo_with_a_preview_first`, `places_are_typed_with_the_folder_label_when_there_are_several`; `duplicate_and_move_to_show_the_steps_before_running`; `operations_read_like_the_webview` |
+| Workspace folders: add, remove, reorder, open and save workspace files | Commands registered and run through native choosers (`app.rs`); remove and reorder in `several_folders_are_rows_with_their_own_menu`. The choosers themselves are seen only in a real window (**PV-9**) |
+| Local history: enable per root, browse, compare, restore reviewed, deleted files | `local_history_compares_and_restores_through_review` (opt in, two copies, Compare, Restore opens the review, Clear asks first); deleted files use the same restore path |
+| External changes through core events | The tree is flattened again when the core's tree version changes (`refresh` stamp); `folders_are_read_when_expanded_and_keys_walk_the_tree` |
+| Keyboard only; every control named | `the_tree_works_from_the_keyboard_alone` (arrows, Home, End, Enter, Shift+F10); `assert_every_control_named` in the tree and history tests |
+| User text by the editor view's layout | `names_are_laid_out_by_the_editor_layout` (names with emoji and right-to-left text); history entries, deleted files and operations use labels |
+| Slow and disconnecting workspace | `a_slow_folder_shows_loading_and_never_blocks` (NF-008's `TestTarget`, 2 s latency then disconnect: frames continue, *Loading…* shown) |
+| A hidden view builds nothing | `Explorer::flattens` counts flattening; a hidden Explorer is not drawn and never flattens. The History view reads the core only while drawn |
+| Bounds | Shown steps 50, conflicts 10, listed operations 20, deleted files 500, one waiting copy read, copy ids 128 bytes; the core's 5,000 entries a folder |
+| Scene snapshots in both themes | The shell scenes include the tree rows and the Local History tab |
+| Port the WebView and session-host tests | `explorer.test.ts`: depth-first rows and parents ported (`tests/explorer.rs`, `keys_know_their_parents_and_what_they_contain`); its search cases belong to NF-015 and `#` to the NF-011 picker. `history.test.ts`: operation status ported; times differ (limitation); the two review-dialog cases (operations listed in a review) move to the review port in NF-020. `fileNames.test.ts` checks the WebView page's own source names and does not apply. `src-tauri/tests/files.rs` and `history.rs`: covered by the model tests and `local_history_compares_and_restores_through_review` |
+| Real-window check on three systems | Not done here: **PV-9** |
+
+### Commands and outcomes
+
+Ubuntu 24.04.5 container, Linux 6.18 x86_64, rustc 1.97.0, Xvfb for the UI tests.
+
+| Command | Outcome |
+|---|---|
+| `cargo fmt --all -- --check`; `cargo clippy -p ide-workbench -p axiom-desktop --all-targets -- -D warnings` | Pass |
+| `xvfb-run -a cargo test -p axiom-desktop` | Pass: 81, 4 ignored (the real-tool acceptance tests, as before) |
+| `cargo test -p ide-workbench` | Pass: 71 unit tests, `explorer` 2, `files` 2 and the earlier targets |
+| `python3 tools/ci/selection.py check-tiers`; `python3 tools/ci/test_selection.py` | Pass |
+| `cd docs && npm run build` | Success |
+
+The WebView workbench (`apps/desktop-web`) is unchanged by this package.
+
+### Measurements
+
+`cargo run --release -p ide-workbench --example explorer_scale -- 200 5000`: 200 folders of 5,000 empty files, all expanded. Virtual machine, 4 vCPU Intel Xeon 2.1 GHz, Linux 6.18, release build, no window (model only). Advisory; not hardware evidence (PV-2, PV-9).
+
+| Measure | 100,020 rows | 1,000,200 rows |
+|---|---|---|
+| Listing every folder (core, background) | 126 ms | 1,384 ms |
+| Flattening all rows after a change | 5.4 ms | 73 ms (max 99) |
+| One screen of 50 rows | 0.014 ms | 0.013 ms (p95 0.019) |
+| A key (Up) | 0.001 ms | 0.001 ms |
+| Focus a clicked row | 0.001 ms | 0.001 ms |
+| Find a row by key (after a change above it) | 1.7 ms | 25 ms (256 ms before the fix above) |
+| Resident memory after listing | 42 MiB | 277 MiB (about 290 bytes a row, mostly the core's tree) |
+
+A frame at a million rows costs what it costs at a hundred. A change in such a tree costs a few frames for the flattening; flattening incrementally is a follow-up if real trees show it.
+
+### Parity lines closed
+
+From the [parity list](#parity-list): `Explorer.tsx`, `HistoryPanel.tsx` and `roots.ts`; the commands `workspace.addFolder`, `workspace.openFile`, `workspace.saveAs`, `file.new`, `file.rename`, `file.delete` from the Explorer menu; the Explorer and folder context-menu entries (New File…, New Folder…, Add Folder to Workspace…, Remove Folder from Workspace); the empty state *Open a file from the Explorer*. The Explorer's version-control entries (Show History, Open in Merge Editor, ignore rules) arrive with version control in NF-019.
+
+### Pending verification
+
+PV-9 added (Explorer and Local History in a real window on three systems; the large tree on physical machines).
+
+### Limitations and unverified behaviour
+
+- Local History shows relative times where the WebView shows the local time or date.
+- The tree container is not a named *Files* tree for assistive technology; its rows are tree items with level and state.
+- Move To… and Copy To… preview synchronously on the interface thread (the core's `preview_resources` reads the disk); a slow disk delays the dialog's frame.
+- A reviewed change with file operations does not list them in the native review dialog yet (NF-020).
 - Nothing here was seen in a real window or on hardware.
 
 ## Test inventory

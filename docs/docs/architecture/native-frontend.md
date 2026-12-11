@@ -191,6 +191,21 @@ User text in the shell (tab titles, the path in a tab's tooltip, status bar text
 Accessibility: every control has a role and a name. Editor and panel tabs report `selected`, rail buttons and status items are buttons, the picker is a combo box with list-box options, and tabs have a named close button. `apps/desktop/src/shell_tests.rs` walks the tree, drives the shell from the keyboard and pointer, and keeps a scene snapshot (the tree and the large filled areas) in a dark and a light theme.
 
 
+## Explorer, file operations and local history
+
+The Explorer, file operations and Local History (NF-012) follow the same split: state and behaviour in `ide_workbench::model::{explorer, files, history}`, drawing in `apps/desktop/src/{explorer.rs, history_ui.rs}`.
+
+| Part | Model | Notes |
+|---|---|---|
+| Tree | `explorer::Explorer` | Rows are the core's trees flattened in display order. A row is named by `Key { root, rel }` (a workspace folder and a `/` path inside it), never a local path. Folders are read when first expanded (`Ide::expand_root_directory`); a folder being read shows *Loading…* and never blocks a frame. Rows are flattened again only when a tree, the folder set or the expansion changes, and a frame draws only the rows on screen. Several folders are top-level rows with their label, trust and sharing badge and their own menu |
+| File operations | `files` | Duplicate, Move To…, Copy To… and Copy Path, plus New, Rename and Delete. Move and Copy show the core's preview (`preview_resources`) of every step before anything runs; the run, its partial failure (*Step 2 of 3 failed*) and undo are the core's resource transactions. At most 50 steps and 10 conflicts are shown |
+| Workspace folders | Commands | Add Folder, Open Workspace and Save Workspace As are frontend commands with native file choosers; remove and reorder are on a folder's menu. Granting trust or sharing to one folder asks first, Cancel first, and checks that the folder is unchanged when confirmed |
+| Local History | `history::HistoryView` | The active file's copies (opt-in per folder), Compare beside the buffer, Restore as a reviewed change, Clear History after a confirmation, deleted files with copies (at most 500), and recent file operations with Undo. A copy is read in the background; one read waits at a time |
+
+Accessibility: the tree is a list of `TreeItem` nodes with level, expanded and selected state, and its name says the change mark and whether the file is modified. One row is a tab stop; arrows, Home, End, Page Up and Page Down move within the tree, Enter opens, and Shift+F10 opens the row's menu.
+
+Scale: `cargo run --release -p ide-workbench --example explorer_scale` lists and expands a million entries. Drawing a screen of rows stays at about 0.014 ms, a key 0.001 ms; flattening every row after a change takes about 70 ms at a million rows ([measurements](../roadmap/native-frontend-validation.md#nf-012-explorer-file-operations-local-history)).
+
 ## Workspace service boundary
 
 Views never touch a local path, file or process. Everything about the workspace goes through the core and is named by a resource id. That way a workspace on WSL, an SSH host or a container can be added later without changing views ([ADR 0044](../adr/0044-native-workbench-and-editor.md) section 7, [remote readiness](./platform/remote.md#remote-readiness-required-of-every-contract)). No transport or remote feature is built.
@@ -230,4 +245,4 @@ This table lists what in the core and the application assumes a workspace on thi
 
 ## What is not yet here
 
-Most views inside the shell are still the egui application's own, and draw names with the toolkit; they move to the model and to editor-view labels in NF-012 to NF-017. There is no native macOS menu bar, popups stay inside the window, and nothing in the native application talks to a preview host (NF-021). See [known limitations](../roadmap/limitations.md#native-workbench-in-progress).
+The Explorer and Local History are the model's (NF-012). The other views inside the shell (Search, Problems, Tasks, Terminal, Debug, AI) are still the egui application's own, and draw names with the toolkit; they move to the model and to editor-view labels in NF-013 to NF-017. There is no native macOS menu bar, popups stay inside the window, and nothing in the native application talks to a preview host (NF-021). See [known limitations](../roadmap/limitations.md#native-workbench-in-progress).
