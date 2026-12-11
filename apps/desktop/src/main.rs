@@ -14,6 +14,7 @@ mod explorer;
 mod gallery;
 mod icons;
 mod labels;
+mod macos_menu;
 mod prediction_ui;
 mod present;
 mod renderer;

@@ -245,6 +245,207 @@ pub fn command_ids() -> Vec<&'static str> {
     out
 }
 
+/// What a menu bar entry does when chosen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Action {
+    Command(String),
+    OpenRecent(std::path::PathBuf),
+    ToggleView(String),
+    Theme(String),
+    DevEnvironment,
+    SetAi(bool),
+    RefreshExplorer,
+}
+
+/// One entry of a native menu bar, resolved: what to show and what it
+/// does. Built from [`structure`] by [`bar`], compared each frame, and
+/// handed to the platform menu only when it changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BarItem {
+    Item {
+        title: String,
+        action: Action,
+        enabled: bool,
+        /// A check item's state (views, AI).
+        checked: Option<bool>,
+        /// The key equivalent, only where the key would run this command
+        /// in the current focus ([`crate::keys::allowed`]).
+        key: Option<ide_core::keybindings::KeyChord>,
+    },
+    Separator,
+    Submenu(String, Vec<BarItem>),
+}
+
+/// The frontend's state the bar shows besides commands.
+#[derive(Debug, Clone, Default)]
+pub struct BarInputs {
+    pub recent: Vec<std::path::PathBuf>,
+    /// Views this window can show: id, title, shown.
+    pub views: Vec<(String, String, bool)>,
+    /// Themes: id, label, current.
+    pub themes: Vec<(String, String, bool)>,
+    /// AI on or off, when AI is configured.
+    pub ai: Option<bool>,
+}
+
+/// The name of the application menu (macOS puts the first menu under the
+/// application's name).
+pub const APP_MENU: &str = "Sorite";
+
+/// The menu bar: the application menu (shortcuts, settings, restart,
+/// quit), then File (the structure's loose file entries first, then its
+/// File menu), then the structure's other menus in order. Same entries as
+/// the in-window menu, nothing added.
+pub fn bar(
+    ide: &Ide,
+    keymap: &Keymap,
+    scene: &Scene,
+    focus: crate::keys::Focus,
+    inputs: &BarInputs,
+) -> Vec<BarItem> {
+    let nodes = structure();
+    // The everyday entries before the File menu (Recent Projects among
+    // them) join File.
+    let first_menu = nodes
+        .iter()
+        .position(|n| matches!(n, Node::Submenu("File", _)))
+        .unwrap_or(nodes.len());
+    let last_menu = nodes
+        .iter()
+        .rposition(|n| matches!(n, Node::Submenu(..)))
+        .unwrap_or(0);
+    let resolve = |nodes: &[Node]| resolve_all(ide, keymap, scene, focus, inputs, nodes);
+    let mut file: Vec<Node> = nodes[..first_menu].to_vec();
+    let mut menus = Vec::new();
+    for node in &nodes[first_menu..=last_menu] {
+        match node {
+            Node::Submenu("File", items) => {
+                // Loose entries first, then the File menu's own, each once.
+                file.push(Node::Separator);
+                for item in items {
+                    if !matches!(item, Node::Command(_)) || !file.contains(item) {
+                        file.push(item.clone());
+                    }
+                }
+            }
+            Node::Submenu(title, items) => {
+                menus.push(BarItem::Submenu((*title).to_owned(), tidy(resolve(items))))
+            }
+            _ => {}
+        }
+    }
+    let mut out = vec![BarItem::Submenu(
+        APP_MENU.to_owned(),
+        tidy(resolve(&nodes[last_menu + 1..])),
+    )];
+    out.push(BarItem::Submenu("File".to_owned(), tidy(resolve(&file))));
+    out.extend(menus);
+    out
+}
+
+fn resolve_all(
+    ide: &Ide,
+    keymap: &Keymap,
+    scene: &Scene,
+    focus: crate::keys::Focus,
+    inputs: &BarInputs,
+    nodes: &[Node],
+) -> Vec<BarItem> {
+    let item = |title: &str, action: Action, checked: Option<bool>| BarItem::Item {
+        title: title.to_owned(),
+        action,
+        enabled: true,
+        checked,
+        key: None,
+    };
+    let mut out = Vec::new();
+    for node in nodes {
+        match node {
+            Node::Command(id) => {
+                let Some(command) = ide.commands().get(id) else {
+                    continue;
+                };
+                let key = keymap
+                    .chord_for(id)
+                    .filter(|chord| crate::keys::allowed(id, chord, focus))
+                    .cloned();
+                out.push(BarItem::Item {
+                    title: command.title.clone(),
+                    action: Action::Command((*id).to_owned()),
+                    enabled: enabled_in(command, scene),
+                    checked: None,
+                    key,
+                });
+            }
+            Node::Separator => out.push(BarItem::Separator),
+            Node::Submenu(title, items) => out.push(BarItem::Submenu(
+                (*title).to_owned(),
+                tidy(resolve_all(ide, keymap, scene, focus, inputs, items)),
+            )),
+            Node::RecentProjects => {
+                if inputs.recent.is_empty() {
+                    out.push(BarItem::Item {
+                        title: "No Recent Projects".into(),
+                        action: Action::RefreshExplorer,
+                        enabled: false,
+                        checked: None,
+                        key: None,
+                    });
+                }
+                for folder in &inputs.recent {
+                    let name = folder.file_name().map_or_else(
+                        || folder.display().to_string(),
+                        |n| n.to_string_lossy().into_owned(),
+                    );
+                    out.push(item(&name, Action::OpenRecent(folder.clone()), None));
+                }
+            }
+            Node::Views => {
+                for (id, title, shown) in &inputs.views {
+                    out.push(item(title, Action::ToggleView(id.clone()), Some(*shown)));
+                }
+            }
+            Node::Themes => {
+                for (id, label, current) in &inputs.themes {
+                    out.push(item(label, Action::Theme(id.clone()), Some(*current)));
+                }
+            }
+            Node::DevEnvironment => {
+                out.push(item(
+                    "Development Environment",
+                    Action::DevEnvironment,
+                    None,
+                ));
+            }
+            Node::AiEnabled => {
+                if let Some(on) = inputs.ai {
+                    out.push(item("AI Enabled", Action::SetAi(!on), Some(on)));
+                }
+            }
+            Node::RefreshExplorer => {
+                out.push(item("Refresh Explorer", Action::RefreshExplorer, None));
+            }
+        }
+    }
+    out
+}
+
+/// No separator first, last or twice in a row (entries left out for a
+/// missing command can leave them so).
+fn tidy(items: Vec<BarItem>) -> Vec<BarItem> {
+    let mut out: Vec<BarItem> = Vec::new();
+    for item in items {
+        if item == BarItem::Separator && out.last().is_none_or(|last| *last == BarItem::Separator) {
+            continue;
+        }
+        out.push(item);
+    }
+    while out.last() == Some(&BarItem::Separator) {
+        out.pop();
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -263,5 +464,111 @@ mod tests {
             .collect();
         assert!(missing.is_empty(), "not registered: {missing:?}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_menu_bar_has_the_same_entries_and_keys_follow_the_focus() {
+        use crate::keys::Focus;
+        let dir = std::env::temp_dir().join(format!("nf-app-bar-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut ide = Ide::new(ide_core::IdeOptions::new(
+            ide_core::config::ConfigPaths::at(dir.join("config")),
+        ));
+        crate::model::shell::register_commands(&mut ide);
+        let keymap = ide.keymap();
+        let scene = Scene {
+            workspace: true,
+            editor: true,
+            ..Scene::default()
+        };
+        let inputs = BarInputs {
+            ai: Some(false),
+            ..BarInputs::default()
+        };
+        let main = bar(&ide, keymap, &scene, Focus::Editor, &inputs);
+        let titles: Vec<&str> = main
+            .iter()
+            .map(|b| match b {
+                BarItem::Submenu(t, _) => t.as_str(),
+                _ => "",
+            })
+            .collect();
+        assert_eq!(
+            titles,
+            [
+                APP_MENU,
+                "File",
+                "Edit",
+                "Go",
+                "View",
+                "Workspace",
+                "Run",
+                "Code",
+                "AI"
+            ]
+        );
+        // Every command of the structure is in the bar exactly where the
+        // in-window menu has it (the File menu merges the loose entries).
+        fn commands(items: &[BarItem], out: &mut Vec<String>) {
+            for i in items {
+                match i {
+                    BarItem::Item {
+                        action: Action::Command(id),
+                        ..
+                    } => out.push(id.clone()),
+                    BarItem::Submenu(_, items) => commands(items, out),
+                    _ => {}
+                }
+            }
+        }
+        let mut in_bar = Vec::new();
+        commands(&main, &mut in_bar);
+        for id in command_ids() {
+            if ide.commands().get(id).is_some() {
+                assert!(in_bar.iter().any(|c| c == id), "{id} missing from the bar");
+            }
+        }
+        let find = |bar: &[BarItem], id: &str| -> Option<BarItem> {
+            fn walk(items: &[BarItem], id: &str) -> Option<BarItem> {
+                items.iter().find_map(|i| match i {
+                    BarItem::Item {
+                        action: Action::Command(c),
+                        ..
+                    } if c == id => Some(i.clone()),
+                    BarItem::Submenu(_, items) => walk(items, id),
+                    _ => None,
+                })
+            }
+            walk(bar, id)
+        };
+        let key = |item: Option<BarItem>| match item {
+            Some(BarItem::Item { key, .. }) => key,
+            _ => panic!("no item"),
+        };
+        // Run has Ctrl+F5 everywhere but in a dialog; Undo keeps its key
+        // only while an editor has the focus (a field undoes itself).
+        assert!(key(find(&main, ids::RUN_SELECTED)).is_some());
+        assert!(key(find(&main, ids::UNDO)).is_some());
+        let field = bar_in(&ide, keymap, &scene, Focus::TextField, &inputs);
+        assert!(key(find(&field, ids::UNDO)).is_none());
+        let dialog = bar_in(&ide, keymap, &scene, Focus::Dialog, &inputs);
+        assert!(key(find(&dialog, ids::RUN_SELECTED)).is_none());
+        // No folder: workspace commands are listed but disabled.
+        let none = bar(&ide, keymap, &Scene::default(), Focus::Other, &inputs);
+        assert!(matches!(
+            find(&none, ids::RUN_SELECTED),
+            Some(BarItem::Item { enabled: false, .. })
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn bar_in(
+        ide: &Ide,
+        keymap: &Keymap,
+        scene: &Scene,
+        focus: crate::keys::Focus,
+        inputs: &BarInputs,
+    ) -> Vec<BarItem> {
+        bar(ide, keymap, scene, focus, inputs)
     }
 }

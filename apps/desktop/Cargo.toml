@@ -34,6 +34,12 @@ env_logger.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 arboard = { version = "3.7", default-features = false }
 
+# The native macOS menu bar (UI-008 owner decision, macOS only): built
+# from the shared application menu structure; the same crate and version
+# the WebView build ships. No default features (no GTK, no serde).
+[target.'cfg(target_os = "macos")'.dependencies]
+muda = { version = "0.22.2", default-features = false }
+
 [dev-dependencies]
 egui_kittest.workspace = true
 # The synthetic execution target (PF-006A) for the shell's slow and

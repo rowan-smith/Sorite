@@ -22,6 +22,7 @@ Rows here are added when a package cannot verify something on real hardware, wit
 | UV-3 | The UI-005 toolbar, Search Everywhere and branch operations in a real window on Windows and macOS, and the macOS key titles (⌘) in menus and tooltips | Only Linux under Xvfb here | Linux Xvfb screenshots (see UI-005); kittest on three systems in CI | Open the app on each system, use every toolbar item by keyboard and pointer, rebind a key | NF-027 (a real-window walk-through on each system; still open after UI-008, see [its section](#ui-008-checkpoint-the-unified-frame)) |
 | UV-4 | The UI-006 notification centre, transient notifications and their screen-reader announcements in a real window on Windows and macOS, and with a real screen reader on each system | Only Linux under Xvfb here; live regions are checked in the accessibility tree, not heard | Linux Xvfb screenshots (see UI-006); kittest on three systems in CI | Run a task and a failing build on each system with NVDA, Narrator, VoiceOver and Orca; check errors interrupt and results wait | NF-027 (real window and screen readers, with PV-5; still open after UI-008) |
 | UV-5 | The UI-007 Project tool window (three views, Follow Active File, Open Files, breadcrumbs) and the restyled editor tabs in a real window on Windows and macOS, and the project view against real multi-project repositories of each ecosystem | Only Linux under Xvfb here, with small fixtures | Linux Xvfb screenshots (see UI-007); kittest on three systems in CI; fixtures for Rust, .NET, Java, JavaScript and C++ | Open a real repository of each ecosystem on each system; switch views, follow files, use the rows by keyboard and pointer | NF-027 (real window and real repositories; still open after UI-008) |
+| UV-6 | The native macOS menu bar (muda): entries, enabled states, check marks, key equivalents that follow the focus, About/Hide/Services/Quit, and that one key press runs a command once | No Mac here; muda's macOS code cannot be linked in this Linux container | The shared menu model and its key filter are tested on every system (`app_menu` tests); the glue type-checks against muda 0.22.2 for `aarch64-apple-darwin` with stand-in types; CI builds the macOS app | On a Mac: open each menu with and without a folder, in the editor, a text field and a dialog; press each listed key once and check the command ran once; rebind a key in Keyboard Shortcuts and check the menu follows | NF-027 |
 | UV-1 | The UI-001 baseline on physical machines of the three systems, cold start included | No physical hardware; cold start needs the page cache dropped, which this container cannot do | VM figures below (warm start only) | The [measurement kit](../development/native-benchmarks.md#native-application-and-the-measurement-kit) with `--machine physical` on each system, after a reboot for cold start | NF-027 (with PV-2) |
 
 ## UI-001: Audit, feature inventory and baseline measurements
@@ -61,7 +62,7 @@ Totals over 176 entries: **117 working, 28 partial, 31 missing** ([inventory](./
 
 **Disconnected controls:** none found in the native application: every menu item, toolbar button and status item runs a registered command or opens a real view. The prototype's simulated controls (sample files, fake Git state, databases, *Process running (simulated)*, *preview action only* toasts) are not carried over.
 
-**Controls without a service yet** (listed in the [inventory](./unified-ui-inventory.md#planned-controls-without-a-service-yet)): Power Save Mode, invalidate caches, indexing state, database tooling, application restart, close project, a shared recent-projects list, the Git branch selector, run configurations, the notification centre, a tests tool window, HTTP and architecture tools, and the native macOS menu bar. None is shown until its package delivers it.
+**Controls without a service yet** (listed in the [inventory](./unified-ui-inventory.md#planned-controls-without-a-service-yet)): Power Save Mode, invalidate caches, indexing state, database tooling, application restart, close project, a shared recent-projects list, the Git branch selector, run configurations, the notification centre, a tests tool window, and HTTP and architecture tools. None is shown until its package delivers it.
 
 **The settings registry is empty.** The core's presentation registry has no built-in settings sections; settings are `settings.toml`, the theme menu and a few dialogs. NF-023 registers the fifteen categories of U16 and the Experiments page.
 
@@ -102,7 +103,7 @@ The last settings category (owner decision 2026-12-11). Each entry shows its sta
 | Indexing | Not implemented: language servers analyse on their own | None | P4-004 |
 | Run configurations | Not implemented: tasks and debug targets are used | None | Phase 3 018 |
 | Tests tool window | Not implemented | None | Phase 3 026 |
-| Native macOS menu bar | Not implemented: needs a new dependency | None | Owner decision |
+| Native macOS menu bar | Built after UI-008 (muda, macOS only); not yet checked on a Mac (UV-6) | None | UI-008 polish |
 
 Which of the working entries count as experimental is the owner's call at UI-008; the rest of the interface shows none of the unimplemented ones (rule 5).
 
@@ -662,3 +663,31 @@ On 2026-12-11 the owner approved the checkpoint:
 - **Performance:** the ~5 MiB idle increase is accepted provisionally; NF-018 attributes it (objectives unchanged) and adds the notification-load benchmark. Review whether the project fingerprint can use an existing revision counter or typed invalidation instead, without a new abstraction.
 - **Carried:** pending hardware, accessibility, input-method, security and correctness verification; the bidi wrapping defect before NF-026; run configurations after NF-018.
 
+
+## Polish after UI-008 {#ui-008-polish}
+
+The seven deviations the owner asked for, each through a shared token, component or registry rather than one view's styling, plus the approved macOS menu bar.
+
+| Deviation | Change | Where |
+|---|---|---|
+| Wordmark | "Sorite" beside the mark (token `text.brand`); it is the first thing a narrow toolbar drops | `toolbar_ui.rs` |
+| Title-case headings | The shared tool window header renders titles in title case | `components.rs` |
+| Green Run, red Debug | `icons::Tone` (`Go`, `Debug`) on the shared action button, with disabled and active states; contrast pairs added to the token check | `icons.rs`, tokens |
+| File-type icons | Language modules declare `LanguageIcon` (badge and tone, NF-R10 in the core); `model::file_icons` resolves a path to it with generic file and folder fallbacks | `file_icons.rs`, explorer rows |
+| Tab separators and icons | Editor tabs draw the same file icon and a separator token | `EditorTab`, shell |
+| Breadcrumbs | The small type tier, muted | `shell_ui.rs`, `labels.rs` |
+| Git branch status item | Hidden by default (`status.sorite.status.vcs`), shown again from the status bar's context menu; the trust item cannot be hidden | `model::status` |
+
+**Run commands.** The core's `run.run`, `run.debug`, `run.stop` and `run.rerun` (Phase 3 018, default keys from the core: Ctrl+F5, F5, Ctrl+F2, Ctrl+Shift+F5) replace the native app's own run commands. Until native run configurations arrive after NF-018, a command with no configuration selected falls back to the selected task target (the decision card's recommended option); the core's handler runs as soon as a configuration is selected.
+
+**One menu structure.** `model::app_menu::structure()` is the only list of menu entries. The in-window application menu draws it, and `app_menu::bar()` resolves it for a native menu bar: titles from the command registry, enabled from each command's availability (workspace, trust), keys from the key map, and a key shown only where `keys::allowed` says the key would run that command in the current focus.
+
+### Native macOS menu bar {#macos-menu-bar}
+
+`apps/desktop/src/macos_menu.rs`, compiled on macOS only. Each frame it compares `app_menu::bar()` with what it last installed and rebuilds the `NSMenu` only when the entries, enabled states, checks or keys changed (for example when the focus moves into a text field). A pick becomes an `app_menu::Action` that `AxiomApp::apply_bar_action` carries out with the in-window menu's calls, so commands still pass the core's access check. It adds the platform entries the application menu expects: About, Services, Hide, Hide Others, Show All, and a Window menu (Minimize, Zoom, Full Screen); Exit appears as Quit Sorite.
+
+- **No duplicate shortcuts.** A menu key equivalent takes the key before the window sees it; if a key still reaches the window and runs a command, a menu pick of the same command within 300 ms is dropped. Bare typing keys (Escape, Tab, arrows) never become key equivalents; function keys may.
+- **System keys.** Hide (⌘H), Hide Others (⌥⌘H) and Minimize (⌘M) are added only when the key map leaves their keys free; by default ⌘H is Replace, so Hide has no menu entry. Quit gets ⌘Q unless the key map binds Exit or uses ⌘Q.
+- **Dependency.** `muda` 0.22.2, a `cfg(target_os = "macos")` dependency of `apps/desktop` only, default features off. See [dependencies](../development/dependencies.md#native-frontend).
+- **Verification.** The model and the accelerator mapping are tested on every system. The macOS code could not be linked here (no macOS SDK for `ring`'s C code), so it was type-checked against muda for `aarch64-apple-darwin` with stand-in types for the Sorite ones; CI's macOS jobs build the real app. Behaviour on a Mac is UV-6, open.
+- **Binary size.** Not measured yet: compare the macOS dev build archives of the next push run with run `48736060424`.

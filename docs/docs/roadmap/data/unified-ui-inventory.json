@@ -153,7 +153,7 @@
    "native_entry": "toolbar",
    "place": "Toolbar: Sorite mark and menu button",
    "package": "UI-005",
-   "note": ""
+   "note": "On macOS the same entries, keys and availability also fill the native menu bar (muda); not yet checked on a Mac"
   },
   "app.nextTab": {
    "native": "working",
@@ -1481,12 +1481,6 @@
    "place": "Right bar, contextual",
    "missing": "Not implemented",
    "package": "Phase 3 and Phase 4 packages"
-  },
-  {
-   "name": "Native macOS menu bar",
-   "place": "macOS menu bar",
-   "missing": "Needs the `muda` dependency, not approved",
-   "package": "Owner decision"
   }
  ]
 }

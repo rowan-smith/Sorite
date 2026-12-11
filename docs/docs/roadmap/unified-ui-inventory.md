@@ -322,4 +322,3 @@ These appear in the specification or the prototype but nothing in Sorite backs t
 | Notification centre | Right bar: Notifications | Built in UI-006 on the core's notification service (NF-R8); no operating-system notifications, no persistence across restarts, no grouping by source | UI-006 |
 | Tests tool window | Left bar, registered | Test results appear in task output; no test explorer | Phase 3 026 |
 | HTTP tools, architecture visualisation, hierarchies, dependencies, resources | Right bar, contextual | Not implemented | Phase 3 and Phase 4 packages |
-| Native macOS menu bar | macOS menu bar | Needs the `muda` dependency, not approved | Owner decision |

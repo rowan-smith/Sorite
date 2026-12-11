@@ -180,9 +180,17 @@ pub fn route<'a>(
         .bindings()
         .into_iter()
         .find(|(_, chord)| matches(chord, press, platform))?;
+    allowed(command, chord, focus).then_some(command)
+}
+
+/// Whether `command`'s `chord` runs it in `focus`, or the key stays with
+/// the focused widget: the rules of [`route`]. The macOS menu bar gives an
+/// item its key equivalent only when this holds, so a key reaches the same
+/// command whether the menu or the window sees it first.
+pub fn allowed(command: &str, chord: &KeyChord, focus: Focus) -> bool {
     let finding = command == "edit.find" || command == "edit.replace";
     let editing = command.starts_with("edit.") && !finding;
-    let allowed = match focus {
+    match focus {
         Focus::Dialog => false,
         Focus::Editor => true,
         Focus::Terminal => {
@@ -191,8 +199,7 @@ pub fn route<'a>(
         Focus::TextField => command == "view.commandPalette",
         Focus::FindBar => command == "view.commandPalette" || finding,
         Focus::Other => !editing,
-    };
-    allowed.then_some(command)
+    }
 }
 
 /// One line of the keyboard reference: command, its title and its chord as
