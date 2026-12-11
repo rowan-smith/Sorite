@@ -1395,11 +1395,12 @@ fn the_terminal_runs_the_shell_in_the_folder() {
     assert!(
         h.state()
             .terminal
+            .model
             .error
             .as_deref()
             .is_some_and(|e| e.contains("restricted")),
         "{:?}",
-        h.state().terminal.error
+        h.state().terminal.model.error
     );
 
     h.state_mut().ide.set_workspace_trust(true).unwrap();
@@ -1411,7 +1412,17 @@ fn the_terminal_runs_the_shell_in_the_folder() {
     assert!(h.state().terminal.focused);
     // One output line holds the marker and the folder, so the check does
     // not depend on how many rows the panel shows.
-    h.event(egui::Event::Text("echo ui''-term:$(pwd -P)".into()));
+    // Typed as a keyboard sends it: a key press and its text, per key.
+    for c in "echo ui''-term:$(pwd -P)".chars() {
+        if c == ' ' {
+            h.key_down(Key::Space);
+            h.event(egui::Event::Text(" ".into()));
+            h.key_up(Key::Space);
+            h.step();
+        } else {
+            h.event(egui::Event::Text(c.to_string()));
+        }
+    }
     h.key_press(Key::Enter);
     let contents = |app: &AxiomApp| app.ide.terminal(id).unwrap().contents();
     wait_until(&mut h, "the shell output", |app| {
@@ -1439,6 +1450,70 @@ fn the_terminal_runs_the_shell_in_the_folder() {
     h.state_mut().ide.set_workspace_trust(false).unwrap();
     frames(&mut h, 2);
     assert!(h.state().ide.terminals().is_empty());
+}
+
+/// NF-016: the terminal is drawn by the editor view with the program's
+/// colours, exposes its text to screen readers, and a Ctrl+click on a
+/// file:line link opens the file in the editor.
+#[cfg(unix)]
+#[test]
+fn the_terminal_shows_colours_and_opens_file_links() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::NodeT;
+    let f = fixture();
+    let mut h = launch(&f);
+    h.state_mut().ide.set_workspace_trust(true).unwrap();
+    h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Backtick);
+    frames(&mut h, 2);
+    let (id, _) = h.state().ide.terminals()[0].clone();
+    h.get_by_label_contains("Terminal: ").click();
+    frames(&mut h, 2);
+    h.event(egui::Event::Text(
+        r"printf '\033[31mred\033[0m src/util.rs:1\n'".into(),
+    ));
+    h.key_press(Key::Enter);
+    let row_of = |app: &AxiomApp| {
+        let snap = app.ide.terminal(id).unwrap().snapshot();
+        snap.rows
+            .iter()
+            .position(|r| r.starts_with("red src/util.rs:1"))
+            .map(|i| (i, snap.styles[i].clone()))
+    };
+    wait_until(&mut h, "the coloured output", |app| row_of(app).is_some());
+    frames(&mut h, 2);
+    let (row, styles) = row_of(h.state()).unwrap();
+    assert_eq!(styles[0].bytes, 0..3, "'red' is one styled run");
+    // The colour the view draws is the theme's red.
+    let palette = crate::style::tokens(&h.ctx).palette;
+    let ansi = ide_workbench::model::terminal::Ansi::of(&palette, [0; 4], [0; 4]);
+    assert_eq!(ansi.draw(&styles[0].style).fg, Some(palette.tones.red.0));
+    // The screen's text is in the accessibility tree as text runs.
+    let terminal = h.get_by_label_contains("Terminal: ");
+    assert_eq!(terminal.accesskit_node().role(), Role::MultilineTextInput);
+    let b = terminal.accesskit_node().bounding_box().unwrap();
+    // Ctrl+click on "util.rs" opens the file.
+    let (char_w, row_h) = h.state().editor.metrics().unwrap();
+    let ppp = h.ctx.pixels_per_point();
+    let at = egui::pos2(
+        b.x0 as f32 + (8.5 * char_w) / ppp,
+        b.y0 as f32 + ((row as f32 + 0.5) * row_h) / ppp,
+    );
+    h.event(egui::Event::PointerMoved(at));
+    h.event(egui::Event::ModifiersChanged(Modifiers::COMMAND));
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::COMMAND,
+        });
+    }
+    frames(&mut h, 2);
+    h.event(egui::Event::ModifiersChanged(Modifiers::NONE));
+    let want = f.root.join("src/util.rs");
+    wait_until(&mut h, "the linked file to open", |app| {
+        active_path(app).is_some_and(|p| p == want)
+    });
 }
 
 // ---- AI (with a local OpenAI-compatible fake provider) -------------------------

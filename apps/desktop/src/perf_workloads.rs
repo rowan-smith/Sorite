@@ -677,7 +677,12 @@ impl AxiomApp {
                 self.show_view("ai");
             }
             Action::TerminalWrite(text) => {
-                match self.terminal.active.and_then(|id| self.ide.terminal(id)) {
+                match self
+                    .terminal
+                    .model
+                    .active
+                    .and_then(|id| self.ide.terminal(id))
+                {
                     Some(term) => {
                         if let Err(err) = term.write(text.as_bytes()) {
                             error = Some(err.to_string());
@@ -801,6 +806,7 @@ impl AxiomApp {
                 .unwrap_or(false),
             Until::TerminalShows(text) => self
                 .terminal
+                .model
                 .active
                 .and_then(|id| self.ide.terminal(id))
                 .is_some_and(|t| t.contents().contains(text)),

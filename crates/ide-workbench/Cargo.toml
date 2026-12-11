@@ -12,6 +12,8 @@ publish.workspace = true
 ide-editor-view.workspace = true
 ide-core.workspace = true
 ide-vcs.workspace = true
+# Terminal cell styles (`TermColor`, `CellStyle`), which ide-core does not re-export.
+ide-terminal.workspace = true
 
 [dev-dependencies]
 # The synthetic execution target (PF-006A) for the workspace boundary tests.

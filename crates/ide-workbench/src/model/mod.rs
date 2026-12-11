@@ -42,6 +42,7 @@ pub mod snippets;
 pub mod status;
 pub mod structure;
 pub mod tabs;
+pub mod terminal;
 pub mod tokens;
 pub mod toolbar;
 pub mod vcs_form;

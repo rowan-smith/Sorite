@@ -135,6 +135,39 @@ impl Host {
     }
 }
 
+impl Host {
+    /// The shared layout at this zoom, font size and editor theme, made on
+    /// first use (a terminal shown before any editor).
+    pub(crate) fn prepare(&mut self, ppp: f32, font_size: f32, theme: &EditorTheme) -> &mut Shared {
+        let style = Style::new((font_size * ppp).round());
+        let shared = self
+            .shared
+            .get_or_insert_with(|| Shared::new(style.clone(), Colors::default()));
+        shared.set_style(style);
+        shared.set_colors(colors_of(theme));
+        shared
+    }
+
+    /// Build the scene of a view that is not an editor (a terminal) and
+    /// present it in presenter slot `slot` at `origin` (physical pixels).
+    pub(crate) fn draw(
+        &mut self,
+        painter: &egui::Painter,
+        view: &mut View,
+        src: &dyn ide_editor_view::Source,
+        target: Target,
+        caret_on: bool,
+    ) {
+        let Some(shared) = self.shared.as_mut() else {
+            return;
+        };
+        view.paint(shared, src, &mut self.scene);
+        self.paints += 1;
+        self.presenter
+            .present(painter, shared, &self.scene, target, caret_on);
+    }
+}
+
 impl std::fmt::Debug for Host {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Host")
@@ -1720,98 +1753,7 @@ pub fn show(
 
     // Accessibility: the editor node and its text runs.
     if let Some(tree) = &tree {
-        let position = |end: Option<(usize, usize)>| {
-            end.map(|(i, ch)| egui::accesskit::TextPosition {
-                node: run_id(widget_id, &tree.runs[i]).accesskit_id(),
-                character_index: ch,
-            })
-        };
-        let selection = match (position(tree.anchor), position(tree.focus)) {
-            (Some(anchor), Some(focus)) => Some(egui::accesskit::TextSelection { anchor, focus }),
-            (None, Some(focus)) => Some(egui::accesskit::TextSelection {
-                anchor: focus,
-                focus,
-            }),
-            _ => None,
-        };
-        ctx.accesskit_node_builder(widget_id, |node| {
-            node.set_role(egui::accesskit::Role::MultilineTextInput);
-            node.set_label(accessible_name.clone());
-            // The child `Ui` gets its rectangle only when it ends.
-            node.set_bounds(egui::accesskit::Rect {
-                x0: f64::from(rect.min.x),
-                y0: f64::from(rect.min.y),
-                x1: f64::from(rect.max.x),
-                y1: f64::from(rect.max.y),
-            });
-            if let Some(s) = selection {
-                node.set_text_selection(s);
-            }
-        });
-        let width = rect.max.x - to_screen(tree.x, 0.0).x;
-        for run in &tree.runs {
-            let id = run_id(widget_id, run);
-            let min = to_screen(tree.x, run.y);
-            let run_rect = Rect::from_min_size(
-                Pos2::new(rect.min.x, min.y),
-                Vec2::new(rect.width(), run.height / ppp),
-            );
-            ed.interact(run_rect, id, Sense::hover());
-            ctx.accesskit_node_builder(id, |node| {
-                use egui::accesskit as ak;
-                node.set_role(ak::Role::TextRun);
-                node.set_text_direction(if run.rtl {
-                    ak::TextDirection::RightToLeft
-                } else {
-                    ak::TextDirection::LeftToRight
-                });
-                let mut lengths = run.char_lengths.clone();
-                let mut value = run.text.clone();
-                let placed = !run.char_positions.is_empty();
-                // Positions run in the text's direction, from the node's
-                // left edge (left to right) or right edge (right to left).
-                let mut positions: Vec<f32> = run
-                    .char_positions
-                    .iter()
-                    .zip(&run.char_widths)
-                    .map(|(x, w)| {
-                        if run.rtl {
-                            width - (x + w) / ppp
-                        } else {
-                            x / ppp
-                        }
-                    })
-                    .collect();
-                let mut widths: Vec<f32> = run.char_widths.iter().map(|w| w / ppp).collect();
-                // The last run of a line ends in its line break, as
-                // AccessKit expects of a multi-line text input.
-                if run.ends_line {
-                    value.push('\n');
-                    lengths.push(1);
-                    let end = if run.rtl {
-                        positions.last().copied().unwrap_or(width)
-                    } else {
-                        positions.last().copied().unwrap_or(0.0)
-                            + widths.last().copied().unwrap_or(0.0)
-                    };
-                    positions.push(end);
-                    widths.push(0.0);
-                }
-                node.set_value(value);
-                node.set_character_lengths(lengths);
-                if placed {
-                    node.set_character_positions(positions);
-                    node.set_character_widths(widths);
-                }
-                node.set_word_starts(run.word_starts.clone());
-                node.set_bounds(ak::Rect {
-                    x0: f64::from(min.x),
-                    y0: f64::from(min.y),
-                    x1: f64::from(rect.max.x),
-                    y1: f64::from(min.y + run.height / ppp),
-                });
-            });
-        }
+        publish_text(&ed, widget_id, rect, origin, ppp, tree, &accessible_name);
     } else {
         // Without an accessibility consumer (and in UI tests) the editor
         // still has its name and role.
@@ -1840,6 +1782,116 @@ const GUIDE_REACH: usize = 64;
 /// The indentation whose guides `line` shows: its own, or for a blank
 /// line the smaller of the nearest non-blank lines around it, so guides
 /// run through gaps (the WebView editor's `guideLevels`).
+/// Publish a text view's accessibility tree: the widget node (a multi-line
+/// text input named `label`) and a text run node per run, with character
+/// positions, so screen readers read and follow the text. `origin` is the
+/// view's top left in physical pixels. Shared by the editor and the
+/// terminal.
+pub(crate) fn publish_text(
+    ed: &egui::Ui,
+    widget_id: egui::Id,
+    rect: Rect,
+    origin: Pos2,
+    ppp: f32,
+    tree: &ide_editor_view::A11yTree,
+    label: &str,
+) {
+    let ctx = ed.ctx();
+    let accessible_name = label.to_owned();
+    let to_screen = |x: f32, y: f32| Pos2::new((origin.x + x) / ppp, (origin.y + y) / ppp);
+    let position = |end: Option<(usize, usize)>| {
+        end.map(|(i, ch)| egui::accesskit::TextPosition {
+            node: run_id(widget_id, &tree.runs[i]).accesskit_id(),
+            character_index: ch,
+        })
+    };
+    let selection = match (position(tree.anchor), position(tree.focus)) {
+        (Some(anchor), Some(focus)) => Some(egui::accesskit::TextSelection { anchor, focus }),
+        (None, Some(focus)) => Some(egui::accesskit::TextSelection {
+            anchor: focus,
+            focus,
+        }),
+        _ => None,
+    };
+    ctx.accesskit_node_builder(widget_id, |node| {
+        node.set_role(egui::accesskit::Role::MultilineTextInput);
+        node.set_label(accessible_name.clone());
+        // The child `Ui` gets its rectangle only when it ends.
+        node.set_bounds(egui::accesskit::Rect {
+            x0: f64::from(rect.min.x),
+            y0: f64::from(rect.min.y),
+            x1: f64::from(rect.max.x),
+            y1: f64::from(rect.max.y),
+        });
+        if let Some(s) = selection {
+            node.set_text_selection(s);
+        }
+    });
+    let width = rect.max.x - to_screen(tree.x, 0.0).x;
+    for run in &tree.runs {
+        let id = run_id(widget_id, run);
+        let min = to_screen(tree.x, run.y);
+        let run_rect = Rect::from_min_size(
+            Pos2::new(rect.min.x, min.y),
+            Vec2::new(rect.width(), run.height / ppp),
+        );
+        ed.interact(run_rect, id, Sense::hover());
+        ctx.accesskit_node_builder(id, |node| {
+            use egui::accesskit as ak;
+            node.set_role(ak::Role::TextRun);
+            node.set_text_direction(if run.rtl {
+                ak::TextDirection::RightToLeft
+            } else {
+                ak::TextDirection::LeftToRight
+            });
+            let mut lengths = run.char_lengths.clone();
+            let mut value = run.text.clone();
+            let placed = !run.char_positions.is_empty();
+            // Positions run in the text's direction, from the node's
+            // left edge (left to right) or right edge (right to left).
+            let mut positions: Vec<f32> = run
+                .char_positions
+                .iter()
+                .zip(&run.char_widths)
+                .map(|(x, w)| {
+                    if run.rtl {
+                        width - (x + w) / ppp
+                    } else {
+                        x / ppp
+                    }
+                })
+                .collect();
+            let mut widths: Vec<f32> = run.char_widths.iter().map(|w| w / ppp).collect();
+            // The last run of a line ends in its line break, as
+            // AccessKit expects of a multi-line text input.
+            if run.ends_line {
+                value.push('\n');
+                lengths.push(1);
+                let end = if run.rtl {
+                    positions.last().copied().unwrap_or(width)
+                } else {
+                    positions.last().copied().unwrap_or(0.0) + widths.last().copied().unwrap_or(0.0)
+                };
+                positions.push(end);
+                widths.push(0.0);
+            }
+            node.set_value(value);
+            node.set_character_lengths(lengths);
+            if placed {
+                node.set_character_positions(positions);
+                node.set_character_widths(widths);
+            }
+            node.set_word_starts(run.word_starts.clone());
+            node.set_bounds(ak::Rect {
+                x0: f64::from(min.x),
+                y0: f64::from(min.y),
+                x1: f64::from(rect.max.x),
+                y1: f64::from(min.y + run.height / ppp),
+            });
+        });
+    }
+}
+
 fn guide_columns(src: &dyn Source, line: usize, tab: usize) -> usize {
     use ide_editor_view::structure::indent_of;
     if let Some(cols) = indent_of(src, line, tab) {
