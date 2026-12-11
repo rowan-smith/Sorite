@@ -176,6 +176,14 @@ pub enum ManagerEvent {
         generation: u64,
         result: Result<SemanticResponse, String>,
     },
+    /// The answer to [`LanguageServiceManager::execute_command`], or why
+    /// there is none. Every command completes exactly once.
+    Command {
+        key: ServiceKey,
+        tag: u64,
+        generation: u64,
+        result: Result<Value, String>,
+    },
     /// `window/showMessage` from the server.
     Message { key: ServiceKey, message: String },
     /// A line for the server's output log: `window/logMessage`, or a
@@ -235,6 +243,8 @@ struct TrackedDocument {
 
 #[derive(Debug)]
 struct Service {
+    /// Its own key, for events about it.
+    key: ServiceKey,
     config: ServerConfig,
     state: ServiceState,
     client: Option<LspClient>,
@@ -243,6 +253,9 @@ struct Service {
     /// not a suitable map key.
     documents: HashMap<String, TrackedDocument>,
     idle_since: Option<Instant>,
+    /// Holders that need the server running without a document (a debug
+    /// session whose adapter lives in the server); never idle while held.
+    holds: u32,
     /// Crash budget and scheduled restart (the shared policy).
     supervision: Supervision,
     /// Stderr lines of this connection already reported as `Log`.
@@ -264,20 +277,38 @@ impl Drop for Service {
     }
 }
 
+/// The event that completes a request the host is waiting for, when it
+/// ends without an answer.
+fn unanswered(
+    key: &ServiceKey,
+    kind: PendingKind,
+    generation: u64,
+    reason: &str,
+) -> Option<ManagerEvent> {
+    match kind {
+        PendingKind::Semantic { tag, op } => Some(ManagerEvent::Semantic {
+            tag,
+            op,
+            generation,
+            result: Err(reason.to_owned()),
+        }),
+        PendingKind::Command { tag } => Some(ManagerEvent::Command {
+            key: key.clone(),
+            tag,
+            generation,
+            result: Err(reason.to_owned()),
+        }),
+        PendingKind::Initialize | PendingKind::Shutdown => None,
+    }
+}
+
 /// Retire a service's connection: kill the process, stop its reader and
 /// complete every outstanding request exactly once with `reason`.
 fn retire(service: &mut Service, reason: &str, events: &mut Vec<ManagerEvent>) {
     if let Some(client) = service.client.take() {
         client.kill();
         for kind in client.take_all_pending() {
-            if let PendingKind::Semantic { tag, op } = kind {
-                events.push(ManagerEvent::Semantic {
-                    tag,
-                    op,
-                    generation: service.generation,
-                    result: Err(reason.to_owned()),
-                });
-            }
+            events.extend(unanswered(&service.key, kind, service.generation, reason));
         }
     }
     service.inbox.cancel();
@@ -323,7 +354,8 @@ impl Service {
 
 /// No open documents and no outstanding requests (operation leases).
 fn is_idle(service: &Service) -> bool {
-    service.documents.is_empty()
+    service.holds == 0
+        && service.documents.is_empty()
         && service
             .client
             .as_ref()
@@ -726,6 +758,65 @@ impl LanguageServiceManager {
         Ok(service.generation)
     }
 
+    /// Keep the server at `key` running (starting it if needed) without a
+    /// document open in it, until [`LanguageServiceManager::release`].
+    pub fn hold(&mut self, key: &ServiceKey, config: &ServerConfig) -> Result<(), ServiceError> {
+        if let Some(service) = self.services.get(key)
+            && let ServiceState::Failed { message } = &service.state
+        {
+            return Err(ServiceError::Unavailable(message.clone()));
+        }
+        if !self.services.contains_key(key) {
+            self.make_room()?;
+            let service = self.start(key, config)?;
+            self.services.insert(key.clone(), service);
+        }
+        let service = self.services.get_mut(key).expect("inserted above");
+        service.holds += 1;
+        service.idle_since = None;
+        Ok(())
+    }
+
+    /// Undo one [`LanguageServiceManager::hold`].
+    pub fn release(&mut self, key: &ServiceKey) {
+        if let Some(service) = self.services.get_mut(key) {
+            service.holds = service.holds.saturating_sub(1);
+            if service.holds == 0 && service.documents.is_empty() {
+                service.idle_since = Some(Instant::now());
+            }
+        }
+    }
+
+    /// The state of the server at `key`, if it is known.
+    pub fn state(&self, key: &ServiceKey) -> Option<&ServiceState> {
+        self.services.get(key).map(|s| &s.state)
+    }
+
+    /// Run a command on a running server (`workspace/executeCommand`); the
+    /// answer arrives as [`ManagerEvent::Command`] with the same `tag`.
+    /// The host decides which commands it runs; servers register many
+    /// dynamically, so the advertised list is not checked. Returns the
+    /// generation of the service that will answer.
+    pub fn execute_command(
+        &mut self,
+        key: &ServiceKey,
+        command: &str,
+        arguments: Vec<Value>,
+        tag: u64,
+    ) -> Result<u64, ServiceError> {
+        let service = self.services.get_mut(key).ok_or(ServiceError::NotReady)?;
+        if service.state != ServiceState::Running {
+            return Err(ServiceError::NotReady);
+        }
+        let client = service.client.as_mut().ok_or(ServiceError::NotReady)?;
+        client.request(
+            "workspace/executeCommand",
+            serde_json::json!({ "command": command, "arguments": arguments }),
+            PendingKind::Command { tag },
+        )?;
+        Ok(service.generation)
+    }
+
     /// Stop a service now, regardless of open documents (for example when
     /// workspace trust is revoked). Documents stay registered as closed.
     pub fn stop(&mut self, key: &ServiceKey) {
@@ -1002,14 +1093,7 @@ impl LanguageServiceManager {
                 let client = s.client.take()?;
                 // Every outstanding request completes exactly once.
                 for kind in client.take_all_pending() {
-                    if let PendingKind::Semantic { tag, op } = kind {
-                        outbox.push(ManagerEvent::Semantic {
-                            tag,
-                            op,
-                            generation: s.generation,
-                            result: Err("shutting down".into()),
-                        });
-                    }
+                    outbox.extend(unanswered(&s.key, kind, s.generation, "shutting down"));
                 }
                 Some(client)
             })
@@ -1070,6 +1154,7 @@ impl LanguageServiceManager {
                 self.services.insert(
                     key.clone(),
                     Service {
+                        key: key.clone(),
                         config: config.clone(),
                         state: ServiceState::Failed {
                             message: message.clone(),
@@ -1078,6 +1163,7 @@ impl LanguageServiceManager {
                         generation,
                         documents: HashMap::new(),
                         idle_since: None,
+                        holds: 0,
                         supervision: Supervision::new(),
                         stderr_seen: 0,
                         started_at: Instant::now(),
@@ -1101,12 +1187,14 @@ impl LanguageServiceManager {
             PendingKind::Initialize,
         )?;
         Ok(Service {
+            key: key.clone(),
             config: config.clone(),
             state: ServiceState::Starting,
             client: Some(client),
             generation,
             documents: HashMap::new(),
             idle_since: None,
+            holds: 0,
             supervision: {
                 let mut supervision = Supervision::new();
                 supervision.started(Instant::now());
@@ -1256,6 +1344,12 @@ impl LanguageServiceManager {
                     }
                     // Decoded by the reader into `TransportEvent::Semantic`.
                     PendingKind::Semantic { .. } => {}
+                    PendingKind::Command { tag } => events.push(ManagerEvent::Command {
+                        key: key.clone(),
+                        tag,
+                        generation,
+                        result: result.map_err(|e| e.message),
+                    }),
                 }
             }
             TransportEvent::Semantic { tag, op, result } => {
@@ -1485,14 +1579,12 @@ impl LanguageServiceManager {
             }
             if let Some(client) = &service.client {
                 for (_, kind) in client.take_expired(now, policy.request_timeout) {
-                    if let PendingKind::Semantic { tag, op } = kind {
-                        events.push(ManagerEvent::Semantic {
-                            tag,
-                            op,
-                            generation: service.generation,
-                            result: Err("the language server did not answer in time".into()),
-                        });
-                    }
+                    events.extend(unanswered(
+                        key,
+                        kind,
+                        service.generation,
+                        "the language server did not answer in time",
+                    ));
                 }
             }
         }

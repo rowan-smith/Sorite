@@ -223,3 +223,123 @@ fn an_adapter_servers_child_session_is_debugged_and_stopped_with_its_parent() {
         ide.debug_sessions().iter().all(|s| !s.state.is_live())
     });
 }
+
+fn fake_lsp() -> PathBuf {
+    let exe = std::env::current_exe().unwrap();
+    let dir = exe.parent().unwrap().parent().unwrap();
+    let path = dir.join(format!("ide-fake-lsp{}", std::env::consts::EXE_SUFFIX));
+    if !path.exists() {
+        let status = Command::new(env!("CARGO"))
+            .args(["build", "-p", "ide-languages", "--bin", "ide-fake-lsp"])
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+    path
+}
+
+/// A workspace whose `rust` language server is the fake one, which can
+/// start the fake debug adapter as a server (as JDT LS starts Java's).
+fn fixture_with_server(program: &str) -> Fixture {
+    use ide_core::languages::LanguageId;
+    use ide_core::languages::lsp::ServerConfig;
+    let dir = tempfile::tempdir().unwrap();
+    let root = ide_core::workspace::canonicalize(dir.path())
+        .unwrap()
+        .join("w");
+    fs::create_dir_all(&root).unwrap();
+    let path = root.join("program.txt");
+    fs::write(&path, program).unwrap();
+    let mut options = IdeOptions::new(ConfigPaths::at(dir.path().join("config")));
+    options.server_overrides = vec![(
+        LanguageId::new("rust"),
+        Some(ServerConfig {
+            id: "rust-analyzer".into(),
+            command: fake_lsp(),
+            args: Vec::new(),
+            settings: None,
+            inherit_env: Vec::new(),
+            runtimes: Vec::new(),
+            env: Vec::new(),
+            initialization_options: None,
+            approved: None,
+        }),
+    )];
+    let mut ide = Ide::new(options);
+    ide.open_workspace(&root).unwrap();
+    ide.set_workspace_trust(true).unwrap();
+    Fixture {
+        _dir: dir,
+        root,
+        program: path,
+        ide,
+    }
+}
+
+#[test]
+fn a_language_server_starts_the_adapter_and_resolves_launch_arguments_first() {
+    use ide_core::languages::provider::{AdapterTransport, ServerCommand, ServerResolve};
+    let mut f = fixture_with_server("a = 1\nb = 2\nc = 3\n");
+    f.ide.toggle_breakpoint(&f.program, 2).unwrap();
+    let mut plan = plan(&f, &[]);
+    // The program comes from the server's answer, as Java's class path
+    // comes from JDT LS.
+    plan.arguments = serde_json::json!({});
+    plan.transport = AdapterTransport::LanguageServer {
+        language: "rust".into(),
+        resolve: vec![ServerResolve {
+            command: ServerCommand {
+                command: "fake.echo".into(),
+                arguments: vec![serde_json::json!({ "program": f.program })],
+            },
+            copy: vec![("/0/program".into(), "/program".into())],
+        }],
+        start: ServerCommand {
+            command: "fake.startServer".into(),
+            arguments: vec![
+                serde_json::json!(fake_adapter()),
+                serde_json::json!("--server"),
+            ],
+        },
+    };
+    f.ide.start_debugging(plan.clone(), "fake").unwrap();
+    assert_eq!(next_stop(&mut f.ide).map(|s| s.0), Some(2));
+    assert_eq!(f.ide.debug_session().unwrap().adapter_pid(), 0);
+    f.ide.debug_stop();
+    poll_until(&mut f.ide, "the end", |ide| {
+        ide.debug_session().is_none_or(|s| !s.state().is_live())
+    });
+
+    // A command the server refuses fails the session and says why.
+    if let AdapterTransport::LanguageServer { start, .. } = &mut plan.transport {
+        start.command = "fake.nope".into();
+    }
+    f.ide.start_debugging(plan.clone(), "fake").unwrap();
+    poll_until(&mut f.ide, "the failure", |ide| {
+        matches!(
+            ide.debug_session().unwrap().state(),
+            SessionState::Failed(_)
+        )
+    });
+    let SessionState::Failed(reason) = state(&f.ide) else {
+        unreachable!()
+    };
+    assert!(reason.contains("could not start the debugger"), "{reason}");
+
+    // An answer without what was to be copied.
+    if let AdapterTransport::LanguageServer { resolve, start, .. } = &mut plan.transport {
+        start.command = "fake.startServer".into();
+        resolve[0].copy = vec![("/0/missing".into(), "/program".into())];
+    }
+    f.ide.start_debugging(plan, "fake").unwrap();
+    poll_until(&mut f.ide, "the failure", |ide| {
+        matches!(
+            ide.debug_session().unwrap().state(),
+            SessionState::Failed(_)
+        )
+    });
+    let SessionState::Failed(reason) = state(&f.ide) else {
+        unreachable!()
+    };
+    assert!(reason.contains("/0/missing"), "{reason}");
+}

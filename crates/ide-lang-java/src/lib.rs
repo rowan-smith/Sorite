@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use ide_language_api::prelude::{LanguageProvider, ServerConfig};
 
+pub mod debug;
 pub mod jvm;
 mod model;
 mod providers;
@@ -33,10 +34,17 @@ pub const PROBES: &str = include_str!("probes.toml");
 /// without a Java 25 the server gets the launch `PATH` and reports what
 /// it lacks. Its index lives in a folder private to the server and
 /// workspace folder.
+///
+/// When the java-debug plugin is installed, the server loads it as a
+/// bundle so Java programs can be debugged ([`debug`]).
 pub fn jdtls() -> ServerConfig {
-    ServerConfig::new("jdtls", "jdtls", &["-data", "{data}"])
+    let mut config = ServerConfig::new("jdtls", "jdtls", &["-data", "{data}"])
         .inheriting(&["MAVEN_", "GRADLE_", "JAVA_TOOL_OPTIONS"])
-        .needing(&["java>=25"])
+        .needing(&["java>=25"]);
+    if let Some(plugin) = debug::find_plugin() {
+        config.initialization_options = Some(serde_json::json!({ "bundles": [plugin] }));
+    }
+    config
 }
 
 /// The Java providers.
@@ -46,6 +54,7 @@ pub fn providers() -> Vec<Arc<dyn LanguageProvider>> {
         Arc::new(providers::JavaToolchain::new()),
         Arc::new(providers::JdtlsSemantic::new()),
         Arc::new(tasks::JavaTasks::new()),
+        Arc::new(debug::JavaDebug::new()),
     ]
 }
 

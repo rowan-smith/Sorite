@@ -1030,3 +1030,118 @@ fn a_refused_child_is_reported_and_a_silent_server_fails_the_session() {
         session.state()
     );
 }
+
+/// The fake adapter started as a server by hand; ended when dropped.
+struct ServerProcess(std::process::Child);
+
+impl Drop for ServerProcess {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Start the fake adapter as a server by hand; its port.
+fn fake_server() -> (ServerProcess, u16) {
+    use std::io::BufRead;
+    let mut server = ServerProcess(
+        Command::new(fake_adapter())
+            .arg("--server")
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let mut out = std::io::BufReader::new(server.0.stdout.take().unwrap());
+    loop {
+        let mut line = String::new();
+        assert!(
+            out.read_line(&mut line).unwrap_or(0) > 0,
+            "the server ended"
+        );
+        if let Some(port) = ide_debug::connection::announced_port(&line) {
+            std::thread::spawn(move || std::io::copy(&mut out, &mut std::io::sink()));
+            return (server, port);
+        }
+    }
+}
+
+#[test]
+fn a_deferred_session_waits_for_its_port_and_gets_its_arguments_first() {
+    let f = fixture(PROGRAM);
+    let mut session = f
+        .launch(
+            &[],
+            Limits::default(),
+            &[2],
+            Transport::Deferred,
+            RequestKind::Launch,
+            json!({}),
+        )
+        .unwrap();
+    assert_eq!(*session.state(), SessionState::Launching);
+    assert_eq!(session.adapter_pid(), 0);
+    // Resolved values go into the launch arguments before they are sent.
+    session
+        .set_launch_argument("/program", json!(f.program))
+        .unwrap();
+    session
+        .set_launch_argument("/nested/value", json!(1))
+        .unwrap();
+    assert!(session.set_launch_argument("//", json!(1)).is_err());
+    std::thread::sleep(Duration::from_millis(50));
+    session.poll(Instant::now());
+    assert_eq!(*session.state(), SessionState::Launching);
+
+    let (server, port) = fake_server();
+    session.connect(Ok(port));
+    pump(&mut session, "the stop", |s| stopped_at(s, 2));
+    assert!(session.set_launch_argument("/program", json!("x")).is_err());
+    session.stop();
+    pump(&mut session, "the end", |s| !s.state().is_live());
+    drop(server);
+
+    // No adapter after all: the session fails with the reason.
+    let mut session = f
+        .launch(
+            &[],
+            Limits::default(),
+            &[],
+            Transport::Deferred,
+            RequestKind::Launch,
+            json!({}),
+        )
+        .unwrap();
+    session.connect(Err(
+        "the language server could not start the debugger".into()
+    ));
+    pump(&mut session, "the failure", |s| !s.state().is_live());
+    assert_eq!(
+        *session.state(),
+        SessionState::Failed("the language server could not start the debugger".into())
+    );
+
+    // Not told yet: nothing times out (the owner bounds the wait); once
+    // told, answers are timed from then.
+    let limits = Limits {
+        launch_timeout: Duration::from_millis(200),
+        ..Limits::default()
+    };
+    let mut session = f
+        .launch(
+            &[],
+            limits,
+            &[],
+            Transport::Deferred,
+            RequestKind::Launch,
+            json!({}),
+        )
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    session.poll(Instant::now());
+    assert_eq!(*session.state(), SessionState::Launching);
+    assert_eq!(session.next_deadline(), None);
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    session.connect(Ok(silent.local_addr().unwrap().port()));
+    pump(&mut session, "the timeout", |s| !s.state().is_live());
+    assert!(matches!(session.state(), SessionState::Failed(m) if m.contains("in time")));
+}

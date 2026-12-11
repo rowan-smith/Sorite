@@ -16,11 +16,11 @@
 //! file that changed since then is reported, so the source shown is not
 //! taken for the code that runs ([`SourceMatch`]).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 pub use crate::breakpoints::BreakpointEntry;
 use ide_debug::{AdapterCommand, LaunchSpec, RequestKind, SessionEvent, Transport};
@@ -31,7 +31,10 @@ pub use ide_debug::{
     MemoryState, MemoryView, ProcessInfo, Scope, Session as DebugSession, SessionState, SourceText,
     StopInfo, StopSnapshot, Thread, Variable, Watch, WatchResult,
 };
-use ide_languages::provider::{AdapterTransport, DebugRequest, LaunchPlan, ProviderRole};
+use ide_languages::lsp::{ServerConfig, ServiceKey, ServiceState};
+use ide_languages::provider::{
+    AdapterTransport, DebugRequest, LaunchPlan, ProviderRole, ServerCommand, ServerResolve,
+};
 use ide_process::{Owner, Supervisor};
 
 use super::{Authorization, Ide, IdeEvent, Notice};
@@ -125,6 +128,29 @@ pub(crate) struct Active {
     position: Option<(PathBuf, u32)>,
     /// The session's version as last announced.
     seen_version: u64,
+    /// The adapter is being started by a language server.
+    preparing: Option<Preparing>,
+    /// The language server kept running for this session's adapter.
+    held: Option<ServiceKey>,
+}
+
+/// How long a language server may take to start a debug adapter
+/// (including its first import of a large project).
+const PREPARE_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// `(from, to)` JSON pointers of a resolve step.
+type Copies = Vec<(String, String)>;
+
+/// A debug adapter a language server is starting (contract 3.2,
+/// [`AdapterTransport::LanguageServer`]).
+#[derive(Debug)]
+pub(crate) struct Preparing {
+    key: ServiceKey,
+    resolve: VecDeque<ServerResolve>,
+    start: ServerCommand,
+    /// The command sent and what to do with its answer.
+    waiting: Option<(u64, Option<Copies>)>,
+    deadline: Instant,
 }
 
 /// The core's debugger state.
@@ -137,6 +163,7 @@ pub(crate) struct DebugState {
     /// The session the editor and the commands without an id act on.
     focused: Option<u64>,
     next_id: u64,
+    next_command: u64,
 }
 
 impl DebugState {
@@ -147,6 +174,7 @@ impl DebugState {
             sessions: Vec::new(),
             focused: None,
             next_id: 1,
+            next_command: 1,
         }
     }
 
@@ -204,6 +232,11 @@ impl DebugState {
         self.sessions
             .iter()
             .filter_map(|a| a.session.next_deadline())
+            .chain(
+                self.sessions
+                    .iter()
+                    .filter_map(|a| a.preparing.as_ref().map(|p| p.deadline)),
+            )
             .min()
     }
 
@@ -579,7 +612,35 @@ impl Ide {
             transport: match plan.transport {
                 AdapterTransport::Stdio => Transport::Stdio,
                 AdapterTransport::Server => Transport::Server,
+                AdapterTransport::LanguageServer { .. } => Transport::Deferred,
             },
+        };
+        let held = match &plan.transport {
+            AdapterTransport::LanguageServer {
+                language,
+                resolve,
+                start,
+            } => {
+                let folder = match &plan.request {
+                    DebugRequest::Launch { program, .. } => program.clone(),
+                    DebugRequest::Attach { .. } => plan.cwd.clone(),
+                };
+                let (key, config) = self.debug_language_server(&folder, language)?;
+                self.services
+                    .hold(&key, &config)
+                    .map_err(|e| format!("the {language} language server could not start: {e}"))?;
+                Some((
+                    key.clone(),
+                    Preparing {
+                        key,
+                        resolve: resolve.iter().cloned().collect(),
+                        start: start.clone(),
+                        waiting: None,
+                        deadline: Instant::now() + PREPARE_TIMEOUT,
+                    },
+                ))
+            }
+            _ => None,
         };
         let breakpoints = ide_debug::InitialBreakpoints {
             sources: self.breakpoints.sources(),
@@ -591,7 +652,7 @@ impl Ide {
                 .cloned(),
         };
         let waker = Arc::clone(&self.waker);
-        let mut session = DebugSession::start(
+        let session = DebugSession::start(
             &spec,
             Owner {
                 workspace: authorization.root.clone(),
@@ -608,7 +669,16 @@ impl Ide {
                 ide_process::SpawnError::NotFound { program },
             )) => format!("the debug adapter `{program}` was not found"),
             other => other.to_string(),
-        })?;
+        });
+        let mut session = match session {
+            Ok(session) => session,
+            Err(e) => {
+                if let Some((key, _)) = &held {
+                    self.services.release(key);
+                }
+                return Err(e);
+            }
+        };
         session.mask_values(secret_values);
         // What the program was built from, for checking stops later. An
         // attached process has no known build: its sources stay unknown.
@@ -630,7 +700,10 @@ impl Ide {
                     parent: None,
                     position: None,
                     seen_version: 0,
+                    preparing: None,
+                    held: None,
                 });
+                self.debug_prepare(id, held);
                 self.debug.focused = Some(id);
                 self.prediction
                     .invalidate(super::prediction::PredictionView::Hidden);
@@ -685,11 +758,192 @@ impl Ide {
             parent: None,
             position: None,
             seen_version: 0,
+            preparing: None,
+            held: None,
         });
+        self.debug_prepare(id, held);
         self.debug.focused = Some(id);
         self.prediction
             .invalidate(super::prediction::PredictionView::Hidden);
         Ok(id)
+    }
+
+    fn debug_prepare(&mut self, id: u64, held: Option<(ServiceKey, Preparing)>) {
+        if let Some((key, preparing)) = held
+            && let Some(active) = self.debug.get_mut(id)
+        {
+            active.held = Some(key);
+            active.preparing = Some(preparing);
+            self.debug_prepare_step(id);
+        }
+    }
+
+    /// The language server of `language` for the project holding
+    /// `folder`, and its launch configuration; checked as when a document
+    /// opens in it.
+    fn debug_language_server(
+        &mut self,
+        folder: &Path,
+        language: &str,
+    ) -> Result<(ServiceKey, ServerConfig), String> {
+        let language = ide_languages::LanguageId::new(language);
+        let server = self
+            .languages
+            .get(&language)
+            .and_then(|d| d.server.clone())
+            .ok_or_else(|| format!("{language} has no language server to start its debugger"))?;
+        if !self.profile.languages.allows(&server.id) {
+            return Err(format!(
+                "the {language} language server is turned off in this profile"
+            ));
+        }
+        let root = self
+            .service_root(folder, &language)
+            .or_else(|| self.owner_root(folder).map(|w| w.root().to_path_buf()))
+            .ok_or("no workspace is open")?;
+        let key = ServiceKey {
+            target: self.target_of(&root),
+            root,
+            server_id: server.id.clone(),
+        };
+        let config = self.launch_config(&server, &language, &key.root)?;
+        self.authorize_scope(Permission::WorkspaceExecution, &key.root)?;
+        Ok((key, config))
+    }
+
+    /// Move a language-server start along: send the next command once the
+    /// server runs; fail the session if the server failed or took too long.
+    fn debug_prepare_step(&mut self, id: u64) {
+        let Some(active) = self.debug.get_mut(id) else {
+            return;
+        };
+        let Some(preparing) = &active.preparing else {
+            return;
+        };
+        if !active.session.state().is_live() {
+            active.preparing = None;
+            return;
+        }
+        if Instant::now() >= preparing.deadline {
+            active.preparing = None;
+            active.session.connect(Err(
+                "the language server did not start the debugger in time".into(),
+            ));
+            return;
+        }
+        if preparing.waiting.is_some() {
+            return;
+        }
+        let key = preparing.key.clone();
+        match self.services.state(&key) {
+            Some(ServiceState::Running) => {}
+            Some(ServiceState::Failed { message }) => {
+                let reason = format!("the language server failed: {message}");
+                if let Some(active) = self.debug.get_mut(id) {
+                    active.preparing = None;
+                    active.session.connect(Err(reason));
+                }
+                return;
+            }
+            None => {
+                if let Some(active) = self.debug.get_mut(id) {
+                    active.preparing = None;
+                    active
+                        .session
+                        .connect(Err("the language server stopped".into()));
+                }
+                return;
+            }
+            // Starting (or restarting): wait.
+            Some(_) => return,
+        }
+        let tag = self.debug.next_command;
+        self.debug.next_command += 1;
+        let active = self.debug.get_mut(id).expect("checked");
+        let preparing = active.preparing.as_mut().expect("checked");
+        let (command, copy) = match preparing.resolve.pop_front() {
+            Some(step) => (step.command, Some(step.copy)),
+            None => (preparing.start.clone(), None),
+        };
+        preparing.waiting = Some((tag, copy));
+        if let Err(e) =
+            self.services
+                .execute_command(&key, &command.command, command.arguments, tag)
+        {
+            let active = self.debug.get_mut(id).expect("checked");
+            active.preparing = None;
+            active.session.connect(Err(format!(
+                "the language server could not run `{}`: {e}",
+                command.command
+            )));
+        }
+    }
+
+    /// A language server answered a command sent for a debug session.
+    pub(crate) fn debug_command_answered(
+        &mut self,
+        tag: u64,
+        result: Result<serde_json::Value, String>,
+    ) {
+        let Some(id) = self
+            .debug
+            .sessions
+            .iter()
+            .find(|a| {
+                a.preparing
+                    .as_ref()
+                    .is_some_and(|p| p.waiting.as_ref().is_some_and(|w| w.0 == tag))
+            })
+            .map(|a| a.id)
+        else {
+            return;
+        };
+        self.mark(Invalidation::Debug);
+        let active = self.debug.get_mut(id).expect("found");
+        let preparing = active.preparing.as_mut().expect("found");
+        let (_, copy) = preparing.waiting.take().expect("found");
+        let value = match result {
+            Ok(value) => value,
+            Err(reason) => {
+                active.preparing = None;
+                active.session.connect(Err(format!(
+                    "the language server could not start the debugger: {reason}"
+                )));
+                return;
+            }
+        };
+        match copy {
+            // A resolve step: copy what it answered into the arguments.
+            Some(copy) => {
+                for (from, to) in copy {
+                    let Some(found) = value.pointer(&from) else {
+                        active.preparing = None;
+                        active
+                            .session
+                            .connect(Err(format!("the language server's answer has no `{from}`")));
+                        return;
+                    };
+                    if let Err(e) = active.session.set_launch_argument(&to, found.clone()) {
+                        active.preparing = None;
+                        active.session.connect(Err(e.to_string()));
+                        return;
+                    }
+                }
+                self.debug_prepare_step(id);
+            }
+            // The start command: its answer is the adapter's port.
+            None => {
+                active.preparing = None;
+                let port = value
+                    .as_u64()
+                    .and_then(|p| u16::try_from(p).ok())
+                    .filter(|&p| p != 0)
+                    .ok_or_else(|| {
+                        "the language server did not give the debugger's port".to_owned()
+                    });
+                active.session.connect(port);
+            }
+        }
     }
 
     /// Debug a source program (for example a Python file) of a project.
@@ -1158,6 +1412,13 @@ impl Ide {
                 self.mark(Invalidation::Debug);
             }
             self.debug_events(id, session_events, events);
+            self.debug_prepare_step(id);
+            if let Some(active) = self.debug.get_mut(id)
+                && !active.session.state().is_live()
+                && let Some(key) = active.held.take()
+            {
+                self.services.release(&key);
+            }
         }
         if self.prediction_tick() {
             self.mark(Invalidation::Debug);
@@ -1355,6 +1616,8 @@ impl Ide {
             parent: Some(parent),
             position: None,
             seen_version: 0,
+            preparing: None,
+            held: None,
         });
         Ok(id)
     }
