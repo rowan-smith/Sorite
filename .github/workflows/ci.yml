@@ -233,6 +233,15 @@ jobs:
             https://repo1.maven.org/maven2/com/microsoft/java/com.microsoft.java.debug.plugin/0.53.1/com.microsoft.java.debug.plugin-0.53.1.jar
           echo "4f4778d452a6a0665536f43ce4e32403a24be6593336b80dc85a322912859e24  $RUNNER_TEMP/java-debug/com.microsoft.java.debug.plugin-0.53.1.jar" | sha256sum -c -
           echo "JAVA_DEBUG_HOME=$RUNNER_TEMP/java-debug" >> "$GITHUB_ENV"
+      - name: Install js-debug 1.105.0 (the js-debug-dap release, checksum pinned)
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/js-debug-dap.tar.gz" \
+            https://github.com/microsoft/vscode-js-debug/releases/download/v1.105.0/js-debug-dap-v1.105.0.tar.gz
+          echo "5c3ccc47ee77d82ba796787de452e670478d331719d9332abd49bbde8e5d479c  $RUNNER_TEMP/js-debug-dap.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/js-debug"
+          tar -xzf "$RUNNER_TEMP/js-debug-dap.tar.gz" -C "$RUNNER_TEMP/js-debug"
+          test -f "$RUNNER_TEMP/js-debug/js-debug/src/dapDebugServer.js"
+          echo "JS_DEBUG_HOME=$RUNNER_TEMP/js-debug" >> "$GITHUB_ENV"
       # Maven Central rate-limits shared runners (HTTP 429 seen on eee71b9):
       # keep the artefacts the Java tests download between runs.
       - name: Cache Maven and Gradle downloads
