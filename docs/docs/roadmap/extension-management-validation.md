@@ -295,7 +295,7 @@ The package asked for the WebView list to send the query through the bridge. The
 
 ## EM-005B — Rainbow Brackets and Rainbow Indents
 
-**Result:** done in the core and the provider crate. Native rendering of the computed kinds, retiring `rainbow_spans` and the appearance settings page are the native frontend thread's (NF package in progress, NF-023). User guide: [editor appearance extensions](../guides/editor.md).
+**Result:** done in the core and the provider crate. Native rendering of the computed kinds, retiring `rainbow_spans` and the appearance settings page are the native frontend thread's (NF package in progress, NF-023). User guide: [editor appearance extensions](../guides/editor-appearance.md).
 
 ### What was built
 

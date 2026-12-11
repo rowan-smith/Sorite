@@ -106,7 +106,7 @@ auto_completion = true      # suggestions while typing (Ctrl+Space always works)
 completion_delay_ms = 150   # pause before automatic suggestions (max 2000)
 indent_guides = true        # single-colour indentation guides
 # rainbow_brackets is deprecated: enable the Rainbow Brackets extension
-# (see guides/editor). An old `true` enables it once; never written.
+# (see guides/editor-appearance). An old `true` enables it once; never written.
 
 [history]                   # local history, for folders where it is on
 max_age_days = 30

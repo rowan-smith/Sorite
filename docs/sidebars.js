@@ -21,7 +21,7 @@ module.exports = {
       items: [
         'guides/setup-and-capabilities',
         'guides/tasks',
-        'guides/editor',
+        'guides/editor-appearance',
         'guides/debugging',
         'guides/ai',
       ],
