@@ -5,7 +5,7 @@ title: Extension management
 # Extension management
 
 :::info[Status]
-**Accepted direction, partly implemented.** Done: manifest format 5 and derived trust (EM-002), and categories, the display status and the query (EM-003), all in `ide-extensions`; evidence in the [extension management ledger](../../roadmap/extension-management-validation.md). The owner accepted ADRs [0070](../../adr/0070-extension-metadata-classification-and-discovery.md), [0071](../../adr/0071-first-party-functionality-as-bundled-extensions.md) and [0072](../../adr/0072-extension-deactivation-enablement-and-resource-attribution.md) on 2026-12-11 with amendments, which this page includes. [ADR 0073](../../adr/0073-editor-decoration-providers-and-nesting-colour-roles.md) (decoration providers) was accepted the same day with clarifications; [ADR 0074](../../adr/0074-declarative-extension-settings.md) (extension settings) was accepted the same day with clarifications. Plan, audit and placement: [Extension management and modularity](../../roadmap/extension-management.md).
+**Accepted direction, partly implemented.** Done: manifest format 5 and derived trust (EM-002), categories, the display status and the query (EM-003), and the view model (EM-004); evidence in the [extension management ledger](../../roadmap/extension-management-validation.md). The owner accepted ADRs [0070](../../adr/0070-extension-metadata-classification-and-discovery.md), [0071](../../adr/0071-first-party-functionality-as-bundled-extensions.md) and [0072](../../adr/0072-extension-deactivation-enablement-and-resource-attribution.md) on 2026-12-11 with amendments, which this page includes. [ADR 0073](../../adr/0073-editor-decoration-providers-and-nesting-colour-roles.md) (decoration providers) was accepted the same day with clarifications; [ADR 0074](../../adr/0074-declarative-extension-settings.md) (extension settings) was accepted the same day with clarifications. Plan, audit and placement: [Extension management and modularity](../../roadmap/extension-management.md).
 :::
 
 Sorite is the platform; languages, version control systems, services, themes and other specialised capabilities are extensions to it, including Sorite's own. This page defines what an extension tells the manager about itself, what the manager derives from trusted data, how the user finds and filters extensions, what "disabled" guarantees and what the manager can honestly measure.
@@ -219,6 +219,17 @@ Improvements are reported only where measured. The numbers are advisory and neve
 ## Frontends
 
 The core owns lifecycle, enablement, the query, filtering, sorting and details. The native view (built in NF-022, as agreed) and the WebView list both use the same core contracts; neither implements its own lifecycle or filtering.
+
+The contract (EM-004) is two calls, both built on request and never kept, so nothing is computed while no view is open:
+
+- `Ide::extensions_view(query)` returns `ExtensionsView`: rows in the query's order, chip counts over every installed record, the parsed query, its problems and whether its sort is measured. A row has the name, id, version, authors, publisher, categories, tags, trust, status with its reason, and `has_settings`.
+- `Ide::extension_details(id)` returns `ExtensionDetails`: the description, authors, licence, links and platforms. It also lists dependencies (each marked satisfied or not), reverse dependents, conflicts, contributions by kind, requested permissions with their reasons, grants per workspace (the open one first), origin (built in, or folder with digest and times), the signer (always none) and activation events.
+
+A frontend refetches both on `Invalidation::Extensions`. To come back from an extension's settings, it keeps a `ListState` (query, selection, scroll anchor) and passes it to `ExtensionsView::restore`.
+
+:::note[WebView]
+The WebView workbench has been feature-frozen since Phase 3 013E (fixes only), and the owner confirmed the freeze at NF-018. Its list shows the registry's records as they are and does no filtering or sorting of its own, so the rule above holds. It does not get the query (no bridge addition) unless the owner asks for one before its disposition at NF-028.
+:::
 
 ## Editor enhancement extensions
 

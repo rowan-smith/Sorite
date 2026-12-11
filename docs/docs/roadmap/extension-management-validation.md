@@ -16,7 +16,7 @@ Evidence for the [extension management queue](./extension-management.md) (`/next
 | EM-001 | Reconcile the plan with the repository; baseline | Done |
 | EM-002 | Manifest format 5 and trusted classification | Done |
 | EM-003 | Categories and the extension query | Done |
-| EM-004 | Extensions view model | Pending |
+| EM-004 | Extensions view model | Done (WebView not changed; see below) |
 | EM-004A | Extension settings model | Pending |
 | EM-005 | Native Extensions view (with NF-022) | Pending |
 | EM-005A | Decoration provider contract v2 | Pending |
@@ -173,3 +173,34 @@ None beyond the existing suites, as the package specifies. `cargo clippy -p axio
   - a 20,000-input no-panic and bound check.
 - A query over 256 records took 0.36 to 0.42 ms in three runs of a debug build on the Linux VM. This is advisory and never asserted.
 - Commands, with these results: `cargo test -p ide-extensions --test query` passes; `cargo clippy -p ide-extensions --all-targets -D warnings`, `cargo fmt --check` and `selection.py check-tiers` pass, as does the docs build.
+
+## EM-004 — Extensions view model
+
+**Result:** done in the core. Design: [Extension management, frontends](../architecture/platform/extension-management.md#frontends).
+
+### What was built
+
+- `ide_extensions::view`:
+  - `ExtensionsView::build` gives rows, chip counts (`Facets`), the parsed query, problems and whether the sort is measured, plus the generation it was built from.
+  - `ExtensionDetails::build` gives every section the package lists.
+  - `ListState` and `ExtensionsView::restore` bring back the query, selection and scroll anchor after an extension's settings.
+- `Grants::granted_everywhere` lists grants per workspace, and `ExtensionRegistry::installations` reads the install times.
+- `Ide::extensions_view(query)` and `Ide::extension_details(id)` are thin forwards. They add no `Ide` field and no subsystem, because no state is held: the view is built on request and dropped by the caller, so nothing runs while it is closed. The existing `Invalidation::Extensions` covers every change (enable, disable, consent, grants, adapters), so no new invalidation was needed.
+- `has_settings` is true when the extension declares at least one setting, whatever its status. EM-004A refines it for settings hidden by `visible_when`.
+
+### Decision recorded: the WebView list
+
+The package asked for the WebView list to send the query through the bridge. The WebView workbench has been feature-frozen since 013E, and the owner confirmed the freeze at NF-018 ("frozen and buildable"), so the bridge was not changed. Its list does no filtering or sorting of its own, so owner amendment 7 (no separate lifecycle or filtering in a frontend) still holds. No bridge contract test was added, because nothing in the bridge changed. This is stated for the owner's review at EM-006; it is not a silent deferral.
+
+### Tests
+
+- `ide-extensions` `tests/view.rs` (4 tests):
+  - rows, chip counts, filters and sorts through the view, and an unavailable sort;
+  - every details section, including dependencies (satisfied, then unsatisfied after disabling), reverse dependents, grants in two workspaces with the open one first, folder origin with digest and times, the built-in origin, and activation events;
+  - list-state restore, including a selection that is no longer listed;
+  - an advisory build over 256 records: 1.3 ms in a debug build on the Linux VM.
+- `ide-core` `tests/extensions.rs`: `the_extensions_view_is_built_on_request_and_follows_changes` covers bundled trust, a user extension's derived categories, the `Extensions` invalidation on disable, the disabled filter and details through `Ide`.
+- Commands, with these results:
+  - `cargo test -p ide-extensions` passes in full: lib 35, metadata 10, query 7, registry 12, view 4, fuzz 1.
+  - `cargo test -p ide-core --test extensions` passes.
+  - `cargo clippy -p ide-extensions -p ide-core --all-targets -D warnings`, `cargo fmt --check` and `selection.py check-tiers` pass, as does the docs build.

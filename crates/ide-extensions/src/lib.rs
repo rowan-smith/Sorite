@@ -34,6 +34,7 @@ pub mod permissions;
 pub mod query;
 mod settings;
 mod status;
+pub mod view;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -59,6 +60,7 @@ pub use permissions::Permission;
 pub use query::ExtensionQuery;
 pub use settings::{SettingControl, SettingField, setting_fields};
 pub use status::{DisplayStatus, Status};
+pub use view::{ExtensionDetails, ExtensionRow, ExtensionsView, Facets, ListState};
 
 pub const MANIFEST_FILE: &str = "extension.toml";
 
@@ -272,6 +274,10 @@ impl ExtensionRegistry {
             .iter()
             .find(|r| r.id == id && r.is_enabled())
             .or_else(|| self.records.iter().find(|r| r.id == id))
+    }
+
+    pub fn installations(&self) -> &Installations {
+        &self.installs
     }
 
     pub fn installations_mut(&mut self) -> &mut Installations {
