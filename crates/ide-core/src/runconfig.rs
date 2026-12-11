@@ -257,8 +257,8 @@ pub struct RunConfiguration {
     /// class, a script, an executable).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
-    /// A requirement (`dotnet>=8`, `node`) or `installation:<id>` of the
-    /// shared toolchain service; never a path.
+    /// A requirement (`dotnet>=8`, `node`) of the shared toolchain
+    /// service; never a path.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub toolchain: Option<String>,
     /// The build configuration (`Debug`, `release`).
@@ -828,23 +828,26 @@ pub fn relative_inside(text: &str) -> Option<PathBuf> {
         .then(|| path.to_path_buf())
 }
 
-/// A toolchain reference: `<tool>`, `<tool><constraint>` or
-/// `installation:<id>`. Never a path.
+/// A toolchain requirement: `<tool>` or `<tool>>=<version>`, resolved by
+/// the shared toolchain service (which installation a project uses is
+/// chosen in the toolchain view). Never a path.
 pub fn is_toolchain_ref(text: &str) -> bool {
-    if let Some(id) = text.strip_prefix("installation:") {
-        return is_id(id);
-    }
-    let split = text
-        .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_')))
-        .unwrap_or(text.len());
-    let (tool, constraint) = text.split_at(split);
-    !tool.is_empty()
+    let (tool, version) = match text.split_once(">=") {
+        Some((tool, version)) => (tool, Some(version)),
+        None => (text, None),
+    };
+    let tool_ok = !tool.is_empty()
         && tool.len() <= MAX_ID_BYTES
-        && constraint.len() <= 64
-        && constraint.chars().all(|c| {
-            c.is_ascii_digit()
-                || matches!(c, '.' | '<' | '>' | '=' | '~' | '^' | '*' | ',' | ' ' | 'x')
-        })
+        && tool
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'));
+    let version_ok = version.is_none_or(|v| {
+        !v.is_empty()
+            && v.len() <= 32
+            && v.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'))
+    });
+    tool_ok && version_ok
 }
 
 /// Names that usually hold credentials.
@@ -973,7 +976,7 @@ pub fn check(config: &RunConfiguration, scope: Scope) -> Vec<Issue> {
         issues.push(Issue::error(
             Some(id),
             format!(
-                "the toolchain `{toolchain}` must be a requirement such as `dotnet>=8` or `installation:<id>`, not a path"
+                "the toolchain `{toolchain}` must be a requirement such as `dotnet` or `dotnet>=8`, not a path"
             ),
         ));
     }
@@ -1394,13 +1397,7 @@ toolchain = "/usr/bin/dotnet"
 
     #[test]
     fn toolchain_references_and_paths() {
-        for ok in [
-            "dotnet",
-            "dotnet>=8",
-            "node>=20 <23",
-            "installation:node-22.1",
-            "python~=3.12",
-        ] {
+        for ok in ["dotnet", "dotnet>=8", "node>=20.1", "python>=3.12"] {
             assert!(is_toolchain_ref(ok), "{ok}");
         }
         for bad in [
@@ -1408,7 +1405,8 @@ toolchain = "/usr/bin/dotnet"
             "C:\\dotnet\\dotnet.exe",
             "../node",
             "",
-            "installation:../x",
+            "node>=",
+            "x>=1 <2",
         ] {
             assert!(!is_toolchain_ref(bad), "{bad}");
         }

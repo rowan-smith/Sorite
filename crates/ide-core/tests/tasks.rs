@@ -194,10 +194,13 @@ fn environment_overrides_apply_and_secrets_stay_out_of_debug_and_snapshots() {
     wait_finished(&mut ide, run);
     let out = stdout(&ide, run);
     assert!(out.contains("AXIOM_PLAIN=visible"), "{out}");
+    // The child gets it exactly (the whole value printed is what is
+    // masked), and the kept output never holds it (Phase 3 018).
     assert!(
-        out.contains("AXIOM_TOKEN=s3cr3t-value"),
+        out.lines().any(|l| l == "AXIOM_TOKEN=******"),
         "the child gets it: {out}"
     );
+    assert!(!out.contains("s3cr3t-value"), "{out}");
     assert!(out.contains("AXIOM_UNSET unset"));
     // The program printed it, so redaction is the only defence here: the
     // snapshot never contains configured values, and redacts the output.

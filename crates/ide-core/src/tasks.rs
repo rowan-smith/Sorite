@@ -59,7 +59,9 @@ pub struct TaskLimits {
 impl Default for TaskLimits {
     fn default() -> Self {
         Self {
-            max_running: 2,
+            // Four: a compound run (Phase 3 018) keeps a few services
+            // running together.
+            max_running: 4,
             max_queued: 8,
             output_bytes: 1 << 20,
             max_line_bytes: 8 * 1024,
@@ -732,6 +734,12 @@ impl Ide {
             .task_config(task)
             .cloned()
             .ok_or_else(|| format!("unknown task `{task}`"))?;
+        self.run_task_config(config)
+    }
+
+    /// Queue a task that is not in the task list (a run configuration's
+    /// step), with the same checks as [`Ide::run_task`].
+    pub(crate) fn run_task_config(&mut self, config: TaskConfig) -> Result<RunId, String> {
         // A project's task runs in (and is authorised by) the root that owns
         // the project; a custom task is relative to the primary root.
         let home = self.task_home(&config).ok_or("no workspace is open")?;
@@ -1152,6 +1160,45 @@ impl Ide {
                 .unwrap_or_default(),
             project: Some(project.id.clone()),
             request: DebugRequest::Launch { program, args },
+        };
+        provider.debug_plan(&config).map_err(|e| e.to_string())
+    }
+
+    /// Tasks that may run at once.
+    pub(crate) fn max_running_tasks(&self) -> usize {
+        self.tasks.limits.max_running
+    }
+
+    /// A debugger plan to attach to process `process` with the debug
+    /// provider of `project`. Needs workspace execution trust.
+    pub fn debug_attach_plan(&self, project: &str, process: u32) -> Result<LaunchPlan, String> {
+        let Some(report) = self.current_or_stale_projects() else {
+            return Err("projects have not been discovered yet".into());
+        };
+        let project = report
+            .projects
+            .iter()
+            .find(|p| p.id == project)
+            .ok_or_else(|| format!("unknown project `{project}`"))?;
+        let owner = self
+            .owner_root(&project.root)
+            .map(|r| r.root().to_path_buf())
+            .ok_or("the project is outside the open folders")?;
+        self.authorize_in(Permission::WorkspaceExecution, &owner)?;
+        let provider = self
+            .languages
+            .get(&project.language)
+            .and_then(|l| l.providers.get(ProviderRole::Debug))
+            .and_then(|id| self.providers.get(id))
+            .ok_or_else(|| format!("no debug provider for {}", project.language))?;
+        let config = DebugConfig {
+            toolchain: project.toolchain.clone(),
+            tools: self.resolved_tools(&project.language, Some(project)),
+            name: format!("process {process}"),
+            project: Some(project.id.clone()),
+            request: DebugRequest::Attach {
+                process_id: process,
+            },
         };
         provider.debug_plan(&config).map_err(|e| e.to_string())
     }
@@ -1802,17 +1849,29 @@ fn read_stream(run: &RunShared, stream: OutputStream, mut reader: Box<dyn Read +
     let mut line: Vec<u8> = Vec::new();
     let max = run.limits.max_line_bytes;
     let mut last_wake = Instant::now();
+    let secrets = secret_values(run);
+    let mut held: Vec<u8> = Vec::new();
     loop {
         let n = match reader.read(&mut buf) {
             Ok(0) | Err(_) => break,
             Ok(n) => n,
         };
         let chunk = &buf[..n];
-        {
+        if secrets.is_empty() {
             let mut inner = lock(&run.inner);
             match stream {
                 OutputStream::Stdout => inner.stdout.push(chunk),
                 OutputStream::Stderr => inner.stderr.push(chunk),
+            }
+        } else {
+            // Kept line by line so a secret value is masked before it is
+            // stored (a line longer than the line limit is kept in parts).
+            for &b in chunk {
+                held.push(b);
+                if b == b'\n' || held.len() >= max {
+                    keep_masked(run, stream, &held, &secrets);
+                    held.clear();
+                }
             }
         }
         // Totals moved; the wake below is coalesced.
@@ -1831,14 +1890,63 @@ fn read_stream(run: &RunShared, stream: OutputStream, mut reader: Box<dyn Read +
             notify(run);
         }
     }
+    if !held.is_empty() {
+        keep_masked(run, stream, &held, &secrets);
+    }
     if !line.is_empty() {
         parse_line(run, stream, &line);
     }
     notify(run);
 }
 
+/// Values of the run's secret variables worth masking (four bytes or
+/// more: shorter ones would mask ordinary text).
+fn secret_values(run: &RunShared) -> Vec<Vec<u8>> {
+    run.config
+        .env
+        .iter()
+        .filter(|v| v.secret && v.value.len() >= 4)
+        .map(|v| v.value.as_bytes().to_vec())
+        .collect()
+}
+
+/// `text` with every secret value replaced by `******`.
+fn mask_bytes(text: &[u8], secrets: &[Vec<u8>]) -> Vec<u8> {
+    let mut out = text.to_vec();
+    for secret in secrets {
+        let mut masked = Vec::with_capacity(out.len());
+        let mut i = 0;
+        while i < out.len() {
+            if out[i..].starts_with(secret) {
+                masked.extend_from_slice(b"******");
+                i += secret.len();
+            } else {
+                masked.push(out[i]);
+                i += 1;
+            }
+        }
+        out = masked;
+    }
+    out
+}
+
+fn keep_masked(run: &RunShared, stream: OutputStream, bytes: &[u8], secrets: &[Vec<u8>]) {
+    let masked = mask_bytes(bytes, secrets);
+    let mut inner = lock(&run.inner);
+    match stream {
+        OutputStream::Stdout => inner.stdout.push(&masked),
+        OutputStream::Stderr => inner.stderr.push(&masked),
+    }
+}
+
 fn parse_line(run: &RunShared, stream: OutputStream, line: &[u8]) {
-    let text = String::from_utf8_lossy(line);
+    let secrets = secret_values(run);
+    let line = if secrets.is_empty() {
+        std::borrow::Cow::Borrowed(line)
+    } else {
+        std::borrow::Cow::Owned(mask_bytes(line, &secrets))
+    };
+    let text = String::from_utf8_lossy(&line);
     let text = text.strip_suffix('\r').unwrap_or(&text);
     let mut items = Vec::new();
     // Provider code: a panic loses this line's results, not the run.

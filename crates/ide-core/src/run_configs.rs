@@ -30,12 +30,16 @@ pub(crate) struct RunConfigState {
     secrets: Secrets,
     /// The primary folder, keying the private entry.
     primary: Option<PathBuf>,
-    entries: Vec<Entry>,
+    pub(crate) entries: Vec<Entry>,
     /// Problems with whole files.
     file_issues: Vec<(PathBuf, Issue)>,
     /// Problems with the private files (kept across reloads).
     private_issues: Vec<(PathBuf, Issue)>,
     loaded: bool,
+    pub(crate) sessions: Vec<crate::run_sessions::RunSession>,
+    pub(crate) next_session: u64,
+    /// The most recent start, for Rerun.
+    pub(crate) last: Option<(String, crate::run_sessions::RunMode)>,
 }
 
 impl RunConfigState {
@@ -51,7 +55,14 @@ impl RunConfigState {
             file_issues: Vec::new(),
             private_issues: Vec::new(),
             loaded: false,
+            sessions: Vec::new(),
+            next_session: 1,
+            last: None,
         }
+    }
+
+    pub(crate) fn secret(&self, name: &str) -> Option<&str> {
+        self.secrets.get(name)
     }
 
     fn workspace(&self) -> PrivateWorkspace {

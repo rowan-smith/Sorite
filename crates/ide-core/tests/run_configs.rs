@@ -311,3 +311,277 @@ fn a_link_is_neither_read_nor_written() {
         assert_eq!(fs::read_to_string(&outside).unwrap(), SHARED);
     }
 }
+
+// ---- running ------------------------------------------------------------------
+
+use ide_core::run_sessions::{ComponentState, RunMode, RunSessionId};
+use ide_core::runconfig::{Component, Readiness};
+
+fn fake_proc() -> PathBuf {
+    let exe = std::env::current_exe().unwrap();
+    let dir = exe.parent().unwrap().parent().unwrap();
+    let path = dir.join(format!("ide-fake-proc{}", std::env::consts::EXE_SUFFIX));
+    if !path.exists() {
+        let status = std::process::Command::new(env!("CARGO"))
+            .args(["build", "-p", "ide-process", "--bin", "ide-fake-proc"])
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+    path
+}
+
+/// A private configuration running the fake process with `args`.
+fn fake(id: &str, args: &[&str]) -> RunConfiguration {
+    let mut config = custom(id, &fake_proc().to_string_lossy());
+    config.args = args.iter().map(|a| a.to_string()).collect();
+    config
+}
+
+fn states(ide: &Ide, id: &RunSessionId) -> Vec<ComponentState> {
+    ide.run_session(id)
+        .unwrap()
+        .components
+        .iter()
+        .map(|c| c.state.clone())
+        .collect()
+}
+
+fn wait_until(ide: &mut Ide, what: &str, mut done: impl FnMut(&Ide) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !done(ide) {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        ide.poll(Instant::now());
+        ide.wait_for_background(Duration::from_millis(20));
+    }
+}
+
+fn trusted(f: &Fixture) -> Ide {
+    let mut ide = open(f);
+    ide.set_workspace_trust(true).unwrap();
+    ide
+}
+
+#[test]
+fn a_configuration_runs_through_the_task_lifecycle_with_its_secret_masked_in_the_preview() {
+    let f = fixture(None);
+    let mut ide = trusted(&f);
+    let mut config = fake("env", &["getenv", "DB_PASSWORD", "MODE"]);
+    config.env = vec![
+        EnvEntry::secret("DB_PASSWORD", "db"),
+        EnvEntry::text("MODE", "dev"),
+    ];
+    ide.save_run_configuration(config, Scope::Private, None)
+        .unwrap();
+    assert!(
+        ide.start_run_configuration("env", RunMode::Run)
+            .unwrap_err()
+            .contains("`db`"),
+        "a missing secret refuses at the start"
+    );
+    ide.set_run_secret("db", Some("hunter2".into())).unwrap();
+
+    let preview = ide.run_configuration_preview("env", RunMode::Run).unwrap();
+    let env = &preview.components[0].env;
+    assert!(env.contains(&("DB_PASSWORD".into(), "••••••".into())));
+    assert!(env.contains(&("MODE".into(), "dev".into())));
+    assert!(!format!("{preview:?}").contains("hunter2"));
+
+    // Debug does not apply to a custom command.
+    let err = ide
+        .start_run_configuration("env", RunMode::Debug)
+        .unwrap_err();
+    assert!(err.contains("cannot be debugged"), "{err}");
+
+    let session = ide.start_run_configuration("env", RunMode::Run).unwrap();
+    wait_until(&mut ide, "exit", |ide| {
+        ide.run_session(&session).unwrap().is_finished()
+    });
+    assert_eq!(states(&ide, &session), [ComponentState::Exited]);
+    let run = ide.run_session(&session).unwrap().components[0].runs[0];
+    let out = ide
+        .task_output(run, ide_core::languages::provider::OutputStream::Stdout)
+        .unwrap();
+    assert!(out.contains("MODE=dev"), "{out}");
+    assert!(out.contains("DB_PASSWORD="), "{out}");
+    assert!(
+        !out.contains("hunter2"),
+        "the secret is masked in kept output: {out}"
+    );
+}
+
+#[test]
+fn untrusted_folders_and_unresolvable_toolchains_refuse_before_anything_starts() {
+    let f = fixture(None);
+    let mut ide = open(&f);
+    ide.save_run_configuration(fake("a", &["exit", "0"]), Scope::Private, None)
+        .unwrap();
+    assert!(
+        ide.start_run_configuration("a", RunMode::Run).is_err(),
+        "untrusted"
+    );
+    assert!(ide.task_runs().is_empty());
+    assert!(ide.run_selection().unwrap().run_disabled.is_some());
+
+    ide.set_workspace_trust(true).unwrap();
+    let mut pinned = fake("b", &["exit", "0"]);
+    pinned.toolchain = Some("node>=999".into());
+    ide.save_run_configuration(pinned, Scope::Private, None)
+        .unwrap();
+    let err = ide.start_run_configuration("b", RunMode::Run).unwrap_err();
+    assert!(err.contains("node>=999"), "{err}");
+    assert!(ide.task_runs().is_empty());
+    let preview = ide.run_configuration_preview("b", RunMode::Run).unwrap();
+    assert!(!preview.components[0].notes.is_empty());
+}
+
+#[test]
+fn a_compound_starts_in_order_waits_for_readiness_and_stops_only_its_own_runs() {
+    let f = fixture(None);
+    let mut ide = trusted(&f);
+    let api = fake(
+        "api",
+        &[
+            "script",
+            "out:starting",
+            "sleep:300",
+            "out:Now listening",
+            "sleep:60000",
+        ],
+    );
+    let web = fake("web", &["sleep"]);
+    let mut both = RunConfiguration::new("both", "Both", RunKind::Compound);
+    both.components = vec![
+        Component {
+            configuration: "api".into(),
+            after: Vec::new(),
+            ready: Readiness::Output("Now listening".into()),
+        },
+        Component {
+            configuration: "web".into(),
+            after: vec!["api".into()],
+            ready: Readiness::Started,
+        },
+    ];
+    for c in [api, web, both] {
+        ide.save_run_configuration(c, Scope::Private, None).unwrap();
+    }
+    // An unrelated task the session must not touch.
+    ide.save_run_configuration(fake("other", &["sleep"]), Scope::Private, None)
+        .unwrap();
+    let other = ide.start_run_configuration("other", RunMode::Run).unwrap();
+
+    let session = ide.start_run_configuration("both", RunMode::Run).unwrap();
+    assert_eq!(
+        states(&ide, &session)[1],
+        ComponentState::Waiting,
+        "the frontend waits for the API"
+    );
+    wait_until(&mut ide, "the API to be ready", |ide| {
+        states(ide, &session)[0] == ComponentState::Ready
+    });
+    wait_until(&mut ide, "the frontend to start", |ide| {
+        states(ide, &session)[1] == ComponentState::Ready
+    });
+
+    ide.stop_run_session(&session).unwrap();
+    wait_until(&mut ide, "the runs to stop", |ide| {
+        ide.run_session(&session)
+            .unwrap()
+            .components
+            .iter()
+            .flat_map(|c| &c.runs)
+            .all(|r| ide.task_run(*r).is_some_and(|v| v.state.is_finished()))
+    });
+    assert_eq!(
+        states(&ide, &session),
+        [ComponentState::Cancelled, ComponentState::Cancelled]
+    );
+    let other_run = ide.run_session(&other).unwrap().components[0].runs[0];
+    assert!(
+        ide.task_run(other_run).unwrap().state.is_active(),
+        "a run the session does not own keeps running"
+    );
+
+    // Rerun starts the compound again as a new session.
+    let again = ide.rerun_session(&session).unwrap();
+    assert_ne!(again, session);
+    ide.stop_run_session(&again).unwrap();
+    ide.stop_run_session(&other).unwrap();
+}
+
+#[test]
+fn a_failing_component_shows_partial_failure_and_cancels_what_waits_for_it() {
+    let f = fixture(None);
+    let mut ide = trusted(&f);
+    let mut both = RunConfiguration::new("both", "Both", RunKind::Compound);
+    both.components = vec![
+        Component {
+            configuration: "migrate".into(),
+            after: Vec::new(),
+            ready: Readiness::Exited,
+        },
+        Component {
+            configuration: "api".into(),
+            after: vec!["migrate".into()],
+            ready: Readiness::Started,
+        },
+        Component {
+            configuration: "docs".into(),
+            after: Vec::new(),
+            ready: Readiness::Started,
+        },
+    ];
+    for c in [
+        fake("migrate", &["exit", "3"]),
+        fake("api", &["sleep"]),
+        fake("docs", &["script", "sleep:200", "exit:0"]),
+        both,
+    ] {
+        ide.save_run_configuration(c, Scope::Private, None).unwrap();
+    }
+    let session = ide.start_run_configuration("both", RunMode::Run).unwrap();
+    wait_until(&mut ide, "the session to finish", |ide| {
+        ide.run_session(&session).unwrap().is_finished()
+    });
+    let states = states(&ide, &session);
+    assert!(
+        matches!(&states[0], ComponentState::Failed(why) if why.contains("exit code 3")),
+        "{states:?}"
+    );
+    assert_eq!(states[1], ComponentState::Cancelled, "never started");
+    assert_eq!(
+        states[2],
+        ComponentState::Exited,
+        "independent components finish"
+    );
+    assert!(
+        ide.run_session(&session).unwrap().components[1]
+            .runs
+            .is_empty()
+    );
+    let summary = ide.run_session(&session).unwrap().summary();
+    assert!(summary.contains("1 failed"), "{summary}");
+}
+
+#[test]
+fn steps_before_run_in_order_and_a_failing_step_stops_the_start() {
+    let f = fixture(None);
+    let mut ide = trusted(&f);
+    let mut main = fake("main", &["exit", "0"]);
+    main.before = vec!["prep".into(), "check".into()];
+    for c in [
+        fake("prep", &["exit", "0"]),
+        fake("check", &["exit", "1"]),
+        main,
+    ] {
+        ide.save_run_configuration(c, Scope::Private, None).unwrap();
+    }
+    let session = ide.start_run_configuration("main", RunMode::Run).unwrap();
+    wait_until(&mut ide, "the session to finish", |ide| {
+        ide.run_session(&session).unwrap().is_finished()
+    });
+    let component = &ide.run_session(&session).unwrap().components[0];
+    assert_eq!(component.runs.len(), 2, "prep and check ran; main did not");
+    assert!(matches!(&component.state, ComponentState::Failed(why) if why.starts_with("check")));
+}

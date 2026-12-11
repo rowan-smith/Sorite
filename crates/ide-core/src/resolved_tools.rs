@@ -272,6 +272,46 @@ impl Ide {
 }
 
 impl Ide {
+    /// Resolve a run configuration's toolchain requirement (`tool` or
+    /// `tool>=version`, Phase 3 018) through the shared toolchain service:
+    /// the installation chosen (described) and the variables that put it
+    /// first (`PATH` holds only its folder; the caller prepends it).
+    /// Nothing runs: the discovery snapshot or a quick one is used.
+    pub fn run_toolchain(
+        &self,
+        requirement: &str,
+    ) -> Result<(String, Vec<(String, String)>), String> {
+        let (tool, constraint) = runtime_requirement(requirement);
+        let ecosystems: Vec<String> = super::tool_discovery::all_probes()
+            .iter()
+            .filter(|p| p.set.tools.iter().any(|t| t.id == tool))
+            .map(|p| p.ecosystem().to_owned())
+            .collect();
+        if ecosystems.is_empty() {
+            return Err(format!("no toolchain probe knows the tool `{tool}`"));
+        }
+        let (snapshot, _) = self.snapshot_for(&ecosystems);
+        let requirement = Requirement {
+            tool: tool.to_owned(),
+            role: Role::Service,
+            constraint,
+            source: RequirementSource::service("run configuration"),
+            architecture: None,
+        };
+        let resolution = resolve(&requirement, &snapshot, None);
+        let chosen = resolution
+            .chosen()
+            .ok_or_else(|| resolution.explanation.clone())?;
+        let described = format!(
+            "{} {} ({})",
+            chosen.tool,
+            chosen.version.as_deref().unwrap_or("unknown version"),
+            chosen.executable.display()
+        );
+        let variables = self.service_environment(&resolution).unwrap_or_default();
+        Ok((described, variables))
+    }
+
     /// Every tool id the probes describe, with its ecosystem, for setting
     /// an override (bounded by the bundled probe sets).
     pub fn known_tools(&self) -> Vec<(String, String)> {

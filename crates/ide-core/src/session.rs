@@ -2579,6 +2579,10 @@ impl Ide {
         self.toolchains_tick(&mut events);
         self.managed_tick();
         self.requirements_tick(&mut events);
+        // Run sessions move on from task and debug results.
+        if self.run_sessions_active() {
+            self.sync_run_sessions();
+        }
         // After tasks, version control and installs took their results.
         if self.notifications_running() {
             self.sync_operation_notifications();
@@ -3283,6 +3287,7 @@ impl Ide {
             self.recovery_deadline(),
             self.watch.next_deadline(),
             self.vcs.next_deadline(),
+            self.run_sessions_deadline(),
             self.ai
                 .as_ref()
                 .and_then(|ai| ai.next_deadline(Instant::now())),
