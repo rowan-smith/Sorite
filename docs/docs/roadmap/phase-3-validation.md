@@ -1950,3 +1950,37 @@ Native frontend request for NF-016. `ide_terminal::ScreenSnapshot` gains `styles
 - **Extended CI 48789324884** (`41b0c5a`): everything passed except one real-toolchain test, `java_debug_stops_inspects_and_passes_arguments_through_jdt_ls` (passed in 48782407025 and 48786373583): JDT LS did not answer a `workspace/executeCommand` within the 10 s request timeout on a cold workspace, so the debug start failed before the loopback check. Server commands can wait for a project import, so they now have their own timeout, `ResourcePolicy::command_timeout` (60 s, never shorter than the request timeout); other requests keep 10 s, and the scheduled wakeup follows each request's own deadline. Test: `server_commands_wait_longer_than_other_requests` (the fake server's `--delay` now covers commands).
 - **Extended CI 48794614805** (`856852a`): green. Rust on Linux, macOS and Windows, the real toolchains (Java, Node, C#, lldb-dap, debugpy), the WebView candidates on three platforms, the .NET jobs, docs, licences, the unsafe boundary check and `CI result` all passed. This covers NF-R13 to NF-R17, the IntelliJ keymap and the fixes above.
 
+
+## 020 — Predictive debugging across six ecosystems
+
+**Result:** done in the core and the language crates; the native prediction view waits for the Debugger workspace after NF-018, as the unified-UI amendment says. Java, JavaScript/TypeScript and C/C++ now predict alongside Rust, C# and Python, each with its own conservative interpreter, and each is checked against what the real runtime does. Design: [Predictive debugging](../architecture/prediction.md).
+
+**Commits:** `118ef11` (Java), `aab3c9c` and `4fffa2c` (JavaScript and TypeScript), `67bc7a0` (C and C++), then the close-out (this change).
+
+### What was built
+
+- **`sorite.java/predict`** (`ide-lang-java/src/predict.rs`). `byte`, `short`, `int`, `long`, `boolean`, `null`. Java's integer arithmetic is fully defined, so overflow wraps, `MIN / -1` is `MIN`, shift distances are masked, casts and compound assignment narrow, `int` constants narrow when they fit, and `/ 0` or `% 0` proves `ArithmeticException`. A no-argument `String` instance method on a `null` local proves `NullPointerException` (arguments are evaluated before the null check, so only no-argument calls are claimed; a static method called through `null` does not throw, so only known instance methods are listed).
+- **`sorite.javascript/predict`** (`ide-lang-javascript/src/predict.rs`, JavaScript, TypeScript and TSX grammars by file extension). A `number` is held only while it is an integer a double represents exactly (new `IntType::Number`, magnitude at most 2^53); a fraction, `-0`, `Infinity`, `NaN` or a result past 2^53 stops the prediction. Bitwise operators and shifts use ToInt32/ToUint32 and are exact. Strict equality, loose equality only between one type or with `null`; any coercion stops it. `&&`, `||`, `??` and logical assignment return an operand. `let`/`const` have block scopes and a temporal dead zone; assigning a name declared `const` anywhere in the function is not predicted. Reading a property of a `null` local proves `TypeError` with V8's message. Generators, class static blocks and `with` are not plain code.
+- **`sorite.cpp/predict`** (`ide-lang-cpp/src/predict.rs`, C grammar for `.c`, C++ otherwise). The integer promotions and usual arithmetic conversions decide every operation (`-1 < 1u` is false). Unsigned arithmetic wraps. Signed overflow, division by zero, `MIN / -1`, bad shift counts, shifting negative values, reading an uninitialised local, converting an out-of-range value to a signed type and falling off the end of a non-void function stop with "undefined behaviour" or "implementation-defined". Nothing proves a crash, so C and C++ never predict a failure. `long` and `size_t` take this computer's sizes (shown as an assumption). Macros defined in the file, `static` and `volatile` locals, pointers and references stop it.
+- **Shared.** `IntType::Number` in `ide-language-api`. Manifests bind the three providers. The core is unchanged: scheduling, source matching, validity and cancellation (task 017 of Phase 2) apply as they are.
+- **Inspection.** java-debug calls `toString()` and js-debug may run getters to show values, so their debug providers keep `locals_without_side_effects: false` and prediction waits for the person to open **Locals**; lldb-dap and GDB list locals at once.
+
+### Tests
+
+| Requirement | Evidence |
+|---|---|
+| Truth tables per language | `ide-lang-java` 10, `ide-lang-javascript` 8, `ide-lang-cpp` 6 unit tests (overflow, division, shifts, literals, conversions, scopes, `null`, unsupported syntax, debugger value validation) |
+| Predictions match the real runtime | `predict_real` (opt-in, real-toolchains CI job): 34 Java functions on a real JVM, 27 JavaScript functions on Node.js (including the `TypeError` message), 22 C++ functions and a C one compiled with `-fsanitize=undefined -fno-sanitize-recover=all`: every predicted value or exception matches |
+| Stepped execution follows the prediction | `debug_real lldb_dap_cpp_predictions_match_the_run` (a call is unknown; assignment, branch and return predicted, then the real steps follow; the division by zero is predicted unknown and never run). `javascript_real js_debug_predictions_match_the_run` (the same through js-debug, then the predicted `TypeError` is observed). Existing Rust, Python and C# stepped tests now share the helper with an optional failure |
+| No state change, stale, frame and resume invalidation | Unchanged core tests `prediction.rs` (5) and the stepped tests (same stop, suspend generation and values after predicting; hidden on resume and at the end) |
+| AI disabled | `prediction_follows_the_stop_and_asks_the_debugger_nothing` now asserts that no AI is configured |
+
+Local runs: `ide-lang-java`, `ide-lang-javascript`, `ide-lang-cpp`, `ide-language-api` tests pass; `predict_real` in all three crates passes here (JDK 21, Node 22, GCC with UBSan); `debug_real` `lldb_dap_cpp_predictions_match_the_run` and `lldb_dap_predictions_match_the_run` pass (lldb-dap 18); `ide-core` `prediction`, `extensions`, `languages` pass; clippy `-D warnings` on the workspace and `cargo fmt` clean. Not run here: js-debug (the downloaded adapter may not run in this environment), so `js_debug_predictions_match_the_run` runs in CI only.
+
+### Limits
+
+- **Java is not compared step by step.** java-debug 0.53.1 is refused (it listens on every interface, 019 amendments), so Java predictions are checked against a real JVM instead. The stepped comparison comes with a java-debug release that has the loopback fix (P4-026).
+- Build flags are not read: C and C++ `-fwrapv` and `-ftrapv`, Rust `overflow-checks` and C# `CheckForOverflowUnderflow` leave overflow unknown. C++20's defined shifts of negative values are still treated as unknown.
+- JavaScript in browsers (`pwa-chrome`) is not read yet: browser debugging is provisional (P4-026).
+- Integers, booleans and `null` only: strings, floats, objects, collections and `char` stay opaque in every language.
+- **Unified UI:** the prediction section of the native Debugger workspace and the inline editor notes come with the Debugger workspace after NF-018 (U8, U14); observed, predicted and AI-hypothesis values stay distinct through tokens. The WebView keeps its existing display and is not extended.

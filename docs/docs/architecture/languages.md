@@ -34,7 +34,7 @@ Language-specific behaviour lives in **providers**: trusted code compiled into t
 | Semantic | → `SemanticConfig` (server, capabilities) | `sorite.rust/rust-analyzer`, `sorite.csharp/csharp-ls`, `sorite.python/pyright` |
 | Tasks | Project → `TaskDescriptor` (action: build, check, restore, run, test) → `TaskPlan`: typed `Invocation` (program, args, cwd, env) and an `OutputParser` ([tasks](./tasks.md)) | `sorite.rust/cargo`, `sorite.csharp/dotnet`, `sorite.python/tasks` |
 | Debug | `DebugConfig` → `LaunchPlan` (adapter invocation, `adapterID`, the adapter's own launch arguments, and its transport: stdio, a loopback server, or started by the language server) | `sorite.rust/lldb-dap`, `sorite.csharp/netcoredbg`, `sorite.python/debugpy`, `sorite.cpp/native-debug`, `sorite.java/debug`, `sorite.javascript/debug` ([debugging](./debugging.md)) |
-| Prediction | Stop (source, paused line, typed locals, limits) → `PredictResult` (values, conditions, unreachable branches, return or failure, or where and why it stops); validates the debugger's values per adapter | `sorite.rust/predict`, `sorite.csharp/predict`, `sorite.python/predict` ([predictive debugging](./prediction.md)) |
+| Prediction | Stop (source, paused line, typed locals, limits) → `PredictResult` (values, conditions, unreachable branches, return or failure, or where and why it stops); validates the debugger's values per adapter | `sorite.rust/predict`, `sorite.csharp/predict`, `sorite.python/predict`, `sorite.java/predict`, `sorite.javascript/predict`, `sorite.cpp/predict` ([predictive debugging](./prediction.md)) |
 | AI context | id reserved | none yet (tasks 008/019) |
 
 Rules every provider follows:
@@ -180,7 +180,7 @@ CMake, Meson and Make projects, compile databases and loose sources (crate `ide-
 
 Set up: install a compiler, CMake or Meson (with Ninja) and clangd from your system packages, the Xcode command line tools on macOS, or Visual Studio Build Tools with the C++ workload on Windows. Run the Debug configure once so clangd and discovery get the exact model; a successful configure makes discovery run again.
 
-Limits: Conan and vcpkg come later (028, 029). MSVC builds use CMake's Visual Studio generator; Sorite does not create a Developer Command Prompt environment, so Ninja with `cl` needs one started by the user. Make targets are offered as written; what they build is known only to Make, so they report no artifacts. Native register and assembly views come in 024; prediction for C and C++ is not offered (undefined behaviour, aliasing and uninitialised memory would have to stop it).
+Limits: Conan and vcpkg come later (028, 029). MSVC builds use CMake's Visual Studio generator; Sorite does not create a Developer Command Prompt environment, so Ninja with `cl` needs one started by the user. Make targets are offered as written; what they build is known only to Make, so they report no artifacts. Native register and assembly views come in 024; C and C++ prediction reports undefined and implementation-defined behaviour as unknown ([predictive debugging](./prediction.md)).
 
 :::info Tested versions
 GCC 13.3, Clang 18, CMake 3.28, Ninja, Meson 1.3, GoogleTest 1.14, clangd 18 and lldb-dap 18 on Linux. The GDB plan, MSVC and macOS paths are unit-tested only.
