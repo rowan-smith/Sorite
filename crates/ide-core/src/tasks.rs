@@ -774,6 +774,7 @@ impl Ide {
         };
         let id = RunId(self.tasks.next_run);
         self.tasks.next_run += 1;
+        let title = config.label.clone();
         let limits = self.tasks.limits.clone();
         let run = Arc::new(RunShared {
             id,
@@ -806,6 +807,21 @@ impl Ide {
         self.tasks.runs.push_back(run);
         self.tasks.queue.push_back(id);
         self.start_queued_tasks();
+        let mut spec = crate::notifications::NotificationSpec::new(
+            crate::notifications::NotificationLevel::Info,
+            crate::notifications::NotificationSource::Subsystem("tasks"),
+            title,
+            "Running",
+        );
+        spec.progress = Some(crate::notifications::NotificationProgress {
+            fraction: None,
+            cancellable: true,
+        });
+        spec.target = Some(crate::notifications::NotificationTarget::View(
+            "tasks".into(),
+        ));
+        spec.awaited = true;
+        self.notify_operation(spec, Some(crate::notifications::Operation::Task(id)));
         Ok(id)
     }
 
