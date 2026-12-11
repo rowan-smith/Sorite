@@ -391,23 +391,28 @@ mod windows {
     }
 
     #[test]
-    fn a_change_through_a_handle_without_read_control_is_set_or_an_error() {
+    fn a_change_through_a_handle_without_read_control_never_claims_success_falsely() {
         use std::os::windows::fs::OpenOptionsExt;
-        // WRITE_DAC without READ_CONTROL: the list can be set, and if it
-        // cannot be read back `restrict` must fail rather than assume it
-        // worked.
+        // WRITE_DAC without READ_CONTROL. Windows runners differ: owner
+        // rights may let the list be set and read back (then `restrict`
+        // succeeds), or `SetSecurityInfo` may need to read the descriptor
+        // and fail. The invariant is that `restrict` never reports success
+        // unless the file is owner-only afterwards.
         let dir = tempfile::tempdir().unwrap();
         let path = file_with(dir.path(), "s.toml", b"x");
         let file = fs::OpenOptions::new()
             .access_mode(0x0004_0000)
             .open(&path)
             .unwrap();
-        // Windows may still let the owner read the list back through this
-        // handle (owner rights), and then `restrict` succeeds; either way
-        // the list was set, and success never comes without it.
-        let _ = restrict(&file);
+        let result = restrict(&file);
         drop(file);
-        assert!(is_owner_only(&path).unwrap());
+        let private = is_owner_only(&path).unwrap();
+        match result {
+            Ok(()) => assert!(private, "success without an owner-only list"),
+            Err(err) => {
+                eprintln!("refused through a WRITE_DAC-only handle: {err} (owner-only: {private})")
+            }
+        }
     }
 
     #[test]

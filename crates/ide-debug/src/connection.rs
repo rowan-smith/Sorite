@@ -28,7 +28,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
-use ide_process::framing::{FrameLimits, read_frame};
+use ide_process::framing::{FrameError, FrameLimits, read_frame};
 use ide_process::{
     EnvPolicy, ExitReport, Input, OutputMode, Owner, ProcessHandle, ProcessSpec, Supervisor,
 };
@@ -128,6 +128,10 @@ pub enum Incoming {
     /// The stream ended (`None`) or broke (`Some(reason)`); nothing more
     /// will arrive.
     Closed(Option<String>),
+    /// The stream ended partway through a message; nothing more will
+    /// arrive. Kept apart from other breakage because an adapter that
+    /// dies while tearing down after the program exited is not a failure.
+    Truncated,
 }
 
 pub(crate) type Waker = Arc<dyn Fn() + Send + Sync>;
@@ -277,6 +281,7 @@ impl Connection {
                 loop {
                     let item = match read_frame(&mut reader, &frame_limits) {
                         Ok(None) => Incoming::Closed(None),
+                        Err(FrameError::Truncated) => Incoming::Truncated,
                         Err(err) => Incoming::Closed(Some(err.to_string())),
                         Ok(Some(bytes)) => match Message::parse(&bytes) {
                             Err(err) => Incoming::Closed(Some(err.to_string())),
@@ -304,7 +309,7 @@ impl Connection {
                             Ok(message) => Incoming::Message(message),
                         },
                     };
-                    let closed = matches!(item, Incoming::Closed(_));
+                    let closed = matches!(item, Incoming::Closed(_) | Incoming::Truncated);
                     if incoming_tx.send(item).is_err() {
                         return;
                     }
