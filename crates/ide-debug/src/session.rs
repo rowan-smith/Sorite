@@ -54,6 +54,14 @@ pub struct Limits {
     pub max_breakpoints_per_source: usize,
     pub console_lines: usize,
     pub console_line_bytes: usize,
+    /// Console expressions waiting for an answer at once.
+    pub max_console_evaluations: usize,
+    /// Loaded sources kept (the adapter's list and `loadedSource` events).
+    pub max_loaded_sources: usize,
+    /// Sources fetched by reference (generated or decompiled code) kept at
+    /// once, and bytes kept of each.
+    pub max_sources: usize,
+    pub max_source_bytes: usize,
     /// Between asking politely and killing the adapter's process tree.
     pub stop_grace: Duration,
 }
@@ -78,6 +86,10 @@ impl Default for Limits {
             max_breakpoints_per_source: 256,
             console_lines: 2_000,
             console_line_bytes: 4_096,
+            max_console_evaluations: 8,
+            max_loaded_sources: 5_000,
+            max_sources: 16,
+            max_source_bytes: 4 * 1024 * 1024,
             stop_grace: Duration::from_secs(3),
         }
     }
@@ -154,6 +166,7 @@ pub struct Capabilities {
     pub log_points: bool,
     pub function_breakpoints: bool,
     pub data_breakpoints: bool,
+    pub loaded_sources: bool,
 }
 
 impl Capabilities {
@@ -170,6 +183,7 @@ impl Capabilities {
             log_points: flag("supportsLogPoints"),
             function_breakpoints: flag("supportsFunctionBreakpoints"),
             data_breakpoints: flag("supportsDataBreakpoints"),
+            loaded_sources: flag("supportsLoadedSourcesRequest"),
             exception_filters: body
                 .get("exceptionBreakpointFilters")
                 .and_then(Value::as_array)
@@ -235,6 +249,18 @@ pub struct StopInfo {
     pub all_threads: bool,
 }
 
+/// How the adapter asks for a frame to be shown.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FrameHint {
+    #[default]
+    Normal,
+    /// Not a frame: a boundary such as an `await` between an async
+    /// function and what scheduled it. It cannot be selected.
+    Label,
+    /// Library or runtime code, shown dimmed.
+    Subtle,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Frame {
     pub id: i64,
@@ -242,8 +268,43 @@ pub struct Frame {
     pub path: Option<PathBuf>,
     /// Source name when there is no path (for example generated code).
     pub source_name: Option<String>,
+    /// The adapter serves this frame's source itself
+    /// ([`Session::load_source`]); for code with no file on disk.
+    pub source_reference: Option<i64>,
     pub line: u32,
     pub column: u32,
+    pub hint: FrameHint,
+}
+
+/// A source the debuggee has loaded (a script, a module).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoadedSource {
+    pub name: String,
+    pub path: Option<PathBuf>,
+    /// Served by the adapter ([`Session::load_source`]) when there is no
+    /// file.
+    pub reference: Option<i64>,
+}
+
+/// The text of a source served by the adapter. Read-only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SourceText {
+    Loading,
+    Loaded {
+        text: String,
+        /// Longer than [`Limits::max_source_bytes`]; the rest is not kept.
+        truncated: bool,
+    },
+    Failed(String),
+}
+
+/// The debuggee, as the adapter's `process` event describes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProcessInfo {
+    pub name: String,
+    pub pid: Option<u32>,
+    /// `launch`, `attach` or `attachForSuspendedLaunch`.
+    pub start_method: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -306,8 +367,14 @@ pub struct Watch {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConsoleLine {
+    /// The adapter's output category (`console`, `stdout`, `stderr`,
+    /// `important`), or for an expression typed in the console `input`
+    /// (what was typed), `result` and `error`.
     pub category: String,
     pub text: String,
+    /// A `result` with children: expand it with [`Session::expand`] while
+    /// the stop it was evaluated in lasts; 0 otherwise.
+    pub reference: i64,
 }
 
 /// Where an observed value came from.
@@ -377,6 +444,9 @@ enum Pending {
     Scopes { suspend: u64, frame: i64 },
     Variables { suspend: u64, reference: i64 },
     Evaluate { suspend: u64, watch: u64 },
+    ConsoleEvaluate { suspend: u64 },
+    LoadedSources,
+    Source { reference: i64 },
     ExceptionInfo { suspend: u64 },
     Resume,
     Pause,
@@ -419,6 +489,8 @@ pub struct Session {
     /// Exception filters turned on; `None` for the adapter's defaults.
     exception_filters: Option<Vec<String>>,
     threads: Vec<Thread>,
+    /// The thread chosen to inspect, when not the one that stopped.
+    selected_thread: Option<i64>,
     stop: Option<StopInfo>,
     frames: Vec<Frame>,
     total_frames: Option<usize>,
@@ -432,6 +504,11 @@ pub struct Session {
     next_watch: u64,
     console: VecDeque<ConsoleLine>,
     console_dropped: u64,
+    loaded_sources: Vec<LoadedSource>,
+    loaded_sources_dropped: u64,
+    /// Sources served by the adapter, oldest first.
+    sources: VecDeque<(i64, SourceText)>,
+    process: Option<ProcessInfo>,
     /// Values masked as `******` in console output (secrets the debuggee
     /// was given), longest first.
     masked: Vec<String>,
@@ -459,6 +536,33 @@ fn u(value: &Value, name: &str) -> Option<u32> {
         .get(name)
         .and_then(Value::as_u64)
         .and_then(|n| u32::try_from(n).ok())
+}
+
+fn parse_source(source: &Value) -> Option<LoadedSource> {
+    let path = source
+        .get("path")
+        .and_then(Value::as_str)
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute());
+    let reference = source
+        .get("sourceReference")
+        .and_then(Value::as_i64)
+        .filter(|&r| r > 0);
+    if path.is_none() && reference.is_none() {
+        return None;
+    }
+    let name = s(source, "name")
+        .or_else(|| {
+            path.as_ref()
+                .and_then(|p| p.file_name())
+                .map(|n| n.to_string_lossy().into_owned())
+        })
+        .unwrap_or_default();
+    Some(LoadedSource {
+        name: truncate(name, 500),
+        path,
+        reference,
+    })
 }
 
 fn truncate(mut text: String, limit: usize) -> String {
@@ -540,6 +644,7 @@ impl Session {
             exception_filters: breakpoints.exception_filters.clone(),
             limits,
             threads: Vec::new(),
+            selected_thread: None,
             stop: None,
             frames: Vec::new(),
             total_frames: None,
@@ -552,6 +657,10 @@ impl Session {
             next_watch: 1,
             console: VecDeque::new(),
             console_dropped: 0,
+            loaded_sources: Vec::new(),
+            loaded_sources_dropped: 0,
+            sources: VecDeque::new(),
+            process: None,
             masked: Vec::new(),
             exit_code: None,
             debuggee_pid: None,
@@ -715,9 +824,8 @@ impl Session {
     }
 
     fn current_thread(&self) -> Option<i64> {
-        self.stop
-            .as_ref()
-            .and_then(|s| s.thread)
+        self.selected_thread
+            .or_else(|| self.stop.as_ref().and_then(|s| s.thread))
             .or_else(|| self.threads.first().map(|t| t.id))
     }
 
@@ -732,6 +840,9 @@ impl Session {
                 | Pending::Scopes { .. }
                 | Pending::Variables { .. }
                 | Pending::Evaluate { .. }
+                | Pending::ConsoleEvaluate { .. }
+                | Pending::LoadedSources
+                | Pending::Source { .. }
                 | Pending::Threads
                 | Pending::ExceptionInfo { .. }
         );
@@ -1072,8 +1183,14 @@ impl Session {
     /// Show another frame of the stopped thread.
     pub fn select_frame(&mut self, frame: i64) -> Result<Vec<SessionEvent>, SessionError> {
         self.require_stopped()?;
-        if !self.frames.iter().any(|f| f.id == frame) {
-            return Err(SessionError::Invalid("that frame is gone".into()));
+        match self.frames.iter().find(|f| f.id == frame) {
+            None => return Err(SessionError::Invalid("that frame is gone".into())),
+            Some(f) if f.hint == FrameHint::Label => {
+                return Err(SessionError::Invalid(
+                    "that line marks an async boundary; it is not a frame".into(),
+                ));
+            }
+            Some(_) => {}
         }
         if self.selected_frame == Some(frame) {
             return Ok(Vec::new());
@@ -1201,6 +1318,148 @@ impl Session {
         Ok(())
     }
 
+    /// The thread being inspected: the one chosen with
+    /// [`Session::select_thread`], else the one that stopped.
+    pub fn selected_thread(&self) -> Option<i64> {
+        if self.state != SessionState::Stopped {
+            return None;
+        }
+        self.current_thread()
+    }
+
+    /// Inspect another thread of the paused program: its call stack
+    /// replaces the shown one.
+    pub fn select_thread(&mut self, thread: i64) -> Result<Vec<SessionEvent>, SessionError> {
+        let current = self.require_stopped()?;
+        if !self.threads.iter().any(|t| t.id == thread) {
+            return Err(SessionError::Invalid("that thread is gone".into()));
+        }
+        if current == thread {
+            return Ok(Vec::new());
+        }
+        self.selected_thread = Some(thread);
+        self.frames.clear();
+        self.total_frames = None;
+        self.selected_frame = None;
+        self.scopes.clear();
+        self.children.clear();
+        self.origins.clear();
+        for watch in &mut self.watches {
+            watch.result = WatchResult::NotEvaluated;
+        }
+        self.request_frames(thread, 0)?;
+        Ok(vec![SessionEvent::Changed])
+    }
+
+    /// Evaluate an expression typed in the debug console, in the selected
+    /// frame when the program is paused (else as the adapter evaluates
+    /// without a frame). Explicit user action only: the expression can run
+    /// the program's code and change its state; nothing else (prediction,
+    /// snapshots) ever evaluates. The answer is written to the console.
+    pub fn evaluate_console(&mut self, expression: &str) -> Result<(), SessionError> {
+        let expression = expression.trim();
+        if expression.is_empty() {
+            return Err(SessionError::Invalid("the expression is empty".into()));
+        }
+        if expression.len() > 10_000 {
+            return Err(SessionError::Invalid("the expression is too long".into()));
+        }
+        if !matches!(self.state, SessionState::Running | SessionState::Stopped) {
+            return Err(SessionError::Invalid("the program is not running".into()));
+        }
+        let waiting = self
+            .pending
+            .values()
+            .filter(|p| matches!(p.what, Pending::ConsoleEvaluate { .. }))
+            .count();
+        if waiting >= self.limits.max_console_evaluations {
+            return Err(SessionError::Invalid(
+                "earlier expressions are still being evaluated".into(),
+            ));
+        }
+        let mut arguments = json!({ "expression": expression, "context": "repl" });
+        if self.state == SessionState::Stopped
+            && let Some(frame) = self.selected_frame
+        {
+            arguments["frameId"] = json!(frame);
+        }
+        let suspend = self.suspend;
+        self.send("evaluate", arguments, Pending::ConsoleEvaluate { suspend })?;
+        self.push_console("input", expression.to_owned());
+        Ok(())
+    }
+
+    /// Ask the adapter for every source the program has loaded. Explicit:
+    /// the list can be long.
+    pub fn request_loaded_sources(&mut self) -> Result<(), SessionError> {
+        if !self.capabilities.loaded_sources {
+            return Err(SessionError::Invalid(
+                "this debugger does not list loaded sources".into(),
+            ));
+        }
+        if !matches!(self.state, SessionState::Running | SessionState::Stopped) {
+            return Err(SessionError::Invalid("the program is not running".into()));
+        }
+        self.send("loadedSources", Value::Null, Pending::LoadedSources)
+    }
+
+    pub fn loaded_sources(&self) -> &[LoadedSource] {
+        &self.loaded_sources
+    }
+
+    /// Loaded sources left out because there were more than the limit.
+    pub fn loaded_sources_dropped(&self) -> u64 {
+        self.loaded_sources_dropped
+    }
+
+    fn add_loaded_source(&mut self, source: LoadedSource) {
+        if self.loaded_sources.len() >= self.limits.max_loaded_sources {
+            self.loaded_sources_dropped += 1;
+        } else {
+            self.loaded_sources.push(source);
+        }
+    }
+
+    /// Fetch the text of a source the adapter serves by reference (code
+    /// with no file: generated, decompiled, evaluated). Read-only; the
+    /// oldest fetched source is forgotten past [`Limits::max_sources`].
+    pub fn load_source(&mut self, reference: i64) -> Result<(), SessionError> {
+        if reference <= 0 {
+            return Err(SessionError::Invalid("that source has no reference".into()));
+        }
+        if !matches!(self.state, SessionState::Running | SessionState::Stopped) {
+            return Err(SessionError::Invalid("the program is not running".into()));
+        }
+        if let Some(entry) = self.sources.iter().find(|(r, _)| *r == reference)
+            && !matches!(entry.1, SourceText::Failed(_))
+        {
+            return Ok(());
+        }
+        self.send(
+            "source",
+            json!({ "source": { "sourceReference": reference }, "sourceReference": reference }),
+            Pending::Source { reference },
+        )?;
+        self.sources.retain(|(r, _)| *r != reference);
+        if self.sources.len() >= self.limits.max_sources.max(1) {
+            self.sources.pop_front();
+        }
+        self.sources.push_back((reference, SourceText::Loading));
+        Ok(())
+    }
+
+    pub fn source_text(&self, reference: i64) -> Option<&SourceText> {
+        self.sources
+            .iter()
+            .find(|(r, _)| *r == reference)
+            .map(|(_, text)| text)
+    }
+
+    /// The debuggee, once the adapter has described it.
+    pub fn process(&self) -> Option<&ProcessInfo> {
+        self.process.as_ref()
+    }
+
     /// End the session: `terminate` if the adapter supports it, then
     /// `disconnect` (ending the debuggee), then the process tree is killed
     /// if it is still there after the grace period.
@@ -1281,6 +1540,7 @@ impl Session {
         self.suspend += 1;
         self.state = SessionState::Running;
         self.stop = None;
+        self.selected_thread = None;
         self.frames.clear();
         self.total_frames = None;
         self.selected_frame = None;
@@ -1375,6 +1635,12 @@ impl Session {
                 }
                 Pending::Evaluate { suspend, watch } if suspend == self.suspend => {
                     self.set_watch(watch, WatchResult::Error(message));
+                }
+                Pending::ConsoleEvaluate { .. } => self.push_console("error", message),
+                Pending::Source { reference } => {
+                    if let Some(entry) = self.sources.iter_mut().find(|(r, _)| *r == reference) {
+                        entry.1 = SourceText::Failed(message);
+                    }
                 }
                 Pending::Terminate => self.disconnect(),
                 Pending::Disconnect => {
@@ -1577,8 +1843,17 @@ impl Session {
                                         .map(PathBuf::from)
                                         .filter(|p| p.is_absolute()),
                                     source_name: source.and_then(|src| s(src, "name")),
+                                    source_reference: source
+                                        .and_then(|src| src.get("sourceReference"))
+                                        .and_then(Value::as_i64)
+                                        .filter(|&r| r > 0),
                                     line: u(f, "line").unwrap_or(0),
                                     column: u(f, "column").unwrap_or(0),
+                                    hint: match f.get("presentationHint").and_then(Value::as_str) {
+                                        Some("label") => FrameHint::Label,
+                                        Some("subtle") => FrameHint::Subtle,
+                                        _ => FrameHint::Normal,
+                                    },
                                 })
                             })
                             .take(room.min(self.limits.frames_page))
@@ -1590,8 +1865,13 @@ impl Session {
                     .and_then(Value::as_u64)
                     .and_then(|t| usize::try_from(t).ok());
                 self.frames.extend(frames);
+                // The first real frame: an async boundary is not one.
                 if start == 0
-                    && let Some(top) = self.frames.first().map(|f| f.id)
+                    && let Some(top) = self
+                        .frames
+                        .iter()
+                        .find(|f| f.hint != FrameHint::Label)
+                        .map(|f| f.id)
                 {
                     events.extend(self.choose_frame(top));
                 }
@@ -1691,6 +1971,61 @@ impl Session {
                     },
                 };
                 self.set_watch(watch, result);
+            }
+            Pending::ConsoleEvaluate { suspend } => match error {
+                Some(error) => self.push_console("error", error),
+                None => {
+                    let text = truncate(s(body, "result").unwrap_or_default(), 2_000);
+                    self.push_console("result", text);
+                    // Children only while the stop it was evaluated in lasts.
+                    let reference = body
+                        .get("variablesReference")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(0);
+                    if suspend == self.suspend
+                        && self.state == SessionState::Stopped
+                        && reference > 0
+                        && let Some(line) = self.console.back_mut()
+                    {
+                        line.reference = reference;
+                    }
+                }
+            },
+            Pending::LoadedSources => {
+                if let Some(error) = error {
+                    self.push_console("important", format!("Loaded sources unavailable: {error}"));
+                    return;
+                }
+                self.loaded_sources.clear();
+                self.loaded_sources_dropped = 0;
+                let sources: Vec<LoadedSource> = body
+                    .get("sources")
+                    .and_then(Value::as_array)
+                    .map(|list| list.iter().filter_map(parse_source).collect())
+                    .unwrap_or_default();
+                for source in sources {
+                    self.add_loaded_source(source);
+                }
+            }
+            Pending::Source { reference } => {
+                let Some(entry) = self.sources.iter_mut().find(|(r, _)| *r == reference) else {
+                    return;
+                };
+                entry.1 = match error {
+                    Some(error) => SourceText::Failed(error),
+                    None => {
+                        let mut text = s(body, "content").unwrap_or_default();
+                        let truncated = text.len() > self.limits.max_source_bytes;
+                        if truncated {
+                            let mut end = self.limits.max_source_bytes;
+                            while !text.is_char_boundary(end) {
+                                end -= 1;
+                            }
+                            text.truncate(end);
+                        }
+                        SourceText::Loaded { text, truncated }
+                    }
+                };
             }
             Pending::ExceptionInfo { suspend } => {
                 if suspend != self.suspend || error.is_some() {
@@ -1970,6 +2305,31 @@ impl Session {
                     .get("systemProcessId")
                     .and_then(Value::as_u64)
                     .and_then(|p| u32::try_from(p).ok());
+                self.process = Some(ProcessInfo {
+                    name: truncate(s(body, "name").unwrap_or_default(), 500),
+                    pid: self.debuggee_pid,
+                    start_method: s(body, "startMethod"),
+                });
+            }
+            "loadedSource" => {
+                let Some(source) = body.get("source").and_then(parse_source) else {
+                    return;
+                };
+                let same = |l: &LoadedSource| {
+                    (l.path.is_some() && l.path == source.path)
+                        || (l.reference.is_some() && l.reference == source.reference)
+                };
+                match s(body, "reason").as_deref() {
+                    Some("removed") => self.loaded_sources.retain(|l| !same(l)),
+                    Some("changed") | Some("new") => {
+                        if let Some(existing) = self.loaded_sources.iter_mut().find(|l| same(l)) {
+                            *existing = source;
+                        } else {
+                            self.add_loaded_source(source);
+                        }
+                    }
+                    _ => {}
+                }
             }
             "exited" => {
                 self.exit_code = body.get("exitCode").and_then(Value::as_i64);
@@ -2012,6 +2372,7 @@ impl Session {
         self.console.push_back(ConsoleLine {
             category: category.to_owned(),
             text: truncate(text, self.limits.console_line_bytes),
+            reference: 0,
         });
     }
 

@@ -16,7 +16,8 @@ pub use breakpoints::{
 };
 pub use connection::AdapterCommand;
 pub use session::{
-    Breakpoint, Capabilities, Children, ConsoleLine, ExceptionInfo, Frame, LaunchSpec, Limits,
-    ObservedValue, Provenance, RequestKind, Scope, Session, SessionError, SessionEvent,
-    SessionState, StopInfo, StopSnapshot, Thread, Variable, Watch, WatchResult,
+    Breakpoint, Capabilities, Children, ConsoleLine, ExceptionInfo, Frame, FrameHint, LaunchSpec,
+    Limits, LoadedSource, ObservedValue, ProcessInfo, Provenance, RequestKind, Scope, Session,
+    SessionError, SessionEvent, SessionState, SourceText, StopInfo, StopSnapshot, Thread, Variable,
+    Watch, WatchResult,
 };

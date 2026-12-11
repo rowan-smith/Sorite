@@ -26,9 +26,9 @@ pub use crate::breakpoints::BreakpointEntry;
 use ide_debug::{AdapterCommand, LaunchSpec, RequestKind, SessionEvent};
 pub use ide_debug::{
     Breakpoint, BreakpointOptions, Children, ConsoleLine, DataAccess, DataBreakpoint,
-    ExceptionInfo, Frame, FunctionBreakpoint, FunctionBreakpointStatus, Limits as DebugLimits,
-    Scope, Session as DebugSession, SessionState, StopInfo, StopSnapshot, Thread, Variable, Watch,
-    WatchResult,
+    ExceptionInfo, Frame, FrameHint, FunctionBreakpoint, FunctionBreakpointStatus,
+    Limits as DebugLimits, LoadedSource, ProcessInfo, Scope, Session as DebugSession, SessionState,
+    SourceText, StopInfo, StopSnapshot, Thread, Variable, Watch, WatchResult,
 };
 use ide_languages::provider::{DebugRequest, LaunchPlan, ProviderRole};
 use ide_process::{Owner, Supervisor};
@@ -946,6 +946,37 @@ impl Ide {
         // Another frame is another context: never show the old one's.
         self.prediction_tick();
         Ok(events)
+    }
+
+    /// Inspect another thread of the paused program; the editor goes to
+    /// its top frame.
+    pub fn debug_select_thread(&mut self, thread: i64) -> Result<Vec<IdeEvent>, String> {
+        let session_events = self.with_session(|s| s.select_thread(thread))?;
+        let mut events = Vec::new();
+        if let Some(id) = self.debug.focused {
+            self.debug_events(id, session_events, &mut events);
+        }
+        self.prediction_tick();
+        Ok(events)
+    }
+
+    /// Evaluate an expression typed in the debug console of the focused
+    /// session. It may run the program's code and change its state, so it
+    /// is only ever called for what the person typed; the answer arrives
+    /// in the session's console.
+    pub fn debug_evaluate_console(&mut self, expression: &str) -> Result<(), String> {
+        self.with_session(|s| s.evaluate_console(expression))
+    }
+
+    /// Ask for the list of sources the focused session's program loaded.
+    pub fn debug_request_loaded_sources(&mut self) -> Result<(), String> {
+        self.with_session(DebugSession::request_loaded_sources)
+    }
+
+    /// Fetch a source the adapter serves by reference (generated or
+    /// decompiled code); read it with `debug_session()?.source_text(r)`.
+    pub fn debug_load_source(&mut self, reference: i64) -> Result<(), String> {
+        self.with_session(|s| s.load_source(reference))
     }
 
     /// End the focused session (the program too; an attached process is

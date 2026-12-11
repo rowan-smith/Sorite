@@ -546,3 +546,195 @@ fn an_adapter_that_ignores_disconnect_is_killed_with_its_children() {
     assert!(!alive(child), "the adapter's child was killed");
     assert!(f.supervisor.live().is_empty());
 }
+
+#[test]
+fn another_thread_can_be_inspected_and_async_boundaries_are_not_frames() {
+    let f = fixture(PROGRAM);
+    let mut session = f.start(&["--threads"], Limits::default(), &[2]).unwrap();
+    pump(&mut session, "the stop", |s| {
+        stopped_at(s, 2) && s.threads().len() == 2
+    });
+    assert_eq!(session.selected_thread(), Some(1));
+    // Choosing the thread already shown changes nothing.
+    assert!(session.select_thread(1).unwrap().is_empty());
+    assert!(session.select_thread(9).is_err());
+
+    session.select_thread(2).unwrap();
+    assert_eq!(session.selected_thread(), Some(2));
+    pump(&mut session, "the worker's stack", |s| {
+        s.frames().len() == 3 && s.selected_frame() == Some(2000) && !s.scopes().is_empty()
+    });
+    let frames = session.frames();
+    assert_eq!(frames[0].hint, ide_debug::FrameHint::Normal);
+    assert_eq!(frames[1].hint, ide_debug::FrameHint::Label);
+    assert_eq!(frames[2].hint, ide_debug::FrameHint::Subtle);
+    assert_eq!(frames[2].path, None);
+    assert_eq!(frames[2].source_reference, Some(7));
+    let err = session.select_frame(2001).unwrap_err().to_string();
+    assert!(err.contains("async boundary"), "{err}");
+    session.select_frame(2002).unwrap();
+
+    // Code with no file comes from the adapter, read-only.
+    session.load_source(7).unwrap();
+    session.load_source(99).unwrap();
+    pump(&mut session, "the sources", |s| {
+        matches!(s.source_text(7), Some(ide_debug::SourceText::Loaded { .. }))
+            && matches!(s.source_text(99), Some(ide_debug::SourceText::Failed(_)))
+    });
+    let Some(ide_debug::SourceText::Loaded { text, truncated }) = session.source_text(7) else {
+        unreachable!()
+    };
+    assert!(text.contains("function spawn") && !truncated);
+    assert!(session.load_source(0).is_err());
+
+    // The next stop shows the thread that stopped again.
+    session.step_over().unwrap();
+    assert_eq!(session.selected_thread(), None);
+    pump(&mut session, "the step", |s| stopped_at(s, 3));
+    assert_eq!(session.selected_thread(), Some(1));
+
+    session.request_loaded_sources().unwrap();
+    pump(&mut session, "the loaded sources", |s| {
+        s.loaded_sources().len() == 2
+    });
+    let names: Vec<&str> = session
+        .loaded_sources()
+        .iter()
+        .map(|l| l.name.as_str())
+        .collect();
+    assert_eq!(names, ["program", "gen.js"]);
+    assert_eq!(
+        session.loaded_sources()[0].path.as_deref(),
+        Some(f.program.as_path())
+    );
+    assert_eq!(session.loaded_sources()[1].reference, Some(7));
+    assert_eq!(session.process().map(|p| p.name.as_str()), Some("fake"));
+    session.stop();
+    pump(&mut session, "the end", |s| !s.state().is_live());
+}
+
+#[test]
+fn console_expressions_are_explicit_and_late_answers_lose_their_children() {
+    let f = fixture(PROGRAM);
+    let mut session = f.start(&[], Limits::default(), &[2]).unwrap();
+    pump(&mut session, "the stop", |s| stopped_at(s, 2));
+    assert!(session.evaluate_console("   ").is_err());
+    session.evaluate_console("obj").unwrap();
+    session.evaluate_console("boom").unwrap();
+    pump(&mut session, "the answers", |s| {
+        s.console().any(|l| l.category == "error") && s.console().any(|l| l.category == "result")
+    });
+    let lines: Vec<(String, String, i64)> = session
+        .console()
+        .filter(|l| ["input", "result", "error"].contains(&l.category.as_str()))
+        .map(|l| (l.category.clone(), l.text.clone(), l.reference))
+        .collect();
+    assert_eq!(lines[0], ("input".into(), "obj".into(), 0));
+    assert_eq!(lines[1], ("input".into(), "boom".into(), 0));
+    assert!(lines.contains(&("result".into(), "Obj".into(), 101)));
+    assert!(
+        lines
+            .iter()
+            .any(|(c, t, _)| c == "error" && t.contains("not defined"))
+    );
+    // The result's children, on request.
+    session.expand(101).unwrap();
+    pump(
+        &mut session,
+        "the children",
+        |s| matches!(s.children(101), Some(Children::Loaded { items, .. }) if items.len() == 3),
+    );
+    // A console result never reaches a snapshot (prediction, AI context).
+    assert!(session.snapshot().unwrap().values.is_empty());
+    // Each expression was evaluated once, only because it was typed.
+    let evals: Vec<String> = f
+        .notes()
+        .into_iter()
+        .filter(|n| n.starts_with("EVAL"))
+        .collect();
+    assert_eq!(evals, ["EVAL obj", "EVAL boom"]);
+    // The frame it ran in was the selected one.
+    let evaluate = std::fs::read_to_string(&f.record)
+        .unwrap()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .find(|v| v["command"] == "evaluate")
+        .unwrap();
+    assert_eq!(evaluate["arguments"]["context"], "repl");
+    assert_eq!(evaluate["arguments"]["frameId"], 1000);
+    session.stop();
+    pump(&mut session, "the end", |s| !s.state().is_live());
+
+    // An answer that comes after the program moved on is shown, but its
+    // children belonged to the old stop.
+    let f = fixture(PROGRAM);
+    let limits = Limits {
+        max_console_evaluations: 1,
+        ..Limits::default()
+    };
+    let mut session = f.start(&["--delay", "evaluate=400"], limits, &[2]).unwrap();
+    pump(&mut session, "the stop", |s| stopped_at(s, 2));
+    session.evaluate_console("obj").unwrap();
+    let err = session.evaluate_console("line").unwrap_err().to_string();
+    assert!(err.contains("still being evaluated"), "{err}");
+    session.step_over().unwrap();
+    pump(&mut session, "the late answer", |s| {
+        s.console().any(|l| l.category == "result")
+    });
+    let result = session.console().find(|l| l.category == "result").unwrap();
+    assert_eq!((result.text.as_str(), result.reference), ("Obj", 0));
+    session.stop();
+    pump(&mut session, "the end", |s| !s.state().is_live());
+}
+
+#[test]
+fn loaded_sources_follow_events_and_sources_are_bounded() {
+    let f = fixture("a = 1\nload\nb = 2\nc = 3\n");
+    let limits = Limits {
+        max_loaded_sources: 1,
+        max_sources: 1,
+        max_source_bytes: 5,
+        ..Limits::default()
+    };
+    let mut session = f.start(&[], limits, &[3]).unwrap();
+    pump(&mut session, "the stop", |s| stopped_at(s, 3));
+    // Announced by the adapter as it was loaded.
+    assert_eq!(session.loaded_sources().len(), 1);
+    assert_eq!(session.loaded_sources()[0].name, "late.js");
+    assert_eq!(session.loaded_sources()[0].reference, Some(8));
+    // The full list replaces it, cut at the limit.
+    session.request_loaded_sources().unwrap();
+    pump(&mut session, "the list", |s| {
+        s.loaded_sources_dropped() == 1
+    });
+    assert_eq!(session.loaded_sources()[0].name, "program");
+
+    session.load_source(7).unwrap();
+    pump(&mut session, "the source", |s| {
+        matches!(s.source_text(7), Some(ide_debug::SourceText::Loaded { .. }))
+    });
+    assert_eq!(
+        session.source_text(7),
+        Some(&ide_debug::SourceText::Loaded {
+            text: "// ge".into(),
+            truncated: true
+        })
+    );
+    // One source kept: the next replaces it.
+    session.load_source(8).unwrap();
+    assert_eq!(session.source_text(7), None);
+    pump(&mut session, "the other source", |s| {
+        matches!(s.source_text(8), Some(ide_debug::SourceText::Loaded { .. }))
+    });
+    session.stop();
+    pump(&mut session, "the end", |s| !s.state().is_live());
+
+    // A debugger that does not list loaded sources says so.
+    let f = fixture(PROGRAM);
+    let mut session = f.start(&["--basic"], Limits::default(), &[2]).unwrap();
+    pump(&mut session, "the stop", |s| stopped_at(s, 2));
+    let err = session.request_loaded_sources().unwrap_err().to_string();
+    assert!(err.contains("does not list loaded sources"), "{err}");
+    session.stop();
+    pump(&mut session, "the end", |s| !s.state().is_live());
+}
