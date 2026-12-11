@@ -78,7 +78,8 @@ fn wait_for<T>(
     doc: &Document,
     mut done: impl FnMut(&ManagerEvent) -> Option<T>,
 ) -> T {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    // Generous: CI machines under load start servers slowly.
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         for event in manager.poll(Instant::now()) {
             if let ManagerEvent::Ready { key } = &event {
@@ -181,8 +182,10 @@ fn a_replaced_program_is_not_restarted_after_a_crash() {
     // It crashes again and, before the restart, the program is replaced
     // (as an install does: a new file renamed over it). The restart
     // refuses it.
+    // The backoff leaves time to replace the program (a copy of a large
+    // binary) before the restart, even on a loaded machine.
     let mut slow = policy(60_000, 3);
-    slow.restart_backoff = Duration::from_millis(500);
+    slow.restart_backoff = Duration::from_secs(3);
     manager.set_policy(slow);
     crash(&mut manager, &root, &mut doc);
     wait_for(&mut manager, &doc, |e| match e {
