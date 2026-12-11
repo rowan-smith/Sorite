@@ -1,6 +1,6 @@
 # 0072: Extension deactivation, enablement scopes and resource attribution
 
-- Status: Proposed (2026-12-11), awaiting the owner's review.
+- Status: Accepted by the owner on 2026-12-11 with the amendments below. Before: Proposed (2026-12-11).
 - Date: 2026-12-11
 - Builds on [0052](./0052-core-invalidation-events.md), [0053](./0053-caller-identity-and-access-classes.md), [0054](./0054-subsystem-ownership.md), [0055](./0055-extension-platform.md) and [0067](./0067-services-contribution-contracts.md); specification: [Extension management](../architecture/platform/extension-management.md#disable-contract)
 
@@ -33,3 +33,14 @@ Disabling an extension today removes its contributions and stops language work n
 ## Validation
 
 EM-007, EM-008, EM-012 (scopes), EM-014 and EM-015 (diagnostics), EM-016 (checkpoint with measurements).
+
+## Owner decisions (2026-12-11)
+
+Accepted with decisions D1 to D9 of the plan and these amendments, which bind EM-007, EM-008, EM-012 and the checkpoints. The specification holds the detail.
+
+1. **Enablement scopes.** Precedence is explicit (specification "Enablement scopes"). A workspace-specific user preference may override an ordinary global preference, never security restrictions, compatibility requirements, permissions or workspace trust. Workspace overrides stay in user-owned configuration.
+2. **Deactivation correctness.** Once deactivation begins, new work is rejected. Results that arrive late from cancelled work or from an earlier activation generation cannot publish diagnostics, register capabilities, change workspace state or repopulate caches. Deactivation is idempotent, bounded and safe under rapid enable and disable cycles. An extension is not reported disabled while exclusively owned work is still running. Tests cover cancellation, timeouts, partial teardown failure and stale results.
+3. **Shared resource ownership.** Disabling releases the extension's ownership of shared resources without interrupting other active extensions. Extension-owned runtime state is distinct from shared infrastructure, persisted indexes and preserved user configuration; reusable persistent data is not deleted unnecessarily. Disabling an integration never terminates user-owned containers, unrelated processes or external services.
+4. **Lazy activation.** Project and service detection cannot form activation cycles. Lightweight declarative detection metadata stays available for enabled but inactive extensions; expensive provider initialisation happens only when required. Language discovery, syntax highlighting, project detection and workspace restoration behave as before.
+5. **Performance validation.** Before and after measurements of cold and warm start, total process-tree memory, idle CPU, first-use activation latency, manager opening and filtering, deactivation, repeated enable and disable cycles and workspace switching. Start-up cost must not simply move into interactive latency; improvements are demonstrated, not assumed.
+6. **Runtime boundary.** Approval does not select an executable extension runtime.

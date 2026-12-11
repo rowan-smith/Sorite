@@ -8,7 +8,7 @@ Confirm the audit against the current head and record what later packages are me
 
 ## Relevant architectural context
 
-Plan and audit: /docs/docs/roadmap/extension-management.md. Specification: /docs/docs/architecture/platform/extension-management.md. ADRs 0070, 0071, 0072 (proposed; the owner's decisions and amendments, once recorded, bind this package). Builds on ADRs 0005, 0033, 0051, 0054, 0055; coordinate with ADRs 0065 to 0069.
+Plan and audit: /docs/docs/roadmap/extension-management.md (approved 2026-12-11 with amendments; section "Owner decision"). Specification: /docs/docs/architecture/platform/extension-management.md. ADRs 0070, 0071, 0072 (accepted with amendments, which bind this package) and 0073 (proposed). Builds on ADRs 0005, 0033, 0051, 0054, 0055; coordinate with ADRs 0065 to 0069.
 
 ## Dependencies and prerequisites
 
@@ -25,7 +25,7 @@ Plan and audit: /docs/docs/roadmap/extension-management.md. Specification: /docs
 - Re-run the participation and bypass inventory (plan sections 2 and 3) at the current head; update the plan where it is out of date.
 - Verify whether toolchain probes of a disabled language extension still run; record the finding.
 - Create the ledger /docs/docs/roadmap/extension-management-validation.md.
-- Baseline: start-up time and registry cost with all bundled extensions, owner-thread time to toggle one language extension, process-tree memory idle with each bundled language disabled vs enabled (Linux; other platforms where available).
+- Baseline (owner amendment 5), repeatable commands recorded: cold and warm start; total process-tree memory idle and with the corpus open; idle CPU; first-use activation latency (first file of each bundled language, first VCS action); Extensions view opening and filtering (current dialog); disabling a language extension and Git (current path); 100 enable and disable cycles; workspace switching. Linux first; macOS and Windows where available, labelled.
 
 ## Architectural and integration requirements
 
