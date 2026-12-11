@@ -17,6 +17,7 @@ api = "^0.1"
 [[contributes.languages]]
 id = "c"
 name = "C"
+icon = { badge = "C", tone = "blue" }
 extensions = ["c"]
 grammar = "c"
 provider_contract = 3
@@ -34,6 +35,7 @@ debug = "sorite.cpp/native-debug"
 [[contributes.languages]]
 id = "cpp"
 name = "C++"
+icon = { badge = "C++", tone = "blue" }
 extensions = ["cpp", "cc", "cxx", "c++", "h", "hpp", "hh", "hxx", "ipp", "ixx", "cppm"]
 grammar = "cpp"
 provider_contract = 3

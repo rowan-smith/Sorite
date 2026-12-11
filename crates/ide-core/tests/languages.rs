@@ -471,3 +471,79 @@ fn dependants_wait_for_disabled_languages_and_settings_follow_activation() {
     assert!(ide.extensions().get("test.addon").unwrap().is_active());
     assert_eq!(ide.contributed_settings().len(), 1);
 }
+
+#[test]
+fn file_type_icons_come_from_language_modules_and_the_supporting_formats() {
+    use ide_core::languages::IconTone;
+    let f = fixture(&[]);
+    let mut extra = manifest(
+        "example.icons",
+        &language("iconic", "icn", "").replace(
+            "providers = {  }\n",
+            "icon = { badge = \"IC\", tone = \"teal\" }\n",
+        ),
+    );
+    extra = extra
+        .replace("manifest_version = 2", "manifest_version = 4")
+        .replace("engine = \"^0.1\"", "[host]\napi = \"^0.1\"");
+    let ide = ide_with(&f, vec![extra], Vec::new());
+    let icon = |path: &str| {
+        ide.languages()
+            .detect(std::path::Path::new(path))
+            .icon
+            .as_ref()
+            .map(|i| (i.badge().to_owned(), i.tone()))
+    };
+    for (path, badge, tone) in [
+        ("main.rs", "RS", IconTone::Orange),
+        ("Program.cs", "C#", IconTone::Green),
+        ("App.java", "J", IconTone::Red),
+        ("app.py", "PY", IconTone::Blue),
+        ("index.js", "JS", IconTone::Yellow),
+        ("index.ts", "TS", IconTone::Blue),
+        ("main.c", "C", IconTone::Blue),
+        ("main.cpp", "C++", IconTone::Blue),
+        ("package.json", "{}", IconTone::Yellow),
+        ("README.md", "M↓", IconTone::Blue),
+        ("Cargo.toml", "TML", IconTone::Muted),
+        ("x.icn", "IC", IconTone::Teal),
+    ] {
+        assert_eq!(icon(path), Some((badge.to_owned(), tone)), "{path}");
+    }
+    // No icon: frontends draw their generic one.
+    assert_eq!(icon("notes.txt"), None);
+    assert_eq!(icon("unknown.zzz"), None);
+}
+
+#[test]
+fn a_manifest_with_an_invalid_icon_is_refused_and_says_why() {
+    let f = fixture(&[]);
+    let extra = manifest(
+        "example.icons",
+        &language("iconic", "icn", "").replace(
+            "providers = {  }\n",
+            "icon = { badge = \"ICONIC\", tone = \"#00ff00\" }\n",
+        ),
+    )
+    .replace("manifest_version = 2", "manifest_version = 4")
+    .replace("engine = \"^0.1\"", "[host]\napi = \"^0.1\"");
+    let ide = ide_with(&f, vec![extra], Vec::new());
+    let states: Vec<_> = ide
+        .extensions()
+        .records()
+        .iter()
+        .map(|r| (r.id.clone(), r.state.clone()))
+        .collect();
+    assert!(
+        states
+            .iter()
+            .any(|(_, s)| matches!(s, ExtensionState::Invalid(why) if why.contains("icon"))),
+        "a manifest with an invalid icon is refused like any invalid contribution: {states:?}"
+    );
+    assert!(
+        ide.languages()
+            .detect(std::path::Path::new("x.icn"))
+            .id
+            .is_plain_text()
+    );
+}

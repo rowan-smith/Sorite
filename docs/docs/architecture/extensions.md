@@ -115,6 +115,7 @@ extensions = ["myl"]
 grammar = "javascript"
 provider_contract = 1
 providers = { project = "sorite.rust/project" }
+icon = { badge = "ML", tone = "teal" }  # file-type icon (format 4)
 
 [[contributes.settings]]            # typed settings with bounded defaults
 id = "mode"
@@ -130,6 +131,7 @@ value = { enum = { default = "fast", values = ["fast", "exact"], labels = ["Fast
 | `activation` | `onStartup` (declarative only), `onLanguage:<id>`, `onCommand:<own command>`, `onView:<qualified view id>`, `onWorkspaceContains:<relative path>` (up to 4 segments; `*` only in the last, matched against one folder's names). Each contributed language and command is also an implicit event. Without `onStartup` nothing activates at start-up |
 | `permissions` | Names from the [permissions table](./platform/extension-platform.md#permissions): `workspace.read`, `process.launch:<tool>`, `network:<host>`, … Each needs a reason of 1 to 200 bytes. `ui.customView` is reserved |
 | `requires` | Up to 16; a plain id, or `{ id, version }` with a semver range |
+| Language `icon` | `badge`: 1 to 3 visible characters (no spaces, control or invisible characters), such as `RS`, `C#`, `M↓`. `tone`: `green`, `blue`, `yellow`, `orange`, `purple`, `red`, `teal` or `muted`, a role the theme colours, never a colour. Read as `LanguageDefinition::icon` (`ide.languages().detect(path).icon`); without one, frontends draw a generic icon. Supporting formats (JSON, YAML, TOML, Markdown, Git files) have built-in icons |
 | Settings | Integer ranges must hold the default; enumerations have 1 to 64 distinct values with optional labels; lists bound items and length. A settings view is generated from them (`ide_extensions::setting_fields`) |
 
 Formats 1 to 3 are upgraded in memory: `engine` becomes `host.api`, no permissions, `onStartup` activation (how they behaved before). Using a field in a format older than the one that introduced it is an error, and format 4 refuses `engine`.
