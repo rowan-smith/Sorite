@@ -10,7 +10,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 **Native state:** *working* means the native application reaches it from the model or the core; *partial* means it is reached but drawn by the egui application's own older view or only part of it is there; *missing* means the native application has no entry point yet. Every registered command is also reached from the command palette, which becomes Search Everywhere's actions (UI-005).
 
-Totals: 161 working, 27 partial, 28 missing.
+Totals: 169 working, 19 partial, 28 missing.
 
 ## Commands
 
@@ -250,17 +250,17 @@ Totals: 161 working, 27 partial, 28 missing.
 | Name | Id | Native today | State | Unified place | Package | Note |
 |---|---|---|---|---|---|---|
 | Explorer | `explorer` | left bar (Project): focused project, all files and open files views | working | Left bar: Project tool window (focused project, all files, open files) | UI-007 |  |
-| Search | `search` | left bar (the egui app's own view) | partial | Left bar: Search tool window | NF-015 |  |
-| Run and Debug | `debug` | left bar, bottom group (bottom dock) (the egui app's own view) | partial | Left bar, bottom: Debug; Debugger dock | NF-017 |  |
+| Search | `search` | left bar (Search) | working | Left bar: Search tool window | NF-015 | model::search, search_ui.rs (NF-015) |
+| Run and Debug | `debug` | left bar, bottom group (bottom dock); toolbar Debug | working | Left bar, bottom: Debug; Debugger dock | NF-017 | model::debug, debug_ui.rs (NF-017) |
 | Local History | `history` | bar menu; off the bar by default | working | Left bar, registered: Local history | UI-007 |  |
 | Outline | `outline` | right bar (Structure) | working | Right bar, contextual: Structure; breadcrumbs | NF-014 | Filter, fold, follow caret, keyboard tree |
 | Development Environment | `toolchains` | none (the egui app's Dev Environment list) | missing | Settings: Build, execution and deployment; Development Environment tool window | NF-023 |  |
 | AI | `ai` | right bar (AI Assistant) (the egui app's own view) | partial | Right bar: AI assistance | NF-020 |  |
 | Markdown Preview | `preview` | none | missing | Editor workspace: Markdown preview tab | NF-021 |  |
-| Problems | `problems` | left bar, bottom group (bottom dock) (the egui app's own view) | partial | Bottom dock: Problems | NF-015 |  |
-| References | `locations` | bottom dock tab; off the bar by default (the egui app's own view) | partial | Bottom dock: usages | NF-014 |  |
-| Tasks | `tasks` | left bar, bottom group (Run, bottom dock) (the egui app's own view) | partial | Bottom dock: Run | NF-016 |  |
-| Terminal | `terminal` | left bar, bottom group (bottom dock) (the egui app's own view) | partial | Bottom dock: Terminal | NF-016 |  |
+| Problems | `problems` | left bar, bottom group (bottom dock) | working | Bottom dock: Problems | NF-015 | model::problems, problems_ui.rs (NF-015) |
+| References | `locations` | bottom dock tab; off the bar by default (the egui app's own view) | partial | Bottom dock: usages | NF-014 | Not converted in NF-014: the egui app's own list; found at NF-018 |
+| Tasks | `tasks` | left bar, bottom group (Run, bottom dock) | partial | Bottom dock: Run | NF-016 | Run window on model::tasks (NF-016); its problem and test lists still use toolkit labels |
+| Terminal | `terminal` | left bar, bottom group (bottom dock) | working | Bottom dock: Terminal | NF-016 | model::terminal, terminal_ui.rs drawn by the editor view (NF-016) |
 | Output | `output` | bottom dock tab, with the view's menu; off the bar by default | working | Bottom dock: Output | UI-007 |  |
 
 ## Status items
@@ -296,26 +296,26 @@ Totals: 161 working, 27 partial, 28 missing.
 | `App` | The workbench shell (task 006): toolbar, activity bar, resizable sidebar, editor tabs, resizable bottom panel and status bar. | partial | The unified shell | UI-004, UI-005 | NF-011 shell on the model; toolbar, application menu and activity bars change in UI-004 and UI-005 |
 | `CommandPalette` | The command palette: every command the workbench or the core can run now, from the core's registry, filtered as you type (all words must match the title or id, in any order). | working | Search Everywhere: actions | UI-005 | The NF-011 picker |
 | `ContextMenu` | A small context menu: opens at the pointer (or under the focused element for the keyboard's menu key), moves with the arrow keys, runs with Enter and closes with Escape or a click elsewhere. | working | Shared context menu component | UI-003 | Secondary click at the pointer; Shift+F10 and the menu key below the focused control (rail buttons, editor and panel tabs, Explorer rows) |
-| `DebugPanel` | The Debug view: what can be debugged, the session's controls and state, the call stack, variables, watches, the debug console and predictions. | partial | Debugger dock | NF-017 | The egui app's own view |
+| `DebugPanel` | The Debug view: what can be debugged, the session's controls and state, the call stack, variables, watches, the debug console and predictions. | working | Debugger dock | NF-017 | debug_ui.rs on model::debug (NF-017) |
 | `DeclarativeView` | A contributed view drawn by the page's own components from a capability's data (PF-010). | missing | Tool window drawn from a capability's data | NF-022 |  |
 | `DiffView` | Read-only comparisons, side by side or unified. | partial | Editor workspace: diff tab | NF-019 | Native compare dialog for disk and local-history copies only |
 | `Explorer` | The explorer: the core's file tree, read one folder at a time when it is expanded (`list_folder`). | working | Project tool window | UI-007 | NF-012; three views and Follow Active File in UI-007 |
 | `Extensions` | Extension management, as in the egui app: the installed extensions with an enable switch (persisted; contributions are rebuilt by the core). | partial | Settings: Extensions | NF-022 | The egui app's own dialog |
 | `FindBar` | Find and replace in the active document, through the core's search (the same matching as the egui editor). | partial | Editor: find bar | NF-013 | The egui app's own find bar |
 | `HistoryPanel` | Local history and recent file operations (Phase 3 task 004). | working | Left bar, registered: Local history | UI-007 | NF-012 |
-| `Locations` | Definitions and references from the core's language services. | partial | Bottom dock: usages | NF-014 | The egui app's own view |
+| `Locations` | Definitions and references from the core's language services. | partial | Bottom dock: usages | NF-014 | The egui app's own list; not converted in NF-014 (found at NF-018) |
 | `MarkdownPreview` | The Markdown preview view: the active Markdown document rendered by the core as inert HTML (no script, nothing fetched), kept in step with the editor. | missing | Editor workspace: Markdown preview tab | NF-021 |  |
 | `MergePane` | The three-way merge editor's pane: the provider-labelled sides above the file's own editor, which is the editable result. | missing | Editor workspace: merge editor | NF-019 |  |
 | `Outline` | The outline view and the breadcrumbs above the editor. | working | Right bar, contextual: Structure; breadcrumbs | NF-014 | Structure tool window: model::structure, structure_ui.rs |
-| `Problems` | The Problems panel: the folder's diagnostics from the core, most severe files first. | partial | Bottom dock: Problems | NF-015 | The egui app's own view |
+| `Problems` | The Problems panel: the folder's diagnostics from the core, most severe files first. | working | Bottom dock: Problems | NF-015 | problems_ui.rs on model::problems (NF-015) |
 | `Prompts` | Questions about unsaved changes and the conflict comparison, shown as banners in the workbench. | partial | Shared banner and modal dialog components | UI-003, NF-024 | The egui app's own banners |
 | `QuickOpen` | Go to File (Ctrl+P): the core's quick-open list, ranked by the core's fuzzy match as you type. | working | Search Everywhere: files | UI-005 | The NF-011 picker |
 | `Review` | Review a change a language server proposed (a code action's edit) before anything is written. | partial | Modal dialog: review a change | NF-020, NF-024 | The egui app's own review dialog; file operations are not listed yet |
-| `SearchView` | Find in Files (Ctrl+Shift+F): the core searches the folders in the background with the shared ignore rules and limits, unsaved edits as edited; results stream in and are asked again on `searchChanged`. | partial | Left bar: Search tool window | NF-015 | The egui app's own view |
+| `SearchView` | Find in Files (Ctrl+Shift+F): the core searches the folders in the background with the shared ignore rules and limits, unsaved edits as edited; results stream in and are asked again on `searchChanged`. | working | Left bar: Search tool window | NF-015 | search_ui.rs on model::search (NF-015) |
 | `Splitter` | A resize handle between two areas: drag with the pointer, or focus it and use the arrow keys (16 px a step, Home/End for the limits). | working | Shared tool window splitter | UI-003 | Pointer drag; focused handle takes arrows (16 a step), Shift+arrows (64), Home and End; named after its tool |
 | `TaskEditor` | The task editor: a new command, or changes to a task (its name, extra arguments, folder and environment). | partial | Run and debug configurations dialog | Phase 3 018 | The egui app's own task editor |
-| `TasksPanel` | The Tasks panel: the folder's tasks (from project discovery and the user's own commands), runs with their output, problems and test results, and the toolchain a project uses. | partial | Bottom dock: Run | NF-016 | The egui app's own view |
-| `TerminalPanel` | The Terminal panel. | partial | Bottom dock: Terminal | NF-016 | The egui app's own view |
+| `TasksPanel` | The Tasks panel: the folder's tasks (from project discovery and the user's own commands), runs with their output, problems and test results, and the toolchain a project uses. | partial | Bottom dock: Run | NF-016 | Run window (tasks_ui.rs, text_view.rs) on model::tasks; problem and test lists use toolkit labels |
+| `TerminalPanel` | The Terminal panel. | working | Bottom dock: Terminal | NF-016 | terminal_ui.rs on model::terminal (NF-016) |
 | `Toolchains` | Development Environment (Phase 3 tasks 013A–013D): what each project needs and what it resolves to, what discovery found, the user's overrides, and the tools Sorite can install. | partial | Settings: Build, execution and deployment | NF-023 | The egui app's plain Dev Environment list |
 | `VcsHistory` | Version control history (Phase 3 task 009): a repository's, folder's or file's revisions read a page at a time, with graph lanes when the provider draws them (Git), a filter, the selected revision's details and changed files (opened in the shared diff view), and a file annotated as it was in a revision. | missing | Git tool window: History | NF-019 |  |
 | `VcsOperations` | Version control operations (Phase 3 task 008): pick an operation the provider offers, fill in its arguments (values come from the provider), review the core's plan, run it, and follow its progress. | missing | Git tool window: actions | NF-019 |  |
