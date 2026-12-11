@@ -2135,3 +2135,69 @@ fn every_key_title_has_a_glyph_in_the_interface_font() {
         .collect();
     assert!(missing.is_empty(), "no glyph for {missing:?}");
 }
+
+#[test]
+fn save_formats_first_when_format_on_save_is_on() {
+    let f = fixture();
+    let source = "fn main() {   \n    let x = 1;   \n}   \n";
+    fs::write(f.root.join("src/main.rs"), source).unwrap();
+    fs::create_dir_all(&f.config).unwrap();
+    fs::write(
+        f.config.join("settings.toml"),
+        "[editor]\nformat_on_save = true\n",
+    )
+    .unwrap();
+    let args = Args {
+        path: Some(f.root.clone()),
+        config: Some(f.config.clone()),
+        language_servers: vec![(
+            ide_core::languages::LanguageId::new("rust"),
+            Some(ide_core::languages::lsp::ServerConfig {
+                id: "fake-lsp".into(),
+                command: fake_server(),
+                args: vec!["--semantic".into()],
+                settings: None,
+                inherit_env: Vec::new(),
+                runtimes: Vec::new(),
+                env: Vec::new(),
+                initialization_options: None,
+                approved: None,
+            }),
+        )],
+        ..Args::default()
+    };
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_eframe(move |cc| AxiomApp::new(cc, args, Instant::now()));
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    h.state_mut().ide.set_workspace_trust(true).unwrap();
+    open_from_explorer(&mut h, &f, "src/main.rs");
+    wait_until(&mut h, "the language server", |app| {
+        matches!(
+            app.ide.language_status(app.active().unwrap()).semantic,
+            ide_core::SemanticStatus::Service {
+                state: ide_core::languages::lsp::ServiceState::Running,
+                ..
+            }
+        )
+    });
+    h.get_by_label("Editor: main.rs").click();
+    h.step();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::End);
+    h.get_by_label("Editor: main.rs").type_text("// end");
+    frames(&mut h, 2);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::S);
+    let path = f.root.join("src/main.rs");
+    wait_until(&mut h, "the formatted save", |app| {
+        let id = app.active().unwrap();
+        !app.ide.formatting_before_save(id)
+            && !app.ide.is_saving(id)
+            && !app.ide.document(id).unwrap().is_dirty()
+    });
+    let saved = fs::read_to_string(&path).unwrap();
+    // The fake server trims trailing blanks (and adds no final newline).
+    assert_eq!(saved, "fn main() {\n    let x = 1;\n}\n// end");
+    assert_eq!(active_text(h.state()), saved);
+}
