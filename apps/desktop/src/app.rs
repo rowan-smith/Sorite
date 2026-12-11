@@ -96,6 +96,13 @@ enum Dialog {
         path: PathBuf,
         input: String,
     },
+    /// Move or copy an Explorer entry to a typed place, with the core's
+    /// checked steps shown before it runs.
+    Transfer {
+        key: ide_workbench::model::explorer::Key,
+        copy: bool,
+        input: String,
+    },
     ConfirmDelete {
         path: PathBuf,
         unsaved: bool,
@@ -173,6 +180,9 @@ pub struct AxiomApp {
     /// Fonts, layout cache and glyph atlas of the editor views.
     editor: editor_host::Host,
     explorer: ide_workbench::model::explorer::Explorer,
+    /// The core's workspace epoch last seen (a new workspace switches the
+    /// layout).
+    workspace_epoch: u64,
     notices: Vec<(Notice, Instant)>,
     dialog: Option<Dialog>,
     chat: ai_ui::ChatPanel,
@@ -236,6 +246,7 @@ impl AxiomApp {
                 args.caret.unwrap_or_default(),
             ),
             explorer: Default::default(),
+            workspace_epoch: 0,
             notices: Vec::new(),
             dialog: None,
             chat: ai_ui::ChatPanel::default(),
@@ -607,6 +618,32 @@ impl AxiomApp {
             return;
         }
         match id {
+            "workspace.addFolder" => {
+                if let Some(folder) = rfd::FileDialog::new().pick_folder()
+                    && let Err(err) = self.ide.add_roots(vec![folder])
+                {
+                    self.notify(Notice::Error(err.to_string()));
+                }
+            }
+            "workspace.openFile" => {
+                if let Some(file) = rfd::FileDialog::new()
+                    .add_filter("Sorite workspace", &["sorite-workspace"])
+                    .pick_file()
+                    && let Err(err) = self.ide.open_workspace_definition(&file)
+                {
+                    self.notify(Notice::Error(err.to_string()));
+                }
+            }
+            "workspace.saveAs" => {
+                if let Some(file) = rfd::FileDialog::new()
+                    .add_filter("Sorite workspace", &["sorite-workspace"])
+                    .set_file_name("workspace.sorite-workspace")
+                    .save_file()
+                    && let Err(err) = self.ide.save_workspace_definition(&file)
+                {
+                    self.notify(Notice::Error(err));
+                }
+            }
             ids::OPEN_FOLDER => {
                 let input = self
                     .ide
@@ -903,6 +940,17 @@ impl AxiomApp {
 
     fn process_events(&mut self, ctx: &egui::Context) {
         let events = self.ide.poll(Instant::now());
+        // A saved workspace opened in place of the folders: its own layout.
+        if self.ide.workspace_epoch() != self.workspace_epoch {
+            self.workspace_epoch = self.ide.workspace_epoch();
+            let root = self.ide.workspace().map(|w| w.root().to_path_buf());
+            if let Err(err) = self.shell.layouts.switch(root.as_deref()) {
+                self.notify(Notice::Warning(format!(
+                    "The layout could not be saved: {err}"
+                )));
+            }
+            self.explorer = Default::default();
+        }
         // What the core changed: built views refresh when next drawn.
         let fx = ide_workbench::model::events::route(
             self.ide.take_invalidations(),
@@ -2251,6 +2299,72 @@ impl AxiomApp {
                 }
                 if !done && keep_open && !escape {
                     next = Some(Dialog::Name { kind, path, input });
+                }
+            }
+            Dialog::Transfer {
+                key,
+                copy,
+                mut input,
+            } => {
+                use ide_workbench::model::files::{self, Preview};
+                let title = if copy { "Copy To" } else { "Move To" };
+                let plan = files::transfer(&self.ide, &key, &input, copy);
+                let preview = plan.as_ref().map(|p| files::preview(&self.ide, p));
+                let mut submit = false;
+                modal.show(ctx, |ui| {
+                    ui.heading(title);
+                    let from = files::place_text(&self.ide, &key);
+                    self.labels.show(ui, &from, ui.visuals().text_color());
+                    let response = workflows::named(
+                        ui.add(egui::TextEdit::singleline(&mut input).desired_width(360.0)),
+                        "Destination",
+                    );
+                    response.request_focus();
+                    // The core's checked steps, or why it refuses.
+                    let weak = ui.visuals().weak_text_color();
+                    let warn = ui.visuals().warn_fg_color;
+                    match &preview {
+                        Ok(Preview::Steps(steps)) => {
+                            for step in steps {
+                                self.labels.show(ui, step, weak);
+                            }
+                        }
+                        Ok(Preview::Unsaved(name)) => {
+                            self.labels.show(ui, &format!("{name} has unsaved changes"), warn);
+                        }
+                        Ok(Preview::Refused(why)) => {
+                            for line in why {
+                                self.labels.show(ui, line, warn);
+                            }
+                        }
+                        Err(why) => {
+                            self.labels.show(ui, why, weak);
+                        }
+                    }
+                    let ready = matches!(preview, Ok(Preview::Steps(_)));
+                    let enter = ui.input(|i| i.key_pressed(Key::Enter));
+                    ui.horizontal(|ui| {
+                        if ui.add_enabled(ready, egui::Button::new(title)).clicked() || (enter && ready) {
+                            submit = true;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            keep_open = false;
+                        }
+                    });
+                });
+                let mut done = false;
+                if submit && let Ok(plan) = &plan {
+                    match files::run(&mut self.ide, plan) {
+                        Ok(_) => done = true,
+                        Err(Preview::Refused(why)) => self.notify(Notice::Warning(why.join("; "))),
+                        Err(Preview::Unsaved(name)) => {
+                            self.notify(Notice::Warning(format!("{name} has unsaved changes")))
+                        }
+                        Err(Preview::Steps(_)) => {}
+                    }
+                }
+                if !done && keep_open && !escape {
+                    next = Some(Dialog::Transfer { key, copy, input });
                 }
             }
             Dialog::ConfirmDelete { path, unsaved } => {

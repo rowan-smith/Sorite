@@ -19,6 +19,9 @@ pub enum ExplorerAction {
     NewFolder(Key),
     Rename(Key),
     Delete(Key),
+    Duplicate(Key),
+    Transfer(Key, bool),
+    CopyPath(Key),
     /// A workspace folder's own menu (multi-root): trust, sharing, order,
     /// removal.
     Root(ide_workbench::model::roots::RootAction<ide_core::workspace::RootId>),
@@ -61,8 +64,25 @@ fn row_menu(ui: &mut egui::Ui, ide: &Ide, row: &Row, actions: &mut Vec<ExplorerA
         actions.push(ExplorerAction::Rename(row.key.clone()));
         ui.close();
     }
+    if ui.button("Duplicate").clicked() {
+        actions.push(ExplorerAction::Duplicate(row.key.clone()));
+        ui.close();
+    }
+    if ui.button("Move To…").clicked() {
+        actions.push(ExplorerAction::Transfer(row.key.clone(), false));
+        ui.close();
+    }
+    if ui.button("Copy To…").clicked() {
+        actions.push(ExplorerAction::Transfer(row.key.clone(), true));
+        ui.close();
+    }
     if ui.button("Delete…").clicked() {
         actions.push(ExplorerAction::Delete(row.key.clone()));
+        ui.close();
+    }
+    ui.separator();
+    if ui.button("Copy Path").clicked() {
+        actions.push(ExplorerAction::CopyPath(row.key.clone()));
         ui.close();
     }
 }
