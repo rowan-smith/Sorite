@@ -1795,6 +1795,59 @@ Reproduction here: Ubuntu's `dotnet-sdk-10.0` package (10.0.115, `/usr/lib/dotne
 - Secret-looking variables are still left out of task environments by design; if private feeds need them, they must be set in the task or profile.
 - The GTK popup warning comes from GTK and WebKit; Sorite cannot change it without replacing WebKit's own popups.
 
+## 019 — Advanced shared debugger
+
+**Result:** done in the core (limits and deferrals listed); the debugger view waits for the native workbench, as the unified-UI amendment says. The shared debugger now has breakpoint conditions, hit counts, logpoints, function, data and exception breakpoints kept per workspace; several sessions at once with attach; Run and Debug taking the same options; threads, async stacks, an explicit console and adapter-served sources; registers, read-only memory, disassembly and instruction steps; and adapters that are loopback servers or are started by a language server, with their child sessions. Java and Node.js/TypeScript debugging are new, so all six ecosystems debug. Design: [Debugging](../architecture/debugging.md), [ADR 0066](../adr/0066-debug-adapter-transports-and-child-sessions.md) (proposed).
+
+**Commits:** `5b250c2` (Run/Debug parity, several sessions, attach), `f0de72b` and `1da5a88` (console masking), `26223ed` (breakpoints), `ed977cd` (threads, console, sources), `a037dcd` (native inspection), `17a3845` (server adapters, child sessions), `36f4840` (Java), `6232132` (Node.js and TypeScript), then this close-out. Also in this period: `6f35b83` (018 Windows access list exception), `0ab581d` (NF-R10) and the native frontend's `run.stop` key (NF-R11, in `26223ed`).
+
+### What was built
+
+- **Contracts.** Provider contract 3.1: `DebugConfig` carries the configuration's environment (secrets resolved at start, masked in the console) and working folder; a provider passes them or refuses. Contract 3.2: `LaunchPlan.transport` is `Stdio`, `Server` or `LanguageServer` (commands to resolve arguments and to start the adapter). Older providers keep stdio and get options they cannot take refused.
+- **`ide-debug`.** Breakpoint options and kinds (`breakpoints.rs`; an unsupported option is never sent, the breakpoint says why), thread selection and frame hints, console evaluation (`repl`), loaded sources and `source` requests, native views (`native.rs`: memory, disassembly, own base64 decoder, no new dependency), transports (`connection.rs`: stdio, server with a loopback port read from at most 200 lines, connect, deferred) and child requests.
+- **Core.** `BreakpointStore` subsystem (`<config>/breakpoints.toml` per workspace; a damaged or newer file is read-only). The debugger subsystem keeps up to four live sessions with focus, parents and children; stopping one never ends another. Language-server adapters are prepared step by step from `poll` with a 300 s deadline, holding the server (`hold`/`release` on the server manager) for the session's life. Every change marks `Invalidation::Debug`.
+- **Providers.** `sorite.java/debug` (java-debug inside JDT LS: `vscode.java.resolveClasspath`, `vscode.java.startDebugSession`) and `sorite.javascript/debug` (js-debug's `dapDebugServer.js` on an ephemeral loopback port, `pwa-node`, the project's Node, type stripping for TypeScript). Both find adapters the person installed; neither downloads.
+- **Commands.** `debug.stopAll`, `debug.stepInstruction` and `debug.removeAllBreakpoints`, with core handlers (access class `Command`).
+- **Fakes.** The fake DAP adapter gained breakpoint semantics, `--threads`, `--native`, `--overread`, `--server`, `--child`, `--echo-launch` and `attach`; the fake language server gained `workspace/executeCommand` (`fake.echo`, `fake.startServer`).
+
+### Unified UI
+
+The debugger view is built once, natively, in the Debugger workspace of the bottom dock after UI-008 and NF-018, from the core API above (sessions, threads, console, sources, memory, disassembly, breakpoints). Gutter, inline values, toolbar and dock read the same state; new capabilities are sections of that workspace. The WebView workbench was not extended; its palette lists the new commands.
+
+### Requirement coverage
+
+| Requirement | Evidence |
+|---|---|
+| Conditional, hit-count, function, data breakpoints, logpoints, exception filters; persistent | `breakpoints` (9 tests, e.g. `conditions_hit_counts_and_logpoints_decide_when_to_stop`, `data_breakpoints_watch_a_value_of_the_session_and_say_when_they_cannot`, `breakpoints_options_and_filters_are_kept_per_workspace`, `a_damaged_or_newer_breakpoints_file_is_reported_and_never_overwritten`) |
+| Capability negotiation, no fake support | `a_debugger_without_these_kinds_never_gets_a_plain_breakpoint_instead`, `a_debugger_written_before_contract_3_1_refuses_variables_and_says_so` |
+| Launch and attach; attach scope | `attach_joins_a_running_process_and_detaching_leaves_it_running`, `attach_settings_a_process_cannot_take_are_refused_before_anything_starts`, `debugging_needs_trust_and_attach_never_joins_this_process_or_process_0` |
+| Run and Debug parity (ADR 0063 amendment 2) | `run_and_debug_pass_the_same_arguments_variables_and_folder_with_secrets_masked` |
+| Concurrent sessions, compound debug, no cross-session termination, compound cleanup | `a_compound_debugs_two_components_at_once_and_stop_ends_only_its_own_sessions`, `more_live_sessions_than_the_limit_are_refused_and_ended_ones_make_room` |
+| Threads, async stacks, console, loaded sources, source navigation | `another_thread_can_be_inspected_and_async_boundaries_are_not_frames`, `console_expressions_are_explicit_and_late_answers_lose_their_children`, `loaded_sources_follow_events_and_sources_are_bounded`, `threads_console_and_sources_of_the_focused_session` |
+| Explicit evaluation separate from prediction | Console and watch results are never in `debug_snapshot`; `the_ai_snapshot_is_labelled_observed_and_goes_stale_on_resume_and_stop` |
+| Registers, bounded read-only memory and read errors, disassembly/mixed view | `registers_memory_and_disassembly_are_read_only_bounded_and_of_one_stop` (an over-long answer is refused), `memory_disassembly_and_instruction_steps_of_native_code` |
+| Late events after resume and stop | `duplicate_and_late_answers_are_ignored_and_slow_ones_time_out`, `console_expressions_are_explicit_and_late_answers_lose_their_children` |
+| Server adapters, child sessions, language-server adapters | `an_adapter_server_is_reached_on_loopback_and_child_sessions_join_it`, `a_refused_child_is_reported_and_a_silent_server_fails_the_session`, `a_deferred_session_waits_for_its_port_and_gets_its_arguments_first`, `an_adapter_servers_child_session_is_debugged_and_stopped_with_its_parent`, `a_language_server_starts_the_adapter_and_resolves_launch_arguments_first`; unit `only_a_loopback_port_is_taken_from_what_a_server_prints` |
+| Real sessions in six ecosystems | Rust `lldb_dap_stops_inspects_steps_and_ends`, C++ `lldb_dap_debugs_a_cmake_built_cpp_program`, Python `debugpy_stops_inspects_steps_and_ends` (all three run here); Java `java_debug_stops_inspects_and_passes_arguments_through_jdt_ls` (run here); C# `netcoredbg_stops_inspects_steps_and_ends` and Node.js `node_debug_stops_in_a_child_session_and_passes_arguments_through_js_debug` (CI real-toolchains job only) |
+| Platform foundations (amendment 2026-12-10) | Debug providers register through the provider registry (synthetic second registrants: the fake providers in `run_configs_providers`, `debug_inspection`, `debugger`, including a contract 3.0 one); `BreakpointStore` subsystem in `ide-fields.txt`; `Debug` invalidation; commands with handlers and access classes in `commands.txt`, `access-classes.txt`; AI cannot control the debugger (agents get the snapshot only) |
+
+### Commands run (Linux x86_64 VM; Rust 1.97.0, LLVM 18 lldb-dap, GDB 15, Python 3 with debugpy, Java 25 with JDT LS 1.64 and java-debug 0.53.1, Node.js 22)
+
+- `cargo test -p ide-debug`: unit 11 and `sessions` 14 pass. `cargo test -p ide-core` per target (disk): `breakpoints` 9, `debugger` 4, `debug_inspection` 4, `run_configs_providers` 10, `run_configs` 15, `prediction` 5, `commands` 6, `access` 11, `languages` 8, `semantics` 18, `declared_adapters`, `output` pass. `ide-languages` `lsp_lifecycle` 4, `lsp_semantic` 22, `declared_lsp` 5 and the `javascript` feature tests 101 pass. `ide-lang-java` 32, `ide-lang-javascript` 31 and the other language crates pass.
+- Real: `debug_real -- --ignored` without netcoredbg: lldb-dap Rust, C++ and predictions, and debugpy, 5 pass (run without the shared `CARGO_TARGET_DIR`: with it the fixture's build lands outside the project and source evidence stays unknown). `java_real java_debug_…`: pass in 11.8 s.
+- Not run here: netcoredbg (not installed) and js-debug (running the downloaded adapter was not permitted in this environment). Both run in the real-toolchains CI job; CI installs js-debug-dap 1.105.0 and java-debug 0.53.1 with pinned SHA-256 checksums.
+- Clippy `-D warnings` on the workspace, `cargo fmt`, Windows (`x86_64-pc-windows-gnu`) checks of ide-core, ide-debug, ide-lang-java, ide-lang-javascript and ide-languages tests, `tools/ci/selection.py check-tiers`, `tools/docs/language_matrix.py --write`: clean.
+- Extended CI 48742070590 on `6f35b83` (018 exception): green. Extended CI on this close-out: see below.
+
+### Limits and deferrals
+
+- **Hot reload and hot swap: proposed P2 deferral.** DAP has no standard request; each runtime's mechanism (JDWP redefine, .NET hot reload, Node live edit) would be adapter-specific. Needs the owner's approval.
+- Java and Node.js attach are refused with a clear message; browser debugging stays a launch plan, not wired to js-debug.
+- Child sessions are joined only on server adapters; a stdio adapter's `startDebugging` is refused.
+- At most four live sessions (`MAX_LIVE_SESSIONS`); proposed for review beside the four-task limit in P4H-010.
+- Real Java and Node.js debugging checked on Linux only (CI runs real toolchains on Linux).
+- No debugger view in any frontend yet beyond the earlier WebView and egui panels (native work after NF-018).
+
 ## Final acceptance
 
 Record per-language and supporting-file capability matrix, native platform results, functional/build/security checks, approved distribution decisions, advisory performance assessment relative to Phase 2.5H, and independent review. No hard performance gates.

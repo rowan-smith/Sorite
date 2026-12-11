@@ -233,6 +233,8 @@ Shared DAP capabilities: conditional/hit-count/function/data breakpoints and log
 
 Fake DAP capability and multi-session isolation, late events after resume/stop, conditional/logpoint and attach fixture, bounded memory/read errors, compound cleanup, real representative sessions in six ecosystems; record OS/provider gaps and approved P2 deferrals.
 
+**Status:** done in the core; the debugger view is built natively after NF-018. Java (java-debug inside JDT LS) and Node.js/TypeScript (js-debug) debugging were added, so all six ecosystems debug. Hot reload and hot swap are a proposed P2 deferral (no standard DAP request), awaiting the owner. See [Debugging](../architecture/debugging.md), [ADR 0066](../adr/0066-debug-adapter-transports-and-child-sessions.md) (proposed) and the [validation ledger](./phase-3-validation.md#019--advanced-shared-debugger).
+
 ## 020 — Predictive debugging across six ecosystems
 
 **Priority:** P1. **Dependencies:** 017, 019.
