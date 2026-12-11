@@ -1,6 +1,6 @@
 # 0064: Unsafe Rust exception policy
 
-- Status: Accepted in principle by the owner on 2026-12-11, with the amendments recorded below (already applied to this text)
+- Status: Accepted by the owner on 2026-12-11 (in principle at 08:42Z with amendments; revised text, register, review and queue accepted at 09:21Z)
 - Date: 2026-12-11
 - Supersedes: the sentence "`unsafe` is forbidden in workspace crates" in [ADR 0001](./0001-rust-workspace-boundaries.md), the first Rust rule in the [coding standards](../development/coding-standards.md), and the exception paragraph of [ADR 0063](./0063-run-configurations.md) (re-homed as register entry E-01). Nothing else in those documents changes.
 
@@ -90,7 +90,7 @@ For the lints to be the real control, CI must make sure they reach all code:
 - It fails if a register entry points at a missing file, or if a Candidate or Retired entry has code.
 - It is text-based and can miss things the compiler sees (and the reverse); it never replaces the lints.
 
-**Mandatory owner review** cannot rest on `CODEOWNERS` alone. Changes to the register, to registered modules, to lint tables and to the check itself must reach the default branch only through a pull request that the owner merges, with the boundary check and the cross-platform Clippy jobs as required status checks in a repository ruleset. The current repository configuration and its limits are recorded in the [register](../development/unsafe-exceptions.md#how-owner-review-is-enforced).
+**Mandatory owner review** cannot rest on `CODEOWNERS` alone. Changes to the register, to registered modules, to lint tables, to the workflows and to the check itself reach the default branch only through a pull request that the owner merges, with one stable aggregate check (`CI result`) required by the repository ruleset. That check fails when any job the change requires (including platform-specific Clippy and the boundary check) was skipped, so it cannot report success on missing validation. Owner approval and independent review are procedural and recorded; GitHub does not separate the owner's identity from Claude sessions that use the owner's credentials. The current repository configuration and its limits are recorded in the [register](../development/unsafe-exceptions.md#how-owner-review-is-enforced).
 
 ### 7. Tests
 
@@ -184,5 +184,7 @@ Amendments, all applied above or in the register, review and tickets:
 8. UP-002 and UP-003 are coordinated so new lints never knowingly leave the integration branch failing (section 9, UP-002).
 9. Wording no longer implies safe Rust makes the whole application free of memory-safety bugs (Context).
 10. Memory evidence uses each platform's own metric (section 8).
+
+On 2026-12-11 at 09:21Z the owner accepted the revised ADR, register, review and queue without further planning review, and added to UP-002: required checks must not report success when applicable validation was skipped; one stable aggregate CI result over all required jobs; `CODEOWNERS` for workflows, lint configuration, the register and enforcement tooling; the exact ruleset change documented for the owner; procedural owner approval distinguished from technically enforced approval, with no claim of identity separation. The bypass and single-maintainer limits are acknowledged; no extra repository administration is to be added to work around them.
 
 Scheduling: UP-001, UP-002 and UP-003 together at the next safe integration point; UP-004 and UP-005 alongside Phase 3 hardening; UP-006 gated on UP-005's findings and separate approval; UP-007 investigative; UP-008 amends the existing Phase 4H evaluation. None of it interrupts the current Phase 3 package or the native frontend work, and shared crates are never changed by two queues at once.

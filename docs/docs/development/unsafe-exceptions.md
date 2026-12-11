@@ -84,4 +84,14 @@ Checked on 2026-12-11 through the GitHub API (`rowan-smith/Sorite`, public, user
 - Claude sessions push with the owner's GitHub access. GitHub cannot tell a session apart from the owner, so any control the owner can satisfy (labels, approvals, bypass) a session could technically satisfy too. The real control is that **only the owner merges to the default branch**, which sessions never do, plus required checks that nobody can satisfy without passing them.
 - Integration branches carry work before it reaches the default branch, without review. The policy is enforced there by CI (lints and the boundary check), and by the owner at merge.
 
-**Proposed configuration (owner action, UP-002):** add `CODEOWNERS` entries for the register, `unsafe-exceptions.toml`, registered modules, lint tables and the check; add the boundary check and the cross-platform Clippy jobs as required status checks in the "Main" ruleset (ideally without bypass for status checks); keep merges to the default branch owner-only. Repository settings are the owner's to change; sessions do not change them.
+**What is enforced, and what is procedure.**
+
+| | How |
+|---|---|
+| Changes reach `main` only by pull request; no force push or deletion | **Technically enforced** (ruleset "Main") |
+| Lints on every platform, boundary check and tests pass | **Technically enforced** once the `CI result` check is required (UP-002); `CI result` fails if a required job was skipped |
+| Owner approval of an exception | **Procedural**: recorded in this register with date and source |
+| Independent soundness review | **Procedural**: recorded in the validation ledger; GitHub does not enforce it |
+| Identity separation between the owner and Claude sessions | **Not provided**: sessions use the owner's credentials |
+
+The owner has acknowledged the bypass and single-maintainer limits (2026-12-11); no extra repository administration is added to work around them. UP-002 adds `CODEOWNERS` for the workflows, lint configuration, this register and the enforcement tooling, and writes here the exact ruleset change for the owner (require the `CI result` check) once the check exists. Repository settings are the owner's to change; sessions only verify them read-only.

@@ -1,6 +1,6 @@
 # Unsafe limitations review (December 2026)
 
-**Status: reviewed by the owner on 2026-12-11 with [ADR 0064](../adr/0064-unsafe-rust-exception-policy.md) (accepted in principle, with amendments). Decisions are in the summary; nothing here is implemented yet.** Written from `claude/project-thread-yyz7ay` at `6f35b83` (Phase 3 018) on the pinned toolchain, Rust 1.97.0.
+**Status: accepted by the owner on 2026-12-11 with [ADR 0064](../adr/0064-unsafe-rust-exception-policy.md) and its amendments. Decisions are in the summary; nothing here is implemented yet.** Written from `claude/project-thread-yyz7ay` at `6f35b83` (Phase 3 018) on the pinned toolchain, Rust 1.97.0.
 
 This page revisits the six places where the ban on `unsafe` left a documented limitation, and recommends whether each deserves an exception under ADR 0064. The outcome feeds the [exception register](../development/unsafe-exceptions.md) and tickets UP-001 to UP-008 in `/next-impl/unsafe-policy/`.
 

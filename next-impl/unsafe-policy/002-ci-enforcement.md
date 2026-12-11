@@ -25,10 +25,36 @@ The compiler lints are the primary control and reach all first-party code on eve
   - unit tests with one seeded violation per rule.
 - Classify the tests in `tools/ci/test-tiers.toml`; update `tools/ci/test_selection.py` so changes to the register, lint tables or exception crates select the cross-platform Clippy jobs.
 
-## Requirements: owner review
+## Requirements: a CI result that cannot pass on skipped validation (owner, 2026-12-11)
 
-- Add `.github/CODEOWNERS` for the register page, `unsafe-exceptions.toml`, registered modules, lint tables and `tools/ci/unsafe_check.py`.
-- **Owner action (sessions do not change repository settings):** in the "Main" ruleset add the boundary check and the cross-platform Clippy jobs as required status checks, ideally without bypass for status checks; keep merges to the default branch owner-only. Record the configuration and its limits (single maintainer cannot self-approve; sessions act with the owner's access) in the register page section "How owner review is enforced".
+- **One stable aggregate check.** The existing `CI result` job (`.github/workflows/ci.yml`, job `result`) stays the single required check, with a stable name. It is extended, not replaced.
+- **Skipped is not success when the job applied.** Today `result` accepts any `skipped` job as "not applicable", whatever the plan selected. Change it so the plan job publishes, for the affected changes, the list of jobs (and platform legs) that must run, and `result` fails when any of them is `skipped`, `cancelled` or missing. Only jobs the plan marked not applicable may be skipped, and `result` prints why for each.
+- **The unsafe gates are always selected when relevant.** The boundary check runs on every push and pull request (it is cheap). Platform-specific Clippy on Windows and macOS is selected whenever a change touches Rust code, lint tables, the register, exception crates, `tools/ci/` or the workflows; on those changes it cannot be dropped by tier selection.
+- **No silent passes inside jobs.** Steps that guard required validation must not be skippable by conditions that evaluate false by accident: required steps fail when their inputs are empty (for example an empty package list where the plan said Rust changed), and the check script fails if it found no crates or no source files to scan.
+- **Tests for the aggregate.** Unit tests (with the existing `tools/ci` tests) for: a required job skipped makes `result` fail; a not-applicable job skipped passes; a missing platform leg fails; plan failure fails.
+
+## Requirements: protected configuration
+
+- Add `.github/CODEOWNERS` (owner: `rowan-smith`) covering: `.github/workflows/`, `.github/CODEOWNERS`, `tools/ci/`, every `Cargo.toml` lint table location (root `Cargo.toml`, each workspace root, exception crates' `Cargo.toml`), `.cargo/`, `clippy.toml` if added, `rust-toolchain.toml`, `deny.toml`, `unsafe-exceptions.toml`, `docs/docs/development/unsafe-exceptions.md`, `docs/docs/adr/0064-unsafe-rust-exception-policy.md`, `crates/ide-private-file/`, `crates/ide-sys/`.
+
+## Requirements: owner approval, described honestly
+
+Record in the register page section "How owner review is enforced":
+
+- **Technically enforced:** changes reach `main` only through a pull request; force push and deletion are blocked; once configured, the `CI result` check (lints on every platform, boundary check, tests) must pass.
+- **Procedural:** owner approval and independent review. Claude sessions push with the owner's GitHub credentials, so GitHub cannot distinguish a session from the owner and provides **no identity separation**; the single maintainer cannot approve their own pull request and merges with the acknowledged bypass. Independent soundness review (a reviewer who did not write the code, such as a separate review session) is a recorded process step in the ledger, not a GitHub-enforced approval.
+- No extra repository administration (bot accounts, second maintainers, custom apps) is introduced to work around these limits.
+
+## Requirements: the exact ruleset change for the owner
+
+Once the extended `CI result` job has run green on a pull request (so GitHub knows the check name), write the steps in the register page and tell the owner. Expected text, to be confirmed against the live settings at the time:
+
+1. Settings → Rules → Rulesets → "Main" (target: default branch).
+2. Enable **Require status checks to pass**; add the check **`CI result`** with source **GitHub Actions**. Leave "Require branches to be up to date before merging" off (it adds rebases without adding safety here).
+3. Keep the existing rules (pull request with code-owner review, block force pushes, restrict deletions) and the existing bypass entry, which the owner has acknowledged.
+4. Optional: "Do not require status checks on creation" stays off.
+
+Sessions do not change repository settings; they only verify afterwards (read-only API) that the rule is active and record it.
 
 ## Coordination with UP-003
 
@@ -36,4 +62,4 @@ Never knowingly leave the integration branch failing. Before enabling any new li
 
 ## Acceptance
 
-Check and lints pass on Linux, Windows and macOS CI; each seeded case fails as expected; required checks requested from the owner and the outcome recorded.
+Check and lints pass on Linux, Windows and macOS CI; each seeded case fails as expected; `CI result` fails when a required job is skipped (tested); CODEOWNERS in place; the exact ruleset steps handed to the owner and, once applied, verified read-only and recorded.

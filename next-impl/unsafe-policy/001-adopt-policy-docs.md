@@ -8,7 +8,7 @@ Make the accepted policy the documented rule everywhere a contributor or agent l
 
 ## Requirements
 
-- ADR 0064 already records "Accepted in principle ... with amendments"; when UP-002 and UP-003 land, add the date the enforcement went live. ADR index row: "Accepted in principle 2026-12-11 with amendments".
+- ADR 0064 already records its acceptance; when UP-002 and UP-003 land, add the date the enforcement went live.
 - ADR 0001: note under Decision that the `unsafe` sentence is superseded by ADR 0064 (do not rewrite history).
 - ADR 0063: replace the exception paragraph with a pointer to register entry E-01.
 - Coding standards, Rust section: "Safe Rust by default; `unsafe` only as an approved exception under ADR 0064, limited to the registered modules and operations" with a link. Avoid any wording that says safe Rust makes the application free of memory-safety bugs. Dependencies page step 1 links the policy for vendored code.
