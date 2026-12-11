@@ -5,7 +5,7 @@ sidebar_label: Native frontend validation
 
 # Native frontend validation
 
-:::info[In progress: NF-011 to NF-018]
+:::info[In progress: NF-012 to NF-018]
 
 Evidence for the [native frontend migration](./native-frontend-migration.md) ([ADR 0044](../adr/0044-native-workbench-and-editor.md)), queue `next-impl/native-frontend`. Approved as a coordinated parallel track beside Phase 3A Stage B on 2026-12-10. The WebView workbench stays the production default until the owner approves the switch (NF-027). A package is marked done only with the evidence in its section. Performance figures are advisory and never a CI, merge or release gate.
 
@@ -23,7 +23,8 @@ Evidence for the [native frontend migration](./native-frontend-migration.md) ([A
 | NF-008 | Workspace service boundary and remote readiness | Done (exceptions listed) |
 | NF-009 | Test and measurement harness; budget instrumentation | Done (external measurement X11 only, PV-7) |
 | NF-010 | Checkpoint A | Approved by the owner 2026-12-11 (after the checkpoint CI fixes) |
-| NF-011 to NF-029 | Shell, views, parity, switch, hardening | Pending |
+| NF-011 | Shell: rails, docks, tabs, splits, status bar, palette, quick open, menus | Done (gaps and pending verification listed; ADR 0040 amendment proposed) |
+| NF-012 to NF-029 | Views, parity, switch, hardening | Pending |
 
 ## Entry format
 
@@ -42,6 +43,7 @@ One row per claim that could not be verified where it should have been. Every ro
 | PV-5 | Real screen readers with the native editor: NVDA and Narrator (Windows), VoiceOver (macOS), Orca (Linux); whether a moving text window is acceptable for large documents or a platform text provider is needed | No tester, physical machine or screen reader here | Platform trees read by `tools/native-frontend/a11y_tree_check.py` in CI (AT-SPI, UI Automation, AX); AccessKit consumer tests | The [screen-reader protocol](../testing/screen-reader-protocol.md) on each platform | NF-027; first run wanted at checkpoint A |
 | PV-6 | Real input methods (Japanese, Pinyin, Korean), emoji pickers, dead keys and AltGr with the native editor on Windows, macOS, X11 (IBus, Fcitx) and Wayland | No tester or physical machine; only X11 under Xvfb here | Injected composition tests; `tools/native-frontend/keyboard_check.py` on X11 (dead key, AltGr, primary selection) | The [input-method protocol](../testing/input-method-protocol.md) on each platform | NF-027; first run wanted at checkpoint A |
 | PV-7 | Start-up readiness and key-to-pixels measured from outside the process on Windows, macOS and Wayland | `xready` and `xlatency` use X11 screen capture and XTEST; no equivalent tool exists yet for the other systems | The app's own start-up and typing figures on all three CI systems (`kit.py --only self`); external figures on X11 under Xvfb | An external tool per system (or a high-speed camera on physical hardware), run with the kit | NF-027 |
+| PV-8 | The native shell in a real window: docks, splitter drags, tab drag between groups, the picker, the status bar, at 100 %, 150 % (fractional) and 200 % scale | No physical machine; NF-011 was checked headless only (egui_kittest), with no real-window run | `shell_tests.rs` (10 tests) and the scene snapshots on the CI runners of the three systems | The [native measurement kit](../development/native-benchmarks.md#native-application-and-the-measurement-kit) and a manual pass on each system at the three scales | NF-027 |
 
 ## Requests for shared-crate changes
 
@@ -50,7 +52,7 @@ Changes the native frontend needs in crates owned by the Phase 3 queue (`ide-cor
 | Id | Crate | Request | Needed by | State |
 |---|---|---|---|---|
 | NF-R1 | `ide-contracts` (test only) | The dependency test of ADR 0050 refuses any `ide-*` library that depends on `ide-core`. `ide-workbench` sits above the core by ADR 0044, with the applications. Add it to an explicit allow-list of frontend-layer crates in `tests/dependencies.rs`; the rule stays for everything below the core | NF-001 | Agreed with the Phase 3 owner; approved by the owner 2026-12-10 (only `ide-workbench`; any new entry needs the owner's approval). Done in NF-001 |
-| NF-R3 | `ide-core` | Mark core invalidations the workbench model needs: (1) `DocumentClosed` when a document closes (`close_document`, a removed folder, a deleted file); the contract variant exists but nothing marks it. (2) An invalidation for toolchain discovery and installs. (3) One for output channels. Until then the workbench forgets tabs of documents it closed itself, and the Development Environment and Output views pull when shown (`events::WITHOUT_EVENTS`) | NF-007 (adapters), NF-016 and NF-023 (views) | Agreed 2026-12-10. (1) Done in the Phase 3 queue's PF-010 commit (a83e919): `close_document` marks it, and the workbench's own-close adapter is gone (`workbench_model` now requires the mark). (2) and (3) need new invalidation variants (a contract version change) and are settled under PF-011. The pull-on-show adapters stay until then |
+| NF-R3 | `ide-core` | Mark core invalidations the workbench model needs: (1) `DocumentClosed` when a document closes (`close_document`, a removed folder, a deleted file); the contract variant exists but nothing marks it. (2) An invalidation for toolchain discovery and installs. (3) One for output channels. Until then the workbench forgets tabs of documents it closed itself, and the Development Environment and Output views pull when shown (`events::WITHOUT_EVENTS`) | NF-007 (adapters), NF-016 and NF-023 (views) | Agreed 2026-12-10. (1) Done in the Phase 3 queue's PF-010 commit (a83e919): `close_document` marks it, and the workbench's own-close adapter is gone (`workbench_model` now requires the mark). (2) and (3) done in PF-011 (3603ee7: `Invalidation::Toolchains`, `Output { channel }`, `RegistryKind::OutputChannels`, contract version 1.1). Consumed in NF-011 (7bcf161); the pull-on-show adapters are removed. **Done** |
 
 Known future requests, from the specification: typed core events to views (PF-004, consumed by NF-007), presentation registry shapes (PF-010) and execution-target places (PF-006A, consumed by NF-008); terminal snapshot colours and core multi-caret typing rules (backlog candidates recorded in Stage C).
 
@@ -902,6 +904,88 @@ Locally, after 4ddca58, `cargo test -p axiom-desktop` passed 64 (4 ignored), and
 
 - No new behaviour differences from the WebView workbench at this checkpoint; the [limitations page](./limitations.md#native-workbench-in-progress) is current.
 - All figures come from one VM session with software rendering. Nothing here is a hardware claim.
+
+## NF-011: Shell: rails, docks, tabs, splits, status bar, palette, quick open, menus
+
+The native application now draws its shell from the workbench model: left and right rails, three docks with splitters, editor groups with tab strips, one picker for commands, files and symbols, the status bar from the core's registry, the Output view on the core's channels, and the run toolbar. User text in the shell is laid out by the editor view's layout. How it works: [shell](../architecture/native-frontend.md#shell).
+
+### Changed files
+
+- `crates/ide-workbench/src/model/`: `shell` (new: `Shell`, the shell's commands registered as frontend commands, `offered`, `ShellRun`), `palette` (new: commands, quick open with `#` symbols, choices), `status` (new: built-in status items from the presentation registry, `trust_label` moved here), `output` (new: core channels plus a Workbench channel), `events` (toolchain and output invalidations; `WITHOUT_EVENTS` now lists only `locations`).
+- `crates/ide-workbench/src/{slice,workbench,session}.rs` removed: the Stage C comparison slice, unused by the product since the shell replaced it. The frozen experiment keeps its own copy. The boundary check's last exception (`slice.rs`) went with it, and `ide-vcs` is no longer a dependency of the crate.
+- `crates/ide-editor-view/src/layout.rs`: `Shared::label`, `Label`, `LABEL_MAX_CHARS`; `tests/labels.rs` (new, five tests).
+- `apps/desktop/src/shell_ui.rs` (new): the frame, rails, docks, view headers and menus, panel tabs, tab strips, the picker, the status bar and the Output view. `labels.rs` (new): editor-view labels in egui. `app.rs`: the shell replaces the app's own tabs, split, panel flags and palette dialogs; core invalidations are drained every frame. `editor_host.rs`: `focus_pane` replaces `unsplit`, and a pending focus request for another pane wins. Panels lost their own `open` flags; `ai_ui.rs`, `perf_workloads.rs`, `present.rs` adjusted.
+- `apps/desktop/src/shell_tests.rs` (new, 10 tests) and `apps/desktop/snapshots/shell-{dark,light}.scene` (new); `ui_tests.rs` and `editor_tests.rs` updated for the shell. `Cargo.toml`: dev-dependency on `ide-core`'s `testing` feature.
+- `tools/ci/test-tiers.toml` (`labels`), `.gitattributes` (LF for the shell snapshots).
+- Docs: [shell](../architecture/native-frontend.md#shell), the [ADR 0040](../adr/0040-docked-views-and-workspace-layout.md) amendment (proposed), [limitations](./limitations.md#native-workbench-in-progress), [dependencies](../development/dependencies.md#native-frontend), this section.
+
+### Decisions
+
+- **The model owns the frame.** `Shell` holds the layout, groups, closed list, focus, built views and picker; egui keeps no state of its own. Panel sizes are copied into the layout after a drag, and an egui size left over from another layout is dropped (`forget_stale_size`).
+- **Shell actions are frontend commands in the core's registry** (`view.splitEditor`, `view.toggleLeftSideBar`, `view.togglePanel`, `view.distractionFree`, `view.resetLayout`, `view.reopenClosedEditor`, `view.togglePinEditor`, `go.workspaceSymbol`, …), the same ids as the WebView workbench. The core checks them and answers `Frontend`, and the shell runs them.
+- **Views come from the presentation registry.** A view is shown in a rail or menu only when the core's conditions hold. `ai` is always offered, as in the WebView (whose page declares it statically).
+- **A document closes in the core only when no group shows it.** Closing one of two tabs of the same document keeps it open (ADR 0040 amendment, point 4).
+- **User text uses the editor view's layout.** Tab titles, tab tooltips (paths) and status bar text go through `Shared::label` in a second `Shared` with the interface font family and size. Fixed interface words stay with egui. Other views move in their own packages (NF-012 to NF-017).
+- **The status bar shows the folder's target connection** where the WebView shows its replica's sync state (the native shell edits the core's documents directly).
+- **The experiment's slice model is removed rather than kept** (it was a Stage C comparison aid, and the frozen experiment has its own copy).
+
+### Requirement to evidence
+
+| Requirement | Evidence |
+|---|---|
+| Rails, three docks with splitters; show, hide, move, reorder, reset, distraction-free; layout per workspace | `shell::tests::dock_commands_change_and_store_the_layout`, `view_commands_toggle_their_view_and_skip_unavailable_ones`; `docks_follow_the_model_and_the_layout_is_kept_per_workspace`, `the_side_bar_width_is_the_layouts` (pointer drag), `the_rails_are_reachable_from_the_keyboard` |
+| Tab strip per group: pin, drag, close, reopen, overflow; split groups | `shell::tests::tabs_split_pin_close_and_reopen`; `tabs_pin_split_close_reopen_and_drag` (pointer drag within and between groups, overflow menu, middle click); `editor_tests` split test (focus follows the clicked group) |
+| Status bar items from the model | `status::tests` (three); `status_items_run_their_commands`; `the_shell_is_named_for_assistive_technology` |
+| Command palette, quick open (files, `#` symbols), prompts | `palette::tests` (six); `the_palette_and_quick_open_work_from_the_keyboard`. Prompts are the app's existing dialogs (unchanged here, NF-024) |
+| Menu bar, native on macOS; context menus; popups out of the window | Menu bar drawn in the window with the View menu from the model; tab and view context menus. **Gaps:** no native macOS menu (it needs a new dependency such as `muda`, which needs the owner's approval), popups stay inside the window, context menus open with the pointer only |
+| Run toolbar bound to task and debug commands | `the_shell_is_named_for_assistive_technology` (buttons by command title) |
+| User text shaped by the editor view's layout, with fallback and emoji | `labels.rs` tests (bidirectional, CJK, ellipsis, bounds, cache); `tab_titles_are_laid_out_by_the_editor_layout` |
+| Toolkit-free model; no egui state the model does not own | The model's tests run without a window; panel sizes round-trip (`the_side_bar_width_is_the_layouts`) |
+| Views reach services only through the core | `tests/boundary.rs` now has no exceptions in the crate; `views_reach_files_only_through_the_core` |
+| Keyboard reachable, role and name for every control | `the_shell_is_named_for_assistive_technology` (`assert_every_control_named`, `selected` on tabs), `the_rails_are_reachable_from_the_keyboard`, the picker by keys only. **Gap:** splitters resize with the pointer only |
+| A hidden view builds nothing | `views::tests::a_hidden_view_builds_nothing_and_refreshes_once_when_shown` (NF-007), and the app builds views through `ViewSet::frame` only when shown (Tasks, Debug, AI and Output load on first show) |
+| The editor never waits on a workspace service; slow and disconnected states | `a_slow_or_disconnected_folder_never_blocks_the_shell` (NF-008's `TestTarget` with 2 s latency, then disconnect and reconnect: frames keep coming, the status bar shows the state, editing continues) |
+| Bounds | Picker: 50 rows, query 512 bytes, symbols asked 150 ms after the last key. Groups 8, closed 20. Output: four pages per pull, trimmed to the core's `MAX_LINES`; Workbench channel 200 lines. Labels: 1,024 characters, shared layout cache bound |
+| Trust, sharing and approvals stay in the core | The status items run `workspace.trust`, `workspace.restrict`, `workspace.allowSharing` and `workspace.denySharing` through the core; trusting is still confirmed first (`status_items_run_their_commands`) |
+| Scene or picture snapshots in both themes | `the_shell_scene_in_both_themes` (tree plus large fills; font-independent, runs on all three systems) |
+| Port `dock.ts`, `tabsModel.ts`, `commandModel.ts` cases | Done in NF-007 (model); the shell's `src-tauri/tests/workbench.rs` behaviour (layout persistence) is covered by `docks_follow_the_model_and_the_layout_is_kept_per_workspace`. Recent folders stay the app's existing menu |
+| Amend ADR 0040 | [Amendment](../adr/0040-docked-views-and-workspace-layout.md), proposed |
+| Real-window check on three systems; HiDPI and fractional scaling | Not done here: **PV-8** |
+
+### Commands and outcomes
+
+Ubuntu 24.04.5 container, Linux 6.18 x86_64, rustc 1.97.0, Xvfb for the window-free UI tests.
+
+| Command | Outcome |
+|---|---|
+| `cargo fmt --all -- --check`; `cargo clippy -p ide-workbench -p ide-editor-view -p axiom-desktop --all-targets -- -D warnings` | Pass |
+| `xvfb-run -a cargo test -p axiom-desktop` | Pass: 74, 4 ignored (the ignored real-tool acceptance tests, as before) |
+| `cargo test -p ide-workbench` | Pass: 65 unit tests (the slice model's four tests went with it), `boundary` 1, `editing` 3, `keyboard_reference` 1, `workbench_model` 2, `workspace_boundary` 4 |
+| `cargo test -p ide-editor-view` | Pass, including `labels` 5 |
+| `python3 tools/ci/selection.py check-tiers`; `python3 tools/ci/test_selection.py` | Pass (29 tests) |
+| `cd docs && npm run build` | Success (the CSS minimizer's font-size warning is pre-existing) |
+
+The WebView workbench (`apps/desktop-web`) is unchanged by this package.
+
+### Measurements
+
+None in this package. The shell's typing, idle and memory figures are measured with the NF-009 kit at checkpoint B (NF-018).
+
+### Parity lines closed
+
+From the [parity list](#parity-list): the page commands `view.splitEditor` and `go.workspaceSymbol`; the shell parts of `App.tsx` (toolbar, rails, docks, editor tabs, bottom panel, status bar), `CommandPalette.tsx`, `QuickOpen.tsx`, the `Splitter.tsx` pointer behaviour, and the palette and quick-open keys (ArrowUp, ArrowDown, Enter, Escape). Registry commands `app.nextTab`, `app.previousTab`, `view.commandPalette`, `go.quickOpen`, `view.toggleProblems`, `search.findInFiles` (opens the view) and the trust and sharing commands from the status bar.
+
+**Open shell gaps**, carried to the checkpoint B review: the native macOS menu bar (new dependency), popups outside the window, keyboard resizing of splitters (`Splitter.tsx`: arrows, Home, End), context menus from the menu key or Shift+F10 (`App.tsx`), and status items with capability text (NF-022).
+
+### Pending verification
+
+PV-8 added (the shell in a real window, three systems, three scales).
+
+### Limitations and unverified behaviour
+
+- The gaps above; see [limitations](./limitations.md#native-workbench-in-progress).
+- Most views inside the shell are still the egui application's own and draw file names with the toolkit (boxes for characters its fonts lack), until NF-012 to NF-017.
+- Nothing here was seen in a real window or on hardware.
 
 ## Test inventory
 

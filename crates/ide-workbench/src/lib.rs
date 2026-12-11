@@ -1,14 +1,14 @@
-//! Everything a host needs that is not the host: the core adapter
-//! ([`doc`]), an editing session over the real core ([`session`]) and the
-//! model of the Stage C comparison slice ([`slice`]). No UI toolkit is
-//! used here, so every candidate host runs the same code.
+//! Everything the native workbench decides that is not drawing: the core
+//! adapter for the editor view ([`doc`]), the workbench model ([`model`]),
+//! key maps ([`keys`]), the terminal model ([`term`]), the scope split
+//! ([`scopes`]) and the workspace boundary check ([`lint`]). No UI toolkit
+//! is used here, so the behaviour is tested without a window. The Stage C
+//! comparison slice that lived here was replaced by the shell (NF-011); the
+//! frozen experiment keeps its own copy in `experiments/native-frontend`.
 
 pub mod doc;
 pub mod keys;
 pub mod lint;
 pub mod model;
 pub mod scopes;
-pub mod session;
-pub mod slice;
 pub mod term;
-pub mod workbench;

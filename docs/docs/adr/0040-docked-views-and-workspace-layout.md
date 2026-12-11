@@ -4,8 +4,16 @@
 - Date: 2026-12-09
 - Builds on [0029](./0029-frontend-roles-after-phase-2-5h.md) and [0033](./0033-capability-and-command-contracts.md); Phase 3 task 011
 
-:::note[Rust successor of the page-side model]
-The native workbench ([ADR 0044](./0044-native-workbench-and-editor.md)) has a Rust port of this model with the same rules and stored layout: `ide_workbench::model::views` and `layouts` (NF-007, [workbench model](../architecture/native-frontend.md#workbench-model)). This ADR is amended when the native shell uses it (NF-011).
+:::note[Amendment (proposed, NF-011, 2026-12-11): the Rust model]
+The native workbench ([ADR 0044](./0044-native-workbench-and-editor.md)) carries this decision in Rust: `ide_workbench::model` (`views`, `layouts`, `tabs`, `shell`, `palette`, `status`) holds the docks, groups and pickers, and the native application draws them ([shell](../architecture/native-frontend.md#shell)). Proposed changes to the decision, for the owner's review at checkpoint B:
+
+1. **The registry is the core's.** Which views exist, and when they are offered, comes from the core's presentation registry (PF-010); the page's `dock.ts` and the Rust `views` table only place them. A view the registry does not offer is not drawn, but its placement is kept by id.
+2. **Both workbenches share the stored layout.** The native shell reads and writes the same `workbench.toml` with the same view ids, so a layout carries over between the WebView and native workbenches.
+3. **Sizes are the model's.** A dock's size lives in the layout; the toolkit's remembered size is copied back after a drag and dropped when the layout changes.
+4. **Groups close documents only when no group shows them.** Closing a tab in one of several groups showing a document keeps the document open in the core.
+5. **The consequence "egui keeps its single sidebar" no longer holds** for the native application, which has the three docks and rails.
+
+Pinned tabs and the closed list stay per session in both workbenches.
 :::
 
 ## Context
