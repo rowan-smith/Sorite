@@ -29,9 +29,6 @@ use super::Ide;
 use crate::config::Settings;
 use crate::invalidations::Invalidation;
 
-/// No theme defines nesting roles before EM-005A; the role fallbacks apply.
-static NO_THEME_COLOURS: BTreeMap<String, String> = BTreeMap::new();
-
 impl Ide {
     /// The settings view of extension `id` (enabled or disabled), for the
     /// open workspace and `language` (the active document's), filtered by
@@ -45,7 +42,8 @@ impl Ide {
     ) -> Option<ExtensionSettingsView> {
         let id = ide_extensions::aliases::resolve(id).0;
         let workspace = self.extension_workspace_key();
-        let cx = self.settings_context(&workspace, language);
+        let theme = self.theme_role_colours();
+        let cx = self.settings_context(&workspace, language, &theme);
         ExtensionSettingsView::build(
             &self.extensions,
             &id,
@@ -67,7 +65,8 @@ impl Ide {
         let id = ide_extensions::aliases::resolve(extension).0;
         let declaration = self.setting_declaration(&id, key).ok()?;
         let workspace = self.extension_workspace_key();
-        let cx = self.settings_context(&workspace, language);
+        let theme = self.theme_role_colours();
+        let cx = self.settings_context(&workspace, language, &theme);
         Some(settings::effective(
             &declaration,
             stored(&self.settings, &id),
@@ -90,7 +89,8 @@ impl Ide {
         let declaration = self.setting_declaration(&id, key)?;
         let workspace = self.extension_workspace_key();
         {
-            let cx = self.settings_context(&workspace, None);
+            let theme = self.theme_role_colours();
+            let cx = self.settings_context(&workspace, None, &theme);
             settings::check_layer(&declaration, &layer, &cx)?;
         }
         let value = settings::validate(&declaration.value, &value)?;
@@ -212,14 +212,33 @@ impl Ide {
         &'a self,
         workspace: &'a str,
         language: Option<&'a str>,
+        theme_colours: &'a BTreeMap<String, String>,
     ) -> SettingsContext<'a> {
         SettingsContext {
             workspace: (!workspace.is_empty()).then_some(workspace),
             language,
             colours: &self.settings.appearance.overrides.colours,
-            theme_colours: &NO_THEME_COLOURS,
+            theme_colours,
             dark: self.theme.variant() == crate::theme::ThemeVariant::Dark,
         }
+    }
+
+    /// The active theme's role colours as `#rrggbbaa` text.
+    fn theme_role_colours(&self) -> BTreeMap<String, String> {
+        self.theme
+            .editor
+            .roles
+            .iter()
+            .map(|(role, c)| {
+                let [r, g, b, a] = c.0;
+                let text = if a == 255 {
+                    format!("#{r:02x}{g:02x}{b:02x}")
+                } else {
+                    format!("#{r:02x}{g:02x}{b:02x}{a:02x}")
+                };
+                (role.clone(), text)
+            })
+            .collect()
     }
 
     /// Change a copy of the settings, save it atomically, then make it the
@@ -248,6 +267,7 @@ impl Ide {
         } else {
             keys.iter().map(|k| (*k).to_owned()).collect()
         };
+        self.decorations.settings_changed(id, &keys);
         self.mark(Invalidation::ExtensionSettings {
             extension: id.to_owned(),
             keys,

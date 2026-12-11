@@ -24,7 +24,7 @@ flowchart LR
 |---|---|---|---|---|
 | `sorite.language.project`, `.toolchain`, `.semantic`, `.tasks`, `.debug`, `.prediction` | 3 | `ide-languages` providers | tasks, toolchains, LSP manager, debugger, prediction, Explorer | Implemented |
 | `sorite.theme` | 1 | core theme | WebView theme, egui | Implemented (declarative) |
-| `sorite.decorations` | 1 | core decorations | editor | Implemented (declarative) |
+| `sorite.decorations` | 2 | core decorations subsystem | editor (both frontends draw) | Implemented: version 1 pattern rules from the manifest; version 2 compiled-in scan providers from `ide-editor-decorations` (EM-005A, [ADR 0073](../adr/0073-editor-decoration-providers-and-nesting-colour-roles.md)) |
 | `sorite.commands` | 2 | core command registry | palette, menus, keys, toolbar, context menus | Implemented |
 | `sorite.vcs.provider`, `.diff`, `.operations`, `.history`, `.conflicts` | 1 | version control registry | Explorer, status bar, watcher, exclusions, editor, AI | Unsupported until 006–010 ([design](./version-control.md)) |
 | `sorite.semantic.advanced`, `.inspections`, `.refactor` | 1 | `ide-languages` | editor, Problems, review | Implemented (012, [ADR 0041](../adr/0041-advanced-semantic-intelligence.md)) |

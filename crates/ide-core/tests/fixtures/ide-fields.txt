@@ -21,7 +21,9 @@ capability_states
 extensions
 themes
 theme
-decorators
+# Subsystem: pattern and computed editor decorations with their checkpoint
+# caches (EM-005A, ADR 0073).
+decorations
 commands
 trust
 roots

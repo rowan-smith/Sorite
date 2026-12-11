@@ -19,6 +19,7 @@ Twelve library crates in the root workspace, three applications and one benchmar
 | `ide-debug` | Debug Adapter Protocol client: bounded framing and validation, one session's state machine, suspend generations, observed values ([debugging](./debugging.md)). | Know about languages, decide trust, depend on the UI. |
 | `ide-terminal` | Terminal emulation (vt100) over a supervised shell. | Decide trust, depend on the UI. |
 | `ide-artifacts` | Compiled artifact inspection contract (`sorite.artifact.provider` 1.0), bounded archive reader, the built-in archive inspector, search and compare ([artifact inspection](./artifact-inspection.md)). | Read files, run anything it inspects, depend on the core or the UI. |
+| `ide-editor-decorations` | First-party computed editor decoration providers (`sorite.decorations` 2, [ADR 0073](../adr/0073-editor-decoration-providers-and-nesting-colour-roles.md)): pure line scanners the core drives from checkpoints. Compiled into the core by its `editor-decorations` feature (on by default). | Depend on anything but `ide-contracts`, keep state between calls, draw, or name literal colours. |
 | `ide-vcs` | Version control: the provider contract and capability negotiation, the repository registry and path ownership across providers, the common status model, ignore rules, and the Git provider ([version control](./version-control.md)). | Decide trust, cache or schedule (the core does), depend on the UI, run repository code on a read. |
 | `ide-extensions` | Manifest parsing and validation, discovery, compatibility, enablement, the contract table. | Execute extension code (manifests are declarative). |
 | `ide-ai` | AI request/context model, providers, cancellation, and the host trait the core implements. | Read files or documents (it receives explicit context), depend on the core. |
@@ -48,6 +49,7 @@ flowchart LR
   core --> debug[ide-debug]
   core --> terminal[ide-terminal]
   core --> artifacts[ide-artifacts]
+  core --> decorations[ide-editor-decorations]
   core --> vcs[ide-vcs]
   core --> toolchains[ide-toolchains]
   schemas --> languages
