@@ -780,8 +780,11 @@ impl AxiomApp {
 }
 
 impl AxiomApp {
-    /// Keyboard Shortcuts: every command the palette lists with its key on
-    /// this platform, filtered by title, category or key. Returns the
+    /// Keyboard Shortcuts: every command the palette lists with its key,
+    /// filtered by title, category or key. Focus a key and press the new
+    /// chord; Delete unbinds it; Reset goes back to the default. Edits go
+    /// through the core (`Ide::set_keybinding`), which saves them in the
+    /// settings and takes the chord from any other command. Returns the
     /// filter while the dialog stays open.
     pub(super) fn shortcuts_dialog(
         &mut self,
@@ -792,32 +795,50 @@ impl AxiomApp {
     ) -> Option<String> {
         use ide_core::commands::MenuLocation;
         use ide_workbench::model::commands as wb_commands;
+        struct Row {
+            id: String,
+            title: String,
+            category: String,
+            chord: Option<String>,
+            key: String,
+            changed: bool,
+        }
         let platform = Platform::current();
         self.keymap.get(&self.ide);
-        let rows: Vec<(String, String, String)> = {
+        let overrides = &self.ide.settings().keybindings;
+        let rows: Vec<Row> = {
             let registry = self.ide.commands();
             wb_commands::listed_in(registry.iter(), MenuLocation::Palette)
                 .into_iter()
-                .map(|c| {
-                    (
-                        c.title.clone(),
-                        c.meta.category.clone(),
-                        self.keymap.label(&c.id, platform).unwrap_or_default(),
-                    )
+                .map(|c| Row {
+                    id: c.id.clone(),
+                    title: c.title.clone(),
+                    category: c.meta.category.clone(),
+                    chord: self
+                        .keymap
+                        .current()
+                        .chord_for(&c.id)
+                        .map(|k| k.to_string()),
+                    key: self.keymap.label(&c.id, platform).unwrap_or_default(),
+                    changed: overrides.contains_key(&c.id),
                 })
                 .collect()
         };
         let needle = filter.to_lowercase();
-        let shown: Vec<&(String, String, String)> = rows
+        let shown: Vec<&Row> = rows
             .iter()
-            .filter(|(t, c, k)| {
+            .filter(|r| {
                 needle.is_empty()
-                    || t.to_lowercase().contains(&needle)
-                    || c.to_lowercase().contains(&needle)
-                    || k.to_lowercase().contains(&needle)
+                    || r.title.to_lowercase().contains(&needle)
+                    || r.category.to_lowercase().contains(&needle)
+                    || r.key.to_lowercase().contains(&needle)
+                    || r.chord
+                        .as_ref()
+                        .is_some_and(|c| c.to_lowercase().contains(&needle))
             })
             .collect();
         let mut close = escape;
+        let mut edit: Option<(String, Option<String>)> = None;
         let sizes = style::sizes(ctx);
         modal.show(ctx, |ui| {
             ui.set_width(sizes.dialog_wide);
@@ -829,27 +850,43 @@ impl AxiomApp {
             if ui.memory(|m| m.focused().is_none()) {
                 field.request_focus();
             }
-            ui.weak(format!("{} of {} commands", shown.len(), rows.len()));
-            let row = sizes.row;
+            ui.weak(format!(
+                "{} of {} commands. Focus a key and press the new one; Delete unbinds it.",
+                shown.len(),
+                rows.len()
+            ));
+            let row_height = sizes.row + ui.spacing().item_spacing.y;
             egui::ScrollArea::vertical()
                 .max_height(sizes.list_max)
-                .show_rows(ui, row, shown.len(), |ui, range| {
-                    egui::Grid::new("shortcuts")
-                        .num_columns(3)
-                        .striped(true)
-                        .show(ui, |ui| {
-                            for (title, category, key) in &shown[range] {
-                                ui.label(title);
-                                ui.weak(category);
-                                ui.monospace(key);
-                                ui.end_row();
+                .show_rows(ui, row_height, shown.len(), |ui, range| {
+                    for row in &shown[range] {
+                        ui.horizontal(|ui| {
+                            let mut chord = row.chord.clone();
+                            let label = format!("{} ({})", row.title, row.category);
+                            if components::key_binding(ui, &label, &mut chord) {
+                                // Cleared: no key, the default removed too.
+                                let chord = Some(chord.unwrap_or_default());
+                                edit = Some((row.id.clone(), chord));
+                            }
+                            if row.changed {
+                                let reset =
+                                    ui.button("Reset").on_hover_text("Back to the default key");
+                                if reset.clicked() {
+                                    edit = Some((row.id.clone(), None));
+                                }
                             }
                         });
+                    }
                 });
             if ui.button("Close").clicked() {
                 close = true;
             }
         });
+        if let Some((id, chord)) = edit
+            && let Err(err) = self.ide.set_keybinding(&id, chord.as_deref())
+        {
+            self.notify(ide_core::Notice::Error(err));
+        }
         (!close).then_some(filter)
     }
 }

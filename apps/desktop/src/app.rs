@@ -1751,8 +1751,8 @@ impl AxiomApp {
                 brand(ui);
                 let palette = self
                     .keymap
-                    .label(ids::COMMAND_PALETTE, Platform::current())
-                    .map(|s| format!(" Press {s} for the command palette."))
+                    .label("search.everywhere", Platform::current())
+                    .map(|s| format!(" Press {s} to search files, symbols and actions."))
                     .unwrap_or_default();
                 ui.weak(format!("Open a file from the Explorer.{palette}"));
             });

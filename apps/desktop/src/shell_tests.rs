@@ -1037,3 +1037,66 @@ fn the_branch_selector_follows_the_repository() {
     frames(&mut h, 2);
     assert!(h.query_by_label_contains("Name (required)").is_none());
 }
+
+/// UI-005: Keyboard Shortcuts lists the key map and edits it through the
+/// core; the toolbar shows the new key at once, and Reset restores it.
+#[test]
+fn keyboard_shortcuts_edit_the_key_map() {
+    let ws = workspace();
+    let mut h = opened(&ws);
+    command(&mut h, "app.keyboardShortcuts");
+    frames(&mut h, 2);
+    type_text(&mut h, "ctrl+f5");
+    frames(&mut h, 2);
+    // The control names the chord as the key map stores it.
+    h.get_by_label("Run (Run): Ctrl+F5").click();
+    frames(&mut h, 2);
+    press(&mut h, Modifiers::COMMAND | Modifiers::ALT, Key::F6);
+    frames(&mut h, 3);
+    assert_eq!(
+        h.state()
+            .ide
+            .settings()
+            .keybindings
+            .get("run.start")
+            .map(String::as_str),
+        Some("Ctrl+Alt+F6"),
+        "saved as an override"
+    );
+    assert!(h.state().ide.task_runs().is_empty(), "the key ran nothing");
+    // The toolbar shows the new key, as this platform writes it.
+    let run_title = |h: &Harness<'static, AxiomApp>| {
+        let key = h
+            .state()
+            .keymap
+            .label("run.start", ide_workbench::keys::Platform::current())
+            .unwrap();
+        format!("Run ({key})")
+    };
+    let title = run_title(&h);
+    assert!(title.contains("F6"), "{title}");
+    h.get_by_label(&title);
+    // Find it again by its new key, and reset it.
+    press(&mut h, Modifiers::NONE, Key::Escape);
+    press(&mut h, Modifiers::NONE, Key::Escape);
+    frames(&mut h, 2);
+    command(&mut h, "app.keyboardShortcuts");
+    frames(&mut h, 2);
+    type_text(&mut h, "alt+f6");
+    frames(&mut h, 2);
+    h.get_by_label("Reset").click();
+    frames(&mut h, 3);
+    assert!(
+        !h.state()
+            .ide
+            .settings()
+            .keybindings
+            .contains_key("run.start")
+    );
+    press(&mut h, Modifiers::NONE, Key::Escape);
+    frames(&mut h, 2);
+    assert!(h.state().dialog.is_none());
+    let title = run_title(&h);
+    assert!(title.contains("F5"), "{title}");
+    h.get_by_label(&title);
+}

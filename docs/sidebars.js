@@ -20,6 +20,7 @@ module.exports = {
       collapsed: false,
       items: [
         'guides/setup-and-capabilities',
+        'guides/toolbar',
         'guides/tasks',
         'guides/debugging',
         'guides/ai',

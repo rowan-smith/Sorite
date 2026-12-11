@@ -704,7 +704,10 @@ pub fn key_binding(ui: &mut egui::Ui, label: &str, binding: &mut Option<String>)
                         changed = binding.take().is_some();
                     }
                     _ => {
-                        let new = model::binding(m.ctrl, m.alt, m.shift, m.mac_cmd, key.name());
+                        // `command` is Ctrl off macOS (egui may report
+                        // only it), ⌘ on macOS.
+                        let ctrl = m.ctrl || (m.command && !m.mac_cmd);
+                        let new = model::binding(ctrl, m.alt, m.shift, m.mac_cmd, key.name());
                         if new.is_some() && new != *binding {
                             *binding = new;
                             changed = true;
