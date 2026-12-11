@@ -27,6 +27,20 @@ fn serve(answers: Vec<Vec<u8>>, stall: Duration) -> (u16, std::thread::JoinHandl
                 }
                 head.push_str(&line);
             }
+            // Read the body before answering: closing a socket with unread
+            // data makes Windows reset the connection while the client is
+            // still writing (os error 10054).
+            let length = head
+                .lines()
+                .find_map(|l| {
+                    let (name, value) = l.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse::<usize>().ok())
+                        .flatten()
+                })
+                .unwrap_or(0);
+            let mut body = vec![0; length];
+            let _ = reader.read_exact(&mut body);
             seen.push(head);
             let _ = stream.write_all(&answer);
             let _ = stream.flush();
