@@ -376,3 +376,7 @@ What this ordering costs: Phase 3 views wait for the native shell, so visible Ph
 3. The decisions of the foundational architecture review that NF-007 and NF-008 consume (core events, registration of contribution points, the home of shared contract types).
 4. The Architect design artefacts, needed before theme token names are fixed in NF-023.
 5. The fate of the WebView workbench after the switch (NF-028).
+
+## Amendment 2026-12-11: unified UI integration
+
+The owner asked for the [unified interface](./unified-ui.md) to be built as the migration proceeds. The queue `next-impl/unified-ui/` (UI-001 to UI-008: audit and baseline, tokens, shared components, shell retrofit, toolbar, notifications, retrofit of delivered views, checkpoint) runs in this track after the package in progress and before NF-013. NF-013 to NF-029 build on that shell as their amendments say. Parity (NF-026) is then shown on the unified shell, and the removal of superseded native panels is part of it. Nothing else in this specification changes: budgets, ownership, checkpoints and the default-switch conditions stand.

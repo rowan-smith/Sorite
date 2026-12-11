@@ -88,3 +88,7 @@ dock.ts VIEWS registry, App renderView, layout persistence in ide-core.
 ## Amendment 2026-12-10: platform foundations
 
 Approved by the owner on 2026-12-10 (Phase 3A; /docs/docs/roadmap/phase-3a.md; specification /docs/docs/architecture/platform/). Rails and tool windows present views registered in the core presentation registry (PF-010); layout stays in the workbench model.
+
+## Amendment 2026-12-11: unified UI integration
+
+Requested by the owner on 2026-12-11. The rules for every package (unified-ui.md#rules) apply. Phase 5 is now the **polish phase** of the unified UI. The reference is /docs/docs/roadmap/unified-ui.md and the prototype, which replace the Architect values in this file (colours, sizes, rail contents, settings grouping); the frontend is the native workbench (ADR 0044), so WebView-specific wording here (React, CSS, Vitest, bundle size) reads as its native equivalent. Start from the inventory in unified-ui-validation.md: verify what earlier packages delivered, finish what is missing, polish, and never rebuild a complete area; if nothing remains, record the evidence and close. Delivered earlier: activity bars, tool windows, dock, status bar and persistence (UI-004), reviewed at the UI-008 checkpoint. Remaining here: polish, layout edge cases, bar configuration usability. The checkpoint after this package reviews the polished frame rather than a first design.

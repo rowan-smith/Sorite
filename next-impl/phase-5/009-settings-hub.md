@@ -85,3 +85,7 @@ Settings model, scopes and schemas in ide-core; existing settings UI; keymap edi
 ## Amendment 2026-12-10: platform foundations
 
 Approved by the owner on 2026-12-10 (Phase 3A; /docs/docs/roadmap/phase-3a.md; specification /docs/docs/architecture/platform/). The settings hub is generated from the settings schema of manifest format 4 (PF-013, audit R-27).
+
+## Amendment 2026-12-11: unified UI integration
+
+Requested by the owner on 2026-12-11. The rules for every package (unified-ui.md#rules) apply. Phase 5 is now the **polish phase** of the unified UI. The reference is /docs/docs/roadmap/unified-ui.md and the prototype, which replace the Architect values in this file (colours, sizes, rail contents, settings grouping); the frontend is the native workbench (ADR 0044), so WebView-specific wording here (React, CSS, Vitest, bundle size) reads as its native equivalent. Start from the inventory in unified-ui-validation.md: verify what earlier packages delivered, finish what is missing, polish, and never rebuild a complete area; if nothing remains, record the evidence and close. Delivered earlier: the settings dialog with the fifteen categories, scopes and search (NF-023). The category list of U16 replaces the Preferences, Personalisation, Development, System grouping. Remaining here: deep links, search quality, live preview polish, review that every setting shows real configuration.

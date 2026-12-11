@@ -97,3 +97,7 @@ apps/desktop/src/ai_ui.rs, agent_ui.rs; apps/desktop-web/src/workbench/AiPanel.t
 ## Amendment 2026-12-10: platform foundations
 
 Approved by the owner on 2026-12-10 (Phase 3A; /docs/docs/roadmap/phase-3a.md; specification /docs/docs/architecture/platform/). Shared contracts are defined by Phase 3A and built by the Phase 3 queue owner; this package consumes them and defines none. Presents run state, approvals and proposals owned by the core (PF-008, PF-015). Approvals are native and bound to the exact request; no view can grant one on an agent's behalf. No debugger control by AI.
+
+## Amendment 2026-12-11: unified UI integration
+
+Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. Depends additionally on UI-008. **Place: a registered right tool window (U11), shown when an AI provider is configured; inline suggestions and previews in the editor workspace.** Visibility is configurable. Approval chrome keeps its fixed first-party appearance and is never themed, moved or contributed. Agent runs report progress and outcome through the notification service. The older `ai_ui.rs` and `agent_ui.rs` panels are removed at parity.

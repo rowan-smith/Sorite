@@ -25,3 +25,7 @@ Canonical requirements: /docs/docs/roadmap/remaining-roadmap.md. Evidence ledger
 
 - 001: Final integrated acceptance and daily-driver readiness review (`001-integrated-acceptance-readiness.md`; depends: P5-020 accepted by the owner)
   - **Checkpoint: stop for owner review.** End of the planned programme. Further work is ticket-driven.
+
+## Amendment 2026-12-11: unified UI integration
+
+FINAL-001 includes the unified-UI implementation report (U24 of /docs/docs/roadmap/unified-ui.md).

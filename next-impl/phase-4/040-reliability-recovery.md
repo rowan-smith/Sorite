@@ -83,3 +83,7 @@ Recovery and session locks; index store recovery; LSP and DAP restart logic; set
 ## Amendment 2026-12-10: platform foundations
 
 Approved by the owner on 2026-12-10 (Phase 3A; /docs/docs/roadmap/phase-3a.md; specification /docs/docs/architecture/platform/). Finishes migrating the remaining subsystems to the ownership rule of ADR 0054 (PF-006 migrates three), and verifies journal recovery of interrupted mixed proposals (ADR 0058).
+
+## Amendment 2026-12-11: unified UI integration
+
+Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. User-interface parts are built natively on the unified shell. **Place: recovery prompts through the shared modal; outcomes in the notification centre (U13).**

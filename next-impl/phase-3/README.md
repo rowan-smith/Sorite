@@ -60,3 +60,7 @@ For every package from 013D on: shared vocabulary comes from `ide-contracts` onc
 - 037 — Hosted Git integration and outstanding advanced features (depends 008, 009, 010, 019, 027, 031, 035, 036)
 - 038 — Distribution, branded splash and first launch (depends 001, 018, 035, 036, 037)
 - 039 — Independent final acceptance and advisory performance assessment (depends 001, 002, 003, 004, 005, 006, 007, 008, 009, 010, 011, 012, 013, 014, 015, 016, 017, 018, 019, 020, 021, 022, 023, 024, 025, 026, 027, 028, 029, 030, 031, 032, 033, 034, 035, 036, 037, 038)
+
+## Amendment 2026-12-11: unified UI integration
+
+Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md). Packages 018 to 039 each carry a section of this name. Their views are built once, natively, on the unified shell (after UI-008 and NF-018), in the place the section names, following the rules for every package in unified-ui.md; core, contracts and tests may proceed earlier as before. The shared-crate requests of the unified UI queue (notification service, recent projects, token roles in the theme model) come to this queue's owner through the ledgers and are landed here as agreed.

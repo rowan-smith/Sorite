@@ -80,3 +80,7 @@ ide-process, workspace_fs, session-host protocol and its transport independence 
 ## Amendment 2026-12-10: platform foundations
 
 Approved by the owner on 2026-12-10 (Phase 3A; /docs/docs/roadmap/phase-3a.md; specification /docs/docs/architecture/platform/). Uses the roles, `ExecutionTarget`, resource and document identity, typed disconnection errors and resynchronisation of ADR 0057, and the PF-006A test target. Already settled and not reopened: local unsaved editing state is immediately responsive and authoritative for the user's pending edits. This package decides remote persistence, semantic synchronisation, conflict resolution and broader document authority. No remote transport is selected without the owner's separate approval.
+
+## Amendment 2026-12-11: unified UI integration
+
+Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. User-interface parts are built natively on the unified shell. If a slice is approved: the environment is shown in the project selector and as a contextual status item (U5, U17); connection state uses the shared unavailable and reconnecting states.

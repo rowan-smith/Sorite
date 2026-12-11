@@ -21,3 +21,7 @@ Include toolchain discovery, downloads and installs among the monitored jobs, an
 ## Amendment 2026-12-10: platform foundations
 
 Approved by the owner on 2026-12-10 (Phase 3A; /docs/docs/roadmap/phase-3a.md; specification /docs/docs/architecture/platform/). The resource monitor reads the per-origin and per-caller counters of the registries (PF-007, PF-009) and the supervised-service status (PF-011) instead of adding its own accounting, registers its view in the presentation registry, and reports per layer as the performance budgets define. It does not pre-empt the separate investigation into language-service memory, indexing and background resource coordination.
+
+## Amendment 2026-12-11: unified UI integration
+
+Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. The view is built once, natively, on the unified shell (after UI-008 and NF-018); the WebView workbench is not extended. **Place: a registered right tool window (Resources), hidden by default (U11).** Nothing permanent is added to the status bar; a service in trouble raises a notification with an action that opens the tool window.
