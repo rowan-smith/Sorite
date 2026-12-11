@@ -146,6 +146,10 @@ pub struct WorkbenchLayout {
     /// View ids in the order the user arranged them (others follow in
     /// their default order).
     pub order: Vec<String>,
+    /// Per-view activity-bar visibility the person chose: view id ->
+    /// true (on its bar) or false (hidden from the bars, still reachable
+    /// from View and the palette). A view not listed uses its default.
+    pub bar: BTreeMap<String, bool>,
     /// Distraction-free: only the editors are shown.
     pub zen: bool,
 }
@@ -174,6 +178,7 @@ impl Default for WorkbenchLayout {
             panel_activity: "output".into(),
             docks: BTreeMap::new(),
             order: Vec::new(),
+            bar: BTreeMap::new(),
             zen: false,
         }
     }
@@ -205,6 +210,11 @@ impl WorkbenchLayout {
         self.order
             .retain(|id| view_id(id) && seen.insert(id.clone()));
         self.order.truncate(MAX_LAYOUT_VIEWS);
+        self.bar.retain(|id, _| view_id(id));
+        while self.bar.len() > MAX_LAYOUT_VIEWS {
+            let last = self.bar.keys().next_back().cloned().unwrap_or_default();
+            self.bar.remove(&last);
+        }
         self
     }
 }
@@ -937,6 +947,31 @@ mod tests {
         assert_eq!(loaded.recent, state.recent);
         fs::write(&path, "not [toml").unwrap();
         assert_eq!(WorkbenchState::load(&path), WorkbenchState::default());
+    }
+
+    #[test]
+    fn activity_bar_visibility_round_trips_per_workspace_and_is_bounded() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = ConfigPaths::at(dir.path().join("cfg")).workbench_state();
+        let mut layout = WorkbenchLayout::default();
+        layout.bar.insert("history".into(), false);
+        layout.bar.insert("outline".into(), true);
+        layout.bar.insert("../bad".into(), true);
+        for i in 0..(MAX_LAYOUT_VIEWS + 10) {
+            layout.bar.insert(format!("v{i:03}"), false);
+        }
+        let mut state = WorkbenchState::default();
+        state.set_layout(Some(Path::new("/w")), layout);
+        state.save(&path).unwrap();
+        let loaded = WorkbenchState::load(&path).layout_for(Some(Path::new("/w")));
+        assert_eq!(loaded.bar.get("history"), Some(&false));
+        assert_eq!(loaded.bar.get("outline"), Some(&true));
+        assert!(!loaded.bar.contains_key("../bad"));
+        assert_eq!(loaded.bar.len(), MAX_LAYOUT_VIEWS);
+        // A file written before the key existed loads with no choices.
+        let old: WorkbenchLayout =
+            toml::from_str("sidebar_visible = true\nactivity = \"explorer\"\n").unwrap();
+        assert!(old.bar.is_empty());
     }
 
     #[test]
