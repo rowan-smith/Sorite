@@ -16,6 +16,7 @@ use ide_language_api::prelude::{LanguageProvider, ServerConfig};
 pub mod debug;
 pub mod jvm;
 mod model;
+mod predict;
 mod providers;
 mod requirements;
 mod tasks;
@@ -55,6 +56,7 @@ pub fn providers() -> Vec<Arc<dyn LanguageProvider>> {
         Arc::new(providers::JdtlsSemantic::new()),
         Arc::new(tasks::JavaTasks::new()),
         Arc::new(debug::JavaDebug::new()),
+        Arc::new(predict::JavaPrediction::new()),
     ]
 }
 
