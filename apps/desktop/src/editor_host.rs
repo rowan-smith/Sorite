@@ -27,6 +27,7 @@ use ide_editor_view::{
     Motion, Rgba, Scene, Sel, Shared, Source, Style, View,
 };
 use ide_workbench::doc::{self, CoreSource, DecoCache};
+use ide_workbench::model::changes::{ChangeKind, ChangeMark, Changes};
 use ide_workbench::model::folding::{self, FoldCommand, Folding};
 use ide_workbench::model::snippets::{self, Snippet};
 
@@ -188,6 +189,8 @@ pub struct ViewState {
     /// session; it is not started again for the same expansion).
     snippet: Option<Snippet>,
     snippet_seen: Option<u64>,
+    /// Version control change marks of the document.
+    changes: Changes,
     /// Surround template to wrap the focused pane's selection with, on the
     /// next frame (Surround With).
     pub surround: Option<usize>,
@@ -205,6 +208,17 @@ struct PaneView {
 }
 
 impl ViewState {
+    /// The change marks shown.
+    #[cfg(test)]
+    pub fn change_marks(&self) -> &[ChangeMark] {
+        self.changes.marks()
+    }
+
+    /// The core has new change marks for the document.
+    pub fn changes_changed(&mut self) {
+        self.changes.invalidate();
+    }
+
     /// Read syntax colours again: the core published new highlights.
     pub fn forget_colours(&self) {
         self.cache.borrow_mut().invalidate();
@@ -290,6 +304,10 @@ struct Extras {
     guides: Option<(u8, Rgba)>,
     /// Snippet tab stops (chars) to mark.
     snippet: Vec<Range<usize>>,
+    /// Version control change marks, sorted by line, and the colours of
+    /// added, modified and deleted lines.
+    changes: Vec<ChangeMark>,
+    change_colors: [Rgba; 3],
     /// Core decorations by block of lines, for this frame only.
     blocks: RefCell<HashMap<usize, Rc<Vec<Decoration>>>>,
     /// The decorations of a line in its byte offsets, sorted by start, for
@@ -313,6 +331,8 @@ impl Extras {
             notes: BTreeMap::new(),
             guides: None,
             snippet: Vec::new(),
+            changes: Vec::new(),
+            change_colors: [[0; 4]; 3],
             blocks: RefCell::default(),
             lines: RefCell::default(),
         };
@@ -561,6 +581,21 @@ impl Source for AppSource<'_> {
                 });
             }
         }
+        // Change marks: a bar beside added and modified lines, a wedge
+        // where lines were deleted (shape, not only colour).
+        let i = e.changes.partition_point(|m| m.lines.end <= line);
+        if let Some(m) = e.changes.get(i).filter(|m| m.lines.start <= line) {
+            let (shape, color) = match m.kind {
+                ChangeKind::Added => (MarkShape::Bar, e.change_colors[0]),
+                ChangeKind::Modified => (MarkShape::Bar, e.change_colors[1]),
+                ChangeKind::Deleted => (MarkShape::Wedge(m.above), e.change_colors[2]),
+            };
+            out.gutter.push(Mark {
+                shape,
+                color,
+                column: ide_editor_view::EDGE_COLUMN,
+            });
+        }
         // Fold markers: open blocks that can fold, and folded ones.
         let folded = self.folding.is_folded(line);
         if folded || self.folding.end(&self.core, line, self.tab).is_some() {
@@ -603,6 +638,16 @@ pub fn show(
     shared.set_style(style);
     let mut extras = Extras::read(ide, id);
     shared.set_colors(colors_of(&extras.theme));
+    state.changes.update(ide, id);
+    extras.changes = state.changes.marks().to_vec();
+    extras.change_colors = [
+        crate::style::tokens(&ctx)
+            .palette
+            .tone(ide_core::languages::IconTone::Green)
+            .0,
+        rgba(extras.theme.info),
+        rgba(extras.theme.error),
+    ];
     {
         let mut cache = state.cache.borrow_mut();
         cache.skip_diagnostics = true;
@@ -955,7 +1000,11 @@ pub fn show(
         });
     }
     if let Some((line, x)) = gutter_click {
-        if view.mark_column_at(shared, x) == Some(FOLD_COLUMN) {
+        let column = view.mark_column_at(shared, x);
+        if column == Some(ide_editor_view::EDGE_COLUMN) && state.changes.at(line).is_some() {
+            // A change mark: its preview is a version control view
+            // (NF-019); never a breakpoint.
+        } else if column == Some(FOLD_COLUMN) {
             // The fold column folds or unfolds the block.
             state.folding.toggle(&mut view, &src!(), tab, line);
             doc::push_selections(ide, id, &view);

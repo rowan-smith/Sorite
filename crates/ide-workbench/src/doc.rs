@@ -519,6 +519,63 @@ pub fn rebase_selections(
     view.set_selections(offsets.iter().map(|o| Sel::new(at(o.0), at(o.1))).collect());
 }
 
+/// Carry UTF-16 `(start, end)` ranges taken at revision `base` to the
+/// current text through the core's change feed. A start keeps to the left
+/// of text inserted at it and an end takes it, so a range grows with text
+/// typed at its end; a range inside a replaced stretch collapses to it.
+/// `false` when the feed no longer reaches back to `base` (the caller
+/// drops what it carried).
+pub fn map_offsets(
+    ide: &mut Ide,
+    id: DocumentId,
+    base: u64,
+    offsets: &mut [(usize, usize)],
+) -> bool {
+    if ide.document(id).map(|d| d.revision().0) == Some(base) {
+        return true;
+    }
+    match ide.sync_replica(
+        id,
+        ide_core::text::Revision(base),
+        None,
+        Vec::new(),
+        ReplicaLimits::default(),
+    ) {
+        Ok(SyncOutcome::Behind { changes, .. }) => {
+            for c in &changes {
+                let grow = c.insert.encode_utf16().count();
+                let shift = |o: usize| o - (c.to_utf16 - c.from_utf16) + grow;
+                for (a, b) in offsets.iter_mut() {
+                    *a = if *a <= c.from_utf16 {
+                        *a
+                    } else if *a >= c.to_utf16 {
+                        shift(*a)
+                    } else {
+                        c.from_utf16
+                    };
+                    *b = if *b < c.from_utf16 {
+                        *b
+                    } else if *b >= c.to_utf16 {
+                        shift(*b)
+                    } else {
+                        c.from_utf16 + grow
+                    };
+                }
+            }
+            true
+        }
+        Ok(SyncOutcome::Applied(_)) => true,
+        _ => false,
+    }
+}
+
+/// The char offset of a UTF-16 offset the core produced (clamped to the
+/// text).
+pub fn utf16_to_char(text: &Document, o: usize) -> usize {
+    text.checked_utf16_offset_to_char(o.min(text.len_utf16()))
+        .unwrap_or(text.len_chars())
+}
+
 /// [`apply`] for a document that other views show too: their selections
 /// are carried through the edit.
 pub fn apply_shared(

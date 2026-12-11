@@ -561,8 +561,12 @@ impl View {
 
     /// The gutter mark column under `x` (view pixels), as marks are
     /// painted: each column one character wide after a quarter-character
-    /// margin. `None` outside the mark columns.
+    /// margin, and [`crate::EDGE_COLUMN`] for the character after the line
+    /// numbers. `None` elsewhere.
     pub fn mark_column_at(&self, sh: &Shared, x: f32) -> Option<u8> {
+        if x >= self.gutter - sh.char_w && x < self.gutter {
+            return Some(crate::EDGE_COLUMN);
+        }
         let col = (x / sh.char_w - 0.25).floor();
         (col >= 0.0 && col < f32::from(self.mark_cols)).then_some(col as u8)
     }
@@ -2251,7 +2255,7 @@ impl View {
             }
             let marks = std::mem::take(&mut self.marks.gutter);
             for m in &marks {
-                self.paint_mark(sh, scene, m, y);
+                self.paint_mark(sh, scene, m, y, h);
             }
             self.marks.gutter = marks;
             y += h;
@@ -2372,12 +2376,16 @@ impl View {
         self.sticky_h = h;
     }
 
-    /// One gutter mark on the first row of a line whose top is at `y`,
-    /// from rectangles and glyphs only.
-    fn paint_mark(&mut self, sh: &mut Shared, scene: &mut Scene, m: &crate::Mark, y: f32) {
+    /// One gutter mark on the first row of a line whose top is at `y` and
+    /// whose rows are `h` high, from rectangles and glyphs only.
+    fn paint_mark(&mut self, sh: &mut Shared, scene: &mut Scene, m: &crate::Mark, y: f32, h: f32) {
         let row_h = sh.style.row_h;
         let col = sh.char_w;
-        let cx = (col * (f32::from(m.column) + 0.5) + col * 0.25).round();
+        let cx = if m.column == crate::EDGE_COLUMN {
+            (self.gutter - col * 0.5).round()
+        } else {
+            (col * (f32::from(m.column) + 0.5) + col * 0.25).round()
+        };
         let cy = y + (row_h * 0.5).round();
         let r = (row_h * 0.27).min(col * 0.8).round().max(2.0);
         let mut row = |dy: f32, x0: f32, x1: f32| {
@@ -2392,6 +2400,36 @@ impl View {
             }
         };
         match m.shape {
+            MarkShape::Bar => {
+                // The whole line's height, a third of a column wide.
+                let w = (col * 0.3).round().max(2.0);
+                scene.above.push(Rect {
+                    x: (cx - w * 0.5).round(),
+                    y,
+                    w,
+                    h,
+                    color: m.color,
+                });
+            }
+            MarkShape::Wedge(above) => {
+                // A small triangle on the line's top or bottom edge,
+                // pointing at the text: lines were removed there.
+                let edge = if above { y } else { y + h };
+                let mut i = 0.0;
+                while i < r {
+                    let len = (r - i) * 1.6;
+                    for dy in [-i - 1.0, i] {
+                        scene.above.push(Rect {
+                            x: cx - r * 0.8,
+                            y: edge + dy,
+                            w: len,
+                            h: 1.0,
+                            color: m.color,
+                        });
+                    }
+                    i += 1.0;
+                }
+            }
             MarkShape::Dot | MarkShape::Ring => {
                 let inner = (r - (r / 3.0).round().max(1.5)).max(0.0);
                 let mut dy = -r;
