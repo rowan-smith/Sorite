@@ -146,6 +146,8 @@ pub struct Type {
     pub small: f32,
     /// A dialog or view heading.
     pub heading: f32,
+    /// The Sorite wordmark beside the mark in the toolbar.
+    pub brand: f32,
     /// Line height as a multiple of the font size.
     pub line_height: f32,
 }
@@ -245,6 +247,7 @@ const TYPE: Type = Type {
     ui: 13.0,
     small: 11.0,
     heading: 15.0,
+    brand: 16.0,
     line_height: 1.3,
 };
 

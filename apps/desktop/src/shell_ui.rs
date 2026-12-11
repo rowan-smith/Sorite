@@ -902,7 +902,8 @@ impl AxiomApp {
     /// The core's status items in its order; clicking one runs its
     /// command.
     pub(super) fn status_bar(&mut self, ui: &mut egui::Ui) {
-        let mut entries = status::entries(&self.ide, self.active());
+        let mut entries =
+            status::shown_entries(&self.ide, self.active(), &self.shell.layout().options);
         // Running operations (UI-006), first on the left.
         if let Some(e) = ide_workbench::model::notifications::status_entry(&self.notifications) {
             entries.insert(0, e);
@@ -928,6 +929,13 @@ impl AxiomApp {
                 run = Some(c.clone());
             }
         };
+        // The bar's own menu (which items it shows, kept per workspace):
+        // on the empty bar, under the items, so their clicks stay theirs.
+        let menu = ui.interact(
+            ui.available_rect_before_wrap(),
+            ui.scope_id().with("status bar menu"),
+            Sense::click(),
+        );
         ui.horizontal(|ui| {
             if self.ide.workspace().is_none() {
                 ui.label("No folder open");
@@ -941,6 +949,20 @@ impl AxiomApp {
                 }
             });
         });
+        let mut change = None;
+        menu.context_menu(|ui| {
+            let options = &self.shell.layout().options;
+            for (id, title) in status::choices(&self.ide) {
+                let mut on = status::visible(&id, options);
+                if ui.checkbox(&mut on, title).changed() {
+                    change = Some((id, on));
+                }
+            }
+        });
+        if let Some((id, on)) = change {
+            self.shell
+                .change_layout(|l| status::set_visible(&id, on, &mut l.options));
+        }
         if let Some(id) = run {
             self.run_command(&id, &ui.ctx().clone());
         }
@@ -1014,7 +1036,9 @@ impl AxiomApp {
         );
         child.spacing_mut().item_spacing.x = t.spacing.s;
         let mut chosen = None;
-        let icon = t.sizes.icon;
+        // Smaller and muted (the prototype's row: `small` text, glyphs
+        // scaled to match, every crumb in the secondary text colour).
+        let icon = t.sizes.icon * t.text.small / t.text.ui;
         for (i, crumb) in crumbs.iter().enumerate() {
             if i > 0 {
                 let (at, _) = child.allocate_exact_size(egui::vec2(icon, icon), Sense::hover());
@@ -1028,20 +1052,12 @@ impl AxiomApp {
             };
             if let Some(glyph) = glyph {
                 let (at, _) = child.allocate_exact_size(egui::vec2(icon, icon), Sense::hover());
-                let tint = if crumb.kind == CrumbKind::File {
-                    c.text
-                } else {
-                    c.muted
-                };
-                icons::paint(child.painter(), at, glyph, tint);
+                icons::paint(child.painter(), at, glyph, c.muted);
             }
-            let color = if crumb.kind == CrumbKind::File {
-                c.text
-            } else {
-                c.muted
-            };
+            let color = c.muted;
             let room = child.available_width().max(t.spacing.m);
-            let label = self.labels.lay(child.ctx(), &crumb.label, color, room);
+            let small = self.labels.small(child.ctx());
+            let label = small.lay(child.ctx(), &crumb.label, color, room);
             let size = Labels::size(child.ctx(), &label);
             let sense = if crumb.key.is_some() {
                 Sense::click()
@@ -1056,7 +1072,9 @@ impl AxiomApp {
                     c.hover,
                 );
             }
-            self.labels.paint(child.painter(), at.min, &label);
+            self.labels
+                .small(child.ctx())
+                .paint(child.painter(), at.min, &label);
             let name = match crumb.kind {
                 CrumbKind::Elided => "More folders".to_string(),
                 _ => crumb.label.clone(),

@@ -62,6 +62,32 @@ pub fn button_side(ui: &egui::Ui) -> f32 {
 }
 
 pub fn button_enabled(ui: &mut egui::Ui, icon: Icon, name: &str, enabled: bool) -> egui::Response {
+    action_button(ui, icon, name, enabled, Tone::Neutral, false)
+}
+
+/// The colour role of an icon button's glyph.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    /// Interface text: most buttons.
+    Neutral,
+    /// Starts something (Run): the success role.
+    Go,
+    /// Starts a debugger (Debug): the error role.
+    Debug,
+}
+
+/// An icon button whose glyph has a tone (Run green, Debug red). Disabled,
+/// it takes the disabled role like every other button; `active` (a run
+/// or a debug session of its kind is going) gives it the pressed fill and
+/// says so to a screen reader as a selected button.
+pub fn action_button(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    name: &str,
+    enabled: bool,
+    tone: Tone,
+    active: bool,
+) -> egui::Response {
     let t = style::tokens(ui.ctx());
     let c = style::colors(ui.ctx());
     let side = button_side(ui);
@@ -71,8 +97,17 @@ pub fn button_enabled(ui: &mut egui::Ui, icon: Icon, name: &str, enabled: bool) 
         Sense::hover()
     };
     let (rect, response) = ui.allocate_exact_size(egui::vec2(side, side), sense);
-    response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, name));
-    if enabled && (response.hovered() || response.has_focus()) {
+    response.widget_info(|| {
+        let mut info = WidgetInfo::labeled(Role::Button, enabled, name);
+        if active {
+            info.selected = Some(true);
+        }
+        info
+    });
+    if active {
+        ui.painter()
+            .rect_filled(rect, style::radius(t.shape.radius), c.pressed);
+    } else if enabled && (response.hovered() || response.has_focus()) {
         let fill = if response.is_pointer_button_down_on() {
             c.pressed
         } else {
@@ -89,12 +124,12 @@ pub fn button_enabled(ui: &mut egui::Ui, icon: Icon, name: &str, enabled: bool) 
             egui::StrokeKind::Inside,
         );
     }
-    let color = if !enabled {
-        c.disabled
-    } else if response.hovered() {
-        c.strong
-    } else {
-        c.text
+    let color = match tone {
+        _ if !enabled => c.disabled,
+        Tone::Go => c.success,
+        Tone::Debug => c.error,
+        Tone::Neutral if response.hovered() => c.strong,
+        Tone::Neutral => c.text,
     };
     let icon_side = t.sizes.icon.min(side);
     paint(

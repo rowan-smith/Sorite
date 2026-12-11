@@ -20,6 +20,7 @@ use ide_workbench::model::toolbar::{self, Entry, Slot};
 use ide_workbench::model::vcs_form::{self, OperationForm};
 
 use super::{AxiomApp, Dialog};
+use crate::icons::Tone;
 use crate::{components, icons, style};
 
 /// What a toolbar click asks for, run after drawing.
@@ -142,8 +143,10 @@ impl AxiomApp {
                 _ => None,
             }
         };
-        let width = |ui: &egui::Ui, e: &Entry| -> f32 {
+        let brand = wordmark_width(ui);
+        let width = |ui: &egui::Ui, e: &Entry, wordmark: bool| -> f32 {
             match e.slot {
+                Slot::Mark if wordmark => side + brand,
                 Slot::Search => t.sizes.field_narrow,
                 _ => match label_of(e.slot) {
                     // Icon, text (bounded), chevron.
@@ -155,15 +158,26 @@ impl AxiomApp {
                 },
             }
         };
-        let fits: Vec<Fit> = entries
-            .iter()
-            .map(|e| Fit {
-                width: width(ui, e),
-                priority: e.priority,
-            })
-            .collect();
         let available = ui.available_width();
-        let layout = overflow(&fits, available, gap, side);
+        let fit_all = |wordmark: bool| -> Vec<Fit> {
+            entries
+                .iter()
+                .map(|e| Fit {
+                    width: width(ui, e, wordmark),
+                    priority: e.priority,
+                })
+                .collect()
+        };
+        // The wordmark is the first thing to go when the toolbar is
+        // crowded: it never pushes a control into the overflow menu.
+        let mut wordmark = true;
+        let mut fits = fit_all(true);
+        let mut layout = overflow(&fits, available, gap, side);
+        if !layout.hidden.is_empty() {
+            wordmark = false;
+            fits = fit_all(false);
+            layout = overflow(&fits, available, gap, side);
+        }
         let used: f32 = layout.shown.iter().map(|&i| fits[i].width).sum::<f32>()
             + gap * layout.shown.len() as f32
             + if layout.hidden.is_empty() { 0.0 } else { side };
@@ -183,13 +197,24 @@ impl AxiomApp {
             }
             let name = &names[i];
             let response = match e.slot {
-                Slot::Mark => mark(ui, name),
+                Slot::Mark => mark(ui, name, wordmark),
                 Slot::Search => search_field(ui, &self.search_hint(), name),
                 _ => match label_of(e.slot) {
                     Some(text) => chip(ui, icon_of(e.slot), &text, name, fits[i].width),
                     None => {
                         let enabled = e.slot != Slot::Run || f.controls.can_run;
-                        icons::button_enabled(ui, icon_of(e.slot), name, enabled)
+                        let (tone, active) = match e.slot {
+                            Slot::Run => (
+                                Tone::Go,
+                                matches!(f.controls.running, Some(Running::Task(..))),
+                            ),
+                            Slot::Debug => (
+                                Tone::Debug,
+                                matches!(f.controls.running, Some(Running::Debug)),
+                            ),
+                            _ => (Tone::Neutral, false),
+                        };
+                        icons::action_button(ui, icon_of(e.slot), name, enabled, tone, active)
                     }
                 },
             };
@@ -396,13 +421,45 @@ fn icon_of(slot: Slot) -> Icon {
     }
 }
 
-/// The Sorite mark: opens the application menu too.
-fn mark(ui: &mut egui::Ui, name: &str) -> egui::Response {
+/// The product's name beside the mark.
+const WORDMARK: &str = "Sorite";
+
+fn wordmark_galley(ui: &egui::Ui) -> std::sync::Arc<egui::Galley> {
+    let t = style::tokens(ui.ctx());
+    let c = style::colors(ui.ctx());
+    ui.painter().layout_no_wrap(
+        WORDMARK.to_owned(),
+        egui::FontId::proportional(t.text.brand),
+        c.strong,
+    )
+}
+
+/// Room the wordmark takes after the mark: its text and a gap.
+fn wordmark_width(ui: &egui::Ui) -> f32 {
+    let t = style::tokens(ui.ctx());
+    (wordmark_galley(ui).size().x + t.spacing.m).ceil()
+}
+
+/// The Sorite mark, and the wordmark when there is room: opens the
+/// application menu too.
+fn mark(ui: &mut egui::Ui, name: &str, wordmark: bool) -> egui::Response {
     let side = style::sizes(ui.ctx()).icon_button;
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(side, side), Sense::click());
+    let width = if wordmark {
+        side + wordmark_width(ui)
+    } else {
+        side
+    };
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, side), Sense::click());
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
     let t = style::tokens(ui.ctx());
-    icons::paint_mark(ui.painter(), rect.shrink(t.spacing.xs));
+    let mark = egui::Rect::from_min_size(rect.min, egui::vec2(side, side));
+    icons::paint_mark(ui.painter(), mark.shrink(t.spacing.xs));
+    if wordmark {
+        let galley = wordmark_galley(ui);
+        let color = style::colors(ui.ctx()).strong;
+        let at = egui::pos2(mark.right(), rect.center().y - galley.size().y / 2.0);
+        ui.painter().galley(at, galley, color);
+    }
     components::focus_ring(ui, rect, &response);
     response.on_hover_text(name)
 }

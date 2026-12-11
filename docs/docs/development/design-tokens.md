@@ -121,6 +121,7 @@ Default logical sizes (unified UI U4): starting points, not constraints. Both th
 | type `ui` (interface text) | 13 |
 | type `small` | 11 |
 | type `heading` | 15 |
+| type `brand` (the wordmark) | 16 |
 | type `line_height` (multiple of the size) | 1.3 |
 | shape `border` | 1 |
 | shape `radius` (buttons, inputs, tabs) | 4 |
