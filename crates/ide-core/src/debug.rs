@@ -388,6 +388,34 @@ impl Ide {
         self.start_debugging(plan, &label)
     }
 
+    /// Attach the debugger to a running process with a project's debug
+    /// provider.
+    pub fn debug_attach(&mut self, project: &str, process: u32) -> Result<u64, String> {
+        let mut plan = self.debug_attach_plan(project, process)?;
+        if let Some(provider) = self.debug_provider_of(project) {
+            self.approve_declared_plan(&provider, &mut plan)?;
+        }
+        self.start_debugging(plan, &format!("process {process}"))
+    }
+
+    /// Debug a source program with arguments (run configurations).
+    pub fn debug_program_with(
+        &mut self,
+        project: &str,
+        program: &Path,
+        args: Vec<String>,
+    ) -> Result<u64, String> {
+        let mut plan = self.debug_launch_plan_for_program(project, program, args)?;
+        if let Some(provider) = self.debug_provider_of(project) {
+            self.approve_declared_plan(&provider, &mut plan)?;
+        }
+        let label = program
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.start_debugging(plan, &label)
+    }
+
     /// Debug an executable a task run reported building.
     pub fn debug_artifact(
         &mut self,

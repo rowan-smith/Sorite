@@ -33,6 +33,7 @@ pub mod presentation;
 pub mod profile;
 pub mod proposals;
 pub mod run_configs;
+pub mod run_sessions;
 pub mod runconfig;
 mod session;
 mod subsystem;
