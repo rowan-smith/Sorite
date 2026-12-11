@@ -29,7 +29,9 @@ use crate::task::{TaskAction, TaskPlan};
 /// it is newer.
 /// Version 2 added task actions and output parsers ([`TaskPlan`]);
 /// version 3 added prediction ([`LanguageProvider::predict`]); 3.1 added the
-/// debuggee's environment and working folder to [`DebugConfig`].
+/// debuggee's environment and working folder to [`DebugConfig`]; 3.2 added
+/// adapters that are servers ([`AdapterTransport`]) and their child
+/// sessions.
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -38,7 +40,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 1);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 2);
 
 /// Stable, qualified provider name: `publisher.extension/local-name`, e.g.
 /// `sorite.rust/project`.
@@ -445,6 +447,21 @@ pub struct LaunchPlan {
     /// asked). `false` when the adapter may call user code to show a
     /// value (for example `__repr__` or a property getter).
     pub locals_without_side_effects: bool,
+    /// How the host reaches the adapter (contract 3.2).
+    pub transport: AdapterTransport,
+}
+
+/// How the host reaches a debug adapter (contract 3.2).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum AdapterTransport {
+    /// The adapter speaks on its standard input and output.
+    #[default]
+    Stdio,
+    /// The adapter is a server: started from [`LaunchPlan::adapter`], it
+    /// prints the loopback port it listens on. Each session is one
+    /// connection, and the adapter may ask for child sessions
+    /// (`startDebugging`), which join the same server.
+    Server,
 }
 
 /// Trusted, compiled-in provider code. Methods default to

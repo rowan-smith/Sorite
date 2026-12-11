@@ -62,7 +62,7 @@ debug.toggleBreakpoint | Toggle Breakpoint | Debug | None | Some("F9") | [Editor
 view.toggleDebug | Toggle Debug Panel | View | None | Some("Ctrl+Shift+D") | [Workspace] | [Palette, MainMenu] | None | [] | frontend | frontend
 run.run | Run | Run | Some("play") | Some("Ctrl+F5") | [Workspace, Trusted] | [Palette, MainMenu, Toolbar] | Trusted | ["sorite.language.tasks"] | refused(no workspace is open) | refused(ws is restricted; trust it to run its tools)
 run.debug | Debug | Run | Some("debug") | None | [Workspace, Trusted] | [Palette, MainMenu, Toolbar] | Trusted | ["sorite.language.debug"] | refused(no workspace is open) | refused(ws is restricted; trust it to run its tools)
-run.stop | Stop | Run | Some("stop") | None | [Workspace] | [Palette, MainMenu, Toolbar] | None | [] | refused(nothing is running) | refused(nothing is running)
+run.stop | Stop | Run | Some("stop") | Some("Ctrl+F2") | [Workspace] | [Palette, MainMenu, Toolbar] | None | [] | refused(nothing is running) | refused(nothing is running)
 run.rerun | Rerun | Run | Some("refresh") | Some("Ctrl+Shift+F5") | [Workspace, Trusted] | [Palette, MainMenu, Toolbar] | Trusted | ["sorite.language.tasks"] | refused(no workspace is open) | refused(ws is restricted; trust it to run its tools)
 run.editConfigurations | Edit Run Configurations… | Run | Some("settings") | None | [Workspace] | [Palette, MainMenu, Toolbar] | None | [] | frontend | frontend
 run.selectConfiguration | Select Run Configuration… | Run | None | None | [Workspace] | [Palette, MainMenu, Toolbar] | None | [] | frontend | frontend

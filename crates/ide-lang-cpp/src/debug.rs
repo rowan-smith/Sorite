@@ -141,6 +141,7 @@ impl LanguageProvider for NativeDebug {
             // Both read locals from memory and debug information; their
             // pretty printers run in the debugger, never in the program.
             locals_without_side_effects: true,
+            transport: ide_language_api::provider::AdapterTransport::Stdio,
         })
     }
 }
