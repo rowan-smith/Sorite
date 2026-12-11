@@ -459,13 +459,15 @@ impl AxiomApp {
         }
     }
 
-    /// Ctrl+S: write in the background; typing continues meanwhile.
+    /// Ctrl+S: write in the background; typing continues meanwhile. With
+    /// format on save on for the language and a server that formats, the
+    /// file is formatted first (the save happens whatever it answers).
     fn save_in_background(&mut self, id: DocumentId) {
         if self.ide.document(id).is_some_and(|d| d.untitled) {
             self.open_save_as(id);
             return;
         }
-        if let Err(err) = self.ide.save_async(id) {
+        if let Err(err) = self.ide.save_formatted_async(id) {
             self.notify(Notice::Error(err.to_string()));
         }
     }
