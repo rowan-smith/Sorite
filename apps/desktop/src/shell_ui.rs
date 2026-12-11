@@ -1132,6 +1132,58 @@ impl AxiomApp {
                 chosen = crumb.key.clone();
             }
         }
+        // NF-014: the symbols that contain the caret, outermost first,
+        // from the language server's outline. Choosing one moves the caret
+        // to its name.
+        let caret = self.ide.document(doc).map(|d| d.selection.head);
+        let outline = self
+            .views
+            .get(&doc)
+            .and_then(|v| v.semantic().outline(&self.ide, doc));
+        let mut reveal = None;
+        if let (Some(outline), Some(caret)) = (&outline, caret) {
+            for symbol in ide_workbench::model::semantics::symbols_at(outline, caret) {
+                let room = child.available_width();
+                if room < icon + t.spacing.l {
+                    break;
+                }
+                let (at, _) = child.allocate_exact_size(egui::vec2(icon, icon), Sense::hover());
+                icons::paint(child.painter(), at, Icon::Chevron, c.muted);
+                let room = (child.available_width()).max(t.spacing.m);
+                let small = self.labels.small(child.ctx());
+                let label = small.lay(child.ctx(), &symbol.name, c.muted, room);
+                let size = Labels::size(child.ctx(), &label);
+                let (at, response) = child.allocate_exact_size(size, Sense::click());
+                if response.hovered() {
+                    child.painter().rect_filled(
+                        at.expand(t.spacing.xs),
+                        style::radius(t.shape.radius),
+                        c.hover,
+                    );
+                }
+                self.labels
+                    .small(child.ctx())
+                    .paint(child.painter(), at.min, &label);
+                let kind = ide_workbench::model::structure::kind_name(symbol.kind);
+                let name = format!("{kind} {}", symbol.name);
+                response.widget_info(|| WidgetInfo::labeled(Role::Link, true, &name));
+                if response.clicked() {
+                    reveal = Some(symbol.name_range.clone());
+                }
+            }
+        }
+        if let Some(range) = reveal {
+            self.ide.set_selection(
+                doc,
+                ide_core::text::Selection {
+                    anchor: range.start,
+                    head: range.end,
+                },
+            );
+            let view = self.views.entry(doc).or_default();
+            view.scroll_to_caret = true;
+            view.request_focus = true;
+        }
         chosen
     }
 
