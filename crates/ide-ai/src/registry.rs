@@ -11,7 +11,9 @@ use std::sync::Arc;
 
 use crate::endpoint::{Endpoint, Secret, SecretSource};
 use crate::model::{ModelCapabilities, Pricing};
-use crate::{AiError, AiProvider, AnthropicProvider, OpenAiCompatibleProvider};
+use crate::providers::{ModelProviders, ProviderKindId};
+use crate::{AiError, AiProvider};
+use ide_contracts::wire::Origin;
 
 /// What a request is for. Each purpose is routed separately.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -140,6 +142,10 @@ impl ModelConfig {
     }
 }
 
+/// The wire kinds of the built-in model-provider entries
+/// ([`crate::providers`]). Configuration names a kind by its registered
+/// id ([`ProviderKindId`]); this enum is only how the built-in entries
+/// tell their own dialects apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ProviderKind {
     /// The official OpenAI API (Chat Completions streaming).
@@ -178,7 +184,8 @@ impl ProviderKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderConfig {
     pub id: AiProviderId,
-    pub kind: ProviderKind,
+    /// The registered model-provider kind.
+    pub kind: ProviderKindId,
     pub endpoint: Endpoint,
     pub secret: Option<SecretSource>,
     /// Anthropic only: the `anthropic-version` header.
@@ -213,7 +220,9 @@ pub struct ResolvedRoute {
     pub purpose: Purpose,
     pub route: Route,
     pub endpoint: Endpoint,
-    pub kind: ProviderKind,
+    pub kind: ProviderKindId,
+    /// Where the provider entry came from (built in or an adapter).
+    pub origin: Origin,
     pub limits: ModelLimits,
     pub capabilities: ModelCapabilities,
     pub pricing: Option<Pricing>,
@@ -230,26 +239,13 @@ pub type ClientFactory = Arc<
 >;
 
 pub fn default_factory() -> ClientFactory {
-    Arc::new(|config, model, secret| {
-        let capabilities = config
-            .models
-            .iter()
-            .find(|m| m.id == *model)
-            .map(|m| m.capabilities)
-            .unwrap_or_default();
-        match config.kind {
-            ProviderKind::Anthropic => Ok(Arc::new(AnthropicProvider::new(
-                config.endpoint.clone(),
-                model.as_str(),
-                secret,
-                config.api_version.as_deref(),
-                capabilities,
-            )?) as Arc<dyn AiProvider>),
-            kind => Ok(Arc::new(
-                OpenAiCompatibleProvider::new(config.endpoint.clone(), model.as_str(), secret)?
-                    .with_kind(kind, capabilities)?,
-            ) as Arc<dyn AiProvider>),
-        }
+    factory_for(ModelProviders::built_in())
+}
+
+/// A factory that creates clients through the registered entries.
+pub fn factory_for(providers: ModelProviders) -> ClientFactory {
+    Arc::new(move |config, model, secret| {
+        providers.entry(&config.kind)?.create(config, model, secret)
     })
 }
 
@@ -262,6 +258,7 @@ pub struct AiRegistry {
     generation: u64,
     factory: ClientFactory,
     secrets: SecretLookup,
+    providers: ModelProviders,
     clients: BTreeMap<Route, Arc<dyn AiProvider>>,
 }
 
@@ -282,14 +279,43 @@ impl AiRegistry {
         factory: ClientFactory,
         secrets: SecretLookup,
     ) -> Result<Self, AiError> {
-        validate(&config)?;
+        Self::with_providers(config, factory, secrets, ModelProviders::built_in())
+    }
+
+    /// With a model-provider registry beyond the built-in kinds.
+    pub fn with_providers(
+        config: AiConfig,
+        factory: ClientFactory,
+        secrets: SecretLookup,
+        providers: ModelProviders,
+    ) -> Result<Self, AiError> {
+        validate(&config, &providers)?;
         Ok(Self {
             config,
             generation: 1,
             factory,
             secrets,
+            providers,
             clients: BTreeMap::new(),
         })
+    }
+
+    /// The registered model-provider kinds.
+    pub fn providers(&self) -> &ModelProviders {
+        &self.providers
+    }
+
+    /// The exact body for `request` on `route`: what the preview shows.
+    pub fn body(
+        &self,
+        route: &ResolvedRoute,
+        request: &crate::model::ModelRequest,
+    ) -> Result<String, AiError> {
+        self.providers.entry(&route.kind)?.body(
+            route.route.model.as_str(),
+            &route.capabilities,
+            request,
+        )
     }
 
     pub fn config(&self) -> &AiConfig {
@@ -307,7 +333,7 @@ impl AiRegistry {
     /// Replace the configuration. Clients are dropped and every earlier
     /// route, preview and grant becomes stale.
     pub fn set_config(&mut self, config: AiConfig) -> Result<(), AiError> {
-        validate(&config)?;
+        validate(&config, &self.providers)?;
         self.config = config;
         self.generation += 1;
         self.clients.clear();
@@ -340,7 +366,11 @@ impl AiRegistry {
             purpose,
             route: route.clone(),
             endpoint: provider.endpoint.clone(),
-            kind: provider.kind,
+            kind: provider.kind.clone(),
+            origin: self
+                .providers
+                .get(&provider.kind)
+                .map_or(Origin::BuiltIn, |e| e.origin()),
             limits: model.limits,
             capabilities: model.capabilities,
             pricing: model.pricing.clone(),
@@ -401,7 +431,7 @@ impl AiRegistry {
     }
 }
 
-fn validate(config: &AiConfig) -> Result<(), AiError> {
+fn validate(config: &AiConfig, providers: &ModelProviders) -> Result<(), AiError> {
     for (i, provider) in config.providers.iter().enumerate() {
         if config.providers[..i].iter().any(|p| p.id == provider.id) {
             return Err(AiError::NotConfigured(format!(
@@ -415,40 +445,10 @@ fn validate(config: &AiConfig) -> Result<(), AiError> {
                 provider.id
             )));
         }
-        match provider.kind {
-            ProviderKind::Local if !provider.endpoint.is_loopback() => {
-                return Err(AiError::NotConfigured(format!(
-                    "provider `{}` is local but `{}` is not a loopback address",
-                    provider.id, provider.endpoint
-                )));
-            }
-            ProviderKind::OpenAi | ProviderKind::Anthropic if provider.secret.is_none() => {
-                return Err(AiError::NotConfigured(format!(
-                    "provider `{}` ({}) needs api_key_env",
-                    provider.id,
-                    provider.kind.label()
-                )));
-            }
-            ProviderKind::Anthropic => {
-                if let Some(model) = provider
-                    .models
-                    .iter()
-                    .find(|m| m.capabilities.output_tokens.is_none())
-                {
-                    return Err(AiError::NotConfigured(format!(
-                        "model `{}` of `{}` needs max_output_tokens (Anthropic requires an output limit)",
-                        model.id, provider.id
-                    )));
-                }
-            }
-            _ => {}
-        }
-        if provider.api_version.is_some() && provider.kind != ProviderKind::Anthropic {
-            return Err(AiError::NotConfigured(format!(
-                "provider `{}`: api_version applies to anthropic providers only",
-                provider.id
-            )));
-        }
+        providers
+            .entry(&provider.kind)
+            .map_err(|e| AiError::NotConfigured(format!("provider `{}`: {e}", provider.id)))?
+            .validate(provider)?;
     }
     for (purpose, route) in &config.routes {
         let provider = config

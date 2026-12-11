@@ -132,7 +132,7 @@ fn config_for(models: &[&str], purposes: &[Purpose]) -> AiConfig {
         enabled: true,
         providers: vec![ProviderConfig {
             id: provider.clone(),
-            kind: ProviderKind::OpenAiCompatible,
+            kind: ProviderKind::OpenAiCompatible.into(),
             endpoint: Endpoint::parse("http://127.0.0.1:9/v1").unwrap(),
             secret: None,
             api_version: None,
@@ -858,7 +858,7 @@ fn edit_and_command_requests_ask_for_the_strict_format_on_their_routes() {
         .prepare_with(
             &host,
             fix.purpose(),
-            Instruction::Command(fix),
+            Instruction::Workflow(Box::new(fix.workflow())),
             &fix.context(&site).unwrap(),
             &[],
             ContextBudget::default(),

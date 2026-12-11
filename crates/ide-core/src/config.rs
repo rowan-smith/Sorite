@@ -429,9 +429,11 @@ impl AiSettings {
         let mut providers = Vec::new();
         let mut routes = BTreeMap::new();
         let provider = |settings: &AiProviderSettings| {
-            let kind = match settings.kind.as_deref() {
-                None => ProviderKind::OpenAiCompatible,
-                Some(label) => ProviderKind::from_label(label).ok_or_else(|| {
+            // The kind names a registered model-provider entry; the
+            // registry refuses kinds nothing registered.
+            let kind: ide_ai::providers::ProviderKindId = match settings.kind.as_deref() {
+                None => ProviderKind::OpenAiCompatible.into(),
+                Some(label) => ide_ai::providers::ProviderKindId::new(label).map_err(|_| {
                     AiError::NotConfigured(format!(
                         "provider `{}`: unknown kind `{label}` (use openai, anthropic, openai-compatible or local)",
                         settings.id
