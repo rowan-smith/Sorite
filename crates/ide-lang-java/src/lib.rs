@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use ide_language_api::prelude::{LanguageProvider, ServerConfig};
 
+pub mod bytecode;
 pub mod debug;
 pub mod jvm;
 mod model;
@@ -49,6 +50,12 @@ pub fn jdtls() -> ServerConfig {
 }
 
 /// The Java providers.
+/// The Java artifact inspectors (Phase 3 023), registered by the core
+/// under the Java module.
+pub fn artifact_providers() -> Vec<Arc<dyn ide_artifacts::ArtifactProvider>> {
+    vec![Arc::new(bytecode::ClassProvider::new())]
+}
+
 pub fn providers() -> Vec<Arc<dyn LanguageProvider>> {
     vec![
         Arc::new(providers::JavaProjects::new()),

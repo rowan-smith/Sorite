@@ -234,11 +234,11 @@ impl std::fmt::Debug for ArtifactState {
 
 impl ArtifactState {
     pub(crate) fn new() -> Self {
-        let mut registrations = vec![Registration::built_in(Arc::new(
-            ide_artifacts::ArchiveProvider::new(),
-        ))];
-        // Inspectors of the bundled language modules, registered under
-        // the module that contributes them.
+        // Inspectors of the bundled language modules first, registered
+        // under the module that contributes them: a JAR goes to the Java
+        // inspector, which shows its members too. The generic archive
+        // inspector takes every other archive.
+        let mut registrations = Vec::new();
         for (module, provider) in ide_languages::provider::bundled_artifact_providers() {
             match crate::contracts::ExtensionId::parse(module) {
                 Ok(id) => registrations.push(Registration {
@@ -248,6 +248,9 @@ impl ArtifactState {
                 Err(e) => log::warn!("artifact inspector of {module}: {e}"),
             }
         }
+        registrations.push(Registration::built_in(Arc::new(
+            ide_artifacts::ArchiveProvider::new(),
+        )));
         Self {
             registry: Registry::new(registrations),
             limits: Limits::default(),
@@ -1011,7 +1014,7 @@ impl ToolRun<'_> {
         )
         .args(args);
         process.env_policy = ide_process::EnvPolicy::Minimal;
-        process.inherit_prefixes = vec!["DOTNET_".into()];
+        process.inherit_prefixes = vec!["DOTNET_".into(), "JAVA_".into()];
         process.env = env.iter().map(|(k, v)| (k.into(), v.into())).collect();
         let limit = self.limits.max_document_bytes;
         process.stdout = ide_process::OutputMode::Capture { limit };

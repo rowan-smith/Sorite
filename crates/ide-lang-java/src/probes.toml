@@ -199,3 +199,17 @@ os = ["windows"]
 [[tool.version]]
 from = "path"
 pattern = 'jdtls[/-]([0-9][0-9.]*)'
+
+# Vineflower (Apache-2.0), the Java decompiler, as a `vineflower` command
+# (a package manager's, or a script that runs `java -jar vineflower.jar`).
+# Used for decompiled Java of inspected classes (Phase 3 023).
+[[tool]]
+id = "vineflower"
+kind = "decompiler"
+executables = ["vineflower"]
+
+[[tool.location]]
+origin = "system"
+roots = ["/opt/homebrew", "/usr/local", "/usr"]
+bin = "bin"
+os = ["linux", "macos"]

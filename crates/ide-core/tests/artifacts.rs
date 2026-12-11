@@ -152,9 +152,17 @@ fn a_jar_is_inspected_read_only_with_documents_search_and_navigation() {
         inspection.summary
     );
     let entry = f.ide.artifact(id).unwrap();
-    assert_eq!(
-        entry.provider.as_ref().unwrap().0,
-        "sorite.artifacts/archive"
+    // JARs go to the Java inspector, which shows the archive's members
+    // too; these class files are only headers, so they stay listed as the
+    // archive lists them, with a warning each.
+    assert_eq!(entry.provider.as_ref().unwrap().0, "sorite.java/bytecode");
+    assert!(
+        inspection
+            .warnings
+            .iter()
+            .any(|w| w.starts_with("com/acme/App.class:")),
+        "{:?}",
+        inspection.warnings
     );
     assert!(!entry.stale);
     // The inspection was reported as an operation and finished.
@@ -533,13 +541,14 @@ fn with_synthetic(f: &mut Fixture) -> Arc<AtomicBool> {
         .into_iter()
         .map(|(id, _)| id)
         .collect();
-    // The built-in archive reader, the bundled language modules' readers,
+    // The bundled language modules' readers, the generic archive reader,
     // then registered ones.
     assert_eq!(
         ids,
         [
-            "sorite.artifacts/archive",
             "sorite.csharp/assembly",
+            "sorite.java/bytecode",
+            "sorite.artifacts/archive",
             "acme.tools/synthetic"
         ]
     );
@@ -839,4 +848,95 @@ fn a_dotnet_assembly_without_or_with_a_foreign_pdb_still_shows_il() {
     );
     let il = document(&mut f.ide, id, "il/Acme.Tools.Calculator").unwrap();
     assert!(il.mappings.is_empty());
+}
+
+// Java classes through the bundled inspector (Phase 3 023): a JAR built
+// from `Cart.java`, whose classes record `com/acme/shop/Cart.java`.
+
+fn java_fixture(name: &str) -> Vec<u8> {
+    fs::read(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../ide-lang-java/tests/fixtures/bytecode")
+            .join(name),
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_jar_navigates_bytecode_to_source_and_back() {
+    let mut f = fixture();
+    let jar = f.root.join("libs/shop.jar");
+    fs::create_dir_all(jar.parent().unwrap()).unwrap();
+    fs::write(&jar, java_fixture("shop.jar")).unwrap();
+    let source = f.root.join("src/main/java/com/acme/shop/Cart.java");
+    fs::create_dir_all(source.parent().unwrap()).unwrap();
+    fs::write(&source, java_fixture("src/com/acme/shop/Cart.java")).unwrap();
+
+    let id = f.ide.inspect_artifact(&jar).unwrap();
+    let inspection = ready(&mut f.ide, id);
+    assert_eq!(
+        f.ide.artifact(id).unwrap().provider.as_ref().unwrap().0,
+        "sorite.java/bytecode"
+    );
+    assert!(
+        inspection
+            .summary
+            .contains(&("Classes".to_owned(), "4".to_owned()))
+    );
+
+    let key = "bytecode/com/acme/shop/Cart.class";
+    let doc = document(&mut f.ide, id, key).unwrap();
+    assert_eq!(doc.provenance, Provenance::Disassembled);
+    let idiv = doc.text.lines().position(|l| l.contains(": idiv")).unwrap() as u32 + 1;
+    assert_eq!(
+        f.ide.artifact_target(id, key, idiv).unwrap(),
+        ArtifactTarget::Source {
+            path: source.clone(),
+            line: 20
+        }
+    );
+    let back = f.ide.artifact_lines_for_source(&source, 20);
+    assert!(
+        back.iter()
+            .any(|l| l.artifact == id && l.document == key && l.exact && l.line <= idiv),
+        "{back:?}"
+    );
+
+    // Go to definition into the dependency: a method by its trailing name.
+    let found = f.ide.find_artifact_symbol("Cart.safeDivide");
+    let &(artifact, index) = found.first().expect("a symbol");
+    assert_eq!(artifact, id);
+    let ArtifactTarget::Document { key: k, line } =
+        f.ide.artifact_symbol_target(id, index).unwrap()
+    else {
+        panic!("the method leads to its bytecode");
+    };
+    assert_eq!(k, key);
+    let header = document(&mut f.ide, id, key)
+        .unwrap()
+        .text
+        .lines()
+        .nth(line as usize - 1)
+        .unwrap()
+        .to_owned();
+    assert!(header.contains("int safeDivide(int, int)"), "{header}");
+
+    // Decompiled Java needs trust before any tool runs.
+    let why = document(&mut f.ide, id, "java/com/acme/shop/Cart.class").unwrap_err();
+    assert!(why.contains("runs a program"), "{why}");
+}
+
+#[test]
+fn a_class_without_debug_data_is_unmapped_with_the_reason() {
+    let mut f = fixture();
+    let class = f.root.join("Cart.class");
+    fs::write(&class, java_fixture("Cart-nodebug.class")).unwrap();
+    let id = f.ide.inspect_artifact(&class).unwrap();
+    ready(&mut f.ide, id);
+    let doc = document(&mut f.ide, id, "bytecode/Cart.class").unwrap();
+    let line = doc.text.lines().position(|l| l.contains(": idiv")).unwrap() as u32 + 1;
+    assert!(matches!(
+        f.ide.artifact_target(id, "bytecode/Cart.class", line).unwrap(),
+        ArtifactTarget::Unmapped(why) if why.contains("no source file")
+    ));
 }

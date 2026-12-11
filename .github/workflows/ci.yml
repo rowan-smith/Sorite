@@ -270,7 +270,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/sorite-ci/adapters
-          key: debug-adapters-java-debug-0.53.1-js-debug-1.105.0
+          key: debug-adapters-java-debug-0.53.1-js-debug-1.105.0-vineflower-1.12.0
       - name: Install the java-debug plugin 0.53.1 for JDT LS (checksum pinned)
         run: |
           mkdir -p ~/.cache/sorite-ci/adapters "$RUNNER_TEMP/java-debug"
@@ -290,6 +290,19 @@ jobs:
           tar -xzf "$archive" -C "$RUNNER_TEMP/js-debug"
           test -f "$RUNNER_TEMP/js-debug/js-debug/src/dapDebugServer.js"
           echo "JS_DEBUG_HOME=$RUNNER_TEMP/js-debug" >> "$GITHUB_ENV"
+      # Vineflower (Apache-2.0), the optional Java decompiler of 023, as the
+      # `vineflower` command a person would install.
+      - name: Install Vineflower 1.12.0 (checksum pinned)
+        run: |
+          mkdir -p ~/.cache/sorite-ci/adapters "$RUNNER_TEMP/vineflower/bin"
+          jar=~/.cache/sorite-ci/adapters/vineflower-1.12.0.jar
+          [ -f "$jar" ] || curl -sSfL --retry 6 --retry-delay 20 --retry-all-errors -o "$jar" \
+            https://repo1.maven.org/maven2/org/vineflower/vineflower/1.12.0/vineflower-1.12.0.jar
+          echo "1dfcfe974395734fa467ce620661c7623d05ba83670de0529b1fbd63ff548b9d  $jar" | sha256sum -c -
+          cp "$jar" "$RUNNER_TEMP/vineflower/vineflower.jar"
+          printf '#!/bin/sh\nexec java -jar "%s" "$@"\n' "$RUNNER_TEMP/vineflower/vineflower.jar" > "$RUNNER_TEMP/vineflower/bin/vineflower"
+          chmod +x "$RUNNER_TEMP/vineflower/bin/vineflower"
+          echo "$RUNNER_TEMP/vineflower/bin" >> "$GITHUB_PATH"
       # Maven Central rate-limits shared runners (HTTP 429 seen on eee71b9):
       # keep the artefacts the Java tests download between runs.
       - name: Cache Maven and Gradle downloads
@@ -326,6 +339,7 @@ jobs:
           cargo test --locked -p ide-core --test java_real -- --ignored --test-threads=1
           cargo test --locked -p ide-lang-java --test jvm_real -- --ignored
           cargo test --locked -p ide-lang-java --test predict_real -- --ignored
+          cargo test --locked -p ide-lang-java --test bytecode_real -- --ignored
       - name: JavaScript and TypeScript vertical slice against Node.js, pnpm and typescript-language-server
         if: ${{ !cancelled() }}
         run: |
@@ -396,9 +410,10 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "${{ matrix.sdk }}.x"
-      - name: Install csharp-ls
+      - name: Install csharp-ls and ilspycmd
         run: |
           dotnet tool install --global csharp-ls --version 0.28.0
+          dotnet tool install --global ilspycmd --version 11.2.0.10050
           echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
       - name: Pin the SDK for the test folders
         # Runners preinstall several SDKs and dotnet picks the newest; the
@@ -442,10 +457,11 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "10.0.x"
-      - name: Install csharp-ls
+      - name: Install csharp-ls and ilspycmd
         shell: bash
         run: |
           dotnet tool install --global csharp-ls --version 0.28.0
+          dotnet tool install --global ilspycmd --version 11.2.0.10050
           echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
       - name: Install Python, pytest, debugpy and Pyright
         uses: actions/setup-python@v5
