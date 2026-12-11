@@ -168,6 +168,30 @@ impl Source for CoreSource<'_> {
         self.text().map_or(0, |t| line_len(t, line))
     }
 
+    fn line_break(&self, line: usize) -> &'static str {
+        let Some(text) = self.text() else {
+            return "";
+        };
+        let Some(l) = text.line(line) else {
+            return "";
+        };
+        let n = l.len_chars();
+        match (
+            n.checked_sub(2).map(|i| l.char(i)),
+            n.checked_sub(1).map(|i| l.char(i)),
+        ) {
+            (Some('\r'), Some('\n')) => "\r\n",
+            (_, Some('\n')) => "\n",
+            (_, Some('\r')) => "\r",
+            (_, Some('\u{b}')) => "\u{b}",
+            (_, Some('\u{c}')) => "\u{c}",
+            (_, Some('\u{85}')) => "\u{85}",
+            (_, Some('\u{2028}')) => "\u{2028}",
+            (_, Some('\u{2029}')) => "\u{2029}",
+            _ => "",
+        }
+    }
+
     fn floor_boundary(&self, line: usize, byte: usize) -> usize {
         let Some(text) = self.text() else {
             return 0;
@@ -436,6 +460,21 @@ pub fn apply(ide: &mut Ide, id: DocumentId, view: &mut View, intent: Intent) -> 
                 eprintln!("edit refused by the core: {err}");
             }
         }
+        Intent::Replace {
+            changes,
+            selections,
+        } => {
+            let mut update = replica_update(text, &changes, view.selections()[0], true);
+            update.hint = EditGroupHint::Standalone;
+            let after = selections_after(text, &changes, &selections);
+            update.selection = after.first().copied();
+            update.secondary = (after.len() > 1).then(|| after[1..].to_vec());
+            if let Err(err) =
+                ide.sync_replica(id, before, None, vec![update], ReplicaLimits::default())
+            {
+                eprintln!("edit refused by the core: {err}");
+            }
+        }
         Intent::Changes(changes) => {
             let update = replica_update(text, &changes, view.selections()[0], moved);
             if let Err(err) =
@@ -459,12 +498,50 @@ pub fn apply(ide: &mut Ide, id: DocumentId, view: &mut View, intent: Intent) -> 
                 Intent::Indent => ide.edit(id, EditCommand::Indent),
                 Intent::Undo => ide.undo(id),
                 Intent::Redo => ide.redo(id),
-                Intent::Changes(_) | Intent::Drop { .. } => unreachable!(),
+                Intent::Changes(_) | Intent::Drop { .. } | Intent::Replace { .. } => {
+                    unreachable!()
+                }
             }
         }
     }
     pull_selections(ide, id, view);
     ide.document(id).is_some_and(|d| d.revision() != before)
+}
+
+/// `selections` (positions in the text after `changes`) as UTF-16
+/// `(anchor, head)` pairs of that text. The text after is a copy of the
+/// rope (shared nodes, so cheap) with the changes applied.
+fn selections_after(
+    text: &Document,
+    changes: &[Change],
+    selections: &[Sel],
+) -> Vec<(usize, usize)> {
+    let mut rope = text.rope().clone();
+    for c in changes.iter().rev() {
+        let (a, b) = (pos_to_char(text, c.start), pos_to_char(text, c.end));
+        rope.remove(a..b);
+        rope.insert(a, &c.text);
+    }
+    let at = |p: Pos| {
+        let line = p.line.min(rope.len_lines().saturating_sub(1));
+        let slice = rope.line(line);
+        let content = slice
+            .chars()
+            .take_while(|c| {
+                !matches!(
+                    c,
+                    '\n' | '\r' | '\u{b}' | '\u{c}' | '\u{85}' | '\u{2028}' | '\u{2029}'
+                )
+            })
+            .map(char::len_utf8)
+            .sum::<usize>();
+        let byte = rope.line_to_byte(line) + p.byte.min(content);
+        rope.char_to_utf16_cu(rope.byte_to_char(byte))
+    };
+    selections
+        .iter()
+        .map(|s| (at(s.anchor), at(s.head)))
+        .collect()
 }
 
 /// Where the text inserted by `changes[select]` lies after all of them, as

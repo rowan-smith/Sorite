@@ -23,6 +23,12 @@ pub const FRONTEND_DEFAULTS: &[(&str, &str)] = &[
     ("search.everywhere", "Ctrl+Shift+A"),
     ("view.toggleProject", "Alt+1"),
     ("view.toggleTerminal", "Alt+F12"),
+    // Line operations: CodeMirror's default keys, as in the WebView editor.
+    ("editor.moveLineUp", "Alt+ArrowUp"),
+    ("editor.moveLineDown", "Alt+ArrowDown"),
+    ("editor.copyLineUp", "Shift+Alt+ArrowUp"),
+    ("editor.duplicateLine", "Shift+Alt+ArrowDown"),
+    ("editor.deleteLine", "Ctrl+Shift+K"),
 ];
 
 /// The key map in use: the core's, copied when it changes (a comparison

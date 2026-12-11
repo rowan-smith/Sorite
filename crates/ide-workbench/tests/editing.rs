@@ -287,3 +287,34 @@ fn several_carets_edit_as_one_transaction() {
     assert_eq!(rig.text(), "aaa\nbbb\nccc\n");
     assert_eq!(other.selections()[0].head, Pos::new(2, 3));
 }
+
+#[test]
+fn line_operations_go_through_the_core_as_one_undo_step() {
+    use ide_editor_view::LineOp;
+    let mut rig = rig("lines", "one\r\ntwo\r\nthree", "");
+    let mut view = View::new();
+    // Caret in "two", a second caret in "three": one block of two lines.
+    view.set_selections(vec![Sel::caret(Pos::new(1, 1)), Sel::caret(Pos::new(2, 2))]);
+    // The host tells the core about carets placed in the view.
+    doc::push_selections(&mut rig.ide, rig.id, &view);
+    rig.act(&mut view, Action::Lines(LineOp::Move(true)), &mut []);
+    // The core keeps CRLF files as line feeds in memory (and writes them
+    // back as CRLF); the operation sees the same text.
+    assert_eq!(rig.text(), "two\nthree\none");
+    let heads: Vec<_> = view.selections().iter().map(|s| s.head).collect();
+    assert_eq!(heads, vec![Pos::new(0, 1), Pos::new(1, 2)]);
+    rig.act(&mut view, Action::Lines(LineOp::Copy(false)), &mut []);
+    assert_eq!(rig.text(), "two\nthree\ntwo\nthree\none");
+    let heads: Vec<_> = view.selections().iter().map(|s| s.head).collect();
+    assert_eq!(heads, vec![Pos::new(2, 1), Pos::new(3, 2)]);
+    rig.act(&mut view, Action::Lines(LineOp::Delete), &mut []);
+    assert_eq!(rig.text(), "two\nthree\none");
+    // Each operation is one undo step, and undo brings the carets back.
+    rig.act(&mut view, Action::Undo, &mut []);
+    assert_eq!(rig.text(), "two\nthree\ntwo\nthree\none");
+    rig.act(&mut view, Action::Undo, &mut []);
+    rig.act(&mut view, Action::Undo, &mut []);
+    assert_eq!(rig.text(), "one\ntwo\nthree");
+    let heads: Vec<_> = view.selections().iter().map(|s| s.head).collect();
+    assert_eq!(heads, vec![Pos::new(1, 1), Pos::new(2, 2)]);
+}

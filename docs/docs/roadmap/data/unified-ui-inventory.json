@@ -281,33 +281,40 @@
    "package": "UI-005",
    "note": ""
   },
-  "editor.deleteLine": {
-   "native": "missing",
-   "native_entry": "none",
+  "editor.copyLineUp": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
    "place": "Editor: keys",
    "package": "NF-013",
-   "note": ""
+   "note": "A key only in the WebView editor (CodeMirror's Shift+Alt+Up); a command here so it can be rebound"
+  },
+  "editor.deleteLine": {
+   "native": "working",
+   "native_entry": "palette, application menu, key",
+   "place": "Editor: keys",
+   "package": "NF-013",
+   "note": "CodeMirror's keys and behaviour; every caret's lines, one undo step"
   },
   "editor.duplicateLine": {
-   "native": "missing",
-   "native_entry": "none",
+   "native": "working",
+   "native_entry": "palette, application menu, key",
    "place": "Editor: keys and context menu",
    "package": "NF-013",
-   "note": ""
+   "note": "CodeMirror's keys and behaviour; every caret's lines, one undo step"
   },
   "editor.moveLineDown": {
-   "native": "missing",
-   "native_entry": "none",
+   "native": "working",
+   "native_entry": "palette, application menu, key",
    "place": "Editor: keys",
    "package": "NF-013",
-   "note": ""
+   "note": "CodeMirror's keys and behaviour; every caret's lines, one undo step"
   },
   "editor.moveLineUp": {
-   "native": "missing",
-   "native_entry": "none",
+   "native": "working",
+   "native_entry": "palette, application menu, key",
    "place": "Editor: keys",
    "package": "NF-013",
-   "note": ""
+   "note": "CodeMirror's keys and behaviour; every caret's lines, one undo step"
   },
   "editor.showHover": {
    "native": "working",
