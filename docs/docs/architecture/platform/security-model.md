@@ -126,11 +126,15 @@ Model output and everything a model reads are untrusted text.
 | Content to a model provider | Existing: external sharing permission, sealed preview, scoped grants, redaction, HTTPS, no redirects |
 | Events as a side channel | Invalidations carry identity only; subscriptions are limited to what the caller could query |
 | An extension reads and sends content | Reads need `workspace.read` inside granted roots through the anchored reader; network needs `network:<host>`; both are shown at consent. Content read by an extension is subject to the sharing permission when it leaves the machine. |
-| Network requests | **One outbound client** for the whole product enforces allowed hosts, no redirects to other hosts, size limits and visibility. Today there are two (`ide-ai`, `ide-schemas`) and 013C adds downloads. |
-| Secrets in output | **One redaction module** at the boundary, replacing three local ones |
+| Network requests | **One outbound client** (`ide_process::outbound`, PF-012) for AI providers, schema downloads and toolchain downloads: HTTPS only (plain HTTP only to a loopback server the person configured), no credentials in URLs, no automatic redirects, credential headers dropped when a followed redirect changes host, optional refusal of private addresses, caller time limits, environment proxy settings. Every request is listed in the `network` output channel (purpose, caller, host, bytes, outcome; never a body). `deny.toml` refuses a second HTTP client crate (Tauri's own `reqwest` is allowed only as Tauri's), and a test fails if any other code builds one. |
+| Secrets in output | **One redaction module** (`ide_process::redaction`, PF-012) at the boundaries: process output shown or logged, text entering model context, errors crossing to a frontend. Callers pick a profile (log, user interface, model context), which changes only the marker. |
 | Environment variables to child processes | The allowlist is a generic base plus what the launching provider declares for that launch |
 | A contributed AI tool | Receives typed input only; cannot see the conversation, grants or credentials |
 | A remote host | Receives only what a call needs; never standing permissions or stored secrets |
+
+:::warning Redaction is not a guarantee
+Redaction matches patterns: private key blocks, URL user information, `Authorization` and bearer values, well-known token formats and values assigned to secret-named keys. A secret in an unknown format, split across lines or encoded is not found, and a private key arriving one line at a time (process output) is masked only on its first line. It reduces accidental exposure; the sharing permission and the sealed preview remain the controls for what leaves the machine.
+:::
 
 ## Frontends
 

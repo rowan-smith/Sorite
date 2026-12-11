@@ -3,7 +3,9 @@
 //!
 //! - `notices` holds every core notice (level, time, text);
 //! - `language/<server id>` holds a server's `window/logMessage` lines and
-//!   the (redacted) lines it writes to stderr.
+//!   the (redacted) lines it writes to stderr;
+//! - `network` holds one line per outbound request (PF-012): purpose,
+//!   caller, host, bytes and outcome, never a body or a credential.
 //!
 //! An [`OutputLine`] is one message with one level and time; a message that
 //! spans several lines (a compiler error with context) stays one entry, so
@@ -37,11 +39,16 @@ pub const MAX_CHANNELS: usize = 64;
 pub const MAX_PAGE: usize = 1000;
 /// The channel of core notices.
 pub const NOTICES: &str = "notices";
+/// The channel of outbound requests.
+pub const NETWORK: &str = "network";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum OutputKind {
     Notices,
     Language,
+    /// The outbound request log (PF-012).
+    Network,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,6 +113,8 @@ impl Channel {
 pub struct OutputLog {
     channels: HashMap<String, Channel>,
     clock: u64,
+    /// Outbound log entries already copied to [`NETWORK`].
+    outbound_seen: u64,
 }
 
 /// Cut `text` to [`MAX_LINE_BYTES`] at a character boundary.
@@ -221,8 +230,40 @@ impl OutputLog {
 
 impl Subsystem for OutputLog {
     // Append-only state with no workers, timers or permission-dependent
-    // content: nothing to do on the lifecycle steps.
-    fn poll(&mut self, _cx: &mut Cx<'_>) {}
+    // content. A poll copies new outbound requests to `network`.
+    fn poll(&mut self, cx: &mut Cx<'_>) {
+        let (entries, seen) = ide_process::outbound::log_since(self.outbound_seen);
+        self.outbound_seen = seen;
+        if entries.is_empty() {
+            return;
+        }
+        for entry in entries {
+            let ok = entry.outcome.starts_with("HTTP 2") || entry.outcome.starts_with("HTTP 3");
+            let line = format!(
+                "{} ({}) {}: {}, {} B sent, {} B received",
+                entry.purpose.label(),
+                entry.caller,
+                entry.host,
+                entry.outcome,
+                entry.bytes_sent,
+                entry.bytes_received
+            );
+            let level = if ok {
+                OutputLevel::Info
+            } else {
+                OutputLevel::Warning
+            };
+            let appended = self.append(NETWORK, "Network", OutputKind::Network, level, &line);
+            if appended.registry_changed {
+                cx.mark(Invalidation::Registry {
+                    registry: RegistryKind::OutputChannels,
+                });
+            }
+        }
+        cx.mark(Invalidation::Output {
+            channel: NETWORK.to_owned(),
+        });
+    }
 }
 
 impl Ide {
