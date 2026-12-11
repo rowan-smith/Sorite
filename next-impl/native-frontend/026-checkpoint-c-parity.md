@@ -86,3 +86,7 @@ The ledger, parity list, test inventory, hardware kit, manual protocols.
 - Run the checks the queue README lists for every affected crate, plus the docs build. Report exact commands, tool versions, operating systems and real outcomes; disclose anything not run.
 - Append a section for NF-026 to the ledger /docs/docs/roadmap/native-frontend-validation.md: changed files, decisions, requirement-to-evidence trace, measurements with their conditions, parity lines closed, pending verification rows added or cleared, limitations and unverified behaviour.
 - Commit as `nf(026): …` and delete this file in the same commit. A blocked package keeps its file with a blocker note; stop dependent work.
+
+## Amendment 2026-12-11: unified UI integration
+
+Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. Parity is shown on the unified shell. Additionally: every inventory line of unified-ui-validation.md is integrated, pending with a package named, or unavailable with its reason; no duplicate entry point remains; every older egui panel superseded by a unified view is removed (U22 step 9); the U20 measures are compared with the UI-001 baseline; an interim report under the U24 headings is presented.

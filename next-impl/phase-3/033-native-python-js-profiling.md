@@ -13,3 +13,7 @@ Evaluate native perf/platform sampling and symbols for Rust/C/C++, py-spy/cProfi
 Four real representative hot-function fixtures, sample/capture and map result, permissions/unsupported tooling, cancellation and cleanup, P2 capabilities explicitly assessed.
 
 Run relevant locked Rust checks, WebView checks when affected, CI selection/classification and documentation build as specified in README; record actual results and limitations in permanent validation ledger. Update canonical docs/ADRs, delete this file in same commit only when complete. Continue to lowest remaining Phase 3 package if dependencies pass.
+
+## Amendment 2026-12-11: unified UI integration
+
+Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. The view is built once, natively, on the unified shell (after UI-008 and NF-018); the WebView workbench is not extended. **Place: profiling sessions in the bottom dock; flame graphs and reports as editor-workspace tabs (U14, U8).** Profile is a configuration type or action of the run controls contributed by the provider, not a fixed toolbar button. Uses the shared table and tree; capture progress goes through the notification service.
