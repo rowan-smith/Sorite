@@ -58,11 +58,11 @@ purpose: chat
 proposes_edits: false
 debugger: false
 question: Review these uncommitted changes for bugs and risks.
-nothing: Ok([GitChanges])
-document: Ok([GitChanges])
-selection: Ok([GitChanges])
-selection-and-run: Ok([GitChanges])
-run-only: Ok([GitChanges])
+nothing: Ok([VcsChanges])
+document: Ok([VcsChanges])
+selection: Ok([VcsChanges])
+selection-and-run: Ok([VcsChanges])
+run-only: Ok([VcsChanges])
 
 ## Explain build failure
 purpose: chat

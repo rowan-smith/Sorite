@@ -60,7 +60,7 @@ pub trait VcsProvider: Send + Sync + Debug {
     fn ignore_rules(&self) -> Option<Arc<dyn IgnoreRules>> {
         None
     }
-    /// The revision the working copy is compared with for change marks in
+    /// The revision the working copy is compared with for VCS change markers in
     /// the editor (Git: the index). `None` without [`Capability::Content`].
     ///
     /// [`Capability::Content`]: crate::Capability::Content

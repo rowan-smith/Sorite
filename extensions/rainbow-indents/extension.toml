@@ -1,0 +1,71 @@
+# Bundled, disabled by default (ADR 0073). Indentation guides in the colour
+# of their level, from the compiled-in provider in ide-editor-decorations.
+# Independent of Rainbow Brackets. Data only: no code runs from this file.
+manifest_version = 5
+id = "sorite.rainbow-indents"
+name = "Rainbow Indents"
+version = "0.1.0"
+publisher = "sorite"
+description = "Colours indentation guides by level, for spaces, tabs and mixed indentation, and highlights the scope around the caret."
+categories = ["editor"]
+tags = ["editor", "appearance"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
+
+# Guides apply to every language; binding the provider is all start-up does.
+activation = ["onStartup"]
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
+
+[host]
+api = "^0.1"
+
+[[contributes.capabilities]]
+contract = "sorite.decorations"
+version = 2
+provider = "sorite.rainbow-indents/indents"
+
+[[contributes.setting_groups]]
+id = "colours"
+title = "Colours"
+order = 1
+
+[[contributes.setting_groups]]
+id = "guides"
+title = "Guides"
+order = 2
+
+[[contributes.settings]]
+id = "colours"
+title = "Nesting colours"
+description = "The six colours, outermost first. Defaults come from the theme."
+group = "colours"
+value = { colour_sequence = { role = "editor.indentNesting" } }
+
+[[contributes.settings]]
+id = "active_scope"
+title = "Highlight the active scope"
+description = "Draw the guide of the block around the caret more strongly."
+group = "guides"
+order = 1
+value = { bool = { default = false } }
+
+[[contributes.settings]]
+id = "style"
+title = "Guide style"
+group = "guides"
+order = 2
+scopes = ["workspace", "language"]
+value = { enum = { default = "line", values = ["line", "band"] } }
+
+[[contributes.settings]]
+id = "opacity"
+title = "Band opacity"
+group = "guides"
+order = 3
+visible_when = { setting = "style", equals = "band" }
+value = { integer = { default = 40, min = 10, max = 100, step = 10, slider = true } }

@@ -28,7 +28,8 @@ use std::ops::Range;
 use std::sync::{Arc, Mutex};
 
 use ide_contracts::decorations::{
-    ComputedDecoration, ComputedKind, Line, MAX_PER_LINE, ScanContext, ScanProvider, ScanState,
+    ACTIVE_REACH, ComputedDecoration, ComputedKind, Line, MAX_PER_LINE, ScanContext, ScanProvider,
+    ScanState,
 };
 use ide_extensions::{Contributed, DecorationContribution, DecorationStyle};
 use ide_languages::LanguageId;
@@ -161,6 +162,9 @@ pub const MAX_CHECKPOINTS: usize = 4_096;
 pub const MAX_REQUEST_SCAN: usize = CHECKPOINT_LINES + 2_048;
 /// Lines filled per owner turn while a request waits for checkpoints.
 pub const FILL_LINES_PER_TURN: usize = 8_192;
+/// Owner-thread time one turn may spend filling; checked after each
+/// checkpoint gap, so a turn ends at most one gap past it.
+pub const FILL_TIME_PER_TURN: std::time::Duration = std::time::Duration::from_millis(2);
 /// Document and provider pairs with cached checkpoints; the least
 /// recently used is dropped past this.
 pub const MAX_CACHES: usize = 128;
@@ -174,6 +178,8 @@ pub(crate) struct ScanInput<'a> {
     pub(crate) revision: u64,
     pub(crate) language: &'a str,
     pub(crate) tab_size: u32,
+    /// The primary caret's line, for the active guide run.
+    pub(crate) caret_line: Option<usize>,
 }
 
 /// The settings of one extension, as a provider reads them.
@@ -257,6 +263,34 @@ impl Decorations {
         true
     }
 
+    /// Whether a bound provider marks an active guide run for a document
+    /// of `language` with its current settings, so caret moves change
+    /// decorations.
+    pub(crate) fn follows_caret(&self, language: &str, settings: SettingsOf) -> bool {
+        self.bound
+            .iter()
+            .filter(|p| p.applies_to(language))
+            .any(|p| {
+                let extension = p.id().split_once('/').map_or("", |(e, _)| e);
+                let lookup = |key: &str| settings(extension, key);
+                p.marks_active(&ScanContext {
+                    language,
+                    tab_size: 4,
+                    settings: &lookup,
+                })
+            })
+    }
+
+    /// A compiled-in provider of `extension` with a preview sample, bound
+    /// or not (previews never activate an extension).
+    pub(crate) fn preview_provider(&self, extension: &str) -> Option<Arc<dyn ScanProvider>> {
+        let prefix = format!("{extension}/");
+        self.available
+            .iter()
+            .find(|(id, p)| id.starts_with(&prefix) && p.preview().is_some())
+            .map(|(_, p)| Arc::clone(p))
+    }
+
     /// The bound computed providers' ids.
     pub(crate) fn bound_ids(&self) -> Vec<String> {
         self.bound.iter().map(|p| p.id().to_owned()).collect()
@@ -319,7 +353,8 @@ impl Decorations {
         let mut caches = self.caches.lock().unwrap_or_else(|e| e.into_inner());
         for provider in self.bound.iter().filter(|p| p.applies_to(input.language)) {
             let extension = provider.id().split_once('/').map_or("", |(e, _)| e);
-            let lookup = |key: &str| settings(extension, key);
+            let memo = Memo::default();
+            let lookup = |key: &str| memo.get(key, || settings(extension, key));
             let cx = ScanContext {
                 language: input.language,
                 tab_size: input.tab_size,
@@ -331,18 +366,30 @@ impl Decorations {
             let cache = caches.entries.entry(key.clone()).or_default();
             prepare(cache, provider.as_ref(), &cx, input.revision);
             cache.last_used = clock;
-            let wanted = lines.start / CHECKPOINT_LINES;
+            // The active run is followed from the caret's line, so a caret
+            // near the window joins the scan.
+            let caret = input
+                .caret_line
+                .filter(|_| provider.marks_active(&cx))
+                .filter(|c| {
+                    c + ACTIVE_REACH >= lines.start && *c < lines.end.saturating_add(ACTIVE_REACH)
+                });
+            let scanned = match caret {
+                Some(c) => lines.start.min(c)..lines.end.max(c + 1),
+                None => lines.clone(),
+            };
+            let wanted = scanned.start / CHECKPOINT_LINES;
             let start = (cache.checkpoints.len() - 1).min(wanted) * CHECKPOINT_LINES;
-            if lines.start - start > MAX_REQUEST_SCAN {
+            if scanned.start - start > MAX_REQUEST_SCAN {
                 // Too far from a valid checkpoint: omit now, fill later.
                 if cache.unresolved_at.is_none() {
-                    caches.pending.insert(key, lines.start);
+                    caches.pending.insert(key, scanned.start);
                 }
                 continue;
             }
             let mut state = cache.checkpoints[start / CHECKPOINT_LINES].clone();
             let mut found = Vec::new();
-            let end = lines.end.min(input.document.len_lines());
+            let end = scanned.end.min(input.document.len_lines());
             let resolved = scan(
                 provider.as_ref(),
                 &cx,
@@ -350,7 +397,7 @@ impl Decorations {
                 start..end,
                 &mut state,
                 cache,
-                Some((lines.start, &mut found)),
+                Some((scanned.start, &mut found)),
             );
             // After an unresolved line nothing is drawn; before it the
             // decorations are correct.
@@ -360,10 +407,22 @@ impl Decorations {
                     .unresolved_at
                     .map_or(0, |u| input.document.line_to_char(u)),
             };
+            found.retain(|d| d.range.end <= stop);
+            if let Some(caret) = caret {
+                mark_active_run(input.document, caret, &mut found);
+            }
+            let window = input
+                .document
+                .line_to_char(lines.start.min(input.document.len_lines()))
+                ..if lines.end >= input.document.len_lines() {
+                    usize::MAX
+                } else {
+                    input.document.line_to_char(lines.end)
+                };
             out.extend(
                 found
                     .into_iter()
-                    .filter(|d| d.range.end <= stop)
+                    .filter(|d| window.contains(&d.range.start))
                     .map(|d| Decoration {
                         layer: DecorationLayer::Extension,
                         range: d.range,
@@ -394,6 +453,7 @@ impl Decorations {
     ) -> (Vec<u64>, bool) {
         let mut caches = self.caches.lock().unwrap_or_else(|e| e.into_inner());
         let mut budget = FILL_LINES_PER_TURN;
+        let started = std::time::Instant::now();
         let mut ready = Vec::new();
         let pending: Vec<((u64, String), usize)> = caches
             .pending
@@ -411,7 +471,8 @@ impl Decorations {
                 continue;
             };
             let extension = id.split_once('/').map_or("", |(e, _)| e);
-            let lookup = |k: &str| settings(document, extension, k);
+            let memo = Memo::default();
+            let lookup = |k: &str| memo.get(k, || settings(document, extension, k));
             let cx = ScanContext {
                 language: input.language,
                 tab_size: input.tab_size,
@@ -420,19 +481,36 @@ impl Decorations {
             let cache = caches.entries.entry(key.clone()).or_default();
             prepare(cache, provider.as_ref(), &cx, input.revision);
             let target = line.min(input.document.len_lines());
-            let from = (cache.checkpoints.len() - 1) * CHECKPOINT_LINES;
-            let to = target.min(from + budget);
+            let mut from = (cache.checkpoints.len() - 1) * CHECKPOINT_LINES;
             let mut state = cache.checkpoints[from / CHECKPOINT_LINES].clone();
-            let result = scan(
-                provider.as_ref(),
-                &cx,
-                input.document,
-                from..to,
-                &mut state,
-                cache,
-                None,
-            );
-            budget = budget.saturating_sub(to.saturating_sub(from));
+            let mut result = Ok(());
+            // A checkpoint gap at a time, within the line and time budgets.
+            while from < target && budget > 0 {
+                let to = target.min(from + CHECKPOINT_LINES).min(from + budget);
+                result = scan(
+                    provider.as_ref(),
+                    &cx,
+                    input.document,
+                    from..to,
+                    &mut state,
+                    cache,
+                    None,
+                );
+                budget = budget.saturating_sub(to - from);
+                from = to;
+                if result.is_err() {
+                    break;
+                }
+                // Keep the state at the gap's end now: the turn may stop here.
+                let k = to / CHECKPOINT_LINES;
+                if to % CHECKPOINT_LINES == 0 && k == cache.checkpoints.len() && k < MAX_CHECKPOINTS
+                {
+                    cache.checkpoints.push(state.clone());
+                }
+                if started.elapsed() >= FILL_TIME_PER_TURN {
+                    budget = 0;
+                }
+            }
             let reached = (cache.checkpoints.len() - 1) * CHECKPOINT_LINES;
             if result.is_err()
                 || cache.checkpoints.len() >= MAX_CHECKPOINTS
@@ -554,6 +632,111 @@ fn evict(caches: &mut Caches) {
         };
         caches.entries.remove(&oldest);
         caches.pending.remove(&oldest);
+    }
+}
+
+/// Setting values read once per request: a provider asks per line, and
+/// resolving an extension setting walks its layers.
+#[derive(Default)]
+struct Memo(std::cell::RefCell<Vec<(String, Option<ide_contracts::decorations::SettingValue>)>>);
+
+impl Memo {
+    fn get(
+        &self,
+        key: &str,
+        read: impl FnOnce() -> Option<ide_contracts::decorations::SettingValue>,
+    ) -> Option<ide_contracts::decorations::SettingValue> {
+        if let Some((_, v)) = self.0.borrow().iter().find(|(k, _)| k == key) {
+            return v.clone();
+        }
+        let value = read();
+        self.0.borrow_mut().push((key.to_owned(), value.clone()));
+        value
+    }
+}
+
+/// Decorate a fixed sample from the start, without caches (settings
+/// previews). Stops at the first unresolved line.
+pub(crate) fn preview(
+    provider: &dyn ScanProvider,
+    language: &str,
+    text: &str,
+    tab_size: u32,
+    settings: &dyn Fn(&str) -> Option<ide_contracts::decorations::SettingValue>,
+) -> Vec<ComputedDecoration> {
+    let memo = Memo::default();
+    let lookup = |key: &str| memo.get(key, || settings(key));
+    let cx = ScanContext {
+        language,
+        tab_size,
+        settings: &lookup,
+    };
+    let mut state = provider.initial(&cx);
+    let mut out = Vec::new();
+    let mut start = 0;
+    for (number, line) in text.split('\n').enumerate() {
+        let before = out.len();
+        let line_text = Line {
+            number,
+            text: line,
+            start,
+        };
+        if provider
+            .scan(&cx, line_text, &mut state, Some(&mut out))
+            .is_err()
+        {
+            out.truncate(before);
+            break;
+        }
+        out.truncate(before + MAX_PER_LINE);
+        start += line.chars().count() + 1;
+    }
+    out
+}
+
+/// Mark the innermost guide run through `caret`'s line as active: the
+/// guides at that line's deepest column on the contiguous lines around it
+/// that have a guide at the same column. Only the scanned lines are
+/// followed, so the run never extends past what was computed.
+fn mark_active_run(document: &Document, caret: usize, found: &mut [ComputedDecoration]) {
+    let mut by_line: BTreeMap<usize, Vec<(u32, usize)>> = BTreeMap::new();
+    for (index, d) in found.iter().enumerate() {
+        if let ComputedKind::Guide { column, .. } = d.kind {
+            by_line
+                .entry(document.char_to_line(d.range.start))
+                .or_default()
+                .push((column, index));
+        }
+    }
+    let Some(column) = by_line
+        .get(&caret)
+        .and_then(|g| g.iter().map(|(c, _)| *c).max())
+    else {
+        return;
+    };
+    let at = |line: usize| {
+        by_line
+            .get(&line)
+            .and_then(|g| g.iter().find(|(c, _)| *c == column).map(|(_, i)| *i))
+    };
+    let mut run = Vec::new();
+    let mut line = caret;
+    while let Some(index) = at(line) {
+        run.push(index);
+        let Some(previous) = line.checked_sub(1) else {
+            break;
+        };
+        line = previous;
+    }
+    let mut line = caret + 1;
+    while let Some(index) = at(line) {
+        run.push(index);
+        line += 1;
+    }
+    for index in run {
+        if let ComputedKind::Guide { active, .. } = &mut found[index].kind {
+            *active = true;
+        }
     }
 }
 

@@ -1,6 +1,6 @@
 # 0073: Editor decoration providers and nesting colour roles
 
-- Status: Accepted by the owner on 2026-12-11 with the clarifications below. Before: Proposed (2026-12-11). Contract, roles, cache and crate implemented in EM-005A (2026-12-12); see "Implementation notes".
+- Status: Accepted by the owner on 2026-12-11 with the clarifications below. Before: Proposed (2026-12-11). Contract, roles, cache and crate implemented in EM-005A, the two extensions in EM-005B (2026-12-12); see "Implementation notes".
 - Date: 2026-12-11
 - Builds on [0033](./0033-capability-and-command-contracts.md), [0051](./0051-contribution-registries.md), [0052](./0052-core-invalidation-events.md), [0071](./0071-first-party-functionality-as-bundled-extensions.md) and [0072](./0072-extension-deactivation-enablement-and-resource-attribution.md), and on ADR 0065 (appearance packs, accepted); plan: [Extension management, amendment after NF-013](../roadmap/extension-management.md#amendment-after-nf-013)
 
@@ -72,3 +72,10 @@ To support the guide appearance settings the owner asked for, `Guide` gains `sty
 - **Ownership.** Which extension owns a role sequence is a host table (`ide_contracts::colour_roles`), and a version 2 binding must name a provider of its own extension.
 - **High contrast.** No high-contrast colour theme is bundled yet, so "high-contrast themes define the roles explicitly" applies once one exists.
 
+## Implementation notes (EM-005B, 2026-12-12)
+
+- **Brackets** use per-language lexical rules (comments, strings, Rust raw strings, characters and lifetimes) for Rust, C, C++, C#, Java, JavaScript, TypeScript, JSON and Python; other languages are not decorated. Regular expression literals and C++ raw strings are read as code (documented limit). A closing bracket closes the nearest open bracket of its kind; one with none open is `Error`.
+- **Indents** draw guides at the indentation columns of the enclosing lines instead of multiples of an indent unit, so irregular and mixed indentation need no guess; a blank line shows the guides of the line above it.
+- **Active scope** is marked by the host for providers that ask (`marks_active`), over scanned lines only, within 512 lines of the caret; caret moves mark `Decorations { doc }` only while such a provider applies.
+- **Owner-thread bound.** Filling is capped at about 2 ms a turn as well as 8 192 lines, after a measurement showed 8 192 lines of bracket scanning take about 8 ms.
+- **Previews** (`Ide::decoration_preview`) run the compiled-in provider on its fixed sample with the extension's settings, without activating it.
