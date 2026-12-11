@@ -33,3 +33,7 @@ Accepted by the owner at the PF-016 checkpoint (/docs/docs/roadmap/phase-3a-vali
 - regression tests demonstrate each of these properties (a stalled adapter, a flooding adapter, a late result after cancellation, typing latency while an adapter hangs).
 
 A real adapter still needs its own ADR and the owner's separate approval; no external AI protocol is selected.
+
+## Amendment 2026-12-11: shared credential store (ADR 0063, amendment 1)
+
+Approved by the owner with ADR 0063. The "secure OS credential store where available" above is one shared core service, used by AI providers and by run configuration secrets: Windows Credential Manager, macOS Keychain, Secret Service or the kernel keyring on Linux, with the current private file (`run-secrets.toml`, mode 0600 on Unix, inside the user profile on Windows) as the fallback where no store is available, and a one-time migration of existing secrets. Values never reach logs, previews, diagnostics, notifications or shared files. It must be in place before production acceptance.

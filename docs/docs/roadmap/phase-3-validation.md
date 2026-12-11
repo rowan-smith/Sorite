@@ -1631,7 +1631,7 @@ Extended run 48663683909 (on `phase3(015)`) failed in two jobs; both are fixed i
 
 ## 018 — Persistent run/debug profiles and global execution toolbar
 
-**Result:** done in the core (limits listed); the dialog and toolbar wait for the native workbench, as the unified-UI amendment says. People can save named run and debug configurations (shared in the folder, private per workspace, secrets on their own machine), preview exactly what will run, Run or Debug the selected one, Stop or Rerun the session, and start compounds such as an API and its frontend with explicit readiness. Everything runs through the existing task runner and debugger. Design: [Run configurations](../architecture/run-configurations.md), [ADR 0062](../adr/0062-run-configurations.md) (proposed).
+**Result:** done in the core (limits listed); the dialog and toolbar wait for the native workbench, as the unified-UI amendment says. People can save named run and debug configurations (shared in the folder, private per workspace, secrets on their own machine), preview exactly what will run, Run or Debug the selected one, Stop or Rerun the session, and start compounds such as an API and its frontend with explicit readiness. Everything runs through the existing task runner and debugger. Design: [Run configurations](../architecture/run-configurations.md), [ADR 0063](../adr/0063-run-configurations.md) (accepted with amendments 2026-12-11; proposed as 0062).
 
 **Commits:** `46aab1c` (model, files, validation), `2e7c0cc` (subsystem: editing, selection, secrets, watching), `08d595f` (sessions: preview, Run, Debug, Stop, Rerun, compounds), `76fed8c` (commands, status item, provider-backed tests), `0e61d30` (real .NET + TypeScript compound test), then this close-out.
 
@@ -1641,7 +1641,7 @@ Extended run 48663683909 (on `phase3(015)`) failed in two jobs; both are fixed i
 - **Subsystem (`run_configs.rs`).** Loads `.sorite/run.toml` per folder, private `run-configurations.toml` and owner-only `run-secrets.toml`; private entries override shared ones by id. Create, edit, rename (references follow), duplicate, delete, reorder, favourite, default, select and import; shared writes refuse read-only files, links and open documents with unsaved changes. The watcher reloads on edits on disk. Marks `Invalidation::RunConfigurations` (contract 1.3). Suggestions come from discovered targets and tasks (`sorite.execution.suggestions` is now Implemented).
 - **Sessions (`run_sessions.rs`).** Preview with the resolved toolchain installation and masked secrets; the same validation again at the run boundary (trust, secrets, toolchains, limits, at most one debugged component). Run uses provider or custom tasks; Debug builds a target then debugs the reported artifact, or debugs a source program. Compounds start by `after` order and readiness (started, exited, output, delay); a failure cancels what waits for it; Stop ends only what the session owns; Rerun starts a new session.
 - **Commands and presentation.** `run.run` (Ctrl+F5), `run.debug`, `run.stop`, `run.rerun` (Ctrl+Shift+F5), `run.selectConfiguration`, `run.editConfigurations`; status item `sorite.status.run`. Built-in commands that need a trusted folder are access class `Command`; agents cannot run them.
-- **Tasks.** Secret values (4 bytes or more) are masked in kept output and parsed lines; the lasting-task limit rose from 2 to 4.
+- **Tasks.** Secret values are masked in kept output and parsed lines (at first from 4 bytes; every length since the ADR 0063 follow-up below); the lasting-task limit rose from 2 to 4.
 
 ### Unified UI
 
@@ -1676,12 +1676,26 @@ The run and debug configuration dialog (U15) and the toolbar controls (U5) are b
 ### Limitations
 
 - Attach, and more than one debug session at a time, wait for 019; attach is refused with a clear message.
-- Debug adapters do not receive the configuration's environment variables yet.
+- Debug adapters do not receive the configuration's environment variables yet (019, amendment 2).
 - Import reads only Sorite's format; no other editor's launch files.
-- Secrets are kept in an owner-only file, not the operating system's credential store.
-- A custom command runs in the first folder of a multi-root workspace.
-- Masking applies to secret values of 4 bytes or more.
+- Secrets are kept in a private file, not the operating system's credential store (036); on Windows the file relies on the user profile's inherited access list.
 - No dialog or toolbar yet in any frontend (native work after UI-008); real tools checked on Linux only.
+
+### Owner decisions 2026-12-11 (ADR 0063)
+
+The owner approved ADR 0062 (renumbered 0063: the native frontend queue's UI-001 took 0062 on its branch) with seven amendments; the table in the ADR names each one's owner.
+
+| # | Amendment | Owner | Evidence or plan |
+|---|---|---|---|
+| 1 | Secrets private on every OS; never logged, previewed or shared; no minimum masking length; credential store planned | 018 follow-up; 036; P4-041 | `the_secrets_file_is_private_and_is_made_private_again_when_it_was_not` (Unix), `short_secrets_and_secrets_cut_by_the_line_limit_are_masked`, `masking_tests` (lib); Windows: refused outside the profile (compiled for `x86_64-pc-windows-gnu`, runs in Windows CI). Amendments in 036 and P4-041 |
+| 2 | Run and Debug consistent; unsupported options reported | 019 | Amendment in 019 |
+| 3 | Custom commands in their own folder | 018 follow-up | `a_custom_command_runs_in_its_own_folder_of_a_multi_root_workspace` (shared file in the second folder, and a private configuration naming it by label) |
+| 4 | Bounded readiness, cancellation, cycles, clear failures | 018 follow-up | `a_component_that_never_becomes_ready_fails_after_its_timeout_and_is_stopped`; cycles `compounds_need_existing_acyclic_non_compound_components` |
+| 5 | Four-task limit provisional | P4H-010 | Amendment in P4H-010 |
+| 6 | Importers and richer fields stay possible | Constraint | ADR 0063 |
+| 7 | Native UI only | Native frontend queue | Unchanged plan (UI-008, NF-018) |
+
+**CI fixes in the same change:** the WebView task test expected a secret in kept output; it now checks that the program receives the value (`received`) and that the output masks it. ide-process `outbound` test server reads the request body before answering (`ed814e3`; Windows reset the connection, os error 10054, in extended run 48729425111).
 
 ## P0 fix — Windows console windows and background launch storms
 

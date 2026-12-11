@@ -4,7 +4,7 @@ title: Run configurations
 
 # Run configurations
 
-A **run configuration** is a named, saved way to run or debug something: an API with its port and environment, a test suite with a filter, or a compound that starts a backend and then its frontend. The core owns them; frontends only show them and send commands. Design: [ADR 0062](../adr/0062-run-configurations.md) (proposed).
+A **run configuration** is a named, saved way to run or debug something: an API with its port and environment, a test suite with a filter, or a compound that starts a backend and then its frontend. The core owns them; frontends only show them and send commands. Design: [ADR 0063](../adr/0063-run-configurations.md) (accepted with amendments).
 
 ## Kinds
 
@@ -31,7 +31,7 @@ flowchart LR
 
 - **Shared:** `.sorite/run.toml` in each folder, `version = 1`, one `[[configuration]]` per entry. It can be committed. It never holds a secret value: an environment entry says `secret = "<name>"`, and a value that looks like a secret gets a warning.
 - **Private:** `run-configurations.toml` in the user's configuration folder, per workspace: private configurations, the selected and default ids, favourites and order. A private configuration with the same id overrides the shared one and says so.
-- **Secrets:** `run-secrets.toml` in the user's configuration folder, written owner-only. Values are read only when a run starts.
+- **Secrets:** `run-secrets.toml` in the user's configuration folder, readable only by the person. On Linux and macOS it is written with mode `0600`, and a file found readable by others is made private when loaded, with a warning to change its secrets. On Windows it is written only inside the user's profile (whose access list gives the user, SYSTEM and administrators access); elsewhere saving a secret is refused. Values are read only when a run starts. The operating system's credential store replaces this file before production acceptance (Phase 3 036).
 
 A damaged entry is shown with its error and skipped; the rest of the file still loads. A file written by a newer Sorite, or one that is not valid TOML, is read-only. Saving to a shared file is refused when that file is open with unsaved changes, is a link, or is read-only. Editing, duplicating, renaming (references follow), deleting, reordering, favourites, the default and importing are core operations with the same rules from every frontend.
 
@@ -53,10 +53,11 @@ stateDiagram-v2
 
 - **Preview first.** `run_configuration_preview` shows each component's program, arguments, folder, resolved toolchain installation and environment, with secrets masked. The same checks run at the boundary when the run starts: unknown or invalid configurations, untrusted folders, a missing secret or toolchain, too many lasting components (more than the task limit) and more than one debugged component are refused with a message saying why.
 - **One lifecycle.** Every program runs as a task (the shared task runner: trust, limits, supervision, output parsing) or as a debug session (the shared debugger). Frontends never start commands themselves.
-- **Readiness.** A component is ready when it has started, when it has exited successfully, when a line of its output contains a given text, or after a delay. Components with no ordering start together.
+- **Readiness.** A component is ready when it has started, when it has exited successfully, when a line of its output contains a given text, or after a delay (at most a minute). Waiting for output or for an exit is bounded: `timeout` seconds per component, default 300, 1 to 3600. Past it the component fails with "not ready within N s", its run is stopped and what waits for it is cancelled. Components with no ordering start together; the order is checked for loops when the configuration is saved.
 - **Partial failure is visible.** A failed component shows its reason; components waiting for it are cancelled and never run; the others keep running until stopped. The session summary says how many are running, ready or failed.
 - **Stop** ends only the runs and debug session the run session owns. **Rerun** starts the same configuration again as a new session.
-- **Secrets** reach the program's environment and are masked in kept task output (values of 4 bytes or more).
+- **Secrets** reach the program's environment only. Every value, whatever its length, is masked as `******` in kept task output and in the lines output parsers see, so it never reaches problems, notifications or logs; a long line kept in parts never cuts a value in two. A very short value may mask ordinary text too.
+- **Folders.** A custom command runs in its configuration's folder: the folder its `root` label names, else the folder whose `.sorite/run.toml` holds it, with that folder's trust.
 
 ## Commands and presentation
 
@@ -75,9 +76,9 @@ The status item `sorite.status.run` shows the selected configuration and how man
 ## Limitations
 
 - Attach waits for the advanced debugger (019), as does more than one debug session at a time.
-- Environment variables are not passed to debug adapters yet.
-- Import reads only Sorite's own format.
-- Secrets live in an owner-only file, not the operating system's credential store.
-- A custom command runs in the first folder.
+- Environment variables are not passed to debug adapters yet; 019 makes Run and Debug consistent and reports what an adapter cannot take.
+- Import reads only Sorite's own format; importers for other tools would read into the same import API.
+- Secrets live in a private file, not the operating system's credential store; on Windows the file relies on the profile's inherited access list.
 - A toolchain is `tool` or `tool>=version`; it is resolved to an installation, never a path.
-- egui and the WebView list the new commands but have no selector or dialog.
+- The limit of four running tasks is provisional (reviewed in P4H-010).
+- egui and the WebView list the new commands but have no selector or dialog; the native one comes after UI-008.

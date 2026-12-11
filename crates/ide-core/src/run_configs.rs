@@ -116,9 +116,32 @@ impl RunConfigState {
                 self.private_issues
                     .push((self.private_path.clone(), issue.clone()));
             }
+            match crate::fsio::make_private(&self.secrets_path) {
+                Ok(true) => self.private_issues.push((
+                    self.secrets_path.clone(),
+                    Issue {
+                        id: None,
+                        severity: Severity::Warning,
+                        message:
+                            "other users could read this secrets file; it is now private to you. \
+                                  Consider changing the secrets it holds."
+                                .into(),
+                    },
+                )),
+                Ok(false) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => self
+                    .private_issues
+                    .push((self.secrets_path.clone(), Issue::file_error(e.to_string()))),
+            }
             self.secrets = match read_small(&self.secrets_path) {
                 Ok(Some(text)) => Secrets::parse(&text),
-                _ => Secrets::default(),
+                Ok(None) => Secrets::default(),
+                Err(e) => {
+                    self.private_issues
+                        .push((self.secrets_path.clone(), Issue::file_error(e)));
+                    Secrets::default()
+                }
             };
             self.loaded = true;
         }
@@ -489,12 +512,14 @@ impl Ide {
 
     /// Set (or with `None` remove) a secret value on this computer.
     pub fn set_run_secret(&mut self, name: &str, value: Option<String>) -> Result<(), String> {
-        self.run_configs.secrets.set(name, value)?;
-        crate::config::write_config_file(
+        let mut secrets = self.run_configs.secrets.clone();
+        secrets.set(name, value)?;
+        crate::fsio::replace_private_file(
             &self.run_configs.secrets_path,
-            &self.run_configs.secrets.to_text(),
+            secrets.to_text().as_bytes(),
         )
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| format!("{}: {e}", self.run_configs.secrets_path.display()))?;
+        self.run_configs.secrets = secrets;
         self.run_configs.combine();
         self.mark(Invalidation::RunConfigurations);
         Ok(())

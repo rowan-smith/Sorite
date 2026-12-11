@@ -296,7 +296,10 @@ fn the_editor_adds_and_changes_commands_without_revealing_secrets() {
         action: WireTaskAction::Run,
         program: Some("sh".into()),
         provider: None,
-        args: vec!["-c".into(), "echo \"$GREETING $TOKEN\"".into()],
+        args: vec![
+            "-c".into(),
+            "echo \"$GREETING $TOKEN\"; [ \"$TOKEN\" = s3cret ] && echo received".into(),
+        ],
         cwd: "src".into(),
         env: vec![
             WireEnv {
@@ -328,7 +331,8 @@ fn the_editor_adds_and_changes_commands_without_revealing_secrets() {
     let run = s.call(move |o| o.run_task(&i)).unwrap();
     s.finished(&run);
     let (stdout, _) = s.output(&run, WireStream::Stdout);
-    assert_eq!(stdout, "hello s3cret\n");
+    // The program gets the value; the kept output masks it (018).
+    assert_eq!(stdout, "hello ******\nreceived\n");
     assert!(
         s.list()
             .tasks
