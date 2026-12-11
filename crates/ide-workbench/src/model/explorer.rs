@@ -377,7 +377,15 @@ impl Explorer {
         if self.key_of(ide, self.focus_hint).as_ref() == Some(key) {
             return Some(self.focus_hint);
         }
-        (0..self.flat.len()).find(|i| self.key_of(ide, *i).as_ref() == Some(key))
+        // Compare nodes' paths in place, as bytes: building every row's
+        // key costs a quarter of a second at a million rows, comparing
+        // paths by component a third of that (`explorer_scale`).
+        let index = ide.roots().iter().position(|r| r.id() == key.root)?;
+        let tree = &ide.roots()[index].tree;
+        let path = key.to_local(ide)?;
+        self.flat
+            .iter()
+            .position(|f| f.root == index && tree.node(f.node).path.as_os_str() == path.as_os_str())
     }
 
     /// Everything a host draws for row `i`. `active` is the active editor's
@@ -445,6 +453,12 @@ impl Explorer {
             self.focus_hint = i;
         }
         self.focus = Some(key);
+    }
+
+    /// Focus row `i`, as shown now (a host that knows the row's index
+    /// uses this: finding a row by its key reads every row).
+    pub fn focus_row(&mut self, ide: &Ide, i: usize) {
+        let _ = self.move_to(ide, i);
     }
 
     /// Index of the focused row (the first row when nothing is focused).
