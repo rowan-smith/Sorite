@@ -119,10 +119,19 @@ mod imp {
     pub(crate) fn open_existing(path: &Path) -> io::Result<File> {
         use rustix::fs::{Mode, OFlags};
         // NOFOLLOW refuses a link; NONBLOCK keeps a FIFO from waiting for
-        // a writer.
-        let flags =
-            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC | OFlags::NOCTTY;
-        let file = match rustix::fs::open(path, flags, Mode::empty()) {
+        // a writer. A file its owner may write but not read (`0200`) is
+        // opened for writing instead, without truncating; `fchmod` needs
+        // ownership, not access. A file its owner can neither read nor
+        // write (`0000`) cannot be opened by anyone but the superuser and
+        // is reported as `PermissionDenied`.
+        let common = OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC | OFlags::NOCTTY;
+        let opened = match rustix::fs::open(path, OFlags::RDONLY | common, Mode::empty()) {
+            Err(rustix::io::Errno::ACCESS) => {
+                rustix::fs::open(path, OFlags::WRONLY | common, Mode::empty())
+            }
+            other => other,
+        };
+        let file = match opened {
             Ok(fd) => File::from(fd),
             // Linux and macOS report ELOOP for a link, FreeBSD EMLINK.
             Err(rustix::io::Errno::LOOP | rustix::io::Errno::MLINK) => {
