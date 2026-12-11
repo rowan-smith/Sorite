@@ -387,6 +387,7 @@ fn launch_with_server(f: &Fixture) -> Harness<'static, AxiomApp> {
                 env: Vec::new(),
                 initialization_options: None,
                 approved: None,
+                client_commands: Vec::new(),
             }),
         )],
         ..Args::default()
@@ -2207,6 +2208,7 @@ fn keyboard_hover_is_not_replaced_by_a_resting_pointer() {
                 env: Vec::new(),
                 initialization_options: None,
                 approved: None,
+                client_commands: Vec::new(),
             }),
         )],
         ..Args::default()
@@ -2490,6 +2492,7 @@ fn save_formats_first_when_format_on_save_is_on() {
                 env: Vec::new(),
                 initialization_options: None,
                 approved: None,
+                client_commands: Vec::new(),
             }),
         )],
         ..Args::default()
