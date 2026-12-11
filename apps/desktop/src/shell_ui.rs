@@ -468,7 +468,11 @@ impl AxiomApp {
         let mut header_action = None;
         ui.horizontal(|ui| {
             let color = ui.visuals().strong_text_color();
-            self.labels.show(ui, &title, color);
+            // The folder name gives way to the two buttons: cut, never
+            // pushing the tool window wider than its splitter.
+            let buttons = 2.0 * (icons::button_side(ui) + ui.spacing().item_spacing.x);
+            let room = (ui.available_width() - buttons).max(1.0);
+            self.labels.show_within(ui, &title, color, room);
             if icons::button(ui, Icon::Plus, "New File…").clicked() {
                 header_action = Some(NameKind::NewFile);
             }

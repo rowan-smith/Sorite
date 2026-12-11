@@ -53,13 +53,18 @@ pub fn button(ui: &mut egui::Ui, icon: Icon, name: &str) -> egui::Response {
     button_enabled(ui, icon, name, true)
 }
 
+/// The side of an icon button in `ui`, in points.
+pub fn button_side(ui: &egui::Ui) -> f32 {
+    let t = style::tokens(ui.ctx());
+    t.sizes
+        .icon_button
+        .min(ui.spacing().interact_size.y + t.spacing.s)
+}
+
 pub fn button_enabled(ui: &mut egui::Ui, icon: Icon, name: &str, enabled: bool) -> egui::Response {
     let t = style::tokens(ui.ctx());
     let c = style::colors(ui.ctx());
-    let side = t
-        .sizes
-        .icon_button
-        .min(ui.spacing().interact_size.y + t.spacing.s);
+    let side = button_side(ui);
     let sense = if enabled {
         Sense::click()
     } else {

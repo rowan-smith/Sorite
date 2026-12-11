@@ -938,6 +938,32 @@ fn the_toolbar_popups_open_from_their_commands() {
 
 /// UI-005: in a narrow window the toolbar folds its lowest items into a
 /// menu and keeps the menu and the run controls.
+/// A long folder name in a squeezed Project tool window is cut: the
+/// header's buttons stay inside the tool window, and the window keeps the
+/// width its splitter gives it (the fill painted wider than the panel made
+/// the small-window scene depend on the temporary folder's random name).
+#[test]
+fn a_long_folder_name_does_not_widen_the_project_window() {
+    let name = "a-folder-with-a-name-much-longer-than-the-project-window";
+    let ws = workspace().file(&format!("{name}/src/main.rs"), "fn main() {}\n");
+    let mut h = ws.open_folder_sized(name, egui::vec2(640.0, 480.0));
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    h.state_mut()
+        .shell
+        .change_layout(|l| l.right_visible = true);
+    frames(&mut h, 3);
+    let splitter = h.get_by_label("Resize Project").rect();
+    for button in ["New File…", "New Folder…"] {
+        let rect = h.get_by_label(button).rect();
+        assert!(
+            rect.max.x <= splitter.center().x,
+            "{button} at {rect:?} is past the splitter at {splitter:?}"
+        );
+    }
+}
+
 #[test]
 fn a_narrow_toolbar_keeps_the_menu_and_run_controls() {
     let ws = workspace();
