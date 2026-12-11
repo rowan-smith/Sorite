@@ -1701,6 +1701,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ide-artifacts"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "ide-contracts",
+ "zip",
+]
+
+[[package]]
 name = "ide-contracts"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,338 @@
+//! The data of the artifact provider contract: owned values in and out,
+//! no handles, no absolute paths, nothing that runs.
+
+use std::fmt;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use ide_contracts::runtime::CancelToken;
+use ide_contracts::{AccessClass, ContractVersion, Sensitivity};
+
+/// The contract every artifact provider implements.
+pub const CONTRACT_ID: &str = "sorite.artifact.provider";
+/// Version of [`crate::ArtifactProvider`] this build implements.
+pub const CONTRACT_VERSION: ContractVersion = ContractVersion::new(1, 0);
+/// The extension part of built-in provider ids (`sorite.artifacts/archive`).
+pub const BUILT_IN_EXTENSION: &str = "sorite.artifacts";
+
+/// Inspecting and opening read an artifact's structure and contents: a
+/// content query. Neither writes, runs or loads anything.
+pub const INSPECT_ACCESS: AccessClass = AccessClass::Query(Sensitivity::Content);
+
+/// What a provider is given: the artifact's bytes, read by the host within
+/// [`Limits::max_input_bytes`], and its file name (never a path).
+#[derive(Debug, Clone)]
+pub struct ArtifactInput {
+    pub name: String,
+    pub bytes: Arc<[u8]>,
+}
+
+/// The start of an artifact, for choosing a provider without reading all
+/// of it.
+#[derive(Debug, Clone, Copy)]
+pub struct Probe<'a> {
+    /// File name.
+    pub name: &'a str,
+    /// Up to the first 512 bytes.
+    pub head: &'a [u8],
+}
+
+impl Probe<'_> {
+    /// Bytes looked at by `sniff`.
+    pub const HEAD: usize = 512;
+
+    /// The lowercase file extension, if any.
+    pub fn extension(&self) -> Option<String> {
+        let (_, ext) = self.name.rsplit_once('.')?;
+        Some(ext.to_ascii_lowercase())
+    }
+}
+
+/// Every bound of one inspection. Inputs, archives, debug information and
+/// tool output are untrusted: each limit is enforced, and reaching one
+/// ends the work with [`ArtifactError::Limit`] or marks the result
+/// truncated, never more work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    /// Size of an artifact read from disk.
+    pub max_input_bytes: u64,
+    /// Entries of one archive (checked before its directory is read).
+    pub max_entries: u64,
+    /// Archives inside archives.
+    pub max_nesting: u8,
+    /// Expanded size of one entry over its compressed size.
+    pub max_ratio: u64,
+    /// Expanded size of one entry.
+    pub max_entry_bytes: u64,
+    /// Expanded bytes over a whole inspection.
+    pub max_expanded_bytes: u64,
+    /// Tree nodes, symbols and listed documents of one result.
+    pub max_items: usize,
+    /// Text of one virtual document.
+    pub max_document_bytes: usize,
+    /// Mappings of one virtual document.
+    pub max_mappings: usize,
+    /// Wall-clock time of one call.
+    pub time: Duration,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            max_input_bytes: 64 * 1024 * 1024,
+            max_entries: 20_000,
+            max_nesting: 3,
+            max_ratio: 200,
+            max_entry_bytes: 16 * 1024 * 1024,
+            max_expanded_bytes: 256 * 1024 * 1024,
+            max_items: 20_000,
+            max_document_bytes: 4 * 1024 * 1024,
+            max_mappings: 200_000,
+            time: Duration::from_secs(10),
+        }
+    }
+}
+
+/// Cancellation, deadline and limits of one call, checked by the provider
+/// as it goes.
+#[derive(Debug, Clone)]
+pub struct Budget {
+    pub limits: Limits,
+    cancel: CancelToken,
+    deadline: Instant,
+}
+
+impl Budget {
+    pub fn new(limits: Limits, cancel: CancelToken, now: Instant) -> Self {
+        Self {
+            limits,
+            cancel,
+            deadline: now + limits.time,
+        }
+    }
+
+    /// Stop if cancelled or out of time.
+    pub fn check(&self) -> Result<(), ArtifactError> {
+        if self.cancel.is_cancelled() {
+            return Err(ArtifactError::Cancelled);
+        }
+        if Instant::now() >= self.deadline {
+            return Err(ArtifactError::TimedOut);
+        }
+        Ok(())
+    }
+
+    pub fn cancel_token(&self) -> &CancelToken {
+        &self.cancel
+    }
+}
+
+/// How the text of a virtual document came to be. Shown with it, so
+/// decompiled or inferred text is never mistaken for the original source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Provenance {
+    /// Stored in the artifact as it is (an archive member).
+    Original,
+    /// Read from metadata and laid out by Sorite.
+    Metadata,
+    /// Reconstructed source: may differ from what was compiled.
+    Decompiled,
+    /// Instructions listed from compiled code.
+    Disassembled,
+    /// Produced by a tool from the project (generated output).
+    Generated,
+}
+
+impl Provenance {
+    pub fn label(self) -> &'static str {
+        match self {
+            Provenance::Original => "stored in the artifact",
+            Provenance::Metadata => "read from metadata",
+            Provenance::Decompiled => "decompiled: not the original source",
+            Provenance::Disassembled => "disassembled",
+            Provenance::Generated => "generated",
+        }
+    }
+}
+
+/// One node of an artifact's metadata tree, in pre-order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MetaNode {
+    /// Nesting below the top level (0).
+    pub depth: u16,
+    pub label: String,
+    pub detail: Option<String>,
+    /// Opens this virtual document.
+    pub document: Option<String>,
+    /// Something wrong with this node (for example an unsafe path), shown
+    /// instead of opening it.
+    pub warning: Option<String>,
+}
+
+/// A searchable name in an artifact (a type, a module, a function).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArtifactSymbol {
+    pub name: String,
+    /// `class`, `module`, `assembly`, `function`, …
+    pub kind: String,
+    /// The virtual document that shows it, when there is one.
+    pub document: Option<String>,
+    /// Its line there (1-based).
+    pub line: Option<u32>,
+    /// Why there is no document, when there is none.
+    pub unmapped: Option<String>,
+}
+
+/// A virtual document the artifact offers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocumentEntry {
+    pub key: String,
+    pub title: String,
+    pub provenance: Provenance,
+}
+
+/// What one inspection found.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Inspection {
+    /// What the artifact is (`Java archive`, `NuGet package`, …).
+    pub kind: String,
+    /// Name and value pairs shown first.
+    pub summary: Vec<(String, String)>,
+    pub nodes: Vec<MetaNode>,
+    pub symbols: Vec<ArtifactSymbol>,
+    pub documents: Vec<DocumentEntry>,
+    /// Problems found and skipped (for example an unsupported entry).
+    pub warnings: Vec<String>,
+    /// A limit was reached: the lists are incomplete.
+    pub truncated: bool,
+}
+
+/// Where a line of a virtual document came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MappingTarget {
+    /// Another virtual document of the same artifact.
+    Document { key: String, line: u32 },
+    /// A source file, as the artifact records it (relative or as built;
+    /// the host resolves it inside the workspace or reports it unmapped).
+    Source { path: String, line: u32 },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mapping {
+    /// Line in this document (1-based).
+    pub line: u32,
+    pub target: MappingTarget,
+}
+
+/// A read-only document made from an artifact. There is no operation that
+/// edits or saves it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VirtualDocument {
+    pub key: String,
+    pub title: String,
+    /// Language id for highlighting, when known.
+    pub language: Option<String>,
+    pub text: String,
+    pub provenance: Provenance,
+    /// Sorted by line.
+    pub mappings: Vec<Mapping>,
+    /// Why lines have no mapping, when none do.
+    pub unmapped: Option<String>,
+    /// The text was cut at [`Limits::max_document_bytes`].
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ArtifactError {
+    /// No provider reads this artifact, or this provider cannot.
+    Unsupported(String),
+    /// The input is damaged or not what it claims.
+    Malformed(String),
+    /// A bound was reached.
+    Limit(String),
+    Cancelled,
+    TimedOut,
+    /// No such document or entry.
+    NotFound(String),
+    /// The provider failed (an error, a panic or a result out of bounds).
+    Provider(String),
+}
+
+impl fmt::Display for ArtifactError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ArtifactError::Unsupported(why) => write!(f, "not supported: {why}"),
+            ArtifactError::Malformed(why) => write!(f, "damaged or unreadable: {why}"),
+            ArtifactError::Limit(why) => write!(f, "limit reached: {why}"),
+            ArtifactError::Cancelled => f.write_str("cancelled"),
+            ArtifactError::TimedOut => f.write_str("took too long"),
+            ArtifactError::NotFound(what) => write!(f, "not found: {what}"),
+            ArtifactError::Provider(why) => write!(f, "the inspector failed: {why}"),
+        }
+    }
+}
+
+impl std::error::Error for ArtifactError {}
+
+impl Inspection {
+    /// Refuse a result larger than the limits allow (a provider is checked,
+    /// not trusted).
+    pub fn check(&self, limits: &Limits) -> Result<(), ArtifactError> {
+        let items = self.nodes.len() + self.symbols.len() + self.documents.len();
+        if items > limits.max_items.saturating_mul(3) || self.summary.len() > limits.max_items {
+            return Err(ArtifactError::Provider(format!(
+                "the result has {items} items, more than allowed"
+            )));
+        }
+        let text: usize = self
+            .nodes
+            .iter()
+            .map(|n| n.label.len() + n.detail.as_ref().map_or(0, String::len))
+            .chain(self.symbols.iter().map(|s| s.name.len()))
+            .chain(self.summary.iter().map(|(k, v)| k.len() + v.len()))
+            .sum();
+        if text > limits.max_document_bytes.saturating_mul(4) {
+            return Err(ArtifactError::Provider(
+                "the result's text is larger than allowed".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl VirtualDocument {
+    /// Refuse a document larger than the limits allow, or with mappings out
+    /// of order or past its end.
+    pub fn check(&self, limits: &Limits) -> Result<(), ArtifactError> {
+        if self.text.len() > limits.max_document_bytes {
+            return Err(ArtifactError::Provider(format!(
+                "the document has {} bytes, more than {}",
+                self.text.len(),
+                limits.max_document_bytes
+            )));
+        }
+        if self.mappings.len() > limits.max_mappings {
+            return Err(ArtifactError::Provider(
+                "the document has more mappings than allowed".into(),
+            ));
+        }
+        let lines = u32::try_from(self.text.lines().count().max(1)).unwrap_or(u32::MAX);
+        if self
+            .mappings
+            .windows(2)
+            .any(|w| w[0].line > w[1].line)
+            || self.mappings.iter().any(|m| m.line == 0 || m.line > lines)
+        {
+            return Err(ArtifactError::Provider(
+                "the document's mappings are out of order or past its end".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// The mapping of `line`, if any.
+    pub fn mapping(&self, line: u32) -> Option<&Mapping> {
+        let i = self.mappings.partition_point(|m| m.line < line);
+        self.mappings.get(i).filter(|m| m.line == line)
+    }
+}

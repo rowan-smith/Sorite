@@ -21,6 +21,7 @@ members = [
     "crates/ide-terminal",
     "crates/ide-debug",
     "crates/ide-vcs",
+    "crates/ide-artifacts",
     "crates/ide-schemas",
     "crates/ide-toolchains",
     "crates/ide-core",
@@ -45,6 +46,7 @@ default-members = [
     "crates/ide-terminal",
     "crates/ide-debug",
     "crates/ide-vcs",
+    "crates/ide-artifacts",
     "crates/ide-schemas",
     "crates/ide-toolchains",
     "crates/ide-core",
@@ -79,6 +81,7 @@ ide-core = { path = "crates/ide-core" }
 ide-terminal = { path = "crates/ide-terminal" }
 ide-debug = { path = "crates/ide-debug" }
 ide-vcs = { path = "crates/ide-vcs" }
+ide-artifacts = { path = "crates/ide-artifacts" }
 ide-schemas = { path = "crates/ide-schemas" }
 ide-toolchains = { path = "crates/ide-toolchains" }
 
