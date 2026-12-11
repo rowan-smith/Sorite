@@ -6,7 +6,8 @@
 # store. linefiles: EditorConfig and formatting of the user's document.
 # proposals: the change journal. recovery: crash copies and recovering
 # them. resources: file operations of a reviewed proposal or the user.
-# search: the user's replace. transaction: the commit function's text
+# run_configs: the person's run configuration edits (shared run.toml,
+# private files). search: the user's replace. transaction: the commit function's text
 # step. trust: the trust store. vcs_merge: the user's merge choices.
 # workspace: workspace definition files.
 config.rs disk
@@ -17,6 +18,7 @@ linefiles.rs text
 proposals.rs disk
 recovery.rs disk text
 resources.rs disk
+run_configs.rs disk
 search.rs text
 transaction.rs text
 trust.rs disk
