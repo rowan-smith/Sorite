@@ -118,6 +118,7 @@ module.exports = {
         'roadmap/phase-4',
         'roadmap/docker-services',
         'roadmap/extension-management',
+        'roadmap/extension-management-validation',
         'roadmap/phase-4h',
         'roadmap/phase-5',
         'roadmap/unified-ui',

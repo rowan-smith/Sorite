@@ -31,7 +31,6 @@
 
 ## Order
 
-- 001 — Reconcile the plan with the repository and record a baseline (`001-reconcile-baseline.md`)
 - 002 — Manifest format 5 metadata and trusted classification (`002-manifest-format-5.md`)
 - 003 — Category vocabulary and the extension query (`003-categories-query.md`)
 - 004 — Extensions view model in the core (`004-extensions-view-model.md`)
