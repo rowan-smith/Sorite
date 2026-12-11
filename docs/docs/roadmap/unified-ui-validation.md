@@ -1,0 +1,113 @@
+---
+title: Unified UI validation ledger
+---
+
+# Unified UI validation ledger
+
+Evidence for the [unified UI integration](./unified-ui.md) queue (`next-impl/unified-ui/`, UI-001 to UI-008): what each package changed, how it was checked, what it measured and what is still open. Packages of other queues that build views on the unified shell record their evidence in their own ledgers and add a "Unified UI" paragraph there.
+
+:::info[Status]
+
+UI-001 is done. UI-002 to UI-007 follow; the queue stops at UI-008 for the owner's review.
+
+:::
+
+## Pending verification
+
+Rows here are added when a package cannot verify something on real hardware, with real assistive technology or with a tester, and are cleared by the package named in the last column. Rows shared with the native frontend (PV-1 to PV-9) stay in the [native frontend ledger](./native-frontend-validation.md#pending-verification).
+
+| Id | What | Why not verified here | Evidence so far | How to verify | Cleared by |
+|---|---|---|---|---|---|
+| UV-1 | The UI-001 baseline on physical machines of the three systems, cold start included | No physical hardware; cold start needs the page cache dropped, which this container cannot do | VM figures below (warm start only) | The [measurement kit](../development/native-benchmarks.md#native-application-and-the-measurement-kit) with `--machine physical` on each system, after a reboot for cold start | NF-027 (with PV-2) |
+
+## UI-001: Audit, feature inventory and baseline measurements
+
+What exists, where it is reached today, where it goes in the unified shell, and what the native and WebView applications cost before any interface change.
+
+### Changed files
+
+- `docs/docs/roadmap/unified-ui-inventory.md` (new, generated) and `docs/docs/roadmap/data/unified-ui-inventory.json` (new): the [feature inventory](./unified-ui-inventory.md).
+- `crates/ide-workbench/tests/ui_inventory.rs` (new): fails when a registered command, view, status item, settings section or WebView component has no line, or a line names something no longer registered; regenerates the page with `UPDATE_UI_INVENTORY=1`. `tools/ci/test-tiers.toml` (`ui_inventory`).
+- `apps/desktop/src/perf_workloads.rs`: two measurement workloads, `panels` (tool-window switching, 80 steps over eight views in the three docks) and `search` (find in files, four queries). `tools/native-frontend/kit.py`: they are native only (the frozen WebView workbench gains no workloads).
+- `docs/docs/adr/0062-unified-ui-reference-and-progressive-delivery.md` (new, proposed), the ADR index, this ledger, the docs sidebar, [native benchmarks](../development/native-benchmarks.md) (the two workloads).
+
+No product behaviour changed.
+
+### Decisions
+
+- **The inventory is data plus generation.** Ids, titles, categories and the WebView's entry points come from the registries (the core's command and presentation registries, the native shell's commands) and from the generated parity list (the WebView page's commands and components). Where a thing is reached natively, its state, its unified place and its package are reviewed data in the JSON file. Hand-written lines cannot drift from the registries: the test fails first.
+- **States.** *Working*: the native application reaches it from the model or the core. *Partial*: reached, but drawn by the egui application's older view, or only part of it is there. *Missing*: no native entry point.
+- **Unified places** follow the [placement table](./unified-ui.md#where-each-tool-lives). Every registered command is also reached from the palette, which becomes Search Everywhere's actions (UI-005), so the place column names the primary surface.
+
+### The audit
+
+Totals over 176 entries: **117 working, 28 partial, 31 missing** ([inventory](./unified-ui-inventory.md)).
+
+**No native entry point yet** (31): all version-control commands and views (12 commands, history, operations, merge; NF-019), Outline and breadcrumbs, sticky scroll and schema download (NF-014), Markdown preview (NF-021), the Development Environment view (NF-023), contributed declarative views (NF-022), surround with template and the four line commands (NF-013).
+
+**Reached through the egui application's older views** (28 partial): Search, Problems, References, Tasks, Terminal, Debug, AI and the agent, the find bar, the review dialog, Extensions, the Dev Environment list, banners and prompts; the compare dialog stands in for the diff view (disk and local-history copies only); context menus open from the keyboard on Explorer rows only, and splitters resize with the pointer only.
+
+**Duplicate entry points and implementations:**
+
+- The native menu bar is a hand-written list of 80 command ids in `app.rs`, beside the registry's own `MainMenu` metadata, which it ignores. Same commands, two lists. UI-005 replaces it with the application menu built from the registry.
+- Notices: the core's notices, the native app's own `notify` and its Workbench output channel are three bounded lists. UI-006 makes them one notification service.
+- The status bar's *saved* item repeats the tab's dirty mark (U17 question below).
+- *New File* means two things, as in the WebView: the command opens an untitled buffer; the Explorer's *New File…* asks for a name in the folder. Kept; UI-007 labels them distinctly in the project tool window if the owner wants.
+- The egui application's older views keep their state outside the workbench model; each is replaced by its view package (NF-013 to NF-023), and the old code is removed there (U22 step 9).
+
+**Disconnected controls:** none found in the native application: every menu item, toolbar button and status item runs a registered command or opens a real view. The prototype's simulated controls (sample files, fake Git state, databases, *Process running (simulated)*, *preview action only* toasts) are not carried over.
+
+**Controls without a service yet** (listed in the [inventory](./unified-ui-inventory.md#planned-controls-without-a-service-yet)): Power Save Mode, invalidate caches, indexing state, database tooling, application restart, close project, a shared recent-projects list, the Git branch selector, run configurations, the notification centre, a tests tool window, HTTP and architecture tools, and the native macOS menu bar. None is shown until its package delivers it.
+
+**The settings registry is empty.** The core's presentation registry has no built-in settings sections; settings are `settings.toml`, the theme menu and a few dialogs. NF-023 registers the fifteen categories of U16 and the Experiments page.
+
+### Where the reference and the repository disagree (questions for the owner)
+
+1. **F5.** The prototype's Run button says *Run (F5)*. In both workbenches F5 is *Start or Continue Debugging* (`debug.startOrContinue`) and Run has no default key. Proposal: keep F5 for debugging, give Run its own shortcut (Ctrl+F5 or Shift+F10), and show each on its button.
+2. **Status items beyond U17.** The core has thirteen built-in items; U17 lists trust, analysis state, cursor, encoding, line endings, language and progress. Proposal for UI-004: keep trust and AI sharing (trust chrome); move the branch to the toolbar (U17); show *profile*, *schema*, *generated* and *remote connection* only when they have something to say; drop *saved* (the tab shows it) and *revision* (a debugging aid).
+3. **Run versus Tasks.** The prototype's bottom dock has *Run* (run sessions). Sorite has tasks (with their runs and output) and debug sessions. Proposal: the Tasks view becomes the Run dock tab, and the left bar's Run button opens it.
+4. **Product name in the binary.** The native application's crate and binary are still `axiom-desktop` and `axiom` (checkpoint A asked to reconcile Axiom names). Proposal: the window title, about text and toolbar show Sorite from UI-005; renaming the binary and crate waits for packaging (NF-027), where it matters for installers.
+5. **Existing themes.** The specification gives dark tokens and the prototype adds light ones. Proposal for UI-002: Sorite Dark and Sorite Light become the defaults; existing themes keep working by mapping their colours onto the same token roles.
+
+Resolved by the owner's decisions of 2026-12-11: the prototype's Inter and SF Mono fonts are not adopted (existing fonts kept); its icons are; no database entry until P4-028.
+
+### Experiments page (draft for NF-023)
+
+The last settings category (owner decision 2026-12-11). Each entry shows its state in plain words; only entries with a real setting have a control.
+
+| Entry | State | Control | Delivered by |
+|---|---|---|---|
+| Native renderer (`[native] renderer`: auto, glow, wgpu) | Experimental: the native workbench is not the default yet | Choice, applied at the next start | Exists (NF-004) |
+| Caret blink (`[native] caret`: auto, blink, steady) | Experimental, native workbench only | Choice | Exists (NF-004) |
+| Predictive debugging (`[prediction] enabled`, per language) | Working; limited to the languages that support it | Switch, per language | Exists |
+| Managed tool downloads (`[toolchains] sources`) | Working, off by default; each download is confirmed | Per-source switch | Exists (013C) |
+| Read `PATH` from the login shell (`[toolchains] import_login_shell`) | Working, off by default | Switch | Exists |
+| Retained editor presenter (`--presenter retained`) | Reference implementation for tests | None (command line only) | Exists (NF-004) |
+| Native workbench as the default | Not yet: requires parity and hardware verification | None | NF-027 |
+| Database tools | Not implemented | None | P4-028, P4-029 |
+| Power Save Mode | Not implemented | None | P4-003, P4-004 |
+| Invalidate caches | Not implemented | None | P4-003 |
+| Indexing | Not implemented: language servers analyse on their own | None | P4-004 |
+| Run configurations | Not implemented: tasks and debug targets are used | None | Phase 3 018 |
+| Tests tool window | Not implemented | None | Phase 3 026 |
+| Native macOS menu bar | Not implemented: needs a new dependency | None | Owner decision |
+
+Which of the working entries count as experimental is the owner's call at UI-008; the rest of the interface shows none of the unimplemented ones (rule 5).
+
+### Measurements
+
+See [baseline](#ui-001-baseline).
+
+### Requirement to evidence
+
+| Requirement | Evidence |
+|---|---|
+| Ledger created and in the sidebar | This page; `docs/sidebars.js` |
+| One line per implemented capability: commands, entry points in both applications, state, unified place, package | [Inventory](./unified-ui-inventory.md): 122 commands, 13 views, 13 status items, 28 WebView components |
+| Features without a native entry, disconnected controls, duplicates, controls without backing | [The audit](#the-audit) |
+| Baseline measurements of both applications with conditions | [Baseline](#ui-001-baseline) |
+| Design reference and disagreements | The prototype in `docs/static/design/`; [questions](#where-the-reference-and-the-repository-disagree-questions-for-the-owner) |
+| Experiments page content | [Draft](#experiments-page-draft-for-nf-023) |
+| Proposed ADR | [ADR 0062](../adr/0062-unified-ui-reference-and-progressive-delivery.md) |
+| A test that fails when a registered command has no line | `ui_inventory.rs` (checked: removing a line fails with `commands: \`id\` has no line`) |
+| No product code changes except measurement workloads | Only `perf_workloads.rs` (two workloads) and `kit.py` |

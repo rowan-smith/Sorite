@@ -74,6 +74,7 @@ Since the Phase 3 013E checkpoint (2026-12-10) every ADR listed here is accepted
 | [0059](./0059-shared-toolchain-discovery.md) | One shared toolchain discovery service, probes as data | Accepted 2026-12-10 |
 | [0060](./0060-requirement-roles-and-resolution.md) | Requirement roles and pure resolution | Accepted 2026-12-10 |
 | [0061](./0061-managed-tool-installations.md) | Managed tool installations: catalogue, verification, consent | Accepted 2026-12-10 |
+| [0062](./0062-unified-ui-reference-and-progressive-delivery.md) | Unified UI: the owner's specification and prototype replace the Architect values; built progressively on the native workbench; Phase 5 becomes polish | Proposed 2026-12-11 (UI-001; review at UI-008) |
 
 ## Template
 

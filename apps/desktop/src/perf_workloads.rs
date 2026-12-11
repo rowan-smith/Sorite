@@ -42,6 +42,8 @@ enum Until {
     NotActive(&'static str),
     /// The open folder has this name.
     Folder(&'static str),
+    /// The workspace search finished (done or failed).
+    SearchDone,
 }
 
 #[derive(Debug, Clone)]
@@ -73,7 +75,17 @@ enum Action {
     Carets(&'static [usize]),
     /// Type through the editor view (every caret), as a key press would.
     ViewType(&'static str),
+    /// Show a view in its dock, as its rail button does (UI-001).
+    ShowView(&'static str),
+    /// Search the workspace for this text, as the Search view does.
+    Search(&'static str),
 }
+
+/// Views the `panels` workload switches between, in its order: one per
+/// dock change, so each step builds or shows a different view.
+const PANELS: [&str; 8] = [
+    "search", "problems", "explorer", "terminal", "history", "output", "debug", "tasks",
+];
 
 #[derive(Debug, Clone)]
 struct Op {
@@ -406,6 +418,28 @@ fn script(name: &str) -> Option<VecDeque<Op>> {
             }
             ops.push_back(mark("end"));
         }
+        "panels" => {
+            // UI-001: switching tool windows, as the rail buttons do; ten
+            // rounds over eight views in the three docks.
+            ops.push_back(op(Action::Open("main.rs"), Until::Active("main.rs"), None));
+            ops.push_back(mark("start"));
+            for _ in 0..10 {
+                for view in PANELS {
+                    ops.push_back(op(Action::ShowView(view), Until::Drawn, Some("show_view")));
+                }
+            }
+            ops.push_back(mark("end"));
+        }
+        "search" => {
+            // UI-001: find in files over the generated folder, first and
+            // repeated, from the request to the frame after it finished.
+            ops.push_back(op(Action::ShowView("search"), Until::Drawn, None));
+            ops.push_back(mark("start"));
+            for query in ["fn ", "value", "fn ", "zz-no-match"] {
+                ops.push_back(op(Action::Search(query), Until::SearchDone, Some("search")));
+            }
+            ops.push_back(mark("end"));
+        }
         "idle" => {
             // A settled file for 10 s: what still happens (frames drawn).
             ops.push_back(op(Action::Open("main.rs"), Until::Active("main.rs"), None));
@@ -713,6 +747,17 @@ impl AxiomApp {
                     v.scroll_to_caret = true;
                 }
             }
+            Action::ShowView(view) => self.show_view(view),
+            Action::Search(text) => {
+                self.search.fields.pattern = (*text).to_owned();
+                let query = self.search.fields.query();
+                if let Err(err) = self
+                    .ide
+                    .search_workspace(&query, ide_core::search::SearchLimits::default())
+                {
+                    error = Some(err);
+                }
+            }
             Action::Frames(on) => {
                 let w = self.perf.workload.as_mut().expect("checked");
                 w.frames = on.then(|| (Vec::new(), Some(now)));
@@ -750,6 +795,10 @@ impl AxiomApp {
                     .and_then(|d| self.ide.document(d))
                     .is_some_and(|d| Some(&d.path) == gone.as_ref())
             }
+            Until::SearchDone => matches!(
+                self.ide.search_state(),
+                ide_core::search::SearchState::Done(_) | ide_core::search::SearchState::Failed(_)
+            ),
             Until::Folder(name) => self
                 .ide
                 .workspace()
