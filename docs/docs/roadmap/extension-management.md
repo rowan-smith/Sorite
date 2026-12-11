@@ -16,7 +16,7 @@ Deliverables:
 | ADR 0071: first-party functionality as bundled extensions | [0071](../adr/0071-first-party-functionality-as-bundled-extensions.md) (accepted with amendments) |
 | ADR 0072: extension deactivation, enablement scopes and resource attribution | [0072](../adr/0072-extension-deactivation-enablement-and-resource-attribution.md) (accepted with amendments) |
 | ADR 0073: editor decoration providers and nesting colour roles | [0073](../adr/0073-editor-decoration-providers-and-nesting-colour-roles.md) (accepted with clarifications) |
-| ADR 0074: declarative extension settings | [0074](../adr/0074-declarative-extension-settings.md) (proposed) |
+| ADR 0074: declarative extension settings | [0074](../adr/0074-declarative-extension-settings.md) (accepted with clarifications) |
 | Queue EM-001 to EM-018, plus EM-005A to EM-005C (amendment after NF-013) and EM-004A (extension settings) | `/next-impl/extension-management/` |
 
 Repository state audited: `claude/project-thread-yyz7ay` at 0739726 (Phase 3, after 019), and `claude/project-thread-i1tcbp` at be11049 (native frontend, NF-013) for the native views. Names below marked *existing* were read in the code; everything else is a proposal.
@@ -203,7 +203,7 @@ A feature becomes a bundled extension when at least two hold: it is specialised 
 
 ## Amendment: extension-specific settings
 
-Requested by the owner on 2026-12-11, with an addendum on navigation. **Proposed** ([ADR 0074](../adr/0074-declarative-extension-settings.md) and package EM-004A); awaiting the owner's review. Specification: [extension settings](../architecture/platform/extension-management.md#extension-settings).
+Requested by the owner on 2026-12-11, with an addendum on navigation. **Approved the same day with clarifications** ([ADR 0074](../adr/0074-declarative-extension-settings.md) "Owner decisions": colour sequences reconciled with the six nesting roles, scope precedence including workspace-specific language values, no credentials in ordinary settings, reset semantics and safe persistence, disabled extensions configurable without activation, accessible navigation, EM-004A before the settings part of EM-005, one format 5 schema). Specification: [extension settings](../architecture/platform/extension-management.md#extension-settings).
 
 ### What exists and what is missing
 
@@ -211,7 +211,7 @@ The manifest already declares settings (`SettingContribution`, `SettingValue`, `
 
 ### Is a new ADR or package needed?
 
-Yes to both. The value store, scope resolution, schema additions and the appearance binding are architectural, so ADR 0074 (proposed); ADR 0073 gets a small proposed addition (guide `style` and `opacity`). One new package, **EM-004A** (core settings model), sits between EM-004 and EM-005 so the views have a model to render; nothing in the approved order moves.
+Yes to both. The value store, scope resolution, schema additions and the appearance binding are architectural, so ADR 0074 (now accepted); ADR 0073 gets a small addition (guide `style` and `opacity`, accepted with ADR 0074). One new package, **EM-004A** (core settings model), sits between EM-004 and EM-005 so the views have a model to render; nothing in the approved order moves.
 
 ### Reconciliation
 

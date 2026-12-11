@@ -1,6 +1,6 @@
 # Extension management queue — Sorite
 
-**Plan, decisions D1 to D9 and ADRs 0070 to 0072 approved by the owner on 2026-12-11 with amendments (plan section "Owner decision"), for staged implementation at the agreed checkpoints. EM-005A to EM-005C come from the owner's amendment after NF-013, approved on 2026-12-11 with clarifications together with ADR 0073 (see that ADR's "Owner decisions"). Both rainbow extensions are disabled by default; the real-Git disable test belongs to EM-009 and EM-013, not Stage A. EM-004A (extension-specific settings, ADR 0074) is proposed: until the owner accepts ADR 0074 it keeps its file with that blocker note, and EM-005/EM-005B build without the settings parts.** Plan, audit, gap assessment, reconciliation and placement: /docs/docs/roadmap/extension-management.md. Specification: /docs/docs/architecture/platform/extension-management.md. Evidence: /docs/docs/roadmap/extension-management-validation.md (created by EM-001).
+**Plan, decisions D1 to D9 and ADRs 0070 to 0072 approved by the owner on 2026-12-11 with amendments (plan section "Owner decision"), for staged implementation at the agreed checkpoints. EM-005A to EM-005C come from the owner's amendment after NF-013, approved on 2026-12-11 with clarifications together with ADR 0073 (see that ADR's "Owner decisions"). Both rainbow extensions are disabled by default; the real-Git disable test belongs to EM-009 and EM-013, not Stage A. EM-004A (extension-specific settings) was approved on 2026-12-11 with ADR 0074 and its clarifications; it is an explicit prerequisite of the settings part of EM-005, and EM-002, EM-004A and the ADR 0065 work share one format 5 schema.** Plan, audit, gap assessment, reconciliation and placement: /docs/docs/roadmap/extension-management.md. Specification: /docs/docs/architecture/platform/extension-management.md. Evidence: /docs/docs/roadmap/extension-management-validation.md (created by EM-001).
 
 ## Who works it and when (approved)
 
@@ -35,7 +35,7 @@
 - 002 — Manifest format 5 metadata and trusted classification (`002-manifest-format-5.md`)
 - 003 — Category vocabulary and the extension query (`003-categories-query.md`)
 - 004 — Extensions view model in the core (`004-extensions-view-model.md`)
-- 004A — Extension settings model (`004A-extension-settings-model.md`; waits for ADR 0074)
+- 004A — Extension settings model (`004A-extension-settings-model.md`)
 - 005 — Native Extensions view (amendment to NF-022) (`005-native-extensions-view.md`)
 - 005A — Decoration provider contract version 2 and nesting colour roles (`005A-decoration-contract-v2.md`)
 - 005B — Bundled extensions Rainbow Brackets and Rainbow Indents (`005B-rainbow-extensions.md`)

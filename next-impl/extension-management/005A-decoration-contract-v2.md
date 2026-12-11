@@ -81,7 +81,11 @@ Plan and audit: /docs/docs/roadmap/extension-management.md (approved 2026-12-11 
 - Roles `editor.bracketNesting.1-6` and `editor.indentNesting.1-6` defined by every bundled theme including high-contrast ones, overridable by the user, following ADR 0065 layering.
 - The `editor` category is approved (format 5 vocabulary from EM-002/EM-003).
 
-## Amendment 2026-12-11: extension-specific settings (ADR 0074, proposed)
+## Amendment 2026-12-11: extension-specific settings (ADR 0074, accepted 2026-12-11)
 
-- `Guide` gains `style` (`line` or `band`) and `opacity` (10 to 100) if ADR 0074 is accepted (ADR 0073 proposed addition).
+- `Guide` gains `style` (`line` or `band`) and `opacity` (10 to 100) (ADR 0073 addition, accepted).
 - Providers read their settings through the EM-004A API and invalidate only the state the changed keys affect.
+
+## Amendment 2026-12-11: owner clarifications (ADR 0074 accepted)
+
+- `Guide` style and opacity accepted (ADR 0073 addition, 2026-12-11).

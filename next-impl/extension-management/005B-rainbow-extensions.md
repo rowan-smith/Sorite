@@ -80,10 +80,15 @@ Plan and audit: /docs/docs/roadmap/extension-management.md (approved 2026-12-11 
 - Migration tests: legacy true with no explicit preference enables once; an explicit preference (either value) is never changed; running migration twice changes nothing; a later user choice survives restart.
 - Performance (advisory, recorded): visible-range decoration time, scrolling latency, editing latency and memory with neither, either and both extensions enabled, against the EM-001 baseline; zero extension-owned work while disabled.
 
-## Amendment 2026-12-11: extension-specific settings (ADR 0074, proposed)
+## Amendment 2026-12-11: extension-specific settings (ADR 0074, accepted 2026-12-11)
 
 - Depends also on EM-004A.
 - Rainbow Brackets settings: colour sequence bound to `editor.bracketNesting` (reorder, per-colour override, reset to theme defaults); bracket pairs `()`, `[]`, `{}`; unmatched brackets in the error role; live preview on a fixed nested sample.
 - Rainbow Indents settings (independent): colour sequence bound to `editor.indentNesting` (reorder, per-colour override, reset to theme defaults); active scope highlight; guide style `line` or `band` and opacity; live preview on a fixed indented sample.
 - Theme nesting roles stay the default source of colours; overrides live in the ADR 0065 appearance layer, not in a second store.
 - Tests: settings changes reach the active provider without restart and invalidate only its decorations; disabled extensions can be configured without activation.
+
+## Amendment 2026-12-11: owner clarifications (ADR 0074 accepted)
+
+- Both extensions expose fixed six-colour sequences (the six ADR 0073 roles) with editable colours and ordering; reset removes the appearance overrides.
+- Previews are host-rendered and work while the extension is disabled.

@@ -71,9 +71,16 @@ Plan and audit: /docs/docs/roadmap/extension-management.md (approved 2026-12-11 
 - Append a section for this package to /docs/docs/roadmap/extension-management-validation.md (created by EM-001).
 - Commit as `em(005): …` and delete this file and its README line in the same commit. A blocked package keeps its file with a blocker note.
 
-## Amendment 2026-12-11: extension-specific settings (ADR 0074, proposed)
+## Amendment 2026-12-11: extension-specific settings (ADR 0074, accepted 2026-12-11)
 
 - Settings cog beside Enable/Disable, only when `has_settings`.
 - Selecting it replaces the tool window frame with the extension's settings (EM-004A model); the frame header shows the breadcrumb *Extensions > [name] > Settings*; *Extensions* returns to the list with query, filters, sort, selection and scroll position restored. Tool window size and workbench layout unchanged; the settings view scrolls independently; changes apply immediately where supported; disabled extensions configurable without activation.
 - Build the frame-replacement and breadcrumb navigation as a shared workbench component (reusing the unified UI breadcrumb model), not an Extensions-specific one; no modal window. Quick settings may use anchored popovers.
 - The settings component is the same one NF-023 embeds under Settings > Extensions > [name]: controls for toggle, number and slider, text, choice, list (reorderable), colour and colour sequence; groups, search, scope selector, reset one, reset all with confirmation, validation messages, host previews.
+
+## Amendment 2026-12-11: owner clarifications (ADR 0074 accepted)
+
+- EM-004A is an explicit prerequisite of the settings part of this package (cog, settings frame).
+- Returning to the list restores query, filters, sort, selection and scroll position (test).
+- Accessibility: full keyboard navigation of the list, breadcrumb and settings; accessible colour controls (named values, text entry, contrast information); keyboard reordering of colour sequences; screen-reader labels for scope and source.
+- The cog depends on visible configurable settings, not on enablement. Frame replacement and breadcrumb remain a reusable workbench component (a second tool window uses it in a test).
