@@ -658,11 +658,11 @@ fn language_acceptance(lang: &'static Lang) {
     h.key_press_modifiers(Modifiers::COMMAND, Key::Home);
     h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::M);
     frames(&mut h, 3);
+    // The Problems row's name (NF-015): severity, message, rule, position.
+    let (message, detail) = ide_workbench::model::problems::row_text(&problem);
     h.get_by_label(&format!(
-        "error {}:{}  {}",
-        problem.position.line + 1,
-        problem.position.character + 1,
-        problem.message.lines().next().unwrap()
+        "{} {message} {detail}",
+        ide_workbench::model::problems::severity_label(problem.severity)
     ))
     .click();
     frames(&mut h, 2);
