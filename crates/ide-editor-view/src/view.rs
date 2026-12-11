@@ -313,6 +313,9 @@ pub struct View {
     sticky: bool,
     sticky_lines: Vec<usize>,
     sticky_h: f32,
+    /// An Alt+press that a drag turns into a column (rectangular)
+    /// selection: its line and text x.
+    column: Option<(usize, f32)>,
     sels: Vec<Sel>,
     goal_x: Option<f32>,
     /// Hidden line ranges, ascending and disjoint. The line before a range
@@ -374,6 +377,7 @@ impl View {
             sticky: false,
             sticky_lines: Vec::new(),
             sticky_h: 0.0,
+            column: None,
             sels: vec![Sel::default()],
             goal_x: None,
             folds: Vec::new(),
@@ -1795,6 +1799,7 @@ impl View {
                         Pos::new(pos.line, src.line_len(pos.line)),
                     );
                 }
+                self.column = (add && !extend && clicks == 1).then_some((pos.line, lx));
                 if extend {
                     self.sels[0].head = pos;
                     self.sels[0].upstream = upstream;
@@ -1808,7 +1813,16 @@ impl View {
                 None
             }
             Action::Drag { x, y } => {
-                let (pos, upstream, _, _) = self.view_to_pos(sh, src, x, y);
+                let (pos, upstream, lx, _) = self.view_to_pos(sh, src, x, y);
+                if let Some((line, ax)) = self.column {
+                    // Alt+drag: one selection per line between the press
+                    // and the pointer, from the press's column to the
+                    // pointer's (CodeMirror's rectangular selection).
+                    if pos.line != line || (lx - ax).abs() >= sh.char_w * 0.5 {
+                        self.column_select(sh, src, line, ax, pos.line, lx);
+                    }
+                    return None;
+                }
                 if let Some(drag) = &mut self.text_drag {
                     drag.drop = Some(pos);
                     return None;
@@ -1818,7 +1832,10 @@ impl View {
                 self.normalize();
                 None
             }
-            Action::Release { copy } => self.release(src, copy),
+            Action::Release { copy } => {
+                self.column = None;
+                self.release(src, copy)
+            }
             Action::SelectAll => {
                 let last = src.len_lines().saturating_sub(1);
                 self.sels = vec![Sel::new(Pos::new(0, 0), Pos::new(last, src.line_len(last)))];
@@ -2448,6 +2465,42 @@ impl View {
                 }
             }
         }
+    }
+
+    /// Select columns `ax..bx` (text x) on every visible line from `a` to
+    /// `b`: the primary selection is on `b`'s line, where the pointer is.
+    fn column_select(&mut self, sh: &mut Shared, src: &dyn Source, a: usize, ax: f32, b: usize, bx: f32) {
+        let mid = sh.style.row_h * 0.5;
+        let (first, last) = (a.min(b), a.max(b));
+        let mut sels = Vec::new();
+        let mut line = first;
+        // A drag over a very long document stays bounded by what a drag
+        // can cover; a column selection keeps at most this many lines.
+        const MAX_COLUMN_LINES: usize = 10_000;
+        while sels.len() < MAX_COLUMN_LINES {
+            let (from, _) = self.hit_line(sh, src, line, ax, mid);
+            let (to, up) = self.hit_line(sh, src, line, bx, mid);
+            let mut sel = Sel::new(from, to);
+            sel.upstream = up;
+            sels.push(sel);
+            if line >= last {
+                break;
+            }
+            match self.next_vis(line, src) {
+                Some(l) if l <= last => line = l,
+                _ => break,
+            }
+        }
+        if b < a {
+            sels.reverse();
+        }
+        // Primary last in document order from the press: put it first.
+        if let Some(p) = sels.pop() {
+            sels.insert(0, p);
+        }
+        self.sels = sels;
+        self.goal_x = None;
+        self.normalize();
     }
 
     /// The text around the caret for assistive technology: the visible
