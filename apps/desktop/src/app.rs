@@ -205,6 +205,8 @@ pub struct AxiomApp {
     workspace_epoch: u64,
     /// The notification centre (UI-006).
     notifications: ide_workbench::model::notifications::Centre,
+    /// The Structure tool window (NF-014).
+    pub(crate) structure: ide_workbench::model::structure::Structure,
     /// Transient notifications on screen: (notification, since).
     toasts: Vec<(u64, Instant)>,
     /// Give the centre's selected row the keyboard next frame.
@@ -301,6 +303,7 @@ impl AxiomApp {
             explorer,
             workspace_epoch: 0,
             notifications: Default::default(),
+            structure: ide_workbench::model::structure::Structure::new(),
             toasts: Vec::new(),
             notifications_focus: false,
             dialog: None,

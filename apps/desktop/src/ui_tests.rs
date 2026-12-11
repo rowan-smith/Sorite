@@ -507,6 +507,46 @@ fn code_lens_actions_run_a_lens_the_client_allows() {
 }
 
 #[test]
+fn structure_lists_the_outline_follows_the_caret_and_moves_it() {
+    let f = fixture();
+    fs::write(
+        f.root.join("src/main.rs"),
+        "fn helper() {}\nfn main() {\n    helper();\n}\n",
+    )
+    .unwrap();
+    let mut h = launch_with_server(&f);
+    open_from_explorer(&mut h, &f, "src/main.rs");
+    h.state_mut().show_view("outline");
+    wait_until(&mut h, "the outline of main.rs", |app| {
+        let id = app.active().unwrap();
+        app.views[&id]
+            .semantic()
+            .outline(&app.ide, id)
+            .is_some_and(|o| o.symbols.len() == 2)
+    });
+    h.step();
+    h.get_by_label("function helper");
+    h.get_by_label("function main");
+    // A click moves the caret to the symbol's name, leaving the keyboard
+    // on the tree; Down then Enter moves it to the next symbol.
+    h.get_by_label("function helper").click();
+    h.step();
+    let id = h.state().active().unwrap();
+    assert_eq!(h.state().ide.document(id).unwrap().selection.head, 9);
+    assert!(
+        !h.state().structure.follow,
+        "a click stops following the caret"
+    );
+    h.step();
+    h.key_press(Key::ArrowDown);
+    h.step();
+    h.key_press(Key::Enter);
+    h.step();
+    let sel = h.state().ide.document(id).unwrap().selection;
+    assert_eq!((sel.anchor, sel.head), (18, 22), "`main` is selected");
+}
+
+#[test]
 fn semantic_features_through_the_real_ui() {
     let f = fixture();
     fs::write(
