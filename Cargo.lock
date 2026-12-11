@@ -474,6 +474,7 @@ dependencies = [
  "ide-ai",
  "ide-core",
  "ide-editor-view",
+ "ide-vcs",
  "ide-workbench",
  "log",
  "rfd",
@@ -2232,6 +2233,7 @@ version = "0.1.0"
 dependencies = [
  "ide-core",
  "ide-editor-view",
+ "ide-vcs",
  "serde_json",
  "tempfile",
 ]

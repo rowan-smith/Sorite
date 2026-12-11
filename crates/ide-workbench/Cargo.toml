@@ -11,6 +11,7 @@ publish.workspace = true
 [dependencies]
 ide-editor-view.workspace = true
 ide-core.workspace = true
+ide-vcs.workspace = true
 
 [dev-dependencies]
 # The synthetic execution target (PF-006A) for the workspace boundary tests.

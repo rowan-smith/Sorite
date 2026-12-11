@@ -1,9 +1,16 @@
-//! Pickers of the native shell (NF-011): the command palette, quick open
-//! (files, or `#` and a workspace symbol) and choosers (run task, theme).
-//! A port of `CommandPalette.tsx` and `QuickOpen.tsx`: the query, the
-//! selected row, the keys, and when to ask the language servers for
-//! symbols. The rows come from the core (command registry, its fuzzy
-//! file list, its symbol search); the host lists them and draws.
+//! Pickers of the native shell: Search Everywhere (UI-005, unified UI
+//! U5) and choosers (run task, theme).
+//!
+//! Search Everywhere is the one surface for what were the command
+//! palette, quick open and Go to Symbol (NF-011, ports of
+//! `CommandPalette.tsx` and `QuickOpen.tsx`): categories All, Files,
+//! Symbols and Actions, and a hand-over to workspace search. The command
+//! palette and quick open shortcuts open it on their category. This
+//! module keeps the query, the category, the selected row, the keys, and
+//! when to ask the language servers for symbols. The rows come from the
+//! core (command registry, its fuzzy file list, its symbol search); the
+//! host lists them and draws. A category with no provider is absent: no
+//! recent-files or settings category until the core lists them.
 
 use std::time::{Duration, Instant};
 
@@ -18,21 +25,80 @@ pub const SYMBOL_DELAY: Duration = Duration::from_millis(150);
 /// The longest query kept; typing past it is ignored.
 pub const MAX_QUERY: usize = 512;
 
+/// Rows each category contributes to All, at most.
+pub const ALL_LIMIT: usize = 8;
+
+/// A category of Search Everywhere.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Category {
+    All,
+    Files,
+    Symbols,
+    Actions,
+}
+
+impl Category {
+    pub fn title(self) -> &'static str {
+        match self {
+            Category::All => "All",
+            Category::Files => "Files",
+            Category::Symbols => "Symbols",
+            Category::Actions => "Actions",
+        }
+    }
+}
+
+/// The categories present: files and symbols need an open workspace
+/// (their providers are the workspace file list and its language
+/// servers); actions are always there.
+pub fn categories(workspace: bool) -> Vec<Category> {
+    if workspace {
+        vec![
+            Category::All,
+            Category::Files,
+            Category::Symbols,
+            Category::Actions,
+        ]
+    } else {
+        vec![Category::Actions]
+    }
+}
+
+/// The hand-over row's text: the query, sent to workspace search.
+pub fn handover(query: &str, workspace: bool) -> Option<String> {
+    let query = query.trim();
+    (workspace && !query.is_empty() && !query.starts_with('#'))
+        .then(|| format!("Find in Files: {query}"))
+}
+
+/// What the symbol rows say about themselves when they may be
+/// incomplete (approximate results are labelled).
+pub fn symbol_note(search: &SymbolSearch) -> Option<&'static str> {
+    if search.pending > 0 {
+        Some("partial: servers are still answering")
+    } else if search.truncated {
+        Some("partial: more matches than shown")
+    } else if !search.errors.is_empty() {
+        Some("partial: a server failed")
+    } else {
+        None
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Kind {
-    Commands,
-    /// Files, or symbols after `#`.
-    QuickOpen,
+    /// Search Everywhere on a category. In All and Files, `#` and a name
+    /// searches symbols.
+    Everywhere(Category),
     /// A list the host supplies (tasks, themes), with its label.
-    Choose {
-        label: String,
-        placeholder: String,
-    },
+    Choose { label: String, placeholder: String },
 }
 
 /// What the query asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode<'a> {
+    /// Every category, each bounded by [`ALL_LIMIT`].
+    All(&'a str),
     Commands,
     Files(&'a str),
     Symbols(&'a str),
@@ -99,16 +165,56 @@ impl Palette {
         p
     }
 
-    pub fn commands() -> Self {
-        Self::with(Kind::Commands, "")
-    }
-
-    /// Quick open, starting with `initial` (`#` for Go to Symbol).
-    pub fn quick_open(initial: &str) -> Self {
-        let mut p = Self::with(Kind::QuickOpen, initial);
-        // Opening on `#` asks nothing until a name is typed.
+    /// Search Everywhere on `category`, starting with `initial`.
+    pub fn everywhere(category: Category, initial: &str) -> Self {
+        let mut p = Self::with(Kind::Everywhere(category), initial);
+        // Opening asks nothing until a name is typed.
         p.symbol_due = None;
         p
+    }
+
+    /// The command palette's shortcut: Search Everywhere on Actions.
+    pub fn commands() -> Self {
+        Self::everywhere(Category::Actions, "")
+    }
+
+    /// Quick open's shortcut: Search Everywhere on Files, starting with
+    /// `initial` (`#` for Go to Symbol).
+    pub fn quick_open(initial: &str) -> Self {
+        Self::everywhere(Category::Files, initial)
+    }
+
+    /// The category, for Search Everywhere.
+    pub fn category(&self) -> Option<Category> {
+        match self.kind {
+            Kind::Everywhere(c) => Some(c),
+            Kind::Choose { .. } => None,
+        }
+    }
+
+    /// Show `category` (a tab was chosen). The query stays.
+    pub fn set_category(&mut self, category: Category, now: Instant) {
+        if let Kind::Everywhere(c) = &mut self.kind
+            && *c != category
+        {
+            *c = category;
+            self.selected = 0;
+            self.asked = None;
+            self.symbol_due = self.symbol_text().map(|_| now + SYMBOL_DELAY);
+        }
+    }
+
+    /// Move to the next (`step` 1) or previous (-1) of `present`.
+    pub fn cycle_category(&mut self, present: &[Category], step: isize, now: Instant) {
+        let Some(current) = self.category() else {
+            return;
+        };
+        if present.is_empty() {
+            return;
+        }
+        let at = present.iter().position(|c| *c == current).unwrap_or(0) as isize;
+        let next = (at + step).rem_euclid(present.len() as isize) as usize;
+        self.set_category(present[next], now);
     }
 
     pub fn choose(label: &str, placeholder: &str) -> Self {
@@ -127,22 +233,39 @@ impl Palette {
 
     pub fn mode(&self) -> Mode<'_> {
         match &self.kind {
-            Kind::Commands => Mode::Commands,
             Kind::Choose { .. } => Mode::Choose(&self.query),
-            Kind::QuickOpen => match mode_of(&self.query) {
+            Kind::Everywhere(Category::Actions) => Mode::Commands,
+            Kind::Everywhere(Category::Symbols) => Mode::Symbols(self.query.trim()),
+            Kind::Everywhere(Category::Files) => match mode_of(&self.query) {
                 (true, text) => Mode::Symbols(text),
                 (false, text) => Mode::Files(text),
             },
+            Kind::Everywhere(Category::All) => match mode_of(&self.query) {
+                (true, text) => Mode::Symbols(text),
+                (false, text) => Mode::All(text),
+            },
+        }
+    }
+
+    /// The symbol text the current mode asks the servers for, if any.
+    fn symbol_text(&self) -> Option<&str> {
+        match self.mode() {
+            Mode::Symbols(t) | Mode::All(t) if !t.trim().is_empty() => Some(t.trim()),
+            _ => None,
         }
     }
 
     /// The accessible name and placeholder of the field.
     pub fn label(&self) -> (&str, &str) {
         match &self.kind {
-            Kind::Commands => ("Command palette", "Type a command"),
-            Kind::QuickOpen => (
-                "Go to file or symbol",
-                "Type a file name, or # and a symbol name",
+            Kind::Everywhere(c) => (
+                "Search Everywhere",
+                match c {
+                    Category::All => "Type a file, symbol or action",
+                    Category::Files => "Type a file name, or # and a symbol name",
+                    Category::Symbols => "Type a symbol name",
+                    Category::Actions => "Type a command",
+                },
             ),
             Kind::Choose { label, placeholder } => (label, placeholder),
         }
@@ -160,10 +283,7 @@ impl Palette {
         }
         self.query = query.to_owned();
         self.selected = 0;
-        self.symbol_due = match self.mode() {
-            Mode::Symbols(text) if !text.is_empty() => Some(now + SYMBOL_DELAY),
-            _ => None,
-        };
+        self.symbol_due = self.symbol_text().map(|_| now + SYMBOL_DELAY);
     }
 
     /// When the host should look again (a symbol query is waiting).
@@ -179,10 +299,7 @@ impl Palette {
             return None;
         }
         self.symbol_due = None;
-        let Mode::Symbols(text) = self.mode() else {
-            return None;
-        };
-        let text = text.to_owned();
+        let text = self.symbol_text()?.to_owned();
         if self.asked.as_deref() == Some(text.as_str()) {
             return None;
         }
@@ -278,6 +395,68 @@ mod tests {
         p.set_query("#bar", Instant::now());
         assert_eq!(p.mode(), Mode::Symbols("bar"));
         assert_eq!(Palette::commands().mode(), Mode::Commands);
+    }
+
+    #[test]
+    fn search_everywhere_has_categories_and_keeps_the_query() {
+        let t = Instant::now();
+        assert_eq!(categories(false), [Category::Actions], "no workspace");
+        let present = categories(true);
+        let mut p = Palette::everywhere(Category::All, "main");
+        assert_eq!(p.mode(), Mode::All("main"));
+        assert_eq!(p.next_wakeup(), None, "opening asks nothing");
+        p.cycle_category(&present, 1, t);
+        assert_eq!(p.category(), Some(Category::Files));
+        assert_eq!(p.mode(), Mode::Files("main"));
+        p.cycle_category(&present, 1, t);
+        assert_eq!(p.mode(), Mode::Symbols("main"));
+        assert_eq!(p.next_wakeup(), Some(t + SYMBOL_DELAY), "symbols asked");
+        p.cycle_category(&present, 1, t);
+        assert_eq!(p.mode(), Mode::Commands);
+        p.cycle_category(&present, 1, t);
+        assert_eq!(p.category(), Some(Category::All), "wraps");
+        p.cycle_category(&present, -1, t);
+        assert_eq!(p.category(), Some(Category::Actions));
+        // The shortcuts of the old surfaces open their category.
+        assert_eq!(Palette::commands().category(), Some(Category::Actions));
+        assert_eq!(Palette::quick_open("").category(), Some(Category::Files));
+        assert_eq!(Palette::commands().label().0, "Search Everywhere");
+    }
+
+    #[test]
+    fn all_asks_symbols_after_a_pause_and_cancels_by_replacing() {
+        let t = Instant::now();
+        let mut p = Palette::everywhere(Category::All, "");
+        p.set_query("fo", t);
+        p.set_query("foo", t + Duration::from_millis(50));
+        assert_eq!(p.symbol_request(t + Duration::from_millis(100)), None);
+        assert_eq!(
+            p.symbol_request(t + Duration::from_millis(50) + SYMBOL_DELAY),
+            Some("foo".into()),
+            "only the last text is asked: the core cancels the one before"
+        );
+        p.set_query("", t + Duration::from_secs(1));
+        assert_eq!(p.next_wakeup(), None, "an empty query asks nothing");
+    }
+
+    #[test]
+    fn the_hand_over_and_partial_symbols_are_labelled() {
+        assert_eq!(
+            handover(" needle ", true).as_deref(),
+            Some("Find in Files: needle")
+        );
+        assert_eq!(handover("", true), None);
+        assert_eq!(handover("#sym", true), None);
+        assert_eq!(handover("needle", false), None, "no workspace to search");
+        let mut s = SymbolSearch {
+            pending: 1,
+            ..SymbolSearch::default()
+        };
+        assert!(symbol_note(&s).is_some());
+        s.pending = 0;
+        assert_eq!(symbol_note(&s), None);
+        s.truncated = true;
+        assert!(symbol_note(&s).is_some());
     }
 
     #[test]

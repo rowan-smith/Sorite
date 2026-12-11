@@ -1,0 +1,855 @@
+//! The global toolbar (UI-005, unified UI U5): the Sorite mark, the
+//! application menu, the project and branch selectors, Search
+//! Everywhere, the run controls and Settings. Which items exist, their
+//! commands and which give way in a narrow window come from
+//! `ide_workbench::model::toolbar`; the run targets from `model::run`; the
+//! repository and its operations from `model::vcs_form` over the core.
+//! Every item runs a registered command, so a key or Search Everywhere
+//! reaches it too; popups open from their command as well.
+
+use std::path::PathBuf;
+
+use eframe::egui::{self, Role, Sense, WidgetInfo};
+use ide_core::commands::ids;
+use ide_core::tasks::TaskId;
+use ide_workbench::keys::Platform;
+use ide_workbench::model::components::{Fit, overflow};
+use ide_workbench::model::icons::Icon;
+use ide_workbench::model::run::{self, Controls, Running};
+use ide_workbench::model::toolbar::{self, Entry, Slot};
+use ide_workbench::model::vcs_form::{self, OperationForm};
+
+use super::{AxiomApp, Dialog};
+use crate::{components, icons, style};
+
+/// What a toolbar click asks for, run after drawing.
+enum Action {
+    Command(String),
+    OpenFolder(PathBuf),
+    Target(TaskId),
+    Operation(Box<OperationForm>),
+}
+
+/// What the items show this frame.
+struct Frame {
+    workspace: Option<String>,
+    roots: Vec<(String, PathBuf)>,
+    branch: Option<vcs_form::Branch>,
+    repo_root: Option<PathBuf>,
+    targets: Vec<run::Target>,
+    controls: Controls,
+}
+
+impl AxiomApp {
+    fn toolbar_frame(&mut self) -> Frame {
+        let workspace = self.ide.workspace().map(|w| w.name().to_owned());
+        let roots = self
+            .ide
+            .roots()
+            .iter()
+            .map(|w| (w.label().to_owned(), w.root().to_path_buf()))
+            .collect();
+        // The branch selector is a consumer of version control: with a
+        // workspace open, it turns it on (discovery runs in the
+        // background; nothing runs again once on).
+        if self.ide.workspace().is_some() && !self.ide.vcs_active() {
+            self.ide.vcs_activate();
+        }
+        let (branch, repo_root) = match self.toolbar_path() {
+            Some(path) => {
+                let repos = self.ide.vcs_repositories();
+                match vcs_form::repository(&repos, &path) {
+                    Some(r) => (Some(vcs_form::branch(r)), Some(r.root.clone())),
+                    None => (None, None),
+                }
+            }
+            None => (None, None),
+        };
+        let targets = run::targets(self.ide.task_configs());
+        let runs = self.ide.task_runs();
+        let controls = self.run.controls(&targets, &runs, self.ide.debug_session());
+        Frame {
+            workspace,
+            roots,
+            branch,
+            repo_root,
+            targets,
+            controls,
+        }
+    }
+
+    /// The file the selectors follow: the active one, else the workspace.
+    fn toolbar_path(&self) -> Option<PathBuf> {
+        self.active()
+            .and_then(|d| self.ide.document(d).map(|d| d.path.clone()))
+            .or_else(|| self.ide.workspace().map(|w| w.root().to_path_buf()))
+    }
+
+    /// A command's title with its shortcut from the key map.
+    fn titled(&mut self, command: &str) -> String {
+        let title = self
+            .ide
+            .commands()
+            .iter()
+            .find(|c| c.id == command)
+            .map(|c| c.title.clone())
+            .unwrap_or_else(|| command.to_owned());
+        match self.keymap.label(command, Platform::current()) {
+            Some(key) => format!("{title} ({key})"),
+            None => title,
+        }
+    }
+
+    /// The toolbar row.
+    pub(super) fn toolbar(&mut self, ui: &mut egui::Ui) {
+        self.keymap.get(&self.ide);
+        let f = self.toolbar_frame();
+        let entries = toolbar::entries(toolbar::State {
+            workspace: f.workspace.is_some(),
+            repository: f.branch.is_some(),
+            running: f.controls.running.is_some(),
+            restartable: matches!(f.controls.running, Some(Running::Task(..))),
+        });
+        let t = style::tokens(ui.ctx());
+        let side = t.sizes.icon_button;
+        let gap = ui.spacing().item_spacing.x;
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        let text_width = |ui: &egui::Ui, text: &str| {
+            ui.painter()
+                .layout_no_wrap(text.to_owned(), font.clone(), egui::Color32::WHITE)
+                .size()
+                .x
+        };
+        let label_of = |slot: Slot| -> Option<String> {
+            match slot {
+                Slot::Project => f.workspace.clone(),
+                Slot::Branch => f.branch.as_ref().map(|b| b.text.clone()),
+                Slot::Target => Some(
+                    f.controls
+                        .target
+                        .as_ref()
+                        .map_or_else(|| "No run targets".to_owned(), |t| t.label.clone()),
+                ),
+                _ => None,
+            }
+        };
+        let width = |ui: &egui::Ui, e: &Entry| -> f32 {
+            match e.slot {
+                Slot::Search => t.sizes.field_narrow,
+                _ => match label_of(e.slot) {
+                    // Icon, text (bounded), chevron.
+                    Some(text) => {
+                        (side + text_width(ui, &text).min(t.sizes.field_narrow) + t.sizes.icon)
+                            .ceil()
+                    }
+                    None => side,
+                },
+            }
+        };
+        let fits: Vec<Fit> = entries
+            .iter()
+            .map(|e| Fit {
+                width: width(ui, e),
+                priority: e.priority,
+            })
+            .collect();
+        let available = ui.available_width();
+        let layout = overflow(&fits, available, gap, side);
+        let used: f32 = layout.shown.iter().map(|&i| fits[i].width).sum::<f32>()
+            + gap * layout.shown.len() as f32
+            + if layout.hidden.is_empty() { 0.0 } else { side };
+        // Spare room centres Search Everywhere and pushes the run controls
+        // to the right.
+        let spare = (available - used).max(0.0);
+        let wanted = self.toolbar_open.take();
+        let mut actions: Vec<Action> = Vec::new();
+        let names: Vec<String> = entries.iter().map(|e| self.titled(e.command)).collect();
+        for &i in &layout.shown {
+            let e = entries[i];
+            match e.slot {
+                Slot::Search | Slot::Target if spare > 0.0 => {
+                    ui.add_space(spare / 2.0 - gap / 2.0);
+                }
+                _ => {}
+            }
+            let name = &names[i];
+            let response = match e.slot {
+                Slot::Mark => mark(ui, name),
+                Slot::Search => search_field(ui, &self.search_hint(), name),
+                _ => match label_of(e.slot) {
+                    Some(text) => chip(ui, icon_of(e.slot), &text, name, fits[i].width),
+                    None => {
+                        let enabled = e.slot != Slot::Run || f.controls.can_run;
+                        icons::button_enabled(ui, icon_of(e.slot), name, enabled)
+                    }
+                },
+            };
+            let popup = is_popup(e.slot);
+            if popup {
+                let id = egui::Popup::default_response_id(&response);
+                if wanted == Some(e.slot) {
+                    egui::Popup::open_id(ui.ctx(), id);
+                }
+                egui::Popup::menu(&response).show(|ui| {
+                    ui.set_min_width(t.sizes.popup_min);
+                    self.slot_popup(ui, e.slot, &f, &mut actions);
+                });
+            } else if response.clicked() {
+                actions.push(Action::Command(e.command.to_owned()));
+            }
+        }
+        if !layout.hidden.is_empty() {
+            let more = icons::button(ui, Icon::More, "More toolbar items");
+            egui::Popup::menu(&more).show(|ui| {
+                for &i in &layout.hidden {
+                    let e = entries[i];
+                    if is_popup(e.slot) {
+                        ui.menu_button(&names[i], |ui| {
+                            self.slot_popup(ui, e.slot, &f, &mut actions)
+                        });
+                    } else if ui.button(&names[i]).clicked() {
+                        actions.push(Action::Command(e.command.to_owned()));
+                        ui.close();
+                    }
+                }
+            });
+            // A popup asked for by command while its item is hidden opens
+            // the overflow menu instead.
+            if wanted.is_some_and(|w| layout.hidden.iter().any(|&i| entries[i].slot == w)) {
+                egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&more));
+            }
+        }
+        let ctx = ui.ctx().clone();
+        for action in actions {
+            match action {
+                Action::Command(id) => self.run_command(&id, &ctx),
+                Action::OpenFolder(path) => self.open_path(&path),
+                Action::Target(task) => self.run.select(task),
+                Action::Operation(form) => self.dialog = Some(Dialog::VcsOperation(form)),
+            }
+        }
+    }
+
+    fn search_hint(&mut self) -> String {
+        match self.keymap.label("search.everywhere", Platform::current()) {
+            Some(key) => format!("Search  {key}"),
+            None => "Search".into(),
+        }
+    }
+
+    /// The content of an item's popup.
+    fn slot_popup(&mut self, ui: &mut egui::Ui, slot: Slot, f: &Frame, out: &mut Vec<Action>) {
+        fn command(ui: &mut egui::Ui, app: &mut AxiomApp, id: &str, out: &mut Vec<Action>) {
+            // An entry appears only when its command exists.
+            if !app.ide.commands().iter().any(|c| c.id == id) {
+                return;
+            }
+            if ui.button(app.titled(id)).clicked() {
+                out.push(Action::Command(id.to_owned()));
+                ui.close();
+            }
+        }
+        match slot {
+            Slot::Mark | Slot::Menu => self.app_menu(ui),
+            Slot::Project => {
+                ui.weak("Folders");
+                for (label, path) in &f.roots {
+                    ui.label(label).on_hover_text(path.display().to_string());
+                }
+                ui.separator();
+                command(ui, self, "workspace.addFolder", out);
+                command(ui, self, ids::OPEN_FOLDER, out);
+                command(ui, self, "workspace.openFile", out);
+                command(ui, self, "workspace.saveAs", out);
+                let current = self.ide.workspace().map(|w| w.root().to_path_buf());
+                let recent: Vec<PathBuf> = self
+                    .shell
+                    .layouts
+                    .recent()
+                    .iter()
+                    .filter(|p| Some(*p) != current.as_ref())
+                    .cloned()
+                    .collect();
+                if !recent.is_empty() {
+                    ui.separator();
+                    ui.weak("Recent Projects");
+                    for folder in recent {
+                        let name = folder.file_name().map_or_else(
+                            || folder.display().to_string(),
+                            |n| n.to_string_lossy().into_owned(),
+                        );
+                        if ui
+                            .button(name)
+                            .on_hover_text(folder.display().to_string())
+                            .clicked()
+                        {
+                            out.push(Action::OpenFolder(folder));
+                            ui.close();
+                        }
+                    }
+                }
+            }
+            Slot::Branch => {
+                let Some(root) = &f.repo_root else {
+                    return;
+                };
+                if let Some(b) = &f.branch {
+                    ui.label(&b.name);
+                }
+                let offers = self.ide.vcs_operations(root);
+                let Some(offer) = offers.into_iter().find(|o| o.target.repository) else {
+                    ui.weak("This repository offers no operations");
+                    return;
+                };
+                let (first, rest) = vcs_form::selector_groups(&offer);
+                let list =
+                    |ui: &mut egui::Ui, groups: &[vcs_form::Group], out: &mut Vec<Action>| {
+                        for (group, ops) in groups {
+                            ui.separator();
+                            ui.weak(group);
+                            for &i in ops {
+                                let label = format!("{}…", offer.operations[i].label);
+                                if ui.button(label).clicked() {
+                                    out.push(Action::Operation(Box::new(OperationForm::new(
+                                        offer.clone(),
+                                        i,
+                                    ))));
+                                    ui.close();
+                                }
+                            }
+                        }
+                    };
+                list(ui, &first, out);
+                if !rest.is_empty() {
+                    ui.separator();
+                    ui.menu_button(format!("More {} Operations", offer.provider_label), |ui| {
+                        egui::ScrollArea::vertical()
+                            .max_height(style::sizes(ui.ctx()).list_max)
+                            .show(ui, |ui| list(ui, &rest, out));
+                    });
+                }
+            }
+            Slot::Target => {
+                if f.targets.is_empty() {
+                    ui.weak("No run targets: the language modules found none");
+                }
+                let selected = f.controls.target.as_ref().map(|t| t.task.clone());
+                egui::ScrollArea::vertical()
+                    .max_height(style::sizes(ui.ctx()).list)
+                    .show(ui, |ui| {
+                        for target in &f.targets {
+                            let text = match &target.project {
+                                Some(p) => format!("{}  ·  {p}", target.label),
+                                None => target.label.clone(),
+                            };
+                            let on = selected.as_ref() == Some(&target.task);
+                            if ui.radio(on, text).clicked() {
+                                out.push(Action::Target(target.task.clone()));
+                                ui.close();
+                            }
+                        }
+                    });
+                ui.separator();
+                command(ui, self, ids::CONFIGURE_TASKS, out);
+            }
+            Slot::Settings => {
+                command(ui, self, "app.openSettings", out);
+                command(ui, self, "app.keyboardShortcuts", out);
+                command(ui, self, ids::MANAGE_EXTENSIONS, out);
+                ui.separator();
+                command(ui, self, ids::TOGGLE_THEME, out);
+                ui.menu_button("Theme", |ui| self.theme_menu(ui));
+            }
+            _ => {}
+        }
+    }
+}
+
+fn is_popup(slot: Slot) -> bool {
+    matches!(
+        slot,
+        Slot::Mark | Slot::Menu | Slot::Project | Slot::Branch | Slot::Target | Slot::Settings
+    )
+}
+
+fn icon_of(slot: Slot) -> Icon {
+    match slot {
+        Slot::Mark | Slot::Menu => Icon::Menu,
+        Slot::Project => Icon::Folder,
+        Slot::Branch => Icon::Git,
+        Slot::Search => Icon::Search,
+        Slot::Target => Icon::Target,
+        Slot::Run => Icon::Play,
+        Slot::Debug => Icon::Bug,
+        Slot::Stop => Icon::Stop,
+        Slot::Restart => Icon::Restart,
+        Slot::Settings => Icon::Settings,
+    }
+}
+
+/// The Sorite mark: opens the application menu too.
+fn mark(ui: &mut egui::Ui, name: &str) -> egui::Response {
+    let side = style::sizes(ui.ctx()).icon_button;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(side, side), Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
+    let t = style::tokens(ui.ctx());
+    icons::paint_mark(ui.painter(), rect.shrink(t.spacing.xs));
+    components::focus_ring(ui, rect, &response);
+    response.on_hover_text(name)
+}
+
+/// A selector: icon, text and a chevron, in a fixed width.
+fn chip(ui: &mut egui::Ui, icon: Icon, text: &str, name: &str, width: f32) -> egui::Response {
+    let t = style::tokens(ui.ctx());
+    let c = style::colors(ui.ctx());
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(width, t.sizes.icon_button), Sense::click());
+    response.widget_info(|| {
+        let mut info = WidgetInfo::labeled(Role::ComboBox, true, name);
+        info.current_text_value = Some(text.to_owned());
+        info
+    });
+    if response.hovered() || response.has_focus() {
+        let fill = if response.is_pointer_button_down_on() {
+            c.pressed
+        } else {
+            c.hover
+        };
+        ui.painter()
+            .rect_filled(rect, style::radius(t.shape.radius), fill);
+    }
+    components::focus_ring(ui, rect, &response);
+    let icon_rect = egui::Rect::from_center_size(
+        egui::pos2(rect.left() + t.sizes.icon_button / 2.0, rect.center().y),
+        egui::vec2(t.sizes.icon, t.sizes.icon),
+    );
+    icons::paint(ui.painter(), icon_rect, icon, c.muted);
+    let text_left = rect.left() + t.sizes.icon_button;
+    let text_room = (rect.right() - t.sizes.icon - text_left).max(0.0);
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let job = egui::text::LayoutJob {
+        wrap: egui::text::TextWrapping::truncate_at_width(text_room),
+        ..egui::text::LayoutJob::simple_singleline(text.to_owned(), font, c.text)
+    };
+    let galley = ui.painter().layout_job(job);
+    ui.painter().galley(
+        egui::pos2(text_left, rect.center().y - galley.size().y / 2.0),
+        galley,
+        c.text,
+    );
+    let chevron = egui::Rect::from_center_size(
+        egui::pos2(rect.right() - t.sizes.icon / 2.0, rect.center().y),
+        egui::vec2(t.sizes.icon * 0.75, t.sizes.icon * 0.75),
+    );
+    icons::paint(ui.painter(), chevron, Icon::Down, c.muted);
+    response.on_hover_text(name)
+}
+
+/// Search Everywhere's field in the toolbar: a button that looks like a
+/// field and opens the surface.
+fn search_field(ui: &mut egui::Ui, hint: &str, name: &str) -> egui::Response {
+    let t = style::tokens(ui.ctx());
+    let c = style::colors(ui.ctx());
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(t.sizes.field_narrow, t.sizes.icon_button),
+        Sense::click(),
+    );
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
+    let fill = if response.hovered() { c.hover } else { c.input };
+    ui.painter()
+        .rect_filled(rect, style::radius(t.shape.radius), fill);
+    ui.painter().rect_stroke(
+        rect,
+        style::radius(t.shape.radius),
+        egui::Stroke::new(1.0, c.border),
+        egui::StrokeKind::Inside,
+    );
+    components::focus_ring(ui, rect, &response);
+    let icon_rect = egui::Rect::from_center_size(
+        egui::pos2(rect.left() + t.sizes.icon_button / 2.0, rect.center().y),
+        egui::vec2(t.sizes.icon, t.sizes.icon),
+    );
+    icons::paint(ui.painter(), icon_rect, Icon::Search, c.muted);
+    ui.painter().text(
+        egui::pos2(rect.left() + t.sizes.icon_button, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        hint,
+        egui::TextStyle::Button.resolve(ui.style()),
+        c.muted,
+    );
+    response.on_hover_text(name)
+}
+
+impl AxiomApp {
+    /// The branch selector's operation dialog: arguments, then the core's
+    /// plan for review, then run (the review is the confirmation the core
+    /// asks the host for). Returns the form while it stays open.
+    pub(super) fn operation_dialog(
+        &mut self,
+        ctx: &egui::Context,
+        modal: egui::Modal,
+        mut form: Box<OperationForm>,
+        escape: bool,
+    ) -> Option<Box<OperationForm>> {
+        use ide_core::vcs::ops::ChoicesState;
+        use ide_vcs::ParamKind;
+        use ide_workbench::model::vcs_form::Stage;
+
+        // Ask for each choice list once.
+        let sources: Vec<(String, String)> = form
+            .spec()
+            .params
+            .iter()
+            .filter_map(|p| match &p.kind {
+                ParamKind::Choice { source, .. } => Some((p.id.clone(), source.clone())),
+                _ => None,
+            })
+            .collect();
+        for (param, source) in sources {
+            if !form.choices.contains_key(&param) {
+                let target = form.offer.target.clone();
+                match self
+                    .ide
+                    .vcs_operation_choices(&target, &source, form.choices_request())
+                {
+                    Ok(id) => {
+                        form.choices.insert(param, id);
+                    }
+                    Err(err) => form.error = Some(err),
+                }
+            }
+        }
+        enum Do {
+            Review,
+            Back,
+            Run,
+            Cancel,
+        }
+        let mut action = None;
+        let spec = form.spec().clone();
+        let sizes = style::sizes(ctx);
+        let approval = match &form.stage {
+            Stage::Review(plan) => self.ide.vcs_operation_approval(plan.id).ok().flatten(),
+            Stage::Edit => None,
+        };
+        modal.show(ctx, |ui| {
+            ui.set_width(sizes.dialog);
+            ui.heading(&spec.label);
+            ui.weak(format!(
+                "{} · {}",
+                form.offer.provider_label,
+                form.offer.target.path.display()
+            ));
+            ui.separator();
+            match form.stage.clone() {
+                Stage::Edit => {
+                    for p in &spec.params {
+                        let mut value = form.values.get(&p.id).cloned().unwrap_or_default();
+                        let label = if p.required {
+                            format!("{} (required)", p.label)
+                        } else {
+                            p.label.clone()
+                        };
+                        match &p.kind {
+                            ParamKind::Flag => {
+                                let mut on = value == "true";
+                                if ui.checkbox(&mut on, &p.label).changed() {
+                                    value = on.to_string();
+                                }
+                            }
+                            ParamKind::Multiline => {
+                                let l = ui.label(&label);
+                                ui.add(
+                                    egui::TextEdit::multiline(&mut value)
+                                        .desired_width(f32::INFINITY),
+                                )
+                                .labelled_by(l.id);
+                            }
+                            ParamKind::Choice { custom, .. } => {
+                                let l = ui.label(&label);
+                                let state = form
+                                    .choices
+                                    .get(&p.id)
+                                    .and_then(|id| self.ide.vcs_choices(*id));
+                                match state {
+                                    Some(ChoicesState::Ready(items)) => {
+                                        let shown =
+                                            items.iter().find(|c| c.value == value).map_or_else(
+                                                || {
+                                                    if value.is_empty() {
+                                                        format!("Choose ({} values)", items.len())
+                                                    } else {
+                                                        value.clone()
+                                                    }
+                                                },
+                                                |c| c.label.clone(),
+                                            );
+                                        egui::ComboBox::from_id_salt(("vcs-choice", &p.id))
+                                            .selected_text(shown)
+                                            .width(sizes.field)
+                                            .show_ui(ui, |ui| {
+                                                for c in items {
+                                                    let text = match &c.detail {
+                                                        Some(d) => format!("{}  ·  {d}", c.label),
+                                                        None => c.label.clone(),
+                                                    };
+                                                    ui.selectable_value(
+                                                        &mut value,
+                                                        c.value.clone(),
+                                                        text,
+                                                    );
+                                                }
+                                            })
+                                            .response
+                                            .labelled_by(l.id);
+                                        if *custom {
+                                            ui.add(
+                                                egui::TextEdit::singleline(&mut value)
+                                                    .hint_text("or type a value")
+                                                    .desired_width(sizes.field),
+                                            );
+                                        }
+                                    }
+                                    Some(ChoicesState::Failed(err)) => {
+                                        ui.colored_label(style::colors(ui.ctx()).error, err);
+                                        ui.add(
+                                            egui::TextEdit::singleline(&mut value)
+                                                .desired_width(sizes.field),
+                                        )
+                                        .labelled_by(l.id);
+                                    }
+                                    _ => {
+                                        ui.weak("Reading values…");
+                                    }
+                                }
+                            }
+                            ParamKind::Text | ParamKind::Folder | ParamKind::Plan { .. } => {
+                                let l = ui.label(&label);
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut value)
+                                        .desired_width(sizes.field),
+                                )
+                                .labelled_by(l.id);
+                            }
+                        }
+                        if form.values.get(&p.id) != Some(&value) {
+                            form.set(&p.id, value);
+                        }
+                    }
+                    if spec.params.is_empty() {
+                        ui.label("This operation takes no arguments.");
+                    }
+                    if let Some(err) = &form.error {
+                        ui.colored_label(style::colors(ui.ctx()).error, err);
+                    }
+                    let missing = form.missing().join(", ");
+                    ui.horizontal(|ui| {
+                        let review = ui
+                            .add_enabled(missing.is_empty(), egui::Button::new("Review"))
+                            .on_disabled_hover_text(format!("Fill in: {missing}"));
+                        if review.clicked()
+                            || (missing.is_empty()
+                                && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                                && spec.params.iter().all(|p| p.kind != ParamKind::Multiline))
+                        {
+                            action = Some(Do::Review);
+                        }
+                        if ui.button("Cancel").clicked() {
+                            action = Some(Do::Cancel);
+                        }
+                    });
+                }
+                Stage::Review(plan) => {
+                    ui.label(&plan.plan.summary);
+                    if !plan.plan.affected.is_empty() {
+                        ui.weak(format!("Changes: {}", plan.plan.affected.join(", ")));
+                    }
+                    ui.label("Runs:");
+                    for c in &plan.plan.commands {
+                        ui.monospace(c);
+                    }
+                    for code in &plan.plan.repository_code {
+                        ui.colored_label(
+                            style::colors(ui.ctx()).warning,
+                            format!("May run repository code: {code}"),
+                        );
+                    }
+                    for w in &plan.plan.warnings {
+                        ui.colored_label(style::colors(ui.ctx()).warning, w);
+                    }
+                    if let Some((_, message)) = &approval {
+                        ui.separator();
+                        ui.label(message);
+                    }
+                    if let Some(reason) = &plan.needs_permission {
+                        ui.colored_label(style::colors(ui.ctx()).error, reason);
+                    }
+                    if let Some(err) = &form.error {
+                        ui.colored_label(style::colors(ui.ctx()).error, err);
+                    }
+                    ui.horizontal(|ui| {
+                        let run = if plan.needs_confirmation {
+                            "Confirm and Run"
+                        } else {
+                            "Run"
+                        };
+                        if ui
+                            .add_enabled(plan.needs_permission.is_none(), egui::Button::new(run))
+                            .clicked()
+                        {
+                            action = Some(Do::Run);
+                        }
+                        if ui.button("Back").clicked() {
+                            action = Some(Do::Back);
+                        }
+                        if ui.button("Cancel").clicked() {
+                            action = Some(Do::Cancel);
+                        }
+                    });
+                }
+            }
+        });
+        if escape {
+            return None;
+        }
+        match action {
+            None => Some(form),
+            Some(Do::Cancel) => None,
+            Some(Do::Back) => {
+                form.stage = Stage::Edit;
+                Some(form)
+            }
+            Some(Do::Review) => {
+                let target = form.offer.target.clone();
+                match self.ide.vcs_plan_operation(&target, form.request()) {
+                    Ok(plan) => {
+                        form.error = None;
+                        form.stage = Stage::Review(Box::new(plan));
+                    }
+                    Err(err) => form.error = Some(err),
+                }
+                Some(form)
+            }
+            Some(Do::Run) => {
+                let Stage::Review(plan) = &form.stage else {
+                    return Some(form);
+                };
+                match self.ide.vcs_run_operation(plan.id, plan.needs_confirmation) {
+                    Ok(run) => {
+                        self.vcs_pending.push(run);
+                        None
+                    }
+                    Err(err) => {
+                        form.error = Some(err);
+                        Some(form)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Report operations the branch selector started when they end.
+    pub(super) fn follow_vcs_runs(&mut self) {
+        use ide_core::vcs::ops::RunState;
+        if self.vcs_pending.is_empty() {
+            return;
+        }
+        let mut done = Vec::new();
+        for id in self.vcs_pending.clone() {
+            let notice = match self.ide.vcs_operation_run(id).map(|r| (&r.state, &r.label)) {
+                Some((RunState::Running { .. }, _)) => continue,
+                Some((RunState::Done(outcome), _)) => {
+                    ide_core::Notice::Info(outcome.message.clone())
+                }
+                Some((RunState::Failed(err), label)) => {
+                    ide_core::Notice::Error(format!("{label} failed: {err}"))
+                }
+                Some((RunState::Cancelled, label)) => {
+                    ide_core::Notice::Info(format!("{label} was cancelled"))
+                }
+                None => {
+                    done.push(id);
+                    continue;
+                }
+            };
+            done.push(id);
+            self.notify(notice);
+        }
+        self.vcs_pending.retain(|id| !done.contains(id));
+    }
+}
+
+impl AxiomApp {
+    /// Keyboard Shortcuts: every command the palette lists with its key on
+    /// this platform, filtered by title, category or key. Returns the
+    /// filter while the dialog stays open.
+    pub(super) fn shortcuts_dialog(
+        &mut self,
+        ctx: &egui::Context,
+        modal: egui::Modal,
+        mut filter: String,
+        escape: bool,
+    ) -> Option<String> {
+        use ide_core::commands::MenuLocation;
+        use ide_workbench::model::commands as wb_commands;
+        let platform = Platform::current();
+        self.keymap.get(&self.ide);
+        let rows: Vec<(String, String, String)> = {
+            let registry = self.ide.commands();
+            wb_commands::listed_in(registry.iter(), MenuLocation::Palette)
+                .into_iter()
+                .map(|c| {
+                    (
+                        c.title.clone(),
+                        c.meta.category.clone(),
+                        self.keymap.label(&c.id, platform).unwrap_or_default(),
+                    )
+                })
+                .collect()
+        };
+        let needle = filter.to_lowercase();
+        let shown: Vec<&(String, String, String)> = rows
+            .iter()
+            .filter(|(t, c, k)| {
+                needle.is_empty()
+                    || t.to_lowercase().contains(&needle)
+                    || c.to_lowercase().contains(&needle)
+                    || k.to_lowercase().contains(&needle)
+            })
+            .collect();
+        let mut close = escape;
+        let sizes = style::sizes(ctx);
+        modal.show(ctx, |ui| {
+            ui.set_width(sizes.dialog_wide);
+            ui.heading("Keyboard Shortcuts");
+            let l = ui.label("Filter by command, category or key");
+            let field = ui
+                .add(egui::TextEdit::singleline(&mut filter).desired_width(f32::INFINITY))
+                .labelled_by(l.id);
+            if ui.memory(|m| m.focused().is_none()) {
+                field.request_focus();
+            }
+            ui.weak(format!("{} of {} commands", shown.len(), rows.len()));
+            let row = sizes.row;
+            egui::ScrollArea::vertical()
+                .max_height(sizes.list_max)
+                .show_rows(ui, row, shown.len(), |ui, range| {
+                    egui::Grid::new("shortcuts")
+                        .num_columns(3)
+                        .striped(true)
+                        .show(ui, |ui| {
+                            for (title, category, key) in &shown[range] {
+                                ui.label(title);
+                                ui.weak(category);
+                                ui.monospace(key);
+                                ui.end_row();
+                            }
+                        });
+                });
+            if ui.button("Close").clicked() {
+                close = true;
+            }
+        });
+        (!close).then_some(filter)
+    }
+}

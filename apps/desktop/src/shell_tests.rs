@@ -84,10 +84,15 @@ fn the_shell_is_named_for_assistive_technology() {
     for gone in ["Saved", "r0", "Profile: Generic"] {
         assert!(h.query_by_label(gone).is_none(), "{gone} is not shown");
     }
-    // The run toolbar, bound to the commands.
-    h.get_by_label_contains("Run Build Task");
-    h.get_by_label_contains("Run Test Task");
-    h.get_by_label_contains("Start or Continue Debugging");
+    // The toolbar (U5): every item a named command with its key.
+    let menu = h.query_all_by_label("Application Menu").count();
+    assert_eq!(menu, 2, "the mark and the menu button");
+    h.get_by_role_and_label(Role::ComboBox, "Switch Project…");
+    h.get_by_label_contains("Search Everywhere (");
+    h.get_by_role_and_label(Role::ComboBox, "Select Run Configuration…");
+    h.get_by_label_contains("Run (");
+    h.get_by_label_contains("Start or Continue Debugging (");
+    h.get_by_label("Settings…");
     // The editor group's tab and its close button.
     let tab = h.get_by_role_and_label(Role::Tab, "main.rs");
     assert_eq!(tab.accesskit_node().is_selected(), Some(true));
@@ -214,14 +219,17 @@ fn the_side_bar_width_is_the_layouts() {
     );
 }
 
-/// The command palette and quick open from the keyboard only.
+/// Search Everywhere, and the command palette and quick open shortcuts
+/// that open it on their category, from the keyboard only.
 #[test]
 fn the_palette_and_quick_open_work_from_the_keyboard() {
     let ws = workspace();
     let mut h = opened(&ws);
     press(&mut h, Modifiers::COMMAND | Modifiers::SHIFT, Key::P);
     frames(&mut h, 2);
-    h.get_by_role_and_label(Role::ComboBox, "Command palette");
+    h.get_by_role_and_label(Role::ComboBox, "Search Everywhere");
+    let actions = h.get_by_role_and_label(Role::Tab, "Actions");
+    assert_eq!(actions.accesskit_node().is_selected(), Some(true));
     type_text(&mut h, "toggle bottom panel");
     frames(&mut h, 2);
     h.get_by_role_and_label(Role::ListBoxOption, "Toggle Bottom Panel");
@@ -242,6 +250,30 @@ fn the_palette_and_quick_open_work_from_the_keyboard() {
             .and_then(|d| app.ide.document(d))
             .is_some_and(|d| d.path.ends_with("helper.rs"))
     });
+
+    // Search Everywhere: All lists files and actions together, Tab moves
+    // to the next category, and the last row hands over to Find in Files.
+    press(&mut h, Modifiers::COMMAND | Modifiers::SHIFT, Key::A);
+    frames(&mut h, 2);
+    let all = h.get_by_role_and_label(Role::Tab, "All");
+    assert_eq!(all.accesskit_node().is_selected(), Some(true));
+    type_text(&mut h, "helper");
+    frames(&mut h, 2);
+    h.get_by_role_and_label(Role::ListBoxOption, "src/helper.rs");
+    h.get_by_role_and_label(Role::ListBoxOption, "Find in Files: helper");
+    press(&mut h, Modifiers::NONE, Key::Tab);
+    frames(&mut h, 2);
+    let files = h.get_by_role_and_label(Role::Tab, "Files");
+    assert_eq!(files.accesskit_node().is_selected(), Some(true));
+    // Down stops at the last row: the hand-over.
+    for _ in 0..5 {
+        press(&mut h, Modifiers::NONE, Key::ArrowDown);
+    }
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    frames(&mut h, 3);
+    assert!(h.state().shell.palette.is_none());
+    assert_eq!(h.state().search.fields.pattern, "helper", "handed over");
+    assert!(h.state().shell.layout().panel_visible || h.state().shell.layout().sidebar_visible);
 
     // `#`: workspace symbols; no server runs, so none answer.
     command(&mut h, "go.workspaceSymbol");
@@ -799,4 +831,209 @@ fn a_small_window_keeps_the_editor_and_the_bars() {
     // The stored sizes are kept for a larger window.
     let l = h.state().shell.layout();
     assert_eq!((l.sidebar_width, l.right_width), (260, 305));
+}
+
+/// A task that runs until it is stopped (a custom command).
+fn waiting_task() -> ide_core::tasks::TaskConfig {
+    use ide_core::languages::provider::TaskAction;
+    use ide_core::tasks::{TaskCommand, TaskConfig};
+    let mut task = TaskConfig::custom("Wait", TaskAction::Run, "sleep");
+    task.command = if cfg!(windows) {
+        TaskCommand::Custom {
+            program: "ping".into(),
+            args: vec!["-n".into(), "60".into(), "127.0.0.1".into()],
+        }
+    } else {
+        TaskCommand::Custom {
+            program: "sleep".into(),
+            args: vec!["60".into()],
+        }
+    };
+    task
+}
+
+fn active_runs(app: &AxiomApp) -> Vec<ide_core::tasks::RunId> {
+    app.ide
+        .task_runs()
+        .iter()
+        .filter(|r| r.state.is_active())
+        .map(|r| r.id)
+        .collect()
+}
+
+/// UI-005: Run starts the selected target from its key, Restart starts it
+/// again, Stop ends it; Stop and Restart are shown only while it runs.
+#[test]
+fn the_toolbar_runs_restarts_and_stops_the_selected_target() {
+    let ws = workspace();
+    let mut h = opened(&ws);
+    h.state_mut().ide.set_workspace_trust(true).unwrap();
+    let task = h.state_mut().ide.add_custom_task(waiting_task()).unwrap();
+    frames(&mut h, 3);
+    let target = h.get_by_role_and_label(Role::ComboBox, "Select Run Configuration…");
+    assert_eq!(target.accesskit_node().value().as_deref(), Some("Wait"));
+    assert!(
+        h.query_by_label_contains("Stop (").is_none(),
+        "nothing runs"
+    );
+
+    press(&mut h, Modifiers::COMMAND, Key::F5);
+    wait_until(&mut h, "the task to run", |app| {
+        !active_runs(app).is_empty()
+    });
+    frames(&mut h, 2);
+    let first = h.state().run.last.expect("Run started it");
+    assert_eq!(
+        h.state()
+            .ide
+            .task_runs()
+            .iter()
+            .find(|r| r.id == first)
+            .map(|r| r.task.clone()),
+        Some(task)
+    );
+    h.get_by_label_contains("Stop (");
+    h.get_by_label_contains("Restart");
+
+    command(&mut h, "run.restart");
+    wait_until(&mut h, "the restart", |app| {
+        app.run.last.is_some_and(|r| r != first) && !active_runs(app).contains(&first)
+    });
+
+    press(&mut h, Modifiers::COMMAND, Key::F2);
+    wait_until(&mut h, "the run to stop", |app| active_runs(app).is_empty());
+    frames(&mut h, 2);
+    assert!(h.query_by_label_contains("Stop (").is_none());
+}
+
+/// UI-005: every toolbar popup opens from its command (a key or Search
+/// Everywhere) and closes with Escape.
+#[test]
+fn the_toolbar_popups_open_from_their_commands() {
+    let ws = workspace();
+    let mut h = opened(&ws);
+    for (command_id, inside) in [
+        ("app.menu", "Keyboard Shortcuts"),
+        ("workspace.selectProject", "Add Folder to Workspace…"),
+        (
+            "run.selectTarget",
+            "No run targets: the language modules found none",
+        ),
+        ("app.settings", "Open Settings File"),
+    ] {
+        command(&mut h, command_id);
+        frames(&mut h, 2);
+        assert!(
+            h.query_by_label_contains(inside).is_some(),
+            "{command_id} shows {inside:?}"
+        );
+        press(&mut h, Modifiers::NONE, Key::Escape);
+        frames(&mut h, 2);
+        assert!(
+            h.query_by_label_contains(inside).is_none(),
+            "{command_id} closes on Escape"
+        );
+    }
+}
+
+/// UI-005: in a narrow window the toolbar folds its lowest items into a
+/// menu and keeps the menu and the run controls.
+#[test]
+fn a_narrow_toolbar_keeps_the_menu_and_run_controls() {
+    let ws = workspace();
+    let mut h = ws.open_sized(egui::vec2(420.0, 400.0));
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    frames(&mut h, 3);
+    h.get_by_label("More toolbar items");
+    assert!(h.query_all_by_label("Application Menu").count() >= 1);
+    h.get_by_label_contains("Run (");
+    h.get_by_label_contains("Start or Continue Debugging (");
+    assert!(
+        h.query_by_label("Switch Project…").is_none(),
+        "the project selector gave way"
+    );
+    // What is folded is still there, in the overflow menu.
+    h.get_by_label("More toolbar items").click();
+    frames(&mut h, 2);
+    h.get_by_label_contains("Switch Project…");
+}
+
+/// UI-005: the branch selector shows the repository's current branch,
+/// follows a change made outside Sorite like the status bar does (one
+/// model), and lists the provider's operations.
+#[test]
+fn the_branch_selector_follows_the_repository() {
+    let ws = workspace();
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(args)
+            .current_dir(&ws.root)
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+    };
+    if !git(&["init", "-q", "-b", "main"]) {
+        eprintln!("git is not available: skipped");
+        return;
+    }
+    assert!(git(&[
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "start"
+    ]));
+    let mut h = opened(&ws);
+    wait_until(&mut h, "the repository", |app| {
+        app.ide
+            .vcs_repositories()
+            .iter()
+            .any(|r| r.revision.as_deref() == Some("main"))
+    });
+    frames(&mut h, 2);
+    let branch = h.get_by_role_and_label(Role::ComboBox, "Branches…");
+    assert_eq!(branch.accesskit_node().value().as_deref(), Some("main"));
+
+    assert!(git(&["checkout", "-q", "-b", "feature"]));
+    // The watcher sees the change; a refresh (as on window focus) makes it
+    // prompt.
+    h.state_mut().ide.vcs_refresh();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        frames(&mut h, 2);
+        let shown = h
+            .get_by_role_and_label(Role::ComboBox, "Branches…")
+            .accesskit_node()
+            .value()
+            .map(|v| v.to_string());
+        if shown.as_deref() == Some("feature") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the selector shows {shown:?}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // The status bar reads the same repository view.
+    h.get_by_label_contains("feature");
+
+    command(&mut h, "vcs.branches");
+    frames(&mut h, 2);
+    h.get_by_label("Create Branch…").click();
+    frames(&mut h, 3);
+    assert!(
+        matches!(
+            h.state().dialog,
+            Some(super::super::Dialog::VcsOperation(_))
+        ),
+        "the operation's form is open"
+    );
+    h.get_by_label_contains("Name (required)");
+    press(&mut h, Modifiers::NONE, Key::Escape);
+    frames(&mut h, 2);
+    assert!(h.query_by_label_contains("Name (required)").is_none());
 }

@@ -152,7 +152,15 @@ pub fn tasks_panel(ui: &mut egui::Ui, ide: &Ide, panel: &mut TasksPanel) -> Vec<
         .and_then(|c| c.project.clone());
     if let Some(project) = project {
         let stale = panel.toolchain.as_ref().is_none_or(|line| {
-            line.project != project || line.read_at.elapsed() > std::time::Duration::from_secs(5)
+            // A line read while the projects were being found again (a
+            // toolchain discovery finished) is incomplete: read it again
+            // soon rather than in 5 s.
+            let again = if line.text.is_empty() || line.candidates.is_empty() {
+                std::time::Duration::from_millis(250)
+            } else {
+                std::time::Duration::from_secs(5)
+            };
+            line.project != project || line.read_at.elapsed() > again
         });
         if stale {
             use ide_core::languages::provider::ToolchainStatus;
@@ -175,10 +183,12 @@ pub fn tasks_panel(ui: &mut egui::Ui, ide: &Ide, panel: &mut TasksPanel) -> Vec<
             });
         }
         if let Some(line) = &panel.toolchain {
+            // The status wraps on its own line: a long one (a missing
+            // toolchain's guidance) must not push the selector off screen.
+            if !line.text.is_empty() {
+                ui.add(egui::Label::new(egui::RichText::new(&line.text).weak()).wrap());
+            }
             ui.horizontal(|ui| {
-                if !line.text.is_empty() {
-                    ui.weak(&line.text);
-                }
                 if line.candidates.is_empty() && line.selected.is_none() {
                     return;
                 }
