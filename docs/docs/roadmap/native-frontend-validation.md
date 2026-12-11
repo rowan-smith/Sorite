@@ -26,7 +26,7 @@ Evidence for the [native frontend migration](./native-frontend-migration.md) ([A
 | NF-011 | Shell: rails, docks, tabs, splits, status bar, palette, quick open, menus | Done (gaps and pending verification listed; ADR 0040 amendment proposed) |
 | NF-012 | Explorer, file operations, local history | Done (real window pending, PV-9) |
 | NF-013 | Editor features and multi-caret correctness | Done (real window pending, PV-3, PV-6) |
-| NF-014 | Language features in the editor | Done (real window pending, PV-3, PV-6; rust-analyzer lenses with the Phase 3 owner) |
+| NF-014 | Language features in the editor | Done (real window pending, PV-3, PV-6) |
 | NF-015 to NF-029 | Views, parity, switch, hardening | Pending |
 
 ## Entry format
@@ -1192,7 +1192,7 @@ Structure is a registered right tool window on the shared bar, drawn with the sh
 
 ### Commands and outcomes
 
-Ubuntu 24.04.5 container, Linux 6.18 x86_64, rustc 1.97.0, rust-analyzer 1.97.0, Xvfb for the UI tests and screenshots. Run on 739418d plus the close-out changes (after merging the Phase 3 branch with NF-R14, NF-R15 and NF-R16).
+Ubuntu 24.04.5 container, Linux 6.18 x86_64, rustc 1.97.0, rust-analyzer 1.97.0, Xvfb for the UI tests and screenshots. Run on 739418d plus the close-out changes (after merging the Phase 3 branch with NF-R14, NF-R15 and NF-R16); the real-window check and the workbench and desktop tests repeated after merging the Phase 3 lens fix (462ea44).
 
 | Command | Outcome |
 |---|---|
@@ -1201,11 +1201,11 @@ Ubuntu 24.04.5 container, Linux 6.18 x86_64, rustc 1.97.0, rust-analyzer 1.97.0,
 | `cargo test -p ide-editor-view` | Pass |
 | `cargo test -p ide-workbench` | Pass: 170 (the inventory page regenerated once for the commands NF-R15 put in the context menu) |
 | `xvfb-run -a cargo test -p axiom-desktop` | Pass: 138, 4 ignored (the real-tool acceptance tests, as before) |
-| Real window against rust-analyzer (screenshots) | Hints, colours, occurrences, Structure, breadcrumbs and the context menu shown; no lenses from rust-analyzer (limitation) |
+| Real window against rust-analyzer (screenshots) | Hints, colours, occurrences, Structure, breadcrumbs and the context menu shown; after 462ea44, rust-analyzer's *implementations* lenses ("3 implementations") at the end of the struct lines |
 
 ### Screenshots
 
-Real window (Xvfb, 1600×1000, glow in software) with real rust-analyzer 1.97 on a small Cargo project: `nf014-structure-breadcrumbs-dark.png`, `nf014-context-menu-dark.png`, `nf014-inlay-hints-dark.png`, `nf014-structure-hints-light.png` in the project files (`unified-ui/`).
+Real window (Xvfb, 1600×1000, glow in software) with real rust-analyzer 1.97 on a small Cargo project: `nf014-structure-breadcrumbs-dark.png`, `nf014-context-menu-dark.png`, `nf014-inlay-hints-dark.png`, `nf014-structure-hints-light.png`, `nf014-lenses-dark.png` in the project files (`unified-ui/`).
 
 ### Pending verification
 
@@ -1213,7 +1213,7 @@ None added. Real windows, screen readers and input methods remain under PV-3, PV
 
 ### Limitations and unverified behaviour
 
-- rust-analyzer answers code lenses with an empty list: the language client declares none of the rust-analyzer commands it can carry out. Lenses are verified with the fake server only; the Phase 3 owner is looking into it.
+- rust-analyzer's *Run* and *Debug* lenses stay off: the client announces only `rust-analyzer.showReferences` (462ea44), so rust-analyzer sends its *implementations* and *references* lenses. Run and Debug lenses are a separate Phase 3 package.
 - Code lenses at the end of the line (see decisions).
 - Go to declaration has no core request.
 
