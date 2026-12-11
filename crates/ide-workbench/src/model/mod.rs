@@ -10,6 +10,7 @@
 //! package that replaces them; the ledger lists them.
 
 pub mod commands;
+pub mod components;
 pub mod events;
 pub mod explorer;
 pub mod files;

@@ -10,7 +10,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 **Native state:** *working* means the native application reaches it from the model or the core; *partial* means it is reached but drawn by the egui application's own older view or only part of it is there; *missing* means the native application has no entry point yet. Every registered command is also reached from the command palette, which becomes Search Everywhere's actions (UI-005).
 
-Totals: 117 working, 28 partial, 31 missing.
+Totals: 119 working, 26 partial, 31 missing.
 
 ## Commands
 
@@ -250,7 +250,7 @@ Totals: 117 working, 28 partial, 31 missing.
 | `AiPreview` | The exact request an AI action would send, shown before anything leaves the machine. | partial | Modal dialog: request preview | NF-020 | The egui app's own preview dialog |
 | `App` | The workbench shell (task 006): toolbar, activity bar, resizable sidebar, editor tabs, resizable bottom panel and status bar. | partial | The unified shell | UI-004, UI-005 | NF-011 shell on the model; toolbar, application menu and activity bars change in UI-004 and UI-005 |
 | `CommandPalette` | The command palette: every command the workbench or the core can run now, from the core's registry, filtered as you type (all words must match the title or id, in any order). | working | Search Everywhere: actions | UI-005 | The NF-011 picker |
-| `ContextMenu` | A small context menu: opens at the pointer (or under the focused element for the keyboard's menu key), moves with the arrow keys, runs with Enter and closes with Escape or a click elsewhere. | partial | Shared context menu component | UI-003 | Pointer and Shift+F10 on Explorer rows; tabs and status items pointer only |
+| `ContextMenu` | A small context menu: opens at the pointer (or under the focused element for the keyboard's menu key), moves with the arrow keys, runs with Enter and closes with Escape or a click elsewhere. | working | Shared context menu component | UI-003 | Secondary click at the pointer; Shift+F10 and the menu key below the focused control (rail buttons, editor and panel tabs, Explorer rows) |
 | `DebugPanel` | The Debug view: what can be debugged, the session's controls and state, the call stack, variables, watches, the debug console and predictions. | partial | Debugger dock | NF-017 | The egui app's own view |
 | `DeclarativeView` | A contributed view drawn by the page's own components from a capability's data (PF-010). | missing | Tool window drawn from a capability's data | NF-022 |  |
 | `DiffView` | Read-only comparisons, side by side or unified. | partial | Editor workspace: diff tab | NF-019 | Native compare dialog for disk and local-history copies only |
@@ -267,7 +267,7 @@ Totals: 117 working, 28 partial, 31 missing.
 | `QuickOpen` | Go to File (Ctrl+P): the core's quick-open list, ranked by the core's fuzzy match as you type. | working | Search Everywhere: files | UI-005 | The NF-011 picker |
 | `Review` | Review a change a language server proposed (a code action's edit) before anything is written. | partial | Modal dialog: review a change | NF-020, NF-024 | The egui app's own review dialog; file operations are not listed yet |
 | `SearchView` | Find in Files (Ctrl+Shift+F): the core searches the folders in the background with the shared ignore rules and limits, unsaved edits as edited; results stream in and are asked again on `searchChanged`. | partial | Left bar: Search tool window | NF-015 | The egui app's own view |
-| `Splitter` | A resize handle between two areas: drag with the pointer, or focus it and use the arrow keys (16 px a step, Home/End for the limits). | partial | Shared tool window splitter | UI-003 | Pointer only; no keyboard resize |
+| `Splitter` | A resize handle between two areas: drag with the pointer, or focus it and use the arrow keys (16 px a step, Home/End for the limits). | working | Shared tool window splitter | UI-003 | Pointer drag; focused handle takes arrows (16 a step), Shift+arrows (64), Home and End; named after its tool |
 | `TaskEditor` | The task editor: a new command, or changes to a task (its name, extra arguments, folder and environment). | partial | Run and debug configurations dialog | Phase 3 018 | The egui app's own task editor |
 | `TasksPanel` | The Tasks panel: the folder's tasks (from project discovery and the user's own commands), runs with their output, problems and test results, and the toolchain a project uses. | partial | Bottom dock: Run | NF-016 | The egui app's own view |
 | `TerminalPanel` | The Terminal panel. | partial | Bottom dock: Terminal | NF-016 | The egui app's own view |

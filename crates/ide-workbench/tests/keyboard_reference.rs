@@ -37,7 +37,15 @@ fn page() -> String {
          :::info[Where keys go]\n\
          A text field keeps its own keys, except for the command palette; the find bar also keeps find and replace. \
          Editing commands act on the editor only. A focused terminal keeps Ctrl+letter. A dialog keeps every key.\n\
-         :::\n",
+         :::\n\n\
+         ## Moving around the native workbench\n\n\
+         These keys belong to the controls themselves, not to commands, so they cannot be rebound.\n\n\
+         | Key | What it does |\n|---|---|\n\
+         | Tab, Shift+Tab | Next or previous control; inside a dialog, focus stays in the dialog and goes back where it was when the dialog closes |\n\
+         | F6 | Next region (docks, editor groups, status bar) |\n\
+         | Shift+F10, menu key | The focused control's context menu (rail buttons, editor and panel tabs, Explorer rows) |\n\
+         | Arrows on a splitter | Resize the panel by 16 points; Shift+arrows by 64; Home and End to its limits |\n\
+         | Escape | Close the menu, popup or dialog that is open |\n",
     );
     for (category, rows) in by_category {
         out.push_str(&format!(

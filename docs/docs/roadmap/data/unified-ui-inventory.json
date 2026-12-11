@@ -979,11 +979,11 @@
    "native_entry": ""
   },
   "ContextMenu": {
-   "native": "partial",
+   "native": "working",
    "place": "Shared context menu component",
    "package": "UI-003",
-   "note": "Pointer and Shift+F10 on Explorer rows; tabs and status items pointer only",
-   "native_entry": ""
+   "note": "Secondary click at the pointer; Shift+F10 and the menu key below the focused control (rail buttons, editor and panel tabs, Explorer rows)",
+   "native_entry": "components::context_menu"
   },
   "DebugPanel": {
    "native": "partial",
@@ -1098,11 +1098,11 @@
    "native_entry": ""
   },
   "Splitter": {
-   "native": "partial",
+   "native": "working",
    "place": "Shared tool window splitter",
    "package": "UI-003",
-   "note": "Pointer only; no keyboard resize",
-   "native_entry": ""
+   "note": "Pointer drag; focused handle takes arrows (16 a step), Shift+arrows (64), Home and End; named after its tool",
+   "native_entry": "components::panel_splitter"
   },
   "TaskEditor": {
    "native": "partial",

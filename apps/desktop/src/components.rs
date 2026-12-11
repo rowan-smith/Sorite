@@ -1,0 +1,909 @@
+//! Shared native components (UI-003): the pieces every view is built
+//! from, each with its keyboard and accessibility behaviour, drawn from
+//! the design tokens. Behaviour that can be tested without a window
+//! (overflow, splitter steps, virtualisation, states) is in
+//! `ide_workbench::model::components`; this module draws it and forwards
+//! input. Components hold no service logic: a control returns what the
+//! person did, and the view runs the command.
+//!
+//! Interaction rules, in one place:
+//! - Every control is reached with Tab and shows the token focus ring.
+//! - Icon-only controls carry an accessible name and a tooltip that names
+//!   the shortcut when there is one.
+//! - Escape closes a transient surface (menu, popup, dialog).
+//! - A dialog traps focus while open and gives it back when it closes.
+//! - Shift+F10 and the menu key open a focused control's context menu.
+//! - Hover, pressed, selected and disabled look the same everywhere.
+
+use eframe::egui::{self, Key, Modifiers, Role, Sense, WidgetInfo};
+use ide_workbench::model::components::{
+    self as model, Fit, GridWindow, Progress, SplitKey, Splitter, ViewState,
+};
+use ide_workbench::model::icons::Icon;
+
+use crate::{icons, style};
+
+/// Report a selected state to assistive technology (egui reports
+/// `WidgetInfo::selected` as toggled).
+pub fn mark_selected(ui: &egui::Ui, response: &egui::Response, selected: bool) {
+    ui.ctx()
+        .accesskit_node_builder(response.id, |b| b.set_selected(selected));
+}
+
+/// Draw the token focus ring around a focused control.
+pub fn focus_ring(ui: &egui::Ui, rect: egui::Rect, response: &egui::Response) {
+    if response.has_focus() {
+        let t = style::tokens(ui.ctx());
+        ui.painter().rect_stroke(
+            rect,
+            style::radius(t.shape.radius),
+            egui::Stroke::new(t.shape.focus_ring, style::colors(ui.ctx()).focus),
+            egui::StrokeKind::Inside,
+        );
+    }
+}
+
+/// Open the context menu of a focused control on Shift+F10 or the menu
+/// key. Use with `response.context_menu(..)`, which the pointer opens.
+pub fn context_menu_keys(ui: &egui::Ui, response: &egui::Response) -> bool {
+    if !response.has_focus() {
+        return false;
+    }
+    let pressed = ui.input_mut(|i| {
+        i.consume_key(Modifiers::SHIFT, Key::F10) | i.consume_key(Modifiers::NONE, Key::Menu)
+    });
+    if pressed {
+        egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(response));
+    }
+    pressed
+}
+
+/// A control's context menu: the pointer opens it at the pointer
+/// (secondary click), Shift+F10 and the menu key open it below the
+/// focused control.
+pub fn context_menu(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    add_contents: impl FnOnce(&mut egui::Ui),
+) {
+    let by_key_id = egui::Popup::default_response_id(response).with("by-key");
+    if context_menu_keys(ui, response) {
+        ui.ctx().data_mut(|d| d.insert_temp(by_key_id, true));
+    } else if response.secondary_clicked() {
+        ui.ctx().data_mut(|d| d.insert_temp(by_key_id, false));
+    }
+    let by_key = ui
+        .ctx()
+        .data(|d| d.get_temp::<bool>(by_key_id))
+        .unwrap_or(false);
+    let mut popup = egui::Popup::context_menu(response);
+    if by_key {
+        popup = popup.anchor(egui::PopupAnchor::ParentRect(response.rect));
+    }
+    popup.show(add_contents);
+}
+
+/// Keep arrow keys (and Escape, when asked) on a focused control instead
+/// of letting them move focus.
+fn keep_keys(ui: &egui::Ui, id: egui::Id, escape: bool) {
+    ui.memory_mut(|m| {
+        m.set_focus_lock_filter(
+            id,
+            egui::EventFilter {
+                horizontal_arrows: true,
+                vertical_arrows: true,
+                escape,
+                ..Default::default()
+            },
+        );
+    });
+}
+
+/// The header of a tool window: its title and a compact toolbar on the
+/// right, `panel_header` high.
+pub fn tool_window_header<R>(
+    ui: &mut egui::Ui,
+    title: &str,
+    toolbar: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let height = style::sizes(ui.ctx()).panel_header;
+    ui.allocate_ui_with_layout(
+        egui::vec2(ui.available_width(), height),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.strong(title.to_uppercase());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), toolbar)
+                .inner
+        },
+    )
+    .inner
+}
+
+/// An icon toggle (match case, pin, filter): a toggle button to a screen
+/// reader. Returns the response; `on` flips on click or Space.
+pub fn icon_toggle(ui: &mut egui::Ui, icon: Icon, name: &str, on: &mut bool) -> egui::Response {
+    let t = style::tokens(ui.ctx());
+    let c = style::colors(ui.ctx());
+    let side = t
+        .sizes
+        .icon_button
+        .min(ui.spacing().interact_size.y + t.spacing.s);
+    let (rect, mut response) = ui.allocate_exact_size(egui::vec2(side, side), Sense::click());
+    if response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+    let state = *on;
+    response.widget_info(|| WidgetInfo::selected(Role::Button, true, state, name));
+    let fill = if state {
+        Some(c.selection)
+    } else if response.hovered() {
+        Some(c.hover)
+    } else {
+        None
+    };
+    if let Some(fill) = fill {
+        ui.painter()
+            .rect_filled(rect, style::radius(t.shape.radius), fill);
+    }
+    focus_ring(ui, rect, &response);
+    let icon_side = t.sizes.icon.min(side);
+    icons::paint(
+        ui.painter(),
+        egui::Rect::from_center_size(rect.center(), egui::vec2(icon_side, icon_side)),
+        icon,
+        if state { c.accent } else { c.text },
+    );
+    response.on_hover_text(name)
+}
+
+/// A text toggle for options that have a conventional short label
+/// (`Aa`, `W`, `.*`), named in full for screen readers.
+pub fn text_toggle(ui: &mut egui::Ui, text: &str, name: &str, on: &mut bool) -> egui::Response {
+    let c = style::colors(ui.ctx());
+    let mut button =
+        egui::Button::new(egui::RichText::new(text).color(if *on { c.accent } else { c.text }))
+            .selected(*on)
+            .small();
+    if !*on {
+        button = button.frame(false);
+    }
+    let mut response = ui.add(button);
+    if response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+    let state = *on;
+    response.widget_info(|| WidgetInfo::selected(Role::Button, true, state, name));
+    response.on_hover_text(name)
+}
+
+/// A button of an activity bar: the tool's icon, its selected state and
+/// an optional count badge. A tab to a screen reader.
+pub fn activity_button(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    name: &str,
+    selected: bool,
+    badge: Option<&str>,
+) -> egui::Response {
+    let t = style::tokens(ui.ctx());
+    let c = style::colors(ui.ctx());
+    let side = t.sizes.activity_bar - t.spacing.m;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(side, side), Sense::click());
+    let label = match badge {
+        Some(b) => format!("{name} ({b})"),
+        None => name.to_owned(),
+    };
+    response.widget_info(|| WidgetInfo::labeled(Role::Tab, true, &label));
+    mark_selected(ui, &response, selected);
+    let fill = if response.is_pointer_button_down_on() {
+        Some(c.pressed)
+    } else if selected || response.hovered() || response.has_focus() {
+        Some(c.hover)
+    } else {
+        None
+    };
+    if let Some(fill) = fill {
+        ui.painter()
+            .rect_filled(rect, style::radius(t.shape.radius), fill);
+    }
+    if selected {
+        // The selected-tool indicator on the bar's outer edge.
+        let bar = egui::Rect::from_min_size(
+            egui::pos2(rect.left() - t.spacing.s, rect.top() + t.spacing.s),
+            egui::vec2(t.shape.indicator, rect.height() - 2.0 * t.spacing.s),
+        );
+        ui.painter().rect_filled(bar, 0.0, c.accent);
+    }
+    focus_ring(ui, rect, &response);
+    let icon_side = t.sizes.icon;
+    icons::paint(
+        ui.painter(),
+        egui::Rect::from_center_size(rect.center(), egui::vec2(icon_side, icon_side)),
+        icon,
+        if selected || response.hovered() {
+            c.strong
+        } else {
+            c.muted
+        },
+    );
+    if let Some(text) = badge {
+        let galley = ui.painter().layout_no_wrap(
+            text.to_owned(),
+            egui::TextStyle::Small.resolve(ui.style()),
+            c.on_accent,
+        );
+        let size = galley.size() + egui::vec2(t.spacing.s, 0.0);
+        let at = egui::Rect::from_min_size(
+            egui::pos2(rect.right() - size.x, rect.top()),
+            egui::vec2(size.x.max(size.y), size.y),
+        );
+        ui.painter()
+            .rect_filled(at, style::radius(t.shape.radius_large), c.accent);
+        ui.painter()
+            .galley(at.center() - galley.size() / 2.0, galley, c.on_accent);
+    }
+    response.on_hover_text(name)
+}
+
+/// An item of an overflowing toolbar.
+pub struct ToolItem<'a> {
+    pub icon: Icon,
+    pub name: &'a str,
+    /// Shortcut shown in the tooltip, if any.
+    pub shortcut: Option<&'a str>,
+    /// Higher stays visible longer when the toolbar is narrow.
+    pub priority: u8,
+    pub enabled: bool,
+}
+
+/// A row of icon buttons that moves its lowest-priority items into a
+/// "More" menu when it does not fit (nothing overlaps). Returns the index
+/// of the item chosen.
+pub fn toolbar(ui: &mut egui::Ui, id: &str, items: &[ToolItem<'_>]) -> Option<usize> {
+    let t = style::tokens(ui.ctx());
+    let side = t
+        .sizes
+        .icon_button
+        .min(ui.spacing().interact_size.y + t.spacing.s);
+    let gap = ui.spacing().item_spacing.x;
+    let fits: Vec<Fit> = items
+        .iter()
+        .map(|i| Fit {
+            width: side,
+            priority: i.priority,
+        })
+        .collect();
+    let layout = model::overflow(&fits, ui.available_width(), gap, side);
+    let mut chosen = None;
+    ui.horizontal(|ui| {
+        for &i in &layout.shown {
+            let item = &items[i];
+            let name = match item.shortcut {
+                Some(s) => format!("{} ({s})", item.name),
+                None => item.name.to_owned(),
+            };
+            if icons::button_enabled(ui, item.icon, &name, item.enabled).clicked() {
+                chosen = Some(i);
+            }
+        }
+        if !layout.hidden.is_empty() {
+            let more = icons::button(ui, Icon::More, &format!("More {id} actions"));
+            egui::Popup::menu(&more).show(|ui| {
+                for &i in &layout.hidden {
+                    let item = &items[i];
+                    if ui
+                        .add_enabled(item.enabled, egui::Button::new(item.name))
+                        .clicked()
+                    {
+                        chosen = Some(i);
+                        ui.close();
+                    }
+                }
+            });
+        }
+    });
+    chosen
+}
+
+/// The option toggles beside a search field.
+const OPTION_TOGGLES: f32 = 3.0; // not a size: a count
+
+/// Search options a search input offers.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SearchOptions {
+    pub case: bool,
+    pub word: bool,
+    pub regex: bool,
+}
+
+/// A search field with its option toggles. The field is named by `name`.
+pub fn search_input(
+    ui: &mut egui::Ui,
+    text: &mut String,
+    name: &str,
+    hint: &str,
+    options: &mut SearchOptions,
+) -> egui::Response {
+    ui.horizontal(|ui| {
+        let width = ui.available_width()
+            - OPTION_TOGGLES * (style::sizes(ui.ctx()).icon_button + ui.spacing().item_spacing.x);
+        let field = ui.add(
+            egui::TextEdit::singleline(text)
+                .hint_text(hint)
+                .desired_width(width.max(style::sizes(ui.ctx()).field_narrow)),
+        );
+        let field_name = name.to_owned();
+        field.widget_info(|| WidgetInfo::labeled(Role::SearchInput, true, &field_name));
+        text_toggle(ui, "Aa", "Match case", &mut options.case);
+        text_toggle(ui, "W", "Whole word", &mut options.word);
+        text_toggle(ui, ".*", "Use regular expression", &mut options.regex);
+        field
+    })
+    .inner
+}
+
+/// A view's loading, empty, error or unavailable state, centred, with its
+/// command as a button. Returns the command id when the person runs it.
+pub fn state(ui: &mut egui::Ui, state: &ViewState) -> Option<String> {
+    let c = style::colors(ui.ctx());
+    let mut run = None;
+    ui.vertical_centered(|ui| {
+        ui.add_space(style::spacing(ui.ctx()).xl);
+        let color = match state {
+            ViewState::Error { .. } => c.error,
+            ViewState::Unavailable { .. } => c.warning,
+            _ => c.muted,
+        };
+        if matches!(state, ViewState::Loading { .. }) {
+            ui.add(egui::Spinner::new());
+        }
+        let response =
+            ui.add(egui::Label::new(egui::RichText::new(state.message()).color(color)).wrap());
+        let announcement = state.announcement();
+        let role = match state {
+            ViewState::Error { .. } => Role::Alert,
+            _ => Role::Status,
+        };
+        response.widget_info(|| WidgetInfo::labeled(role, true, &announcement));
+        if let Some(action) = state.action()
+            && ui.button(&action.label).clicked()
+        {
+            run = Some(action.command.clone());
+        }
+    });
+    run
+}
+
+/// Progress: a bar when the fraction is known, a spinner otherwise, and
+/// a Cancel button when it can be cancelled. Returns the cancel command
+/// when pressed.
+pub fn progress(ui: &mut egui::Ui, progress: &Progress) -> Option<String> {
+    let mut cancel = None;
+    ui.horizontal(|ui| {
+        let announcement = progress.announcement();
+        let response = match progress.fraction {
+            Some(f) => ui.add(
+                egui::ProgressBar::new(f.clamp(0.0, 1.0))
+                    .desired_width(style::sizes(ui.ctx()).field_narrow)
+                    .text(&progress.title),
+            ),
+            None => {
+                let r = ui.add(egui::Spinner::new());
+                ui.label(&progress.title);
+                r
+            }
+        };
+        let value = progress.fraction.map(f64::from);
+        response.widget_info(|| {
+            let mut info = WidgetInfo::labeled(Role::ProgressIndicator, true, &announcement);
+            info.value = value;
+            info
+        });
+        if let Some(action) = &progress.cancel
+            && ui.small_button(&action.label).clicked()
+        {
+            cancel = Some(action.command.clone());
+        }
+    });
+    cancel
+}
+
+/// How serious a notification is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Level {
+    Info,
+    Warning,
+    Error,
+}
+
+/// One notification: an icon by level, the text, its action buttons and
+/// a dismiss button. Returns `Some(Some(i))` for action `i`, `Some(None)`
+/// for dismiss.
+pub fn notification(
+    ui: &mut egui::Ui,
+    level: Level,
+    text: &str,
+    actions: &[&str],
+) -> Option<Option<usize>> {
+    let c = style::colors(ui.ctx());
+    let (icon, color, kind) = match level {
+        Level::Info => (Icon::Info, c.accent, "Information"),
+        Level::Warning => (Icon::Alert, c.warning, "Warning"),
+        Level::Error => (Icon::Alert, c.error, "Error"),
+    };
+    let mut out = None;
+    egui::Frame::popup(ui.style()).show(ui, |ui| {
+        ui.set_max_width(style::sizes(ui.ctx()).popup);
+        ui.horizontal(|ui| {
+            let side = style::sizes(ui.ctx()).icon;
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(side, side), Sense::hover());
+            icons::paint(ui.painter(), rect, icon, color);
+            let message = ui.add(egui::Label::new(text).wrap());
+            let announcement = format!("{kind}: {text}");
+            let role = if level == Level::Error {
+                Role::Alert
+            } else {
+                Role::Status
+            };
+            message.widget_info(|| WidgetInfo::labeled(role, true, &announcement));
+            if icons::button(ui, Icon::Close, "Dismiss notification").clicked() {
+                out = Some(None);
+            }
+        });
+        if !actions.is_empty() {
+            ui.horizontal(|ui| {
+                for (i, a) in actions.iter().enumerate() {
+                    if ui.button(*a).clicked() {
+                        out = Some(Some(i));
+                    }
+                }
+            });
+        }
+    });
+    out
+}
+
+/// What a dialog's frame reports.
+pub struct DialogResponse<R> {
+    pub inner: R,
+    /// Escape was pressed while it was the top dialog: close it.
+    pub escape: bool,
+}
+
+/// A modal dialog: a header with the title, the body, and a footer of
+/// buttons on the right. Focus is trapped inside while it is open (egui's
+/// modal layer) and given back by [`DialogFocus`] when it closes.
+pub fn dialog<R>(
+    ctx: &egui::Context,
+    id: egui::Id,
+    title: &str,
+    body: impl FnOnce(&mut egui::Ui) -> R,
+    footer: impl FnOnce(&mut egui::Ui),
+) -> DialogResponse<R> {
+    let modal = egui::Modal::new(id).show(ctx, |ui| {
+        ui.set_width(style::sizes(ui.ctx()).dialog);
+        let heading = ui.heading(title);
+        let title = title.to_owned();
+        heading.widget_info(|| WidgetInfo::labeled(Role::Heading, true, &title));
+        ui.add_space(style::spacing(ui.ctx()).s);
+        let inner = body(ui);
+        ui.add_space(style::spacing(ui.ctx()).m);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), footer);
+        inner
+    });
+    let escape = modal.is_top_modal
+        && !modal.any_popup_open
+        && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+    DialogResponse {
+        inner: modal.inner,
+        escape,
+    }
+}
+
+/// Where focus was before a dialog opened, to give it back on close.
+#[derive(Debug, Default)]
+pub struct DialogFocus {
+    before: Option<egui::Id>,
+    open: bool,
+    /// Frames left to give focus back: egui keeps the closed dialog's
+    /// modal layer for one more frame and refuses focus beneath it.
+    restoring: u8,
+}
+
+impl DialogFocus {
+    /// Call it every frame before the dialogs draw: while none is open it
+    /// remembers the focused widget (opening a modal drops focus beneath
+    /// it); when one closes it gives focus back.
+    pub fn track(&mut self, ctx: &egui::Context, open: bool) {
+        if self.open && !open {
+            self.restoring = 2;
+        }
+        self.open = open;
+        if open {
+            self.restoring = 0;
+            return;
+        }
+        if self.restoring > 0 {
+            self.restoring -= 1;
+            if let Some(id) = self.before {
+                ctx.memory_mut(|m| m.request_focus(id));
+            }
+            return;
+        }
+        self.before = ctx.memory(|m| m.focused());
+    }
+}
+
+/// A labelled row of a settings page.
+fn setting_row<R>(ui: &mut egui::Ui, label: &str, control: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.horizontal(|ui| {
+        let width = style::sizes(ui.ctx()).field_narrow;
+        let (rect, _) = ui.allocate_exact_size(
+            egui::vec2(width, ui.spacing().interact_size.y),
+            Sense::hover(),
+        );
+        ui.painter().text(
+            egui::pos2(rect.left(), rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            label,
+            egui::TextStyle::Body.resolve(ui.style()),
+            ui.visuals().text_color(),
+        );
+        control(ui)
+    })
+    .inner
+}
+
+/// A switch setting.
+pub fn setting_toggle(ui: &mut egui::Ui, label: &str, value: &mut bool) -> egui::Response {
+    setting_row(ui, label, |ui| {
+        let r = ui.add(egui::Checkbox::without_text(value));
+        let (name, on) = (label.to_owned(), *value);
+        r.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, on, &name));
+        r
+    })
+}
+
+/// A choice from a list.
+pub fn setting_select(
+    ui: &mut egui::Ui,
+    label: &str,
+    value: &mut usize,
+    options: &[&str],
+) -> egui::Response {
+    setting_row(ui, label, |ui| {
+        let current = options.get(*value).copied().unwrap_or_default();
+        let combo = egui::ComboBox::from_id_salt(("setting", label))
+            .selected_text(current)
+            .width(style::sizes(ui.ctx()).field)
+            .show_index(ui, value, options.len(), |i| options[i]);
+        let name = label.to_owned();
+        combo.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, &name));
+        combo
+    })
+}
+
+/// A number in a range.
+pub fn setting_number(
+    ui: &mut egui::Ui,
+    label: &str,
+    value: &mut f64,
+    range: std::ops::RangeInclusive<f64>,
+) -> egui::Response {
+    setting_row(ui, label, |ui| {
+        let r = ui.add(egui::DragValue::new(value).range(range));
+        let name = label.to_owned();
+        let v = *value;
+        r.widget_info(|| {
+            let mut info = WidgetInfo::labeled(Role::SpinButton, true, &name);
+            info.value = Some(v);
+            info
+        });
+        r
+    })
+}
+
+/// A line of text.
+pub fn setting_text(ui: &mut egui::Ui, label: &str, value: &mut String) -> egui::Response {
+    setting_row(ui, label, |ui| {
+        let r =
+            ui.add(egui::TextEdit::singleline(value).desired_width(style::sizes(ui.ctx()).field));
+        let name = label.to_owned();
+        r.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, &name));
+        r
+    })
+}
+
+/// A path with a Browse button. Returns true when Browse was pressed (the
+/// view opens the native picker: components never touch the disk).
+pub fn setting_path(ui: &mut egui::Ui, label: &str, value: &mut String) -> bool {
+    setting_row(ui, label, |ui| {
+        let r =
+            ui.add(egui::TextEdit::singleline(value).desired_width(style::sizes(ui.ctx()).field));
+        let name = label.to_owned();
+        r.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, &name));
+        ui.button("Browse…").clicked()
+    })
+}
+
+/// A list of strings: each with a remove button, and an Add button.
+/// Holds at most `max` entries (a stated bound).
+pub fn setting_list(ui: &mut egui::Ui, label: &str, values: &mut Vec<String>, max: usize) {
+    ui.label(label);
+    let mut remove = None;
+    for (i, v) in values.iter_mut().enumerate() {
+        ui.horizontal(|ui| {
+            let r =
+                ui.add(egui::TextEdit::singleline(v).desired_width(style::sizes(ui.ctx()).field));
+            let name = format!("{label} {}", i + 1);
+            r.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, &name));
+            if icons::button(ui, Icon::Minus, &format!("Remove {label} {}", i + 1)).clicked() {
+                remove = Some(i);
+            }
+        });
+    }
+    if let Some(i) = remove {
+        values.remove(i);
+    }
+    if values.len() < max && icons::button(ui, Icon::Plus, &format!("Add to {label}")).clicked() {
+        values.push(String::new());
+    }
+}
+
+/// A key binding: shows the binding; while focused, the next key press
+/// (with its modifiers) becomes the binding, Escape leaves it as it was
+/// and Delete clears it. Tab still moves focus. Returns true when the
+/// binding changed.
+pub fn key_binding(ui: &mut egui::Ui, label: &str, binding: &mut Option<String>) -> bool {
+    setting_row(ui, label, |ui| {
+        let shown = binding.clone().unwrap_or_else(|| "Not set".into());
+        let response = ui.add(
+            egui::Button::new(shown).min_size(egui::vec2(style::sizes(ui.ctx()).field_narrow, 0.0)),
+        );
+        if response.clicked() {
+            response.request_focus();
+        }
+        let mut changed = false;
+        if response.has_focus() {
+            keep_keys(ui, response.id, true);
+            let pressed = ui.input(|i| {
+                i.events.iter().find_map(|e| match e {
+                    egui::Event::Key {
+                        key,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } if !matches!(key, Key::Tab) => Some((*key, *modifiers)),
+                    _ => None,
+                })
+            });
+            if let Some((key, m)) = pressed {
+                match key {
+                    Key::Escape => response.surrender_focus(),
+                    Key::Delete | Key::Backspace if m.is_none() => {
+                        changed = binding.take().is_some();
+                    }
+                    _ => {
+                        let new = model::binding(m.ctrl, m.alt, m.shift, m.mac_cmd, key.name());
+                        if new.is_some() && new != *binding {
+                            *binding = new;
+                            changed = true;
+                        }
+                    }
+                }
+                ui.input_mut(|i| i.consume_key(m, key));
+            }
+        }
+        let name = format!("{label}: {}", binding.as_deref().unwrap_or("not set"));
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+        response.on_hover_text("Focus and press keys to change; Delete clears; Escape keeps it");
+        changed
+    })
+}
+
+/// Which way a panel grows from its splitter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Grows {
+    /// A left panel: the splitter is on its right edge.
+    Right,
+    /// A right panel.
+    Left,
+    /// A bottom panel: the splitter is on its top edge.
+    Up,
+}
+
+/// A keyboard handle for a splitter: a focusable strip on the panel's
+/// edge (the pointer still drags egui's own handle). Arrows move it by a
+/// step, Shift+arrows by a large step, Home and End to the range's ends.
+/// Returns the new size.
+pub fn splitter(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    name: &str,
+    panel: egui::Rect,
+    grows: Grows,
+    split: Splitter,
+) -> Option<f32> {
+    let grip = style::sizes(ui.ctx()).splitter;
+    let rect = match grows {
+        Grows::Right => egui::Rect::from_x_y_ranges(
+            panel.right() - grip / 2.0..=panel.right() + grip / 2.0,
+            panel.y_range(),
+        ),
+        Grows::Left => egui::Rect::from_x_y_ranges(
+            panel.left() - grip / 2.0..=panel.left() + grip / 2.0,
+            panel.y_range(),
+        ),
+        Grows::Up => egui::Rect::from_x_y_ranges(
+            panel.x_range(),
+            panel.top() - grip / 2.0..=panel.top() + grip / 2.0,
+        ),
+    };
+    let response = ui.interact(rect, id, Sense::FOCUSABLE);
+    let value = f64::from(split.percent());
+    let label = name.to_owned();
+    response.widget_info(|| {
+        let mut info = WidgetInfo::labeled(Role::Splitter, true, &label);
+        info.value = Some(value);
+        info
+    });
+    if response.has_focus() {
+        ui.painter()
+            .rect_filled(rect, 0.0, style::colors(ui.ctx()).focus);
+    }
+    split_keys(ui, &response, grows, split)
+}
+
+/// Keyboard for the resize handle egui draws on a panel's edge (it is
+/// already a focusable, pointer-draggable splitter in the accessibility
+/// tree): name it after the panel and move it with the keys of
+/// [`splitter`]. `panel_id` is the panel's id (its `PanelState` key).
+pub fn panel_splitter(
+    ui: &egui::Ui,
+    panel_id: egui::Id,
+    name: &str,
+    grows: Grows,
+    split: Splitter,
+) -> Option<f32> {
+    // egui's own id for a panel's resize handle.
+    let handle = panel_id.with("__resize");
+    let label = name.to_owned();
+    ui.ctx()
+        .accesskit_node_builder(handle, |node| node.set_label(label));
+    let response = ui.ctx().read_response(handle)?;
+    if response.has_focus() {
+        let t = style::tokens(ui.ctx());
+        ui.painter().rect_stroke(
+            response.rect,
+            0.0,
+            egui::Stroke::new(t.shape.focus_ring, style::colors(ui.ctx()).focus),
+            egui::StrokeKind::Inside,
+        );
+    }
+    split_keys(ui, &response, grows, split)
+}
+
+fn split_keys(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    grows: Grows,
+    split: Splitter,
+) -> Option<f32> {
+    if !response.has_focus() {
+        return None;
+    }
+    keep_keys(ui, response.id, false);
+    let (grow, shrink) = match grows {
+        Grows::Right => (Key::ArrowRight, Key::ArrowLeft),
+        Grows::Left => (Key::ArrowLeft, Key::ArrowRight),
+        Grows::Up => (Key::ArrowUp, Key::ArrowDown),
+    };
+    let key = ui.input_mut(|i| {
+        // Shift first: a plain key also matches with Shift held.
+        [
+            (Modifiers::SHIFT, grow, SplitKey::GrowMore),
+            (Modifiers::SHIFT, shrink, SplitKey::ShrinkMore),
+            (Modifiers::NONE, grow, SplitKey::Grow),
+            (Modifiers::NONE, shrink, SplitKey::Shrink),
+            (Modifiers::NONE, Key::Home, SplitKey::Min),
+            (Modifiers::NONE, Key::End, SplitKey::Max),
+        ]
+        .into_iter()
+        .find_map(|(m, k, s)| i.consume_key(m, k).then_some(s))
+    });
+    key.map(|k| split.key(k))
+}
+
+/// A virtualised read-only grid (results, tables): a header row and only
+/// the cells in view are built, whatever the number of rows. Arrow keys
+/// move the current cell while the grid has focus. Returns the current
+/// cell.
+pub fn grid(
+    ui: &mut egui::Ui,
+    id: &str,
+    columns: &[(&str, f32)],
+    rows: usize,
+    current: &mut (usize, usize),
+    mut cell: impl FnMut(usize, usize) -> String,
+) {
+    let t = style::tokens(ui.ctx());
+    let c = style::colors(ui.ctx());
+    let row_h = t.sizes.row;
+    let widths: Vec<f32> = columns.iter().map(|(_, w)| *w).collect();
+    let total_w: f32 = widths.iter().sum();
+    let focus = ui.interact(
+        ui.available_rect_before_wrap(),
+        ui.make_persistent_id(("grid", id)),
+        Sense::FOCUSABLE,
+    );
+    let name = format!("{id}: {rows} rows, {} columns", columns.len());
+    focus.widget_info(|| WidgetInfo::labeled(Role::Grid, true, &name));
+    if focus.has_focus() {
+        keep_keys(ui, focus.id, false);
+    }
+    if focus.has_focus() && rows > 0 && !columns.is_empty() {
+        ui.input_mut(|i| {
+            if i.consume_key(Modifiers::NONE, Key::ArrowDown) {
+                current.0 = (current.0 + 1).min(rows - 1);
+            }
+            if i.consume_key(Modifiers::NONE, Key::ArrowUp) {
+                current.0 = current.0.saturating_sub(1);
+            }
+            if i.consume_key(Modifiers::NONE, Key::ArrowRight) {
+                current.1 = (current.1 + 1).min(columns.len() - 1);
+            }
+            if i.consume_key(Modifiers::NONE, Key::ArrowLeft) {
+                current.1 = current.1.saturating_sub(1);
+            }
+        });
+    }
+    // Header.
+    ui.horizontal(|ui| {
+        for (title, w) in columns {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(*w, row_h), Sense::hover());
+            ui.painter().text(
+                rect.left_center() + egui::vec2(t.spacing.s, 0.0),
+                egui::Align2::LEFT_CENTER,
+                title,
+                egui::TextStyle::Body.resolve(ui.style()),
+                c.strong,
+            );
+        }
+    });
+    egui::ScrollArea::both()
+        .id_salt(("grid", id))
+        .auto_shrink(false)
+        .show_viewport(ui, |ui, viewport| {
+            ui.set_min_size(egui::vec2(total_w, row_h * rows as f32));
+            let window = GridWindow::new(
+                (viewport.min.x, viewport.min.y),
+                (viewport.width(), viewport.height()),
+                row_h,
+                rows,
+                &widths,
+            );
+            let origin = ui.min_rect().min;
+            let x0: f32 = widths[..window.columns.start].iter().sum();
+            for r in window.rows.clone() {
+                let mut x = x0;
+                for col in window.columns.clone() {
+                    let rect = egui::Rect::from_min_size(
+                        origin + egui::vec2(x, r as f32 * row_h),
+                        egui::vec2(widths[col], row_h),
+                    );
+                    if (r, col) == *current {
+                        ui.painter().rect_filled(rect, 0.0, c.selection);
+                    }
+                    let text = cell(r, col);
+                    let label = ui.put(
+                        rect.shrink2(egui::vec2(t.spacing.s, 0.0)),
+                        egui::Label::new(egui::RichText::new(text).color(c.text)).truncate(),
+                    );
+                    let _ = label;
+                    x += widths[col];
+                }
+            }
+        });
+}

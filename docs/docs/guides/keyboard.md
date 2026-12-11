@@ -12,6 +12,18 @@ The default shortcuts of every command that has one, as both workbenches resolve
 A text field keeps its own keys, except for the command palette; the find bar also keeps find and replace. Editing commands act on the editor only. A focused terminal keeps Ctrl+letter. A dialog keeps every key.
 :::
 
+## Moving around the native workbench
+
+These keys belong to the controls themselves, not to commands, so they cannot be rebound.
+
+| Key | What it does |
+|---|---|
+| Tab, Shift+Tab | Next or previous control; inside a dialog, focus stays in the dialog and goes back where it was when the dialog closes |
+| F6 | Next region (docks, editor groups, status bar) |
+| Shift+F10, menu key | The focused control's context menu (rail buttons, editor and panel tabs, Explorer rows) |
+| Arrows on a splitter | Resize the panel by 16 points; Shift+arrows by 64; Home and End to its limits |
+| Escape | Close the menu, popup or dialog that is open |
+
 ## AI
 
 | Command | Windows and Linux | macOS | Id |

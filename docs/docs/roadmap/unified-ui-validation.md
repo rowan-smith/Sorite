@@ -196,3 +196,56 @@ Not re-run. UI-002 changes colours and a few sizes and adds an icon cache built 
 - Sorite Light was checked by its contrast table and the light scene snapshot only, not by a screenshot review.
 - The toolbar mark and the about text come with the toolbar in UI-005.
 - The older views' own layouts (debug, tasks, AI) use the tokens now. They are redrawn in their view packages.
+
+## UI-003: Shared native components and interaction rules
+
+### Changed files
+
+- `crates/ide-workbench/src/model/components.rs` (new): `ViewState` and `Action`, toolbar `overflow` by priority, `Splitter` with `SplitKey` (16-point steps, as the WebView's `Splitter.tsx`; 64 with Shift), `visible` and `GridWindow` (bounded virtualisation, at most 512 rows or columns a frame), `Progress`, `badge`, key-binding spelling.
+- `apps/desktop/src/components.rs` (new): every component of the [component table](../architecture/native-frontend.md#shared-components-and-interaction-rules) and the interaction rules; `DialogFocus`.
+- `apps/desktop/src/gallery.rs` (new) and `axiom --gallery` (debug builds only); `apps/desktop/src/components_tests.rs` (9 tests, 4 snapshots `apps/desktop/snapshots/gallery-{dark,light}-{1,2}x.scene`).
+- The shell uses the components: activity-bar buttons, tool window headers, the tab close button as an icon button, context menus from the keyboard on rail buttons and editor and panel tabs, the docks' resize handles named and moved by keys, and every dialog gives focus back when it closes.
+- `style.rs`: buttons show a quiet fill at rest (`badge` role), so a button is visibly a button.
+- Docs: [native frontend](../architecture/native-frontend.md#shared-components-and-interaction-rules), [keyboard reference](../guides/keyboard.md#moving-around-the-native-workbench) (new section, generated), limitations, inventory.
+
+### Decisions
+
+- **egui's own resize handle is the splitter.** egui 0.38 already exposes a dock's handle as a focusable *Resize panel* splitter. A second handle would announce two splitters for one edge, so the component names egui's handle after its tool (*Resize Explorer*) and gives it the keys.
+- **Keyboard context menus open below the control.** egui's context menu opens at the pointer, which a keyboard user may not have. `components::context_menu` remembers how the menu was opened and anchors it to the control when a key opened it.
+- **Focus back after a dialog.** egui drops focus beneath a modal and refuses focus for one frame after it closes. `DialogFocus` remembers the focused widget while no dialog is open and asks for it back for two frames after one closes.
+- **Arrow keys on controls.** egui moves focus with the arrows unless a focused control locks them, which takes effect from its second focused frame. Splitters, the grid and the key-binding control lock them.
+- **The gallery is a developer page.** Its data is made up and never reaches a workspace; the flag is refused in release builds.
+- **Not built, because the inventory does not need them yet:** a settings page layout (NF-023), a tests tree (Phase 3 026) and a database result grid (P4-028). The grid component covers results and tables when those views arrive.
+- **Already built and reused:** the editor tab strip (NF-011) is unchanged. It keeps its current height rather than the 36 points of U4, and gets the reference's height and look in UI-004 with the shell retrofit. The explorer's virtualised tree (NF-012) is unchanged.
+
+### Requirement to evidence
+
+| Requirement | Evidence |
+|---|---|
+| Components in the model and drawn in `apps/desktop` | `model/components.rs` (7 unit tests); `components.rs` |
+| Loading, empty, error and unavailable states | `ViewState`; `every_component_is_named_for_assistive_technology` (alert and status roles) |
+| Focus ring, tooltips with shortcut, consistent states | `focus_ring`, `icons::button`; toolbar names include the shortcut |
+| Escape closes; modal focus trapped and restored | `a_dialog_keeps_focus_inside_and_gives_it_back` |
+| Menu key and Shift+F10 | `shift_f10_and_the_menu_key_open_a_context_menu`, `a_focused_tab_opens_its_menu_from_the_keyboard` |
+| Splitters by pointer and keyboard | `a_splitter_moves_with_the_keyboard`, `a_dock_resizes_from_the_keyboard` |
+| Small windows: overflow by priority, nothing overlaps | `overflow` unit test; `a_narrow_toolbar_moves_low_priority_items_into_a_menu` |
+| Toggles and settings controls by keyboard | `toggles_work_from_the_keyboard_and_report_their_state`, `a_key_binding_is_captured_cleared_and_kept_on_escape` |
+| Cost proportional to visible rows at a million | `virtualisation_costs_what_is_visible_at_a_million_rows`, `a_grid_draws_only_the_cells_in_view`, `a_grid_of_a_million_rows_builds_only_what_is_in_view` |
+| Gallery in both themes at 100 and 200 per cent | `the_gallery_scene_in_both_themes_and_two_scales` |
+| Every control named | `assert_every_control_named` over the gallery and the shell |
+
+Inventory lines closed: `ContextMenu` and `Splitter` (partial to working). The NF-011 open gaps for keyboard splitters and menu-key context menus are closed.
+
+### Checks run
+
+`cargo clippy -p axiom-desktop -p ide-workbench --all-targets` is clean. `xvfb-run -a cargo test -p axiom-desktop` gives 94 passed and 4 ignored. `cargo test -p ide-workbench` passes. The gallery was checked in a real window under Xvfb by screenshot only.
+
+### Measurements
+
+Not re-run. The shell's frame gains one memory lookup per dock (its handle) and nothing per row. The gallery is not part of the application's paths. The next comparison against the [UI-001 baseline](#ui-001-baseline) is at UI-008.
+
+### Pending verification and limitations
+
+- The platform accessibility tree check (`a11y_tree_check.py`) runs in CI on the editor, not on the gallery. The gallery's tree is checked through AccessKit in the tests only.
+- Explorer rows still open their menu through their own key handling at the pointer's place. They move to `components::context_menu` when the Explorer is retrofitted (UI-007).
+- The older views (Search, Problems, Tasks, Terminal, Debug, AI) do not use the components yet. Their view packages and UI-007 move them.
