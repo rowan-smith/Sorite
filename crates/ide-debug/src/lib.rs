@@ -15,14 +15,14 @@ pub use breakpoints::{
     BreakpointOptions, DataAccess, DataBreakpoint, FunctionBreakpoint, FunctionBreakpointStatus,
     InitialBreakpoints, SourceBreakpoint,
 };
-pub use connection::AdapterCommand;
+pub use connection::{AdapterCommand, Transport};
 pub use native::{
     DisassemblyState, DisassemblyView, Instruction, InstructionStep, MAX_INSTRUCTIONS,
     MAX_MEMORY_READ, MemoryState, MemoryView,
 };
 pub use session::{
-    Breakpoint, Capabilities, Children, ConsoleLine, ExceptionInfo, Frame, FrameHint, LaunchSpec,
-    Limits, LoadedSource, ObservedValue, ProcessInfo, Provenance, RequestKind, Scope, Session,
-    SessionError, SessionEvent, SessionState, SourceText, StopInfo, StopSnapshot, Thread, Variable,
-    Watch, WatchResult,
+    Breakpoint, Capabilities, ChildRequest, Children, ConsoleLine, ExceptionInfo, Frame, FrameHint,
+    LaunchSpec, Limits, LoadedSource, ObservedValue, ProcessInfo, Provenance, RequestKind, Scope,
+    Session, SessionError, SessionEvent, SessionState, SourceText, StopInfo, StopSnapshot, Thread,
+    Variable, Watch, WatchResult,
 };

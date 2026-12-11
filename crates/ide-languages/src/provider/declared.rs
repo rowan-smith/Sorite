@@ -185,6 +185,7 @@ impl LanguageProvider for DeclaredAdapter {
             arguments,
             cwd,
             locals_without_side_effects: false,
+            transport: ide_language_api::provider::AdapterTransport::Stdio,
         })
     }
 }

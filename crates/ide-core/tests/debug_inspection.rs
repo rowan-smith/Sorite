@@ -75,6 +75,7 @@ fn plan(f: &Fixture, flags: &[&str]) -> LaunchPlan {
         arguments: serde_json::json!({ "program": f.program }),
         cwd: f.root.clone(),
         locals_without_side_effects: false,
+        transport: ide_core::languages::provider::AdapterTransport::Stdio,
     }
 }
 
@@ -194,5 +195,31 @@ fn memory_disassembly_and_instruction_steps_of_native_code() {
     f.ide.debug_stop();
     poll_until(&mut f.ide, "the end", |ide| {
         ide.debug_session().is_none_or(|s| !s.state().is_live())
+    });
+}
+
+#[test]
+fn an_adapter_servers_child_session_is_debugged_and_stopped_with_its_parent() {
+    use ide_core::languages::provider::AdapterTransport;
+    let mut f = fixture("a = 1\nb = 2\nc = 3\n");
+    f.ide.toggle_breakpoint(&f.program, 2).unwrap();
+    let mut plan = plan(&f, &["--server", "--child"]);
+    plan.transport = AdapterTransport::Server;
+    let parent = f.ide.start_debugging(plan, "fake").unwrap();
+    // The child joins the parent's server and stops at the breakpoint.
+    assert_eq!(next_stop(&mut f.ide).map(|s| s.0), Some(2));
+    let sessions = f.ide.debug_sessions();
+    assert_eq!(sessions.len(), 2);
+    let child = sessions.iter().find(|s| s.parent == Some(parent)).unwrap();
+    assert!(child.focused);
+    assert_eq!(child.label, "fake › child");
+    assert_eq!(
+        f.ide.debug_session_by_id(parent).unwrap().state(),
+        &SessionState::Running
+    );
+    // Stopping the parent stops the child.
+    f.ide.debug_stop_session(parent);
+    poll_until(&mut f.ide, "both ended", |ide| {
+        ide.debug_sessions().iter().all(|s| !s.state.is_live())
     });
 }
