@@ -184,6 +184,14 @@ The project is AGPL-3.0-or-later with a contributor agreement and commercial rel
 
 The owner has recorded all seven questions for later review. What each answer would change technically (which candidates suit proprietary extensions, whether the Wasmtime licence needs an exception, where samples live) is tabled in the [runtime evaluation](../../roadmap/extension-runtime-evaluation.md#licensing-questions-and-what-each-answer-changes); no answer is assumed. The design objective is an ecosystem that can include open-source and proprietary extensions and a separately usable SDK where legally appropriate; that is an objective, not a commitment, and no SDK licence is selected without separate approval.
 
+## Follow-ups before production acceptance
+
+Recorded by the owner at the [PF-016 checkpoint](../../roadmap/phase-3a-validation.md#owner-decisions-2026-12-11); each needs an explicit resolution before production acceptance. Workspace trust, permission and approval boundaries stay as they are meanwhile.
+
+1. **Executable identity.** Declared adapters are identified by a SHA-256 of files up to 4 MiB and otherwise by size and modification time (PF-014). Replace the size-and-time fallback with stronger identity verification appropriate to the threat model.
+2. **Extension provenance.** Verify the provenance of a whole extension package, not only its manifest.
+3. **Contract major versions.** `ProviderHeader::admit` admits a provider at any version no newer than the host's. Review compatibility across major contract versions instead of assuming an older major is compatible.
+
 ## Residual risks stated plainly
 
 - Until an OS sandbox or capability runtime exists, any extension that runs code and any declared adapter has the user's privileges. Consent and supervision reduce the risk; they do not remove it.

@@ -5,9 +5,9 @@ sidebar_label: Phase 3A (platform foundations)
 
 # Phase 3A: platform foundations
 
-:::info[Status: all packages done; PF-016 checkpoint awaiting the owner's review (2026-12-11)]
+:::info[Status: complete; PF-016 checkpoint approved 2026-12-11, subject to green extended CI]
 
-The owner approved Phase 3A on 2026-12-10, accepted ADRs 0050 to 0054 and 0058, and accepted 0055 to 0057 at the 013E checkpoint; Stage B was approved on 2026-12-11. PF-001 to PF-015 are done and the [PF-016 checkpoint](./phase-3a-validation.md#pf-016-phase-3a-checkpoint) compares the result with the baseline. Phase 3 018 waits for the owner. No executable extension runtime, remote transport, external AI protocol or SDK licence may be selected without separate approval. Specification: [platform foundations](../architecture/platform/overview.md). Queue: `/next-impl/platform-foundations/`.
+The owner approved Phase 3A on 2026-12-10, accepted ADRs 0050 to 0054 and 0058, and accepted 0055 to 0057 at the 013E checkpoint; Stage B was approved on 2026-12-11. PF-001 to PF-015 are done and the [PF-016 checkpoint](./phase-3a-validation.md#pf-016-phase-3a-checkpoint) compares the result with the baseline. The owner approved it on 2026-12-11 ([decisions](./phase-3a-validation.md#owner-decisions-2026-12-11)): Phase 3 018 and the dependent native frontend packages proceed once extended CI is green. No executable extension runtime, remote transport, external AI protocol or SDK licence may be selected without separate approval. Specification: [platform foundations](../architecture/platform/overview.md). Queue: `/next-impl/platform-foundations/`.
 
 :::
 
