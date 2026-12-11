@@ -84,3 +84,7 @@ The ledger; ADR 0044; the specification; the parity and correctness tables; the 
 - Run the checks the queue README lists for every affected crate, plus the docs build. Report exact commands, tool versions, operating systems and real outcomes; disclose anything not run.
 - Append a section for NF-029 to the ledger /docs/docs/roadmap/native-frontend-validation.md: changed files, decisions, requirement-to-evidence trace, measurements with their conditions, parity lines closed, pending verification rows added or cleared, limitations and unverified behaviour.
 - Commit as `nf(029): …` and delete this file in the same commit. A blocked package keeps its file with a blocker note; stop dependent work.
+
+## Amendment 2026-12-11: unified UI integration
+
+Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. The final trace includes every unified-UI requirement delivered in the native frontend track; what remains is handed to Phase 5 with the inventory.

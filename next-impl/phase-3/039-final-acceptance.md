@@ -17,3 +17,7 @@ Run relevant locked Rust checks, WebView checks when affected, CI selection/clas
 ## Amendment 2026-12-09
 
 Also trace 013A–013E and every "Amendment 2026-12-09" section, and verify the language compatibility matrices cell by cell against evidence. Phase 4 starts with its own reconciliation (P4-001), which relies on this report.
+
+## Amendment 2026-12-11: unified UI integration
+
+Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. The acceptance trace includes the unified-UI amendments of this queue and the inventory status in unified-ui-validation.md: every Phase 3 capability is reachable from the unified shell or listed as unavailable with its reason.

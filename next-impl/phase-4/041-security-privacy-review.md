@@ -82,3 +82,7 @@ architecture/security.md; all Phase 4 ADRs; bridge command list and contract dig
 ## Amendment 2026-12-10: platform foundations
 
 Approved by the owner on 2026-12-10 (Phase 3A; /docs/docs/roadmap/phase-3a.md; specification /docs/docs/architecture/platform/). Reviews the access model against the threats in /docs/docs/architecture/platform/security-model.md together with NF-025: host-established identity, delegation, confused-deputy and privilege-escalation cases, installation identity and grants, Tier 1 adapter consent and reauthorisation, and the boundary for untrusted extension content.
+
+## Amendment 2026-12-11: unified UI integration
+
+Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. The review covers the unified-UI surfaces added in Phase 4: notification actions, contributed tool windows and settings pages, database credentials entry, Search Everywhere over indexes.

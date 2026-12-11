@@ -86,3 +86,7 @@ ide-core edit transactions, resources.rs, apply_reviewed_with_resources, history
 ## Amendment 2026-12-10: platform foundations
 
 Approved by the owner on 2026-12-10 (Phase 3A; /docs/docs/roadmap/phase-3a.md; specification /docs/docs/architecture/platform/). Builds on the unified proposal (PF-008, ADR 0058) and adds no further proposal shape. Mixed text and filesystem refactorings follow its ordering, partial-failure, rollback, journalling and recovery rules and are never described as atomic.
+
+## Amendment 2026-12-11: unified UI integration
+
+Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. User-interface parts are built natively on the unified shell. **Place: refactoring preview as a bottom-dock tab with diffs in the editor workspace; confirmation through the shared modal (U14, U8).** Progress and rollback outcomes go through the notification service.

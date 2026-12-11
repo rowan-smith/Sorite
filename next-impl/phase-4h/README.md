@@ -43,3 +43,7 @@ Canonical requirements: /docs/docs/roadmap/phase-4h.md. Evidence ledger: /docs/d
 - 016: Evidence-based rendering architecture reassessment (`016-rendering-reassessment.md`; depends: P4H-003 to P4H-008)
 - 017: Full performance assessment and Phase 4H acceptance (`017-performance-assessment-acceptance.md`; depends: All Phase 4H packages complete or deferred by the owner)
   - **Checkpoint: stop for owner review.** End of Phase 4H. Phase 5 does not start without the owner's approval.
+
+## Amendment 2026-12-11: unified UI integration
+
+Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md). P4H-001, P4H-002 and P4H-017 include the unified UI's measures (U20) and compare them with the UI-001 baseline.

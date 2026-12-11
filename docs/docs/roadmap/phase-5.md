@@ -10,7 +10,13 @@ Status: planned. Requested by the owner on 2026-12-09; nothing on this page is i
 
 Refine Sorite into a cohesive, professional IDE following the Architect design direction, while preserving functionality, security, accessibility and the Phase 4H resource budgets. This is a UI and UX maturity phase, not a frontend rewrite.
 
-:::warning[Design reference needed]
+:::info[Amended 2026-12-11: Phase 5 is the polish phase]
+
+The owner supplied a design reference and asked for the interface to be built as we go. The plan is on [Unified UI integration](./unified-ui.md): tokens, components, shell and toolbar are built first (UI-001 to UI-008), every later view package builds on them, and Phase 5 verifies, finishes and polishes what is left. That page **replaces the Architect values below** (colours, sizes, rail contents, settings grouping), and the frontend is the native workbench of ADR 0044. The package list and checkpoints are unchanged; each package's amendment says what was delivered earlier.
+
+:::
+
+:::warning[Design reference needed (superseded)]
 
 The specification refers to the agreed Architect V3 to V3.6 design direction. No mock-ups or prototype were in the repository when this plan was written. Package P5-001 needs them, or the owner's confirmation that the specification text is the whole reference.
 
