@@ -1064,6 +1064,7 @@ impl LanguageProvider for RustDebug {
             // lldb-dap reads locals from memory and debug information; its
             // formatters run in the debugger, never in the program.
             locals_without_side_effects: true,
+            transport: ide_language_api::provider::AdapterTransport::Stdio,
         })
     }
 }

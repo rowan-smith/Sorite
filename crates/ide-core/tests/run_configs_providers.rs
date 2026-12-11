@@ -160,6 +160,7 @@ impl LanguageProvider for FakeLang {
             arguments,
             cwd,
             locals_without_side_effects: false,
+            transport: ide_core::languages::provider::AdapterTransport::Stdio,
         })
     }
 }
