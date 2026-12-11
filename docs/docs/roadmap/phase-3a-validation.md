@@ -28,7 +28,7 @@ Evidence for [Phase 3A, platform foundations](./phase-3a.md). Baseline commit `5
 | PF-012 | One outbound client and one redaction module | Done (limits listed) |
 | PF-013 | Manifest format 4 | Done (limits listed) |
 | PF-014 | Declared protocol adapters | Done (limits listed) |
-| PF-015 | AI platform registries and the interoperability seam | Pending |
+| PF-015 | AI platform registries and the interoperability seam | Done (limits listed) |
 | PF-016 | Phase 3A checkpoint | Pending |
 
 ## Entry format
@@ -1169,3 +1169,69 @@ None taken. Nothing runs at start-up: adapters register providers only for activ
 - The consent prompt exists in the WebView frontend's host only; egui shows "needs consent" and points there.
 - A declared debug adapter only launches single files; attach and project build artifacts from declared adapters are not supported.
 - Tested on Linux only here; Windows and macOS run in extended CI.
+
+## PF-015: AI platform registries and the interoperability seam
+
+Commits `pf(015)` (registries and run table, the core owns the session, the seam, close-out). Environment as in PF-001.
+
+**Earlier extended CI:** run 48693215100 on `5a9d7f1` (PF-012, PF-013): all jobs passed, including the Windows WebView development build that was still running when PF-014 was written.
+
+### What was built
+
+- **Model providers** (`ide-ai/src/providers.rs`): `ModelProviderEntry` (kind, origin, validate, preview body, client, model listing) in a `ModelProviders` registry keyed by `ProviderKindId`. The four built-in kinds are entries wrapping the existing clients; their validation rules moved into the entries unchanged. `ProviderConfig.kind` names an entry, `ResolvedRoute` carries the entry's origin, and the service builds bodies, seals, clients and catalogs through the entry. Settings are unchanged.
+- **Workflows** (`workflows.rs`): `Workflow` data (instruction, context recipe of `ContextNeed` items, answer kind, tool allow-list, task kind, origin) in a `Workflows` registry. The eleven commands are the built-in entries; `AiCommand` remains a typed handle for the wire and menus and reads everything from the entry. `Instruction::Workflow` replaces `Instruction::Command`. The session runs any registered workflow by id.
+- **Agents** (`agents.rs`): `AgentDescriptor` with an `AgentDriver` (built in, or external through an adapter). Sorite's loop is the built-in entry; an external entry cannot use `sorite.` ids or the built-in driver, and its limits are capped at the built-in agent's.
+- **Runs** (`run.rs`): one `Runs` table with typed states (queued, running, awaiting approval, awaiting tool, cancelled, failed, completed), a fixed transition table, final terminal states, per-run limits (turns, tool calls, bytes, wall time), at most eight runs in flight, bounded finished history and observers that receive bounded summaries. The session puts chat, workflow, edit, inline and agent runs in it: previews start in awaiting approval, model jobs map to their run, the built-in agent's own state machine is mirrored into its run.
+- **The core owns the session** (`Ide` field `ai`, reason in `ide-fields.txt`): `Ide::poll` drives it, `next_wakeup` includes its deadlines, `Ide::ai` reads it, `Ide::with_ai` and `ai_mut` take intents (marking `Invalidation::Ai` when it changed), `Ide::take_ai_outputs` hands over notices and proposals (bounded at 64). Neither frontend holds or polls a session. Shutdown cancels model jobs and runs.
+- **The seam** (`ide-ai/src/interop.rs`, `ide-core/src/ai_interop.rs`): data-only traits for an external tool source and an external agent; a model-provider adapter is a provider entry with origin External, registered with `AiSession::register_model_provider` (the service is rebuilt with it). External agents register as agents; the person starts a run; the host builds `Caller::Agent { run, provider: adapter id, model: "external" }` and its cancel token and deadline. Each turn takes at most 16 requests: tool calls become `call_capability` with that context, proposals go to `submit_proposal`, messages and the summary are bounded progress text. External tool calls run as a content query for the caller (the sharing permission), with bounded arguments; results are framed as attributed data that cannot close their own frame; cancelled calls are stopped and late results dropped.
+
+### Decisions
+
+- **Ownership through lending, not forwarding.** The session acts through the core's checked interfaces (capabilities, proposals, the access check), so `Ide::with_ai` lends it the whole core for one intent. This is one `Ide` field with a reason rather than a `Cx` subsystem, because a `Cx` cannot reach those interfaces; frontends went from 122 call sites on their own session to the same calls through `Ide`.
+- **`AiCommand` stays as a handle.** The WebView is feature-frozen and its wire names the eleven commands; the enum now only maps to workflow ids.
+- **External runs use the capability registry as their only tool surface.** An external agent never gets Sorite's built-in tool loop or its grants; it gets the registry under its own identity, which is what the access check already governs.
+- **External tool calls need sharing, not an agent-only class.** Sending arguments to an outside tool is content leaving the machine, so the check is the content-query rule for the caller.
+
+### Requirement to evidence
+
+| Requirement | Evidence |
+|---|---|
+| Providers, agents, workflows registered; no fixed lists | `providers.rs` (`built_in_kinds_are_entries_and_adapters_cannot_take_their_names`), `agents.rs`, `workflows.rs`; `default_factory` is `factory_for(ModelProviders::built_in())` |
+| Existing workflows identical | `ide-ai/tests/workflows.rs` snapshot (`tests/fixtures/workflows.txt`, recorded from the enum before the change); service and core AI suites unchanged and passing |
+| Provider settings unchanged | `config` unit tests including `ai_provider_kinds_capabilities_and_prices_are_configured` (same messages) |
+| Run state machine, cancellation from every state, limits, observers | `run.rs` unit tests (5) |
+| Core owns and polls the session | `Ide` field `ai`; frontends compile without a session; egui AI and agent tests, session host tests and the src-tauri `ai` target pass |
+| Adapter traits and synthetic adapters per role | `ide-core/tests/ai_interop.rs` (agent, tool source), `ide-ai/tests/providers.rs` (model provider) |
+| No role reads without sharing | `an_external_agent_reads_only_with_the_sharing_permission`, `external_tools_are_untrusted_data_and_need_the_sharing_permission` |
+| No writes outside a reviewed proposal; no processes; cannot approve | `an_external_agent_cannot_write_run_processes_or_approve` (run_task and propose_edit refused as calls, proposal held for the person with the agent as proposer though it claimed the user, approval with the agent's context refused, file unchanged) |
+| Identity set by the host only | same test (a `caller` field in arguments is invalid input; the claimed `source` is replaced by the real proposer) |
+| Nothing after cancellation | `nothing_is_taken_from_an_agent_after_cancellation`, `a_cancelled_external_tool_call_is_stopped_and_its_late_result_dropped` |
+| Network only to the consented endpoint (model provider) | `an_adapter_kind_is_used_only_as_configured_and_only_on_dispatch` (client created on dispatch only, with the configured endpoint and secret; a configuration change makes the route stale) |
+| Prompt-injection corpus | `INJECTIONS` (8 cases) inside the read file and as external tool output: framed once, trust and sharing unchanged, approvals still needed |
+| Per-run and per-adapter limits | `an_external_agent_is_held_to_its_run_limits_and_one_run_at_a_time` |
+| Owner thread under a flooding adapter (I-10) | `a_flooding_agent_gets_a_bounded_share_of_each_turn` (16 requests a turn, edits apply between turns) |
+| Idle cost zero | `an_unused_ai_session_costs_no_polling`; `AiSession::new` starts no thread and `Ide::poll` skips an idle session |
+| Context budgeting by registered priority, inclusions recorded | Existing since PF-009 (`ContextEngine` over `context_sources`, `omitted` list); `ide-ai/tests/context.rs` |
+
+### Checks run
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all -- --check`; `cargo clippy --all-targets -- -D warnings` (root workspace incl. the egui app, `session-host`, `src-tauri`) | Clean |
+| `npm run build` in `docs`; `python3 -m unittest` in `tools/ci` | Clean; OK |
+| `cargo test -p ide-ai` | Passed (new: `workflows` 1, `providers` 2, run unit 5, interop unit 1) |
+| `cargo test -p ide-core`, each test target separately, and `--lib` | All passed (lib 122; new `ai_interop` 9; real-toolchain targets ignored as before) |
+| `cargo test` in `session-host`; `src-tauri --test ai`; egui AI, agent, inline and debugger tests | Passed (9; 5; 7) |
+
+### Measurements
+
+None taken. The flood test asserts each owner turn stays bounded (16 requests); no timing figure is recorded.
+
+### Limitations and unverified behaviour
+
+- No real adapter or protocol exists; registration is a host API used by tests. When one is chosen, registering it needs the person's consent like an extension with network or process permissions; that prompt does not exist yet.
+- External agents see only registered queries as tools (not the built-in agent's proposal and task tools) and propose through `Propose`; running a configured task from an external agent is not offered.
+- Workflow `when` triggers and outward exposure of the registry to an external agent are not built.
+- Run summaries are not shown by either frontend yet (NF-020 presents them).
+- Tested on Linux only here; Windows and macOS run in extended CI.
+

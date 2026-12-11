@@ -130,6 +130,7 @@ Model output and everything a model reads are untrusted text.
 | Secrets in output | **One redaction module** (`ide_process::redaction`, PF-012) at the boundaries: process output shown or logged, text entering model context, errors crossing to a frontend. Callers pick a profile (log, user interface, model context), which changes only the marker. |
 | Environment variables to child processes | The allowlist is a generic base plus what the launching provider declares for that launch |
 | A contributed AI tool | Receives typed input only; cannot see the conversation, grants or credentials |
+| An interoperability adapter (PF-015) | Data-only traits, no handle to the core. An external agent acts only as the `Caller::Agent` the host gives its run: capability calls through the access check, changes as proposals only the person approves, at most 16 requests a turn, nothing taken after cancellation. An external tool receives arguments only when the folder allows sharing; its output and descriptions are framed, bounded, untrusted data. Tested with synthetic adapters; no real adapter ships. |
 | A remote host | Receives only what a call needs; never standing permissions or stored secrets |
 
 :::warning Redaction is not a guarantee
