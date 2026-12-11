@@ -88,6 +88,8 @@ These keys belong to the controls themselves, not to commands, so they cannot be
 
 | Command | Windows and Linux | macOS | Id |
 |---|---|---|---|
+| Rerun | Ctrl+Shift+F5 | ⌘⇧F5 | `run.rerun` |
+| Run | Ctrl+F5 | ⌘F5 | `run.run` |
 | Run Build Task | Ctrl+Shift+B | ⌘⇧B | `tasks.build` |
 
 ## Search
@@ -120,9 +122,6 @@ The native workbench's own commands. They give way to the shortcuts above on a c
 
 | Command | Windows and Linux | macOS | Id |
 |---|---|---|---|
-| Run | Ctrl+F5 | ⌘F5 | `run.start` |
-| Restart | Ctrl+Shift+F5 | ⌘⇧F5 | `run.restart` |
-| Stop | Ctrl+F2 | ⌘F2 | `run.stop` |
 | Search Everywhere | Ctrl+Shift+A | ⌘⇧A | `search.everywhere` |
 | Toggle Project | Alt+1 | ⌥1 | `view.toggleProject` |
 | Toggle Terminal | Alt+F12 | ⌥F12 | `view.toggleTerminal` |

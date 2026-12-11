@@ -21,10 +21,13 @@ pub struct Labels {
     atlas: present::Atlas,
     /// Labels laid out since start (a hidden shell lays out none).
     pub laid: u64,
-    /// Text at the `small` type size (breadcrumbs), with its own cache and
-    /// atlas; made the first time it is asked for.
-    small: Option<Box<Labels>>,
-    is_small: bool,
+    /// Text at other type sizes (breadcrumbs at `small`, file badges at
+    /// `badge`), each with its own cache and atlas; made the first time it
+    /// is asked for. Keyed by the size's bits (sizes are tokens, exact).
+    tiers: Vec<(u32, Box<Labels>)>,
+    /// This tier's size in points at the token scale, `None` for the
+    /// interface size.
+    size: Option<f32>,
 }
 
 impl std::fmt::Debug for Labels {
@@ -40,15 +43,14 @@ impl Labels {
     /// Start of a frame: follow the interface text size and scale, and age
     /// the layout cache.
     pub fn begin_frame(&mut self, ctx: &egui::Context) {
-        if let Some(small) = self.small.as_mut() {
-            small.begin_frame(ctx);
+        for (_, tier) in &mut self.tiers {
+            tier.begin_frame(ctx);
         }
         let ppp = ctx.pixels_per_point();
         let mut points = ctx.global_style().text_styles[&egui::TextStyle::Button].size;
-        if self.is_small {
-            // The interface size scaled as the tokens scale `ui` to `small`.
-            let t = crate::style::tokens(ctx).text;
-            points *= t.small / t.ui;
+        if let Some(size) = self.size {
+            // The interface size scaled as the tokens scale `ui` to this.
+            points *= size / crate::style::tokens(ctx).text.ui;
         }
         let px = (points * ppp).round().max(1.0);
         let style = Style {
@@ -85,14 +87,27 @@ impl Labels {
     /// The labels at the `small` type size: lay out and paint a small
     /// label through this, not through `self`.
     pub fn small(&mut self, ctx: &egui::Context) -> &mut Labels {
-        self.small.get_or_insert_with(|| {
-            let mut small = Box::new(Labels {
-                is_small: true,
-                ..Labels::default()
-            });
-            small.begin_frame(ctx);
-            small
-        })
+        let size = crate::style::tokens(ctx).text.small;
+        self.at(ctx, size)
+    }
+
+    /// The labels at `size` points (a type token): lay out and paint
+    /// through this, not through `self`.
+    pub fn at(&mut self, ctx: &egui::Context, size: f32) -> &mut Labels {
+        let key = size.to_bits();
+        let i = match self.tiers.iter().position(|(k, _)| *k == key) {
+            Some(i) => i,
+            None => {
+                let mut tier = Box::new(Labels {
+                    size: Some(size),
+                    ..Labels::default()
+                });
+                tier.begin_frame(ctx);
+                self.tiers.push((key, tier));
+                self.tiers.len() - 1
+            }
+        };
+        &mut self.tiers[i].1
     }
 
     /// Size of a laid-out label in points.

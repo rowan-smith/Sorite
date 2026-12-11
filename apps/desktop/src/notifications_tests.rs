@@ -262,7 +262,7 @@ fn a_running_task_reports_progress_and_cancels_from_the_centre() {
     h.state_mut().ide.set_workspace_trust(true).unwrap();
     h.state_mut().ide.add_custom_task(waiting_task()).unwrap();
     frames(&mut h, 3);
-    command(&mut h, "run.start");
+    command(&mut h, "run.run");
     wait_until(&mut h, "the task's notification", |app| {
         app.notifications.running().count() == 1
     });
@@ -368,7 +368,7 @@ fn a_task_the_person_ran_reports_its_outcome_transiently() {
     h.state_mut().ide.add_custom_task(task).unwrap();
     frames(&mut h, 3);
     h.state_mut().toasts.clear();
-    command(&mut h, "run.start");
+    command(&mut h, "run.run");
     wait_until(&mut h, "the task to finish", |app| {
         app.notifications
             .rows()

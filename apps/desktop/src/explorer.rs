@@ -255,7 +255,14 @@ pub fn show(
                 icons::paint(ui.painter(), at, glyph, c.muted);
             }
             let mut x = x0 + icon + t.spacing.s;
-            if let Some(kind) = kind_icon(row.kind) {
+            if let Some(file) = &row.icon {
+                let at = egui::Rect::from_min_size(
+                    egui::pos2(x, rect.center().y - icon / 2.0),
+                    egui::vec2(t.sizes.file_icon, icon),
+                );
+                icons::paint_file(ui.painter(), labels, at, file);
+                x += t.sizes.file_icon + t.spacing.s;
+            } else if let Some(kind) = kind_icon(row.kind) {
                 let at = egui::Rect::from_min_size(
                     egui::pos2(x, rect.center().y - icon / 2.0),
                     egui::vec2(icon, icon),

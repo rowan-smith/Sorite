@@ -10,7 +10,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 **Native state:** *working* means the native application reaches it from the model or the core; *partial* means it is reached but drawn by the egui application's own older view or only part of it is there; *missing* means the native application has no entry point yet. Every registered command is also reached from the command palette, which becomes Search Everywhere's actions (UI-005).
 
-Totals: 139 working, 26 partial, 31 missing.
+Totals: 139 working, 27 partial, 34 missing.
 
 ## Commands
 
@@ -137,10 +137,13 @@ Totals: 139 working, 26 partial, 31 missing.
 
 | Command | Id | Native today | WebView today | State | Unified place | Package |
 |---|---|---|---|---|---|---|
-| Restart | `run.restart` | toolbar | none (native shell only) | working | Toolbar: Restart (while a task runs) | UI-005 |
+| Debug | `run.debug` | palette, application menu | palette, main menu, toolbar | partial | Toolbar: Debug with a run configuration | NF-015 |
+| Edit Run Configurations… | `run.editConfigurations` |  | palette, main menu, toolbar | missing | Run / Debug Configurations dialog (U15) | NF-015 |
+| Rerun | `run.rerun` | toolbar, key | palette, main menu, toolbar, key | working | Toolbar: Rerun (while something runs) | UI-005, NF-015 |
+| Run | `run.run` | toolbar, key | palette, main menu, toolbar, key | working | Toolbar: Run | UI-005, NF-015 |
+| Select Run Configuration… | `run.selectConfiguration` |  | palette, main menu, toolbar | missing | Toolbar: run configuration selector | NF-015 |
 | Select Run Configuration… | `run.selectTarget` | toolbar | none (native shell only) | working | Toolbar: run configuration selector | UI-005 |
-| Run | `run.start` | toolbar | none (native shell only) | working | Toolbar: Run | UI-005 |
-| Stop | `run.stop` | toolbar | none (native shell only) | working | Toolbar: Stop (while something runs) | UI-005 |
+| Stop | `run.stop` | toolbar | palette, main menu, toolbar | working | Toolbar: Stop (while something runs) | UI-005, NF-015 |
 | Run Build Task | `tasks.build` | palette, application menu, key | palette, main menu, toolbar, key | working | Toolbar: run configuration selector and Run | UI-005 |
 | Configure Tasks… | `tasks.configure` | palette, application menu | palette, main menu | working | Run and debug configurations dialog | Phase 3 018 |
 | Run Task… | `tasks.runTask` | palette, application menu | palette, main menu | working | Toolbar: run configuration selector and Run | UI-005 |
@@ -251,7 +254,8 @@ Totals: 139 working, 26 partial, 31 missing.
 | trust | `sorite.status.trust` | status bar | working | Status bar: workspace trust | UI-004 |  |
 | sharing | `sorite.status.sharing` | status bar | working | Status bar: beside trust (AI sharing) | UI-004 | Not in U17's list; it is trust chrome, kept |
 | profile | `sorite.status.profile` | status bar, only when not the generic profile | working | Status bar, contextual | UI-004 | Rowan 02:10Z: shown only when relevant (UI-004) |
-| vcs | `sorite.status.vcs` | status bar | working | Toolbar: branch selector (not repeated in the status bar) | UI-005 | U17: the branch moves to the toolbar in UI-005; the status bar keeps it until then |
+| vcs | `sorite.status.vcs` | toolbar; status bar when shown | working | Toolbar: branch selector (not repeated in the status bar) | UI-005 | Off the status bar by default since the UI-008 polish (the toolbar shows the branch); the bar's menu shows it again |
+| run | `sorite.status.run` |  | missing | Status bar: the running configuration | NF-015 | Shown with the native run configurations after NF-018 |
 | caret | `sorite.status.caret` | status bar | working | Status bar: cursor position | UI-004 |  |
 | language | `sorite.status.language` | status bar | working | Status bar: language mode | UI-004 |  |
 | language service | `sorite.status.language_service` | status bar | working | Status bar: analysis state | UI-004 |  |

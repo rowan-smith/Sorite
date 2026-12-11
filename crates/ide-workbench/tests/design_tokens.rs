@@ -130,6 +130,7 @@ fn page() -> String {
         ("panel_header", z.panel_header),
         ("row", z.row),
         ("icon", z.icon),
+        ("file_icon", z.file_icon),
         ("icon_button", z.icon_button),
         ("max_tab", z.max_tab),
         ("splitter", z.splitter),
@@ -164,7 +165,7 @@ fn page() -> String {
         s,
         "\n## Spacing, type, shape and motion\n\n| Token | Value |\n|---|---|\n\
          | spacing `xs` / `s` / `m` / `l` / `xl` | {} / {} / {} / {} / {} |\n\
-         | type `ui` (interface text) | {} |\n| type `small` | {} |\n| type `heading` | {} |\n| type `brand` (the wordmark) | {} |\n\
+         | type `ui` (interface text) | {} |\n| type `small` | {} |\n| type `heading` | {} |\n| type `brand` (the wordmark) | {} |\n| type `badge` (file-type badges) | {} |\n\
          | type `line_height` (multiple of the size) | {} |\n\
          | shape `border` | {} |\n| shape `radius` (buttons, inputs, tabs) | {} |\n\
          | shape `radius_large` (menus, dialogs) | {} |\n| shape `focus_ring` | {} |\n\
@@ -182,6 +183,7 @@ fn page() -> String {
         ty.small,
         ty.heading,
         ty.brand,
+        ty.badge,
         ty.line_height,
         sh.border,
         sh.radius,

@@ -881,10 +881,17 @@ impl AxiomApp {
                 }
             }
             ids::DEBUG_STOP => self.debug_action(DebugAction::Stop),
-            // The toolbar (UI-005).
-            "run.start" => self.run_start(),
-            "run.stop" => self.run_stop(),
-            "run.restart" => {
+            // The toolbar's Run, Stop and Rerun are the core's commands
+            // (Phase 3 018). Until the native run configurations (after
+            // NF-018), a workspace without a configuration runs the
+            // toolbar's selected target as before (UI-005); with one, the
+            // command goes to the core below. Delete these three arms when
+            // the toolbar adopts run configurations.
+            ids::RUN_SELECTED if self.ide.selected_run_configuration().is_none() => {
+                self.run_start()
+            }
+            ids::RUN_STOP if !self.core_run_going() => self.run_stop(),
+            ids::RUN_RERUN if self.ide.selected_run_configuration().is_none() => {
                 self.run_stop();
                 self.run_start();
             }
@@ -1486,6 +1493,11 @@ impl AxiomApp {
     }
 
     /// Run starts the toolbar's selected target (UI-005).
+    /// A run session of the core's run configurations is going.
+    fn core_run_going(&self) -> bool {
+        self.ide.run_sessions().iter().any(|s| !s.is_finished())
+    }
+
     fn run_start(&mut self) {
         self.discover_tasks();
         let targets = ide_workbench::model::run::targets(self.ide.task_configs());

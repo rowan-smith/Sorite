@@ -5,6 +5,7 @@
 //! tooltip (U21).
 
 use eframe::egui::{self, Role, Sense, WidgetInfo};
+use ide_workbench::model::file_icons::FileIcon;
 use ide_workbench::model::icons::{self, Icon, MARK};
 
 use crate::style;
@@ -45,6 +46,34 @@ pub fn paint_mark(painter: &egui::Painter, rect: egui::Rect) {
             egui::Color32::from_rgb(r, g, b),
             egui::Stroke::NONE,
         ));
+    }
+}
+
+/// A file's icon in `rect` (`icon` square): the language module's badge
+/// in its tone, at the `badge` type size, laid out by the editor's layout
+/// so any character a module uses has a font (fallback included); else
+/// the generic file or folder icon in the secondary text colour.
+/// Decorative: the row or tab carries the name.
+pub fn paint_file(
+    painter: &egui::Painter,
+    labels: &mut crate::labels::Labels,
+    rect: egui::Rect,
+    icon: &FileIcon,
+) {
+    let t = style::tokens(painter.ctx());
+    let muted = style::color(t.palette.text_muted);
+    match icon {
+        FileIcon::Language(language) => {
+            let ctx = painter.ctx().clone();
+            let small = labels.at(&ctx, t.text.badge);
+            let color = style::color(t.palette.tone(language.tone()));
+            // Never cut: a badge is at most three characters.
+            let label = small.lay(&ctx, language.badge(), color, rect.width() * 2.0);
+            let size = crate::labels::Labels::size(&ctx, &label);
+            small.paint(painter, rect.center() - size / 2.0, &label);
+        }
+        FileIcon::File => paint(painter, rect, Icon::File, muted),
+        FileIcon::Folder => paint(painter, rect, Icon::Folder, muted),
     }
 }
 

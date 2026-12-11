@@ -927,9 +927,9 @@ fn the_toolbar_runs_restarts_and_stops_the_selected_target() {
         Some(task)
     );
     h.get_by_label_contains("Stop (");
-    h.get_by_label_contains("Restart");
+    h.get_by_label_contains("Rerun");
 
-    command(&mut h, "run.restart");
+    command(&mut h, "run.rerun");
     wait_until(&mut h, "the restart", |app| {
         app.run.last.is_some_and(|r| r != first) && !active_runs(app).contains(&first)
     });
@@ -1127,7 +1127,7 @@ fn keyboard_shortcuts_edit_the_key_map() {
         .state()
         .keymap
         .current()
-        .chord_for("run.start")
+        .chord_for("run.run")
         .map(|k| k.to_string())
         .unwrap();
     type_text(&mut h, &chord.to_lowercase());
@@ -1142,7 +1142,7 @@ fn keyboard_shortcuts_edit_the_key_map() {
             .ide
             .settings()
             .keybindings
-            .get("run.start")
+            .get("run.run")
             .map(String::as_str),
         // Saved as the key map writes the primary modifier here.
         Some(if cfg!(target_os = "macos") {
@@ -1158,7 +1158,7 @@ fn keyboard_shortcuts_edit_the_key_map() {
         let key = h
             .state()
             .keymap
-            .label("run.start", ide_workbench::keys::Platform::current())
+            .label("run.run", ide_workbench::keys::Platform::current())
             .unwrap();
         format!("Run ({key})")
     };
@@ -1175,13 +1175,7 @@ fn keyboard_shortcuts_edit_the_key_map() {
     frames(&mut h, 2);
     h.get_by_label("Reset").click();
     frames(&mut h, 3);
-    assert!(
-        !h.state()
-            .ide
-            .settings()
-            .keybindings
-            .contains_key("run.start")
-    );
+    assert!(!h.state().ide.settings().keybindings.contains_key("run.run"));
     press(&mut h, Modifiers::NONE, Key::Escape);
     frames(&mut h, 2);
     assert!(h.state().dialog.is_none());
