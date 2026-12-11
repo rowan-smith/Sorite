@@ -46,6 +46,13 @@ pub fn show(
     // The field and its options.
     let field = ui
         .horizontal(|ui| {
+            // The replace row folds out from a chevron before the field.
+            let glyph = if model.fields.show_replace {
+                Icon::Down
+            } else {
+                Icon::Chevron
+            };
+            components::icon_toggle(ui, glyph, "Replace", &mut model.fields.show_replace);
             let width =
                 ui.available_width() - 3.0 * (t.sizes.icon_button + ui.spacing().item_spacing.x);
             let field = ui.add(
@@ -77,8 +84,25 @@ pub fn show(
     let into_results =
         field.has_focus() && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowDown));
 
+    if model.fields.show_replace {
+        // Indented under the search field, as wide as it.
+        ui.horizontal(|ui| {
+            ui.add_space(
+                t.sizes
+                    .icon_button
+                    .min(ui.spacing().interact_size.y + t.spacing.s),
+            );
+            let width =
+                ui.available_width() - 3.0 * (t.sizes.icon_button + ui.spacing().item_spacing.x);
+            let r = ui.add(
+                egui::TextEdit::singleline(&mut model.fields.replacement)
+                    .hint_text("Replace")
+                    .desired_width(width.max(t.sizes.field_narrow)),
+            );
+            r.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, "Replace with"));
+        });
+    }
     ui.horizontal(|ui| {
-        components::icon_toggle(ui, Icon::Arrow, "Replace", &mut model.fields.show_replace);
         components::icon_toggle(
             ui,
             Icon::Filter,
@@ -88,16 +112,7 @@ pub fn show(
         if ui.button("Search").clicked() {
             action = Some(SearchAction::Run);
         }
-    });
-    if model.fields.show_replace {
-        ui.horizontal(|ui| {
-            let width = ui.available_width() - t.sizes.field_narrow;
-            let r = ui.add(
-                egui::TextEdit::singleline(&mut model.fields.replacement)
-                    .hint_text("Replace")
-                    .desired_width(width.max(t.sizes.field_narrow)),
-            );
-            r.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, "Replace with"));
+        if model.fields.show_replace {
             let done = matches!(ide.search_state(), ide_core::search::SearchState::Done(r) if !r.hits.is_empty());
             if ui
                 .add_enabled(done, egui::Button::new("Replace All…"))
@@ -106,8 +121,8 @@ pub fn show(
             {
                 action = Some(SearchAction::Replace(None));
             }
-        });
-    }
+        }
+    });
     if model.fields.show_scope {
         for (value, hint, name) in [
             (
@@ -336,6 +351,7 @@ pub fn show(
             model.toggle_file(&view.groups[group].path.clone());
         }
     } else if let Some((row, _)) = click {
+        ui.ctx().request_repaint();
         match row {
             Row::Hit { .. } => {
                 if let Some(open) = model.activate(row, &view, &hits) {
