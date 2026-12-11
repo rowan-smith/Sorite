@@ -69,6 +69,14 @@ Totals over 176 entries: **117 working, 28 partial, 31 missing** ([inventory](./
 4. **Product name in the binary.** The native application's crate and binary are still `axiom-desktop` and `axiom` (checkpoint A asked to reconcile Axiom names). Proposal: the window title, about text and toolbar show Sorite from UI-005; renaming the binary and crate waits for packaging (NF-027), where it matters for installers.
 5. **Existing themes.** The specification gives dark tokens and the prototype adds light ones. Proposal for UI-002: Sorite Dark and Sorite Light become the defaults; existing themes keep working by mapping their colours onto the same token roles.
 
+**Owner's answers (2026-12-11):**
+
+1. F5 stays *Start or Continue Debugging*; Run gets its own key. The owner also asked for a key map feature now, so keys and their titles are not hard-coded: delivered in UI-005 (keys and the titles shown on buttons, menus and tooltips come from one key map the person can change).
+2. As proposed: UI-004 trims the status bar as listed above.
+3. As the mock: the Tasks view becomes the bottom dock's Run tab (UI-004), and the left bar's Run button opens it.
+4. Yes: Sorite in the title, about text and toolbar from UI-005; the `axiom` binary and crate are renamed at NF-027.
+5. Yes: Sorite Light and Sorite Dark are the defaults (UI-002); existing themes map onto the token roles.
+
 Resolved by the owner's decisions of 2026-12-11: the prototype's Inter and SF Mono fonts are not adopted (existing fonts kept); its icons are; no database entry until P4-028.
 
 ### Experiments page (draft for NF-023)
@@ -97,6 +105,32 @@ Which of the working entries count as experimental is the owner's call at UI-008
 ### Measurements
 
 See [baseline](#ui-001-baseline).
+
+### UI-001 baseline
+
+The reference point every later package compares with (U20). Advisory, never a gate.
+
+**Conditions.** Virtual machine, 4 vCPU (Xeon 2.1 GHz), 15.7 GiB, Linux 6.18, Xvfb 1920 × 1080 at scale 1, no refresh rate, llvmpipe (Mesa 25.2.8, software rendering). Release builds of both applications from 9f4bff6 (`target/perf`). The native app ran with glow, the mesh presenter and a steady caret. Warm start only: the first run of each app is a cold-ish start and is listed separately; cold start after a page-cache drop is not possible here (UV-1). Command: `xvfb-run -a -s "-screen 0 1920x1080x24" python3 tools/native-frontend/kit.py run --native target/perf/release/axiom --web target/perf/release/sorite-web --tools target/perf/release --machine virtual --runs 3 --workloads open50,tabs,scroll,large,longline,split,multiselect,idle,terminal,panels,search`. Raw file: `data/unified-ui-ui001-kit.json`. Medians of 3 runs; `steps` rows use each app's own marks, so only key-to-pixels has the same boundary for both.
+
+| Measurement | Boundary | Native | WebView |
+|---|---|---|---|
+| Key to changed pixels, 100 KB Rust (100 keys) | Outside the process (X11) | p50 11.3 ms, p95 14.1 ms | p50 22.2 ms, p95 29.1 ms |
+| First pixels after spawn | Outside the process (X11) | 130 ms (text shown 150 ms) | 163 ms (text not detected by `xready`) |
+| Start-up, warm | Each app's own mark | 157 ms to first frame presented (750 ms on the first run) | 401 ms to ready (3,512 ms on the first run) |
+| Idle memory, whole tree | Process tree (PSS) | 119.9 MiB, 1 process (one reading) | 255.3 MiB, 5 processes (one reading) |
+| `open50` per open | Steps | p50 18.5 ms, p95 22.7 ms; PSS 143.0 MiB | p50 64 ms, p95 91 ms; PSS 391.1 MiB |
+| `tabs` switch | Steps | p50 8.1 ms, p95 9.6 ms | p50 64 ms, p95 65 ms |
+| `scroll` page | Steps | p50 9.2 ms, p95 10.8 ms | p50 40 ms, p95 63 ms |
+| `large` open / typing | Steps | 63.9 ms / p50 8.7 ms, p95 10.8 ms | 272 ms / p50 32 ms, p95 33 ms |
+| `longline` open / typing | Steps | 28.6 ms / p50 15.8 ms, p95 17.2 ms | 88 ms / p50 32 ms, p95 35 ms |
+| `split`, typing in both panes | Steps | p50 11.1 ms, p95 13.0 ms; PSS 162.6 MiB | p50 64 ms, p95 76 ms; PSS 401.6 MiB |
+| `multiselect`, 10 carets | Steps | p50 9.6 ms, p95 13.4 ms | p50 24 ms, p95 32 ms |
+| `terminal` flood | Steps | 263.5 ms | 259 ms |
+| `idle`, 10 s window | CPU from `/proc` | 0.16 CPU s; PSS 122.1 MiB | 0.14 CPU s; PSS 257.6 MiB |
+| `panels`, show a tool window (80) | Steps | p50 7.6 ms, p95 9.1 ms; PSS 123.5 MiB | Not measured (no equivalent workload) |
+| `search`, workspace text search | Steps | p50 20.4 ms, p95 23.8 ms | Not measured (no equivalent workload) |
+
+Figures from other VM sessions are not compared with these (see checkpoint A's note on VM sessions).
 
 ### Requirement to evidence
 
