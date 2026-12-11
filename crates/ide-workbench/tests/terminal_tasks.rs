@@ -11,7 +11,7 @@ use ide_core::languages::provider::TaskAction;
 use ide_core::tasks::{TaskCommand, TaskConfig};
 use ide_core::testing::TestTarget;
 use ide_core::{Ide, IdeOptions};
-use ide_workbench::model::tasks::{READ_PER_FRAME, SHOWN_OUTPUT, Tasks};
+use ide_workbench::model::tasks::Tasks;
 use ide_workbench::model::terminal::Terminals;
 
 struct Rig {
@@ -48,6 +48,7 @@ fn task(ide: &mut Ide, label: &str, program: &str, args: &[&str]) -> ide_core::t
 #[cfg(unix)]
 #[test]
 fn a_flood_of_output_is_read_in_bounded_steps_and_kept_bounded() {
+    use ide_workbench::model::tasks::{READ_PER_FRAME, SHOWN_OUTPUT};
     let mut r = rig();
     let id = task(&mut r.ide, "flood", "seq", &["1", "200000"]);
     let run = r.ide.run_task(&id).unwrap();
