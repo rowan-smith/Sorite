@@ -561,6 +561,9 @@ pub struct Session {
     debuggee_pid: Option<u32>,
     refused_reverse: Vec<String>,
     child_requests: Vec<ChildRequest>,
+    /// A deferred session not yet given its port: nothing can time out
+    /// (the owner bounds the wait).
+    waiting_for_port: bool,
     /// Moves whenever `poll` handled something (PF-004).
     version: u64,
 }
@@ -715,6 +718,7 @@ impl Session {
             debuggee_pid: None,
             refused_reverse: Vec::new(),
             child_requests: Vec::new(),
+            waiting_for_port: spec.transport == Transport::Deferred,
             version: 0,
         };
         let arguments = json!({
@@ -1674,6 +1678,59 @@ impl Session {
         let _ = self.connection.respond(seq, "startDebugging", result);
     }
 
+    /// Connect a session started with [`Transport::Deferred`] to the
+    /// adapter's loopback port, or fail it with the reason there is none.
+    pub fn connect(&mut self, port: Result<u16, String>) {
+        if !self.waiting_for_port {
+            return;
+        }
+        self.waiting_for_port = false;
+        if let Err(reason) = &port
+            && self.state.is_live()
+        {
+            self.fail(reason.clone());
+        }
+        // The wait for the port is the owner's; answers are timed from now.
+        let now = Instant::now();
+        for outstanding in self.pending.values_mut() {
+            outstanding.deadline = now + self.limits.launch_timeout;
+        }
+        self.connection.connect_deferred(port);
+    }
+
+    /// Set one of the `launch`/`attach` arguments before they are sent
+    /// (values a language server resolved); `pointer` names an object
+    /// member path such as `/classPaths`. Refused once they were sent.
+    pub fn set_launch_argument(&mut self, pointer: &str, value: Value) -> Result<(), SessionError> {
+        if self.launched || self.state != SessionState::Launching {
+            return Err(SessionError::Invalid(
+                "the program was already started".into(),
+            ));
+        }
+        let names: Vec<&str> = pointer.strip_prefix('/').unwrap_or("").split('/').collect();
+        if names.iter().any(|n| n.is_empty()) {
+            return Err(SessionError::Invalid(format!(
+                "`{pointer}` is not an argument path"
+            )));
+        }
+        if !self.arguments.is_object() {
+            self.arguments = json!({});
+        }
+        let mut target = &mut self.arguments;
+        for name in &names[..names.len() - 1] {
+            let map = target.as_object_mut().expect("objects only");
+            target = map.entry(name.to_string()).or_insert_with(|| json!({}));
+            if !target.is_object() {
+                *target = json!({});
+            }
+        }
+        target
+            .as_object_mut()
+            .expect("objects only")
+            .insert(names[names.len() - 1].to_owned(), value);
+        Ok(())
+    }
+
     /// The loopback port of the adapter's server (a child session joins
     /// it); `None` for an adapter on standard input and output.
     pub fn server_port(&self) -> Option<u16> {
@@ -1784,6 +1841,9 @@ impl Session {
 
     /// The next instant [`Session::poll`] has timed work.
     pub fn next_deadline(&self) -> Option<Instant> {
+        if self.waiting_for_port {
+            return None;
+        }
         self.pending
             .values()
             .map(|p| p.deadline)
@@ -1853,6 +1913,9 @@ impl Session {
     }
 
     fn timeouts(&mut self, now: Instant) {
+        if self.waiting_for_port {
+            return;
+        }
         let expired: Vec<i64> = self
             .pending
             .iter()

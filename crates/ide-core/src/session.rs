@@ -2663,6 +2663,9 @@ impl Ide {
                     level,
                     message,
                 } => self.log_language(&key.server_id, level, &message),
+                ManagerEvent::Command { tag, result, .. } => {
+                    self.debug_command_answered(tag, result);
+                }
                 ManagerEvent::Message { key, message } => {
                     events.push(IdeEvent::Notice(Notice::Info(format!(
                         "{}: {message}",

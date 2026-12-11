@@ -57,6 +57,10 @@ pub enum Transport {
     Server,
     /// A loopback port that already listens; no process is started.
     Connect { port: u16 },
+    /// A loopback port the owner learns later (for example from a language
+    /// server that starts the adapter): [`Connection::connect_deferred`].
+    /// Requests wait, bounded, until then.
+    Deferred,
 }
 
 /// Lines of output searched for the port a server listens on.
@@ -108,6 +112,8 @@ pub struct Connection {
     port: Arc<OnceLock<u16>>,
     /// The socket, so ending the connection closes it.
     socket: Arc<Mutex<Option<TcpStream>>>,
+    /// Where a [`Transport::Deferred`] connection learns its port.
+    deferred: Mutex<Option<Sender<Result<u16, String>>>>,
     outgoing: Sender<Vec<u8>>,
     pub(crate) incoming: Receiver<Incoming>,
     /// Shared with the reader, which numbers its replies to reverse
@@ -143,7 +149,7 @@ impl Connection {
         waker: Option<Waker>,
     ) -> Result<Self, ConnectionError> {
         let mut process = match transport {
-            Transport::Connect { .. } => None,
+            Transport::Connect { .. } | Transport::Deferred => None,
             Transport::Stdio | Transport::Server => {
                 let mut spec =
                     ProcessSpec::new(&command.program, &command.cwd, owner).args(&command.args);
@@ -181,6 +187,7 @@ impl Connection {
         let seq = Arc::new(AtomicI64::new(1));
         let port = Arc::new(OnceLock::new());
         let socket = Arc::new(Mutex::new(None::<TcpStream>));
+        let (deferred_tx, deferred_rx) = bounded::<Result<u16, String>>(1);
 
         let writer_closed = incoming_tx.clone();
         let writer_waker = waker.clone();
@@ -218,7 +225,14 @@ impl Connection {
                         w();
                     }
                 };
-                let input = match open(transport, stdin, stdout, &reader_port, &reader_socket) {
+                let input = match open(
+                    transport,
+                    stdin,
+                    stdout,
+                    &deferred_rx,
+                    &reader_port,
+                    &reader_socket,
+                ) {
                     Ok((input, output)) => {
                         let _ = writer_tx.send(output);
                         input
@@ -279,6 +293,7 @@ impl Connection {
             process,
             port,
             socket,
+            deferred: Mutex::new((transport == Transport::Deferred).then_some(deferred_tx)),
             outgoing,
             incoming,
             seq,
@@ -317,7 +332,20 @@ impl Connection {
         }
     }
 
+    /// Give a [`Transport::Deferred`] connection its port, or the reason
+    /// there is none (the session then fails with it). Only the first call
+    /// counts.
+    pub fn connect_deferred(&self, port: Result<u16, String>) {
+        if let Some(tx) = self.deferred.lock().ok().and_then(|mut d| d.take()) {
+            let _ = tx.send(port);
+        }
+    }
+
     fn close_socket(&self) {
+        // A deferred connection still waiting gives up.
+        if let Ok(mut deferred) = self.deferred.lock() {
+            deferred.take();
+        }
         if let Some(socket) = self.socket.lock().ok().and_then(|mut s| s.take()) {
             let _ = socket.shutdown(std::net::Shutdown::Both);
         }
@@ -376,6 +404,7 @@ fn open(
     transport: Transport,
     stdin: Option<Writer>,
     stdout: Option<Reader>,
+    deferred: &Receiver<Result<u16, String>>,
     port: &OnceLock<u16>,
     socket: &Mutex<Option<TcpStream>>,
 ) -> Result<(Reader, Writer), String> {
@@ -387,6 +416,14 @@ fn open(
             };
         }
         Transport::Connect { port } => port,
+        Transport::Deferred => {
+            let p = match deferred.recv() {
+                Ok(result) => result?,
+                Err(_) => return Err("the debug session ended before its adapter started".into()),
+            };
+            let _ = port.set(p);
+            p
+        }
         Transport::Server => {
             let mut stdout = BufReader::new(stdout.ok_or("the debug adapter has no output")?);
             let mut found = None;
