@@ -10,6 +10,7 @@
 //! package that replaces them; the ledger lists them.
 
 pub mod app_menu;
+pub mod artifacts;
 pub mod brackets;
 pub mod breadcrumbs;
 pub mod changes;

@@ -19,7 +19,7 @@ use ide_workbench::model::components::Splitter;
 use ide_workbench::model::file_icons::{self, FileIcon};
 use ide_workbench::model::focus::Region;
 use ide_workbench::model::palette::{self, Mode, Outcome, Palette};
-use ide_workbench::model::shell::{ShellRun, offered};
+use ide_workbench::model::shell::{ShellRun, TabKey, offered};
 use ide_workbench::model::status;
 use ide_workbench::model::views::{self, Dock, VIEWS};
 
@@ -56,7 +56,7 @@ pub(super) const NATIVE_VIEWS: &[&str] = &[
 #[derive(Debug, Clone, Copy)]
 struct TabDrag {
     group: usize,
-    doc: DocumentId,
+    doc: TabKey,
 }
 
 /// The tab menu: the same items wherever an open editor is listed (the
@@ -64,7 +64,7 @@ struct TabDrag {
 fn tab_menu(
     ui: &mut egui::Ui,
     group: usize,
-    doc: DocumentId,
+    doc: TabKey,
     pinned: bool,
     actions: &mut Vec<TabAction>,
 ) {
@@ -194,11 +194,11 @@ fn editor_tab(
 
 /// What a tab strip asks for.
 enum TabAction {
-    Activate(usize, DocumentId),
-    Close(usize, DocumentId),
-    Pin(usize, DocumentId, bool),
-    Split(DocumentId),
-    Reorder(usize, DocumentId, DocumentId),
+    Activate(usize, TabKey),
+    Close(usize, TabKey),
+    Pin(usize, TabKey, bool),
+    Split(TabKey),
+    Reorder(usize, TabKey, TabKey),
     Move(TabDrag, usize, Option<usize>),
 }
 
@@ -875,17 +875,22 @@ impl AxiomApp {
                     let input = ide_workbench::model::files::place_text(&self.ide, &key);
                     self.dialog = Some(super::Dialog::Transfer { key, copy, input });
                 }
+                ExplorerAction::Inspect(key) => match key.to_local(&self.ide) {
+                    Some(path) => self.inspect_artifact_path(&path),
+                    None => self.notify(Notice::Info("Only local files can be inspected.".into())),
+                },
                 ExplorerAction::CopyPath(key) => {
                     let text = ide_workbench::model::files::place_text(&self.ide, &key);
                     ui.ctx().copy_text(text);
                 }
                 ExplorerAction::OpenDocument(doc) => {
                     let group = self.group_of(doc);
-                    self.tab_action(TabAction::Activate(group, doc));
+                    self.tab_action(TabAction::Activate(group, doc.into()));
                 }
                 ExplorerAction::CloseDocument(doc) => {
                     // Closed in every group that shows it, as the row
                     // stands for the document.
+                    let doc = TabKey::Document(doc);
                     while let Some(group) = self
                         .shell
                         .groups
@@ -905,9 +910,9 @@ impl AxiomApp {
                 }
                 ExplorerAction::PinDocument(doc, pinned) => {
                     let group = self.group_of(doc);
-                    self.tab_action(TabAction::Pin(group, doc, pinned));
+                    self.tab_action(TabAction::Pin(group, doc.into(), pinned));
                 }
-                ExplorerAction::SplitDocument(doc) => self.tab_action(TabAction::Split(doc)),
+                ExplorerAction::SplitDocument(doc) => self.tab_action(TabAction::Split(doc.into())),
                 ExplorerAction::ShowInFiles(key) => {
                     self.explorer.set_view(View::Files);
                     let explorer = &self.explorer;
@@ -1065,7 +1070,7 @@ impl AxiomApp {
                     .layout(egui::Layout::top_down(egui::Align::Min)),
             );
             actions.extend(self.tab_strip(&mut gui, g));
-            if let Some(doc) = self.shell.groups.groups[g].active
+            if let Some(TabKey::Document(doc)) = self.shell.groups.groups[g].active
                 && let Some(key) = self.breadcrumb_row(&mut gui, doc)
             {
                 reveal = Some(key);
@@ -1243,21 +1248,16 @@ impl AxiomApp {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
                     for doc in &g.tabs {
-                        let Some(d) = self.ide.document(*doc) else {
+                        let Some((name, icon, dirty, path)) = self.tab_info(*doc) else {
                             continue;
                         };
                         let tab = EditorTab {
-                            name: d.file_name(),
-                            icon: if d.untitled {
-                                FileIcon::File
-                            } else {
-                                file_icons::of_file(&self.ide, &d.path)
-                            },
+                            name,
+                            icon,
                             pinned: g.pinned.contains(doc),
-                            dirty: d.is_dirty(),
+                            dirty,
                             selected: g.active == Some(*doc),
                         };
-                        let path = d.path.display().to_string();
                         let (response, close) = editor_tab(ui, &mut self.labels, &tab, height);
                         let labels = &mut self.labels;
                         let response = response.on_hover_ui(|ui| {
@@ -1295,8 +1295,8 @@ impl AxiomApp {
             let all = icons::button(ui, Icon::Down, "Open editors");
             egui::Popup::menu(&all).show(|ui| {
                 for doc in &g.tabs {
-                    if let Some(d) = self.ide.document(*doc)
-                        && ui.button(d.file_name()).clicked()
+                    if let Some((name, ..)) = self.tab_info(*doc)
+                        && ui.button(name).clicked()
                     {
                         actions.push(TabAction::Activate(group, *doc));
                         ui.close();
@@ -1314,9 +1314,36 @@ impl AxiomApp {
         actions
     }
 
+    /// A tab's name, icon, whether it has unsaved changes, and its path
+    /// for the tooltip. An artifact's tab says it is read-only.
+    fn tab_info(&self, key: TabKey) -> Option<(String, FileIcon, bool, String)> {
+        match key {
+            TabKey::Document(doc) => {
+                let d = self.ide.document(doc)?;
+                let icon = if d.untitled {
+                    FileIcon::File
+                } else {
+                    file_icons::of_file(&self.ide, &d.path)
+                };
+                Some((
+                    d.file_name(),
+                    icon,
+                    d.is_dirty(),
+                    d.path.display().to_string(),
+                ))
+            }
+            TabKey::Artifact(id) => {
+                let a = self.ide.artifact(id)?;
+                let path = format!("{} (read-only)", a.path.display());
+                Some((a.name.clone(), FileIcon::File, false, path))
+            }
+        }
+    }
+
     /// The group that shows `doc`: the active one when it does, else the
     /// first that does.
     fn group_of(&self, doc: DocumentId) -> usize {
+        let doc = TabKey::Document(doc);
         let groups = &self.shell.groups;
         if groups.groups[groups.active].tabs.contains(&doc) {
             return groups.active;
@@ -1330,18 +1357,23 @@ impl AxiomApp {
 
     fn tab_action(&mut self, action: TabAction) {
         match action {
-            TabAction::Activate(group, doc) => {
+            TabAction::Activate(group, key) => {
                 self.shell.groups.focus_group(group);
-                self.shell.open(doc);
-                self.views.entry(doc).or_default().focus_pane(group);
+                self.shell.open(key);
+                if let TabKey::Document(doc) = key {
+                    self.views.entry(doc).or_default().focus_pane(group);
+                }
             }
-            TabAction::Close(group, doc) => self.close_tab(group, doc, false),
+            TabAction::Close(group, TabKey::Document(doc)) => self.close_tab(group, doc, false),
+            TabAction::Close(group, TabKey::Artifact(id)) => self.close_artifact_tab(group, id),
             TabAction::Pin(group, doc, pinned) => self.shell.groups.pin(group, &doc, pinned),
             TabAction::Split(doc) => {
                 if self.shell.groups.split(doc) {
                     let group = self.shell.groups.active;
                     self.shell.focus.focus(Region::Editors(group));
-                    self.views.entry(doc).or_default().focus_pane(group);
+                    if let TabKey::Document(doc) = doc {
+                        self.views.entry(doc).or_default().focus_pane(group);
+                    }
                 } else {
                     self.notify(Notice::Info(format!(
                         "At most {} editor groups",

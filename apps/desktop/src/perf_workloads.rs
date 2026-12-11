@@ -726,8 +726,10 @@ impl AxiomApp {
             }
             Action::ActivateTab(i) => {
                 match self.shell.groups.active_group().tabs.get(*i).copied() {
-                    Some(id) => self.show_document(id),
-                    None => error = Some(format!("no tab {i}")),
+                    Some(ide_workbench::model::shell::TabKey::Document(id)) => {
+                        self.show_document(id)
+                    }
+                    _ => error = Some(format!("no document tab {i}")),
                 }
             }
             Action::SwitchFolder(name) => {

@@ -191,32 +191,32 @@
    "note": ""
   },
   "artifact.cancel": {
-   "native": "missing",
-   "native_entry": "",
-   "place": "Editor tab (artifact view); palette",
-   "package": "Phase 3 024",
-   "note": "Phase 3 021/022: the frontend picks the artifact; the native view arrives with Phase 3 024"
+   "native": "working",
+   "native_entry": "palette, application menu, artifact tab header",
+   "place": "editor tab (artifact view)",
+   "package": "Native artifacts (Phase 3 021-025)",
+   "note": "Cancels the active artifact's work, else every artifact's"
   },
   "artifact.compare": {
-   "native": "missing",
-   "native_entry": "",
-   "place": "Editor tab (artifact view); palette",
-   "package": "Phase 3 024",
-   "note": "Phase 3 021/022: the frontend picks the artifact; the native view arrives with Phase 3 024"
+   "native": "working",
+   "native_entry": "palette, application menu, artifact tab header",
+   "place": "editor tab (artifact view)",
+   "package": "Native artifacts (Phase 3 021-025)",
+   "note": "Chooser of the other inspected artifacts; the differences (added, removed, changed, summary) above the columns"
   },
   "artifact.inspect": {
-   "native": "missing",
-   "native_entry": "",
-   "place": "Editor tab (artifact view); palette",
-   "package": "Phase 3 024",
-   "note": "Phase 3 021/022: the frontend picks the artifact; the native view arrives with Phase 3 024"
+   "native": "working",
+   "native_entry": "palette, application menu, project tool window file menu",
+   "place": "editor tab (artifact view)",
+   "package": "Native artifacts (Phase 3 021-025)",
+   "note": "A read-only tab: summary, warnings, filtered contents and symbols on the left, the chosen document on the right; marked lines lead to another document or the source; Inspect Again, Cancel"
   },
   "artifact.showListing": {
-   "native": "missing",
-   "native_entry": "",
-   "place": "Editor tab (listing view); editor context menu",
-   "package": "Phase 3 024",
-   "note": "Phase 3 024/025: the core generates listings (`Ide::listing_kinds`, `generate_listing`); the native view comes after checkpoint B"
+   "native": "working",
+   "native_entry": "editor context menu, palette",
+   "place": "editor tab (listing view)",
+   "package": "Native artifacts (Phase 3 021-025)",
+   "note": "Chooser of the file's listing kinds, with debug and release where they differ; opens as an artifact tab; refused without trust"
   },
   "debug.pause": {
    "native": "working",

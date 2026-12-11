@@ -12,6 +12,7 @@
 use std::path::PathBuf;
 
 use ide_core::Ide;
+use ide_core::artifacts::ArtifactId;
 use ide_core::commands::{CommandContext, CommandDescriptor, RegisterError, ids};
 use ide_core::config::WorkbenchLayout;
 use ide_core::documents::DocumentId;
@@ -253,11 +254,41 @@ pub enum ShellRun {
     NotShell,
 }
 
+/// What an editor tab shows: a document of the core, or an inspected
+/// artifact (read-only, Phase 3 021 to 025).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TabKey {
+    Document(DocumentId),
+    Artifact(ArtifactId),
+}
+
+impl TabKey {
+    pub fn document(self) -> Option<DocumentId> {
+        match self {
+            Self::Document(doc) => Some(doc),
+            Self::Artifact(_) => None,
+        }
+    }
+
+    pub fn artifact(self) -> Option<ArtifactId> {
+        match self {
+            Self::Artifact(id) => Some(id),
+            Self::Document(_) => None,
+        }
+    }
+}
+
+impl From<DocumentId> for TabKey {
+    fn from(doc: DocumentId) -> Self {
+        Self::Document(doc)
+    }
+}
+
 /// The window's shell state.
 #[derive(Debug)]
 pub struct Shell {
     pub layouts: Layouts,
-    pub groups: Groups<DocumentId>,
+    pub groups: Groups<TabKey>,
     /// Recently closed files, most recent last (bounded by
     /// [`super::tabs::MAX_CLOSED`]).
     pub closed: Vec<PathBuf>,
@@ -311,20 +342,30 @@ impl Shell {
 
     /// The active document of the active group.
     pub fn active(&self) -> Option<DocumentId> {
+        self.active_tab().and_then(TabKey::document)
+    }
+
+    /// The active tab of the active group.
+    pub fn active_tab(&self) -> Option<TabKey> {
         self.groups.active_doc().copied()
     }
 
     /// Show `doc` in the active group.
-    pub fn open(&mut self, doc: DocumentId) {
-        self.groups.open(doc);
+    pub fn open(&mut self, doc: impl Into<TabKey>) {
+        self.groups.open(doc.into());
         self.focus.focus(Region::Editors(self.groups.active));
     }
 
     /// Close the tab of `doc` in `group`, remembering `path` for Reopen
     /// Closed Editor. Returns whether the document is still open in
     /// another group (the host closes it in the core only when not).
-    pub fn close_tab(&mut self, group: usize, doc: DocumentId, path: Option<PathBuf>) -> bool {
-        let still_open = self.groups.close(group, &doc);
+    pub fn close_tab(
+        &mut self,
+        group: usize,
+        doc: impl Into<TabKey>,
+        path: Option<PathBuf>,
+    ) -> bool {
+        let still_open = self.groups.close(group, &doc.into());
         if !still_open && let Some(path) = path {
             remember_closed(&mut self.closed, path);
         }
@@ -334,8 +375,8 @@ impl Shell {
     }
 
     /// The core closed `doc`: drop its tabs everywhere.
-    pub fn forget(&mut self, doc: DocumentId) {
-        self.groups.forget(&doc);
+    pub fn forget(&mut self, doc: impl Into<TabKey>) {
+        self.groups.forget(&doc.into());
         self.focus
             .reconcile(&self.layouts.layout, self.groups.groups.len());
     }
@@ -402,7 +443,7 @@ impl Shell {
             "view.distractionFree" => self.change_layout(|l| l.zen = !l.zen),
             "view.resetLayout" => self.change_layout(reset_layout),
             "view.splitEditor" => {
-                let Some(doc) = self.active() else {
+                let Some(doc) = self.active_tab() else {
                     return ShellRun::Nothing;
                 };
                 if !self.groups.split(doc) {
@@ -411,7 +452,7 @@ impl Shell {
                 self.focus.focus(Region::Editors(self.groups.active));
             }
             "view.togglePinEditor" => {
-                let Some(doc) = self.active() else {
+                let Some(doc) = self.active_tab() else {
                     return ShellRun::Nothing;
                 };
                 let group = self.groups.active;
@@ -539,7 +580,11 @@ mod tests {
         s.open(a);
         s.open(b);
         s.run("view.togglePinEditor", &all, &none);
-        assert_eq!(s.groups.groups[0].tabs, [b, a], "pinned first");
+        assert_eq!(
+            s.groups.groups[0].tabs,
+            [b.into(), a.into()],
+            "pinned first"
+        );
         s.run("view.splitEditor", &all, &none);
         assert_eq!(s.groups.groups.len(), 2);
         assert_eq!(s.focus.current(), Region::Editors(1));

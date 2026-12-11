@@ -37,7 +37,7 @@ fn open(d: &Path, ws: &[&Path]) -> Ide {
 }
 
 /// Discover projects, then refresh until no folder waits to be read.
-fn settle(ide: &mut Ide, e: &mut Explorer, tabs: &Groups<ide_core::documents::DocumentId>) {
+fn settle(ide: &mut Ide, e: &mut Explorer, tabs: &Groups<ide_workbench::model::shell::TabKey>) {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         // Changing the folders forgets the projects: ask again.
@@ -324,9 +324,9 @@ fn open_files_come_from_the_tab_model_grouped_by_project_or_folder() {
     let main = ide.open_file(&ws.join("src/main.rs")).unwrap();
     let notes = ide.open_file(&other.join("notes.txt")).unwrap();
     let mut tabs = Groups::default();
-    tabs.open(notes);
-    tabs.open(main);
-    tabs.pin(0, &main, true);
+    tabs.open(notes.into());
+    tabs.open(main.into());
+    tabs.pin(0, &main.into(), true);
     let mut e = Explorer::new(View::Open);
     settle(&mut ide, &mut e, &tabs);
     let shown = rows(&ide, &e);
@@ -347,7 +347,7 @@ fn open_files_come_from_the_tab_model_grouped_by_project_or_folder() {
     assert_eq!(e.document_of(&main_row.key), Some(main));
     assert_eq!(main_row.accessible_name(), "main.rs, src, pinned");
     // Closing a tab removes the row: the view keeps no list of its own.
-    tabs.close(0, &notes);
+    tabs.close(0, &notes.into());
     settle(&mut ide, &mut e, &tabs);
     assert_eq!(rows(&ide, &e), ["ws [project]", "  main.rs [src]"]);
     // Enter opens the document; Left goes to its group.

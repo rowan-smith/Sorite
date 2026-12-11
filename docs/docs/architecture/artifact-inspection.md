@@ -181,7 +181,7 @@ A generated line without a segment of its own stays unmapped and says so: nothin
 
 ## Commands, progress and AI
 
-- `artifact.inspect` (Explorer context menu, palette) and `artifact.compare` are carried out by a frontend that picks the files. `artifact.cancel` cancels every running inspection.
+- `artifact.inspect` (Explorer context menu, palette) and `artifact.compare` are carried out by a frontend that picks the files. `artifact.cancel` cancels every running inspection. The native workbench cancels the active tab's artifact when one is shown.
 - `artifact.showListing` (editor context menu, palette; trusted folders only) is carried out by a frontend that picks the kind and profile from `Ide::listing_kinds`.
 - Each inspection is reported in the notification service. Cancelling the notification cancels the inspection.
 - The AI context source `sorite.context.artifact` shares an inspection's summary, or one open document headed with its provenance (for example `[decompiled: not the original source text from Lib.dll]`). Like every context source, it needs the folder's sharing permission.
@@ -189,7 +189,7 @@ A generated line without a segment of its own stays unmapped and says so: nothin
 ## Limitations
 
 - ZIP-based archives, .NET assemblies, Java class files and native binaries are read so far. Native machine code is never decompiled.
-- Native: DWARF only. A Windows PE built by MSVC has its lines in a PDB, which is not read, so it is shown unmapped. Compressed debug sections (`SHF_COMPRESSED`) are refused with a warning. Relocatable objects have no line mappings. Only x86, x86-64 and AArch64 are disassembled. Mapping a debugger's address needs the module's load bias, which the debugger knows; the native Debugger workspace does not show the artifact view yet.
+- Native: DWARF only. A Windows PE built by MSVC has its lines in a PDB, which is not read, so it is shown unmapped. Compressed debug sections (`SHF_COMPRESSED`) are refused with a warning. Relocatable objects have no line mappings. Only x86, x86-64 and AArch64 are disassembled. Mapping a debugger's address needs the module's load bias, which the debugger knows; the native Debugger does not show the artifact view yet.
 - Listings: a Rust file is compiled alone, not as part of its Cargo package, so a module that needs its crate's dependencies does not compile (the compiler's error is shown). A release library listing can be empty when nothing is public. Listings are made for Rust, C, C++ and Python only.
 - Python: `.pyc` files of another version need an interpreter of that version. `marshal` is not hardened against crafted input, so a damaged `.pyc` can crash the interpreter; it runs supervised and the failure is shown. Code objects from `marshal` are never executed.
 - JavaScript: only inline maps and `<name>.map` beside the file are read; a map at another path or URL is named but not read. Indexed source maps (`sections`) are not supported. TypeScript is not transpiled on demand: the inspector reads what a build wrote.
@@ -198,4 +198,4 @@ A generated line without a segment of its own stays unmapped and says so: nothin
 - Staleness is checked on the artifact itself. A companion (`.pdb`) rewritten on its own is noticed only when the artifact is inspected again.
 - A provider that never checks its budget keeps its thread until it returns. Only built-in, compiled-in inspectors exist; there is no executable extension runtime.
 - Staleness is noticed from metadata. A rewrite that keeps the same size and timestamp is caught when a document is next opened.
-- **Unified UI:** the native viewer opens artifacts as read-only tabs in the editor workspace (U8), with the shared read-only indicator. It is built with the native workbench after NF-018. The WebView is not extended.
+- **Unified UI:** the native workbench opens artifacts and listings as read-only tabs in the editor workspace (U8): [user guide](../guides/artifacts.md). The WebView is not extended.

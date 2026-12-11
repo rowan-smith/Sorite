@@ -35,6 +35,8 @@ pub enum ExplorerAction {
     SplitDocument(DocumentId),
     /// Show a project's folder in All Files.
     ShowInFiles(Key),
+    /// Inspect a file as an artifact (Phase 3 021).
+    Inspect(Key),
 }
 
 /// The icon of a row that is not a file.
@@ -154,6 +156,10 @@ fn row_menu(ui: &mut egui::Ui, ide: &Ide, row: &Row, actions: &mut Vec<ExplorerA
         ui.close();
     }
     ui.separator();
+    if row.kind == Kind::File && ui.button("Inspect Artifact").clicked() {
+        actions.push(ExplorerAction::Inspect(row.key.clone()));
+        ui.close();
+    }
     if ui.button("Copy Path").clicked() {
         actions.push(ExplorerAction::CopyPath(row.key.clone()));
         ui.close();
