@@ -82,3 +82,7 @@ apps/desktop-web/src/workbench (App.tsx, dock.ts, tabsModel.ts, commandModel.ts,
 ## Amendment 2026-12-09
 
 Phase 5 must not start before the final decision gate of the frontend feasibility experiment (/docs/docs/roadmap/frontend-feasibility.md). If a migration is approved, this queue is re-planned for the chosen frontend first.
+
+## Amendment 2026-12-11: unified UI integration
+
+Requested by the owner on 2026-12-11. The rules for every package (unified-ui.md#rules) apply. Phase 5 is now the **polish phase** of the unified UI. The reference is /docs/docs/roadmap/unified-ui.md and the prototype, which replace the Architect values in this file (colours, sizes, rail contents, settings grouping); the frontend is the native workbench (ADR 0044), so WebView-specific wording here (React, CSS, Vitest, bundle size) reads as its native equivalent. Start from the inventory in unified-ui-validation.md: verify what earlier packages delivered, finish what is missing, polish, and never rebuild a complete area; if nothing remains, record the evidence and close. Delivered earlier: the reference (unified-ui.md), the audit and inventory (UI-001). Remaining here: refresh the inventory after Phase 4H, list every gap against U3 to U21, and assign each to a Phase 5 package. The design-reference blocker is cleared: the owner decided on 2026-12-11 that the HTML prototype is the reference.

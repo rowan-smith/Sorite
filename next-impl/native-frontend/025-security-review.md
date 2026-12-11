@@ -89,3 +89,7 @@ docs/docs/architecture/security.md; Stage C ledger C5; apps/desktop-web/src-taur
 ## Amendment 2026-12-10: platform foundations
 
 Approved by the owner on 2026-12-10 (Phase 3A; /docs/docs/roadmap/phase-3a.md; specification /docs/docs/architecture/platform/). Shared contracts are defined by Phase 3A and built by the Phase 3 queue owner; this package consumes them and defines none. Reviews, together with P4-041: the single access check at the frontend boundary (the frontend establishes only the user caller; no request field can assert identity), confirmation binding, and the boundary for untrusted extension content on each platform.
+
+## Amendment 2026-12-11: unified UI integration
+
+Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. The review also covers the unified UI surfaces: toolbar selectors, Search Everywhere, notification actions and targets, contributed activity-bar entries and settings pages, and that no layout or theme can hide or imitate trust, approval or attribution chrome.

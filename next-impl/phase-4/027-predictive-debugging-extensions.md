@@ -81,3 +81,7 @@ Prediction engine and per-language evaluators; architecture/prediction.md.
 - Append a section for P4-027 to the ledger /docs/docs/roadmap/phase-4-validation.md: changed files, decisions, requirement-to-evidence trace, measurements with environment, limitations and unverified behaviour.
 - Update the language compatibility matrices and known limitations where this package changes them. Commit as `phase4(027): …` and delete this file in the same commit. A blocked package keeps its file with a blocker note; stop dependent work.
 - **Review checkpoint: stop after this package.** Editor, testing, profiling and debugging maturity (023–027): regression review against Phase 3 behaviour and updated measurements. Follow the checkpoint protocol in /next-impl/README.md and wait for the owner's approval before the next package.
+
+## Amendment 2026-12-11: unified UI integration
+
+Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. User-interface parts are built natively on the unified shell. **Place: the prediction section of the Debugger workspace and inline in the editor (U14).** Observed, static and speculative stay distinct.
