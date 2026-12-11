@@ -63,3 +63,7 @@ For every package from 013D on: shared vocabulary comes from `ide-contracts` onc
 ## Amendment 2026-12-11: unified UI integration
 
 Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md). Packages 018 to 039 each carry a section of this name. Their views are built once, natively, on the unified shell (after UI-008 and NF-018), in the place the section names, following the rules for every package in unified-ui.md; core, contracts and tests may proceed earlier as before. The shared-crate requests of the unified UI queue (notification service, recent projects, token roles in the theme model) come to this queue's owner through the ledgers and are landed here as agreed.
+
+## Amendment 2026-12-11: extension management Stage A
+
+Approved by the owner on 2026-12-11 (/docs/docs/roadmap/extension-management.md). After the owner clears the stop that follows 025, and before 026, this queue's worker takes /next-impl/extension-management/ EM-001 to EM-006 (with EM-005A to EM-005C, lowest remaining file first) and stops at EM-006 for owner review. Native parts go to the native frontend queue (NF-019, NF-022, NF-023). Nothing changes before that stop; current work is not interrupted.

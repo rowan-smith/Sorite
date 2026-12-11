@@ -4,7 +4,7 @@ title: Extension management and modularity
 
 # Extension management and platform modularity: assessment and plan
 
-Status: **proposed, awaiting the owner's review. Planning only: nothing here is implemented, and no package starts before the owner approves the assessment, the decisions below and ADRs 0070 to 0072.** Requested by the owner on 2026-12-11 ("Sorite: Extension Management and Platform Modularity"), which asked for an audit of the current extension implementation, the features that bypass the registry, a gap assessment, the required changes, reconciliation with P4-035, P4-036, the Docker services plan and the existing ADRs, a staged queue, and ADRs where a significant decision is needed. Immediately achievable work (metadata, filtering) is kept apart from work that needs an executable runtime.
+Status: **plan, decisions D1 to D9 and ADRs 0070 to 0072 approved by the owner on 2026-12-11 with amendments ([owner decision](#owner-decision-2026-12-11)), for staged implementation at the agreed checkpoints. ADR 0073 and the [amendment after NF-013](#amendment-after-nf-013) were approved the same day with clarifications. Nothing is implemented yet, and current Phase 3 work is not interrupted.** Requested by the owner on 2026-12-11 ("Sorite: Extension Management and Platform Modularity"), which asked for an audit of the current extension implementation, the features that bypass the registry, a gap assessment, the required changes, reconciliation with P4-035, P4-036, the Docker services plan and the existing ADRs, a staged queue, and ADRs where a significant decision is needed. Immediately achievable work (metadata, filtering) is kept apart from work that needs an executable runtime.
 
 Deliverables:
 
@@ -12,10 +12,12 @@ Deliverables:
 |---|---|
 | Audit, gap assessment, reconciliation, placement, owner decisions | this page |
 | Specification (metadata, classification, categories, query language, status model, disable contract, diagnostics) | [Extension management](../architecture/platform/extension-management.md) |
-| ADR 0070: extension metadata, trusted classification and discovery (manifest format 5) | [0070](../adr/0070-extension-metadata-classification-and-discovery.md) (proposed) |
-| ADR 0071: first-party functionality as bundled extensions | [0071](../adr/0071-first-party-functionality-as-bundled-extensions.md) (proposed) |
-| ADR 0072: extension deactivation, enablement scopes and resource attribution | [0072](../adr/0072-extension-deactivation-enablement-and-resource-attribution.md) (proposed) |
-| Queue EM-001 to EM-018 | `/next-impl/extension-management/` |
+| ADR 0070: extension metadata, trusted classification and discovery (manifest format 5) | [0070](../adr/0070-extension-metadata-classification-and-discovery.md) (accepted with amendments) |
+| ADR 0071: first-party functionality as bundled extensions | [0071](../adr/0071-first-party-functionality-as-bundled-extensions.md) (accepted with amendments) |
+| ADR 0072: extension deactivation, enablement scopes and resource attribution | [0072](../adr/0072-extension-deactivation-enablement-and-resource-attribution.md) (accepted with amendments) |
+| ADR 0073: editor decoration providers and nesting colour roles | [0073](../adr/0073-editor-decoration-providers-and-nesting-colour-roles.md) (accepted with clarifications) |
+| ADR 0074: declarative extension settings | [0074](../adr/0074-declarative-extension-settings.md) (accepted with clarifications) |
+| Queue EM-001 to EM-018, plus EM-005A to EM-005C (amendment after NF-013) and EM-004A (extension settings) | `/next-impl/extension-management/` |
 
 Repository state audited: `claude/project-thread-yyz7ay` at 0739726 (Phase 3, after 019), and `claude/project-thread-i1tcbp` at be11049 (native frontend, NF-013) for the native views. Names below marked *existing* were read in the code; everything else is a proposal.
 
@@ -130,12 +132,12 @@ Planned, not built: icon packs and appearance bundles (ADR 0065, Tier 0 packs), 
 
 | Stage | Packages | Needs a runtime decision? | Placement (D8) |
 |---|---|---|---|
-| A: metadata, classification, discovery | EM-001 to EM-006 (checkpoint) | No | After the Phase 3 checkpoint in progress; native view in NF-022 |
+| A: metadata, classification, discovery; editor enhancement extensions; VCS change markers | EM-001 to EM-006 with EM-005A to EM-005C (checkpoint) | No | After the owner clears the next Phase 3 checkpoint (after package 025), before 026; native view in NF-022 |
 | B: first-party modularity and disable contract | EM-007 to EM-013 (checkpoint) | No | Phase 4, before P4-035 |
-| C: diagnostics and resources | EM-014 to EM-016 (checkpoint) | No | Phase 4, with P4-035 |
+| C: diagnostics and resources | EM-014 to EM-016 (checkpoint) | No | Phase 4, before P4-035 |
 | D: runtime-hosted extensions | EM-017, EM-018 (checkpoint) | **Yes** (P4-036) | After the owner's runtime decision |
 
-Each checkpoint stops for owner review. The queue never interrupts Phase 3 or the native frontend queue; shared-file changes (ADR index, sidebar, queue READMEs, P4-035/036 amendments) are applied on approval, coordinated with the Phase 3 thread.
+Each stage ends with an owner review stop. The queue never interrupts Phase 3 or the native frontend queue.
 
 ## 9. Performance
 
@@ -144,3 +146,84 @@ Each checkpoint stops for owner review. The queue never interrupts Phase 3 or th
 - Disabled extensions: zero activations, processes, watchers, timers, tasks and cache entries, asserted by a test per subsystem (EM-008).
 - Diagnostics sample resources only while the view is open, at a bounded interval; nothing polls otherwise.
 - Advisory targets, recorded with environment: manager open with 256 extensions < 16 ms on the owner thread, query < 2 ms, disable of a language extension completes teardown < 250 ms (excluding a subprocess's own exit grace).
+
+## Owner decision (2026-12-11)
+
+The owner approved the plan, decisions D1 to D9 and ADRs 0070, 0071 and 0072, with these amendments (recorded in the ADRs, the specification and the packages):
+
+1. **Enablement scopes:** explicit precedence of profile defaults, global preferences, workspace overrides and restrictions; a workspace preference never overrides security restrictions, compatibility, permissions or trust; overrides stay in user-owned configuration (EM-012).
+2. **Deactivation correctness:** reject new work once deactivation begins; late results of cancelled work or older generations cannot publish diagnostics, register capabilities, change workspace state or fill caches; idempotent, bounded, safe under rapid cycles; never reported disabled while exclusive work runs; tests for cancellation, timeouts, partial teardown and stale results (EM-008).
+3. **Shared resource ownership:** release ownership without disturbing other extensions; keep persisted indexes and configuration; never terminate user-owned containers, unrelated processes or external services (EM-008, DS packages).
+4. **Lazy activation:** no circular activation; declarative detection metadata stays available for inactive extensions; expensive initialisation only when required; discovery, highlighting, project detection and restoration unchanged (EM-007).
+5. **Performance validation:** before and after measurements of cold and warm start, process-tree memory, idle CPU, first-use activation latency, manager opening and filtering, deactivation, repeated enable and disable cycles and workspace switching; no shifting of start-up cost into interaction (EM-001, every checkpoint).
+6. **Metadata validation:** evaluate SPDX options before a bespoke parser; authors, publishers, categories and tags searchable and sortable in the core query; trust provenance-derived (EM-002, EM-003).
+7. **Frontend compatibility:** NF-022 integration as agreed; both frontends use the same authoritative contracts, no separate lifecycle or filtering (EM-004, EM-005).
+8. **Runtime boundary:** Stage D only after an explicit P4-036 runtime decision; no runtime is approved or required by this plan.
+
+Scheduling approved: Stage A after the current Phase 3 checkpoint, coordinated with NF-022 (read as: after the owner clears the Phase 3 stop that follows package 025, before 026); Stages B and C in Phase 4 before P4-035; Stage D only after the P4-036 decision; an owner stop at the end of every stage.
+
+## Amendment after NF-013
+
+Requested by the owner on 2026-12-11. **Approved the same day with clarifications** (ADR 0073 "Owner decisions"): both rainbow extensions disabled by default and independent; legacy preference only initialises enablement when no explicit preference exists; no guessed nesting depth; Rust providers authoritative, a frozen WebView copy only as a transitional exception; real-Git disable test in EM-009 and EM-013, not Stage A; `editor` category approved; measurements with neither, either and both extensions.
+
+### What NF-013 left
+
+- Rainbow brackets are computed in both frontends (`ide-workbench` `rainbow_spans`, WebView `guides.ts`), gated by the core setting `editor.rainbow_brackets`, with six literal tones.
+- Indentation guides are drawn by the frontends in one colour from `Ide::indent_unit_of`; there is no rainbow variant.
+- The decoration contract `sorite.decorations` 1 supports manifest patterns only: no compiled-in provider binding, no foreground or guide kind, no colour roles. **This is the gap**; ADR 0073 proposes the minimum reusable contract (version 2) rather than another mechanism.
+- Change markers are already provider-neutral in the core: `Ide::vcs_document_changes()` returns provider hunks, the baseline comes from the provider's `base_revision`, actions from `change_actions`, and `ide-core/tests/vcs_diff.rs` already computes marks for a synthetic provider. What remains is naming ("change marks", AI context `GitChanges`), capability negotiation in the views still to be built (NF-019), and removal of markers when a provider is disabled (EM-009). No setting exists for them today; none is added.
+
+### Assignment
+
+| Work | Package | Owner |
+|---|---|---|
+| `sorite.decorations` 2, colour roles, decoration cache with generations, `ide-editor-decorations` crate | EM-005A | Phase 3 queue owner (core) |
+| `sorite.rainbow-brackets`, `sorite.rainbow-indents` (both disabled by default), setting migration; frontends render core decorations and retire their copies | EM-005B | Phase 3 owner (core, crate, manifests); native frontend owner (rendering, appearance settings page in NF-023) |
+| VCS change markers: naming in core, settings and docs; `GitChanges` renamed `VcsChanges` with a serde alias; synthetic-provider tests incl. disabled provider | EM-005C | Phase 3 owner (core, docs); native frontend owner (UI strings, guides) |
+| Revert, annotations, staging and navigation negotiate provider capabilities | NF-019 amendment | native frontend owner |
+| Disabling the real Git extension removes its markers (regression test) | EM-009 and checkpoint EM-013 | Phase 4 owner |
+
+None of this changes the approved order: EM-005A to EM-005C run inside Stage A after the Phase 3 checkpoint; the native parts join NF packages the native thread already plans (NF-019, NF-022, NF-023).
+
+### Which optional editor features should be extensions
+
+A feature becomes a bundled extension when at least two hold: it is specialised to a technology, integration or taste; it owns resources worth releasing (processes, caches, watchers, computation on scroll or edit); it has its own settings or contributions; a third party could plausibly provide an alternative. A small toggle on shared infrastructure stays a setting.
+
+| Feature | Verdict | Why / where |
+|---|---|---|
+| Rainbow brackets, rainbow indents | **Bundled extension** | Taste, per-scroll computation, own cache (EM-005B) |
+| TODO highlights | **Bundled extension** (already) | Pattern decorations (`todo-highlights`) |
+| Markdown preview | **Bundled extension, enabled by default** (owner decision) | Owns a preview host process (NF-021); categories `languages` and `productivity` |
+| Language support, Git, AI provider kinds, themes, icon packs, keymaps, Docker, database drivers | **Bundled extensions** | ADR 0071 (EM-009 to EM-011, DS-007, P4-028) |
+| Debugger prediction, code lenses, inlay hints, semantic tokens | **Part of the language extension** | They are provider roles; disabled with the language |
+| Live templates and snippet sets | **Data in language or pack extensions** | Contributed data; the template engine stays core |
+| Spell checking (future) | **Independently manageable bundled extension** when built (owner decision) | Dictionaries, background work |
+| Bracket matching, auto-close, indentation guides, folding, multi-caret, find and replace, sticky scroll, word wrap, whitespace rendering, minimap, line numbers, breadcrumbs | **Core setting** | Essential editor infrastructure or a cheap toggle |
+| Local history, search, indexing, terminal, tasks, run configurations, notifications | **Core** | Shared infrastructure (ADR 0071) |
+
+## Amendment: extension-specific settings
+
+Requested by the owner on 2026-12-11, with an addendum on navigation. **Approved the same day with clarifications** ([ADR 0074](../adr/0074-declarative-extension-settings.md) "Owner decisions": colour sequences reconciled with the six nesting roles, scope precedence including workspace-specific language values, no credentials in ordinary settings, reset semantics and safe persistence, disabled extensions configurable without activation, accessible navigation, EM-004A before the settings part of EM-005, one format 5 schema). Specification: [extension settings](../architecture/platform/extension-management.md#extension-settings).
+
+### What exists and what is missing
+
+The manifest already declares settings (`SettingContribution`, `SettingValue`, `SettingScope`) and `ide_extensions::setting_fields` generates `SettingField`s with a `SettingControl`. But the core has **no value store, no effective-value resolution, no change notification and no read API** for extension settings; declarations come from **active** extensions only (`Ide::contributed_settings`); and **no frontend draws** the generated fields. There are no groups, colours, sequences, sliders, reorderable lists, conditional visibility, validation messages, reset or search.
+
+### Is a new ADR or package needed?
+
+Yes to both. The value store, scope resolution, schema additions and the appearance binding are architectural, so ADR 0074 (now accepted); ADR 0073 gets a small addition (guide `style` and `opacity`, accepted with ADR 0074). One new package, **EM-004A** (core settings model), sits between EM-004 and EM-005 so the views have a model to render; nothing in the approved order moves.
+
+### Reconciliation
+
+| Item | Change |
+|---|---|
+| EM-002 | Format 5 reserves the settings additions; one schema change shared with ADR 0065 and ADR 0070 |
+| EM-004 | `ExtensionsView` rows say whether an extension has visible settings (for the cog) |
+| **EM-004A (new)** | Value store, scopes, effective values, schema additions, validation, upgrades, invalidation, `ExtensionSettingsView` with groups, search and reset; declarations of disabled extensions |
+| EM-005 / NF-022 | Cog beside Enable/Disable; frame replacement with breadcrumb in the tool window header; state restored on return; shared navigation component |
+| NF-023 | Settings > Extensions > [name] embeds the same settings component |
+| EM-005A | Guide `style` and `opacity` (ADR 0073 addition); providers read settings through the core API |
+| EM-005B | Rainbow Brackets and Rainbow Indents settings and live previews, as in the specification |
+| EM-012 | Enablement scopes and setting scopes are separate; both are user-owned and never read from workspace files |
+
+The order stays: Stage A after the Phase 3 stop following 025, owner stop at EM-006. No runtime is involved.

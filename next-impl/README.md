@@ -99,6 +99,10 @@ Identifiers are unique across queues: Phase 3 keeps its bare numbers (inserted p
 
 `docker-services/` holds DS-001 to DS-023 for the Docker services extension (/docs/docs/roadmap/docker-services.md, ADRs 0067 to 0069). It is worked **inside Phase 4** by the Phase 4 queue owner at the points marked "DS" in `phase-4/README.md`: Stage A before P4-028 if database tooling is approved, otherwise after P4-035; Stages B and C after P4-036; Stages D and E after P4-039. DS-023 waits for the owner's runtime decision. The Docker work is optional and never blocks the critical path. This approval is of the plan and direction only; it does not interrupt Phase 3 or the native frontend queue. Identifiers use the prefix DS.
 
+### Extension management queue (owner approval 2026-12-11)
+
+`extension-management/` holds EM-001 to EM-018 and EM-005A to EM-005C for extension management and platform modularity (/docs/docs/roadmap/extension-management.md, ADRs 0070 to 0072 accepted with amendments, ADR 0073 accepted with clarifications). Stage A (EM-001 to EM-006 with EM-005A to EM-005C) runs after the owner clears the Phase 3 stop that follows package 025 and before 026, by the Phase 3 queue owner; its native parts go into NF-019, NF-022 and NF-023. Stages B and C (EM-007 to EM-016) run in Phase 4 before P4-035 (see `phase-4/README.md`). Stage D (EM-017, EM-018) waits for an explicit owner decision on the runtime after P4-036. It does not interrupt current Phase 3 work. Identifiers use the prefix EM; commits `em(NNN): …`.
+
 ### Checkpoint protocol
 
 At every package marked as a checkpoint, stop and record in the phase ledger:
@@ -138,6 +142,7 @@ Do not continue until the owner approves. No critical correctness, security or d
 - P5-017: Editor, views, onboarding and accessibility (012–017): cross-platform evidence and remaining accessibility gaps reviewed with the owner.
 - P5-020: End of Phase 5. The final integrated acceptance follows only with the owner's approval.
 - DS-006, DS-010, DS-016, DS-022: Docker services stages A, B, C and D/E (see `docker-services/README.md`); while one waits, Phase 4 packages that do not depend on it continue.
+- EM-006, EM-013, EM-016, EM-018: extension management stages A, B, C and D (see `extension-management/README.md`). EM-006 sits between Phase 3 packages 025 and 026; EM-013 and EM-016 before P4-035.
 - FINAL-001: End of the planned programme. Further work is ticket-driven.
 
 ### Parallel track: frontend feasibility (owner request 2026-12-09)

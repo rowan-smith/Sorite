@@ -1,6 +1,6 @@
 # 0071: First-party functionality as bundled extensions
 
-- Status: Proposed (2026-12-11), awaiting the owner's review.
+- Status: Accepted by the owner on 2026-12-11 with the amendments below. Before: Proposed (2026-12-11).
 - Date: 2026-12-11
 - Builds on [0042](./0042-ecosystem-language-crates.md), [0043](./0043-supporting-files-in-the-core.md), [0054](./0054-subsystem-ownership.md), [0055](./0055-extension-platform.md), [0056](./0056-ai-platform-and-interoperability.md), 0065 (accepted; not yet merged into this branch) and [0069](./0069-hosting-first-party-executable-providers.md); plan: [Extension management and modularity](../roadmap/extension-management.md)
 
@@ -31,3 +31,9 @@ Sorite's language support already ships as bundled format 4 extensions whose pro
 ## Validation
 
 EM-009 (Git), EM-010 (themes, icon packs, keymaps), EM-011 (AI provider kinds, toolchain probes, debug and test bindings); each with a "disabled is dead" test (ADR 0072).
+
+## Owner decisions (2026-12-11)
+
+Accepted with decisions D1 to D9 of the plan. First-party extensions take part in the same management, activation and deactivation mechanisms as third-party extensions wherever applicable. Approval does not select or require an executable extension runtime; Stage D stays conditional on the separate P4-036 decision.
+
+Amendment after NF-013 (owner request 2026-12-11): rainbow brackets move into the bundled extension `sorite.rainbow-brackets` and rainbow indentation guides are introduced as `sorite.rainbow-indents`, both on the compiled-in first-party contribution model through the decoration provider contract of ADR 0073 (accepted with clarifications; both disabled by default). Generic bracket matching and ordinary indentation guides stay shared editor infrastructure.

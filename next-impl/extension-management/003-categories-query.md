@@ -8,7 +8,7 @@ Give the registry a standard category vocabulary and one pure, bounded query mod
 
 ## Relevant architectural context
 
-Plan and audit: /docs/docs/roadmap/extension-management.md. Specification: /docs/docs/architecture/platform/extension-management.md. ADRs 0070, 0071, 0072 (proposed; the owner's decisions and amendments, once recorded, bind this package). Builds on ADRs 0005, 0033, 0051, 0054, 0055; coordinate with ADRs 0065 to 0069.
+Plan and audit: /docs/docs/roadmap/extension-management.md (approved 2026-12-11 with amendments; section "Owner decision"). Specification: /docs/docs/architecture/platform/extension-management.md. ADRs 0070, 0071, 0072 (accepted with amendments, which bind this package) and 0073 (accepted with clarifications). Builds on ADRs 0005, 0033, 0051, 0054, 0055; coordinate with ADRs 0065 to 0069.
 
 ## Dependencies and prerequisites
 
@@ -22,7 +22,7 @@ Plan and audit: /docs/docs/roadmap/extension-management.md. Specification: /docs
 
 - Closed category vocabulary (16 + `other`), versioned with the host API; categories derived from contributions when none are declared.
 - `ExtensionQuery`: parse free text and `@` terms (trust, status, category, tag, author, publisher, sort), AND across keys, OR within a key, unknown terms reported; bounds 256 bytes and 16 terms.
-- Match and sort over records (name, author, category, status, version; resource sorts accepted and ignored until EM-015).
+- Match and sort over records: name, author, publisher, category, tag, status, version (resource sorts accepted and reported as unavailable until EM-015). Authors, publishers, categories and tags are searchable and sortable here only.
 
 ## Architectural and integration requirements
 

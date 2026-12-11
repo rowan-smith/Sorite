@@ -100,3 +100,7 @@ A real adapter still needs its own ADR and the owner's separate approval; no ext
 ## Amendment 2026-12-11: Docker services and Services foundations
 
 Approved by the owner on 2026-12-11 (/docs/docs/roadmap/docker-services.md; ADRs 0067, 0068, 0069; queue /next-impl/docker-services/). The Services provider contract (ADR 0067) and a reduced Docker provider are offered as one of the measured workloads (event streams, cancellation, bounded output) without making Docker depend on the outcome. Any runtime must serve the brokered execution interface of ADR 0069: an extension asks the host to run a declared operation for a connection and never receives arbitrary process or engine access. If a runtime is approved before DS-007 starts, the Docker provider is built on it (ADR 0069 amendment).
+
+## Amendment 2026-12-11: extension management
+
+Approved by the owner on 2026-12-11 (/docs/docs/roadmap/extension-management.md; ADR 0072). The evaluation adds these criteria for each candidate: real unload of an extension's code and memory on disable; per-extension memory and CPU accounting the manager can show without estimation; cancellation of in-flight host calls with activation generations, so late results are dropped; bounded, idempotent deactivation under rapid enable and disable cycles. The decision this package prepares is what unblocks EM Stage D (EM-017, EM-018). Approval of the extension management plan does not select or require any runtime.

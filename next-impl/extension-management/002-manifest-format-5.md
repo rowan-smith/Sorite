@@ -8,7 +8,7 @@ Add discovery metadata to the manifest and derive trust from provenance (ADR 007
 
 ## Relevant architectural context
 
-Plan and audit: /docs/docs/roadmap/extension-management.md. Specification: /docs/docs/architecture/platform/extension-management.md. ADRs 0070, 0071, 0072 (proposed; the owner's decisions and amendments, once recorded, bind this package). Builds on ADRs 0005, 0033, 0051, 0054, 0055; coordinate with ADRs 0065 to 0069.
+Plan and audit: /docs/docs/roadmap/extension-management.md (approved 2026-12-11 with amendments; section "Owner decision"). Specification: /docs/docs/architecture/platform/extension-management.md. ADRs 0070, 0071, 0072 (accepted with amendments, which bind this package) and 0073 (accepted with clarifications). Builds on ADRs 0005, 0033, 0051, 0054, 0055; coordinate with ADRs 0065 to 0069.
 
 ## Dependencies and prerequisites
 
@@ -20,7 +20,7 @@ Plan and audit: /docs/docs/roadmap/extension-management.md. Specification: /docs
 
 ## Functional requirements
 
-- `manifest_version = 5` with `authors`, `categories`, `tags`, `license` (SPDX subset parser, no new dependency), `repository`, `homepage`, `[compatibility] platforms`, with the bounds in the specification.
+- `manifest_version = 5` with `authors`, `categories`, `tags`, `license` (SPDX: first evaluate options, such as an existing maintained crate with a licence, size and maintenance review, or checked display text, and record the choice; write a bespoke parser only if the evaluation shows it is the better option), `repository`, `homepage`, `[compatibility] platforms`, with the bounds in the specification.
 - Formats 1 to 4 load unchanged; using a format 5 field in an older format is the existing 'field too new' error.
 - Derived `Trust` (Bundled, Official, ThirdParty; Verified reserved) on `ExtensionRecord`, from `Provenance` only.
 - `InstallRecord` gains first-seen and last-changed times (serde default for old records).
@@ -74,3 +74,7 @@ Plan and audit: /docs/docs/roadmap/extension-management.md. Specification: /docs
 - Run the checks in the queue README for every affected crate, plus the docs build. Report exact commands and real outcomes; disclose anything not run.
 - Append a section for this package to /docs/docs/roadmap/extension-management-validation.md (created by EM-001).
 - Commit as `em(002): …` and delete this file and its README line in the same commit. A blocked package keeps its file with a blocker note.
+
+## Amendment 2026-12-11: extension-specific settings (ADR 0074, accepted 2026-12-11)
+
+- Format 5 also carries the settings additions of ADR 0074 (groups, `visible_when`, slider and step, reorderable lists, `colour`, `colour_sequence`, role binding); EM-004A implements them. Keep one format 5 schema shared with ADR 0065 and ADR 0070.

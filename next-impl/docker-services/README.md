@@ -56,3 +56,7 @@
 - 022 — Final checkpoint: Docker services extension (`022-checkpoint-final.md`)
   - **Checkpoint: stop for owner review.**
 - 023 — Move the Docker provider to the approved extension runtime, conditional (`023-move-to-runtime.md`)
+
+## Amendment 2026-12-11: extension management
+
+Approved by the owner on 2026-12-11 (/docs/docs/roadmap/extension-management.md; ADRs 0070 to 0072). `sorite.docker` is an ordinary bundled extension in the one Extensions view (format 5, category `services`, provenance-derived trust). It follows the disable contract of ADR 0072 as amended: once disabling begins, new work is rejected and late results of cancelled operations, streams or older activation generations are dropped; Sorite's own CLI processes, streams, samplers and sensitive caches are ended or released; shared Services infrastructure and persisted data stay; **user-owned containers, images, volumes, networks and daemons are never stopped or changed by disabling.** DS-007 builds on EM-002 and EM-008 where they exist, and otherwise records the gap for EM-008 to close. Services stays a core subsystem; no second extension manager.

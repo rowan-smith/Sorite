@@ -80,6 +80,11 @@ Since the Phase 3 013E checkpoint (2026-12-10) every ADR listed here is accepted
 | [0067](./0067-services-contribution-contracts.md) | Services contribution contracts: lazy resource trees, actions, details, streams, metrics | Accepted 2026-12-11 with amendments |
 | [0068](./0068-service-connections-and-privileged-service-permissions.md) | Service connections and effect-based service permissions (Inspect, Operate, Destroy, Execute) | Accepted 2026-12-11 with amendments |
 | [0069](./0069-hosting-first-party-executable-providers.md) | Interim hosting of a first-party executable provider before a runtime exists | Accepted 2026-12-11 with amendments (interim; no runtime selected) |
+| [0070](./0070-extension-metadata-classification-and-discovery.md) | Extension metadata (manifest format 5), provenance-derived trust and one query model | Accepted 2026-12-11 with amendments |
+| [0071](./0071-first-party-functionality-as-bundled-extensions.md) | First-party functionality as bundled extensions; the core owns shared infrastructure | Accepted 2026-12-11 with amendments |
+| [0072](./0072-extension-deactivation-enablement-and-resource-attribution.md) | Genuine deactivation, enablement scopes and honest resource attribution | Accepted 2026-12-11 with amendments |
+| [0073](./0073-editor-decoration-providers-and-nesting-colour-roles.md) | Editor decoration providers (contract version 2) and nesting colour roles | Accepted 2026-12-11 with clarifications |
+| [0074](./0074-declarative-extension-settings.md) | Declarative extension settings: values, groups, richer controls and navigation | Accepted 2026-12-11 with clarifications |
 
 ## Template
 

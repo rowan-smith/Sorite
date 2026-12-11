@@ -8,7 +8,7 @@ Derive the display status from existing state and make bundled extensions activa
 
 ## Relevant architectural context
 
-Plan and audit: /docs/docs/roadmap/extension-management.md. Specification: /docs/docs/architecture/platform/extension-management.md. ADRs 0070, 0071, 0072 (proposed; the owner's decisions and amendments, once recorded, bind this package). Builds on ADRs 0005, 0033, 0051, 0054, 0055; coordinate with ADRs 0065 to 0069.
+Plan and audit: /docs/docs/roadmap/extension-management.md (approved 2026-12-11 with amendments; section "Owner decision"). Specification: /docs/docs/architecture/platform/extension-management.md. ADRs 0070, 0071, 0072 (accepted with amendments, which bind this package) and 0073 (accepted with clarifications). Builds on ADRs 0005, 0033, 0051, 0054, 0055; coordinate with ADRs 0065 to 0069.
 
 ## Dependencies and prerequisites
 
@@ -22,7 +22,10 @@ Plan and audit: /docs/docs/roadmap/extension-management.md. Specification: /docs
 
 - Derived status (Disabled, Incompatible, Failed, Awaiting permissions, Inactive, Active) as specified; no new stored state.
 - Activation events `onProject:<kind>` and `onServiceKind:<id>` (the latter coordinated with DS-002).
-- Bundled language extensions drop `onStartup` in favour of `onLanguage`, `onWorkspaceContains` and `onProject`; behaviour preserved (project discovery still finds their projects).
+- Bundled language extensions drop `onStartup` in favour of `onLanguage`, `onWorkspaceContains` and `onProject`.
+- Declarative detection metadata (extensions, file names, root markers, grammars, project and service kinds) stays registered for enabled but inactive extensions; expensive provider initialisation happens on first use only (owner amendment 4).
+- No circular activation: events are evaluated by the core from detection data; an activation caused, directly or through `requires`, by its own consequence is refused and reported.
+- Language discovery, syntax highlighting, project detection and workspace restoration behave exactly as before.
 
 ## Architectural and integration requirements
 
@@ -52,11 +55,11 @@ Plan and audit: /docs/docs/roadmap/extension-management.md. Specification: /docs
 
 ## Required automated and manual tests
 
-- Status mapping table test; activation tests per event; regression tests that each bundled language still works when activated lazily.
+- Status mapping table test; activation tests per event; cycle refusal test; regression tests that discovery, highlighting, project detection and workspace restoration are unchanged for each bundled language.
 
 ## Measurable acceptance criteria
 
-- Start-up registration work drops versus the EM-001 baseline (recorded, advisory).
+- Cold and warm start and first-use activation latency measured against the EM-001 baseline: start-up work is not moved into first use (recorded, advisory).
 
 ## Required documentation and ADR updates
 
