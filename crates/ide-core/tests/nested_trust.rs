@@ -65,6 +65,8 @@ fn fixture(parent: bool, child: bool) -> Fixture {
             inherit_env: Vec::new(),
             runtimes: Vec::new(),
             env: Vec::new(),
+            initialization_options: None,
+            approved: None,
         }),
     )];
     let mut ide = Ide::new(options);
@@ -224,10 +226,10 @@ fn content_of_a_child_with_sharing_off_is_never_shared() {
     };
     let registry = ide_core::capabilities::builtin_tool_registry();
     for (id, name, args) in [
-        (1, "axiom__list_files__v1", serde_json::json!({})),
+        (1, "sorite__list_files__v1", serde_json::json!({})),
         (
             2,
-            "axiom__search_text__v1",
+            "sorite__search_text__v1",
             serde_json::json!({"query": "canary"}),
         ),
     ] {
@@ -274,7 +276,7 @@ fn content_of_a_child_with_sharing_off_is_never_shared() {
     let (def, input) = registry
         .parse(&ToolCall {
             id: "c3".into(),
-            name: "axiom__list_files__v1".into(),
+            name: "sorite__list_files__v1".into(),
             arguments: serde_json::json!({"folder": "child"}),
         })
         .unwrap();

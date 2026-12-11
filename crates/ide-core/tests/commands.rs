@@ -169,14 +169,17 @@ fn a_synthetic_registrant_registers_runs_is_denied_and_is_removed() {
     );
     // Denied: an agent, an extension, and an agent through a first-party
     // handler (delegation only narrows).
-    let ext = Caller::Extension(ide_core::access::ExtensionId::parse("acme.tool").unwrap());
+    let ext = Caller::Extension(ide_core::access::InstallId::new(
+        "local-1",
+        ide_core::access::ExtensionId::parse("acme.tool").unwrap(),
+    ));
     let through = cx(agent())
         .delegate(Caller::FirstParty("x"), Deadline::NONE)
         .unwrap();
     for caller in [cx(agent()), cx(ext), through] {
         let err = ide.execute_command_as(&caller, id, Some(doc)).unwrap_err();
         assert!(
-            err.contains("cannot") || err.contains("no permissions"),
+            err.contains("cannot") || err.contains("holds no grant"),
             "{err}"
         );
     }

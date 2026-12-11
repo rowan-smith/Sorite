@@ -234,7 +234,7 @@ fn a_contributed_tree_arrives_at_once_or_later_and_its_removal_is_announced() {
         .call(|o| o.view_data_request("acme.views/items", None))
         .unwrap_err();
     assert!(
-        format!("{refused:?}").contains("extensions have no permissions"),
+        format!("{refused:?}").contains("holds no grant"),
         "{refused:?}"
     );
 

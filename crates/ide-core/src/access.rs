@@ -28,7 +28,7 @@ use std::path::{Path, PathBuf};
 pub use ide_contracts::wire::{
     AccessClass, CallerRecord, ContractError, ExtensionId, Privilege, Sensitivity,
 };
-pub use ide_contracts::{CallContext, Caller, CancelToken, Deadline};
+pub use ide_contracts::{CallContext, Caller, CancelToken, Deadline, InstallId};
 
 use crate::Ide;
 use crate::trust::Permission;
@@ -237,7 +237,11 @@ enum Rule {
     Deny(&'static str, Option<&'static str>),
 }
 
-fn caller_rule(caller: &Caller, class: AccessClass) -> Rule {
+fn caller_rule(
+    caller: &Caller,
+    class: AccessClass,
+    extensions: &ide_extensions::ExtensionRegistry,
+) -> Rule {
     match caller {
         Caller::User | Caller::FirstParty(_) => Rule::Allow,
         Caller::Agent { .. } => match class {
@@ -255,9 +259,12 @@ fn caller_rule(caller: &Caller, class: AccessClass) -> Rule {
             ),
             _ => Rule::Deny("unknown access class", None),
         },
+        // Exactly what the user granted this installation in this
+        // workspace (PF-013); the root axis still applies.
+        Caller::Extension(install) if extensions.permits(install, class) => Rule::Allow,
         Caller::Extension(_) => Rule::Deny(
-            "extensions have no permissions yet",
-            Some("a grant the user approves (not available yet)"),
+            "the extension holds no grant for this in this workspace",
+            Some("a permission the user grants when enabling it"),
         ),
         _ => Rule::Deny("unknown caller", None),
     }
@@ -287,6 +294,7 @@ pub(crate) struct Access<'a> {
     pub(crate) roots: &'a [crate::workspace::Workspace],
     pub(crate) trust: &'a crate::trust::TrustStore,
     pub(crate) state: &'a AccessState,
+    pub(crate) extensions: &'a ide_extensions::ExtensionRegistry,
 }
 
 impl Ide {
@@ -295,6 +303,7 @@ impl Ide {
             roots: self.roots(),
             trust: &self.trust,
             state: &self.access,
+            extensions: self.extensions(),
         }
     }
 
@@ -419,7 +428,7 @@ impl Access<'_> {
         let mut sharing = false;
         let mut needs_confirmation = confirm.is_some();
         for caller in cx.chain() {
-            match caller_rule(caller, request.class) {
+            match caller_rule(caller, request.class, self.extensions) {
                 Rule::Allow => {}
                 Rule::AllowSharing => sharing = true,
                 Rule::AllowConfirmed => needs_confirmation = true,
@@ -700,7 +709,11 @@ mod tests {
             provider: "p".into(),
             model: "m".into(),
         };
-        let ext = Caller::Extension(ide_contracts::ExtensionId::parse("a.b").unwrap());
+        let ext = Caller::Extension(ide_contracts::InstallId::new(
+            "local-1",
+            ide_contracts::ExtensionId::parse("a.b").unwrap(),
+        ));
+        let none = ide_extensions::ExtensionRegistry::new();
         let all = [
             AccessClass::Event,
             AccessClass::Query(Sensitivity::Structure),
@@ -715,18 +728,21 @@ mod tests {
             AccessClass::Privileged(Privilege::Secret),
         ];
         for class in all {
-            assert!(matches!(caller_rule(&Caller::User, class), Rule::Allow));
             assert!(matches!(
-                caller_rule(&Caller::FirstParty("x"), class),
+                caller_rule(&Caller::User, class, &none),
                 Rule::Allow
             ));
-            assert!(matches!(caller_rule(&ext, class), Rule::Deny(..)));
+            assert!(matches!(
+                caller_rule(&Caller::FirstParty("x"), class, &none),
+                Rule::Allow
+            ));
+            assert!(matches!(caller_rule(&ext, class, &none), Rule::Deny(..)));
             let expected = match class {
                 AccessClass::Event | AccessClass::Query(_) | AccessClass::Proposal => "sharing",
                 AccessClass::Privileged(Privilege::Process) => "confirmed",
                 _ => "deny",
             };
-            let got = match caller_rule(&agent, class) {
+            let got = match caller_rule(&agent, class, &none) {
                 Rule::Allow => "allow",
                 Rule::AllowSharing => "sharing",
                 Rule::AllowConfirmed => "confirmed",

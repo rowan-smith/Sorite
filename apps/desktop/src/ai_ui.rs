@@ -408,17 +408,17 @@ pub(super) fn workspace_links(text: &str, root: &Path) -> Vec<(String, Option<us
 
 impl AxiomApp {
     pub(super) fn ensure_ai_service(&mut self) -> Result<(), String> {
-        self.ai.ensure_service(&self.ide)
+        self.ide.with_ai(|ai, ide| ai.ensure_service(ide))
     }
 
     pub(super) fn ai_setup(&mut self) -> Setup {
-        self.ai.setup(&self.ide)
+        self.ide.with_ai(|ai, ide| ai.setup(ide))
     }
 
     /// The global AI switch: off cancels running requests and drops
     /// suggestions at once.
     pub(super) fn set_ai_enabled(&mut self, enabled: bool) {
-        self.ai.set_enabled(&mut self.ide, enabled);
+        self.ide.with_ai(|ai, ide| ai.set_enabled(ide, enabled));
         if !enabled && matches!(self.dialog, Some(Dialog::AiPreview { .. })) {
             self.dialog = None;
         }
@@ -434,21 +434,23 @@ impl AxiomApp {
 
     /// Run a contextual command: build its context and open the preview.
     pub(super) fn ai_command(&mut self, command: AiCommand) {
-        let prepared = self.ai.command(&self.ide, self.active(), command);
+        let active = self.active();
+        let prepared = self.ide.with_ai(|ai, ide| ai.command(ide, active, command));
         self.show_preview(prepared);
     }
 
     /// Inline edit of the selection, from an instruction.
     pub(super) fn ai_edit_selection(&mut self, instruction: String) {
+        let active = self.active();
         let prepared = self
-            .ai
-            .edit_selection(&self.ide, self.active(), instruction);
+            .ide
+            .with_ai(|ai, ide| ai.edit_selection(ide, active, instruction));
         self.show_preview(prepared);
     }
 
     /// The user approved the preview.
     pub(super) fn send_prepared(&mut self, id: u64) {
-        match self.ai.send(&self.ide, id) {
+        match self.ide.with_ai(|ai, ide| ai.send(ide, id)) {
             Ok(()) => self.show_view("ai"),
             Err(message) => self.notify(Notice::Info(message)),
         }
@@ -457,9 +459,14 @@ impl AxiomApp {
     pub(super) fn ai_panel(&mut self, ui: &mut egui::Ui) {
         let setup = self.ai_setup();
         let root = self.ide.workspace().map(|w| w.root().to_path_buf());
-        self.ai.refresh_debugger_note(&self.ide);
-        let Some(action) = chat_panel(ui, &mut self.chat, &self.ai.chat, &setup, root.as_deref())
-        else {
+        self.ide.with_ai(|ai, ide| ai.refresh_debugger_note(ide));
+        let Some(action) = chat_panel(
+            ui,
+            &mut self.chat,
+            &self.ide.ai().chat,
+            &setup,
+            root.as_deref(),
+        ) else {
             return;
         };
         self.chat_action(action);
@@ -469,34 +476,37 @@ impl AxiomApp {
         match action {
             ChatAction::Send => {
                 let text = self.chat.input.clone();
+                let active = self.active();
+                let purpose = self.chat.purpose;
                 let prepared = self
-                    .ai
-                    .ask(&self.ide, self.active(), self.chat.purpose, &text);
+                    .ide
+                    .with_ai(|ai, ide| ai.ask(ide, active, purpose, &text));
                 self.show_preview(prepared);
             }
-            ChatAction::Cancel => self.ai.cancel(),
+            ChatAction::Cancel => self.ide.ai_mut().cancel(),
             ChatAction::Retry => {
-                if let Some(prepared) = self.ai.retry(&self.ide).transpose() {
+                if let Some(prepared) = self.ide.with_ai(|ai, ide| ai.retry(ide)).transpose() {
                     self.show_preview(prepared);
                 }
             }
             ChatAction::Clear => {
-                if let Err(message) = self.ai.clear(&self.ide) {
+                if let Err(message) = self.ide.with_ai(|ai, ide| ai.clear(ide)) {
                     self.notify(Notice::Warning(message));
                 }
             }
             ChatAction::Close => {
-                self.ai.cancel();
+                self.ide.ai_mut().cancel();
                 self.hide_view("ai");
             }
             ChatAction::Attach(kind) => {
-                if let Err(message) = self.ai.attach(&self.ide, self.active(), kind) {
+                let active = self.active();
+                if let Err(message) = self.ide.with_ai(|ai, ide| ai.attach(ide, active, kind)) {
                     self.notify(Notice::Info(message));
                 }
             }
             ChatAction::AttachFile => {
                 let input = self.chat.file_input.clone();
-                match self.ai.attach_file(&self.ide, &input) {
+                match self.ide.with_ai(|ai, ide| ai.attach_file(ide, &input)) {
                     Ok(()) => {
                         if !input.trim().is_empty() {
                             self.chat.file_input.clear();
@@ -505,7 +515,7 @@ impl AxiomApp {
                     Err(message) => self.notify(Notice::Info(message)),
                 }
             }
-            ChatAction::Remove(index) => self.ai.remove_attachment(index),
+            ChatAction::Remove(index) => self.ide.ai_mut().remove_attachment(index),
             ChatAction::Open { path, line } => match self.ide.open_file(&path) {
                 Ok(doc) => {
                     self.show_document(doc);
@@ -524,13 +534,13 @@ impl AxiomApp {
     /// agent.
     pub(super) fn process_ai_events(&mut self, ctx: &egui::Context) {
         let now = Instant::now();
-        for output in self.ai.poll(&mut self.ide, now) {
+        for output in self.ide.take_ai_outputs() {
             match output {
                 AiOutput::Notice(notice) => self.notify(notice),
                 AiOutput::Review(proposal) => self.review(proposal),
             }
         }
-        if let Some(deadline) = self.ai.next_deadline(now) {
+        if let Some(deadline) = self.ide.ai().next_deadline(now) {
             ctx.request_repaint_after(deadline.saturating_duration_since(now));
         }
     }
@@ -538,12 +548,13 @@ impl AxiomApp {
     // ---- inline suggestions ----------------------------------------------------
 
     pub(super) fn drop_ghost(&mut self) {
-        self.ai.drop_ghost();
+        self.ide.ai_mut().drop_ghost();
     }
 
     /// The ghost text to draw in the active editor, if it is current.
     pub(super) fn ghost_view(&mut self) -> Option<GhostText> {
-        let (offset, text) = self.ai.current_ghost(&self.ide, self.active())?;
+        let active = self.active();
+        let (offset, text) = self.ide.with_ai(|ai, ide| ai.current_ghost(ide, active))?;
         let settings = ide_core::ai_session::AiSession::inline_settings(&self.ide);
         let accept = KeyChord::parse(&settings.accept_key)
             .ok()
@@ -584,9 +595,10 @@ impl AxiomApp {
             return;
         }
         let now = Instant::now();
+        let active = self.active();
         if let Some(at) = self
-            .ai
-            .after_typing(&self.ide, self.active(), output.typed, now)
+            .ide
+            .with_ai(|ai, ide| ai.after_typing(ide, active, output.typed, now))
         {
             ctx.request_repaint_after(at.saturating_duration_since(now));
         }
@@ -595,7 +607,8 @@ impl AxiomApp {
     /// Ask for a suggestion at the caret. `manual` is the user's explicit
     /// trigger; it still needs the folder's inline opt-in.
     pub(super) fn request_inline(&mut self, manual: bool) {
-        match self.ai.request_inline(&self.ide, self.active(), manual) {
+        let active = self.active();
+        match self.ide.with_ai(|ai, ide| ai.request_inline(ide, active, manual)) {
             Ok(()) => {}
             Err(InlineRefused::NeedsOptIn) => self.offer_inline_opt_in(),
             Err(InlineRefused::Unavailable(message)) if manual => {
@@ -614,7 +627,7 @@ impl AxiomApp {
     /// Nothing is saved.
     fn accept_ghost(&mut self) {
         let active = self.active();
-        match self.ai.accept_ghost(&mut self.ide, active) {
+        match self.ide.with_ai(|ai, ide| ai.accept_ghost(ide, active)) {
             Ok(Some((doc, _))) => self.views.entry(doc).or_default().scroll_to_caret = true,
             Ok(None) => {}
             Err(message) => self.notify(Notice::Info(message)),
@@ -622,7 +635,7 @@ impl AxiomApp {
     }
 
     pub(super) fn offer_inline_opt_in(&mut self) {
-        match self.ai.inline_offer(&self.ide) {
+        match self.ide.with_ai(|ai, ide| ai.inline_offer(ide)) {
             Ok(offer) => {
                 self.dialog = Some(Dialog::AllowInline {
                     destination: offer.destination,
@@ -636,7 +649,7 @@ impl AxiomApp {
     /// Record the folder's inline opt-in (until the app closes, at most
     /// [`ide_core::ai_session::INLINE_GRANT`]).
     pub(super) fn allow_inline(&mut self) {
-        match self.ai.allow_inline(&self.ide) {
+        match self.ide.with_ai(|ai, ide| ai.allow_inline(ide)) {
             Ok(message) => {
                 if let Some(doc) = self.active() {
                     // Back to typing where the user was.
@@ -650,7 +663,7 @@ impl AxiomApp {
 
     /// Stop inline suggestions: drop the opt-in and any suggestion.
     pub(super) fn stop_inline(&mut self) {
-        self.ai.stop_inline();
+        self.ide.ai_mut().stop_inline();
         self.notify(Notice::Info(
             "Inline suggestions are off for this session".into(),
         ));

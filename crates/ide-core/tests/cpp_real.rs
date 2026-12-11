@@ -129,7 +129,7 @@ fn discovered(ide: &mut Ide) {
     });
 }
 
-const PROJECT: &str = "axiom.cpp/project#.";
+const PROJECT: &str = "sorite.cpp/project#.";
 
 fn wait(ide: &mut Ide, what: &str, limit: Duration, mut done: impl FnMut(&Ide) -> bool) {
     let deadline = Instant::now() + limit;
@@ -407,7 +407,7 @@ fn meson_and_make_projects_build_test_and_run() {
     let mut ide = ide(&f, true);
     ok(&mut ide, "meson:setup");
     discovered(&mut ide);
-    configured(&mut ide, "axiom.cpp/project#mes");
+    configured(&mut ide, "sorite.cpp/project#mes");
     let compile = ok(&mut ide, "meson:compile");
     assert!(
         ide.task_run(compile)
@@ -459,7 +459,7 @@ fn untrusted_folders_refuse_tasks_and_a_missing_compiler_is_reported() {
     assert!(output(&ide, hello).contains("hello"));
 
     // A compiler that is chosen and then removed.
-    let project = "axiom.cpp/project#.";
+    let project = "sorite.cpp/project#.";
     let gone = f.config.parent().unwrap().join("gone/bin");
     fs::create_dir_all(&gone).unwrap();
     fs::write(gone.join("gcc"), "").unwrap();

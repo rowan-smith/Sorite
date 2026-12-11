@@ -1,0 +1,121 @@
+## Explain selection
+purpose: chat
+proposes_edits: false
+debugger: false
+question: Explain this code.
+nothing: Err("select some code first")
+document: Err("select some code first")
+selection: Ok([Selection { document: 7 }])
+selection-and-run: Ok([Selection { document: 7 }])
+run-only: Err("select some code first")
+
+## Explain symbol
+purpose: chat
+proposes_edits: false
+debugger: false
+question: Explain what this definition does and how it is used.
+nothing: Err("open a document first")
+document: Ok([SymbolAt { document: 7, line: 12 }])
+selection: Ok([SymbolAt { document: 7, line: 3 }])
+selection-and-run: Ok([SymbolAt { document: 7, line: 1 }])
+run-only: Err("open a document first")
+
+## Explain diagnostics
+purpose: chat
+proposes_edits: false
+debugger: false
+question: Explain these diagnostics and what causes them, citing the code.
+nothing: Err("open a document first")
+document: Ok([Diagnostics { document: Some(7) }, SymbolAt { document: 7, line: 12 }, Document { document: 7, around_line: Some(12) }])
+selection: Ok([Diagnostics { document: Some(7) }, Selection { document: 7 }, Document { document: 7, around_line: Some(3) }])
+selection-and-run: Ok([Diagnostics { document: Some(7) }, Selection { document: 7 }, Document { document: 7, around_line: Some(1) }])
+run-only: Err("open a document first")
+
+## Suggest a fix
+purpose: edit
+proposes_edits: true
+debugger: false
+question: Propose a minimal fix for the diagnostics in this code.
+nothing: Err("open a document first")
+document: Ok([Diagnostics { document: Some(7) }, SymbolAt { document: 7, line: 12 }, Document { document: 7, around_line: Some(12) }])
+selection: Ok([Diagnostics { document: Some(7) }, Selection { document: 7 }, Document { document: 7, around_line: Some(3) }])
+selection-and-run: Ok([Diagnostics { document: Some(7) }, Selection { document: 7 }, Document { document: 7, around_line: Some(1) }])
+run-only: Err("open a document first")
+
+## Generate tests
+purpose: edit
+proposes_edits: true
+debugger: false
+question: Propose unit tests for this code, following the project's existing test style.
+nothing: Err("open a document first")
+document: Ok([SymbolAt { document: 7, line: 12 }, Projects])
+selection: Ok([Selection { document: 7 }, Projects])
+selection-and-run: Ok([Selection { document: 7 }, Projects])
+run-only: Err("open a document first")
+
+## Review changes
+purpose: chat
+proposes_edits: false
+debugger: false
+question: Review these uncommitted changes for bugs and risks.
+nothing: Ok([GitChanges])
+document: Ok([GitChanges])
+selection: Ok([GitChanges])
+selection-and-run: Ok([GitChanges])
+run-only: Ok([GitChanges])
+
+## Explain build failure
+purpose: chat
+proposes_edits: false
+debugger: false
+question: Explain why this build failed and how to fix it.
+nothing: Err("run a build or test task first")
+document: Err("run a build or test task first")
+selection: Err("run a build or test task first")
+selection-and-run: Ok([TaskResult { run: 4 }, Diagnostics { document: None }])
+run-only: Ok([TaskResult { run: 4 }, Diagnostics { document: None }])
+
+## Explain test failure
+purpose: chat
+proposes_edits: false
+debugger: false
+question: Explain why these tests failed and how to fix them.
+nothing: Err("run a build or test task first")
+document: Err("run a build or test task first")
+selection: Err("run a build or test task first")
+selection-and-run: Ok([TaskResult { run: 4 }, Diagnostics { document: None }])
+run-only: Ok([TaskResult { run: 4 }, Diagnostics { document: None }])
+
+## Explain debugger state
+purpose: chat
+proposes_edits: false
+debugger: true
+question: Explain the current debugger state: why execution stopped here, what the exception or values show and where the cause probably is. Keep three things apart and label them: what was observed in the paused program, what Sorite predicted deterministically (labelled as a prediction), and your own hypotheses (label each as a hypothesis). Do not suggest evaluating expressions or controlling the debugger.
+nothing: Ok([DebugSnapshot])
+document: Ok([DebugSnapshot])
+selection: Ok([DebugSnapshot])
+selection-and-run: Ok([DebugSnapshot])
+run-only: Ok([DebugSnapshot])
+
+## Explain prediction
+purpose: chat
+proposes_edits: false
+debugger: true
+question: Explain Sorite's prediction for the paused frame: what it expects the next statements to do, from which observed values, and what it assumes. Keep three things apart and label them: what was observed in the paused program, what Sorite predicted deterministically (labelled as a prediction), and your own hypotheses (label each as a hypothesis). Do not suggest evaluating expressions or controlling the debugger.
+nothing: Ok([DebugSnapshot])
+document: Ok([DebugSnapshot])
+selection: Ok([DebugSnapshot])
+selection-and-run: Ok([DebugSnapshot])
+run-only: Ok([DebugSnapshot])
+
+## Suggest a fix from the debugger
+purpose: edit
+proposes_edits: true
+debugger: true
+question: From the paused state, suggest the most likely cause, then propose a minimal source fix and a regression test that would have caught it. Keep three things apart and label them: what was observed in the paused program, what Sorite predicted deterministically (labelled as a prediction), and your own hypotheses (label each as a hypothesis). Do not suggest evaluating expressions or controlling the debugger.
+nothing: Err("open a document first")
+document: Ok([DebugSnapshot, Document { document: 7, around_line: Some(12) }])
+selection: Ok([DebugSnapshot, Document { document: 7, around_line: Some(3) }])
+selection-and-run: Ok([DebugSnapshot, Document { document: 7, around_line: Some(1) }])
+run-only: Err("open a document first")
+

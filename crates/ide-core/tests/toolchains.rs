@@ -99,6 +99,8 @@ impl Fixture {
             inherit_env: Vec::new(),
             runtimes: Vec::new(),
             env: Vec::new(),
+            initialization_options: None,
+            approved: None,
         };
         options.server_overrides = vec![
             (
@@ -171,7 +173,7 @@ fn configuration_answers(log: &Path) -> Vec<serde_json::Value> {
         .collect()
 }
 
-const PROJECT: &str = "axiom.python/project#py";
+const PROJECT: &str = "sorite.python/project#py";
 
 #[test]
 fn choosing_an_interpreter_is_validated_saved_and_restarts_only_that_service() {

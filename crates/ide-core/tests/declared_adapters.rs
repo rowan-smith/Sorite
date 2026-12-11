@@ -1,0 +1,462 @@
+//! Declared protocol adapters (PF-014) end to end in the core: a language
+//! server and a debug adapter that a manifest declares and the user
+//! installed, with no first-party code for them. Consent shows the
+//! resolved program; programs in the workspace or the extension are
+//! refused; trust is still needed; any change to the approved program or
+//! launch configuration asks again.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+use ide_core::config::ConfigPaths;
+use ide_core::extensions::ExtensionState;
+use ide_core::languages::lsp::ServiceState;
+use ide_core::{Ide, IdeEvent, IdeOptions, Notice, ProjectsState};
+
+fn built(package: &str, bin: &str) -> PathBuf {
+    let exe = std::env::current_exe().unwrap();
+    let dir = exe.parent().unwrap().parent().unwrap();
+    let path = dir.join(format!("{bin}{}", std::env::consts::EXE_SUFFIX));
+    if !path.exists() {
+        let status = Command::new(env!("CARGO"))
+            .args(["build", "-p", package, "--bin", bin])
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+    path
+}
+
+struct Fixture {
+    _dir: tempfile::TempDir,
+    work: PathBuf,
+    config: PathBuf,
+    tools: PathBuf,
+}
+
+fn fixture() -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
+    let work = base.join("work");
+    fs::create_dir_all(&work).unwrap();
+    fs::write(work.join("main.fk"), "ERROR here\n").unwrap();
+    let tools = base.join("tools");
+    fs::create_dir_all(&tools).unwrap();
+    Fixture {
+        work,
+        config: base.join("config"),
+        tools,
+        _dir: dir,
+    }
+}
+
+/// Install a copy of a fake program as the user would (outside the
+/// workspace and the extension).
+fn install_tool(at: &Path, name: &str, package: &str, bin: &str) -> PathBuf {
+    fs::create_dir_all(at).unwrap();
+    let path = at.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    let staged = path.with_extension("staged");
+    fs::copy(built(package, bin), &staged).unwrap();
+    fs::rename(&staged, &path).unwrap();
+    path
+}
+
+/// Replace a program the way an installer does.
+fn replace_tool(path: &Path) {
+    let mut bytes = fs::read(path).unwrap();
+    bytes.extend_from_slice(b"\0update");
+    let staged = path.with_extension("staged");
+    fs::write(&staged, bytes).unwrap();
+    fs::set_permissions(&staged, fs::metadata(path).unwrap().permissions()).unwrap();
+    fs::rename(&staged, path).unwrap();
+}
+
+fn install_extension(f: &Fixture, text: &str) {
+    let dir = f.config.join("extensions").join("fake");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("extension.toml"), text).unwrap();
+}
+
+const ID: &str = "example.fakelang";
+
+fn manifest(args: &str, extra_permission: &str) -> String {
+    format!(
+        r#"manifest_version = 4
+id = "{ID}"
+name = "Fake Language"
+version = "1.0.0"
+publisher = "example"
+permissions = [
+  {{ name = "process.languageServer", reason = "Runs the Fake language server you installed" }},
+  {{ name = "process.debugAdapter", reason = "Runs the Fake debugger you installed" }},
+  {extra_permission}
+]
+
+[host]
+api = "^0.1"
+
+[[contributes.languages]]
+id = "fakelang"
+name = "Fake"
+extensions = ["fk"]
+
+[[contributes.adapters]]
+id = "server"
+kind = "language-server"
+languages = ["fakelang"]
+tool = "fake-ls"
+args = [{args}]
+initialization_options = {{ mode = "strict" }}
+
+[[contributes.adapters]]
+id = "debugger"
+kind = "debug-adapter"
+languages = ["fakelang"]
+tool = "fake-da"
+adapter_type = "fake"
+launch = {{ program = "{{program}}" }}
+"#
+    )
+}
+
+fn new_ide(f: &Fixture) -> Ide {
+    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(&f.config)));
+    ide.open_workspace(&f.work).unwrap();
+    ide
+}
+
+fn poll_until(ide: &mut Ide, what: &str, mut done: impl FnMut(&Ide) -> bool) -> Vec<IdeEvent> {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut all = Vec::new();
+    loop {
+        all.extend(ide.poll(Instant::now()));
+        if done(ide) {
+            return all;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for {what}: {all:?}"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn running(ide: &Ide) -> bool {
+    ide.service_statuses()
+        .iter()
+        .any(|s| s.key.server_id == "example.fakelang/server" && s.state == ServiceState::Running)
+}
+
+fn warnings(events: &[IdeEvent]) -> Vec<String> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            IdeEvent::Notice(Notice::Warning(text)) => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Approve the extension in this workspace, as the native prompt does.
+fn approve(ide: &mut Ide) {
+    assert!(matches!(
+        ide.extensions().get(ID).unwrap().state,
+        ExtensionState::NeedsConsent(_)
+    ));
+    ide.grant_extension(ID, true).unwrap();
+    assert!(ide.extensions().get(ID).unwrap().is_enabled());
+}
+
+#[test]
+fn a_declared_language_server_runs_after_consent_with_its_program_shown() {
+    let f = fixture();
+    let program = install_tool(&f.tools, "fake-ls", "ide-languages", "ide-fake-lsp");
+    let args_file = f.tools.join("args.txt");
+    let args = format!(
+        r#""--record-args", "{}", "$(touch pwned)", "a;b|c""#,
+        args_file.display()
+    );
+    install_extension(&f, &manifest(&args, ""));
+    let mut ide = new_ide(&f);
+    ide.set_tool_override("fake-ls", Some(&program)).unwrap();
+    ide.set_workspace_trust(true).unwrap();
+
+    // Before consent nothing of it is registered or started.
+    let doc = ide.open_file(&f.work.join("main.fk")).unwrap();
+    assert_eq!(ide.services_spawned(), 0);
+    let disclosures = ide.extension_adapters(ID);
+    let server = disclosures.iter().find(|d| d.adapter == "server").unwrap();
+    assert_eq!(server.program.as_ref().unwrap(), &program);
+    let text = server.text();
+    assert!(text.contains(&program.display().to_string()), "{text}");
+    assert!(
+        text.contains("not sandboxed") && text.contains("full privileges"),
+        "{text}"
+    );
+    assert!(
+        text.contains("$(touch pwned)"),
+        "arguments are shown: {text}"
+    );
+
+    approve(&mut ide);
+    // Activation by the open document's language starts it.
+    let _ = ide.open_file(&f.work.join("main.fk")).unwrap();
+    poll_until(&mut ide, "the declared server", running);
+    let doc = ide
+        .documents()
+        .find(|d| d.path == f.work.join("main.fk"))
+        .map(|d| d.id)
+        .unwrap_or(doc);
+    poll_until(&mut ide, "its diagnostics", |ide| {
+        !ide.document(doc).unwrap().diagnostics.is_empty()
+    });
+    let diagnostic = &ide.document(doc).unwrap().diagnostics[0];
+    assert!(
+        diagnostic
+            .source
+            .as_deref()
+            .is_some_and(|s| s.contains("third-party, from Fake Language")),
+        "{diagnostic:?}"
+    );
+    assert_eq!(
+        ide.language_status(doc).third_party.as_deref(),
+        Some("third-party, from Fake Language")
+    );
+    let received = fs::read_to_string(&args_file).unwrap();
+    assert!(
+        received.lines().any(|l| l == "$(touch pwned)"),
+        "{received}"
+    );
+    assert!(received.lines().any(|l| l == "a;b|c"), "{received}");
+    assert!(!f.work.join("pwned").exists());
+
+    // Disabling it stops the server and removes its providers.
+    ide.set_extension_enabled(ID, false).unwrap();
+    poll_until(&mut ide, "the server to stop", |ide| !running(ide));
+    assert!(
+        ide.provider_headers()
+            .iter()
+            .all(|h| !h.id.to_string().starts_with(ID)),
+        "no declared provider stays registered"
+    );
+}
+
+#[test]
+fn programs_in_the_workspace_or_the_extension_and_missing_ones_are_refused() {
+    let f = fixture();
+    install_extension(&f, &manifest("", ""));
+    let in_work = install_tool(
+        &f.work.join("bin"),
+        "fake-ls",
+        "ide-languages",
+        "ide-fake-lsp",
+    );
+    let in_package = install_tool(
+        &f.config.join("extensions/fake/bin"),
+        "fake-ls",
+        "ide-languages",
+        "ide-fake-lsp",
+    );
+    let mut ide = new_ide(&f);
+    ide.set_workspace_trust(true).unwrap();
+
+    for (program, expected) in [
+        (Some(&in_work), "inside an open workspace folder"),
+        (Some(&in_package), "inside the extension's own folder"),
+        (None, "was not found"),
+    ] {
+        ide.set_tool_override("fake-ls", program.map(PathBuf::as_path))
+            .unwrap();
+        let shown = ide.extension_adapters(ID);
+        let server = shown.iter().find(|d| d.adapter == "server").unwrap();
+        let why = server.program.as_ref().unwrap_err();
+        assert!(why.contains(expected), "{why}");
+    }
+
+    // Approved while the tool resolved to a program in the workspace: the
+    // start is refused with the reason, and nothing runs.
+    ide.set_tool_override("fake-ls", Some(&in_work)).unwrap();
+    approve(&mut ide);
+    let _ = ide.open_file(&f.work.join("main.fk")).unwrap();
+    // The server's root is decided by project discovery first.
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut all = Vec::new();
+    while !warnings(&all)
+        .iter()
+        .any(|w| w.contains("inside an open workspace folder"))
+    {
+        assert!(Instant::now() < deadline, "no refusal: {all:?}");
+        all.extend(ide.poll(Instant::now()));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(ide.services_spawned(), 0, "{all:?}");
+}
+
+#[test]
+fn a_restricted_workspace_starts_nothing() {
+    let f = fixture();
+    let program = install_tool(&f.tools, "fake-ls", "ide-languages", "ide-fake-lsp");
+    install_extension(&f, &manifest("", ""));
+    let mut ide = new_ide(&f);
+    ide.set_tool_override("fake-ls", Some(&program)).unwrap();
+    approve(&mut ide);
+    let _ = ide.open_file(&f.work.join("main.fk")).unwrap();
+    for _ in 0..20 {
+        ide.poll(Instant::now());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(ide.services_spawned(), 0, "the folder may not run programs");
+}
+
+#[test]
+fn any_change_to_the_approved_program_or_launch_asks_again() {
+    let f = fixture();
+    let program = install_tool(&f.tools, "fake-ls", "ide-languages", "ide-fake-lsp");
+    let other = install_tool(
+        &f.tools.join("other"),
+        "fake-ls",
+        "ide-languages",
+        "ide-fake-lsp",
+    );
+    install_extension(&f, &manifest("", ""));
+
+    let start = |f: &Fixture, approve_first: bool| -> (Ide, Vec<String>) {
+        let mut ide = new_ide(f);
+        ide.set_workspace_trust(true).unwrap();
+        if approve_first {
+            approve(&mut ide);
+        }
+        let _ = ide.open_file(&f.work.join("main.fk")).unwrap();
+        let mut events = Vec::new();
+        for _ in 0..40 {
+            events.extend(ide.poll(Instant::now()));
+            if running(&ide) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        (ide, warnings(&events))
+    };
+
+    // Approved and running.
+    {
+        let mut ide = new_ide(&f);
+        ide.set_tool_override("fake-ls", Some(&program)).unwrap();
+    }
+    let (ide, _) = start(&f, true);
+    assert!(running(&ide));
+    drop(ide);
+
+    // 1. The program is replaced: refused, consent withdrawn, then
+    //    approved again it runs.
+    replace_tool(&program);
+    let (mut ide, warned) = start(&f, false);
+    assert!(!running(&ide));
+    assert!(
+        warned
+            .iter()
+            .any(|w| w.contains("changed since it was approved")),
+        "{warned:?}"
+    );
+    assert!(matches!(
+        ide.extensions().get(ID).unwrap().state,
+        ExtensionState::NeedsConsent(_)
+    ));
+    approve(&mut ide);
+    let _ = ide.open_file(&f.work.join("main.fk")).unwrap();
+    poll_until(&mut ide, "the re-approved server", running);
+    drop(ide);
+
+    // 2. The tool resolves elsewhere.
+    {
+        let mut ide = new_ide(&f);
+        ide.set_tool_override("fake-ls", Some(&other)).unwrap();
+    }
+    let (ide, warned) = start(&f, false);
+    assert!(!running(&ide));
+    assert!(
+        warned.iter().any(|w| w.contains("now resolves to")),
+        "{warned:?}"
+    );
+    drop(ide);
+    let (ide, _) = start(&f, true);
+    assert!(running(&ide));
+    drop(ide);
+
+    // 3. The arguments change (an update of the extension).
+    install_extension(&f, &manifest(r#""--full-sync""#, ""));
+    let (ide, warned) = start(&f, false);
+    assert!(!running(&ide));
+    assert!(
+        warned
+            .iter()
+            .any(|w| w.contains("arguments or options changed")),
+        "{warned:?}"
+    );
+    drop(ide);
+    let (ide, _) = start(&f, true);
+    assert!(running(&ide));
+    drop(ide);
+
+    // 4. A permission is added: consent is asked before anything starts.
+    install_extension(
+        &f,
+        &manifest(
+            r#""--full-sync""#,
+            r#"{ name = "workspace.read", reason = "Reads files" },"#,
+        ),
+    );
+    let ide = new_ide(&f);
+    assert_eq!(
+        ide.extensions().get(ID).unwrap().state,
+        ExtensionState::NeedsConsent(vec!["workspace.read".into()])
+    );
+}
+
+#[test]
+fn a_declared_debug_adapter_debugs_a_file_after_consent() {
+    let f = fixture();
+    let ls = install_tool(&f.tools, "fake-ls", "ide-languages", "ide-fake-lsp");
+    let da = install_tool(&f.tools, "fake-da", "ide-debug", "ide-fake-dap");
+    install_extension(&f, &manifest("", ""));
+    let mut ide = new_ide(&f);
+    ide.set_tool_override("fake-ls", Some(&ls)).unwrap();
+    ide.set_tool_override("fake-da", Some(&da)).unwrap();
+    ide.set_workspace_trust(true).unwrap();
+    let file = f.work.join("main.fk");
+    assert!(
+        ide.extension_adapters(ID)
+            .iter()
+            .any(|d| d.adapter == "debugger" && d.program.as_ref().ok() == Some(&da))
+    );
+    approve(&mut ide);
+    let _ = ide.open_file(&file).unwrap();
+    let _ = ide.request_projects();
+    poll_until(&mut ide, "projects", |ide| {
+        matches!(ide.projects(), ProjectsState::Ready(_))
+    });
+    let project = ide
+        .single_file_debug_project(&file)
+        .expect("the file can be debugged with the declared adapter")
+        .id
+        .clone();
+    ide.debug_program(&project, &file).unwrap();
+    poll_until(&mut ide, "the debug session", |ide| {
+        ide.debug_session().is_some_and(|s| {
+            matches!(
+                s.state(),
+                ide_core::debug::SessionState::Running
+                    | ide_core::debug::SessionState::Stopped
+                    | ide_core::debug::SessionState::Ended
+            )
+        })
+    });
+    ide.debug_stop();
+
+    // A replaced adapter is refused before it starts.
+    replace_tool(&da);
+    let err = ide.debug_program(&project, &file).unwrap_err();
+    assert!(err.contains("changed since it was approved"), "{err}");
+}

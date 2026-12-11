@@ -307,6 +307,13 @@ jobs:
         run: cargo test --locked --release -p ide-editor-view --test text_correctness arbitrary_text_never_panics
       - name: Opt-in tests that need real language servers
         run: cargo test --locked -p ide-core --test session -- --ignored
+      - name: Extension manifest fuzzing (long campaign, PF-013)
+        if: ${{ !cancelled() }}
+        env:
+          MANIFEST_FUZZ_ITERATIONS: "500000"
+          # A new seed each run; a failure prints it for replay.
+          MANIFEST_FUZZ_SEED: ${{ github.run_id }}
+        run: cargo test --locked --release -p ide-extensions --test manifest_fuzz -- --ignored --nocapture
       - name: Rust vertical slice against real Cargo and rust-analyzer
         # Each slice reports even when an earlier one failed.
         if: ${{ !cancelled() }}

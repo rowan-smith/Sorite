@@ -58,5 +58,5 @@
 pub mod runtime;
 pub mod wire;
 
-pub use runtime::{CallContext, Caller, CancelToken, Deadline};
+pub use runtime::{CallContext, Caller, CancelToken, Deadline, InstallId};
 pub use wire::*;

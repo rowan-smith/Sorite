@@ -25,16 +25,16 @@ fn a_build_without_ecosystems_has_only_the_generic_markers() {
         feature = "cpp"
     )));
     if none {
-        assert_eq!(ids, ["axiom.generic"]);
+        assert_eq!(ids, ["sorite.generic"]);
     }
     if all {
         for owner in [
-            "axiom.rust",
-            "axiom.csharp",
-            "axiom.python",
-            "axiom.java",
-            "axiom.javascript",
-            "axiom.cpp",
+            "sorite.rust",
+            "sorite.csharp",
+            "sorite.python",
+            "sorite.java",
+            "sorite.javascript",
+            "sorite.cpp",
         ] {
             assert!(ids.iter().any(|o| o == owner), "{owner} missing: {ids:?}");
         }

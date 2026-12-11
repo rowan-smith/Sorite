@@ -377,9 +377,10 @@ fn bad_proposals_are_refused_before_review() {
     let err = f.ide.submit_proposal(&agent, &p, now).unwrap_err();
     assert_eq!(err.error, ContractError::Stale);
     // Extensions have no grant to propose yet.
-    let ext = cx(Caller::Extension(
+    let ext = cx(Caller::Extension(ide_core::access::InstallId::new(
+        "local-1",
         ide_core::access::ExtensionId::parse("acme.tool").unwrap(),
-    ));
+    )));
     let p = {
         fs::write(f.root.join("t.txt"), "one\ntwo\n").unwrap();
         f.mixed()

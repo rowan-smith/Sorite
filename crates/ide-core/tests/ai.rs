@@ -104,7 +104,7 @@ fn setup() -> Setup {
         enabled: true,
         providers: vec![ProviderConfig {
             id: provider.clone(),
-            kind: ProviderKind::OpenAiCompatible,
+            kind: ProviderKind::OpenAiCompatible.into(),
             endpoint: Endpoint::parse("http://127.0.0.1:9/v1").unwrap(),
             secret: None,
             api_version: None,
@@ -729,7 +729,7 @@ fn commands_explain_missing_capabilities_and_the_caret_window_is_marked() {
         .prepare_with(
             &ide,
             review.purpose(),
-            Instruction::Command(review),
+            Instruction::Workflow(Box::new(review.workflow())),
             &requests,
             &[],
             ContextBudget::default(),

@@ -26,8 +26,8 @@ Evidence for [Phase 3A, platform foundations](./phase-3a.md). Baseline commit `5
 | PF-010 | Presentation registry and declarative views | Done (limits listed). Stage B approved 2026-12-11 (decisions in [Phase 3A](./phase-3a.md#stage-b-checkpoint-2026-12-11)) |
 | PF-011 | Provider header, supervised services and execution targets | Done (limits listed) |
 | PF-012 | One outbound client and one redaction module | Done (limits listed) |
-| PF-013 | Manifest format 4 | Pending |
-| PF-014 | Declared protocol adapters | Pending |
+| PF-013 | Manifest format 4 | Done (limits listed) |
+| PF-014 | Declared protocol adapters | Done (limits listed) |
 | PF-015 | AI platform registries and the interoperability seam | Pending |
 | PF-016 | Phase 3A checkpoint | Pending |
 
@@ -1026,3 +1026,146 @@ None taken. Redaction is one pass per rule over each line and runs only at the b
 - The invalid-certificate test uses a server that does not speak TLS; a self-signed certificate is not tested, because no certificate generator is a dependency.
 - Proxy settings are read from the environment (`HTTPS_PROXY`, `NO_PROXY`), as before; a settings-file proxy does not exist.
 - The outbound log is per process and keeps 256 entries; the `network` channel keeps what the output log keeps.
+
+## PF-013: Manifest format 4
+
+Commits `29bde8e` (code) and the `pf(013)` close-out. Environment as in PF-001.
+
+**Earlier extended CI:** run 48681988055 on `674518f` (PF-011) finished green, including the Windows WebView job that was still running when the PF-012 section was written. No extended run has covered PF-012 yet; one is dispatched after this package.
+
+### What was built
+
+- **Format 4** (`ide-extensions/src/manifest.rs`): `[host]` with the host API range and `runs_on`, `requires` with version ranges, `conflicts`, `permissions` with a reason each, `activation` events, `[limits]` (capped by the host's own), and richer settings (scopes, enumerations with labels, bounded lists). `check` returns the model and every problem with its key path; `diagnostics::validate` adds line and column from `toml_edit` spans. Size, nesting (16), count and string bounds are checked before the model is built.
+- **Older formats** (1 to 3) are upgraded in memory to the format 4 model with no permissions and start-up activation, so declarative behaviour is unchanged. Format 4 fields in an older file, and `engine` in a format 4 file, are errors.
+- **Lifecycle** (`lifecycle.rs`): Installed, Resolved, Inactive, Activating, Active, Deactivating, Failed, Disabled, with typed transitions and routes. Only Active extensions contribute decorations and capabilities; descriptors (commands, settings, languages) are listed while Inactive.
+- **Resolution** in the registry: disabled, Incompatible host API, permissions not granted (NeedsConsent), `conflicts` (the declaring extension gives way), cycles, depth limit 8, missing, inactive or out-of-range requirements to a fixed point. Activating an extension activates its requirements.
+- **Activation events** (`activation.rs`): `onStartup`, `onLanguage`, `onCommand`, `onView`, `onWorkspaceContains` (a bounded name check, depth 4, never a scan). Every contributed language and command adds its implicit event. The core fires them on document open, command dispatch, view data requests and root changes.
+- **Identity** (`install.rs`): an `InstallId` (installation key plus declared id) is the caller identity in `ide-contracts`; the key is bound to the folder, so a folder cannot take over another installation's grants by declaring its id. Provenance is BuiltIn or Folder (location and SHA-256 of the manifest; signer empty until signing is approved). Records are kept in `<config>/extensions/installs.toml`.
+- **Grants**: per installation and workspace in `<config>/extensions/grants.toml` (never in the workspace), consented only through the native prompt (`grant_extension` needs a one-use user confirmation; `grant_extension_as` refuses any caller but the user). An update keeps grants only for permissions it still declares unchanged. `Ide::check` allows an extension caller only for classes its granted permissions map to; everything else is denied with "the extension holds no grant for this in this workspace".
+- **Renamed ids**: built-in extension, provider and AI tool ids moved from `axiom.*` to `sorite.*` (`aliases.rs`). Old ids in settings, disabled lists, themes and commands resolve with one warning each. `sorite.*` is reserved for built-ins: a user folder declaring it is Invalid.
+- **Frontends**: the WebView's Extensions dialog shows NeedsConsent and Conflict with reasons; enabling an extension that needs permissions opens the native consent prompt (src-tauri) listing each permission and its reason. egui lists the states and points to the WebView for consent (no new egui UI).
+- **Schema**: `sorite-extension.json` covers formats 1 to 4 with format-dependent requirements; all bundled and corpus manifests validate.
+- **Bundled manifests** are format 4, declare `onStartup` (they are data only) and `[host] api = "^0.1"`.
+
+### Decisions
+
+- **Old manifests are upgraded, not rejected.** The corpus (eight format 1 and 2 manifests and a format 3 file) is kept in `tests/corpus` and must keep loading.
+- **Contributions of inactive extensions are listed but not applied.** Command palette entries and settings stay visible (they activate the extension when used); decorations and capabilities are applied only while Active.
+- **Consent is a frontend native prompt, not a core dialog.** The core holds the rule (user only, one-use confirmation); the frontend that has native dialogs (src-tauri) asks. The egui fallback does not grow a consent UI (WebView feature freeze and ADR 0029 split).
+- **Adapters, views in manifests, and `onContract`, `onDebug` and `onTask`** are left as unknown fields or refused events until PF-014, P4-035 and a runtime decision; nothing loads with weaker meaning.
+
+### Requirement to evidence
+
+| Requirement | Evidence |
+|---|---|
+| Parse and validate format 4 with bounds; format 3 upgraded | `format_4_fields_parse_and_are_refused_in_older_formats`, `bad_format_4_entries_are_refused`, `every_existing_manifest_still_loads`, manifest unit tests |
+| Diagnostics with positions | `diagnostics` unit tests (key path, line and column for each problem) |
+| Resolution matrix (missing, cycle, range, duplicate, conflict) | `resolution_matrix` |
+| Activation events; deactivation leaves nothing behind | `activation_events_and_deactivation_leave_nothing_behind`, `activation_events_register_behaviour_and_disabling_removes_everything` (core) |
+| Consent per installation and workspace, native only | `consent_is_per_installation_and_workspace`, `consent_comes_only_from_the_native_prompt_and_is_per_workspace` (core), access table regenerated |
+| Updates and grants | `updates_keep_grants_only_for_unchanged_permissions` |
+| Identity is the installation | `identity_is_the_installation_not_the_declared_name`, `a_file_on_disk_cannot_claim_a_built_in`, `a_folder_cannot_claim_a_built_in` (core) |
+| Renamed ids keep saved settings | `settings_written_before_the_rename_keep_working` (core), alias unit tests |
+| Richer settings | `richer_settings_generate_a_view` |
+| Untrusted input fuzzed | `short_campaign` (3,000 mutations, fast tier); `long_campaign` in the scheduled extended tier (500,000 mutations, new seed per run). Locally: 30,000 (seed 42) in 3.3 s and 500,000 (seed 7) in 53 s, no panic, no unbounded result |
+| Inactive extensions cost B-4 at most; none activates at start-up unless declarative and declared | B-4 below; bundled manifests are the only `onStartup` users |
+
+### Checks run
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all`; `cargo clippy --workspace --all-targets -- -D warnings` (root, `session-host`, `src-tauri`, egui app) | Clean |
+| `cargo test -p ide-extensions` | 28 unit, 11 registry, fuzz short campaign: passed |
+| `cargo test -p ide-contracts -p ide-ai -p ide-schemas -p ide-languages -p ide-language-api` and every `ide-lang-*` crate | Passed |
+| `cargo test -p ide-core`, every test target run separately, and `--lib` | All passed |
+| `cargo test` in `session-host`; every `src-tauri` test target and `--lib` | Passed |
+| `UPDATE_CONTRACT=1 cargo test --lib contract`, then `cargo test --lib contract` in `src-tauri` | Contract regenerated; digest test passes |
+| `npx tsc --noEmit`; `npx vitest run` | Clean; 33 files, 1431 tests |
+| `cargo deny check` (root) | advisories, bans, licences, sources ok |
+
+### Measurements (B-4)
+
+`axiom-perf --extensions N` now writes format 4 synthetic extensions (one command and one decoration each) that activate only on their own command, so all stay inactive. Release build, three fresh processes per count, whole-tree PSS after opening an empty folder. Advisory only.
+
+| Installed (inactive) | PSS, median (spread) | Active |
+|---|---|---|
+| 0 | 14.26 MiB (14.16 to 14.30) | 0 |
+| 10 | 14.36 MiB (14.30 to 14.39) | 0 |
+| 100 | 14.56 MiB (14.54 to 14.62) | 0 |
+
+About 3 KiB per installed inactive extension (0.30 MiB for 100), against about 8 KiB per active format 1 extension at PF-001. The absolute baseline is higher than PF-001's 11.5 MiB because of the work merged since (Stage B registries and 014 to 017); this table compares counts, not commits.
+
+### Limitations and unverified behaviour
+
+- Provenance digests cover the manifest file only; whole-package hashes come with the package format (P4-035). Signer stays empty until signing is approved.
+- No uninstall action yet: removing a folder leaves its install record, which is reused if the folder returns. Records are bounded (512) and grants (2,048).
+- `onWorkspaceContains` checks names to depth 4 when roots change; files created later inside an open root do not fire it until the next root change.
+- The consent prompt exists only in the WebView frontend; egui shows the state and a pointer to it.
+- Declared limits are stored and capped but enforce nothing yet: nothing runs extension code.
+- The native consent dialog was not exercised in a real desktop session here; the core rule it relies on is tested.
+
+## PF-014: Declared protocol adapters
+
+Commit `pf(014)`. Environment as in PF-001.
+
+**Earlier extended CI:** run 48693215100 on `5a9d7f1` (PF-012, PF-013 and the merged unified UI plan): every job passed except the Windows WebView development build, still running when this section was written.
+
+### What was built
+
+- **Manifest** (`ide-extensions/src/adapters.rs`): `[[contributes.adapters]]` in format 4 with `kind` (`language-server` or `debug-adapter`), the languages it serves (only ones the same extension contributes), a **tool name**, an argument list, `initialization_options` (language servers) and `adapter_type` plus a `launch` table (debug adapters). Validation refuses paths, unknown variables, NUL, more than 32 arguments or 512 bytes each, options over 16 KiB, a missing permission, a second adapter of one kind for a language, and adapters in older formats. New permissions `process.languageServer` and `process.debugAdapter` (class Privileged, process).
+- **Approvals** (`install.rs`): kept with the grant they belong to (`AdapterApproval`: adapter, resolved path, identity, launch digest), so withdrawing a grant withdraws them.
+- **Program identity** (`ide-process/src/identity.rs`): SHA-256 of programs up to 4 MiB, else size and modification time, in a text form that says which.
+- **Providers** (`ide-languages/src/provider/declared.rs`): a declared adapter is a `LanguageProvider` with `Origin::Extension` registered in the same `ProviderRegistry` (new `origin()` trait method with a built-in default, `remove_declared`, `is_declared`). Language servers give a `ServerConfig` with the tool name; debug adapters discover one project per folder holding files of the language and plan single-file launches from the `launch` table.
+- **Server launch** (`ide-language-api`, `lsp/manager.rs`): `ServerConfig` gains `initialization_options` (sent in `initialize`) and `approved`; the manager refuses to start or automatically restart a server whose program no longer has the approved identity.
+- **Host** (`ide-core/src/declared_adapters.rs`): registers the active extensions' adapters on every rebuild; resolves the tool through the user's override, else the launch `PATH`; refuses programs inside open roots or the extension's folder; checks the grant and compares path, identity and launch digest with the approval before every start (`launch_config` for language servers, used by attach, retry and reconfigure; `approve_declared_plan` for `debug_program` and `debug_artifact`). A difference withdraws the grant and says what changed. `set_tool_override` accepts tools that installed adapters declare.
+- **Consent**: `Ide::extension_adapters` lists what each adapter would start; the confirmation key includes those programs, identities and launch digests. The session host's native prompt lists them ("runs with your full privileges and is not sandboxed") and returns the key; `grant_extension` grants only if the key still matches what the prompt showed.
+- **Labels**: `LanguageStatus.third_party` and the wire field `thirdParty`; the WebView status bar appends "(third-party)" (a label, no new UI). Diagnostic sources gain "(third-party, from the extension's name)".
+- **Activation**: after extensions change, open documents' languages fire `onLanguage`, so a language that became available for an already open document wakes its extension (the PF-013 core test was updated for this).
+- **Schema**: `sorite-extension.json` covers adapters and the two permissions.
+
+### Decisions
+
+- **Approval belongs to the grant.** Recording it with the per-workspace grant reuses PF-013's consent path: a change revokes the grant, the extension shows "needs consent", and turning it on shows the new program in the native prompt.
+- **Identity form.** Hashing every start of a large server (a 50 MB binary) on the owner thread is too costly, so programs over 4 MiB are identified by size and modification time; the record says which. A same-size rewrite that restores the modification time defeats that form (stated below).
+- **Adapters serve only their own extension's languages.** This gives built-in precedence without a special case: a user extension cannot register a built-in language id, and a capability binding to a compiled-in provider wins over an adapter for the same role.
+- **The compatibility matrix row type** is a fixed section of the matrix page ("Unverified by Sorite"), not a per-language data file, because it describes every language an adapter may serve.
+
+### Requirement to evidence
+
+| Requirement | Evidence |
+|---|---|
+| Executable only through the toolchain service; never from the package or workspace | `programs_in_the_workspace_or_the_extension_and_missing_ones_are_refused`; manifest: `declared_adapters_are_data_and_refuse_anything_else` (path tool refused); schema negative in `broken_files_get_real_problems` |
+| Structured arguments, literal, bounded variables | `options_are_sent_as_data_and_arguments_as_written` (program receives `$(touch pwned)`, `a;b|c && d`, nothing created); `a_declared_language_server_runs_after_consent_with_its_program_shown`; unknown variable, NUL and size cases in the manifest test |
+| Explicit consent and workspace trust | `a_declared_language_server_runs_after_consent_with_its_program_shown` (nothing before consent), `a_restricted_workspace_starts_nothing` |
+| Prompt discloses program, arguments, privileges | `AdapterDisclosure::text` checked in the first core test; the session host prompt lists every adapter and carries the key |
+| Reauthorisation on material change | `any_change_to_the_approved_program_or_launch_asks_again` (program replaced, tool resolving elsewhere, arguments changed, permission added); `a_replaced_program_is_not_restarted_after_a_crash` (restart path); `a_declared_debug_adapter_debugs_a_file_after_consent` (replaced adapter refused) |
+| Third-party labels | Core test checks the diagnostic source and `language_status().third_party`; Vitest `labels a server an extension declared as third-party` |
+| Same registry and header, `Origin::Extension`, supervised policy | `declared` unit tests; `provider_headers()` checked after disabling; crash, restart cap, idle stop in `crash_loops_stop_at_the_restart_limit_and_idle_servers_stop` |
+| Hostile server suite reused | `a_hostile_declared_server_is_cut_off_like_any_other` (oversized, bad JSON, truncated frames) |
+| Built-in providers unchanged and first | Manifest test refuses an adapter for `rust`; the existing language suites pass unchanged |
+| Reference extension with fake server and adapter | The manifest in `crates/ide-core/tests/declared_adapters.rs` (fake LSP and fake DAP installed as user tools) |
+| Negative cases typed | `AdapterRefusal` (not declared, not granted, not found, inside workspace, inside package, changed); manifest problems with key paths |
+
+### Checks run
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all -- --check`; `cargo clippy --workspace --all-targets -- -D warnings` (root, `session-host`, `src-tauri`, egui app) | Clean |
+| `cargo test -p ide-extensions -p ide-process -p ide-languages -p ide-language-api -p ide-schemas -p ide-contracts` | Passed (new: `declared_lsp` 4, `declared` unit 2, identity unit 2, adapters unit 2, registry 12) |
+| `cargo test -p ide-core`, each test target separately, and `--lib` | All passed (new: `declared_adapters` 5; `extensions` updated as described) |
+| `cargo test` in `session-host`; `src-tauri` targets `extensions`, `language`, `presentation`, `capabilities` and `--lib` (contract regenerated) | Passed |
+| `npx tsc --noEmit`; `npx vitest run` | Clean; 1432 tests |
+| `python3 tools/docs/language_matrix.py --check`; `python3 -m unittest` in `tools/ci` | ok |
+
+### Measurements
+
+None taken. Nothing runs at start-up: adapters register providers only for active extensions, and programs start on a document or debug request. Identity hashing costs one read of programs up to 4 MiB per start; larger programs cost one `stat`.
+
+### Limitations and unverified behaviour
+
+- No real third-party server or adapter was run; the mechanism is tested with the fake server and adapter installed as user tools. The matrix marks such languages unverified.
+- The size-and-time identity for programs over 4 MiB does not detect a same-size replacement that restores the modification time. Between the final check and the spawn there is a short window in which the file could change.
+- The debug adapter path is checked before each session; debug sessions do not restart automatically, so there is no restart path to re-check.
+- The consent prompt exists in the WebView frontend's host only; egui shows "needs consent" and points there.
+- A declared debug adapter only launches single files; attach and project build artifacts from declared adapters are not supported.
+- Tested on Linux only here; Windows and macOS run in extended CI.

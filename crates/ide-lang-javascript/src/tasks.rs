@@ -34,7 +34,7 @@ pub(crate) struct JsTasks {
 impl JsTasks {
     pub(crate) fn new() -> Self {
         Self {
-            id: id("axiom.javascript/tasks"),
+            id: id("sorite.javascript/tasks"),
         }
     }
 }

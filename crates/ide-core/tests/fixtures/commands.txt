@@ -81,4 +81,4 @@ ai.allowDebuggerSharing | AI: Allow Sharing Debugger State… | AI | Some("spark
 ai.stopDebuggerSharing | AI: Stop Sharing Debugger State | AI | Some("sparkle") | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
 ai.toggleAgent | AI: Toggle Agent | AI | Some("sparkle") | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
 extensions.manage | Manage Extensions | Extensions | None | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
-axiom.todo-highlights/insert-todo | Insert TODO Comment | Extensions | None | None | [Editor] | [Palette] | None | [] | refused(open a document first) | refused(open a document first)
+sorite.todo-highlights/insert-todo | Insert TODO Comment | Extensions | None | None | [Editor] | [Palette] | None | [] | refused(open a document first) | refused(open a document first)

@@ -52,8 +52,8 @@ change anything yet; the user approves the plan first. Answer with the plan only
 /// Instructions for the working requests.
 pub const AGENT_SYSTEM: &str = "You are a coding agent inside a code editor, carrying out the \
 approved plan with the tools offered. Read before proposing. Change code only with \
-axiom.propose_edit; the user reviews every proposal and may reject it. Run builds and tests \
-only with axiom.run_task, by task id; the user approves each run. Report actual results from \
+sorite.propose_edit; the user reviews every proposal and may reject it. Run builds and tests \
+only with sorite.run_task, by task id; the user approves each run. Report actual results from \
 tools, never guesses, and say plainly what is unresolved. When you are done, answer without \
 calling tools: summarise what changed, what the build and tests reported and what remains.";
 
@@ -178,7 +178,7 @@ pub struct Activity {
 /// ids, or secrets.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolAudit {
-    /// Qualified id, `axiom.read_range@1`.
+    /// Qualified id, `sorite.read_range@1`.
     pub tool: String,
     /// Paths or ids the call named.
     pub action: String,

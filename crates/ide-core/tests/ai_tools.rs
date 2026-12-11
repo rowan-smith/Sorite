@@ -92,7 +92,7 @@ fn call(
     let started = session.start_tool(id, &input, &def.limits, None);
     // Listings and searches run on the scan pool: wait for them here.
     if matches!(started, Ok(ToolStart::Pending))
-        && (input.is("axiom.list_files") || input.is("axiom.search_text"))
+        && (input.is("sorite.list_files") || input.is("sorite.search_text"))
     {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         loop {
@@ -141,13 +141,13 @@ fn reads_lists_and_searches_stay_inside_the_workspace() {
     let text = done(call(
         &mut s,
         1,
-        "axiom__read_range__v1",
+        "sorite__read_range__v1",
         json!({"path": "src/lib.rs", "start_line": 2, "end_line": 9}),
     ));
     assert!(text.starts_with("src/lib.rs (revision "), "{text}");
     assert!(text.contains("2:     a - b\n3: }\n") && !text.contains("1: pub fn"));
 
-    let listed = done(call(&mut s, 2, "axiom__list_files__v1", json!({})));
+    let listed = done(call(&mut s, 2, "sorite__list_files__v1", json!({})));
     let files: Vec<&str> = listed.lines().collect();
     assert_eq!(
         files,
@@ -158,7 +158,7 @@ fn reads_lists_and_searches_stay_inside_the_workspace() {
     let hits = done(call(
         &mut s,
         3,
-        "axiom__search_text__v1",
+        "sorite__search_text__v1",
         json!({"query": "add"}),
     ));
     assert!(hits.contains("src/lib.rs:1:") && hits.contains("src/main.rs:1:"));
@@ -171,7 +171,7 @@ fn reads_lists_and_searches_stay_inside_the_workspace() {
         call(
             s,
             9,
-            "axiom__read_range__v1",
+            "sorite__read_range__v1",
             json!({"path": path, "start_line": 1, "end_line": 1}),
         )
         .unwrap_err()
@@ -202,7 +202,7 @@ fn reads_lists_and_searches_stay_inside_the_workspace() {
         let listed = done(call(
             &mut s,
             4,
-            "axiom__list_files__v1",
+            "sorite__list_files__v1",
             json!({"folder": "src"}),
         ));
         assert!(!listed.contains("link.rs"), "links are not followed");
@@ -218,7 +218,7 @@ fn reads_lists_and_searches_stay_inside_the_workspace() {
         let err = call(
             &mut s,
             6,
-            "axiom__list_files__v1",
+            "sorite__list_files__v1",
             json!({"folder": "src/ext"}),
         )
         .unwrap_err();
@@ -226,7 +226,7 @@ fn reads_lists_and_searches_stay_inside_the_workspace() {
         let hits = done(call(
             &mut s,
             7,
-            "axiom__search_text__v1",
+            "sorite__search_text__v1",
             json!({"query": "add outside"}),
         ));
         assert!(hits.contains("No matches"), "{hits}");
@@ -234,7 +234,7 @@ fn reads_lists_and_searches_stay_inside_the_workspace() {
 
     // Revoking sharing refuses every tool.
     s.ide.set_workspace_sharing(false).unwrap();
-    let err = call(&mut s, 5, "axiom__list_files__v1", json!({})).unwrap_err();
+    let err = call(&mut s, 5, "sorite__list_files__v1", json!({})).unwrap_err();
     assert_eq!(err.kind, ToolErrorKind::Denied);
 }
 
@@ -264,7 +264,7 @@ fn agent_tools_honour_the_users_ai_exclusions() {
         ide: &mut ide,
         tools: &mut tools,
     };
-    let listed = done(call(&mut s, 1, "axiom__list_files__v1", json!({})));
+    let listed = done(call(&mut s, 1, "sorite__list_files__v1", json!({})));
     assert_eq!(
         listed.lines().collect::<Vec<_>>(),
         vec!["src/lib.rs"],
@@ -273,7 +273,7 @@ fn agent_tools_honour_the_users_ai_exclusions() {
     let hits = done(call(
         &mut s,
         2,
-        "axiom__search_text__v1",
+        "sorite__search_text__v1",
         json!({"query": "add"}),
     ));
     assert!(hits.contains("src/lib.rs:1:"), "{hits}");
@@ -286,7 +286,7 @@ fn agent_tools_honour_the_users_ai_exclusions() {
         let err = call(
             &mut s,
             3,
-            "axiom__read_range__v1",
+            "sorite__read_range__v1",
             json!({"path": path, "start_line": 1, "end_line": 1}),
         )
         .unwrap_err();
@@ -310,7 +310,7 @@ fn proposals_wait_for_review_and_only_cover_what_was_read() {
     let err = call(
         &mut s,
         1,
-        "axiom__propose_edit__v1",
+        "sorite__propose_edit__v1",
         plan("1", "src/lib.rs"),
     )
     .unwrap_err();
@@ -318,7 +318,7 @@ fn proposals_wait_for_review_and_only_cover_what_was_read() {
     let read = done(call(
         &mut s,
         2,
-        "axiom__read_range__v1",
+        "sorite__read_range__v1",
         json!({"path": "src/lib.rs", "start_line": 1, "end_line": 3}),
     ));
     let revision = read
@@ -333,7 +333,7 @@ fn proposals_wait_for_review_and_only_cover_what_was_read() {
         call(
             &mut s,
             3,
-            "axiom__propose_edit__v1",
+            "sorite__propose_edit__v1",
             plan(&revision, "src/lib.rs")
         )
         .unwrap(),
@@ -393,7 +393,7 @@ fn configured_tasks_run_only_as_approved_and_report_actual_results() {
         ToolErrorKind::Unavailable
     );
     let limits = registry()
-        .by_wire_name("axiom__run_task__v1")
+        .by_wire_name("sorite__run_task__v1")
         .unwrap()
         .limits;
     let input = task.clone();
@@ -449,7 +449,7 @@ fn the_debugger_snapshot_needs_a_paused_session() {
         ide: &mut f.ide,
         tools: &mut tools,
     };
-    let err = call(&mut s, 1, "axiom__debugger_snapshot__v1", json!({})).unwrap_err();
+    let err = call(&mut s, 1, "sorite__debugger_snapshot__v1", json!({})).unwrap_err();
     assert!(err.message.contains("not paused"), "{err}");
 }
 
@@ -511,7 +511,7 @@ fn service(model: &Model) -> AiService {
         enabled: true,
         providers: vec![ProviderConfig {
             id: provider.clone(),
-            kind: ProviderKind::OpenAiCompatible,
+            kind: ProviderKind::OpenAiCompatible.into(),
             endpoint: Endpoint::parse("http://127.0.0.1:9/v1").unwrap(),
             secret: None,
             api_version: None,
@@ -589,13 +589,13 @@ fn an_agent_run_fixes_code_through_review_and_reports_the_real_test_result() {
     drive(&mut run, &mut service, &mut f.ide, &mut tools);
     assert!(matches!(run.state(), AgentState::PlanReady { .. }));
 
-    model.call("axiom__project_info__v1", json!({}));
+    model.call("sorite__project_info__v1", json!({}));
     model.call(
-        "axiom__read_range__v1",
+        "sorite__read_range__v1",
         json!({"path": "src/lib.rs", "start_line": 1, "end_line": 3}),
     );
     model.call(
-        "axiom__propose_edit__v1",
+        "sorite__propose_edit__v1",
         json!({"explanation": "add, not subtract", "changes": [{"path": "src/lib.rs",
             "revision": revision.to_string(), "edits": [{"start_line": 2, "end_line": 2,
             "old_text": "    a - b\n", "new_text": "    a + b\n"}]}]}),
@@ -631,7 +631,7 @@ fn an_agent_run_fixes_code_through_review_and_reports_the_real_test_result() {
     let proposal = proposal.clone();
     f.ide.apply_proposal(&proposal, &|_, _| true).unwrap();
     tools.resolve_proposal(call, Ok(vec!["src/lib.rs".into()]));
-    model.call("axiom__run_task__v1", json!({"task_id": task}));
+    model.call("sorite__run_task__v1", json!({"task_id": task}));
     drive(&mut run, &mut service, &mut f.ide, &mut tools);
     let AgentState::NeedsApproval { plan, .. } = run.state().clone() else {
         panic!("{:?}", run.state());
@@ -671,13 +671,13 @@ fn an_agent_run_fixes_code_through_review_and_reports_the_real_test_result() {
     );
 }
 
-/// A validated `axiom.run_task` call naming `task_id`.
+/// A validated `sorite.run_task` call naming `task_id`.
 fn task_input(task_id: impl Into<String>) -> ToolInput {
     let task_id: String = task_id.into();
     registry()
         .parse(&ToolCall {
             id: "t".into(),
-            name: "axiom__run_task__v1".into(),
+            name: "sorite__run_task__v1".into(),
             arguments: serde_json::json!({ "task_id": task_id }),
         })
         .expect("a valid task call")

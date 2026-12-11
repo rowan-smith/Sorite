@@ -85,7 +85,7 @@ mod tests {
 
     #[test]
     fn ids() {
-        assert!(valid_capability_id("axiom.read_range"));
+        assert!(valid_capability_id("sorite.read_range"));
         assert!(valid_capability_id("sorite.context.file"));
         for bad in [
             "",

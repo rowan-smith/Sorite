@@ -493,7 +493,7 @@ fn the_agent_plans_waits_for_approval_and_its_proposal_is_reviewed() {
         ),
         Reply::Tool(Box::new(|_| {
             (
-                "axiom__read_range__v1".into(),
+                "sorite__read_range__v1".into(),
                 serde_json::json!({"path": "main.rs", "start_line": 1, "end_line": 5}),
             )
         })),
@@ -505,7 +505,7 @@ fn the_agent_plans_waits_for_approval_and_its_proposal_is_reviewed() {
                 .unwrap()
                 .to_owned();
             (
-                "axiom__propose_edit__v1".into(),
+                "sorite__propose_edit__v1".into(),
                 serde_json::json!({"explanation": "rename", "changes": [{"path": "main.rs",
                     "revision": revision, "edits": [{"start_line": 2, "end_line": 2,
                     "old_text": "    old();\n", "new_text": "    renamed();\n"}]}]}),

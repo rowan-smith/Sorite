@@ -85,12 +85,23 @@ fn repository_files_validate_cleanly() {
         ),
         Vec::<String>::new()
     );
-    for ext in ["rust-language", "python-language", "csharp-language"] {
-        let rel = format!("extensions/{ext}/extension.toml");
+    // Every bundled manifest (format 4) and every older-format manifest
+    // the extension crate keeps as a corpus.
+    let mut manifests = Vec::new();
+    for entry in std::fs::read_dir(repo().join("extensions")).unwrap() {
+        manifests.push(entry.unwrap().path().join("extension.toml"));
+    }
+    for entry in std::fs::read_dir(repo().join("crates/ide-extensions/tests/corpus")).unwrap() {
+        manifests.push(entry.unwrap().path());
+    }
+    assert!(manifests.len() >= 17);
+    for path in manifests {
+        let text = std::fs::read_to_string(&path).unwrap();
         assert_eq!(
-            problems("sorite-extension", Format::Toml, &file(&rel)),
+            problems("sorite-extension", Format::Toml, &text),
             Vec::<String>::new(),
-            "{rel}"
+            "{}",
+            path.display()
         );
     }
 }
@@ -115,6 +126,27 @@ fn broken_files_get_real_problems() {
     let service = "apiVersion: v1\nkind: Service\nmetadata:\n  name: x\nspec:\n  ports: 80\n  selectorz: {}\n";
     let got = problems("kubernetes-service", Format::Yaml, service);
     assert!(!got.is_empty(), "{got:?}");
+    // Manifest format 4: `engine` is replaced, permissions come from the
+    // table, format 4 fields are refused in older formats.
+    let v4 = "manifest_version = 4\nid = \"acme.go\"\nname = \"Go\"\nversion = \"1.0.0\"\npermissions = [{ name = \"shell\", reason = \"x\" }]\n[host]\napi = \"^0.1\"\n";
+    let got = problems("sorite-extension", Format::Toml, v4);
+    assert!(got.iter().any(|p| p.starts_with("\"shell\"")), "{got:?}");
+    let engine = v4
+        .replace("[host]\napi", "engine")
+        .replace("\"shell\"", "\"vcs.read\"");
+    assert!(!problems("sorite-extension", Format::Toml, &engine).is_empty());
+    let v3 = "manifest_version = 3\nid = \"acme.go\"\nname = \"Go\"\nversion = \"1.0.0\"\nengine = \"^0.1\"\nactivation = [\"onStartup\"]\n";
+    assert!(!problems("sorite-extension", Format::Toml, v3).is_empty());
+    // Declared adapters (PF-014): a tool name, never a path or a command.
+    let adapter = "manifest_version = 4\nid = \"acme.go\"\nname = \"Go\"\nversion = \"1.0.0\"\npermissions = [{ name = \"process.languageServer\", reason = \"x\" }]\n[host]\napi = \"^0.1\"\n[[contributes.languages]]\nid = \"go\"\nname = \"Go\"\nextensions = [\"go\"]\n[[contributes.adapters]]\nid = \"gopls\"\nkind = \"language-server\"\nlanguages = [\"go\"]\ntool = \"gopls\"\nargs = [\"serve\"]\n";
+    assert_eq!(
+        problems("sorite-extension", Format::Toml, adapter),
+        Vec::<String>::new()
+    );
+    let path = adapter.replace("tool = \"gopls\"", "tool = \"/usr/bin/gopls\"");
+    assert!(!problems("sorite-extension", Format::Toml, &path).is_empty());
+    let command = adapter.replace("args = [", "command = \"sh -c gopls\"\nargs = [");
+    assert!(!problems("sorite-extension", Format::Toml, &command).is_empty());
 }
 
 #[test]

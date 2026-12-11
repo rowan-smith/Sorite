@@ -1,13 +1,18 @@
 # Bundled C and C++ support. Data only: the providers named here are
 # compiled into the IDE; compilers, CMake, Meson, Make, clangd and the
 # debuggers are programs the user installs.
-manifest_version = 2
-id = "axiom.cpp"
+manifest_version = 4
+id = "sorite.cpp"
 name = "C and C++"
 version = "0.1.0"
-engine = "^0.1"
-publisher = "axiom"
+publisher = "sorite"
 description = "C and C++ files, Tree-sitter highlighting, CMake, Meson, Make, compile database and standalone project discovery, GCC/Clang/MSVC selection, configure, build, test and run tasks with compiler, sanitizer and test results, clangd, and LLDB or GDB debugging."
+
+# Built in: active from start-up, as before format 4. Data only.
+activation = ["onStartup"]
+
+[host]
+api = "^0.1"
 
 [[contributes.languages]]
 id = "c"
@@ -17,11 +22,11 @@ grammar = "c"
 provider_contract = 3
 
 [contributes.languages.providers]
-project = "axiom.cpp/project"
-toolchain = "axiom.cpp/toolchain"
-semantic = "axiom.cpp/clangd"
-tasks = "axiom.cpp/tasks"
-debug = "axiom.cpp/native-debug"
+project = "sorite.cpp/project"
+toolchain = "sorite.cpp/toolchain"
+semantic = "sorite.cpp/clangd"
+tasks = "sorite.cpp/tasks"
+debug = "sorite.cpp/native-debug"
 
 # `.h` is C++ here: one header extension serves both languages, clangd
 # reads either from the compile database, and C++ highlighting is a
@@ -34,8 +39,8 @@ grammar = "cpp"
 provider_contract = 3
 
 [contributes.languages.providers]
-project = "axiom.cpp/project"
-toolchain = "axiom.cpp/toolchain"
-semantic = "axiom.cpp/clangd"
-tasks = "axiom.cpp/tasks"
-debug = "axiom.cpp/native-debug"
+project = "sorite.cpp/project"
+toolchain = "sorite.cpp/toolchain"
+semantic = "sorite.cpp/clangd"
+tasks = "sorite.cpp/tasks"
+debug = "sorite.cpp/native-debug"

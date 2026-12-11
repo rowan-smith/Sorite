@@ -120,7 +120,7 @@ fn a_pnpm_workspace_is_one_project_with_its_packages_and_references() {
     let projects = discover(dir.path());
     assert_eq!(projects.len(), 1, "{projects:#?}");
     let shop = &projects[0];
-    assert_eq!(shop.id, "axiom.javascript/project#.");
+    assert_eq!(shop.id, "sorite.javascript/project#.");
     assert_eq!(shop.language.as_str(), "typescript");
     assert_eq!(
         shape(shop),
@@ -225,9 +225,9 @@ fn npm_and_yarn_workspaces_exclude_and_leave_others_alone() {
     assert_eq!(
         ids,
         [
-            "axiom.javascript/project#tools/cli",
-            "axiom.javascript/project#web",
-            "axiom.javascript/project#web/pkgs/old",
+            "sorite.javascript/project#tools/cli",
+            "sorite.javascript/project#web",
+            "sorite.javascript/project#web/pkgs/old",
         ],
         "an excluded member is a package of its own"
     );

@@ -1,0 +1,24 @@
+# Bundled Rust support. Data only: the providers named here are compiled
+# into the IDE, and rust-analyzer is a program the user installs.
+manifest_version = 2
+id = "axiom.rust"
+name = "Rust"
+version = "0.3.0"
+engine = "^0.1"
+publisher = "axiom"
+description = "Rust files, Tree-sitter highlighting, Cargo project discovery, Cargo tasks, rust-analyzer and lldb-dap launch plans, debugger prediction."
+
+[[contributes.languages]]
+id = "rust"
+name = "Rust"
+extensions = ["rs"]
+grammar = "rust"
+provider_contract = 3
+
+[contributes.languages.providers]
+project = "axiom.rust/project"
+toolchain = "axiom.rust/toolchain"
+semantic = "axiom.rust/rust-analyzer"
+tasks = "axiom.rust/cargo"
+debug = "axiom.rust/lldb-dap"
+prediction = "axiom.rust/predict"

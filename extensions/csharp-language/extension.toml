@@ -1,13 +1,18 @@
 # Bundled C# support. Data only: the providers named here are compiled into
 # the IDE; csharp-ls, the .NET SDK and netcoredbg are programs the user
 # installs.
-manifest_version = 2
-id = "axiom.csharp"
+manifest_version = 4
+id = "sorite.csharp"
 name = "C#"
 version = "0.3.0"
-engine = "^0.1"
-publisher = "axiom"
+publisher = "sorite"
 description = "C# files, Tree-sitter highlighting, solution and project discovery, .NET SDK selection, dotnet tasks, csharp-ls and netcoredbg launch plans, debugger prediction."
+
+# Built in: active from start-up, as before format 4. Data only.
+activation = ["onStartup"]
+
+[host]
+api = "^0.1"
 
 [[contributes.languages]]
 id = "csharp"
@@ -17,12 +22,12 @@ grammar = "c_sharp"
 provider_contract = 3
 
 [contributes.languages.providers]
-project = "axiom.csharp/project"
-toolchain = "axiom.csharp/toolchain"
-semantic = "axiom.csharp/csharp-ls"
-tasks = "axiom.csharp/dotnet"
-debug = "axiom.csharp/netcoredbg"
-prediction = "axiom.csharp/predict"
+project = "sorite.csharp/project"
+toolchain = "sorite.csharp/toolchain"
+semantic = "sorite.csharp/csharp-ls"
+tasks = "sorite.csharp/dotnet"
+debug = "sorite.csharp/netcoredbg"
+prediction = "sorite.csharp/predict"
 
 # Solution and MSBuild files open as plain text.
 [[contributes.languages]]

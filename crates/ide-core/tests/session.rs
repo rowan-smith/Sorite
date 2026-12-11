@@ -67,6 +67,8 @@ fn ide(fixture: &Fixture) -> Ide {
             inherit_env: Vec::new(),
             runtimes: Vec::new(),
             env: Vec::new(),
+            initialization_options: None,
+            approved: None,
         }),
     )];
     // TypeScript's own server is turned off: these tests use it as a
@@ -313,6 +315,8 @@ fn missing_language_server_degrades_gracefully() {
             inherit_env: Vec::new(),
             runtimes: Vec::new(),
             env: Vec::new(),
+            initialization_options: None,
+            approved: None,
         }),
     )];
     let mut ide = Ide::new(options);
@@ -471,7 +475,7 @@ fn bundled_extensions_contribute_decorations_commands_and_themes() {
         "TODO"
     );
 
-    let command = "axiom.todo-highlights/insert-todo";
+    let command = "sorite.todo-highlights/insert-todo";
     assert!(ide.commands().get(command).is_some());
     ide.set_selection(lib, Selection::caret(0));
     assert_eq!(
@@ -491,13 +495,13 @@ fn bundled_extensions_contribute_decorations_commands_and_themes() {
     );
 
     // Themes from an extension, persisted to settings.
-    ide.set_theme("axiom.solarized/dark").unwrap();
+    ide.set_theme("sorite.solarized/dark").unwrap();
     assert_eq!(ide.theme().label, "Solarized Dark");
     ide.toggle_theme();
     assert_eq!(ide.theme().id, "builtin.light");
 
     // Disabling removes every contribution and persists.
-    ide.set_extension_enabled("axiom.todo-highlights", false)
+    ide.set_extension_enabled("sorite.todo-highlights", false)
         .unwrap();
     assert!(ide.decorations(lib, 0..3).is_empty());
     assert!(ide.commands().get(command).is_none());

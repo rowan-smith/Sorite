@@ -95,7 +95,7 @@ const handlers = {
     folder: "/home/user/.config/sorite/extensions",
     profile: "Generic",
     items: [
-      { id: "axiom.rust", name: "Rust", version: "0.3.0", bundled: true, state: { state: "enabled" } },
+      { id: "sorite.rust", name: "Rust", version: "0.3.0", bundled: true, state: { state: "enabled" } },
       { id: "me.hello", name: "Hello", version: "1.0.0", bundled: false, state: { state: "waiting", reason: "needs me.base" } },
       { id: "me.broken", name: "Broken", version: "", bundled: false, state: { state: "broken", reason: "invalid manifest" } },
     ],

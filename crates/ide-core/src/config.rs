@@ -58,6 +58,16 @@ impl ConfigPaths {
         self.dir.join("extensions")
     }
 
+    /// Extension installations the host identified (PF-013).
+    pub fn extension_installs(&self) -> PathBuf {
+        self.dir.join("extension-installs.toml")
+    }
+
+    /// Permissions the user granted extensions, per workspace (PF-013).
+    pub fn extension_grants(&self) -> PathBuf {
+        self.dir.join("extension-grants.toml")
+    }
+
     pub fn profiles(&self) -> PathBuf {
         self.dir.join("profiles")
     }
@@ -136,6 +146,10 @@ pub struct WorkbenchLayout {
     /// View ids in the order the user arranged them (others follow in
     /// their default order).
     pub order: Vec<String>,
+    /// Per-view activity-bar visibility the person chose: view id ->
+    /// true (on its bar) or false (hidden from the bars, still reachable
+    /// from View and the palette). A view not listed uses its default.
+    pub bar: BTreeMap<String, bool>,
     /// Distraction-free: only the editors are shown.
     pub zen: bool,
 }
@@ -164,6 +178,7 @@ impl Default for WorkbenchLayout {
             panel_activity: "output".into(),
             docks: BTreeMap::new(),
             order: Vec::new(),
+            bar: BTreeMap::new(),
             zen: false,
         }
     }
@@ -195,6 +210,11 @@ impl WorkbenchLayout {
         self.order
             .retain(|id| view_id(id) && seen.insert(id.clone()));
         self.order.truncate(MAX_LAYOUT_VIEWS);
+        self.bar.retain(|id, _| view_id(id));
+        while self.bar.len() > MAX_LAYOUT_VIEWS {
+            let last = self.bar.keys().next_back().cloned().unwrap_or_default();
+            self.bar.remove(&last);
+        }
         self
     }
 }
@@ -236,20 +256,42 @@ impl WorkbenchState {
     /// Load the state; anything missing, unreadable or damaged gives
     /// defaults (it is only convenience state).
     pub fn load(path: &Path) -> Self {
-        let Ok((bytes, _)) = crate::fsio::read_bounded(path, MAX_WORKBENCH_STATE_BYTES) else {
-            return Self::default();
+        Self::load_checked(path).0
+    }
+
+    /// The same state as [`WorkbenchState::load`], with a short reason
+    /// when the file exists but could not be read or parsed (a missing
+    /// file is not a problem), so a frontend can say the layout was reset.
+    pub fn load_checked(path: &Path) -> (Self, Option<String>) {
+        let bytes = match crate::fsio::read_bounded(path, MAX_WORKBENCH_STATE_BYTES) {
+            Ok((bytes, _)) => bytes,
+            Err(crate::fsio::ReadError::NotFound) => {
+                return (Self::default(), None);
+            }
+            Err(err) => {
+                return (
+                    Self::default(),
+                    Some(format!("the saved layout could not be read ({err})")),
+                );
+            }
         };
-        let mut state: Self = std::str::from_utf8(&bytes)
-            .ok()
-            .and_then(|text| toml::from_str(text).ok())
-            .unwrap_or_default();
+        let parsed = std::str::from_utf8(&bytes)
+            .map_err(|_| "it is not UTF-8 text".to_owned())
+            .and_then(|text| toml::from_str::<Self>(text).map_err(|e| e.message().to_owned()));
+        let (mut state, problem) = match parsed {
+            Ok(state) => (state, None),
+            Err(why) => (
+                Self::default(),
+                Some(format!("the saved layout is damaged and was reset ({why})")),
+            ),
+        };
         state.layout = state.layout.clamped();
         state.workspace_layouts.truncate(MAX_RECENT_FOLDERS);
         for w in &mut state.workspace_layouts {
             w.layout = std::mem::take(&mut w.layout).clamped();
         }
         state.recent.truncate(MAX_RECENT_FOLDERS);
-        state
+        (state, problem)
     }
 
     pub fn save(&self, path: &Path) -> Result<(), ConfigError> {
@@ -419,9 +461,11 @@ impl AiSettings {
         let mut providers = Vec::new();
         let mut routes = BTreeMap::new();
         let provider = |settings: &AiProviderSettings| {
-            let kind = match settings.kind.as_deref() {
-                None => ProviderKind::OpenAiCompatible,
-                Some(label) => ProviderKind::from_label(label).ok_or_else(|| {
+            // The kind names a registered model-provider entry; the
+            // registry refuses kinds nothing registered.
+            let kind: ide_ai::providers::ProviderKindId = match settings.kind.as_deref() {
+                None => ProviderKind::OpenAiCompatible.into(),
+                Some(label) => ide_ai::providers::ProviderKindId::new(label).map_err(|_| {
                     AiError::NotConfigured(format!(
                         "provider `{}`: unknown kind `{label}` (use openai, anthropic, openai-compatible or local)",
                         settings.id
@@ -925,6 +969,54 @@ mod tests {
         assert_eq!(loaded.recent, state.recent);
         fs::write(&path, "not [toml").unwrap();
         assert_eq!(WorkbenchState::load(&path), WorkbenchState::default());
+    }
+
+    #[test]
+    fn checked_load_reports_damage_but_not_a_missing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = ConfigPaths::at(dir.path().join("cfg")).workbench_state();
+        assert_eq!(
+            WorkbenchState::load_checked(&path),
+            (WorkbenchState::default(), None)
+        );
+        let mut state = WorkbenchState::default();
+        state.layout.sidebar_width = 333;
+        state.save(&path).unwrap();
+        let (loaded, problem) = WorkbenchState::load_checked(&path);
+        assert_eq!((loaded.layout.sidebar_width, problem), (333, None));
+        assert_eq!(WorkbenchState::load(&path), loaded);
+        fs::write(&path, "not [toml").unwrap();
+        let (loaded, problem) = WorkbenchState::load_checked(&path);
+        assert_eq!(loaded, WorkbenchState::default());
+        assert!(problem.unwrap().contains("damaged"));
+        fs::write(&path, [0xff, 0xfe, 0x00]).unwrap();
+        assert!(WorkbenchState::load_checked(&path).1.is_some());
+        assert_eq!(WorkbenchState::load(&path), WorkbenchState::default());
+    }
+
+    #[test]
+    fn activity_bar_visibility_round_trips_per_workspace_and_is_bounded() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = ConfigPaths::at(dir.path().join("cfg")).workbench_state();
+        let mut layout = WorkbenchLayout::default();
+        layout.bar.insert("history".into(), false);
+        layout.bar.insert("outline".into(), true);
+        layout.bar.insert("../bad".into(), true);
+        for i in 0..(MAX_LAYOUT_VIEWS + 10) {
+            layout.bar.insert(format!("v{i:03}"), false);
+        }
+        let mut state = WorkbenchState::default();
+        state.set_layout(Some(Path::new("/w")), layout);
+        state.save(&path).unwrap();
+        let loaded = WorkbenchState::load(&path).layout_for(Some(Path::new("/w")));
+        assert_eq!(loaded.bar.get("history"), Some(&false));
+        assert_eq!(loaded.bar.get("outline"), Some(&true));
+        assert!(!loaded.bar.contains_key("../bad"));
+        assert_eq!(loaded.bar.len(), MAX_LAYOUT_VIEWS);
+        // A file written before the key existed loads with no choices.
+        let old: WorkbenchLayout =
+            toml::from_str("sidebar_visible = true\nactivity = \"explorer\"\n").unwrap();
+        assert!(old.bar.is_empty());
     }
 
     #[test]

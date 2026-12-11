@@ -339,9 +339,16 @@ impl Ide {
     /// path inside an open folder needs that folder's permission to run
     /// programs. Discovery runs again.
     pub fn set_tool_override(&mut self, tool: &str, path: Option<&Path>) -> Result<(), String> {
+        // A probed tool, or one an installed extension declares for an
+        // adapter (PF-014).
         let known = super::tool_discovery::all_probes()
             .iter()
-            .any(|p| p.set.tools.iter().any(|t| t.id == tool));
+            .any(|p| p.set.tools.iter().any(|t| t.id == tool))
+            || self.extensions.records().iter().any(|r| {
+                r.manifest
+                    .as_ref()
+                    .is_some_and(|m| m.contributes.adapters.iter().any(|a| a.tool == tool))
+            });
         if !known {
             return Err(format!("`{tool}` is not a tool Sorite knows"));
         }
@@ -540,7 +547,13 @@ impl Ide {
             else {
                 continue;
             };
-            let config = self.server_config_for(&server, &language, &key.root);
+            let config = match self.launch_config(&server, &language, &key.root) {
+                Ok(config) => config,
+                Err(reason) => {
+                    self.notices.push(Notice::Warning(reason));
+                    continue;
+                }
+            };
             if let Err(err) = self.services.reconfigure(&key, &config) {
                 self.notices.push(Notice::Warning(format!(
                     "{} could not start with the newly found tools: {err}",
@@ -565,7 +578,13 @@ impl Ide {
             server_id: server.id.clone(),
             target: self.target_of(&project.root),
         };
-        let config = self.server_config_for(&server, &project.language, &project.root);
+        let config = match self.launch_config(&server, &project.language, &project.root) {
+            Ok(config) => config,
+            Err(reason) => {
+                self.notices.push(Notice::Warning(reason));
+                return;
+            }
+        };
         if let Err(err) = self.services.reconfigure(&key, &config) {
             self.notices.push(Notice::Warning(format!(
                 "{} could not restart with the new toolchain: {err}",

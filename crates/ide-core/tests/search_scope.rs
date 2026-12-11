@@ -180,7 +180,7 @@ fn consumers_share_the_ignore_service_with_their_own_policies() {
     let (def, input) = registry
         .parse(&ToolCall {
             id: "c1".into(),
-            name: "axiom__search_text__v1".into(),
+            name: "sorite__search_text__v1".into(),
             arguments: json!({"query": "needle"}),
         })
         .unwrap();

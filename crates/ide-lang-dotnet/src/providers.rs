@@ -554,7 +554,7 @@ pub(crate) struct DotnetProjects {
 impl DotnetProjects {
     pub(crate) fn new() -> Self {
         Self {
-            id: id("axiom.csharp/project"),
+            id: id("sorite.csharp/project"),
         }
     }
 }
@@ -834,7 +834,7 @@ pub(crate) struct DotnetToolchain {
 impl DotnetToolchain {
     pub(crate) fn new() -> Self {
         Self {
-            id: id("axiom.csharp/toolchain"),
+            id: id("sorite.csharp/toolchain"),
         }
     }
 }
@@ -931,7 +931,7 @@ pub(crate) struct DotnetTasks {
 impl DotnetTasks {
     pub(crate) fn new() -> Self {
         Self {
-            id: id("axiom.csharp/dotnet"),
+            id: id("sorite.csharp/dotnet"),
         }
     }
 }
@@ -1519,7 +1519,7 @@ pub(crate) struct DotnetDebug {
 impl DotnetDebug {
     pub(crate) fn new() -> Self {
         Self {
-            id: id("axiom.csharp/netcoredbg"),
+            id: id("sorite.csharp/netcoredbg"),
         }
     }
 }

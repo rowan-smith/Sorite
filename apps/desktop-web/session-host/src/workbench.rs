@@ -71,6 +71,9 @@ impl From<WireLayout> for WorkbenchLayout {
             panel_activity: l.panel_activity,
             docks: l.docks,
             order: l.order,
+            // The WebView does not edit activity-bar choices; save_layout
+            // keeps the stored ones.
+            bar: Default::default(),
             zen: l.zen,
         }
     }
@@ -148,8 +151,10 @@ impl Owner {
     /// one and as the open workspace's own.
     pub fn save_layout(&mut self, layout: WireLayout) -> Result<WireLayout, BridgeError> {
         let root = self.workspace_root();
-        self.workbench
-            .set_layout(root.as_deref(), WorkbenchLayout::from(layout));
+        let mut layout = WorkbenchLayout::from(layout);
+        // Keep the activity-bar choices the native workbench stored.
+        layout.bar = self.workbench.layout_for(root.as_deref()).bar;
+        self.workbench.set_layout(root.as_deref(), layout);
         self.save_workbench()?;
         Ok(self.workbench.layout.clone().into())
     }

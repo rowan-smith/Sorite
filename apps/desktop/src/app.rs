@@ -6,7 +6,6 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, RichText};
 use ide_ai::commands::AiCommand;
-use ide_core::ai_session::AiSession;
 use ide_core::commands::ids;
 use ide_core::config::ConfigPaths;
 use ide_core::documents::{DiskState, DocumentId, ExternalVersion, SaveError, Severity};
@@ -193,7 +192,6 @@ pub struct AxiomApp {
     /// Chat, previews, inline suggestions and the agent (the service is
     /// built on first use from the global settings; no provider is
     /// contacted until the user sends a previewed request).
-    ai: AiSession,
     /// The Output view: the core's output channels and this window's own
     /// messages (bounded).
     output: ide_workbench::model::output::OutputView,
@@ -244,7 +242,6 @@ impl AxiomApp {
         for err in ide_workbench::model::shell::register_commands(&mut ide) {
             log::error!("shell command not registered: {err}");
         }
-        let repaint = cc.egui_ctx.clone();
         let mut app = Self {
             ide,
             shell: Shell::new(layouts),
@@ -260,7 +257,6 @@ impl AxiomApp {
             dialog: None,
             chat: ai_ui::ChatPanel::default(),
             agent: agent_ui::AgentPanel::default(),
-            ai: AiSession::new(std::sync::Arc::new(move || repaint.request_repaint())),
             output: Default::default(),
             history: Default::default(),
             dialog_focus: Default::default(),
@@ -538,7 +534,7 @@ impl AxiomApp {
 
     /// Workspace-relative paths a proposal changes (for the agent).
     fn proposal_files(&self, proposal: &ide_core::transaction::EditProposal) -> Vec<String> {
-        AiSession::proposal_files(&self.ide, proposal)
+        ide_core::ai_session::AiSession::proposal_files(&self.ide, proposal)
     }
 
     /// Show a proposal for review, or say why it cannot apply.
@@ -2543,7 +2539,7 @@ impl AxiomApp {
             }
             Dialog::AiPreview { id } => {
                 // Gone when replaced, or dropped when AI was switched off.
-                let shown = self.ai.preview().filter(|p| p.id == id).map(|p| {
+                let shown = self.ide.ai().preview().filter(|p| p.id == id).map(|p| {
                     let prepared = &p.prepared;
                     (
                         prepared.destination(),
@@ -2595,7 +2591,7 @@ impl AxiomApp {
                 } else if keep_open && !escape {
                     next = Some(Dialog::AiPreview { id });
                 } else {
-                    self.ai.dismiss_preview(id);
+                    self.ide.ai_mut().dismiss_preview(id);
                 }
             }
             Dialog::AiInstruction { mut input } => {
@@ -2709,7 +2705,9 @@ impl AxiomApp {
                             match &record.state {
                                 ExtensionState::Enabled
                                 | ExtensionState::Disabled
-                                | ExtensionState::MissingDependency(_) => {
+                                | ExtensionState::MissingDependency(_)
+                                | ExtensionState::NeedsConsent(_)
+                                | ExtensionState::Conflict(_) => {
                                     // A waiting extension is on; it activates
                                     // once what it requires is enabled.
                                     let mut enabled = record.state != ExtensionState::Disabled;
@@ -2720,9 +2718,21 @@ impl AxiomApp {
                                         toggle = Some((record.id.clone(), enabled));
                                     }
                                     ui.weak(&record.id);
-                                    if let ExtensionState::MissingDependency(reason) = &record.state
-                                    {
-                                        ui.colored_label(ui.visuals().warn_fg_color, reason);
+                                    match &record.state {
+                                        ExtensionState::MissingDependency(reason)
+                                        | ExtensionState::Conflict(reason) => {
+                                            ui.colored_label(ui.visuals().warn_fg_color, reason);
+                                        }
+                                        ExtensionState::NeedsConsent(missing) => {
+                                            ui.colored_label(
+                                                ui.visuals().warn_fg_color,
+                                                format!(
+                                                    "Asks for {}; approve it in the main (WebView) frontend",
+                                                    missing.join(", ")
+                                                ),
+                                            );
+                                        }
+                                        _ => {}
                                     }
                                 }
                                 ExtensionState::Incompatible(reason)

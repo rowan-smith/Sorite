@@ -2,6 +2,11 @@
 //! an enable switch, and the active profile's name. Enabling or disabling
 //! persists in settings and rebuilds the contributions (languages, themes,
 //! commands); extension tasks still run only in trusted folders.
+//!
+//! An extension that asks for permissions (manifest format 4) waits until
+//! the user approves them in the frontend host's native prompt
+//! ([`Owner::extension_consent_prompt`], [`Owner::grant_extension`]); the
+//! page can ask for the extension to be enabled, never grant it anything.
 
 use ide_core::extensions::contracts::BindingStatus;
 use ide_core::extensions::{ExtensionSource, ExtensionState};
@@ -30,6 +35,16 @@ pub enum WireExtensionState {
     },
     /// Cannot be enabled (incompatible or invalid).
     Broken {
+        reason: String,
+    },
+    /// Asks for permissions not granted in this workspace; turning it on
+    /// shows them in a native prompt.
+    NeedsConsent {
+        reason: String,
+    },
+    /// Another installation declares the same id, or it conflicts with an
+    /// enabled extension: the user resolves it.
+    Conflict {
         reason: String,
     },
 }
@@ -67,6 +82,15 @@ pub struct ExtensionsReply {
     pub folder: String,
     pub profile: String,
     pub items: Vec<WireExtension>,
+}
+
+/// The native consent prompt for an extension: its text, and the key of
+/// what it showed (passed back when the user approves).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConsentPrompt {
+    pub title: String,
+    pub message: String,
+    pub key: String,
 }
 
 impl Owner {
@@ -120,10 +144,79 @@ impl Owner {
                                 reason: reason.clone(),
                             }
                         }
+                        ExtensionState::NeedsConsent(missing) => WireExtensionState::NeedsConsent {
+                            reason: format!(
+                                "Asks for {}; turn it on to review",
+                                missing.join(", ")
+                            ),
+                        },
+                        ExtensionState::Conflict(reason) => WireExtensionState::Conflict {
+                            reason: reason.clone(),
+                        },
                     },
                 })
                 .collect(),
         }
+    }
+
+    /// The native prompt's title and message for what enabling `id` asks
+    /// the user to approve in this workspace, if anything. Called by the
+    /// frontend host only, which shows it outside any web content.
+    pub fn extension_consent_prompt(&self, id: &str) -> Option<ConsentPrompt> {
+        let request = self.ide.extension_consent(id)?;
+        let mut message = format!(
+            "{} ({}) asks for these permissions in this workspace:\n",
+            request.name, request.extension
+        );
+        for asked in request.permissions.iter().take(32) {
+            message.push_str(&format!(
+                "\n• {}: {}\n  Reason given: {}",
+                asked.permission,
+                asked.permission.summary(),
+                asked.reason
+            ));
+        }
+        // Declared language servers and debug adapters (PF-014): the
+        // programs that would run, as resolved now.
+        let adapters = self.ide.extension_adapters(id);
+        if !adapters.is_empty() {
+            message.push_str("\n\nPrograms it starts:");
+            for adapter in adapters.iter().take(8) {
+                message.push_str(&format!("\n• {}", adapter.text()));
+            }
+        }
+        message.push_str(
+            "\n\nThe reasons come from the extension itself. You can withdraw these \
+             permissions by turning the extension off.",
+        );
+        Some(ConsentPrompt {
+            title: format!("Allow {}?", request.name),
+            message,
+            key: self.ide.extension_grant_key(&request),
+        })
+    }
+
+    /// Grant `id` what it asks for. Only the frontend host calls this,
+    /// after the user approved [`Owner::extension_consent_prompt`] in its
+    /// native prompt; there is no bridge command for it.
+    ///
+    /// `shown` is [`ConsentPrompt::key`] of the prompt the user approved:
+    /// if the extension or a program it starts changed since, nothing is
+    /// granted and the user is asked again.
+    pub fn grant_extension(&mut self, id: &str, shown: &str) -> Result<(), BridgeError> {
+        let current = self
+            .ide
+            .extension_consent(id)
+            .map(|request| self.ide.extension_grant_key(&request));
+        if current.as_deref() != Some(shown) {
+            return Err(BridgeError::Refused(
+                "what the prompt showed has changed; enable the extension again to review it"
+                    .into(),
+            ));
+        }
+        self.ide
+            .grant_extension(id, true)
+            .map_err(BridgeError::Refused)
     }
 
     pub fn set_extension_enabled(&mut self, id: &str, enabled: bool) -> Result<(), BridgeError> {

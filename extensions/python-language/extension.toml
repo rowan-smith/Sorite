@@ -1,12 +1,17 @@
 # Bundled Python support. Data only: the providers named here are compiled
 # into the IDE; Python, Pyright and debugpy are programs the user installs.
-manifest_version = 2
-id = "axiom.python"
+manifest_version = 4
+id = "sorite.python"
 name = "Python"
 version = "0.3.0"
-engine = "^0.1"
-publisher = "axiom"
+publisher = "sorite"
 description = "Python files, Tree-sitter highlighting, project and package discovery, interpreter selection, pytest and unittest tasks, Pyright and debugpy launch plans, debugger prediction."
+
+# Built in: active from start-up, as before format 4. Data only.
+activation = ["onStartup"]
+
+[host]
+api = "^0.1"
 
 [[contributes.languages]]
 id = "python"
@@ -16,9 +21,9 @@ grammar = "python"
 provider_contract = 3
 
 [contributes.languages.providers]
-project = "axiom.python/project"
-toolchain = "axiom.python/toolchain"
-semantic = "axiom.python/pyright"
-tasks = "axiom.python/tasks"
-debug = "axiom.python/debugpy"
-prediction = "axiom.python/predict"
+project = "sorite.python/project"
+toolchain = "sorite.python/toolchain"
+semantic = "sorite.python/pyright"
+tasks = "sorite.python/tasks"
+debug = "sorite.python/debugpy"
+prediction = "sorite.python/predict"

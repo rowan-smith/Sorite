@@ -10,6 +10,15 @@ export interface LanguageBadge {
 }
 
 export function languageBadge(s: WireLanguageStatus): LanguageBadge | null {
+  const badge = serviceBadge(s);
+  // A server an extension declared is labelled as third-party (PF-014).
+  if (badge && s.thirdParty) {
+    return { ...badge, text: `${badge.text} (third-party)`, title: `${badge.title}. ${s.thirdParty}; Sorite does not vouch for it.` };
+  }
+  return badge;
+}
+
+function serviceBadge(s: WireLanguageStatus): LanguageBadge | null {
   const v = s.service;
   switch (v.state) {
     case "noServer":

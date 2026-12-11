@@ -1,4 +1,4 @@
-//! The extension manifest (`extension.toml`), formats 1 to 3.
+//! The extension manifest (`extension.toml`), formats 1 to 4.
 //!
 //! Extensions are *declarative*: they contribute data (themes, language
 //! associations, decoration rules, commands with built-in actions, settings)
@@ -8,45 +8,61 @@
 //!
 //! Format 2 adds dependencies (`requires`), language provider references
 //! (qualified ids of trusted providers compiled into the IDE), a provider
-//! contract version and settings. Format 1 manifests load unchanged: they
-//! are read into the same model with those fields empty, and using a
-//! format 2 field in a format 1 manifest is an error.
+//! contract version and settings. Format 3 adds capability bindings
+//! (`contributes.capabilities`) and command metadata.
 //!
-//! Format 3 adds capability bindings (`contributes.capabilities`: a
-//! [contract](crate::contracts) bound to a compiled-in provider) and
-//! command metadata (description, category, icon, default key, contexts,
-//! menus, permission). Format 2 language provider references are migrated
-//! to capability bindings by [`Manifest::capability_bindings`], so both
-//! forms reach the host as one model.
+//! Format 4 (PF-013) adds what any model beyond pure data needs: the host
+//! API range and where the extension runs (`[host]`), dependencies with
+//! version ranges and `conflicts`, `permissions` with the reason shown to
+//! the user, `activation` events, requested `[limits]`, and richer settings
+//! (enumerations, lists, scope). `engine` is replaced by `host.api`.
+//!
+//! Every format is read into one model, the format 4 shape: older formats
+//! are upgraded in memory with no permissions and `onStartup` activation,
+//! which is how they behaved before. Using a field in a format older than
+//! the one that introduced it is an error. [`check`] returns every problem
+//! with its key path; [`crate::validate`] adds positions.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use regex::RegexBuilder;
 use semver::{Version, VersionReq};
 use serde::Deserialize;
 
+use crate::activation::{ActivationEvent, MAX_ACTIVATION_EVENTS};
+use crate::aliases;
+use crate::permissions::{MAX_PERMISSION_REASON, MAX_PERMISSIONS, Permission};
+
 /// The extension API version implemented by this build. Manifests declare a
-/// semver requirement against it in `engine`.
+/// semver requirement against it (`host.api`, `engine` before format 4).
 pub const EXTENSION_API_VERSION: Version = Version::new(0, 1, 0);
 
 /// The newest manifest format understood by this build.
-pub const MANIFEST_FORMAT: u32 = 3;
+pub const MANIFEST_FORMAT: u32 = 4;
 /// The oldest manifest format still accepted.
 pub const MIN_MANIFEST_FORMAT: u32 = 1;
 /// Upper bound on `requires` entries.
 pub const MAX_REQUIRES: usize = 16;
+/// Upper bound on `conflicts` entries.
+pub const MAX_CONFLICTS: usize = 16;
 /// Upper bound on a string setting's length.
 pub const MAX_SETTING_STRING: usize = 4096;
+/// Longest name, description or publisher.
+pub const MAX_TEXT: usize = 1024;
 
 pub const MAX_MANIFEST_BYTES: usize = 256 * 1024;
 pub const MAX_CONTRIBUTIONS_PER_KIND: usize = 64;
 pub const MAX_PATTERN_LEN: usize = 512;
+/// Deepest nesting of tables and arrays a manifest may use.
+pub const MAX_NESTING: usize = 16;
 const REGEX_SIZE_LIMIT: usize = 256 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ManifestError {
     #[error("manifest is larger than {MAX_MANIFEST_BYTES} bytes")]
     TooLarge,
+    #[error("manifest nests tables or arrays deeper than {MAX_NESTING} levels")]
+    TooDeep,
     #[error("manifest is not valid TOML: {0}")]
     Syntax(String),
     #[error(
@@ -57,6 +73,14 @@ pub enum ManifestError {
     NeedsFormat2(&'static str),
     #[error("`{0}` needs manifest_version 3")]
     NeedsFormat3(&'static str),
+    #[error("`{0}` needs manifest_version 4")]
+    NeedsFormat4(&'static str),
+    #[error("{0}")]
+    Replaced(&'static str),
+    #[error("{0}")]
+    OldId(String),
+    #[error("missing `{0}`")]
+    Missing(&'static str),
     #[error("invalid dependency `{0}`: {1}")]
     InvalidDependency(String, String),
     #[error(
@@ -67,6 +91,14 @@ pub enum ManifestError {
     InvalidVersion(String, String),
     #[error("invalid engine requirement `{0}`: {1}")]
     InvalidEngine(String, String),
+    #[error("invalid permission: {0}")]
+    InvalidPermission(String),
+    #[error("invalid activation event: {0}")]
+    InvalidActivation(String),
+    #[error("invalid limit: {0}")]
+    InvalidLimit(String),
+    #[error("{0} is too long (limit {MAX_TEXT} bytes)")]
+    TooLong(&'static str),
     #[error("{kind} `{id}`: {message}")]
     InvalidContribution {
         kind: &'static str,
@@ -79,24 +111,160 @@ pub enum ManifestError {
     DuplicateContribution { kind: &'static str, id: String },
 }
 
+/// Where an extension's logic runs when the workspace is remote.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RunsOn {
+    /// Beside the user interface.
+    #[default]
+    Ui,
+    /// Beside the workspace files.
+    Workspace,
+}
+
+/// `[host]` (format 4): what host the extension needs.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct Host {
+    /// Semver requirement on [`EXTENSION_API_VERSION`], e.g. `^0.1`.
+    pub api: String,
+    #[serde(default)]
+    pub runs_on: RunsOn,
+}
+
+/// Another extension this one needs, with an optional version range.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Dependency {
+    pub id: String,
+    /// Semver requirement on the dependency's version (format 4).
+    pub version: Option<String>,
+}
+
+impl Dependency {
+    /// Whether `version` satisfies the range (no range: any).
+    pub fn accepts(&self, version: &Version) -> bool {
+        self.version
+            .as_deref()
+            .is_none_or(|r| VersionReq::parse(r).is_ok_and(|r| r.matches(version)))
+    }
+}
+
+/// One requested permission and the reason shown to the user.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PermissionRequest {
+    pub permission: Permission,
+    pub reason: String,
+}
+
+/// `[limits]` (format 4): ceilings the extension asks for. The host
+/// applies its own maximum ([`HOST_LIMITS`]) and may lower them further.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Limits {
+    pub memory_mib: Option<u32>,
+    pub call_timeout_ms: Option<u32>,
+    pub concurrent_calls: Option<u32>,
+    pub calls_per_minute: Option<u32>,
+}
+
+/// The most the host grants any extension, whatever it asks for.
+pub const HOST_LIMITS: Limits = Limits {
+    memory_mib: Some(512),
+    call_timeout_ms: Some(30_000),
+    concurrent_calls: Some(4),
+    calls_per_minute: Some(120),
+};
+
+impl Limits {
+    /// The ceilings that apply: the request, lowered to the host's maximum;
+    /// the host's maximum where nothing was asked.
+    pub fn effective(&self) -> Limits {
+        let min = |asked: Option<u32>, host: Option<u32>| match (asked, host) {
+            (Some(a), Some(h)) => Some(a.min(h)),
+            (a, h) => h.or(a),
+        };
+        Limits {
+            memory_mib: min(self.memory_mib, HOST_LIMITS.memory_mib),
+            call_timeout_ms: min(self.call_timeout_ms, HOST_LIMITS.call_timeout_ms),
+            concurrent_calls: min(self.concurrent_calls, HOST_LIMITS.concurrent_calls),
+            calls_per_minute: min(self.calls_per_minute, HOST_LIMITS.calls_per_minute),
+        }
+    }
+}
+
+/// A validated manifest in the format 4 model.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Manifest {
+    /// The format as written (older formats are upgraded in memory).
     pub manifest_version: u32,
     pub id: String,
     pub name: String,
     pub version: String,
-    /// Semver requirement on [`EXTENSION_API_VERSION`], e.g. `^0.1`.
-    pub engine: String,
-    #[serde(default)]
     pub description: String,
-    #[serde(default)]
     pub publisher: String,
-    /// Extension ids that must be active for this one to activate (format 2).
-    #[serde(default)]
-    pub requires: Vec<String>,
-    #[serde(default)]
+    pub host: Host,
+    /// Extensions that must be active for this one to activate.
+    pub requires: Vec<Dependency>,
+    /// Extensions that cannot be enabled together with this one.
+    pub conflicts: Vec<String>,
+    pub permissions: Vec<PermissionRequest>,
+    /// Declared activation events (`onStartup` for formats 1 to 3).
+    pub activation: Vec<ActivationEvent>,
+    pub limits: Limits,
     pub contributes: Contributes,
+    /// Old ids that were rewritten (see [`aliases`]), as `(old, new)`.
+    pub renamed: Vec<(String, String)>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawManifest {
+    manifest_version: u32,
+    id: String,
+    name: String,
+    version: String,
+    #[serde(default)]
+    engine: Option<String>,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    publisher: String,
+    #[serde(default)]
+    host: Option<Host>,
+    #[serde(default)]
+    requires: Vec<RawDependency>,
+    #[serde(default)]
+    conflicts: Vec<String>,
+    #[serde(default)]
+    permissions: Vec<RawPermission>,
+    #[serde(default)]
+    activation: Vec<String>,
+    #[serde(default)]
+    limits: Option<Limits>,
+    #[serde(default)]
+    contributes: Contributes,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum RawDependency {
+    Id(String),
+    Ranged(RangedDependency),
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RangedDependency {
+    id: String,
+    #[serde(default)]
+    version: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawPermission {
+    name: String,
+    reason: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -116,6 +284,9 @@ pub struct Contributes {
     /// Capability contracts bound to compiled-in providers (format 3).
     #[serde(default)]
     pub capabilities: Vec<CapabilityContribution>,
+    /// Declared language servers and debug adapters (format 4, PF-014).
+    #[serde(default)]
+    pub adapters: Vec<crate::adapters::AdapterContribution>,
 }
 
 /// A contract bound to a trusted, compiled-in provider (format 3).
@@ -219,15 +390,64 @@ pub struct SettingContribution {
     #[serde(default)]
     pub description: String,
     pub value: SettingValue,
+    /// Where the setting may be set (format 4); default: user settings.
+    #[serde(default)]
+    pub scope: Option<SettingScope>,
+}
+
+impl SettingContribution {
+    pub fn scope(&self) -> SettingScope {
+        self.scope.unwrap_or_default()
+    }
+}
+
+/// Where a setting may be set (format 4).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SettingScope {
+    /// Only in the user's settings.
+    #[default]
+    User,
+    /// In user settings, overridable per workspace.
+    Workspace,
+    /// In user settings, overridable per language.
+    Language,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum SettingValue {
-    Bool { default: bool },
-    Integer { default: i64, min: i64, max: i64 },
-    String { default: String, max_length: usize },
+    Bool {
+        default: bool,
+    },
+    Integer {
+        default: i64,
+        min: i64,
+        max: i64,
+    },
+    String {
+        default: String,
+        max_length: usize,
+    },
+    /// One of a fixed list (format 4).
+    Enum {
+        default: String,
+        values: Vec<String>,
+        /// Labels shown for `values`, in the same order; default: the values.
+        #[serde(default)]
+        labels: Vec<String>,
+    },
+    /// A list of strings (format 4).
+    List {
+        #[serde(default)]
+        default: Vec<String>,
+        max_items: usize,
+        max_length: usize,
+    },
 }
+
+/// Most values an enumeration or list setting may have.
+pub const MAX_SETTING_ITEMS: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -355,16 +575,351 @@ pub(crate) fn valid_color(value: &str) -> bool {
         .is_some_and(|hex| matches!(hex.len(), 6 | 8) && hex.chars().all(|c| c.is_ascii_hexdigit()))
 }
 
-impl Manifest {
-    /// Parse and validate a manifest.
-    pub fn parse(source: &str) -> Result<Self, ManifestError> {
-        if source.len() > MAX_MANIFEST_BYTES {
-            return Err(ManifestError::TooLarge);
+/// One problem found in a manifest, with the key path it belongs to
+/// (`contributes.commands.2.icon`; empty for the whole file).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Problem {
+    pub path: String,
+    pub error: ManifestError,
+    /// Accepted, but should be fixed (an old id, for example).
+    pub warning: bool,
+    /// Byte range, when the parser reported one.
+    pub span: Option<std::ops::Range<usize>>,
+}
+
+#[derive(Default)]
+struct Problems(Vec<Problem>);
+
+impl Problems {
+    fn error(&mut self, path: impl Into<String>, error: ManifestError) {
+        self.0.push(Problem {
+            path: path.into(),
+            error,
+            warning: false,
+            span: None,
+        });
+    }
+
+    fn warn(&mut self, path: impl Into<String>, error: ManifestError) {
+        self.0.push(Problem {
+            path: path.into(),
+            error,
+            warning: true,
+            span: None,
+        });
+    }
+
+    fn has_errors(&self) -> bool {
+        self.0.iter().any(|p| !p.warning)
+    }
+}
+
+fn depth(value: &toml::Value) -> usize {
+    match value {
+        toml::Value::Array(items) => 1 + items.iter().map(depth).max().unwrap_or(0),
+        toml::Value::Table(table) => 1 + table.values().map(depth).max().unwrap_or(0),
+        _ => 0,
+    }
+}
+
+/// Parse and validate, returning every problem found. The manifest is
+/// returned when there are no errors (warnings allowed).
+pub fn check(source: &str) -> (Option<Manifest>, Vec<Problem>) {
+    let mut problems = Problems::default();
+    if source.len() > MAX_MANIFEST_BYTES {
+        problems.error("", ManifestError::TooLarge);
+        return (None, problems.0);
+    }
+    let syntax = |err: toml::de::Error| Problem {
+        path: String::new(),
+        error: ManifestError::Syntax(err.message().trim().to_owned()),
+        warning: false,
+        span: err.span(),
+    };
+    match toml::from_str::<toml::Value>(source) {
+        Err(err) => return (None, vec![syntax(err)]),
+        Ok(value) if depth(&value) > MAX_NESTING => {
+            problems.error("", ManifestError::TooDeep);
+            return (None, problems.0);
         }
-        let manifest: Manifest =
-            toml::from_str(source).map_err(|err| ManifestError::Syntax(err.to_string()))?;
-        manifest.validate()?;
-        Ok(manifest)
+        Ok(_) => {}
+    }
+    let raw: RawManifest = match toml::from_str(source) {
+        Ok(raw) => raw,
+        Err(err) => return (None, vec![syntax(err)]),
+    };
+    let manifest = raw.upgrade(&mut problems);
+    match manifest {
+        Some(manifest) => {
+            manifest.validate(&mut problems);
+            if problems.has_errors() {
+                (None, problems.0)
+            } else {
+                (Some(manifest), problems.0)
+            }
+        }
+        None => (None, problems.0),
+    }
+}
+
+impl RawManifest {
+    /// Check format gates and build the format 4 model.
+    fn upgrade(self, p: &mut Problems) -> Option<Manifest> {
+        let format = self.manifest_version;
+        if !(MIN_MANIFEST_FORMAT..=MANIFEST_FORMAT).contains(&format) {
+            p.error("manifest_version", ManifestError::UnsupportedFormat(format));
+            return None;
+        }
+        let mut renamed = Vec::new();
+        let mut rename = |path: String, id: &str, p: &mut Problems| -> String {
+            match aliases::current(id) {
+                Some(new) => {
+                    p.warn(path, ManifestError::OldId(aliases::note(id, &new)));
+                    renamed.push((id.to_owned(), new.clone()));
+                    new
+                }
+                None => id.to_owned(),
+            }
+        };
+        let id = rename("id".into(), &self.id, p);
+        for (field, text) in [
+            ("name", &self.name),
+            ("description", &self.description),
+            ("publisher", &self.publisher),
+        ] {
+            if text.len() > MAX_TEXT {
+                p.error(field, ManifestError::TooLong(field));
+            }
+        }
+
+        // Format gates.
+        if format < 2 {
+            if !self.requires.is_empty() {
+                p.error("requires", ManifestError::NeedsFormat2("requires"));
+            }
+            if !self.contributes.settings.is_empty() {
+                p.error(
+                    "contributes.settings",
+                    ManifestError::NeedsFormat2("contributes.settings"),
+                );
+            }
+            for (i, language) in self.contributes.languages.iter().enumerate() {
+                if !language.providers.is_empty() {
+                    p.error(
+                        format!("contributes.languages.{i}.providers"),
+                        ManifestError::NeedsFormat2("languages.providers"),
+                    );
+                }
+                if language.provider_contract.is_some() {
+                    p.error(
+                        format!("contributes.languages.{i}.provider_contract"),
+                        ManifestError::NeedsFormat2("languages.provider_contract"),
+                    );
+                }
+            }
+        }
+        if format < 3 {
+            if !self.contributes.capabilities.is_empty() {
+                p.error(
+                    "contributes.capabilities",
+                    ManifestError::NeedsFormat3("contributes.capabilities"),
+                );
+            }
+            for (i, command) in self.contributes.commands.iter().enumerate() {
+                if !command.description.is_empty()
+                    || !command.category.is_empty()
+                    || command.icon.is_some()
+                    || command.key.is_some()
+                    || !command.when.is_empty()
+                    || !command.menus.is_empty()
+                {
+                    p.error(
+                        format!("contributes.commands.{i}"),
+                        ManifestError::NeedsFormat3("command metadata"),
+                    );
+                }
+            }
+        }
+        if format < 4 {
+            let gates: [(&'static str, bool); 6] = [
+                ("host", self.host.is_some()),
+                ("conflicts", !self.conflicts.is_empty()),
+                ("permissions", !self.permissions.is_empty()),
+                ("activation", !self.activation.is_empty()),
+                ("limits", self.limits.is_some()),
+                (
+                    "requires",
+                    self.requires
+                        .iter()
+                        .any(|d| matches!(d, RawDependency::Ranged(_))),
+                ),
+            ];
+            for (field, used) in gates {
+                if used {
+                    p.error(field, ManifestError::NeedsFormat4(field));
+                }
+            }
+            if !self.contributes.adapters.is_empty() {
+                p.error(
+                    "contributes.adapters",
+                    ManifestError::NeedsFormat4("contributes.adapters"),
+                );
+            }
+            for (i, setting) in self.contributes.settings.iter().enumerate() {
+                if setting.scope.is_some()
+                    || matches!(
+                        setting.value,
+                        SettingValue::Enum { .. } | SettingValue::List { .. }
+                    )
+                {
+                    p.error(
+                        format!("contributes.settings.{i}"),
+                        ManifestError::NeedsFormat4("setting scope, enum and list"),
+                    );
+                }
+            }
+        }
+
+        let host = match (format, self.host, self.engine) {
+            (4, Some(host), None) => host,
+            (4, _, Some(_)) => {
+                p.error(
+                    "engine",
+                    ManifestError::Replaced("`engine` is `host.api` in manifest format 4"),
+                );
+                return None;
+            }
+            (4, None, None) => {
+                p.error("host", ManifestError::Missing("[host] with `api`"));
+                return None;
+            }
+            (_, _, Some(engine)) => Host {
+                api: engine,
+                runs_on: RunsOn::Ui,
+            },
+            (_, _, None) => {
+                p.error("engine", ManifestError::Missing("engine"));
+                return None;
+            }
+        };
+
+        let requires = self
+            .requires
+            .into_iter()
+            .enumerate()
+            .map(|(i, d)| {
+                let (id, version) = match d {
+                    RawDependency::Id(id) => (id, None),
+                    RawDependency::Ranged(r) => (r.id, r.version),
+                };
+                Dependency {
+                    id: rename(format!("requires.{i}"), &id, p),
+                    version,
+                }
+            })
+            .collect();
+        let conflicts = self
+            .conflicts
+            .iter()
+            .enumerate()
+            .map(|(i, id)| rename(format!("conflicts.{i}"), id, p))
+            .collect();
+        let mut permissions = Vec::new();
+        if self.permissions.len() > MAX_PERMISSIONS {
+            p.error(
+                "permissions",
+                ManifestError::InvalidPermission(format!("more than {MAX_PERMISSIONS}")),
+            );
+        }
+        for (i, raw) in self.permissions.iter().take(MAX_PERMISSIONS).enumerate() {
+            match Permission::parse(&raw.name) {
+                Ok(permission) => permissions.push(PermissionRequest {
+                    permission,
+                    reason: raw.reason.trim().to_owned(),
+                }),
+                Err(message) => p.error(
+                    format!("permissions.{i}.name"),
+                    ManifestError::InvalidPermission(message),
+                ),
+            }
+        }
+        let mut activation = Vec::new();
+        if self.activation.len() > MAX_ACTIVATION_EVENTS {
+            p.error(
+                "activation",
+                ManifestError::InvalidActivation(format!("more than {MAX_ACTIVATION_EVENTS}")),
+            );
+        }
+        for (i, text) in self
+            .activation
+            .iter()
+            .take(MAX_ACTIVATION_EVENTS)
+            .enumerate()
+        {
+            match ActivationEvent::parse(text, &id) {
+                Ok(event) => activation.push(event),
+                Err(message) => p.error(
+                    format!("activation.{i}"),
+                    ManifestError::InvalidActivation(message),
+                ),
+            }
+        }
+        if format < 4 {
+            activation.push(ActivationEvent::Startup);
+        }
+
+        let mut contributes = self.contributes;
+        for (i, language) in contributes.languages.iter_mut().enumerate() {
+            for (role, slot) in [
+                ("project", &mut language.providers.project),
+                ("toolchain", &mut language.providers.toolchain),
+                ("semantic", &mut language.providers.semantic),
+                ("tasks", &mut language.providers.tasks),
+                ("debug", &mut language.providers.debug),
+                ("prediction", &mut language.providers.prediction),
+                ("ai_context", &mut language.providers.ai_context),
+            ] {
+                if let Some(old) = slot.as_deref() {
+                    let path = format!("contributes.languages.{i}.providers.{role}");
+                    *slot = Some(rename(path, old, p));
+                }
+            }
+        }
+        for (i, capability) in contributes.capabilities.iter_mut().enumerate() {
+            let path = format!("contributes.capabilities.{i}.provider");
+            capability.provider = rename(path, &capability.provider, p);
+        }
+
+        Some(Manifest {
+            manifest_version: format,
+            id,
+            name: self.name,
+            version: self.version,
+            description: self.description,
+            publisher: self.publisher,
+            host,
+            requires,
+            conflicts,
+            permissions,
+            activation,
+            limits: self.limits.unwrap_or_default(),
+            contributes,
+            renamed,
+        })
+    }
+}
+
+impl Manifest {
+    /// Parse and validate a manifest; the first error if it is invalid.
+    pub fn parse(source: &str) -> Result<Self, ManifestError> {
+        match check(source) {
+            (Some(manifest), _) => Ok(manifest),
+            (None, problems) => Err(problems
+                .into_iter()
+                .find(|p| !p.warning)
+                .map(|p| p.error)
+                .unwrap_or_else(|| ManifestError::Syntax("invalid".into()))),
+        }
     }
 
     pub fn parsed_version(&self) -> Version {
@@ -373,232 +928,480 @@ impl Manifest {
 
     /// Whether this extension can run on this build's extension API.
     pub fn is_compatible(&self) -> Result<(), String> {
-        let requirement = VersionReq::parse(&self.engine).map_err(|e| e.to_string())?;
+        let requirement = VersionReq::parse(&self.host.api).map_err(|e| e.to_string())?;
         if requirement.matches(&EXTENSION_API_VERSION) {
             Ok(())
         } else {
             Err(format!(
                 "requires extension API {}, this build provides {EXTENSION_API_VERSION}",
-                self.engine
+                self.host.api
             ))
         }
     }
 
-    fn validate(&self) -> Result<(), ManifestError> {
-        if !(MIN_MANIFEST_FORMAT..=MANIFEST_FORMAT).contains(&self.manifest_version) {
-            return Err(ManifestError::UnsupportedFormat(self.manifest_version));
+    /// Declared events plus the implicit ones: each contributed language
+    /// (`onLanguage`) and command (`onCommand`).
+    pub fn activation_events(&self) -> BTreeSet<ActivationEvent> {
+        let mut events: BTreeSet<ActivationEvent> = self.activation.iter().cloned().collect();
+        for language in &self.contributes.languages {
+            events.insert(ActivationEvent::Language(language.id.clone()));
         }
+        for command in &self.contributes.commands {
+            events.insert(ActivationEvent::Command(command.id.clone()));
+        }
+        events
+    }
+
+    /// Activates as soon as it is registered.
+    pub fn activates_at_startup(&self) -> bool {
+        self.activation.contains(&ActivationEvent::Startup)
+    }
+
+    /// The permission names, sorted (what consent covers).
+    pub fn permission_names(&self) -> BTreeSet<String> {
+        self.permissions
+            .iter()
+            .map(|r| r.permission.name())
+            .collect()
+    }
+
+    fn validate(&self, p: &mut Problems) {
         if !valid_extension_id(&self.id) {
-            return Err(ManifestError::InvalidId(self.id.clone()));
-        }
-        if self.manifest_version < 2 {
-            self.reject_format2_fields()?;
-        }
-        if self.manifest_version < 3 {
-            self.reject_format3_fields()?;
+            p.error("id", ManifestError::InvalidId(self.id.clone()));
         }
         if self.requires.len() > MAX_REQUIRES {
-            return Err(ManifestError::TooManyContributions("requires"));
+            p.error("requires", ManifestError::TooManyContributions("requires"));
         }
-        for dependency in &self.requires {
-            if !valid_extension_id(dependency) {
-                return Err(ManifestError::InvalidDependency(
-                    dependency.clone(),
-                    "not a valid extension id".into(),
-                ));
+        if self.conflicts.len() > MAX_CONFLICTS {
+            p.error(
+                "conflicts",
+                ManifestError::TooManyContributions("conflicts"),
+            );
+        }
+        for (i, dependency) in self.requires.iter().enumerate() {
+            let path = format!("requires.{i}");
+            if !valid_extension_id(&dependency.id) {
+                p.error(
+                    &path,
+                    ManifestError::InvalidDependency(
+                        dependency.id.clone(),
+                        "not a valid extension id".into(),
+                    ),
+                );
             }
-            if *dependency == self.id {
-                return Err(ManifestError::InvalidDependency(
-                    dependency.clone(),
-                    "an extension cannot require itself".into(),
-                ));
+            if dependency.id == self.id {
+                p.error(
+                    &path,
+                    ManifestError::InvalidDependency(
+                        dependency.id.clone(),
+                        "an extension cannot require itself".into(),
+                    ),
+                );
+            }
+            if let Some(range) = &dependency.version
+                && let Err(err) = VersionReq::parse(range)
+            {
+                p.error(
+                    format!("{path}.version"),
+                    ManifestError::InvalidDependency(dependency.id.clone(), err.to_string()),
+                );
             }
         }
-        if let Some(twice) = duplicate(self.requires.iter().map(String::as_str)) {
-            return Err(ManifestError::InvalidDependency(
-                twice.into(),
-                "listed twice".into(),
-            ));
+        if let Some(twice) = duplicate(self.requires.iter().map(|d| d.id.as_str())) {
+            p.error(
+                "requires",
+                ManifestError::InvalidDependency(twice.into(), "listed twice".into()),
+            );
         }
-        Version::parse(&self.version)
-            .map_err(|e| ManifestError::InvalidVersion(self.version.clone(), e.to_string()))?;
-        VersionReq::parse(&self.engine)
-            .map_err(|e| ManifestError::InvalidEngine(self.engine.clone(), e.to_string()))?;
+        for (i, other) in self.conflicts.iter().enumerate() {
+            if !valid_extension_id(other) || *other == self.id {
+                p.error(
+                    format!("conflicts.{i}"),
+                    ManifestError::InvalidDependency(
+                        other.clone(),
+                        "not another extension's id".into(),
+                    ),
+                );
+            }
+            if self.requires.iter().any(|d| d.id == *other) {
+                p.error(
+                    format!("conflicts.{i}"),
+                    ManifestError::InvalidDependency(
+                        other.clone(),
+                        "both required and in conflict".into(),
+                    ),
+                );
+            }
+        }
+        if let Err(err) = Version::parse(&self.version) {
+            p.error(
+                "version",
+                ManifestError::InvalidVersion(self.version.clone(), err.to_string()),
+            );
+        }
+        if let Err(err) = VersionReq::parse(&self.host.api) {
+            let path = if self.manifest_version < 4 {
+                "engine"
+            } else {
+                "host.api"
+            };
+            p.error(
+                path,
+                ManifestError::InvalidEngine(self.host.api.clone(), err.to_string()),
+            );
+        }
+        let mut seen = BTreeSet::new();
+        for (i, request) in self.permissions.iter().enumerate() {
+            if !seen.insert(&request.permission) {
+                p.error(
+                    format!("permissions.{i}.name"),
+                    ManifestError::InvalidPermission(format!(
+                        "`{}` is listed twice",
+                        request.permission
+                    )),
+                );
+            }
+            if request.reason.is_empty() || request.reason.len() > MAX_PERMISSION_REASON {
+                p.error(
+                    format!("permissions.{i}.reason"),
+                    ManifestError::InvalidPermission(format!(
+                        "`{}` needs a reason of 1 to {MAX_PERMISSION_REASON} bytes, shown to the user",
+                        request.permission
+                    )),
+                );
+            }
+            if request.permission == Permission::UiCustomView {
+                p.error(
+                    format!("permissions.{i}.name"),
+                    ManifestError::InvalidPermission(
+                        "`ui.customView` is reserved until isolated views exist".into(),
+                    ),
+                );
+            }
+        }
+        if let Some(twice) = duplicate_of(&self.activation) {
+            p.error(
+                "activation",
+                ManifestError::InvalidActivation(format!("`{}` is listed twice", twice.name())),
+            );
+        }
+        for event in &self.activation {
+            if let ActivationEvent::Command(id) = event
+                && !self.contributes.commands.iter().any(|c| c.id == *id)
+            {
+                p.error(
+                    "activation",
+                    ManifestError::InvalidActivation(format!(
+                        "`{}`: the extension contributes no command `{id}`",
+                        event.name()
+                    )),
+                );
+            }
+        }
+        for (field, value) in [
+            ("memory_mib", self.limits.memory_mib),
+            ("call_timeout_ms", self.limits.call_timeout_ms),
+            ("concurrent_calls", self.limits.concurrent_calls),
+            ("calls_per_minute", self.limits.calls_per_minute),
+        ] {
+            if value == Some(0) {
+                p.error(
+                    format!("limits.{field}"),
+                    ManifestError::InvalidLimit(format!("`{field}` must be at least 1")),
+                );
+            }
+        }
 
         let c = &self.contributes;
-        check_ids("theme", c.themes.iter().map(|t| t.id.as_str()))?;
-        check_ids("language", c.languages.iter().map(|l| l.id.as_str()))?;
-        check_ids("decoration", c.decorations.iter().map(|d| d.id.as_str()))?;
-        check_ids("command", c.commands.iter().map(|d| d.id.as_str()))?;
-        check_ids("setting", c.settings.iter().map(|d| d.id.as_str()))?;
+        check_ids(p, "theme", "themes", c.themes.iter().map(|t| t.id.as_str()));
+        check_ids(
+            p,
+            "language",
+            "languages",
+            c.languages.iter().map(|l| l.id.as_str()),
+        );
+        check_ids(
+            p,
+            "decoration",
+            "decorations",
+            c.decorations.iter().map(|d| d.id.as_str()),
+        );
+        check_ids(
+            p,
+            "command",
+            "commands",
+            c.commands.iter().map(|d| d.id.as_str()),
+        );
+        check_ids(
+            p,
+            "setting",
+            "settings",
+            c.settings.iter().map(|d| d.id.as_str()),
+        );
+        check_ids(
+            p,
+            "adapter",
+            "adapters",
+            c.adapters.iter().map(|d| d.id.as_str()),
+        );
+        for (path, id, message) in crate::adapters::problems(self) {
+            p.error(path, invalid("adapter", &id, message));
+        }
 
-        for theme in &c.themes {
+        for (i, theme) in c.themes.iter().enumerate() {
+            if theme.label.len() > MAX_TEXT {
+                p.error(
+                    format!("contributes.themes.{i}.label"),
+                    ManifestError::TooLong("label"),
+                );
+            }
+            if theme.editor.len() + theme.syntax.len() > 4 * MAX_CONTRIBUTIONS_PER_KIND {
+                p.error(
+                    format!("contributes.themes.{i}"),
+                    invalid("theme", &theme.id, "too many colours".into()),
+                );
+            }
             for (key, value) in theme.editor.iter().chain(&theme.syntax) {
                 if !valid_color(value) {
-                    return Err(invalid(
-                        "theme",
-                        &theme.id,
-                        format!("`{key}` = `{value}` is not #rrggbb or #rrggbbaa"),
-                    ));
+                    p.error(
+                        format!("contributes.themes.{i}"),
+                        invalid(
+                            "theme",
+                            &theme.id,
+                            format!("`{key}` = `{value}` is not #rrggbb or #rrggbbaa"),
+                        ),
+                    );
                 }
             }
         }
-        for language in &c.languages {
+        for (i, language) in c.languages.iter().enumerate() {
+            let path = format!("contributes.languages.{i}");
             if language.extensions.is_empty() && language.file_names.is_empty() {
-                return Err(invalid(
-                    "language",
-                    &language.id,
-                    "needs at least one extension or file name".into(),
-                ));
+                p.error(
+                    &path,
+                    invalid(
+                        "language",
+                        &language.id,
+                        "needs at least one extension or file name".into(),
+                    ),
+                );
+            }
+            if language.extensions.len() + language.file_names.len() > MAX_CONTRIBUTIONS_PER_KIND
+                || language
+                    .extensions
+                    .iter()
+                    .chain(&language.file_names)
+                    .any(|e| e.len() > 128)
+            {
+                p.error(
+                    &path,
+                    invalid(
+                        "language",
+                        &language.id,
+                        "too many or too long extensions or file names".into(),
+                    ),
+                );
             }
             if language
                 .extensions
                 .iter()
                 .any(|e| e.is_empty() || e.contains(['.', '/', '\\']))
             {
-                return Err(invalid(
-                    "language",
-                    &language.id,
-                    "extensions are written without dots or slashes".into(),
-                ));
+                p.error(
+                    &path,
+                    invalid(
+                        "language",
+                        &language.id,
+                        "extensions are written without dots or slashes".into(),
+                    ),
+                );
+            }
+            if language.provider_contract == Some(0) {
+                p.error(
+                    format!("{path}.provider_contract"),
+                    invalid(
+                        "language",
+                        &language.id,
+                        "provider_contract starts at 1".into(),
+                    ),
+                );
+            }
+            for (role, id) in language.providers.iter() {
+                if !valid_provider_id(id) {
+                    p.error(
+                        format!("{path}.providers.{role}"),
+                        invalid(
+                            "language",
+                            &language.id,
+                            format!("{role} provider `{id}` must be `publisher.extension/name`"),
+                        ),
+                    );
+                }
             }
         }
-        for decoration in &c.decorations {
+        for (i, decoration) in c.decorations.iter().enumerate() {
+            let path = format!("contributes.decorations.{i}.pattern");
             if decoration.pattern.len() > MAX_PATTERN_LEN {
-                return Err(invalid(
-                    "decoration",
-                    &decoration.id,
-                    format!("pattern exceeds {MAX_PATTERN_LEN} bytes"),
-                ));
+                p.error(
+                    path,
+                    invalid(
+                        "decoration",
+                        &decoration.id,
+                        format!("pattern exceeds {MAX_PATTERN_LEN} bytes"),
+                    ),
+                );
+                continue;
             }
-            let regex = RegexBuilder::new(&decoration.pattern)
+            match RegexBuilder::new(&decoration.pattern)
                 .size_limit(REGEX_SIZE_LIMIT)
                 .build()
-                .map_err(|e| invalid("decoration", &decoration.id, e.to_string()))?;
-            if regex.is_match("") {
-                return Err(invalid(
-                    "decoration",
-                    &decoration.id,
-                    "pattern must not match empty text".into(),
-                ));
+            {
+                Err(e) => p.error(path, invalid("decoration", &decoration.id, e.to_string())),
+                Ok(regex) if regex.is_match("") => p.error(
+                    path,
+                    invalid(
+                        "decoration",
+                        &decoration.id,
+                        "pattern must not match empty text".into(),
+                    ),
+                ),
+                Ok(_) => {}
+            }
+            if decoration.languages.len() > MAX_CONTRIBUTIONS_PER_KIND {
+                p.error(
+                    format!("contributes.decorations.{i}.languages"),
+                    invalid("decoration", &decoration.id, "too many languages".into()),
+                );
             }
         }
-        for command in &c.commands {
+        for (i, command) in c.commands.iter().enumerate() {
+            let path = format!("contributes.commands.{i}");
+            let mut bad = |field: &str, message: &str| {
+                p.error(
+                    format!("{path}.{field}"),
+                    invalid("command", &command.id, message.into()),
+                );
+            };
             if command.title.trim().is_empty() {
-                return Err(invalid("command", &command.id, "title is empty".into()));
+                bad("title", "title is empty");
             }
             if command.description.len() > MAX_COMMAND_DESCRIPTION
                 || command.category.len() > MAX_COMMAND_CATEGORY
                 || command.title.len() > MAX_COMMAND_DESCRIPTION
             {
-                return Err(invalid(
-                    "command",
-                    &command.id,
-                    "title, description or category is too long".into(),
-                ));
+                bad("title", "title, description or category is too long");
+            }
+            if let CommandAction::InsertText(text) | CommandAction::SetEditorTheme(text) =
+                &command.action
+                && text.len() > MAX_SETTING_STRING
+            {
+                bad("action", "the action's text is too long");
             }
             if let Some(icon) = &command.icon
                 && !COMMAND_ICONS.contains(&icon.as_str())
             {
-                return Err(invalid(
-                    "command",
-                    &command.id,
-                    format!("unknown icon `{icon}`"),
-                ));
+                bad("icon", &format!("unknown icon `{icon}`"));
             }
             if let Some(key) = &command.key
                 && (key.is_empty() || key.len() > 64)
             {
-                return Err(invalid("command", &command.id, "invalid key".into()));
+                bad("key", "invalid key");
             }
             if duplicate_of(&command.when).is_some() || duplicate_of(&command.menus).is_some() {
-                return Err(invalid(
-                    "command",
-                    &command.id,
-                    "a context or menu is listed twice".into(),
-                ));
+                bad("when", "a context or menu is listed twice");
             }
             if command.when.contains(&CommandContext::ExplorerFile)
                 && command.when.contains(&CommandContext::ExplorerFolder)
             {
-                return Err(invalid(
-                    "command",
-                    &command.id,
-                    "explorerFile and explorerFolder cannot both hold".into(),
-                ));
+                bad("when", "explorerFile and explorerFolder cannot both hold");
             }
         }
         if c.capabilities.len() > MAX_CONTRIBUTIONS_PER_KIND {
-            return Err(ManifestError::TooManyContributions("capability"));
+            p.error(
+                "contributes.capabilities",
+                ManifestError::TooManyContributions("capability"),
+            );
         }
-        let mut bindings = std::collections::BTreeSet::new();
-        for capability in &c.capabilities {
+        let mut bindings = BTreeSet::new();
+        for (i, capability) in c
+            .capabilities
+            .iter()
+            .take(MAX_CONTRIBUTIONS_PER_KIND)
+            .enumerate()
+        {
+            let path = format!("contributes.capabilities.{i}");
             let id = &capability.contract;
             if !crate::contracts::valid_contract_id(id) {
-                return Err(invalid(
-                    "capability",
-                    id,
-                    "contract ids look like `sorite.area.name`".into(),
-                ));
+                p.error(
+                    format!("{path}.contract"),
+                    invalid(
+                        "capability",
+                        id,
+                        "contract ids look like `sorite.area.name`".into(),
+                    ),
+                );
             }
             if capability.version == 0 {
-                return Err(invalid("capability", id, "versions start at 1".into()));
+                p.error(
+                    format!("{path}.version"),
+                    invalid("capability", id, "versions start at 1".into()),
+                );
             }
             if !valid_provider_id(&capability.provider) {
-                return Err(invalid(
-                    "capability",
-                    id,
-                    format!(
-                        "provider `{}` must be `publisher.extension/name`",
-                        capability.provider
+                p.error(
+                    format!("{path}.provider"),
+                    invalid(
+                        "capability",
+                        id,
+                        format!(
+                            "provider `{}` must be `publisher.extension/name`",
+                            capability.provider
+                        ),
                     ),
-                ));
+                );
             }
             if capability.languages.len() > MAX_CONTRIBUTIONS_PER_KIND
                 || capability.languages.iter().any(|l| !valid_local_id(l))
             {
-                return Err(invalid("capability", id, "invalid language id".into()));
+                p.error(
+                    format!("{path}.languages"),
+                    invalid("capability", id, "invalid language id".into()),
+                );
             }
             let mut languages = capability.languages.clone();
             languages.sort();
             if !bindings.insert((id.clone(), capability.provider.clone(), languages)) {
-                return Err(ManifestError::DuplicateContribution {
-                    kind: "capability",
-                    id: format!("{id} by {}", capability.provider),
-                });
+                p.error(
+                    &path,
+                    ManifestError::DuplicateContribution {
+                        kind: "capability",
+                        id: format!("{id} by {}", capability.provider),
+                    },
+                );
             }
         }
-        for language in &c.languages {
-            if language.provider_contract == Some(0) {
-                return Err(invalid(
-                    "language",
-                    &language.id,
-                    "provider_contract starts at 1".into(),
-                ));
-            }
-            for (role, id) in language.providers.iter() {
-                if !valid_provider_id(id) {
-                    return Err(invalid(
-                        "language",
-                        &language.id,
-                        format!("{role} provider `{id}` must be `publisher.extension/name`"),
-                    ));
-                }
-            }
-        }
-        for setting in &c.settings {
+        for (i, setting) in c.settings.iter().enumerate() {
+            let path = format!("contributes.settings.{i}");
+            let mut bad = |field: &str, message: String| {
+                p.error(
+                    format!("{path}.{field}"),
+                    invalid("setting", &setting.id, message),
+                );
+            };
             if setting.title.trim().is_empty() {
-                return Err(invalid("setting", &setting.id, "title is empty".into()));
+                bad("title", "title is empty".into());
+            }
+            if setting.title.len() > MAX_TEXT || setting.description.len() > MAX_TEXT {
+                bad("description", "title or description is too long".into());
             }
             match &setting.value {
                 SettingValue::Bool { .. } => {}
                 SettingValue::Integer { default, min, max } => {
                     if !(min <= default && default <= max) {
-                        return Err(invalid(
-                            "setting",
-                            &setting.id,
+                        bad(
+                            "value",
                             format!("default {default} is outside {min}..={max}"),
-                        ));
+                        );
                     }
                 }
                 SettingValue::String {
@@ -606,37 +1409,68 @@ impl Manifest {
                     max_length,
                 } => {
                     if *max_length > MAX_SETTING_STRING || default.len() > *max_length {
-                        return Err(invalid(
-                            "setting",
-                            &setting.id,
+                        bad(
+                            "value",
                             format!(
                                 "max_length must be at most {MAX_SETTING_STRING} and fit the default"
                             ),
-                        ));
+                        );
+                    }
+                }
+                SettingValue::Enum {
+                    default,
+                    values,
+                    labels,
+                } => {
+                    if values.is_empty() || values.len() > MAX_SETTING_ITEMS {
+                        bad(
+                            "value",
+                            format!("an enumeration has 1 to {MAX_SETTING_ITEMS} values"),
+                        );
+                    }
+                    if values.iter().chain(labels).any(|v| v.len() > 256) {
+                        bad("value", "values and labels are at most 256 bytes".into());
+                    }
+                    if duplicate(values.iter().map(String::as_str)).is_some() {
+                        bad("value", "a value is listed twice".into());
+                    }
+                    if !values.contains(default) {
+                        bad(
+                            "value",
+                            format!("default `{default}` is not one of the values"),
+                        );
+                    }
+                    if !labels.is_empty() && labels.len() != values.len() {
+                        bad("value", "give one label per value, or none".into());
+                    }
+                }
+                SettingValue::List {
+                    default,
+                    max_items,
+                    max_length,
+                } => {
+                    if *max_items == 0
+                        || *max_items > MAX_SETTING_ITEMS
+                        || *max_length == 0
+                        || *max_length > MAX_SETTING_STRING
+                    {
+                        bad(
+                            "value",
+                            format!(
+                                "max_items is 1 to {MAX_SETTING_ITEMS}, max_length 1 to {MAX_SETTING_STRING}"
+                            ),
+                        );
+                    } else if default.len() > *max_items
+                        || default.iter().any(|v| v.len() > *max_length)
+                    {
+                        bad(
+                            "value",
+                            "the default does not fit max_items or max_length".into(),
+                        );
                     }
                 }
             }
         }
-        Ok(())
-    }
-
-    fn reject_format3_fields(&self) -> Result<(), ManifestError> {
-        let c = &self.contributes;
-        if !c.capabilities.is_empty() {
-            return Err(ManifestError::NeedsFormat3("contributes.capabilities"));
-        }
-        for command in &c.commands {
-            if !command.description.is_empty()
-                || !command.category.is_empty()
-                || command.icon.is_some()
-                || command.key.is_some()
-                || !command.when.is_empty()
-                || !command.menus.is_empty()
-            {
-                return Err(ManifestError::NeedsFormat3("command metadata"));
-            }
-        }
-        Ok(())
     }
 
     /// Every capability this manifest offers, as one model: format 3
@@ -671,25 +1505,6 @@ impl Manifest {
         }
         out
     }
-
-    fn reject_format2_fields(&self) -> Result<(), ManifestError> {
-        let c = &self.contributes;
-        if !self.requires.is_empty() {
-            return Err(ManifestError::NeedsFormat2("requires"));
-        }
-        if !c.settings.is_empty() {
-            return Err(ManifestError::NeedsFormat2("contributes.settings"));
-        }
-        for language in &c.languages {
-            if !language.providers.is_empty() {
-                return Err(ManifestError::NeedsFormat2("languages.providers"));
-            }
-            if language.provider_contract.is_some() {
-                return Err(ManifestError::NeedsFormat2("languages.provider_contract"));
-            }
-        }
-        Ok(())
-    }
 }
 
 fn valid_provider_id(id: &str) -> bool {
@@ -700,12 +1515,12 @@ fn valid_provider_id(id: &str) -> bool {
 }
 
 fn duplicate_of<T: Ord>(items: &[T]) -> Option<&T> {
-    let mut seen = std::collections::BTreeSet::new();
+    let mut seen = BTreeSet::new();
     items.iter().find(|item| !seen.insert(*item))
 }
 
 fn duplicate<'a>(mut items: impl Iterator<Item = &'a str>) -> Option<&'a str> {
-    let mut seen = std::collections::BTreeSet::new();
+    let mut seen = BTreeSet::new();
     items.find(|item| !seen.insert(*item))
 }
 
@@ -718,29 +1533,40 @@ fn invalid(kind: &'static str, id: &str, message: String) -> ManifestError {
 }
 
 fn check_ids<'a>(
+    p: &mut Problems,
     kind: &'static str,
+    field: &str,
     ids: impl Iterator<Item = &'a str>,
-) -> Result<(), ManifestError> {
+) {
     let mut seen = std::collections::HashSet::new();
-    for id in ids {
+    for (i, id) in ids.enumerate() {
+        let path = format!("contributes.{field}.{i}.id");
         if !valid_local_id(id) {
-            return Err(invalid(
-                kind,
-                id,
-                "ids use lowercase letters, digits, `-` and `_`".into(),
-            ));
+            p.error(
+                path,
+                invalid(
+                    kind,
+                    id,
+                    "ids use lowercase letters, digits, `-` and `_`".into(),
+                ),
+            );
+        } else if !seen.insert(id) {
+            p.error(
+                path,
+                ManifestError::DuplicateContribution {
+                    kind,
+                    id: id.to_owned(),
+                },
+            );
         }
-        if !seen.insert(id) {
-            return Err(ManifestError::DuplicateContribution {
-                kind,
-                id: id.to_owned(),
-            });
-        }
-        if seen.len() > MAX_CONTRIBUTIONS_PER_KIND {
-            return Err(ManifestError::TooManyContributions(kind));
+        if i == MAX_CONTRIBUTIONS_PER_KIND {
+            p.error(
+                format!("contributes.{field}"),
+                ManifestError::TooManyContributions(kind),
+            );
+            break;
         }
     }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -881,11 +1707,19 @@ value = { integer = { default = 3, min = 0, max = 10 } }
         assert_eq!(
             language.providers.iter().collect::<Vec<_>>(),
             [
-                ("project", "axiom.rust/project"),
-                ("semantic", "axiom.rust/rust-analyzer")
+                ("project", "sorite.rust/project"),
+                ("semantic", "sorite.rust/rust-analyzer")
             ]
         );
-        assert_eq!(manifest.requires, ["example.base"]);
+        // The old ids were accepted and reported.
+        assert_eq!(manifest.renamed.len(), 2);
+        assert_eq!(
+            manifest.requires,
+            [Dependency {
+                id: "example.base".into(),
+                version: None
+            }]
+        );
         assert_eq!(
             manifest.contributes.settings[0].value,
             SettingValue::Integer {

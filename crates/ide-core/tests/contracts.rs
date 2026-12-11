@@ -94,13 +94,13 @@ fn format_3_bindings_and_migrated_format_2_references_reach_the_same_model() {
     let v2 = manifest(
         2,
         "test.old",
-        "[[contributes.languages]]\nid = \"oldlang\"\nname = \"Old\"\nextensions = [\"old\"]\nproviders = { project = \"axiom.rust/project\" }\n",
+        "[[contributes.languages]]\nid = \"oldlang\"\nname = \"Old\"\nextensions = [\"old\"]\nproviders = { project = \"sorite.rust/project\" }\n",
     );
     let v3 = manifest(
         3,
         "test.new",
         "[[contributes.languages]]\nid = \"newlang\"\nname = \"New\"\nextensions = [\"new\"]\n\
-         [[contributes.capabilities]]\ncontract = \"sorite.language.project\"\nversion = 3\nprovider = \"axiom.rust/project\"\nlanguages = [\"newlang\"]\n\
+         [[contributes.capabilities]]\ncontract = \"sorite.language.project\"\nversion = 3\nprovider = \"sorite.rust/project\"\nlanguages = [\"newlang\"]\n\
          [[contributes.capabilities]]\ncontract = \"sorite.testing\"\nversion = 1\nprovider = \"test.new/tests\"\n\
          [[contributes.capabilities]]\ncontract = \"sorite.future.thing\"\nversion = 1\nprovider = \"test.new/x\"\n",
     );
@@ -111,9 +111,9 @@ fn format_3_bindings_and_migrated_format_2_references_reach_the_same_model() {
         "test.bad",
         "[[contributes.languages]]\nid = \"newer\"\nname = \"Newer\"\nextensions = [\"nw\"]\n\
          [[contributes.languages]]\nid = \"missing\"\nname = \"Missing\"\nextensions = [\"ms\"]\n\
-         [[contributes.capabilities]]\ncontract = \"sorite.language.debug\"\nversion = 9\nprovider = \"axiom.rust/project\"\nlanguages = [\"newer\"]\n\
+         [[contributes.capabilities]]\ncontract = \"sorite.language.debug\"\nversion = 9\nprovider = \"sorite.rust/project\"\nlanguages = [\"newer\"]\n\
          [[contributes.capabilities]]\ncontract = \"sorite.language.tasks\"\nversion = 1\nprovider = \"test.bad/missing\"\nlanguages = [\"missing\"]\n\
-         [[contributes.capabilities]]\ncontract = \"sorite.language.project\"\nversion = 1\nprovider = \"axiom.rust/project\"\nlanguages = [\"nobody\"]\n",
+         [[contributes.capabilities]]\ncontract = \"sorite.language.project\"\nversion = 1\nprovider = \"sorite.rust/project\"\nlanguages = [\"nobody\"]\n",
     );
     let ide = ide_with(&f, vec![v2, v3, bad], Vec::new());
     for lang in ["newer", "missing"] {
@@ -131,7 +131,7 @@ fn format_3_bindings_and_migrated_format_2_references_reach_the_same_model() {
         let def = ide.languages().get(&LanguageId::new(lang)).expect(lang);
         assert_eq!(
             def.providers.get(ProviderRole::Project).map(|p| p.as_str()),
-            Some("axiom.rust/project"),
+            Some("sorite.rust/project"),
             "{lang}"
         );
     }
@@ -369,7 +369,7 @@ fn every_provider_family_has_headers() {
     let ids: Vec<String> = headers.iter().map(|h| h.id.to_string()).collect();
     assert!(ids.contains(&"sorite.vcs/git".to_owned()), "{ids:?}");
     assert!(ids.contains(&"sorite.toolchains/git".to_owned()), "{ids:?}");
-    assert!(ids.contains(&"axiom.rust/project".to_owned()), "{ids:?}");
+    assert!(ids.contains(&"sorite.rust/project".to_owned()), "{ids:?}");
     assert!(
         headers
             .iter()

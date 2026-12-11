@@ -24,7 +24,7 @@ pub use ide_debug::{
     Session as DebugSession, SessionState, StopInfo, StopSnapshot, Thread, Variable, Watch,
     WatchResult,
 };
-use ide_languages::provider::{DebugRequest, LaunchPlan};
+use ide_languages::provider::{DebugRequest, LaunchPlan, ProviderRole};
 use ide_process::{Owner, Supervisor};
 
 use super::{Authorization, Ide, IdeEvent, Notice};
@@ -377,7 +377,10 @@ impl Ide {
 
     /// Debug a source program (for example a Python file) of a project.
     pub fn debug_program(&mut self, project: &str, program: &Path) -> Result<u64, String> {
-        let plan = self.debug_launch_plan_for_program(project, program, Vec::new())?;
+        let mut plan = self.debug_launch_plan_for_program(project, program, Vec::new())?;
+        if let Some(provider) = self.debug_provider_of(project) {
+            self.approve_declared_plan(&provider, &mut plan)?;
+        }
         let label = program
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -391,8 +394,28 @@ impl Ide {
         run: super::tasks::RunId,
         target: &str,
     ) -> Result<u64, String> {
-        let plan = self.debug_launch_plan(run, target, Vec::new())?;
+        let mut plan = self.debug_launch_plan(run, target, Vec::new())?;
+        let project = self.tasks.run_project(run);
+        if let Some(provider) = project.and_then(|p| self.debug_provider_of(p.as_str())) {
+            self.approve_declared_plan(&provider, &mut plan)?;
+        }
         self.start_debugging(plan, target)
+    }
+
+    /// The debug provider of a discovered project.
+    fn debug_provider_of(&self, project: &str) -> Option<ide_languages::provider::ProviderId> {
+        let language = self
+            .current_or_stale_projects()?
+            .projects
+            .iter()
+            .find(|p| p.id == project)?
+            .language
+            .clone();
+        self.languages
+            .get(&language)?
+            .providers
+            .get(ProviderRole::Debug)
+            .cloned()
     }
 
     /// The current session (running, paused or just ended).

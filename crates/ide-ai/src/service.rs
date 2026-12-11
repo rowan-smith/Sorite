@@ -14,13 +14,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::catalog::{self, Catalog};
-use crate::commands::AiCommand;
+use crate::catalog::Catalog;
 use crate::context::{ContextBudget, ContextBundle, ContextEngine, Retrieved, UNTRUSTED_NOTE};
 use crate::host::{AiHost, ContextRequest};
 use crate::model::{Count, ModelRequest};
 use crate::permission::{Denied, GrantId, Grants, Need, Operation, PathScope, WorkspaceScope};
 use crate::registry::{AiProviderId, AiRegistry, Purpose, ResolvedRoute};
+use crate::workflows::Workflow;
 use crate::{
     AiAction, AiError, AiEvent, AiJob, AiLimits, AiProvider, CancelToken, ChatMessage, Timeouts,
     wire,
@@ -76,8 +76,8 @@ pub enum Instruction {
     Explain,
     /// A question in the user's words.
     Ask(String),
-    /// A contextual command (Explain Symbol, Suggest Fix, …).
-    Command(AiCommand),
+    /// A registered workflow (Explain Symbol, Suggest Fix, …), as data.
+    Workflow(Box<Workflow>),
     /// Change the shared code as described; answered with a strict edit
     /// proposal ([`crate::edit`]).
     Edit(String),
@@ -90,7 +90,7 @@ impl Instruction {
         match self {
             Instruction::Explain => AiAction::ExplainSelection.title(),
             Instruction::Ask(_) => "Ask AI",
-            Instruction::Command(command) => command.title(),
+            Instruction::Workflow(workflow) => &workflow.title,
             Instruction::Edit(_) => "Edit with AI",
             Instruction::Complete => "Inline suggestion",
         }
@@ -100,7 +100,7 @@ impl Instruction {
     pub fn answer(&self) -> Answer {
         match self {
             Instruction::Edit(_) => Answer::EditPlan,
-            Instruction::Command(c) if c.proposes_edits() => Answer::EditPlan,
+            Instruction::Workflow(w) if w.proposes_edits() => Answer::EditPlan,
             Instruction::Complete => Answer::Inline,
             _ => Answer::Prose,
         }
@@ -153,7 +153,7 @@ struct Seal {
     body: String,
     endpoint: String,
     route: String,
-    kind: &'static str,
+    kind: crate::providers::ProviderKindId,
     generation: u64,
     scope: WorkspaceScope,
     operations: Vec<Operation>,
@@ -166,7 +166,7 @@ impl Seal {
             body: prepared.body.clone(),
             endpoint: prepared.route.endpoint.as_str().to_owned(),
             route: prepared.route.route.to_string(),
-            kind: prepared.route.kind.label(),
+            kind: prepared.route.kind.clone(),
             generation: prepared.route.generation,
             scope: prepared.scope.clone(),
             operations: prepared.operations.clone(),
@@ -184,13 +184,8 @@ impl Prepared {
 
     /// Refuse a request that differs from its preview: a changed field, or
     /// a model request that no longer serializes to the previewed body.
-    fn check_seal(&self) -> Result<(), AiError> {
-        let body = wire::body(
-            self.route.kind,
-            self.route.route.model.as_str(),
-            &self.route.capabilities,
-            &self.request,
-        )?;
+    fn check_seal(&self, registry: &AiRegistry) -> Result<(), AiError> {
+        let body = registry.body(&self.route, &self.request)?;
         let current = Seal::of(self);
         if self.seal.as_ref() != Some(&current) || body != current.body {
             return Err(AiError::Stale(
@@ -410,7 +405,7 @@ impl AiService {
             )));
         }
         let base = match &instruction {
-            Instruction::Explain | Instruction::Command(_) => {
+            Instruction::Explain | Instruction::Workflow(_) => {
                 "You explain source code to a software developer. Be concise and accurate. \
                  Do not propose file modifications unless asked."
             }
@@ -432,7 +427,7 @@ impl AiService {
         let question = match &instruction {
             Instruction::Explain => "Explain this code.".to_owned(),
             Instruction::Ask(question) | Instruction::Edit(question) => question.trim().to_owned(),
-            Instruction::Command(command) => command.question(),
+            Instruction::Workflow(workflow) => workflow.question(),
             Instruction::Complete => "Complete the code at the marker.".to_owned(),
         };
         if question.is_empty() {
@@ -463,12 +458,7 @@ impl AiService {
             },
             exchanges: Vec::new(),
         };
-        let body = wire::body(
-            route.kind,
-            route.route.model.as_str(),
-            &route.capabilities,
-            &request,
-        )?;
+        let body = self.registry.body(&route, &request)?;
         let estimated_input = Count::Estimated(crate::context::estimate_tokens(&body));
         Ok(Prepared {
             title: instruction.title().to_owned(),
@@ -552,7 +542,12 @@ impl AiService {
             .provider(provider)
             .ok_or_else(|| AiError::NotConfigured(format!("unknown provider `{provider}`")))?;
         let secret = self.registry.provider_secret(config)?;
-        catalog::list_models(config, secret.as_ref(), Timeouts::default(), cancel)
+        self.registry.providers().entry(&config.kind)?.list_models(
+            config,
+            secret.as_ref(),
+            Timeouts::default(),
+            cancel,
+        )
     }
 
     /// Send a prepared request: the user approved its preview. Every
@@ -578,7 +573,7 @@ impl AiService {
                 "the workspace or its permissions changed after the preview".into(),
             ));
         }
-        prepared.check_seal()?;
+        prepared.check_seal(&self.registry)?;
         self.check_sources(host, &prepared)?;
         if prepared.operations.contains(&Operation::ShareDebuggerState) {
             self.debugger_consent(&prepared.scope, &prepared.route, now)?;
@@ -678,12 +673,7 @@ impl AiService {
         let scope = host
             .ai_scope()
             .ok_or_else(|| AiError::Denied("no workspace is open".into()))?;
-        let body = wire::body(
-            route.kind,
-            route.route.model.as_str(),
-            &route.capabilities,
-            &request,
-        )?;
+        let body = self.registry.body(&route, &request)?;
         let estimated_input = Count::Estimated(crate::context::estimate_tokens(&body));
         Ok(Prepared {
             title: title.to_owned(),
@@ -709,7 +699,7 @@ impl AiService {
     }
 
     fn dispatch(&mut self, prepared: Prepared, now: Instant) -> Result<AiJobId, AiError> {
-        prepared.check_seal()?;
+        prepared.check_seal(&self.registry)?;
         if prepared.route.generation != self.registry.generation() {
             return Err(AiError::Stale("the AI provider or model changed".into()));
         }

@@ -581,6 +581,12 @@ impl TaskState {
         }
     }
 
+    /// The project a run belongs to, if any.
+    pub(crate) fn run_project(&self, id: RunId) -> Option<String> {
+        self.run(id)
+            .and_then(|shared| shared.config.project.clone())
+    }
+
     fn run(&self, id: RunId) -> Option<&Arc<RunShared>> {
         self.runs.iter().find(|r| r.id == id)
     }
