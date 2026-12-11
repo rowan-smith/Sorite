@@ -31,7 +31,10 @@ The egui app now edits through the native editor view (NF-003), so it has severa
 
 - With several carets, the core's typing rules apply at every caret, with the two differences from the WebView editor listed above. Line operations, folding, column selection, bracket matching, snippets and templates, and find highlighting of every match work as in the WebView ([editing guide](../guides/editor.md)).
 - Change marks in the gutter have no preview with Revert, and **Alt+F5** does not move between changes. There is no annotations (blame) gutter. These come with the version control views (NF-019).
-- There is no editor context menu yet: Surround With Template… is in the Edit menu and the palette.
+- Code lenses are drawn at the end of their line, not above it (JetBrains' *right of the declaration* placement). The WebView draws them above the line.
+- With rust-analyzer, inlay hints and code lenses appear only after the first edit once the server has indexed the project: the core does not yet act on the server's refresh requests (both workbenches; NF-R14 with the Phase 3 owner).
+- The editor context menu lists the commands the registry marks for it. Hierarchy, refactor and source actions are reached from the palette and the menus until the registry marks them too (NF-R15).
+- Diagnostics are not marked in the gutter (neither workbench marks them); the text is underlined and the Problems view lists them.
 - Inline AI suggestions: the first line is drawn in the text, further lines in a box below it.
 - No soft wrap toggle.
 - The caret does not blink when the window is drawn in software (Linux without a GPU device), and elsewhere it blinks only for 10 s after input. Both editors blink for 10 s after input or a focus change; the WebView's also blinks with software rendering. Set `[native] caret = "blink"` or `"steady"` to choose ([native rendering](../architecture/native-rendering.md#caret)).
@@ -75,7 +78,7 @@ The native workbench ([ADR 0044](../adr/0044-native-workbench-and-editor.md)) is
 ## Languages
 
 - Semantic features are verified against real rust-analyzer, csharp-ls and Pyright (Linux) and the fake server. Server commands are never run, so code actions that need one are unavailable, and edits that create, rename or delete files are refused.
-- Completion uses insert mode only and has no snippet tabstop navigation; range formatting, format on save, code lenses, inlay hints and semantic tokens are not implemented.
+- Completion uses insert mode only. In the WebView workbench, range formatting, format on save, code lenses, inlay hints and semantic tokens are implemented. In the native editor, formatting, snippet tab stops, code lenses, inlay hints, semantic tokens and the Structure tool window are implemented ([editing guide](../guides/editor.md#language-features)).
 - TypeScript has syntax highlighting but no server.
 - Parsing runs on the syntax worker (opening a 900 KB file takes about 2 ms on the UI thread; [measured](../performance.md#hardening-spot-check-2026-12-06)) and predictions on their own worker. One parse remains on the UI thread: the AI's symbol context parses documents up to 256 KiB afresh (larger ones share the lines around the caret instead). Its time is not measured separately.
 
