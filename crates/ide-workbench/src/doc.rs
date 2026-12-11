@@ -516,7 +516,10 @@ pub fn rebase_selections(
             t.checked_utf16_offset_to_char(o).unwrap_or(t.len_chars()),
         )
     };
+    let before = affinity_of(view);
     view.set_selections(offsets.iter().map(|o| Sel::new(at(o.0), at(o.1))).collect());
+    // The same carets, carried through the edit: each keeps its affinity.
+    view.set_affinity(&before);
 }
 
 /// Carry UTF-16 `(start, end)` ranges taken at revision `base` to the
@@ -574,6 +577,94 @@ pub fn map_offsets(
 pub fn utf16_to_char(text: &Document, o: usize) -> usize {
     text.checked_utf16_offset_to_char(o.min(text.len_utf16()))
         .unwrap_or(text.len_chars())
+}
+
+/// Selection sets remembered for their caret affinity.
+pub const AFFINITY_MEMORY: usize = 32;
+
+/// Caret affinity across changes the core makes (undo, redo, edits from
+/// elsewhere). The core keeps every selection's position but not which
+/// side of a wrap or a direction border the caret sits on ([`Sel::upstream`]);
+/// a view remembers it here. Undo and redo restore a selection set the
+/// view had before, so a set seen again gets its affinity back; an edit
+/// made elsewhere keeps each caret's affinity as the core carries the
+/// carets along.
+#[derive(Debug, Default)]
+pub struct Affinity {
+    /// Document length (chars), selections as char `(anchor, head)` and
+    /// their affinity; only sets with an upstream caret, newest last.
+    seen: std::collections::VecDeque<Seen>,
+}
+
+/// Document length, selections as char `(anchor, head)`, affinity.
+type Seen = (usize, Vec<(usize, usize)>, Vec<bool>);
+
+impl Affinity {
+    fn key(ide: &Ide, id: DocumentId, view: &View) -> Option<(usize, Vec<(usize, usize)>)> {
+        let t = &ide.document(id)?.text;
+        let sels = view
+            .selections()
+            .iter()
+            .map(|s| (pos_to_char(t, s.anchor), pos_to_char(t, s.head)))
+            .collect();
+        Some((t.len_chars(), sels))
+    }
+
+    /// Remember the view's affinity for its current selections.
+    pub fn note(&mut self, ide: &Ide, id: DocumentId, view: &View) {
+        let flags: Vec<bool> = view.selections().iter().map(|s| s.upstream).collect();
+        if !flags.iter().any(|u| *u) {
+            return;
+        }
+        let Some((len, sels)) = Self::key(ide, id, view) else {
+            return;
+        };
+        if self
+            .seen
+            .back()
+            .is_some_and(|(l, s, f)| *l == len && *s == sels && *f == flags)
+        {
+            return;
+        }
+        self.seen.retain(|(l, s, _)| !(*l == len && *s == sels));
+        if self.seen.len() == AFFINITY_MEMORY {
+            self.seen.pop_front();
+        }
+        self.seen.push_back((len, sels, flags));
+    }
+
+    /// The view took selections from the core; `before` is the affinity
+    /// it had. A set seen before gets its affinity back; otherwise, when
+    /// the core carried the same carets through an edit (`carried`), each
+    /// keeps its own.
+    pub fn restore(
+        &self,
+        ide: &Ide,
+        id: DocumentId,
+        view: &mut View,
+        before: &[bool],
+        carried: bool,
+    ) {
+        let Some((len, sels)) = Self::key(ide, id, view) else {
+            return;
+        };
+        if let Some((_, _, flags)) = self
+            .seen
+            .iter()
+            .rev()
+            .find(|(l, s, _)| *l == len && *s == sels)
+        {
+            let flags = flags.clone();
+            view.set_affinity(&flags);
+        } else if carried && before.len() == view.selections().len() {
+            view.set_affinity(before);
+        }
+    }
+}
+
+/// Each selection's affinity, in order.
+pub fn affinity_of(view: &View) -> Vec<bool> {
+    view.selections().iter().map(|s| s.upstream).collect()
 }
 
 /// [`apply`] for a document that other views show too: their selections
