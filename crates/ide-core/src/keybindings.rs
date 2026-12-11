@@ -45,6 +45,8 @@ pub const DEFAULT_BINDINGS: &[(&str, &str)] = &[
     ("debug.stepOut", "Shift+F11"),
     ("debug.toggleBreakpoint", "F9"),
     ("view.toggleDebug", "Ctrl+Shift+D"),
+    ("run.run", "Ctrl+F5"),
+    ("run.rerun", "Ctrl+Shift+F5"),
     ("view.focusEditor", "Ctrl+1"),
     ("app.nextTab", "Ctrl+Tab"),
     ("app.previousTab", "Ctrl+Shift+Tab"),

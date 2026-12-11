@@ -3411,6 +3411,15 @@ impl Ide {
         let descriptor = self.commands.get(id)?;
         Some(match (&descriptor.handler, descriptor.meta.permission) {
             (CommandHandler::Frontend, _) => AccessClass::Command,
+            // A built-in that starts processes (Run, Debug, Rerun of a run
+            // configuration) is the person's own request: the trusted
+            // folder is its precondition and the step it starts (a task,
+            // a debug session) has its own check, as for a frontend's.
+            (CommandHandler::Native(_), crate::commands::CommandPermission::Trusted)
+                if descriptor.source == crate::commands::CommandSource::BuiltIn =>
+            {
+                AccessClass::Command
+            }
             (_, crate::commands::CommandPermission::Trusted) => {
                 AccessClass::Privileged(Privilege::Process)
             }

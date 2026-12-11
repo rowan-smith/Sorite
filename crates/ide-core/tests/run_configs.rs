@@ -585,3 +585,71 @@ fn steps_before_run_in_order_and_a_failing_step_stops_the_start() {
     assert_eq!(component.runs.len(), 2, "prep and check ran; main did not");
     assert!(matches!(&component.state, ComponentState::Failed(why) if why.starts_with("check")));
 }
+
+#[test]
+fn toolbar_commands_match_the_methods_and_agents_cannot_run_them() {
+    use ide_core::commands::ids;
+    let f = fixture(None);
+    let mut ide = open(&f);
+    // Nothing configured: Run says why.
+    assert!(ide.run_selection().is_none());
+    let err = ide.execute_command(ids::RUN_SELECTED, None).unwrap_err();
+    assert!(
+        err.contains("restricted") || err.contains("no run configuration"),
+        "{err}"
+    );
+    ide.save_run_configuration(fake("serve", &["sleep"]), Scope::Private, None)
+        .unwrap();
+    ide.save_run_configuration(fake("once", &["exit", "0"]), Scope::Private, None)
+        .unwrap();
+    ide.select_run_configuration("serve").unwrap();
+    // Restricted: the command is refused like the method.
+    let err = ide.execute_command(ids::RUN_SELECTED, None).unwrap_err();
+    assert!(err.contains("restricted"), "{err}");
+    let selection = ide.run_selection().unwrap();
+    assert!(selection.run_disabled.is_some());
+    assert!(
+        selection
+            .debug_disabled
+            .unwrap()
+            .contains("cannot be debugged")
+    );
+
+    ide.set_workspace_trust(true).unwrap();
+    assert_eq!(ide.run_selection().unwrap().run_disabled, None);
+    ide.execute_command(ids::RUN_SELECTED, None).unwrap();
+    assert_eq!(ide.run_sessions().len(), 1);
+    assert_eq!(ide.run_status().unwrap(), "SERVE · 1 running");
+    // Rerun replaces the running session with a new one.
+    ide.execute_command(ids::RUN_RERUN, None).unwrap();
+    assert_eq!(ide.run_sessions().len(), 2);
+    assert!(ide.run_sessions()[0].components[0].state == ComponentState::Cancelled);
+    ide.execute_command(ids::RUN_STOP, None).unwrap();
+    assert!(ide.run_sessions().iter().all(|s| s.is_finished()));
+    assert!(
+        ide.execute_command(ids::RUN_STOP, None)
+            .unwrap_err()
+            .contains("nothing is running")
+    );
+
+    // An agent reaches none of them.
+    use ide_core::access::{CallContext, Caller, CancelToken, Deadline};
+    let agent = CallContext::new(
+        Caller::Agent {
+            run: 1,
+            provider: "p".into(),
+            model: "m".into(),
+        },
+        CancelToken::new(),
+        Deadline::NONE,
+    );
+    for id in [
+        ids::RUN_SELECTED,
+        ids::DEBUG_SELECTED,
+        ids::RUN_RERUN,
+        ids::RUN_STOP,
+    ] {
+        assert!(ide.execute_command_as(&agent, id, None).is_err(), "{id}");
+    }
+    assert_eq!(ide.run_sessions().len(), 2, "nothing started");
+}

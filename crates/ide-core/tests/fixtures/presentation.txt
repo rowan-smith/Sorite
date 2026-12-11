@@ -18,6 +18,7 @@ status sorite.status.trust Left 0
 status sorite.status.sharing Left 10
 status sorite.status.profile Left 20
 status sorite.status.vcs Left 30
+status sorite.status.run Left 40
 status sorite.status.caret Right 0
 status sorite.status.language Right 10
 status sorite.status.language_service Right 20
