@@ -74,14 +74,16 @@
     },
     "debugging-testing": {
       "status": "partial",
-      "summary": "Vitest (JUnit) and Jest (JSON) results with failure locations; Node and browser launch plans on loopback; source maps. No JavaScript debugger until 019.",
+      "summary": "Vitest and Jest results with locations; Node.js debugging through js-debug (real session in CI only); browser launch plans; source maps. No attach yet.",
       "evidence": [
         "test:crates/ide-core/tests/javascript_real.rs::a_pnpm_workspace_installs_builds_checks_tests_and_runs",
         "test:crates/ide-lang-javascript/src/tasks/tests.rs::test_reports_become_results_and_are_removed",
         "test:crates/ide-lang-javascript/src/debug.rs::only_loopback_endpoints_are_used",
-        "test:crates/ide-lang-javascript/src/sourcemap.rs::generated_positions_map_back_and_forth"
+        "test:crates/ide-lang-javascript/src/sourcemap.rs::generated_positions_map_back_and_forth",
+        "test:crates/ide-lang-javascript/src/debug.rs::js_debug_serves_on_loopback_and_launches_with_the_projects_node",
+        "test:crates/ide-core/tests/javascript_real.rs::node_debug_stops_in_a_child_session_and_passes_arguments_through_js_debug"
       ],
-      "package": "019, 026"
+      "package": "026"
     },
     "profiling-coverage": {
       "status": "planned",

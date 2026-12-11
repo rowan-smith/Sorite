@@ -31,6 +31,12 @@
 //! - `--delay <method>=<ms>` (repeatable) answers that method after a delay;
 //! - a document containing `PUBLISH_OTHER` also gets a warning published for
 //!   `other.rs` in the same folder, which the client never opened.
+//! - `workspace/executeCommand`: `fake.echo` answers its arguments;
+//!   `fake.fail` fails; `fake.startServer` starts its arguments as a child
+//!   process (a debug adapter server), waits for the loopback port it
+//!   prints and answers that port, as JDT LS does for its debugger (an
+//!   object as the first argument, `{token, host?}`, answers `{host, port,
+//!   authToken}` instead).
 //!
 //! It is not a general-purpose server and is never shipped to users.
 
@@ -145,6 +151,35 @@ fn main() {
                             "capabilities": capabilities,
                             "serverInfo": { "name": "ide-fake-lsp" }
                         })
+                    }
+                    "workspace/executeCommand" => {
+                        let params = &request.params;
+                        let arguments = params["arguments"].as_array().cloned().unwrap_or_default();
+                        match params["command"].as_str().unwrap_or_default() {
+                            "fake.echo" => Value::Array(arguments),
+                            "fake.startServer" => match start_server(&arguments) {
+                                // An object first: answer as java-debug
+                                // after 0.53.1 does, with its token.
+                                Some(port) => match arguments.first().filter(|a| a.is_object()) {
+                                    Some(options) => json!({
+                                        "host": options.get("host").cloned().unwrap_or(json!("127.0.0.1")),
+                                        "port": port,
+                                        "authToken": options["token"],
+                                    }),
+                                    None => json!(port),
+                                },
+                                None => Value::Null,
+                            },
+                            other => {
+                                let response = Response::new_err(
+                                    request.id,
+                                    lsp_server::ErrorCode::InvalidParams as i32,
+                                    format!("command {other} failed"),
+                                );
+                                let _ = Message::Response(response).write(&mut stdout);
+                                continue;
+                            }
+                        }
                     }
                     "shutdown" if ignore_shutdown => continue,
                     "shutdown" => Value::Null,
@@ -487,4 +522,36 @@ fn definition(documents: &HashMap<String, Open>, params: &Value) -> Value {
         }
     }
     Value::Null
+}
+
+/// Start a server process (`arguments`: program, then its arguments) and
+/// the loopback port it announces. The process lives as long as this one.
+fn start_server(arguments: &[Value]) -> Option<u16> {
+    use std::io::BufRead;
+    let words: Vec<&str> = arguments.iter().filter_map(Value::as_str).collect();
+    let (program, rest) = words.split_first()?;
+    let mut child = std::process::Command::new(program)
+        .args(rest)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .ok()?;
+    let mut out = BufReader::new(child.stdout.take()?);
+    let mut port = None;
+    for _ in 0..50 {
+        let mut line = String::new();
+        if out.read_line(&mut line).ok()? == 0 {
+            break;
+        }
+        if let Some(at) = line.find("127.0.0.1:") {
+            port = line[at + 10..].trim().parse().ok();
+            break;
+        }
+    }
+    std::thread::spawn(move || {
+        let _ = std::io::copy(&mut out, &mut std::io::sink());
+    });
+    // Left running; it ends with this process's tree.
+    std::mem::forget(child);
+    port
 }

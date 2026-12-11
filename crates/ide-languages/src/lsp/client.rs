@@ -77,6 +77,12 @@ pub enum PendingKind {
         tag: u64,
         op: SemanticOp,
     },
+    /// `workspace/executeCommand` issued by the host (for example to have
+    /// a language server start a debug adapter); `tag` correlates the
+    /// answer.
+    Command {
+        tag: u64,
+    },
 }
 
 /// A message from the server. Payloads the UI applies are decoded into

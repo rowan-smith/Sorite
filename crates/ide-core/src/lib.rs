@@ -11,6 +11,7 @@ mod ai_edit;
 mod ai_host;
 pub mod ai_session;
 pub mod ai_tools;
+pub mod attach;
 mod background;
 pub mod breakpoints;
 pub mod capabilities;

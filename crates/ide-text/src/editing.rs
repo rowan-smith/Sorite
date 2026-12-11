@@ -1,6 +1,6 @@
 //! High-level editing commands built on [`Document::apply`].
 
-use crate::{AppliedChange, Document, DocumentError, Edit, EditGroupHint, Selection};
+use crate::{AppliedChange, Document, DocumentError, Edit, EditGroupHint, Selection, SelectionSet};
 
 /// One level of indentation, as Indent and auto-indent insert it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,8 +104,169 @@ impl Document {
         options: EditOptions,
     ) -> Result<Vec<AppliedChange>, DocumentError> {
         let before = selection.clamped(self.len_chars());
-        if let Some(result) = self.smart(selection, before, &command, options) {
+        match self.plan(before, &command, options) {
+            Plan::Nothing => Ok(Vec::new()),
+            Plan::Move(after) => {
+                *selection = after;
+                Ok(Vec::new())
+            }
+            Plan::Edit { edit, after, hint } => {
+                let changes = self.apply(vec![edit], before, after, hint)?;
+                *selection = after;
+                Ok(changes)
+            }
+        }
+    }
+
+    /// Execute `command` at every selection of `selections` (multi-cursor)
+    /// with the same typing rules as [`execute_with`](Self::execute_with),
+    /// as one transaction and one undo step that restores every selection.
+    ///
+    /// The set is first [normalized](SelectionSet::normalized), so ranges
+    /// that share text act once. Each selection's edit is worked out
+    /// against the text before the command; where two edits would overlap
+    /// (Backspace in an empty pair next to another caret), the first one
+    /// in document order wins and the other selection only moves with the
+    /// text. Afterwards the set is normalized again, so carets that met
+    /// become one. Consecutive typing or deleting merges into one undo step
+    /// exactly as with one caret. A set with no secondaries takes the
+    /// single-selection path unchanged.
+    pub fn execute_each_with(
+        &mut self,
+        selections: &mut SelectionSet,
+        command: EditCommand,
+        options: EditOptions,
+    ) -> Result<Vec<AppliedChange>, DocumentError> {
+        if selections.secondary.is_empty() {
+            return self.execute_with(&mut selections.primary, command, options);
+        }
+        let before = selections.clone().clamped(self.len_chars()).normalized();
+        if before.secondary.is_empty() {
+            let mut one = before.primary;
+            let result = self.execute_with(&mut one, command, options);
+            if result.is_ok() {
+                *selections = one.into();
+            }
             return result;
+        }
+        let (ordered, primary) = before.ordered();
+        let mut plans: Vec<Plan> = ordered
+            .iter()
+            .map(|sel| self.plan(*sel, &command, options))
+            .collect();
+        // Edits never overlap: a later one that would is dropped.
+        let mut reached = 0;
+        let mut first = true;
+        for plan in &mut plans {
+            if let Plan::Edit { edit, .. } = plan {
+                if !first && edit.range.start < reached {
+                    *plan = Plan::Nothing;
+                    continue;
+                }
+                first = false;
+                reached = edit.range.end;
+            }
+        }
+        // Map every selection to the text after all the edits.
+        let mut kept: Vec<(std::ops::Range<usize>, usize)> = Vec::new();
+        let mut after: Vec<Selection> = Vec::with_capacity(plans.len());
+        let mut hints = Vec::new();
+        let mut edits = Vec::new();
+        for (sel, plan) in ordered.iter().zip(plans) {
+            match plan {
+                Plan::Nothing => after.push(map_selection(*sel, &kept)),
+                Plan::Move(to) => after.push(map_selection(to, &kept)),
+                Plan::Edit {
+                    edit,
+                    after: to,
+                    hint,
+                } => {
+                    let shift = shift_before(&kept);
+                    after.push(Selection::new(
+                        offset(to.anchor, shift),
+                        offset(to.head, shift),
+                    ));
+                    kept.push((edit.range.clone(), edit.text.chars().count()));
+                    hints.push(hint);
+                    edits.push(edit);
+                }
+            }
+        }
+        let primary_after = after[primary];
+        let secondary_after: Vec<Selection> = after
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != primary)
+            .map(|(_, s)| *s)
+            .collect();
+        let after = SelectionSet::new(primary_after, secondary_after);
+        if edits.is_empty() {
+            *selections = after.normalized();
+            return Ok(Vec::new());
+        }
+        let hint = if hints.iter().all(|h| *h == hints[0]) {
+            hints[0]
+        } else {
+            EditGroupHint::Standalone
+        };
+        // `apply_set` takes edits in descending order, each in the
+        // coordinates before the call.
+        edits.reverse();
+        let changes = self.apply_set(edits, before, after.clone(), hint)?;
+        *selections = after.clamped(self.len_chars()).normalized();
+        Ok(changes)
+    }
+}
+
+/// What a command does at one selection, against the unchanged text.
+enum Plan {
+    /// Nothing changes and the selection stays.
+    Nothing,
+    /// No edit; the selection moves (typing over a closer).
+    Move(Selection),
+    /// One edit, the selection after it (in the coordinates after this
+    /// edit alone) and its undo grouping.
+    Edit {
+        edit: Edit,
+        after: Selection,
+        hint: EditGroupHint,
+    },
+}
+
+/// How far the kept edits (all before the position) moved the text.
+fn shift_before(kept: &[(std::ops::Range<usize>, usize)]) -> isize {
+    kept.iter()
+        .map(|(range, inserted)| *inserted as isize - range.len() as isize)
+        .sum()
+}
+
+fn offset(at: usize, shift: isize) -> usize {
+    at.saturating_add_signed(shift)
+}
+
+/// A position that no edit of its own moved, after the kept edits: inside
+/// a replaced range it lands at the end of the replacement.
+fn map_position(at: usize, kept: &[(std::ops::Range<usize>, usize)]) -> usize {
+    let mut shift = 0isize;
+    for (range, inserted) in kept {
+        if at >= range.end {
+            shift += *inserted as isize - range.len() as isize;
+        } else if at > range.start {
+            return offset(range.start + inserted, shift);
+        }
+    }
+    offset(at, shift)
+}
+
+fn map_selection(sel: Selection, kept: &[(std::ops::Range<usize>, usize)]) -> Selection {
+    Selection::new(map_position(sel.anchor, kept), map_position(sel.head, kept))
+}
+
+impl Document {
+    /// The edit `command` makes at `before` (clamped), conveniences first.
+    fn plan(&self, before: Selection, command: &EditCommand, options: EditOptions) -> Plan {
+        if let Some(plan) = self.smart(before, command, options) {
+            return plan;
         }
         let range = before.range();
         let (edit, hint) = match command {
@@ -115,9 +276,12 @@ impl Document {
                 } else {
                     EditGroupHint::Standalone
                 };
-                (Edit::replace(range, text), hint)
+                (Edit::replace(range, text.clone()), hint)
             }
-            EditCommand::Insert(text) => (Edit::replace(range, text), EditGroupHint::Standalone),
+            EditCommand::Insert(text) => (
+                Edit::replace(range, text.clone()),
+                EditGroupHint::Standalone,
+            ),
             EditCommand::Newline => {
                 let line = self.char_to_line(before.start());
                 let line_start = self.line_to_char(line);
@@ -137,7 +301,7 @@ impl Document {
                 if !before.is_empty() {
                     (Edit::delete(range), EditGroupHint::Standalone)
                 } else if before.head == 0 {
-                    return Ok(Vec::new());
+                    return Plan::Nothing;
                 } else {
                     (
                         Edit::delete(self.prev_grapheme_boundary(before.head)..before.head),
@@ -149,7 +313,7 @@ impl Document {
                 if !before.is_empty() {
                     (Edit::delete(range), EditGroupHint::Standalone)
                 } else if before.head >= self.len_chars() {
-                    return Ok(Vec::new());
+                    return Plan::Nothing;
                 } else {
                     (
                         Edit::delete(before.head..self.next_grapheme_boundary(before.head)),
@@ -165,31 +329,26 @@ impl Document {
                         .move_selection(before, crate::Movement::WordLeft, false, &mut None)
                         .head;
                     if target == before.head {
-                        return Ok(Vec::new());
+                        return Plan::Nothing;
                     }
                     (Edit::delete(target..before.head), EditGroupHint::Standalone)
                 }
             }
         };
         let after = Selection::caret(edit.range.start + edit.text.chars().count());
-        let changes = self.apply(vec![edit], before, after, hint)?;
-        *selection = after;
-        Ok(changes)
+        Plan::Edit { edit, after, hint }
     }
-}
 
-impl Document {
     /// The convenience behaviour for `command`, if any applies.
     fn smart(
-        &mut self,
-        selection: &mut Selection,
+        &self,
         before: Selection,
         command: &EditCommand,
         options: EditOptions,
-    ) -> Option<Result<Vec<AppliedChange>, DocumentError>> {
+    ) -> Option<Plan> {
         let next = self.char_at(before.head);
         let prev = before.head.checked_sub(1).and_then(|i| self.char_at(i));
-        let (edits, after) = match command {
+        let (edit, after) = match command {
             EditCommand::Type(text) if options.auto_close => {
                 let mut chars = text.chars();
                 let (Some(ch), None) = (chars.next(), chars.next()) else {
@@ -202,14 +361,10 @@ impl Document {
                     let inner = self.slice_to_string(range.clone());
                     let len = inner.chars().count();
                     let edit = Edit::replace(range.clone(), format!("{ch}{inner}{close}"));
-                    (
-                        vec![edit],
-                        Selection::new(range.start + 1, range.start + 1 + len),
-                    )
+                    (edit, Selection::new(range.start + 1, range.start + 1 + len))
                 } else if is_closer(ch) && next == Some(ch) {
                     // Step over the closer that is already there.
-                    *selection = Selection::caret(before.head + 1);
-                    return Some(Ok(Vec::new()));
+                    return Some(Plan::Move(Selection::caret(before.head + 1)));
                 } else {
                     let close = closer_for(ch)?;
                     let next_ok = next.is_none_or(|n| n.is_whitespace() || is_closer(n));
@@ -219,7 +374,7 @@ impl Document {
                         return None;
                     }
                     (
-                        vec![Edit::insert(before.head, format!("{ch}{close}"))],
+                        Edit::insert(before.head, format!("{ch}{close}")),
                         Selection::caret(before.head + 1),
                     )
                 }
@@ -232,7 +387,7 @@ impl Document {
                     return None;
                 }
                 (
-                    vec![Edit::delete(before.head - 1..before.head + 1)],
+                    Edit::delete(before.head - 1..before.head + 1),
                     Selection::caret(before.head - 1),
                 )
             }
@@ -260,18 +415,15 @@ impl Document {
                 } else {
                     inner
                 };
-                (
-                    vec![Edit::replace(before.range(), text)],
-                    Selection::caret(caret),
-                )
+                (Edit::replace(before.range(), text), Selection::caret(caret))
             }
             _ => return None,
         };
-        let result = self.apply(edits, before, after, EditGroupHint::Standalone);
-        if result.is_ok() {
-            *selection = after;
-        }
-        Some(result)
+        Some(Plan::Edit {
+            edit,
+            after,
+            hint: EditGroupHint::Standalone,
+        })
     }
 }
 
@@ -441,5 +593,142 @@ mod tests {
         let (_, restored) = doc.undo().unwrap();
         assert_eq!(doc.text(), "");
         assert_eq!(restored, Selection::caret(0));
+    }
+    fn carets(text: &str, at: &[usize]) -> (Document, SelectionSet) {
+        let set = SelectionSet::new(
+            Selection::caret(at[0]),
+            at[1..].iter().map(|a| Selection::caret(*a)).collect(),
+        );
+        (Document::from_text(text), set)
+    }
+
+    fn each(doc: &mut Document, set: &mut SelectionSet, commands: &[EditCommand]) {
+        for command in commands {
+            doc.execute_each_with(set, command.clone(), EditOptions::default())
+                .unwrap();
+        }
+    }
+
+    fn heads(set: &SelectionSet) -> (usize, Vec<usize>) {
+        (
+            set.primary.head,
+            set.secondary.iter().map(|s| s.head).collect(),
+        )
+    }
+
+    #[test]
+    fn every_caret_gets_the_typing_rules_and_one_undo_step() {
+        let (mut doc, mut set) = carets("a\nb\nc", &[1, 3, 5]);
+        each(&mut doc, &mut set, &typed("(x"));
+        assert_eq!(doc.text(), "a(x)\nb(x)\nc(x)");
+        assert_eq!(heads(&set), (3, vec![8, 13]));
+        each(&mut doc, &mut set, &typed(")"));
+        assert_eq!(doc.text(), "a(x)\nb(x)\nc(x)", "each caret steps over");
+        assert_eq!(heads(&set), (4, vec![9, 14]));
+        doc.undo_set().unwrap();
+        assert_eq!(doc.text(), "a()\nb()\nc()", "typed text is one step");
+        let (_, restored) = doc.undo_set().unwrap();
+        assert_eq!(
+            doc.text(),
+            "a\nb\nc",
+            "the pairs are one step, as with one caret"
+        );
+        assert_eq!(heads(&restored), (1, vec![3, 5]));
+        doc.redo_set().unwrap();
+        doc.redo_set().unwrap();
+        assert_eq!(doc.text(), "a(x)\nb(x)\nc(x)");
+    }
+
+    #[test]
+    fn several_carets_indent_newlines_and_delete_pairs() {
+        let (mut doc, mut set) = carets("  f {}\n  g {}", &[5, 12]);
+        each(&mut doc, &mut set, &[EditCommand::Newline]);
+        assert_eq!(doc.text(), "  f {\n      \n  }\n  g {\n      \n  }");
+        let (mut doc, mut set) = carets("[] []", &[1, 4]);
+        each(&mut doc, &mut set, &[EditCommand::Backspace]);
+        assert_eq!(doc.text(), " ");
+        assert_eq!(heads(&set), (0, vec![1]));
+        doc.undo_set().unwrap();
+        assert_eq!(doc.text(), "[] []");
+    }
+
+    #[test]
+    fn selections_that_share_text_act_once_and_carets_that_meet_merge() {
+        // The second caret sits inside the first's selection.
+        let mut doc = Document::from_text("abcdef");
+        let mut set = SelectionSet::new(Selection::new(1, 4), vec![Selection::caret(3)]);
+        doc.execute_each_with(&mut set, EditCommand::Type("x".into()), EditOptions::PLAIN)
+            .unwrap();
+        assert_eq!(doc.text(), "axef");
+        assert_eq!(set, SelectionSet::from(Selection::caret(2)));
+        // Backspace in an empty pair next to another caret: the first edit
+        // wins and the other caret moves with the text, then they merge.
+        let (mut doc, mut set) = carets("()", &[1, 2]);
+        each(&mut doc, &mut set, &[EditCommand::Backspace]);
+        assert_eq!(doc.text(), "");
+        assert_eq!(set, SelectionSet::from(Selection::caret(0)));
+        // Deleting at adjacent carets until they meet.
+        let (mut doc, mut set) = carets("ab", &[2, 1]);
+        each(&mut doc, &mut set, &[EditCommand::Backspace]);
+        assert_eq!(doc.text(), "");
+        assert_eq!(set, SelectionSet::from(Selection::caret(0)));
+    }
+
+    #[test]
+    fn the_primary_keeps_its_place_and_nothing_happens_at_boundaries() {
+        let (mut doc, mut set) = carets("ab", &[2, 0]);
+        each(&mut doc, &mut set, &[EditCommand::Backspace]);
+        assert_eq!(doc.text(), "a", "the caret at the start does nothing");
+        assert_eq!(
+            heads(&set),
+            (1, vec![0]),
+            "primary is still the moved caret"
+        );
+        let (mut doc, mut set) = carets("ab", &[0, 0]);
+        each(&mut doc, &mut set, &[EditCommand::Backspace]);
+        assert_eq!(doc.text(), "ab");
+        assert_eq!(set, SelectionSet::from(Selection::caret(0)));
+        assert!(!doc.can_undo());
+    }
+
+    #[test]
+    fn one_selection_behaves_exactly_like_execute_with() {
+        for text in ["", "a", "(|)", "  if x {", "«ab»"] {
+            for command in [
+                EditCommand::Type("(".into()),
+                EditCommand::Type(")".into()),
+                EditCommand::Newline,
+                EditCommand::Backspace,
+                EditCommand::Indent,
+            ] {
+                let mut one = Document::from_text(text);
+                let mut sel = Selection::caret(text.chars().count());
+                one.execute_with(&mut sel, command.clone(), EditOptions::default())
+                    .unwrap();
+                let mut set_doc = Document::from_text(text);
+                let mut set = SelectionSet::from(Selection::caret(text.chars().count()));
+                set_doc
+                    .execute_each_with(&mut set, command, EditOptions::default())
+                    .unwrap();
+                assert_eq!(one.text(), set_doc.text());
+                assert_eq!(SelectionSet::from(sel), set);
+            }
+        }
+    }
+
+    #[test]
+    fn typed_words_at_several_carets_merge_into_one_undo_step() {
+        let (mut doc, mut set) = carets("\n", &[0, 1]);
+        for ch in "word".chars() {
+            doc.execute_each_with(
+                &mut set,
+                EditCommand::Type(ch.to_string()),
+                EditOptions::PLAIN,
+            )
+            .unwrap();
+        }
+        assert_eq!(doc.text(), "word\nword");
+        doc.undo_set().unwrap();
+        assert_eq!(doc.text(), "\n");
     }
 }

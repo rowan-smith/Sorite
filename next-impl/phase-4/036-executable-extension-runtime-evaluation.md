@@ -96,3 +96,7 @@ Accepted by the owner at the PF-016 checkpoint (/docs/docs/roadmap/phase-3a-vali
 - regression tests demonstrate each of these properties (a stalled adapter, a flooding adapter, a late result after cancellation, typing latency while an adapter hangs).
 
 A real adapter still needs its own ADR and the owner's separate approval; no external AI protocol is selected.
+
+## Amendment 2026-12-11: Docker services and Services foundations
+
+Approved by the owner on 2026-12-11 (/docs/docs/roadmap/docker-services.md; ADRs 0067, 0068, 0069; queue /next-impl/docker-services/). The Services provider contract (ADR 0067) and a reduced Docker provider are offered as one of the measured workloads (event streams, cancellation, bounded output) without making Docker depend on the outcome. Any runtime must serve the brokered execution interface of ADR 0069: an extension asks the host to run a declared operation for a connection and never receives arbitrary process or engine access. If a runtime is approved before DS-007 starts, the Docker provider is built on it (ADR 0069 amendment).

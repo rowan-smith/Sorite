@@ -491,8 +491,37 @@ fn attach_joins_a_running_process_and_detaching_leaves_it_running() {
         sleeper.try_wait().unwrap().is_none(),
         "the process still runs"
     );
+
+    // A picker shows the process; attaching to what it showed works, and
+    // a process whose number was reused since is refused.
+    let project = project_of(&f.ide, "apia");
+    let target = f.ide.debug_attach_target(sleeper.id()).unwrap();
+    assert!(target.name.contains("ide-fake-dap"), "{target:?}");
+    let reused = ide_core::attach::AttachTarget {
+        name: "something-else".into(),
+        ..target.clone()
+    };
+    let err = f.ide.debug_attach_to(&project, &reused).unwrap_err();
+    assert!(err.contains("reused"), "{err}");
+    let id = f.ide.debug_attach_to(&project, &target).unwrap();
+    f.ide.debug_stop_session(id);
+    wait(&mut f.ide, "the detach", |ide| {
+        ide.debug_session_by_id(id)
+            .is_none_or(|s| !s.state().is_live())
+    });
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(
+        sleeper.try_wait().unwrap().is_none(),
+        "the process still runs"
+    );
     sleeper.kill().unwrap();
     let _ = sleeper.wait();
+    // Once it ended, it is not there to attach to.
+    let err = f.ide.debug_attach_target(target.pid).unwrap_err();
+    assert!(
+        err.contains("no process") || err.contains("cannot"),
+        "{err}"
+    );
 }
 
 #[test]
@@ -552,8 +581,19 @@ fn run_and_debug_pass_the_same_arguments_variables_and_folder_with_secrets_maske
         "the secret never reaches the console: {out}"
     );
     f.ide.stop_run_session(&session).unwrap();
+    // Windows keeps a folder in use while a process runs in it: wait for
+    // the adapter to end first.
+    wait(&mut f.ide, "the end", |ide| {
+        ide.debug_session_by_id(id)
+            .is_none_or(|s| !s.state().is_live())
+    });
     // A working folder that does not exist is named, not a vague failure.
-    fs::remove_dir(project_root(&f.ide, "apia").join("sub")).unwrap();
+    let sub = project_root(&f.ide, "apia").join("sub");
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while let Err(e) = fs::remove_dir(&sub) {
+        assert!(std::time::Instant::now() < deadline, "{e}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
     let err = f
         .ide
         .start_run_configuration("script", RunMode::Debug)

@@ -13,6 +13,10 @@ Canonical requirements: /docs/docs/roadmap/phase-4.md. Evidence ledger: /docs/do
 5. Commit as `phase4(NNN): …` and delete the completed file and its line below in the same commit. A blocked package keeps its file with a blocker note; stop work that depends on it and tell the owner.
 6. Stop at every checkpoint marked below and wait for the owner. No merge to main, force push, tag, release, signing or publication.
 
+## Docker services queue (owner approval 2026-12-11)
+
+The owner approved the Docker services plan (/docs/docs/roadmap/docker-services.md, ADRs 0067 to 0069) with Phase 4 placement. Its packages live in `../docker-services/` (DS-001 to DS-023) and are taken at the points marked "DS" in the order below, lowest remaining DS file first. The Docker work is optional (P2) and **never blocks the critical path**: while a DS checkpoint waits, packages that do not depend on it continue; a DS package whose prerequisite decision is open is deferred with a blocker note; DS packages unfinished when the queue reaches 040 move behind 043 with the owner's agreement. Commits for those packages use `ds(NNN): …`.
+
 ## Checks
 
 - Rust: `cargo fmt --all -- --check`; `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked` for affected crates (flags as CI uses them).
@@ -59,6 +63,7 @@ The Phase 3 invariants in /docs/docs/roadmap/phase-3.md still hold: authoritativ
 - 026: Debugging maturity (`026-debugging-maturity.md`; depends: Phase 3 019, 021–025; P4-001)
 - 027: Predictive debugging extensions (`027-predictive-debugging-extensions.md`; depends: Phase 3 020; P4-016, P4-026)
   - **Checkpoint: stop for owner review.** Editor, testing, profiling and debugging maturity (023–027): regression review against Phase 3 behaviour and updated measurements.
+- DS Stage A (only if the owner has approved database tooling): `../docker-services/` DS-001 to DS-006, Services foundations that P4-028 builds on; checkpoint at DS-006
 - 028: Database foundation: connections, credentials and safeguards (`028-database-connections.md`; depends: Owner approval; Phase 3 013C (secure storage and consent patterns); P4-001)
 - 029: Database schema intelligence and SQL tooling (`029-database-schema-sql-tooling.md`; depends: P4-028)
 - 030: Change-impact, API and dependency-upgrade analysis (`030-change-impact-analysis.md`; depends: P4-011, P4-024; Phase 3 007, 028, 029)
@@ -68,10 +73,13 @@ The Phase 3 invariants in /docs/docs/roadmap/phase-3.md still hold: authoritativ
 - 034: AI workflows grounded in deterministic evidence (`034-ai-workflows-evidence.md`; depends: P4-033, P4-030)
   - **Checkpoint: stop for owner review.** Database (if approved), differentiation features and AI (028–034): security review of new data flows and owner confirmation of which experimental features stay enabled.
 - 035: Extension API maturity (`035-extension-api-maturity.md`; depends: P4-001)
+- DS Stage A (if it did not run before 028): `../docker-services/` DS-001 to DS-006; checkpoint at DS-006
 - 036: Executable extension runtime: evaluation and isolated prototype (`036-executable-extension-runtime-evaluation.md`; depends: P4-035)
+- DS Stages B and C: `../docker-services/` DS-007 to DS-016; checkpoints at DS-010 and DS-016
 - 037: Toolchain and environment maturity (`037-toolchain-maturity.md`; depends: Phase 3 013A–013E; P4-008, P4-009)
 - 038: Containers, development containers and multi-service execution (`038-containers-multi-service.md`; depends: Phase 3 018; P4-037)
 - 039: Remote, SSH and WSL development: contract and assessment (`039-remote-development-assessment.md`; depends: P4-037, P4-038)
+- DS Stages D and E: `../docker-services/` DS-017 to DS-022; checkpoint at DS-022 (DS-023 waits for a runtime decision)
 - 040: Reliability, recovery and failure isolation (`040-reliability-recovery.md`; depends: P4-001 to P4-037 as delivered)
 - 041: Security and privacy review of Phase 4 (`041-security-privacy-review.md`; depends: P4-040)
 - 042: Cross-platform validation and compatibility matrix verification (`042-cross-platform-validation.md`; depends: P4-041)

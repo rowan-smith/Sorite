@@ -88,3 +88,7 @@ Approved by the owner on 2026-12-10 (Phase 3A; /docs/docs/roadmap/phase-3a.md; s
 ## Amendment 2026-12-11: unified UI integration
 
 Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. User-interface parts are built natively on the unified shell. **Place: the hierarchical tree of the Database tool window (U12); SQL consoles in the editor workspace; result grids in the bottom dock.** The hierarchy (data source, database, schemas, tables, views, functions, sequences) adapts to the engine; schema discovery is lazy; result grids use the shared virtualised table with bounded results.
+
+## Amendment 2026-12-11: Docker services and Services foundations
+
+Approved by the owner on 2026-12-11 (/docs/docs/roadmap/docker-services.md; ADRs 0067, 0068, 0069; queue /next-impl/docker-services/). Schema browsing uses the Services resource tree and detail views from P4-028; query results and logs use Services streams. No parallel tree or stream mechanism.
