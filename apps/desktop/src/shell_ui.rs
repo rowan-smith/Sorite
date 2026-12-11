@@ -221,6 +221,9 @@ impl AxiomApp {
             if s.build && matches!(s.id, "tasks" | "debug") {
                 self.discover_tasks();
             }
+            if s.id == "output" && (s.build || s.refresh) {
+                self.output.pull(&self.ide);
+            }
         }
         for dock in [Dock::Left, Dock::Right, Dock::Bottom] {
             let Some(s) = shown.iter().find(|s| s.dock == dock) else {
@@ -324,7 +327,36 @@ impl AxiomApp {
     }
 
     fn output_view(&mut self, ui: &mut egui::Ui) {
-        if self.output.is_empty() {
+        let channels = self.output.channels(&self.ide);
+        let current = self.output.channel().to_owned();
+        let label = channels
+            .iter()
+            .find(|(id, _)| *id == current)
+            .map_or(current.clone(), |(_, l)| l.clone());
+        let mut chosen = None;
+        ui.horizontal(|ui| {
+            ui.label("Channel");
+            let combo = egui::ComboBox::from_id_salt("output-channel")
+                .selected_text(&label)
+                .show_ui(ui, |ui| {
+                    for (id, l) in &channels {
+                        if ui.selectable_label(*id == current, l).clicked() {
+                            chosen = Some(id.clone());
+                        }
+                    }
+                });
+            combo.response.widget_info(|| {
+                WidgetInfo::labeled(Role::ComboBox, true, format!("Output channel: {label}"))
+            });
+        });
+        if let Some(id) = chosen {
+            self.output.select(&id);
+            self.output.pull(&self.ide);
+        }
+        if self.output.truncated {
+            ui.weak("Older lines were dropped.");
+        }
+        if self.output.lines().next().is_none() {
             ui.weak("No messages.");
             return;
         }
@@ -333,24 +365,26 @@ impl AxiomApp {
             .id_salt("output")
             .stick_to_bottom(true)
             .show(ui, |ui| {
-                for (notice, at) in &self.output {
-                    let (text, color) = match notice {
-                        Notice::Error(t) => (t, Some(style::color(theme.error))),
-                        Notice::Warning(t) => (t, Some(style::color(theme.error))),
-                        Notice::Info(t) => (t, None),
+                for line in self.output.lines() {
+                    use ide_core::output::OutputLevel;
+                    let color = match line.level {
+                        OutputLevel::Error | OutputLevel::Stderr => Some(style::color(theme.error)),
+                        OutputLevel::Warning => Some(style::color(theme.accent)),
+                        OutputLevel::Info | OutputLevel::Log => None,
                     };
-                    let time = at
+                    let time = line
+                        .at
                         .duration_since(std::time::UNIX_EPOCH)
                         .map(|d| {
                             let s = d.as_secs() % 86_400;
                             format!("{:02}:{:02}:{:02} UTC", s / 3600, s / 60 % 60, s % 60)
                         })
                         .unwrap_or_default();
-                    let mut line = egui::RichText::new(format!("{time}  {text}"));
+                    let mut text = egui::RichText::new(format!("{time}  {}", line.text));
                     if let Some(c) = color {
-                        line = line.color(c);
+                        text = text.color(c);
                     }
-                    ui.label(line);
+                    ui.label(text);
                 }
             });
     }

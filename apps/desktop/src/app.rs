@@ -33,8 +33,6 @@ use ide_workbench::model::views::{self, Dock};
 
 /// Files opened from one drop on the window.
 const MAX_DROPPED_FILES: usize = 32;
-/// Lines the Output view keeps (the WebView workbench's bound).
-const MAX_OUTPUT: usize = 200;
 const NOTICE_TTL: Duration = Duration::from_secs(8);
 
 enum ConflictAction {
@@ -176,9 +174,9 @@ pub struct AxiomApp {
     /// built on first use from the global settings; no provider is
     /// contacted until the user sends a previewed request).
     ai: AiSession,
-    /// The Output view: notices of this session, oldest first (bounded
-    /// by [`MAX_OUTPUT`]).
-    output: std::collections::VecDeque<(Notice, std::time::SystemTime)>,
+    /// The Output view: the core's output channels and this window's own
+    /// messages (bounded).
+    output: ide_workbench::model::output::OutputView,
     /// The reference list last seen (title, length): a new one shows the
     /// References view.
     locations_seen: Option<(String, usize)>,
@@ -235,7 +233,7 @@ impl AxiomApp {
             chat: ai_ui::ChatPanel::default(),
             agent: agent_ui::AgentPanel::default(),
             ai: AiSession::new(std::sync::Arc::new(move || repaint.request_repaint())),
-            output: std::collections::VecDeque::new(),
+            output: Default::default(),
             locations_seen: None,
             tasks: TasksPanel::default(),
             debug: DebugPanel::default(),
@@ -270,19 +268,24 @@ impl AxiomApp {
         app
     }
 
+    /// A message of this window: shown, and kept in the Output view's
+    /// Workbench channel.
     fn notify(&mut self, notice: Notice) {
+        let (level, text) = match &notice {
+            Notice::Error(t) => (ide_core::output::OutputLevel::Error, t),
+            Notice::Warning(t) => (ide_core::output::OutputLevel::Warning, t),
+            Notice::Info(t) => (ide_core::output::OutputLevel::Info, t),
+        };
+        self.output.note(level, text);
+        self.show_notice(notice);
+    }
+
+    /// Show a notice (the core already logged its own in `notices`).
+    fn show_notice(&mut self, notice: Notice) {
         match &notice {
             Notice::Error(t) => log::error!("{t}"),
             Notice::Warning(t) => log::warn!("{t}"),
             Notice::Info(t) => log::info!("{t}"),
-        }
-        self.output
-            .push_back((notice.clone(), std::time::SystemTime::now()));
-        while self.output.len() > MAX_OUTPUT {
-            self.output.pop_front();
-        }
-        if self.shell_view_shown("output") {
-            self.shell.views.invalidate("output");
         }
         self.notices.push((notice, Instant::now()));
         if self.notices.len() > 6 {
@@ -892,6 +895,25 @@ impl AxiomApp {
 
     fn process_events(&mut self, ctx: &egui::Context) {
         let events = self.ide.poll(Instant::now());
+        // What the core changed: built views refresh when next drawn.
+        let fx = ide_workbench::model::events::route(
+            self.ide.take_invalidations(),
+            &mut self.shell.views,
+        );
+        if !fx.closed.is_empty() {
+            let gone: Vec<DocumentId> = self
+                .shell
+                .groups
+                .groups
+                .iter()
+                .flat_map(|g| g.tabs.iter().copied())
+                .filter(|d| fx.closed.contains(&ide_core::invalidations::document(*d)))
+                .collect();
+            for doc in gone {
+                self.shell.forget(doc);
+                self.views.remove(&doc);
+            }
+        }
         if !events.is_empty() {
             // New highlights (or anything else the core finished): the
             // editors read colours again for the lines they show.
@@ -901,7 +923,7 @@ impl AxiomApp {
         }
         for event in events {
             match event {
-                IdeEvent::Notice(notice) => self.notify(notice),
+                IdeEvent::Notice(notice) => self.show_notice(notice),
                 IdeEvent::Navigate(doc) => self.show_document(doc),
                 IdeEvent::Saved(_) | IdeEvent::Changed => {}
                 IdeEvent::Review(proposal) => self.review(*proposal),

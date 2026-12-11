@@ -16,20 +16,10 @@ use super::views::ViewSet;
 
 /// Views whose data the core does not yet mark when it changes, and why
 /// that is acceptable for now.
-pub const WITHOUT_EVENTS: &[(&str, &str)] = &[
-    (
-        "toolchains",
-        "no invalidation for toolchain discovery or installs; pulls when shown and after its own actions",
-    ),
-    (
-        "output",
-        "no invalidation for output channels; pulls when shown",
-    ),
-    (
-        "locations",
-        "shows the result of a request it made; nothing to invalidate",
-    ),
-];
+pub const WITHOUT_EVENTS: &[(&str, &str)] = &[(
+    "locations",
+    "shows the result of a request it made; nothing to invalidate",
+)];
 
 /// The views an invalidation affects.
 pub fn views_for(invalidation: &Invalidation) -> &'static [&'static str] {
@@ -48,6 +38,11 @@ pub fn views_for(invalidation: &Invalidation) -> &'static [&'static str] {
         // views arrive (NF-019).
         Invalidation::Vcs | Invalidation::VcsDiff { .. } => &["explorer"],
         Invalidation::Ai => &["ai"],
+        Invalidation::Toolchains => &["toolchains"],
+        Invalidation::Output { .. }
+        | Invalidation::Registry {
+            registry: RegistryKind::OutputChannels,
+        } => &["output"],
         _ => &[],
     }
 }
@@ -179,6 +174,10 @@ mod tests {
             Invalidation::History,
             Invalidation::Ai,
             Invalidation::Semantics { doc: DocumentId(1) },
+            Invalidation::Toolchains,
+            Invalidation::Output {
+                channel: "notices".into(),
+            },
         ]
         .iter()
         .flat_map(views_for)
