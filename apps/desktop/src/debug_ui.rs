@@ -164,6 +164,7 @@ pub fn show(
                 .response
                 .labelled_by(label.id);
         }
+        prediction_switches(ui, &view, &mut intents);
     });
     if view.targets.is_empty() && !view.controls.live {
         ui.weak(
@@ -178,7 +179,7 @@ pub fn show(
     for warning in view.exception.iter().chain(&view.source_warning) {
         ui.colored_label(c.warning, warning);
     }
-    prediction(ui, &view, &mut intents);
+    prediction(ui, &view);
 
     // Tabs.
     ui.horizontal(|ui| {
@@ -206,9 +207,21 @@ pub fn show(
     intents
 }
 
-fn prediction(ui: &mut egui::Ui, view: &DebugView, intents: &mut Vec<Intent>) {
+/// The prediction switches, at the right end of the header row.
+fn prediction_switches(ui: &mut egui::Ui, view: &DebugView, intents: &mut Vec<Intent>) {
     let p = &view.prediction;
-    ui.horizontal(|ui| {
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        // Right to left: the language's switch first.
+        if let Some(language) = &p.language {
+            let mut for_language = language.on;
+            if ui
+                .checkbox(&mut for_language, format!("for {}", language.name))
+                .changed()
+            {
+                let value = (for_language != p.enabled).then_some(for_language);
+                intents.push(Intent::SetPredictionFor(language.id.clone(), value));
+            }
+        }
         let mut on = p.enabled;
         if ui
             .checkbox(&mut on, "Predict next steps")
@@ -220,17 +233,11 @@ fn prediction(ui: &mut egui::Ui, view: &DebugView, intents: &mut Vec<Intent>) {
         {
             intents.push(Intent::SetPrediction(on));
         }
-        if let Some(language) = &p.language {
-            let mut for_language = language.on;
-            if ui
-                .checkbox(&mut for_language, format!("for {}", language.name))
-                .changed()
-            {
-                let value = (for_language != p.enabled).then_some(for_language);
-                intents.push(Intent::SetPredictionFor(language.id.clone(), value));
-            }
-        }
     });
+}
+
+fn prediction(ui: &mut egui::Ui, view: &DebugView) {
+    let p = &view.prediction;
     if let Some(status) = &p.status {
         let r = ui.label(status);
         if let Some(explanation) = &p.explanation {

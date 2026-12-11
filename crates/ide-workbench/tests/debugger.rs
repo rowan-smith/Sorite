@@ -366,3 +366,25 @@ fn a_slow_or_disconnected_root_never_blocks_the_debugger() {
     remote.reconnect(&mut r.ide);
     let _ = dock.view(&r.ide, Vec::new());
 }
+
+/// `src-tauri/tests/debug.rs` (targets, trust and refusals): an unknown
+/// target and an untrusted folder start nothing, and say why.
+#[test]
+fn refused_starts_leave_no_session() {
+    let mut r = rig();
+    let mut dock = Debugger::default();
+    let unknown = debug::DebugTarget::Program {
+        project: "nope".into(),
+        path: r.program.clone(),
+    };
+    let err = dock
+        .apply(&mut r.ide, Intent::Start(unknown.clone()))
+        .unwrap_err();
+    assert!(!err.is_empty());
+    r.ide.set_workspace_trust(false).unwrap();
+    assert!(dock.apply(&mut r.ide, Intent::Start(unknown)).is_err());
+    assert!(r.ide.debug_session().is_none());
+    assert!(dock.last.is_none(), "a refused start is not restarted");
+    let view = dock.view(&r.ide, Vec::new());
+    assert!(!view.controls.live && !view.controls.can_restart);
+}

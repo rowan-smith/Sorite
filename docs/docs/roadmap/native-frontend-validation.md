@@ -29,7 +29,8 @@ Evidence for the [native frontend migration](./native-frontend-migration.md) ([A
 | NF-014 | Language features in the editor | Done (real window pending, PV-3, PV-6) |
 | NF-015 | Search, problems, inspections, workspace symbols | Done (real window on Linux only; Windows and macOS pending, PV-3) |
 | NF-016 | Terminal and tasks | Done (real window on Linux only; Windows and macOS pending, PV-3) |
-| NF-017 to NF-029 | Views, parity, switch, hardening | Pending |
+| NF-017 | Debugger and prediction | Done (real window with debugpy on Linux only; Windows and macOS pending, PV-3) |
+| NF-018 to NF-029 | Views, parity, switch, hardening | Pending |
 
 ## Entry format
 
@@ -1369,6 +1370,78 @@ None added. The terminal and Run window on Windows and macOS, a real input metho
 
 See the [limitations](./limitations.md#egui-fallback): bold as bright colour, no italic, no background fill past a row's text, bar cursor only, approximate wide-character widths at the cursor, two link forms; the Run window's problem and test lists use toolkit labels.
 
+## NF-017: Debugger and prediction
+
+The Debugger is native and sits in the bottom dock. One toolkit-free debugger state drives the editor's gutter and notes, the toolbar's Stop and Restart, F5 and the dock, and a test checks that they agree after every transition. Guide: [Debug and predict](../guides/debugging.md#the-native-debugger).
+
+### Changed files
+
+- `crates/ide-workbench/src/model/debug.rs` (new). It ports `debugModel.ts`: `marks`, `session_text`, `prediction_text`, `watch_text`, `start_or_continue`, `stop_key`. It takes in the egui app's prediction helpers (`notes`, `unreachable`, `explanation`) and adds `prediction_parts`, which splits a prediction into observed, static and predicted parts. The dock model (`Debugger`) holds the targets, the intents it hands to the core, rows for the call stack, variables (on demand, keyboard, at most 2,000 rows and depth 8), watches, breakpoints by kind with the debugger's status (at most 1,000), threads and sessions. It also holds the console as an editor-view source (the newest 2,000 lines, at most 256 KiB, rebuilt only when it changes).
+- `crates/ide-workbench/tests/debugger.rs` (new, 5 tests).
+- `apps/desktop`:
+  - `debug_ui.rs` is rebuilt on the model. It uses the shared toolbar and tree rows; rows are laid out by the editor view's text layout, and the console is drawn by the editor view in its own presenter slot (`DEBUG_CONSOLE_SLOT`; `MAX_SURFACES` is now 7).
+  - `editor_host.rs` reads its marks from `debug::marks`: breakpoint kinds by shape (dot, `?` conditional, `»` logpoint) and switched-off breakpoints as a muted ring.
+  - `app.rs`: F5, the toolbar's Stop and the dock go through `Debugger::apply`.
+  - `prediction_ui.rs` is removed (moved into the model).
+- Tests:
+  - `ui_tests.rs`: 2 new tests, `the_debugger_dock_from_the_keyboard_and_the_session_outlives_it` and `the_debugger_scene_in_both_themes`. The two existing debug tests now use the new labels.
+  - Scenes `debugger-dark.scene` and `debugger-light.scene`.
+- Docs: [Debug and predict](../guides/debugging.md#the-native-debugger), [limitations](./limitations.md#egui-fallback), this section.
+
+### Decisions
+
+- **One state, read by everyone.** The gutter (`marks`), the toolbar (`RunControls::controls`), F5 (`start_or_continue`) and the dock (`Debugger::view`) all read the core's focused session. None of them keeps a copy, so none can fall behind.
+- **Intents go through the model.** `Debugger::apply` hands each intent to the core. It remembers the last target for Restart, keeps the open variable nodes for the current stop only, and trims and bounds typed expressions (4 KiB).
+- **Observed, static and predicted stay apart.** The prediction details list what the paused program reported, what the source alone says (lines that run or do not, running to the end) and what was predicted without running anything, each under its own heading, plus the assumptions. Notes in the editor still start with "predicted".
+- **Restart** stops the focused session and starts its target again; there is no adapter restart request yet.
+- **Closing the dock never ends a session.** Visibility belongs to the shell; nothing in the model stops a session.
+- **Breakpoint conditions and log messages are shown, not edited.** The dock lists them and switches them on and off; an editor for them is left for later (limitation).
+
+### Requirement to evidence
+
+| Requirement | Evidence |
+|---|---|
+| Sessions, threads, stack, variables, watches, stepping, console | `variables_open_on_demand_and_watches_evaluate_only_when_asked` (stack, threads, Locals opened from the keyboard, lazy values marked, watch not evaluated until asked, console input and error looks, console not rebuilt when unchanged, a new stop forgets open nodes); `debugging_through_the_debug_panel_and_gutter` (F9, F10, Continue, exit code); real window with debugpy |
+| Breakpoints: line, conditional, log | `gutter_toolbar_and_dock_agree_after_every_transition` (all three kinds set while paused, one switched off, the logpoint writes to the console and does not stop); `the_debugger_dock_…` (switched off in the dock, the gutter follows); scenes show the shapes |
+| Editor marks: current line, breakpoints, inline values | Marks from `debug::marks` (the paused line, breakpoints by kind and state, prediction notes, unreachable lines, next and failure lines); the WebView has no inline values beyond the prediction notes, and neither does the native view |
+| Predictive debugging views | `notes_say_predicted_and_never_observed` (moved, plus the three parts), `prediction_says_off_waiting_and_why_not`; `a_prediction_is_shown_while_paused_and_hidden_on_resume`; real window: Locals opened, a prediction note in the editor |
+| One debugger state; agreement after every transition | `gutter_toolbar_and_dock_agree_after_every_transition`: nothing, a breakpoint, starting, paused, three kinds, one off, stepping, after the step, continuing, ended, no breakpoints |
+| Port `debugModel.ts` and the debug tests | `debug.test.ts` "debug marks" → `agree` (paused line only in its own file, dropped while running, the prediction carried); "debug model" → `describes_the_session_and_watches_in_words`, `prediction_says_…`, F5 and stop key in `agree`. "debug decorations" (CodeMirror widgets) → the editor view's marks and the scenes; the 200-note bound is `MAX_NOTES`. `src-tauri/tests/debug.rs` → `refused_starts_leave_no_session` (unknown target and untrusted folder); its malformed-path cases test the page bridge, which the native app does not have (not carried over) |
+| Keyboard and accessibility | `the_debugger_dock_…`: controls are buttons named with their keys, variables are tree items, Left closes a scope, the console field is named; the console is a multi-line text with text runs |
+| Slow and disconnected workspace | `a_slow_or_disconnected_root_never_blocks_the_debugger` (2 s latency: no step over 500 ms; disconnected: the view still builds at once) |
+| Hidden view builds nothing; dock collapse keeps the session | `Debugger::builds` unchanged while hidden and the session still live (`the_debugger_dock_…`); `a_hidden_debugger_builds_nothing_and_restart_needs_a_start` |
+| Old panels removed at parity | `prediction_ui.rs` deleted; `debug_ui.rs` now only draws the model |
+
+### Unified UI
+
+The Debugger is a bottom-dock tab opened from the left bar's bottom group (bug icon), as the plan places it (U14). Its controls are the shared toolbar with the prototype's icons: bug (start), play, pause, step over, into and out, restart and stop. Rows are shared tree rows; colours come from the tokens and the editor theme. The toolbar's Debug, Stop and Restart read the same state as the dock.
+
+### Commands and outcomes
+
+Ubuntu 24.04.5 container, Linux 6.18 x86_64, rustc 1.97.0, Xvfb for the UI tests and screenshots, debugpy 1.8.22 with Python 3.12 for the real window.
+
+| Command | Outcome |
+|---|---|
+| `cargo fmt` (NF crates) and `cargo clippy -p ide-workbench -p axiom-desktop --all-targets -- -D warnings` | Pass |
+| `cargo test -p ide-workbench -p ide-editor-view` | Pass. Workbench lib 165; every integration test, including `debugger` (5) and the boundary lint |
+| `xvfb-run -a cargo test -p axiom-desktop` | Pass: 145, 4 ignored (the real-tool acceptance tests, as before) |
+| `cd docs && npm run build` | Pass |
+| Real window | A Python file debugged with debugpy: breakpoint from the gutter, Debug from the toolbar, paused line and call stack, Locals opened with a prediction note, an expression evaluated in the console (light theme) |
+
+The fake debug adapter binary must be rebuilt after `ide-debug` changes (`cargo build -p ide-debug --bin ide-fake-dap`): tests build it only when it is missing, and a stale one has no conditional or log breakpoints.
+
+### Screenshots
+
+Real window (Xvfb, 1600×1000, glow in software), in the project files (`unified-ui/`): `nf017-debugger-paused-dark.png`, `nf017-debugger-locals-prediction-dark.png`, `nf017-debugger-console-light.png`.
+
+### Pending verification
+
+None added. Debugging in the native window on Windows and macOS, and a screen reader reading the Debugger, remain under PV-3 and PV-8. Per-language debugging acceptance (lldb-dap, netcoredbg, debugpy) is the existing real-tool tier, unchanged.
+
+### Limitations and unverified behaviour
+
+See the [limitations](./limitations.md#egui-fallback). The dock has no editor for breakpoint conditions or log messages. Function, exception and data breakpoints are listed by name only. Links in the debug console are not followed. Restart is a stop followed by a new start.
+
 ## Test inventory
 
 The WebView frontend's tests at the NF-001 commit, by group, with the package that ports each one. Counts are generated (see the full list at the end of the [parity list](#parity-list)). Rule 10 of the specification applies: a test is ported, replaced by a native test of the same behaviour, or its removal is justified here.
@@ -1383,7 +1456,7 @@ The WebView frontend's tests at the NF-001 commit, by group, with the package th
 | Search, problems, symbols | `problems`; `src-tauri/tests/search.rs`; `session-host/src/search.rs` | NF-015 |
 | Language services | `languageStatus`; `src-tauri/tests/language.rs`; `session-host/src/semantics.rs` | NF-014 (language status: NF-023) |
 | Tasks and terminal | `tasks`, `terminal`; `src-tauri/tests/tasks.rs`, `terminal.rs` | NF-016 |
-| Debugger | `debug`; `src-tauri/tests/debug.rs` | NF-017 |
+| Debugger | `debug`; `src-tauri/tests/debug.rs` | **NF-017** (model `ide_workbench::model::debug` and `tests/debugger.rs`; see [NF-017](#nf-017-debugger-and-prediction)) |
 | Version control | `vcs`, `vcsHistory`, `vcsOps`, `diff`, `merge`; `src-tauri/tests/vcs.rs` | NF-019 |
 | AI | `ai`; `src-tauri/tests/ai.rs` | NF-020 |
 | Markdown preview, sandbox | `markdownPreviewModel`; `src-tauri/src/sandbox.rs`, `src-tauri/tests/capabilities.rs`; script `sandbox_check.py` | NF-021 (preview host), NF-025 (review) |
