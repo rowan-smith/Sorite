@@ -22,7 +22,8 @@
 //! before responses), and `stopped` before a step's response.
 //!
 //! Misbehaviour flags: `--fail-launch`, `--malformed-after-init`,
-//! `--oversized-after-init`, `--reverse-requests`, `--crash-on-continue`,
+//! `--oversized-after-init`, `--truncate-after-init`, `--truncate-at-exit`
+//! (the output stops partway through a message), `--reverse-requests`, `--crash-on-continue`,
 //! `--duplicate-responses`, `--ignore-disconnect`, `--no-terminate`,
 //! `--delay <command>=<ms>` (repeatable), `--spawn-child <pid-file>`,
 //! `--record <file>` (every received message, one JSON per line).
@@ -92,6 +93,7 @@ struct Adapter {
     seq: i64,
     record: Option<String>,
     duplicate: bool,
+    truncate_at_exit: bool,
     program: Vec<String>,
     program_path: String,
     breakpoints: BTreeMap<String, Vec<Value>>,
@@ -259,6 +261,13 @@ impl Adapter {
             json!({ "category": "stdout", "output": "done\n" }),
         );
         self.event("exited", json!({ "exitCode": 0 }));
+        if self.truncate_at_exit {
+            // Die partway through a message, as lldb-dap sometimes does
+            // while tearing down.
+            let _ = self.out.write_all(b"Content-Length: 40\r\n\r\n{\"seq\":");
+            let _ = self.out.flush();
+            std::process::exit(0);
+        }
         self.event("terminated", json!({}));
     }
 }
@@ -362,6 +371,7 @@ fn serve(args: &[String], input: Box<dyn io::Read + Send>, out: Box<dyn Write + 
         seq: 0,
         record: value("--record"),
         duplicate: flag("--duplicate-responses"),
+        truncate_at_exit: flag("--truncate-at-exit"),
         program: Vec::new(),
         program_path: String::new(),
         breakpoints: BTreeMap::new(),
@@ -437,6 +447,13 @@ fn serve(args: &[String], input: Box<dyn io::Read + Send>, out: Box<dyn Write + 
                 if flag("--malformed-after-init") {
                     let _ = adapter.out.write_all(b"Content-Length: 9\r\n\r\n{not json");
                     let _ = adapter.out.flush();
+                }
+                if flag("--truncate-after-init") {
+                    let _ = adapter
+                        .out
+                        .write_all(b"Content-Length: 40\r\n\r\n{\"seq\":");
+                    let _ = adapter.out.flush();
+                    std::process::exit(0);
                 }
                 if flag("--oversized-after-init") {
                     let _ = adapter
