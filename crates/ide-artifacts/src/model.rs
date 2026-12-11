@@ -317,10 +317,7 @@ impl VirtualDocument {
             ));
         }
         let lines = u32::try_from(self.text.lines().count().max(1)).unwrap_or(u32::MAX);
-        if self
-            .mappings
-            .windows(2)
-            .any(|w| w[0].line > w[1].line)
+        if self.mappings.windows(2).any(|w| w[0].line > w[1].line)
             || self.mappings.iter().any(|m| m.line == 0 || m.line > lines)
         {
             return Err(ArtifactError::Provider(

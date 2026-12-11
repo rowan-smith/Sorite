@@ -24,7 +24,7 @@ use std::fmt;
 
 pub use archive_provider::ArchiveProvider;
 pub use model::*;
-pub use registry::{Refusal, Registry, Registration};
+pub use registry::{Refusal, Registration, Registry};
 
 /// Reads one kind of artifact. Every method is a content query
 /// ([`model::INSPECT_ACCESS`]); none writes, runs or loads anything.

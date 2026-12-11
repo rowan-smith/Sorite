@@ -646,12 +646,19 @@ fn js_debug_predictions_match_the_run() {
         poll_for(ide, "a prediction", |ide| {
             // Prediction waits for Locals to be opened (js-debug may run
             // getters to show values).
-            let reference = ide.debug_session().unwrap().scopes()[0].reference;
-            if ide.debug_session().unwrap().children(reference).is_none() {
-                ide.debug_expand(reference).unwrap();
+            // js-debug names the scope "Local: <function>".
+            let scopes = ide.debug_session().unwrap().scopes().to_vec();
+            if let Some(scope) = scopes.iter().find(|s| !s.expensive)
+                && ide
+                    .debug_session()
+                    .unwrap()
+                    .children(scope.reference)
+                    .is_none()
+            {
+                ide.debug_expand(scope.reference).unwrap();
             }
             matches!(ide.prediction(), PredictionView::Ready { result, .. } if result.path.first() == Some(&line))
-                || matches!(ide.prediction(), PredictionView::Unavailable(why) if !why.contains("Open Locals"))
+                || matches!(ide.prediction(), PredictionView::Unavailable(why) if !why.contains("in the Debug panel to predict"))
         });
         match ide.prediction() {
             PredictionView::Ready { result, .. } => std::sync::Arc::clone(result),

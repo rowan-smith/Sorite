@@ -16,8 +16,7 @@ use zip::write::SimpleFileOptions;
 
 fn zip(members: &[(&str, &[u8])]) -> Vec<u8> {
     let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let options =
-        SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
     for (name, bytes) in members {
         w.start_file(*name, options).unwrap();
         w.write_all(bytes).unwrap();
@@ -44,7 +43,10 @@ fn jar() -> Vec<u8> {
         ),
         ("com/x/Foo.class", b"\xca\xfe\xba\xbe\0\0\0\x41"),
         ("com/x/Foo$Inner.class", b"\xca\xfe\xba\xbe\0\0\0\x41"),
-        ("com/x/Foo.java", b"package com.x;\n\nclass Foo {\n  int value() { return 4; }\n}\n"),
+        (
+            "com/x/Foo.java",
+            b"package com.x;\n\nclass Foo {\n  int value() { return 4; }\n}\n",
+        ),
         ("com/y/Bar.class", b"\xca\xfe\xba\xbe\0\0\0\x41"),
         ("README", b"A test library.\nFind value here.\n"),
     ])
@@ -62,12 +64,23 @@ fn a_jar_is_listed_with_documents_symbols_and_mappings() {
         name: "lib.jar",
         head: b"\x7fELF"
     }));
-    let i = p.inspect(&input("lib.jar", bytes.clone()), &budget(Limits::default())).unwrap();
+    let i = p
+        .inspect(&input("lib.jar", bytes.clone()), &budget(Limits::default()))
+        .unwrap();
     assert_eq!(i.kind, "Java archive");
-    assert!(i.summary.contains(&("Main-Class".into(), "com.x.Foo".into())), "{:?}", i.summary);
+    assert!(
+        i.summary
+            .contains(&("Main-Class".into(), "com.x.Foo".into())),
+        "{:?}",
+        i.summary
+    );
     assert!(i.summary.contains(&("Entries".into(), "6".into())));
     // A tree: folders once, members below them.
-    let tree: Vec<(u16, &str)> = i.nodes.iter().map(|n| (n.depth, n.label.as_str())).collect();
+    let tree: Vec<(u16, &str)> = i
+        .nodes
+        .iter()
+        .map(|n| (n.depth, n.label.as_str()))
+        .collect();
     assert_eq!(
         tree,
         [
@@ -98,7 +111,11 @@ fn a_jar_is_listed_with_documents_symbols_and_mappings() {
         ]
     );
     let doc = p
-        .document(&input("lib.jar", bytes.clone()), "com/x/Foo.java", &budget(Limits::default()))
+        .document(
+            &input("lib.jar", bytes.clone()),
+            "com/x/Foo.java",
+            &budget(Limits::default()),
+        )
         .unwrap();
     assert_eq!(doc.language.as_deref(), Some("java"));
     assert_eq!(doc.provenance, Provenance::Original);
@@ -106,18 +123,32 @@ fn a_jar_is_listed_with_documents_symbols_and_mappings() {
     assert!(!doc.truncated);
     // Binary members are not documents; unknown keys are not found.
     assert!(matches!(
-        p.document(&input("lib.jar", bytes.clone()), "com/x/Foo.class", &budget(Limits::default())),
+        p.document(
+            &input("lib.jar", bytes.clone()),
+            "com/x/Foo.class",
+            &budget(Limits::default())
+        ),
         Err(ArtifactError::Unsupported(_))
     ));
     assert!(matches!(
-        p.document(&input("lib.jar", bytes), "nope.txt", &budget(Limits::default())),
+        p.document(
+            &input("lib.jar", bytes),
+            "nope.txt",
+            &budget(Limits::default())
+        ),
         Err(ArtifactError::NotFound(_))
     ));
     // Search and instruction search.
     let hits = search(&i, "foo", 10);
     assert_eq!(hits.first(), Some(&Hit::Symbol { index: 0 }));
     assert!(hits.iter().any(|h| matches!(h, Hit::Node { .. })));
-    assert_eq!(search_document(&doc, "RETURN", 5), [Hit::Line { line: 4, column: 16 }]);
+    assert_eq!(
+        search_document(&doc, "RETURN", 5),
+        [Hit::Line {
+            line: 4,
+            column: 16
+        }]
+    );
 }
 
 #[test]
@@ -141,7 +172,9 @@ fn names_that_climb_out_or_are_absolute_are_flagged_and_never_opened() {
         ("fine.txt", b"fine"),
     ]);
     let p = ArchiveProvider::new();
-    let i = p.inspect(&input("a.zip", bytes.clone()), &budget(Limits::default())).unwrap();
+    let i = p
+        .inspect(&input("a.zip", bytes.clone()), &budget(Limits::default()))
+        .unwrap();
     let flagged: Vec<_> = i
         .nodes
         .iter()
@@ -149,11 +182,21 @@ fn names_that_climb_out_or_are_absolute_are_flagged_and_never_opened() {
         .map(|n| n.label.as_str())
         .collect();
     assert_eq!(flagged.len(), 2, "{:?}", i.nodes);
-    assert!(i.nodes.iter().filter(|n| n.warning.is_some()).all(|n| n.document.is_none()));
+    assert!(
+        i.nodes
+            .iter()
+            .filter(|n| n.warning.is_some())
+            .all(|n| n.document.is_none())
+    );
     assert_eq!(i.documents.len(), 1);
     for key in ["../evil.txt", "/abs.txt", "evil.txt"] {
         assert!(
-            p.document(&input("a.zip", bytes.clone()), key, &budget(Limits::default())).is_err(),
+            p.document(
+                &input("a.zip", bytes.clone()),
+                key,
+                &budget(Limits::default())
+            )
+            .is_err(),
             "{key}"
         );
     }
@@ -166,7 +209,11 @@ fn expansion_bombs_stop_at_the_limits() {
     let bytes = zip(&[("zeros.txt", &zeros), ("aaaa.txt", &text)]);
     assert!(bytes.len() < 100 * 1024, "compressed to {}", bytes.len());
     let p = ArchiveProvider::new();
-    let doc = p.document(&input("bomb.zip", bytes.clone()), "aaaa.txt", &budget(Limits::default()));
+    let doc = p.document(
+        &input("bomb.zip", bytes.clone()),
+        "aaaa.txt",
+        &budget(Limits::default()),
+    );
     assert!(
         matches!(&doc, Err(ArtifactError::Limit(why)) if why.contains("times")),
         "{doc:?}"
@@ -177,16 +224,30 @@ fn expansion_bombs_stop_at_the_limits() {
         max_ratio: 100_000,
         ..Limits::default()
     };
-    let doc = p.document(&input("bomb.zip", bytes.clone()), "aaaa.txt", &budget(small));
-    assert!(matches!(&doc, Err(ArtifactError::Limit(why)) if why.contains("past")), "{doc:?}");
+    let doc = p.document(
+        &input("bomb.zip", bytes.clone()),
+        "aaaa.txt",
+        &budget(small),
+    );
+    assert!(
+        matches!(&doc, Err(ArtifactError::Limit(why)) if why.contains("past")),
+        "{doc:?}"
+    );
     // Listing never expands members: a nested bomb is listed, and opening
     // one of its members stops at the ratio.
     let outer = zip(&[("inner.zip", &bytes), ("ok.txt", b"ok")]);
     let i = p
-        .inspect(&input("outer.zip", outer.clone()), &budget(Limits::default()))
+        .inspect(
+            &input("outer.zip", outer.clone()),
+            &budget(Limits::default()),
+        )
         .unwrap();
     assert!(i.documents.iter().any(|d| d.key == "inner.zip!/aaaa.txt"));
-    let doc = p.document(&input("outer.zip", outer.clone()), "inner.zip!/aaaa.txt", &budget(Limits::default()));
+    let doc = p.document(
+        &input("outer.zip", outer.clone()),
+        "inner.zip!/aaaa.txt",
+        &budget(Limits::default()),
+    );
     assert!(matches!(&doc, Err(ArtifactError::Limit(_))), "{doc:?}");
     // The whole-inspection limit ends the listing.
     let limits = Limits {
@@ -194,7 +255,10 @@ fn expansion_bombs_stop_at_the_limits() {
         ..Limits::default()
     };
     let i = p.inspect(&input("outer.zip", outer), &budget(limits));
-    assert!(matches!(&i, Err(ArtifactError::Limit(why)) if why.contains("in total")), "{i:?}");
+    assert!(
+        matches!(&i, Err(ArtifactError::Limit(why)) if why.contains("in total")),
+        "{i:?}"
+    );
 }
 
 #[test]
@@ -213,7 +277,10 @@ fn an_archive_declaring_too_many_entries_is_refused_before_reading() {
         ..Limits::default()
     };
     let r = ArchiveProvider::new().inspect(&input("many.zip", bytes), &budget(limits));
-    assert!(matches!(&r, Err(ArtifactError::Limit(why)) if why.contains("60000")), "{r:?}");
+    assert!(
+        matches!(&r, Err(ArtifactError::Limit(why)) if why.contains("60000")),
+        "{r:?}"
+    );
 }
 
 #[test]
@@ -232,10 +299,19 @@ fn damaged_input_is_reported_not_trusted() {
 #[test]
 fn nested_archives_open_within_the_nesting_limit() {
     let inner = jar();
-    let war = zip(&[("WEB-INF/lib/inner.jar", &inner), ("index.html", b"<p>hi</p>")]);
+    let war = zip(&[
+        ("WEB-INF/lib/inner.jar", &inner),
+        ("index.html", b"<p>hi</p>"),
+    ]);
     let p = ArchiveProvider::new();
-    let i = p.inspect(&input("app.war", war.clone()), &budget(Limits::default())).unwrap();
-    assert!(i.documents.iter().any(|d| d.key == "WEB-INF/lib/inner.jar!/com/x/Foo.java"));
+    let i = p
+        .inspect(&input("app.war", war.clone()), &budget(Limits::default()))
+        .unwrap();
+    assert!(
+        i.documents
+            .iter()
+            .any(|d| d.key == "WEB-INF/lib/inner.jar!/com/x/Foo.java")
+    );
     let doc = p
         .document(
             &input("app.war", war.clone()),
@@ -249,8 +325,14 @@ fn nested_archives_open_within_the_nesting_limit() {
     for n in 0..3 {
         nested = zip(&[(&format!("level{n}.zip"), &nested)]);
     }
-    let i = p.inspect(&input("deep.zip", nested), &budget(Limits::default())).unwrap();
-    assert!(i.warnings.iter().any(|w| w.contains("nested more than 3")), "{:?}", i.warnings);
+    let i = p
+        .inspect(&input("deep.zip", nested), &budget(Limits::default()))
+        .unwrap();
+    assert!(
+        i.warnings.iter().any(|w| w.contains("nested more than 3")),
+        "{:?}",
+        i.warnings
+    );
 }
 
 #[test]
@@ -269,9 +351,13 @@ fn cancellation_and_oversized_documents() {
         max_document_bytes: 1000,
         ..Limits::default()
     };
-    let i = p.inspect(&input("l.zip", bytes.clone()), &budget(limits)).unwrap();
+    let i = p
+        .inspect(&input("l.zip", bytes.clone()), &budget(limits))
+        .unwrap();
     assert!(i.documents.is_empty(), "too large to list as a document");
-    let doc = p.document(&input("l.zip", bytes), "long.txt", &budget(limits)).unwrap();
+    let doc = p
+        .document(&input("l.zip", bytes), "long.txt", &budget(limits))
+        .unwrap();
     assert!(doc.truncated);
     assert_eq!(doc.text.len(), 1000);
     assert!(doc.check(&limits).is_ok());
@@ -287,16 +373,33 @@ fn packages_and_wheels_are_described() {
         ),
         ("lib/net8.0/Demo.dll", b"MZ\x90\0"),
     ]);
-    let i = p.inspect(&input("Demo.1.2.3.nupkg", nupkg), &budget(Limits::default())).unwrap();
+    let i = p
+        .inspect(
+            &input("Demo.1.2.3.nupkg", nupkg),
+            &budget(Limits::default()),
+        )
+        .unwrap();
     assert_eq!(i.kind, "NuGet package");
     assert!(i.summary.contains(&("version".into(), "1.2.3".into())));
-    assert!(i.symbols.iter().any(|s| s.kind == "assembly" && s.unmapped.is_some()));
+    assert!(
+        i.symbols
+            .iter()
+            .any(|s| s.kind == "assembly" && s.unmapped.is_some())
+    );
     let wheel = zip(&[
         ("demo/__init__.py", b"VALUE = 1\n"),
         ("demo/util.py", b"def f():\n    return 2\n"),
-        ("demo-1.0.dist-info/METADATA", b"Metadata-Version: 2.1\nName: demo\nVersion: 1.0\n"),
+        (
+            "demo-1.0.dist-info/METADATA",
+            b"Metadata-Version: 2.1\nName: demo\nVersion: 1.0\n",
+        ),
     ]);
-    let i = p.inspect(&input("demo-1.0-py3-none-any.whl", wheel), &budget(Limits::default())).unwrap();
+    let i = p
+        .inspect(
+            &input("demo-1.0-py3-none-any.whl", wheel),
+            &budget(Limits::default()),
+        )
+        .unwrap();
     assert_eq!(i.kind, "Python wheel");
     assert!(i.summary.contains(&("Name".into(), "demo".into())));
     let modules: Vec<_> = i
@@ -306,7 +409,10 @@ fn packages_and_wheels_are_described() {
         .collect();
     assert_eq!(
         modules,
-        [("demo", Some("demo/__init__.py")), ("demo.util", Some("demo/util.py"))]
+        [
+            ("demo", Some("demo/__init__.py")),
+            ("demo.util", Some("demo/util.py"))
+        ]
     );
 }
 
@@ -321,7 +427,10 @@ fn two_versions_are_compared() {
         .unwrap();
     let new = p
         .inspect(
-            &input("a.zip", zip(&[("a.txt", b"one, longer"), ("c.txt", b"three")])),
+            &input(
+                "a.zip",
+                zip(&[("a.txt", b"one, longer"), ("c.txt", b"three")]),
+            ),
             &budget(Limits::default()),
         )
         .unwrap();
