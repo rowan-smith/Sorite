@@ -157,3 +157,36 @@ fn toolchain_discovery_marks_toolchains() {
     ide.poll(Instant::now());
     assert!(ide.take_invalidations().contains(&Invalidation::Toolchains));
 }
+
+/// PF-012: every outbound request appears in the `network` channel, with
+/// its host and outcome and nothing else.
+#[test]
+fn outbound_requests_are_listed_in_the_network_channel() {
+    use ide_core::outbound::{Purpose, Request};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(dir.path().join("config"))));
+    ide.poll(Instant::now());
+    ide.take_invalidations();
+    let refused = ide_core::outbound::prepare(Request::get(
+        Purpose::SchemaDownload,
+        "network-channel-test",
+        "http://user:pw@example.com/schema.json",
+    ));
+    assert!(refused.is_err());
+    ide.poll(Instant::now());
+    assert!(ide.take_invalidations().contains(&Invalidation::Output {
+        channel: ide_core::output::NETWORK.into()
+    }));
+    let page = ide
+        .output_since(ide_core::output::NETWORK, 0, 1000)
+        .unwrap();
+    let line = page
+        .lines
+        .iter()
+        .find(|l| l.text.contains("network-channel-test"))
+        .expect("the request is listed");
+    assert!(line.text.contains("example.com") && line.text.contains("refused"));
+    assert!(!line.text.contains("pw") && !line.text.contains("user:"));
+    assert_eq!(line.level, OutputLevel::Warning);
+}

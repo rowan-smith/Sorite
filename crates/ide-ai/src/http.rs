@@ -1,12 +1,14 @@
 //! HTTP and server-sent-events plumbing shared by the adapters.
 //!
-//! One `ureq` agent per request (so cancelling shuts down exactly that
-//! connection), no redirects, HTTPS unless loopback, bounded lines and
-//! bounded totals, and error classification into [`AiError`] variants the
-//! UI can explain.
+//! Requests go through the one outbound client (`ide_process::outbound`,
+//! PF-012): one client per request (so cancelling shuts down exactly that
+//! connection), no redirects, HTTPS unless loopback. Here: bounded lines
+//! and bounded totals, and error classification into [`AiError`] variants
+//! the UI can explain.
 
 use std::io::{BufRead, BufReader, Read};
 
+use ide_process::outbound;
 use serde_json::Value;
 
 use crate::endpoint::{Endpoint, Secret};
@@ -20,23 +22,38 @@ pub const MAX_STREAM_BYTES: usize = 8 * 1024 * 1024;
 /// Largest error or catalog body read.
 pub const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
 
-pub(crate) fn agent(endpoint: &Endpoint, timeouts: Timeouts) -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .max_redirects(0)
-        .https_only(!endpoint.is_loopback())
-        .timeout_connect(Some(timeouts.connect))
-        .timeout_recv_response(Some(timeouts.response))
-        .timeout_per_read(Some(timeouts.per_read))
-        .build()
-        .new_agent()
+/// A provider request through the one outbound client
+/// ([`ide_process::outbound`]): no redirects, HTTPS unless the configured
+/// endpoint is a loopback server, the adapter's time limits.
+pub(crate) fn request(
+    method: outbound::Method,
+    endpoint: &Endpoint,
+    url: &str,
+    timeouts: Timeouts,
+) -> outbound::Request {
+    outbound::Request::new(outbound::Purpose::AiProvider, "ai", method, url)
+        .loopback_http(endpoint.is_loopback())
+        .timeouts(outbound::Timeouts {
+            connect: Some(timeouts.connect),
+            response: Some(timeouts.response),
+            per_read: Some(timeouts.per_read),
+            ..outbound::Timeouts::default()
+        })
 }
 
-/// Shut the agent's connections down when `cancel` fires, so a blocked
+/// Send `request`; `cancel` shuts its connection down, so a blocked
 /// connect, header wait or body read returns at once.
-pub(crate) fn close_on_cancel(agent: &ureq::Agent, cancel: &CancelToken) {
-    let shutdown = agent.clone();
-    cancel.on_cancel(move || shutdown.shutdown());
+pub(crate) fn send(
+    request: outbound::Request,
+    body: Option<&[u8]>,
+    cancel: &CancelToken,
+    secret: Option<&Secret>,
+) -> Result<outbound::Response, AiError> {
+    let call = outbound::prepare(request).map_err(|err| network_error(&err, cancel, secret))?;
+    let canceller = call.canceller();
+    cancel.on_cancel(move || canceller.cancel());
+    call.send(body)
+        .map_err(|err| network_error(&err, cancel, secret))
 }
 
 pub(crate) fn scrub(secret: Option<&Secret>, text: String) -> String {
@@ -49,7 +66,7 @@ pub(crate) fn scrub(secret: Option<&Secret>, text: String) -> String {
 /// Map a transport error. Cancellation wins over whatever the closed
 /// socket reported.
 pub(crate) fn network_error(
-    err: &ureq::Error,
+    err: &outbound::OutboundError,
     cancel: &CancelToken,
     secret: Option<&Secret>,
 ) -> AiError {
@@ -58,7 +75,8 @@ pub(crate) fn network_error(
     }
     let text = scrub(secret, err.to_string());
     match err {
-        ureq::Error::Timeout(_) => AiError::Timeout(text),
+        outbound::OutboundError::Timeout(_) => AiError::Timeout(text),
+        outbound::OutboundError::Refused(_) => AiError::NotConfigured(text),
         _ => AiError::Network(text),
     }
 }

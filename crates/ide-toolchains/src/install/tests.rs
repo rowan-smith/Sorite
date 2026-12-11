@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use sha2::{Digest, Sha256};
 
 use super::catalogue::{Archive, Catalogue};
-use super::fetch::{FetchError, UreqFetcher};
+use super::fetch::{FetchError, HttpFetcher};
 use super::store::{Key, Layout, Manifest};
 use super::unpack::{UnpackError, UnpackLimits, unpack};
 use super::*;
@@ -66,8 +66,8 @@ impl Fixture {
             .insert(path.into(), route);
     }
 
-    fn fetcher(&self) -> UreqFetcher {
-        UreqFetcher::new().with_loopback_origin(HOST, self.port)
+    fn fetcher(&self) -> HttpFetcher {
+        HttpFetcher::new().with_loopback_origin(HOST, self.port)
     }
 
     fn requests(&self, path: &str) -> Vec<u64> {
@@ -548,7 +548,7 @@ fn offline_reports_clearly_and_installed_tools_keep_working() {
         .local_addr()
         .unwrap()
         .port();
-    let offline = UreqFetcher::new().with_loopback_origin(HOST, closed);
+    let offline = HttpFetcher::new().with_loopback_origin(HOST, closed);
     let mut other = plan_demo(&cat, &layout, "1.2.4");
     other.sha256 = "1".repeat(64);
     let err = install(&other, &layout, &offline, &control(&cancel), false).unwrap_err();

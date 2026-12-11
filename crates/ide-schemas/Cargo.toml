@@ -15,7 +15,7 @@ ide-languages = { path = "../ide-languages", default-features = false }
 serde_json.workspace = true
 globset.workspace = true
 regex.workspace = true
-ureq.workspace = true
+ide-process = { workspace = true, features = ["outbound"] }
 log.workspace = true
 
 [dev-dependencies]

@@ -58,6 +58,8 @@ pub use ide_ai as ai;
 pub use ide_contracts as contracts;
 pub use ide_extensions as extensions;
 pub use ide_languages as languages;
+/// The one outbound HTTP client and its request log (PF-012).
+pub use ide_process::outbound;
 pub use ide_schemas as schemas;
 pub use ide_text as text;
 pub use ide_toolchains as toolchains;

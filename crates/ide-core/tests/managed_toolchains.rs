@@ -18,7 +18,7 @@ use ide_core::toolchain_install::{JobAction, ManagedOptions};
 use ide_core::{Ide, IdeOptions};
 use ide_toolchains::install::Platform;
 use ide_toolchains::install::catalogue::Catalogue;
-use ide_toolchains::install::fetch::UreqFetcher;
+use ide_toolchains::install::fetch::HttpFetcher;
 use ide_toolchains::{Arch, Host, Origin, Os};
 use sha2::Digest;
 
@@ -125,7 +125,7 @@ fn ide_with(
     options.managed_toolchains = ManagedOptions {
         catalogue: Some(Arc::new(catalogue)),
         fetcher: Some(Arc::new(
-            UreqFetcher::new().with_loopback_origin("fixture.test", port),
+            HttpFetcher::new().with_loopback_origin("fixture.test", port),
         )),
         platform: Some(platform),
         stall: Duration::from_secs(10),
