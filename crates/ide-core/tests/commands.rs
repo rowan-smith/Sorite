@@ -558,6 +558,7 @@ fn every_intellij_binding_reads_and_names_a_command() {
     // Commands only a frontend registers.
     let frontend = [
         "view.reopenClosedEditor",
+        "vcs.branches",
         "app.settings",
         "go.workspaceSymbol",
         "editor.duplicateLine",

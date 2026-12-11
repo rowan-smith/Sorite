@@ -2261,7 +2261,9 @@ menus = ["palette", "editorContext"]
         ] {
             let (_, problems) = check(&keymap_manifest(4, bad));
             assert!(
-                problems.iter().any(|p| !p.warning && p.path == "contributes.keymaps.0"),
+                problems
+                    .iter()
+                    .any(|p| !p.warning && p.path == "contributes.keymaps.0"),
                 "{bad}: {problems:?}"
             );
         }
