@@ -1,8 +1,9 @@
 //! Run configurations backed by a language provider (Phase 3 018):
 //! suggestions from discovery, Run through the provider's tasks, Debug
 //! of a target (build, then debug the artifact it reported), Debug of a
-//! source program, switching between languages, and attach refused
-//! clearly until the debugger supports it.
+//! source program, switching between languages, and (019) Run and Debug
+//! given the same arguments, variables and folder, several debug sessions
+//! at once, attach, and options a debugger cannot take refused clearly.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -119,23 +120,44 @@ impl LanguageProvider for FakeLang {
             parser: Box::new(Artifacts(project.root.join("app.txt"))),
         })
     }
+    fn contract(&self) -> ide_contracts::ContractVersion {
+        if self.lang == "olda" {
+            // Written before 3.1: no debug variables or working folder.
+            ide_contracts::ContractVersion::new(3, 0)
+        } else {
+            ide_core::languages::provider::PROVIDER_CONTRACT
+        }
+    }
     fn debug_plan(&self, config: &DebugConfig) -> Result<LaunchPlan, ProviderError> {
-        let (program, cwd) = match &config.request {
-            DebugRequest::Launch { program, .. } => {
-                (program.clone(), program.parent().unwrap().to_path_buf())
+        config.check_attach_options()?;
+        let (program, cwd, arguments) = match &config.request {
+            DebugRequest::Launch { program, args } => {
+                let cwd = config
+                    .cwd
+                    .clone()
+                    .unwrap_or_else(|| program.parent().unwrap().to_path_buf());
+                let arguments = serde_json::json!({
+                    "program": program, "args": args, "cwd": cwd, "env": config.env,
+                });
+                (program.clone(), cwd, arguments)
             }
-            DebugRequest::Attach { .. } => (PathBuf::new(), std::env::temp_dir()),
+            DebugRequest::Attach { process_id } => (
+                PathBuf::new(),
+                std::env::temp_dir(),
+                serde_json::json!({ "processId": process_id }),
+            ),
         };
+        let _ = program;
         Ok(LaunchPlan {
             adapter: Invocation {
                 program: self.dap.clone(),
-                args: Vec::new(),
+                args: vec!["--echo-launch".into()],
                 cwd: cwd.clone(),
                 env: BTreeMap::new(),
             },
             adapter_id: "fake".into(),
             request: config.request.clone(),
-            arguments: serde_json::json!({ "program": program }),
+            arguments,
             cwd,
             locals_without_side_effects: false,
         })
@@ -172,6 +194,12 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
+    fixture_with(&["apia", "webb"])
+}
+
+/// Projects of the given languages (of `apia`, `webb` and `olda`, whose
+/// provider predates contract 3.1).
+fn fixture_with(langs: &[&'static str]) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let root = ide_core::workspace::canonicalize(dir.path())
         .unwrap()
@@ -182,6 +210,8 @@ fn fixture() -> Fixture {
         ("api/script.apia", "a\nb\n"),
         ("web/webb.proj", ""),
         ("web/app.txt", "x\ny\n"),
+        ("old/olda.proj", ""),
+        ("old/app.txt", "o\n"),
     ] {
         let path = root.join(path);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -190,9 +220,10 @@ fn fixture() -> Fixture {
     let proc = built("ide-process", "ide-fake-proc");
     let dap = built("ide-debug", "ide-fake-dap");
     let mut options = IdeOptions::new(ConfigPaths::at(dir.path().join("config")));
-    options.extra_extensions = vec![manifest("apia"), manifest("webb")];
-    options.providers = ["apia", "webb"]
-        .into_iter()
+    options.extra_extensions = langs.iter().map(|l| manifest(l)).collect();
+    options.providers = langs
+        .iter()
+        .copied()
         .map(|lang| {
             Arc::new(FakeLang {
                 id: ProviderId::parse(&format!("test.{lang}/p")).unwrap(),
@@ -227,6 +258,19 @@ fn stdout(ide: &Ide, session: &ide_core::run_sessions::RunSessionId) -> String {
         .last()
         .unwrap();
     ide.task_output(run, OutputStream::Stdout).unwrap()
+}
+
+fn project_root(ide: &Ide, lang: &str) -> PathBuf {
+    let ProjectsState::Ready(report) = ide.projects() else {
+        unreachable!()
+    };
+    report
+        .projects
+        .iter()
+        .find(|p| p.language.as_str() == lang)
+        .unwrap()
+        .root
+        .clone()
 }
 
 fn project_of(ide: &Ide, lang: &str) -> String {
@@ -341,8 +385,28 @@ fn debugging_a_target_builds_first_then_debugs_what_the_build_reported() {
     });
 }
 
+/// The focused debug session's console text.
+fn console(ide: &Ide, id: u64) -> String {
+    ide.debug_session_by_id(id)
+        .unwrap()
+        .console()
+        .map(|l| l.text.as_str())
+        .collect()
+}
+
+fn debug_id(ide: &Ide, session: &ide_core::run_sessions::RunSessionId, index: usize) -> u64 {
+    ide.run_session(session).unwrap().components[index]
+        .debug
+        .unwrap_or_else(|| panic!("{:?}", ide.run_session(session).unwrap().components[index]))
+}
+
+fn wait_console(ide: &mut Ide, id: u64, text: &str) -> String {
+    wait(ide, text, |ide| console(ide, id).contains(text));
+    console(ide, id)
+}
+
 #[test]
-fn a_source_program_is_debugged_with_its_arguments_and_attach_waits_for_the_debugger() {
+fn a_source_program_is_debugged_with_its_arguments_and_attach_needs_a_running_process_of_yours() {
     let mut f = fixture();
     let project = project_of(&f.ide, "apia");
     let mut script = RunConfiguration::new("script", "Script", RunKind::Launch);
@@ -356,27 +420,368 @@ fn a_source_program_is_debugged_with_its_arguments_and_attach_waits_for_the_debu
         .ide
         .start_run_configuration("script", RunMode::Debug)
         .unwrap();
-    let component = &f.ide.run_session(&session).unwrap().components[0];
-    assert!(component.debug.is_some(), "{component:?}");
+    let id = debug_id(&f.ide, &session, 0);
     assert_eq!(f.ide.debug_label().unwrap().1, "script.apia");
+    let out = wait_console(&mut f.ide, id, "ARGS --verbose");
+    assert!(out.contains("REQUEST launch"), "{out}");
     f.ide.stop_run_session(&session).unwrap();
 
     let mut attach = RunConfiguration::new("attach", "Attach", RunKind::Attach);
     attach.project = Some(project);
-    attach.process = Some(4242);
+    attach.process = Some(0);
     f.ide
         .save_run_configuration(attach, Scope::Private, None)
         .unwrap();
     assert!(
         f.ide
             .start_run_configuration("attach", RunMode::Run)
-            .is_err()
+            .is_err(),
+        "attach only debugs"
     );
+    // Process 0 is never attachable: refused, saying why.
     let err = f
         .ide
         .start_run_configuration("attach", RunMode::Debug)
         .unwrap_err();
-    assert!(err.contains("not supported"), "{err}");
+    assert!(err.contains("cannot attach"), "{err}");
+    assert!(f.ide.debug_sessions().iter().all(|s| !s.attached));
+}
+
+#[test]
+fn attach_joins_a_running_process_and_detaching_leaves_it_running() {
+    let mut f = fixture();
+    let project = project_of(&f.ide, "apia");
+    // A process of ours that keeps running.
+    let mut sleeper = std::process::Command::new(built("ide-debug", "ide-fake-dap"))
+        .arg("--sleeper")
+        .spawn()
+        .unwrap();
+    let mut attach = RunConfiguration::new("attach", "Attach", RunKind::Attach);
+    attach.project = Some(project);
+    attach.process = Some(sleeper.id());
+    f.ide
+        .save_run_configuration(attach, Scope::Private, None)
+        .unwrap();
+    let preview = f
+        .ide
+        .run_configuration_preview("attach", RunMode::Debug)
+        .unwrap();
+    assert!(
+        preview.components[0].program.contains("attach to process"),
+        "{preview:?}"
+    );
+    let session = f
+        .ide
+        .start_run_configuration("attach", RunMode::Debug)
+        .unwrap();
+    let id = debug_id(&f.ide, &session, 0);
+    let out = wait_console(&mut f.ide, id, &format!("PROCESS {}", sleeper.id()));
+    assert!(out.contains("REQUEST attach"), "{out}");
+    let info = f.ide.debug_sessions();
+    assert!(info.iter().any(|s| s.id == id && s.attached), "{info:?}");
+    f.ide.stop_run_session(&session).unwrap();
+    wait(&mut f.ide, "the detach", |ide| {
+        ide.debug_session_by_id(id)
+            .is_none_or(|s| !s.state().is_live())
+    });
+    // Detaching never terminates the process it joined.
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(
+        sleeper.try_wait().unwrap().is_none(),
+        "the process still runs"
+    );
+    sleeper.kill().unwrap();
+    let _ = sleeper.wait();
+}
+
+#[test]
+fn run_and_debug_pass_the_same_arguments_variables_and_folder_with_secrets_masked() {
+    let mut f = fixture();
+    let project = project_of(&f.ide, "apia");
+    f.ide
+        .set_run_secret("api-key", Some("k3y-value".into()))
+        .unwrap();
+    fs::create_dir_all(project_root(&f.ide, "apia").join("sub")).unwrap();
+    let mut config = RunConfiguration::new("script", "Script", RunKind::Launch);
+    config.project = Some(project);
+    config.program = Some("api/script.apia".into());
+    config.args = vec!["--port".into(), "5000".into()];
+    config.cwd = Some("sub".into());
+    config.env = vec![
+        ide_core::runconfig::EnvEntry {
+            name: "MODE".into(),
+            value: ide_core::runconfig::EnvEntryValue::Value("dev".into()),
+        },
+        ide_core::runconfig::EnvEntry {
+            name: "API_KEY".into(),
+            value: ide_core::runconfig::EnvEntryValue::Secret("api-key".into()),
+        },
+    ];
+    f.ide
+        .save_run_configuration(config, Scope::Private, None)
+        .unwrap();
+    // The preview shows the secret masked and no note: this debugger
+    // takes everything.
+    let preview = f
+        .ide
+        .run_configuration_preview("script", RunMode::Debug)
+        .unwrap();
+    let text = format!("{preview:?}");
+    assert!(!text.contains("k3y-value"), "{text}");
+    assert!(
+        preview.components[0].notes.is_empty(),
+        "{:?}",
+        preview.components[0].notes
+    );
+    let session = f
+        .ide
+        .start_run_configuration("script", RunMode::Debug)
+        .unwrap();
+    let id = debug_id(&f.ide, &session, 0);
+    let out = wait_console(&mut f.ide, id, "ENV MODE=dev");
+    assert!(out.contains("ARGS --port 5000"), "{out}");
+    let root = project_root(&f.ide, "apia");
+    assert!(
+        out.contains(&format!("CWD {}", root.join("sub").display())),
+        "the folder is relative to the project, as for Run: {out}"
+    );
+    assert!(out.contains("ENV API_KEY=******"), "{out}");
+    assert!(
+        !out.contains("k3y-value"),
+        "the secret never reaches the console: {out}"
+    );
+    f.ide.stop_run_session(&session).unwrap();
+    // A working folder that does not exist is named, not a vague failure.
+    fs::remove_dir(project_root(&f.ide, "apia").join("sub")).unwrap();
+    let err = f
+        .ide
+        .start_run_configuration("script", RunMode::Debug)
+        .unwrap_err();
+    assert!(
+        err.contains("working folder") && err.contains("sub"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_debugger_written_before_contract_3_1_refuses_variables_and_says_so() {
+    let mut f = fixture_with(&["apia", "olda"]);
+    let project = project_of(&f.ide, "olda");
+    let mut config = RunConfiguration::new("old", "Old", RunKind::Launch);
+    config.project = Some(project);
+    config.program = Some("old/app.txt".into());
+    config.env = vec![ide_core::runconfig::EnvEntry {
+        name: "MODE".into(),
+        value: ide_core::runconfig::EnvEntryValue::Value("dev".into()),
+    }];
+    f.ide
+        .save_run_configuration(config, Scope::Private, None)
+        .unwrap();
+    let preview = f
+        .ide
+        .run_configuration_preview("old", RunMode::Debug)
+        .unwrap();
+    assert!(
+        preview.components[0]
+            .notes
+            .iter()
+            .any(|n| n.contains("cannot take environment variables")),
+        "{:?}",
+        preview.components[0].notes
+    );
+    let err = f
+        .ide
+        .start_run_configuration("old", RunMode::Debug)
+        .unwrap_err();
+    assert!(err.contains("contract 3.0"), "{err}");
+    assert!(f.ide.debug_sessions().is_empty(), "nothing started");
+    // Without variables the same debugger starts.
+    let mut plain = f.ide.run_configuration("old").unwrap().config.clone();
+    plain.env.clear();
+    f.ide
+        .save_run_configuration(plain, Scope::Private, None)
+        .unwrap();
+    let session = f
+        .ide
+        .start_run_configuration("old", RunMode::Debug)
+        .unwrap();
+    debug_id(&f.ide, &session, 0);
+    f.ide.stop_run_session(&session).unwrap();
+}
+
+#[test]
+fn attach_settings_a_process_cannot_take_are_refused_before_anything_starts() {
+    let mut f = fixture();
+    let project = project_of(&f.ide, "apia");
+    let mut attach = RunConfiguration::new("attach", "Attach", RunKind::Attach);
+    attach.project = Some(project);
+    attach.process = Some(std::process::id() + 1);
+    attach.args = vec!["--x".into()];
+    attach.cwd = Some("sub".into());
+    f.ide
+        .save_run_configuration(attach, Scope::Private, None)
+        .unwrap();
+    let err = f
+        .ide
+        .start_run_configuration("attach", RunMode::Debug)
+        .unwrap_err();
+    assert!(
+        err.contains("cannot take arguments, a working folder"),
+        "{err}"
+    );
+    assert!(f.ide.debug_sessions().is_empty());
+}
+
+#[test]
+fn a_compound_debugs_two_components_at_once_and_stop_ends_only_its_own_sessions() {
+    let mut f = fixture();
+    let api = project_of(&f.ide, "apia");
+    let web = project_of(&f.ide, "webb");
+    // Each program stops at a breakpoint, so both sessions stay live.
+    let api_root = project_root(&f.ide, "apia");
+    let web_root = project_root(&f.ide, "webb");
+    f.ide
+        .toggle_breakpoint(&api_root.join("app.txt"), 2)
+        .unwrap();
+    f.ide
+        .toggle_breakpoint(&web_root.join("app.txt"), 2)
+        .unwrap();
+    for (id, project, program) in [("api", &api, "api/app.txt"), ("web", &web, "web/app.txt")] {
+        let mut config = RunConfiguration::new(id, id, RunKind::Launch);
+        config.project = Some(project.clone());
+        config.program = Some(program.into());
+        f.ide
+            .save_run_configuration(config, Scope::Private, None)
+            .unwrap();
+    }
+    // A session outside the compound, which its Stop must leave alone.
+    let mut other = RunConfiguration::new("other", "Other", RunKind::Launch);
+    other.project = Some(api.clone());
+    other.program = Some("api/script.apia".into());
+    f.ide
+        .toggle_breakpoint(&api_root.join("script.apia"), 2)
+        .unwrap();
+    f.ide
+        .save_run_configuration(other, Scope::Private, None)
+        .unwrap();
+    let outside = f
+        .ide
+        .start_run_configuration("other", RunMode::Debug)
+        .unwrap();
+    let outside_id = debug_id(&f.ide, &outside, 0);
+
+    let mut both = RunConfiguration::new("both", "Both", RunKind::Compound);
+    both.components = vec![
+        ide_core::runconfig::Component {
+            configuration: "api".into(),
+            after: Vec::new(),
+            ready: ide_core::runconfig::Readiness::Started,
+            timeout: None,
+        },
+        ide_core::runconfig::Component {
+            configuration: "web".into(),
+            after: vec!["api".into()],
+            ready: ide_core::runconfig::Readiness::Started,
+            timeout: None,
+        },
+    ];
+    f.ide
+        .save_run_configuration(both, Scope::Private, None)
+        .unwrap();
+    let session = f
+        .ide
+        .start_run_configuration("both", RunMode::Debug)
+        .unwrap();
+    wait(&mut f.ide, "both debugged", |ide| {
+        ide.run_session(&session)
+            .unwrap()
+            .components
+            .iter()
+            .all(|c| c.debug.is_some())
+    });
+    let (a, b) = (debug_id(&f.ide, &session, 0), debug_id(&f.ide, &session, 1));
+    assert_ne!(a, b);
+    wait(&mut f.ide, "all three paused", |ide| {
+        [a, b, outside_id].iter().all(|id| {
+            ide.debug_session_by_id(*id)
+                .is_some_and(|s| matches!(s.state(), ide_core::debug::SessionState::Stopped))
+        })
+    });
+    let listed = f.ide.debug_sessions();
+    assert_eq!(listed.len(), 3, "{listed:?}");
+    assert_eq!(listed.iter().filter(|s| s.focused).count(), 1);
+
+    // Focus picks which session the debugger commands act on.
+    f.ide.debug_focus(a).unwrap();
+    assert_eq!(f.ide.debug_label().unwrap().0, a);
+    f.ide.debug_focus(b).unwrap();
+    assert_eq!(f.ide.debug_label().unwrap().0, b);
+    assert!(f.ide.debug_focus(9_999).is_err());
+
+    f.ide.stop_run_session(&session).unwrap();
+    wait(&mut f.ide, "the compound's sessions end", |ide| {
+        [a, b].iter().all(|id| {
+            ide.debug_session_by_id(*id)
+                .is_none_or(|s| !s.state().is_live())
+        })
+    });
+    assert!(
+        f.ide
+            .debug_session_by_id(outside_id)
+            .is_some_and(|s| !!s.state().is_live()),
+        "the other session keeps going"
+    );
+    f.ide.stop_run_session(&outside).unwrap();
+}
+
+#[test]
+fn more_live_sessions_than_the_limit_are_refused_and_ended_ones_make_room() {
+    let mut f = fixture();
+    let api = project_of(&f.ide, "apia");
+    let root = project_root(&f.ide, "apia");
+    f.ide.toggle_breakpoint(&root.join("app.txt"), 2).unwrap();
+    let mut config = RunConfiguration::new("app", "App", RunKind::Launch);
+    config.project = Some(api);
+    config.program = Some("api/app.txt".into());
+    f.ide
+        .save_run_configuration(config, Scope::Private, None)
+        .unwrap();
+    let mut sessions = Vec::new();
+    for _ in 0..ide_core::debug::MAX_LIVE_SESSIONS {
+        sessions.push(
+            f.ide
+                .start_run_configuration("app", RunMode::Debug)
+                .unwrap(),
+        );
+    }
+    let err = f
+        .ide
+        .start_run_configuration("app", RunMode::Debug)
+        .unwrap_err();
+    assert!(err.contains("debug sessions are running"), "{err}");
+    assert_eq!(
+        f.ide.debug_sessions().len(),
+        ide_core::debug::MAX_LIVE_SESSIONS
+    );
+    // Ending one makes room for another.
+    f.ide.stop_run_session(&sessions[0]).unwrap();
+    let first = debug_id(&f.ide, &sessions[0], 0);
+    wait(&mut f.ide, "the first ends", |ide| {
+        ide.debug_session_by_id(first)
+            .is_none_or(|s| !s.state().is_live())
+    });
+    let again = f
+        .ide
+        .start_run_configuration("app", RunMode::Debug)
+        .unwrap();
+    assert!(
+        f.ide.run_session(&again).unwrap().components[0]
+            .debug
+            .is_some()
+    );
+    for s in sessions.iter().skip(1).chain([&again]) {
+        f.ide.stop_run_session(s).unwrap();
+    }
 }
 
 #[test]

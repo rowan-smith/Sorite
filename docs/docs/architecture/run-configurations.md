@@ -75,7 +75,7 @@ The status item `sorite.status.run` shows the selected configuration and how man
 
 ## Limitations
 
-- Attach waits for the advanced debugger (019), as does more than one debug session at a time.
+- Debug sessions take the configuration's arguments, variables (secrets masked in the debug console) and working folder, as Run does; a debugger written before provider contract 3.1, or an attach (which joins a running process), refuses what it cannot take before anything starts. Up to four debug sessions run at once (a compound can debug several components); attach joins only your own processes and detaching leaves the process running (019).
 - Environment variables are not passed to debug adapters yet; 019 makes Run and Debug consistent and reports what an adapter cannot take.
 - Import reads only Sorite's own format; importers for other tools would read into the same import API.
 - Secrets live in a private file, not the operating system's credential store (036, which also removes `ide-private-file` and its `unsafe` exception).

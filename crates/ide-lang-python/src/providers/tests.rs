@@ -474,6 +474,8 @@ fn debug_plans_need_a_python_file_and_debugpy() {
     let python = fake_venv(&dir.path().join(".venv"), &base, "3.13.1");
     write(dir.path(), "app.py", "print(1)\n");
     let config = |program: PathBuf| DebugConfig {
+        env: Default::default(),
+        cwd: None,
         name: "app".into(),
         project: None,
         request: DebugRequest::Launch {

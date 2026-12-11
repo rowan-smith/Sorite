@@ -80,9 +80,16 @@ impl LanguageProvider for NativeDebug {
                         program.display()
                     )));
                 }
-                program.parent().map(Path::to_path_buf).unwrap_or_default()
+                config
+                    .cwd
+                    .clone()
+                    .or_else(|| program.parent().map(Path::to_path_buf))
+                    .unwrap_or_default()
             }
-            DebugRequest::Attach { .. } => PathBuf::new(),
+            DebugRequest::Attach { .. } => {
+                config.check_attach_options()?;
+                PathBuf::new()
+            }
         };
         let (program, args, adapter_id, arguments) = match adapter {
             Adapter::Lldb(path) => (
@@ -95,6 +102,8 @@ impl LanguageProvider for NativeDebug {
                         "program": program,
                         "args": args,
                         "cwd": cwd,
+                        // A list of `NAME=value`.
+                        "env": config.env.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>(),
                         "stopOnEntry": false,
                     }),
                     DebugRequest::Attach { process_id } => serde_json::json!({ "pid": process_id }),
@@ -110,6 +119,8 @@ impl LanguageProvider for NativeDebug {
                         "program": program,
                         "args": args,
                         "cwd": cwd,
+                        // An object of name to value.
+                        "env": config.env,
                         "stopAtBeginningOfMainSubprogram": false,
                     }),
                     DebugRequest::Attach { process_id } => serde_json::json!({ "pid": process_id }),
@@ -141,6 +152,8 @@ mod tests {
 
     fn config(tools: ResolvedTools, program: PathBuf) -> DebugConfig {
         DebugConfig {
+            env: Default::default(),
+            cwd: None,
             name: "app".into(),
             project: None,
             request: DebugRequest::Launch {

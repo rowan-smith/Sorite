@@ -88,6 +88,8 @@ fn absent_capabilities_are_explicit() {
         })
     ));
     let config = DebugConfig {
+        env: Default::default(),
+        cwd: None,
         toolchain: None,
         tools: ResolvedTools::new(),
         name: "run".into(),
@@ -432,7 +434,10 @@ fn registrations_carry_headers_and_unsupported_versions_are_refused() {
     for (minor_or_major, contract) in [
         (
             "newer minor",
-            ide_contracts::ContractVersion::new(PROVIDER_CONTRACT.major, 1),
+            ide_contracts::ContractVersion::new(
+                PROVIDER_CONTRACT.major,
+                PROVIDER_CONTRACT.minor + 1,
+            ),
         ),
         (
             "newer major",

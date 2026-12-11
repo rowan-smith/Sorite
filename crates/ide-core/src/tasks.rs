@@ -1068,6 +1068,23 @@ impl Ide {
         target: &str,
         args: Vec<String>,
     ) -> Result<LaunchPlan, String> {
+        self.debug_launch_plan_with(
+            run,
+            target,
+            crate::debug::LaunchOptions {
+                args,
+                ..Default::default()
+            },
+        )
+    }
+
+    /// [`Ide::debug_launch_plan`] with a run configuration's options.
+    pub(crate) fn debug_launch_plan_with(
+        &self,
+        run: RunId,
+        target: &str,
+        options: crate::debug::LaunchOptions,
+    ) -> Result<LaunchPlan, String> {
         self.authorize(Permission::WorkspaceExecution)?;
         let shared = self.tasks.run(run).ok_or("that task run is gone")?;
         let artifact = {
@@ -1104,6 +1121,7 @@ impl Ide {
             .and_then(|l| l.providers.get(ProviderRole::Debug))
             .and_then(|id| self.providers.get(id))
             .ok_or_else(|| format!("no debug provider for {}", project.language))?;
+        options_supported(provider.as_ref(), &options)?;
         let config = DebugConfig {
             toolchain: project.toolchain.clone(),
             tools: self.resolved_tools(&project.language, Some(project)),
@@ -1111,8 +1129,10 @@ impl Ide {
             project: Some(project.id.clone()),
             request: DebugRequest::Launch {
                 program: artifact.executable.clone(),
-                args,
+                args: options.args,
             },
+            env: options.env,
+            cwd: options.cwd,
         };
         provider.debug_plan(&config).map_err(|e| e.to_string())
     }
@@ -1148,6 +1168,24 @@ impl Ide {
         program: &Path,
         args: Vec<String>,
     ) -> Result<LaunchPlan, String> {
+        self.debug_launch_plan_for_program_with(
+            project,
+            program,
+            crate::debug::LaunchOptions {
+                args,
+                ..Default::default()
+            },
+        )
+    }
+
+    /// [`Ide::debug_launch_plan_for_program`] with a run configuration's
+    /// options.
+    pub(crate) fn debug_launch_plan_for_program_with(
+        &self,
+        project: &str,
+        program: &Path,
+        options: crate::debug::LaunchOptions,
+    ) -> Result<LaunchPlan, String> {
         let owner = crate::workspace::canonicalize(program)
             .ok()
             .and_then(|p| self.owner_root(&p).map(|r| r.root().to_path_buf()))
@@ -1170,6 +1208,7 @@ impl Ide {
             .and_then(|l| l.providers.get(ProviderRole::Debug))
             .and_then(|id| self.providers.get(id))
             .ok_or_else(|| format!("no debug provider for {}", project.language))?;
+        options_supported(provider.as_ref(), &options)?;
         let config = DebugConfig {
             toolchain: project.toolchain.clone(),
             tools: self.resolved_tools(&project.language, Some(project)),
@@ -1178,7 +1217,12 @@ impl Ide {
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default(),
             project: Some(project.id.clone()),
-            request: DebugRequest::Launch { program, args },
+            request: DebugRequest::Launch {
+                program,
+                args: options.args,
+            },
+            env: options.env,
+            cwd: options.cwd,
         };
         provider.debug_plan(&config).map_err(|e| e.to_string())
     }
@@ -1218,6 +1262,8 @@ impl Ide {
             request: DebugRequest::Attach {
                 process_id: process,
             },
+            env: Default::default(),
+            cwd: None,
         };
         provider.debug_plan(&config).map_err(|e| e.to_string())
     }
@@ -2103,6 +2149,31 @@ mod ring_tests {
         // An offset past the end is clamped.
         assert_eq!(ring.since(99, 4).start, 24);
     }
+}
+
+/// A provider written before contract 3.1 does not know a debug
+/// configuration's variables or working folder: say so rather than drop
+/// them (ADR 0063).
+fn options_supported(
+    provider: &dyn LanguageProvider,
+    options: &crate::debug::LaunchOptions,
+) -> Result<(), String> {
+    let wanted: Vec<&str> = [
+        (!options.env.is_empty()).then_some("environment variables"),
+        options.cwd.is_some().then_some("a working folder"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if !wanted.is_empty() && provider.contract() < ide_contracts::ContractVersion::new(3, 1) {
+        return Err(format!(
+            "the debugger of {} cannot take {} (it was written for provider contract {})",
+            provider.id(),
+            wanted.join(" or "),
+            provider.contract()
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
