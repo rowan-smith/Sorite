@@ -1822,6 +1822,9 @@ dependencies = [
  "roxmltree",
  "serde_json",
  "tempfile",
+ "tree-sitter",
+ "tree-sitter-javascript",
+ "tree-sitter-typescript",
 ]
 
 [[package]]
