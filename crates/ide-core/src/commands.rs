@@ -861,8 +861,15 @@ impl CommandRegistry {
         refused
     }
 
+    /// The command named `id`; an old `axiom.*` id finds its renamed
+    /// command (PF-013: key bindings saved before the rename keep working).
     pub fn get(&self, id: &str) -> Option<&CommandDescriptor> {
-        self.index.get(id).map(|&(g, i)| &self.groups[g][i])
+        self.index
+            .get(id)
+            .or_else(|| {
+                ide_extensions::aliases::current(id).and_then(|new| self.index.get(new.as_str()))
+            })
+            .map(|&(g, i)| &self.groups[g][i])
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &CommandDescriptor> {

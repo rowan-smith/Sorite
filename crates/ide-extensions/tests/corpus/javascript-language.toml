@@ -1,0 +1,50 @@
+# Bundled JavaScript and TypeScript support. Data only: the providers
+# named here are compiled into the IDE; Node.js, the package managers,
+# TypeScript and typescript-language-server are programs the user
+# installs.
+manifest_version = 2
+id = "axiom.javascript"
+name = "JavaScript and TypeScript"
+version = "0.1.0"
+engine = "^0.1"
+publisher = "axiom"
+description = "JavaScript, JSX, TypeScript and TSX files, Tree-sitter highlighting, npm, pnpm and Yarn workspaces, Node.js selection, script, TypeScript, Vitest and Jest tasks, and typescript-language-server."
+
+[[contributes.languages]]
+id = "typescript"
+name = "TypeScript"
+extensions = ["ts", "mts", "cts"]
+grammar = "typescript"
+provider_contract = 3
+
+[contributes.languages.providers]
+project = "axiom.javascript/project"
+toolchain = "axiom.javascript/toolchain"
+semantic = "axiom.javascript/typescript-language-server"
+tasks = "axiom.javascript/tasks"
+
+[[contributes.languages]]
+id = "typescriptreact"
+name = "TypeScript JSX"
+extensions = ["tsx"]
+grammar = "tsx"
+provider_contract = 3
+
+[contributes.languages.providers]
+project = "axiom.javascript/project"
+toolchain = "axiom.javascript/toolchain"
+semantic = "axiom.javascript/typescript-language-server"
+tasks = "axiom.javascript/tasks"
+
+[[contributes.languages]]
+id = "javascript"
+name = "JavaScript"
+extensions = ["js", "mjs", "cjs", "jsx"]
+grammar = "javascript"
+provider_contract = 3
+
+[contributes.languages.providers]
+project = "axiom.javascript/project"
+toolchain = "axiom.javascript/toolchain"
+semantic = "axiom.javascript/typescript-language-server"
+tasks = "axiom.javascript/tasks"

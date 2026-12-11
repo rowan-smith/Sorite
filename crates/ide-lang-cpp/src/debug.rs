@@ -25,7 +25,7 @@ pub(crate) struct NativeDebug {
 impl NativeDebug {
     pub(crate) fn new() -> Self {
         Self {
-            id: id("axiom.cpp/native-debug"),
+            id: id("sorite.cpp/native-debug"),
         }
     }
 }

@@ -71,8 +71,8 @@ fn run(s: &mut ToolSession<'_>, id: u64, name: &str, args: Value) -> Result<Tool
     }
 }
 
-const LIST: &str = "axiom__list_files__v1";
-const SEARCH: &str = "axiom__search_text__v1";
+const LIST: &str = "sorite__list_files__v1";
+const SEARCH: &str = "sorite__search_text__v1";
 
 #[test]
 fn listing_and_search_are_scans_bounded_by_depth_lines_and_output() {

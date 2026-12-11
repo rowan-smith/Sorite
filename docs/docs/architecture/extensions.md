@@ -4,43 +4,79 @@ title: Extensions
 
 # Extensions
 
-Extensions contribute through a versioned manifest, `extension.toml`. Formats 1 to 3 are **declarative**: they add data the IDE interprets (themes, language mappings, decoration rules, commands with built-in actions, settings) and name trusted providers compiled into the IDE. No extension code runs. Bundled extensions in `extensions/` use exactly the same format and validation as user extensions.
+Extensions contribute through a versioned manifest, `extension.toml`. Every format is **declarative**: the manifest adds data the IDE interprets (themes, language mappings, decoration rules, commands with built-in actions, settings) and names trusted providers compiled into the IDE. No extension code runs. Bundled extensions in `extensions/` use exactly the same format and validation as user extensions.
+
+Format 4 (PF-013) is current. It reserves what later tiers need (the host range, where logic runs, permissions with reasons, activation events, dependency ranges, conflicts, resource limits) and adds richer settings. Formats 1 to 3 keep loading. Format 4 is experimental until P4-035: there is no stability promise yet.
 
 ## Lifecycle
 
 ```mermaid
-flowchart LR
-  D[Discovered] --> V{Valid manifest?}
-  V -- no --> I[Invalid: reason shown]
-  V -- yes --> C{engine matches API 0.1.0?}
-  C -- no --> X[Incompatible: reason shown]
-  C -- yes --> E{Disabled by user or profile?}
-  E -- yes --> Off[Disabled]
-  E -- no --> R{Required extensions active?}
-  R -- no --> W[Waiting: reason shown]
-  R -- yes --> A[Active: contributions registered]
-  Off <--> A
-  W <--> A
+stateDiagram-v2
+  [*] --> Installed: manifest read
+  Installed --> Failed: invalid, incompatible, clash, conflict, requirement missing
+  Installed --> Disabled: user or profile
+  Installed --> Installed: waiting for consent
+  Installed --> Resolved: checks pass
+  Resolved --> Inactive: languages, commands, settings, themes listed
+  Inactive --> Activating: activation event
+  Activating --> Active: decorations and capability bindings registered
+  Active --> Deactivating: disabled, consent withdrawn, requirement lost
+  Deactivating --> Disabled
+  Deactivating --> Failed
+  Deactivating --> Installed
 ```
 
-- **Discovery**: bundled manifests, then `<config>/extensions/*/extension.toml`. Extensions are **never** loaded from the opened folder.
-- **Identity**: `publisher.name`, lowercase letters, digits and `-`/`_`. The first extension with an id wins; duplicates are reported.
-- **Compatibility**: `engine` is a semver requirement against the host extension API (currently `0.1.0`), e.g. `"^0.1"`.
-- **Enablement**: **View → Extensions…** toggles extensions; the choice is saved in `settings.toml` and takes effect immediately. Disabling a language moves its open files to plain text (or another language), stops its language service and unregisters its settings; enabling it again needs no restart.
-- **Dependencies** (format 2): an enabled extension whose `requires` are not all active waits and shows why. It activates as soon as they are.
-- **Contributions** are exposed with qualified ids such as `axiom.todo-highlights/insert-todo`.
+Every move goes through one typed transition table (`ide_extensions::Lifecycle`), which refuses moves the model does not allow.
 
-## Manifest reference
+- **Discovery**: bundled manifests, then `<config>/extensions/*/extension.toml`. Extensions are **never** loaded from the opened folder.
+- **Resolution** runs before anything is listed: the manifest, the host API range, the id, consent, `conflicts`, then `requires` (in range, acyclic, at most 8 deep). A failure leaves the extension with a reason and nothing registered.
+- **Activation**: an inactive extension is listed (its languages, commands, settings and themes are known) so that its events can fire. An event registers its behaviour (decorations and capability bindings, so its language providers too) and activates what it requires first. Activation runs on opening a document, a change of folders, invoking its command or asking for a view's data, never while typing.
+- **Deactivation**: disabling an extension, withdrawing its permissions or losing a requirement removes everything it registered and tells frontends (`Extensions` and registry invalidations).
+- **Enablement**: **View → Extensions…** toggles extensions; the choice is saved in `settings.toml` and takes effect immediately. Disabling a language moves its open files to plain text (or another language) and stops its language service.
+- **Contributions** are exposed with qualified ids such as `sorite.todo-highlights/insert-todo`.
+
+## Identity, permissions and consent
+
+Grants attach to an **installation** the host identified, never to the `publisher.name` a manifest declares.
+
+| Case | Result |
+|---|---|
+| A folder seen for the first time | A new installation (`local-<n>`) with no grants. Recorded in `<config>/extension-installs.toml` with its location and content digest |
+| The same folder with new content | The same installation; permissions it did not ask for before (a new program to start included) need consent again |
+| The same name in another folder | Another installation, with no grants |
+| Two folders declaring the same id | A clash: neither is enabled until the user removes one |
+| A folder declaring a `sorite.*` id | Refused: that namespace belongs to built-in extensions, which are trusted and never ask |
+| A manifest that fails validation after an update | Disabled with its grants kept but unused |
+
+Turning on an extension that asks for permissions shows them, with the manifest's reasons, in the frontend's **native** prompt; the WebView page cannot grant anything. Grants are stored in `<config>/extension-grants.toml` per installation and workspace (the saved workspace file, else the first folder), so another workspace asks again. Each permission maps onto one access class of the core's single access check ([permissions table](./platform/extension-platform.md#permissions)); an extension caller is allowed exactly what was granted, and the folder must still allow it (workspace trust).
+
+:::note
+Tier 0 extensions run no code, so today a grant only decides whether the extension is enabled. The access check already applies grants to any `Caller::Extension`, so executable tiers start from the same records.
+:::
+
+## Manifest reference (format 4)
 
 ```toml
-manifest_version = 3                # required: 1, 2 or 3
-id = "example.todo"                 # required
+manifest_version = 4                # required: 1 to 4
+id = "example.todo"                 # required, publisher.name
 name = "TODO tools"                 # required
 version = "1.0.0"                   # required, semver
-engine = "^0.1"                     # required, semver requirement
 description = "…"                   # optional
-publisher = "example"               # optional
-requires = ["axiom.rust"]           # format 2: extensions that must be active
+publisher = "example"               # optional, display only
+requires = ["example.base", { id = "example.lib", version = "^2" }]
+conflicts = ["other.todo"]          # cannot be enabled together
+permissions = [
+  { name = "vcs.read", reason = "Shows who wrote each TODO" },
+]
+activation = ["onLanguage:rust", "onWorkspaceContains:Cargo.toml"]
+
+[host]
+api = "^0.1"                        # required: semver range of the extension API (0.1.0)
+runs_on = "ui"                      # ui | workspace (with a remote workspace)
+
+[limits]                            # requested; the host lowers them to its maximum
+memory_mib = 128                    # host maximum 512
+call_timeout_ms = 2000              # host maximum 30 000
 
 [[contributes.decorations]]         # pattern decorations on visible lines
 id = "markers"
@@ -52,17 +88,17 @@ languages = ["*"]                   # language ids or "*"
 id = "insert-todo"
 title = "Insert TODO Comment"
 action = { insert_text = "// TODO: " }        # or { set_editor_theme = "light" }
-description = "Insert a TODO marker"  # format 3, up to 300 characters
-category = "Edit"                   # format 3, palette and menu group
-icon = "edit"                       # format 3, from the built-in icon set
-key = "Ctrl+Alt+T"                  # format 3, default; built-ins and the user's keymap win
-when = ["editor"]                   # format 3: workspace, trusted, editor, selection, explorerFile, explorerFolder
-menus = ["palette", "editorContext"] # format 3: palette, mainMenu, toolbar, editorContext, explorerContext, tabContext
+description = "Insert a TODO marker"
+category = "Edit"
+icon = "edit"
+key = "Ctrl+Alt+T"                  # default; built-ins and the user's keymap win
+when = ["editor"]                   # workspace, trusted, editor, selection, explorerFile, explorerFolder
+menus = ["palette", "editorContext"] # palette, mainMenu, toolbar, editorContext, explorerContext, tabContext
 
-[[contributes.capabilities]]        # format 3: bind a compiled-in provider to a contract
+[[contributes.capabilities]]        # bind a compiled-in provider to a contract
 contract = "sorite.language.tasks"
 version = 3
-provider = "axiom.rust/cargo"
+provider = "sorite.rust/cargo"
 languages = ["rust"]
 
 [[contributes.themes]]              # editor colours over the built-in light/dark base
@@ -76,39 +112,51 @@ syntax = { keyword = "#7a3e9d", comment = "#8a8a8a" }
 id = "mylang"
 name = "MyLang"
 extensions = ["myl"]
-file_names = []
-grammar = "javascript"              # rust | typescript | tsx | javascript
-provider_contract = 1               # format 2: provider contract version
-providers = { project = "axiom.rust/project" }  # format 2, see below
+grammar = "javascript"
+provider_contract = 1
+providers = { project = "sorite.rust/project" }
 
-[[contributes.settings]]            # format 2: typed settings with bounded defaults
-id = "depth"
-title = "Search depth"
-value = { integer = { default = 2, min = 1, max = 5 } }  # or bool / string
+[[contributes.settings]]            # typed settings with bounded defaults
+id = "mode"
+title = "Mode"
+description = "How markers are found"
+scope = "workspace"                 # user | workspace | language
+value = { enum = { default = "fast", values = ["fast", "exact"], labels = ["Fast", "Exact"] } }
+# or bool / integer (min, max) / string (max_length) / list (max_items, max_length)
 ```
 
-### Providers (format 2)
+| Field | Rules |
+|---|---|
+| `activation` | `onStartup` (declarative only), `onLanguage:<id>`, `onCommand:<own command>`, `onView:<qualified view id>`, `onWorkspaceContains:<relative path>` (up to 4 segments; `*` only in the last, matched against one folder's names). Each contributed language and command is also an implicit event. Without `onStartup` nothing activates at start-up |
+| `permissions` | Names from the [permissions table](./platform/extension-platform.md#permissions): `workspace.read`, `process.launch:<tool>`, `network:<host>`, … Each needs a reason of 1 to 200 bytes. `ui.customView` is reserved |
+| `requires` | Up to 16; a plain id, or `{ id, version }` with a semver range |
+| Settings | Integer ranges must hold the default; enumerations have 1 to 64 distinct values with optional labels; lists bound items and length. A settings view is generated from them (`ide_extensions::setting_fields`) |
 
-A language may name one provider per role: `project`, `toolchain`, `semantic`, `tasks`, `debug`, `prediction`, `ai_context`. Values are qualified ids of **providers compiled into the IDE**. A manifest cannot name a program, script or library. An unknown id, a provider that does not offer that role, or a newer `provider_contract` skips that language with a warning; the rest of the extension and other extensions still load. See [language capabilities](./languages.md#providers) for the bundled providers.
+Formats 1 to 3 are upgraded in memory: `engine` becomes `host.api`, no permissions, `onStartup` activation (how they behaved before). Using a field in a format older than the one that introduced it is an error, and format 4 refuses `engine`.
 
-### Capabilities and command metadata (format 3)
+Unknown fields are rejected, so a manifest written for a future runtime (for example with `[runtime]` or a `main` entry point) cannot load with weaker semantics, and nothing in a manifest can claim an origin. Limits: 256 KiB per manifest, 16 levels of nesting, 64 contributions per kind, 32 permissions and activation events, 512-byte patterns (which may not match empty text), 4 KiB strings. Theme keys are listed in [themes and decorations](./theming.md).
 
-Format 3 binds providers to [capability contracts](./contracts.md) by id and version instead of the format 2 `providers` table, and describes commands for every surface (palette, toolbar, context menus, keys). A binding to a contract this build does not implement is shown as unsupported with the reason; a newer version is incompatible. Commands that insert text automatically need an editor.
+### Validation and the schema
 
-Format 1 and 2 manifests load unchanged (format 2 provider tables are read as bindings); using a newer field in an older format is an error.
+`ide_extensions::validate(text)` returns **every** problem with its key path, line and column (the entry point for a future `sorite-ext validate`). The editor also checks `extension.toml` against the bundled JSON Schema `sorite-extension` (completion and hover included). Old `axiom.*` ids are accepted with a warning ([names](../development/naming.md#renamed-extension-provider-and-ai-tool-ids)).
 
-Unknown fields are rejected, so a manifest written for a future runtime (for example with a `main` entry point) cannot load with weaker semantics. Limits: 256 KiB per manifest, 64 contributions per kind, 16 `requires`, 512-byte patterns (which may not match empty text), 4 KiB string settings. Theme keys are listed in [themes and decorations](./theming.md).
+### Providers
 
-## Bundled examples
+A language may name one provider per role: `project`, `toolchain`, `semantic`, `tasks`, `debug`, `prediction`, `ai_context`, through `providers` (format 2) or capability bindings (format 3 and later). Values are qualified ids of **providers compiled into the IDE**. A manifest cannot name a program, script or library. An unknown id, a provider that does not offer that role, or a newer contract skips that language with a warning; the rest of the extension and other extensions still load. See [language capabilities](./languages.md#providers).
+
+## Bundled extensions
+
+All are format 4, built in (trusted, no consent) and active from start-up.
 
 | Extension | Contributes |
 |---|---|
-| `axiom.todo-highlights` | A decoration for TODO/FIXME/HACK and an "Insert TODO Comment" command. |
-| `axiom.solarized` | Solarized light and dark editor themes. |
-| `axiom.rust` | Rust files, highlighting, Cargo project discovery, `cargo` detection, rust-analyzer. |
-| `axiom.csharp` | C# files, solution and project discovery, `dotnet` detection. |
-| `axiom.python` | Python files, project discovery, interpreter choice, Pyright, tasks and debugpy plans. |
+| `sorite.todo-highlights` | A decoration for TODO/FIXME/HACK and an "Insert TODO Comment" command. |
+| `sorite.solarized` | Solarized light and dark editor themes. |
+| `sorite.rust` | Rust files, highlighting, Cargo project discovery, `cargo` detection, rust-analyzer. |
+| `sorite.csharp` | C# files, solution and project discovery, `dotnet` detection. |
+| `sorite.python` | Python files, project discovery, interpreter choice, Pyright, tasks and debugpy plans. |
+| `sorite.java`, `sorite.javascript`, `sorite.cpp` | Their languages, projects, toolchains, servers, tasks and debuggers. |
 
 ## Code-executing extensions (proposed)
 
-Manifests cannot run code. The proposed direction ([ADR 0005](../adr/0005-extension-execution-model.md)) is out-of-process extensions with a versioned protocol, per-extension permissions, user approval and supervision. A separate process gives fault isolation, **not** a security sandbox: until OS-level sandboxing exists, code-executing extensions would run with the user's privileges and must be presented that way. Native dynamic libraries loaded into the IDE process are rejected because of ABI instability and the lack of isolation.
+Manifests cannot run code. The direction ([ADR 0055](../adr/0055-extension-platform.md), [extension platform](./platform/extension-platform.md)) keeps tiers: declared adapters for tools the user installed, then an executable runtime that is not chosen yet. A separate process gives fault isolation, **not** a security sandbox. Native dynamic libraries loaded into the IDE process are rejected (ADR 0042).

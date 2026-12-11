@@ -58,6 +58,16 @@ impl ConfigPaths {
         self.dir.join("extensions")
     }
 
+    /// Extension installations the host identified (PF-013).
+    pub fn extension_installs(&self) -> PathBuf {
+        self.dir.join("extension-installs.toml")
+    }
+
+    /// Permissions the user granted extensions, per workspace (PF-013).
+    pub fn extension_grants(&self) -> PathBuf {
+        self.dir.join("extension-grants.toml")
+    }
+
     pub fn profiles(&self) -> PathBuf {
         self.dir.join("profiles")
     }

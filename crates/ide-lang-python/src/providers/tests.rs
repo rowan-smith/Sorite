@@ -46,7 +46,7 @@ fn projects_packages_and_tests_are_found_statically() {
     let ids: Vec<&str> = projects.iter().map(|p| p.id.as_str()).collect();
     assert_eq!(
         ids,
-        ["axiom.python/project#.", "axiom.python/project#tools/gen"]
+        ["sorite.python/project#.", "sorite.python/project#tools/gen"]
     );
     let shape: Vec<(TargetKind, &str, &str)> = projects[0]
         .targets
@@ -102,8 +102,8 @@ fn fake_venv(dir: &Path, base: &Path, version: &str) -> PathBuf {
 
 fn project(root: &Path, toolchain: Option<PathBuf>) -> ProjectDescriptor {
     ProjectDescriptor {
-        id: "axiom.python/project#.".into(),
-        provider: id("axiom.python/project"),
+        id: "sorite.python/project#.".into(),
+        provider: id("sorite.python/project"),
         root: root.to_path_buf(),
         language: LanguageId::new("python"),
         toolchain,

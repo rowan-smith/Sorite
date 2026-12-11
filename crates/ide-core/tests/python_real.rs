@@ -147,7 +147,7 @@ fn ide(f: &Fixture, trusted: bool) -> Ide {
     ide
 }
 
-const PROJECT: &str = "axiom.python/project#.";
+const PROJECT: &str = "sorite.python/project#.";
 
 fn wait(ide: &mut Ide, what: &str, limit: Duration, mut done: impl FnMut(&Ide) -> bool) {
     let deadline = Instant::now() + limit;

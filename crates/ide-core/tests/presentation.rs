@@ -433,10 +433,7 @@ fn a_contributed_view_gets_only_its_contributors_grants() {
     let before = CALLS.with(std::cell::Cell::get);
     for view in ["acme.views/own", "acme.views/borrowed"] {
         let refused = f.ide.request_view_data(view, None).unwrap_err();
-        assert!(
-            refused.contains("extensions have no permissions"),
-            "{view}: {refused}"
-        );
+        assert!(refused.contains("holds no grant"), "{view}: {refused}");
     }
     assert_eq!(
         CALLS.with(std::cell::Cell::get),
@@ -452,12 +449,18 @@ fn a_contributed_view_gets_only_its_contributors_grants() {
     assert!(wait(&mut f.ide, "test.own", ticket).is_ok());
     // An adapter's entry runs as the adapter's extension.
     assert_eq!(
-        ide_core::presentation::contributor_caller(&Origin::External {
-            adapter: ide_contracts::QualifiedId::parse("acme.adapter/bridge").unwrap(),
-            name: "bridge".into(),
-        }),
+        ide_core::presentation::contributor_caller(
+            &Origin::External {
+                adapter: ide_contracts::QualifiedId::parse("acme.adapter/bridge").unwrap(),
+                name: "bridge".into(),
+            },
+            |_| None
+        ),
         Some(ide_contracts::Caller::Extension(
-            ExtensionId::parse("acme.adapter").unwrap()
+            ide_core::access::InstallId::new(
+                ide_core::presentation::NOT_INSTALLED,
+                ExtensionId::parse("acme.adapter").unwrap()
+            )
         ))
     );
 }

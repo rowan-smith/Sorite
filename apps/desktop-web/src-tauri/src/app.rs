@@ -3177,9 +3177,30 @@ async fn set_extension_enabled(
         id,
         enabled,
     } = args;
+    let wanted = id.clone();
     host.owner
-        .call(&generation, move |o| o.set_extension_enabled(&id, enabled))
-        .await
+        .call(&generation, move |o| {
+            o.set_extension_enabled(&wanted, enabled)
+        })
+        .await?;
+    if !enabled {
+        return Ok(());
+    }
+    // Permissions it asks for are approved here, natively, never by the page.
+    let asked = id.clone();
+    let prompt = host
+        .owner
+        .call(&generation, move |o| Ok(o.extension_consent_prompt(&asked)))
+        .await?;
+    if let Some((title, message)) = prompt {
+        if !confirm(&host, &title, message, "Allow").await? {
+            return Err(BridgeError::Refused(format!("{title}: not allowed")));
+        }
+        host.owner
+            .call(&generation, move |o| o.grant_extension(&id))
+            .await?;
+    }
+    Ok(())
 }
 
 #[tauri::command]

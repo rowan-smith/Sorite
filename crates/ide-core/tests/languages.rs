@@ -190,28 +190,28 @@ fn bundled_languages_are_independent_and_toggle_without_restart() {
     // The legacy format 1 bundled extensions still load beside format 2.
     assert!(
         ide.extensions()
-            .get("axiom.todo-highlights")
+            .get("sorite.todo-highlights")
             .unwrap()
             .is_active()
     );
 
-    ide.set_extension_enabled("axiom.csharp", false).unwrap();
+    ide.set_extension_enabled("sorite.csharp", false).unwrap();
     assert_eq!(language_of(&ide, cs), "plaintext");
     assert_eq!(language_of(&ide, rs), "rust", "others untouched");
     assert_eq!(language_of(&ide, py), "python");
-    ide.set_extension_enabled("axiom.csharp", true).unwrap();
+    ide.set_extension_enabled("sorite.csharp", true).unwrap();
     assert_eq!(language_of(&ide, cs), "csharp", "back without a restart");
 
     ide.syntax_spans(rs, 0..1);
     assert!(ide.wait_for_syntax(Duration::from_secs(10)));
     assert!(!ide.syntax_spans(rs, 0..1).is_empty());
-    ide.set_extension_enabled("axiom.rust", false).unwrap();
+    ide.set_extension_enabled("sorite.rust", false).unwrap();
     assert_eq!(language_of(&ide, rs), "plaintext");
     assert!(
         ide.syntax_spans(rs, 0..1).is_empty(),
         "highlighting removed"
     );
-    ide.set_extension_enabled("axiom.rust", true).unwrap();
+    ide.set_extension_enabled("sorite.rust", true).unwrap();
     ide.syntax_spans(rs, 0..1);
     assert!(ide.wait_for_syntax(Duration::from_secs(10)));
     assert!(
@@ -276,33 +276,33 @@ fn invalid_references_and_conflicts_are_reported_and_isolated() {
     let extra = vec![
         manifest(
             "test.unknown",
-            &language("bad-one", "b1", "project = \"axiom.go/project\""),
+            &language("bad-one", "b1", "project = \"sorite.go/project\""),
         ),
         manifest(
             "test.role",
-            &language("bad-two", "b2", "semantic = \"axiom.rust/project\""),
+            &language("bad-two", "b2", "semantic = \"sorite.rust/project\""),
         ),
         manifest(
             "test.contract",
             &format!(
                 "{}provider_contract = 99\n",
-                language("bad-three", "b3", "project = \"axiom.rust/project\"")
+                language("bad-three", "b3", "project = \"sorite.rust/project\"")
             ),
         ),
         manifest(
             "test.conflict",
-            &language("rusty", "rs", "project = \"axiom.rust/project\""),
+            &language("rusty", "rs", "project = \"sorite.rust/project\""),
         ),
         manifest(
             "test.good",
-            &language("good", "good", "project = \"axiom.python/project\""),
+            &language("good", "good", "project = \"sorite.python/project\""),
         ),
     ];
     let mut ide = ide_with(&f, extra, Vec::new());
     let events = ide.poll(Instant::now());
     let warnings = warnings(&events);
     for expected in [
-        "unknown project provider `axiom.go/project`",
+        "unknown project provider `sorite.go/project`",
         "does not offer semantic",
         "needs provider contract 99",
         "`.rs` is already mapped to `rust`",
@@ -403,7 +403,7 @@ fn project_discovery_is_lazy_mixed_isolated_and_follows_enablement() {
     assert!(!lenses.contains(&"rust-analyzer.runSingle"));
 
     // Disabling a language re-runs discovery without its provider.
-    ide.set_extension_enabled("axiom.python", false).unwrap();
+    ide.set_extension_enabled("sorite.python", false).unwrap();
     assert_eq!(*ide.projects(), ProjectsState::Discovering);
     poll_until(&mut ide, |ide| {
         matches!(ide.projects(), ProjectsState::Ready(_))
@@ -434,7 +434,7 @@ fn root_lookup_uses_only_active_providers() {
     let mut ide = ide_with(&f, Vec::new(), Vec::new());
     let file = f.root.join("svc/src/Program.cs");
     assert_eq!(ide.project_root_for(&file), f.root.join("svc"));
-    ide.set_extension_enabled("axiom.csharp", false).unwrap();
+    ide.set_extension_enabled("sorite.csharp", false).unwrap();
     assert_eq!(ide.project_root_for(&file), f.root.join("svc/src"));
 }
 
@@ -443,7 +443,7 @@ fn dependants_wait_for_disabled_languages_and_settings_follow_activation() {
     let f = fixture(&[]);
     let extra = vec![manifest(
         "test.addon",
-        "requires = [\"axiom.rust\"]\n[[contributes.settings]]\nid = \"depth\"\ntitle = \"Depth\"\nvalue = { integer = { default = 2, min = 1, max = 5 } }\n",
+        "requires = [\"sorite.rust\"]\n[[contributes.settings]]\nid = \"depth\"\ntitle = \"Depth\"\nvalue = { integer = { default = 2, min = 1, max = 5 } }\n",
     )];
     let mut ide = ide_with(&f, extra, Vec::new());
     assert!(ide.extensions().get("test.addon").unwrap().is_active());
@@ -454,7 +454,7 @@ fn dependants_wait_for_disabled_languages_and_settings_follow_activation() {
         .collect();
     assert_eq!(settings, ["test.addon/depth"]);
 
-    ide.set_extension_enabled("axiom.rust", false).unwrap();
+    ide.set_extension_enabled("sorite.rust", false).unwrap();
     assert!(matches!(
         ide.extensions().get("test.addon").unwrap().state,
         ExtensionState::MissingDependency(_)
@@ -463,7 +463,7 @@ fn dependants_wait_for_disabled_languages_and_settings_follow_activation() {
         ide.contributed_settings().is_empty(),
         "unregistered with its extension"
     );
-    ide.set_extension_enabled("axiom.rust", true).unwrap();
+    ide.set_extension_enabled("sorite.rust", true).unwrap();
     assert!(ide.extensions().get("test.addon").unwrap().is_active());
     assert_eq!(ide.contributed_settings().len(), 1);
 }

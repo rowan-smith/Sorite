@@ -12,7 +12,7 @@ A profile is a small set of defaults applied to the same binary and core. It is 
 | `[languages] servers` | `["rust-analyzer"]`, `["*"]`, `[]` | Which language servers may start (still subject to trust). |
 | `[resources]` | `idle_grace_seconds`, `max_running_services`, `max_restarts` | Language-service policy. |
 | `[workspace] excluded_dirs` | `["target"]` | Extra directories hidden in the explorer. |
-| `[extensions] disabled` | `["axiom.solarized"]` | Extensions off unless the user enables them. |
+| `[extensions] disabled` | `["sorite.solarized"]` | Extensions off unless the user enables them. |
 
 Built-in profiles:
 

@@ -29,12 +29,12 @@ Language-specific behaviour lives in **providers**: trusted code compiled into t
 
 | Role | Interface | Bundled providers |
 |---|---|---|
-| Project | Bounded workspace snapshot → `ProjectDescriptor` (id, root, language, targets) | `axiom.rust/project` (Cargo workspaces, see [Rust](#rust)), `axiom.csharp/project` (solutions, see [C#](#c-and-net)), `axiom.python/project` (packages and tests, see [Python](#python)) |
-| Toolchain | → `ToolchainStatus`: found (path, version) or missing (setup guidance); optionally candidates the user can choose from, validation of a choice, and language-server settings for it | `cargo` (with the `rust-toolchain` selection), `dotnet` (with the SDK `global.json` selects), `axiom.python/toolchain` (the interpreter chosen per project), without running them |
-| Semantic | → `SemanticConfig` (server, capabilities) | `axiom.rust/rust-analyzer`, `axiom.csharp/csharp-ls`, `axiom.python/pyright` |
-| Tasks | Project → `TaskDescriptor` (action: build, check, restore, run, test) → `TaskPlan`: typed `Invocation` (program, args, cwd, env) and an `OutputParser` ([tasks](./tasks.md)) | `axiom.rust/cargo`, `axiom.csharp/dotnet`, `axiom.python/tasks` |
-| Debug | `DebugConfig` → `LaunchPlan` (adapter invocation, `adapterID`, the adapter's own launch arguments) | `axiom.rust/lldb-dap`, `axiom.csharp/netcoredbg`, `axiom.python/debugpy` ([debugging](./debugging.md)) |
-| Prediction | Stop (source, paused line, typed locals, limits) → `PredictResult` (values, conditions, unreachable branches, return or failure, or where and why it stops); validates the debugger's values per adapter | `axiom.rust/predict`, `axiom.csharp/predict`, `axiom.python/predict` ([predictive debugging](./prediction.md)) |
+| Project | Bounded workspace snapshot → `ProjectDescriptor` (id, root, language, targets) | `sorite.rust/project` (Cargo workspaces, see [Rust](#rust)), `sorite.csharp/project` (solutions, see [C#](#c-and-net)), `sorite.python/project` (packages and tests, see [Python](#python)) |
+| Toolchain | → `ToolchainStatus`: found (path, version) or missing (setup guidance); optionally candidates the user can choose from, validation of a choice, and language-server settings for it | `cargo` (with the `rust-toolchain` selection), `dotnet` (with the SDK `global.json` selects), `sorite.python/toolchain` (the interpreter chosen per project), without running them |
+| Semantic | → `SemanticConfig` (server, capabilities) | `sorite.rust/rust-analyzer`, `sorite.csharp/csharp-ls`, `sorite.python/pyright` |
+| Tasks | Project → `TaskDescriptor` (action: build, check, restore, run, test) → `TaskPlan`: typed `Invocation` (program, args, cwd, env) and an `OutputParser` ([tasks](./tasks.md)) | `sorite.rust/cargo`, `sorite.csharp/dotnet`, `sorite.python/tasks` |
+| Debug | `DebugConfig` → `LaunchPlan` (adapter invocation, `adapterID`, the adapter's own launch arguments) | `sorite.rust/lldb-dap`, `sorite.csharp/netcoredbg`, `sorite.python/debugpy` ([debugging](./debugging.md)) |
+| Prediction | Stop (source, paused line, typed locals, limits) → `PredictResult` (values, conditions, unreachable branches, return or failure, or where and why it stops); validates the debugger's values per adapter | `sorite.rust/predict`, `sorite.csharp/predict`, `sorite.python/predict` ([predictive debugging](./prediction.md)) |
 | AI context | id reserved | none yet (tasks 008/019) |
 
 Rules every provider follows:

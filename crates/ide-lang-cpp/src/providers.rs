@@ -103,7 +103,7 @@ pub(crate) struct CppProjects {
 impl CppProjects {
     pub(crate) fn new() -> Self {
         Self {
-            id: id("axiom.cpp/project"),
+            id: id("sorite.cpp/project"),
         }
     }
 }
@@ -617,7 +617,7 @@ pub(crate) struct CppToolchain {
 impl CppToolchain {
     pub(crate) fn new() -> Self {
         Self {
-            id: id("axiom.cpp/toolchain"),
+            id: id("sorite.cpp/toolchain"),
         }
     }
 }
@@ -727,7 +727,7 @@ pub(crate) struct Clangd {
 impl Clangd {
     pub(crate) fn new() -> Self {
         Self {
-            id: id("axiom.cpp/clangd"),
+            id: id("sorite.cpp/clangd"),
         }
     }
 }

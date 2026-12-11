@@ -2513,7 +2513,9 @@ impl AxiomApp {
                             match &record.state {
                                 ExtensionState::Enabled
                                 | ExtensionState::Disabled
-                                | ExtensionState::MissingDependency(_) => {
+                                | ExtensionState::MissingDependency(_)
+                                | ExtensionState::NeedsConsent(_)
+                                | ExtensionState::Conflict(_) => {
                                     // A waiting extension is on; it activates
                                     // once what it requires is enabled.
                                     let mut enabled = record.state != ExtensionState::Disabled;
@@ -2524,9 +2526,21 @@ impl AxiomApp {
                                         toggle = Some((record.id.clone(), enabled));
                                     }
                                     ui.weak(&record.id);
-                                    if let ExtensionState::MissingDependency(reason) = &record.state
-                                    {
-                                        ui.colored_label(ui.visuals().warn_fg_color, reason);
+                                    match &record.state {
+                                        ExtensionState::MissingDependency(reason)
+                                        | ExtensionState::Conflict(reason) => {
+                                            ui.colored_label(ui.visuals().warn_fg_color, reason);
+                                        }
+                                        ExtensionState::NeedsConsent(missing) => {
+                                            ui.colored_label(
+                                                ui.visuals().warn_fg_color,
+                                                format!(
+                                                    "Asks for {}; approve it in the main (WebView) frontend",
+                                                    missing.join(", ")
+                                                ),
+                                            );
+                                        }
+                                        _ => {}
                                     }
                                 }
                                 ExtensionState::Incompatible(reason)

@@ -55,7 +55,10 @@ fn cx(caller: Caller) -> CallContext {
 }
 
 fn extension() -> Caller {
-    Caller::Extension(ExtensionId::parse("acme.tool").unwrap())
+    Caller::Extension(ide_core::access::InstallId::new(
+        "local-1",
+        ExtensionId::parse("acme.tool").unwrap(),
+    ))
 }
 
 fn agent() -> Caller {
@@ -206,7 +209,16 @@ fn no_tool_runs_commands_or_controls_the_debugger() {
     // Queries and context sources are never offered as tools.
     let ids: Vec<String> = f.ide.ai_tools().into_iter().map(|t| t.id).collect();
     assert_eq!(ids.len(), 11);
-    assert!(ids.iter().all(|id| id.starts_with("axiom.")));
+    let queries = [
+        "sorite.outline",
+        "sorite.workspace_symbols",
+        "sorite.vcs_status",
+        "sorite.vcs_diff",
+        "sorite.toolchain_snapshot",
+    ];
+    assert!(ids.iter().all(|id| id.starts_with("sorite.")
+        && !id.starts_with("sorite.context.")
+        && !queries.contains(&id.as_str())));
 }
 
 #[test]
@@ -316,9 +328,9 @@ fn access_matrix_follows_the_registered_class() {
 /// Arguments each built-in entry accepts.
 fn valid_args(id: &str) -> Value {
     match id {
-        "axiom.read_range" => json!({"path": "main.rs", "start_line": 1, "end_line": 1}),
-        "axiom.search_text" => json!({"query": "main"}),
-        "axiom.definitions" | "axiom.references" => {
+        "sorite.read_range" => json!({"path": "main.rs", "start_line": 1, "end_line": 1}),
+        "sorite.search_text" => json!({"query": "main"}),
+        "sorite.definitions" | "sorite.references" => {
             json!({"path": "main.rs", "line": 1, "column": 1})
         }
         "sorite.outline" | "sorite.vcs_diff" => json!({"path": "main.rs"}),
@@ -347,7 +359,7 @@ fn queries_answer_through_the_registry() {
     );
     let ticket = f
         .ide
-        .call_capability(&cx(Caller::User), "axiom.list_files", json!({}))
+        .call_capability(&cx(Caller::User), "sorite.list_files", json!({}))
         .unwrap();
     let listing = wait(&mut f.ide, ticket).unwrap();
     assert!(listing.content.contains("main.rs"), "{}", listing.content);
@@ -358,7 +370,7 @@ fn queries_answer_through_the_registry() {
     assert_eq!(unknown.unwrap_err().kind, ToolErrorKind::UnknownTool);
     let invalid = f
         .ide
-        .call_capability(&cx(Caller::User), "axiom.list_files", json!({"x": 1}));
+        .call_capability(&cx(Caller::User), "sorite.list_files", json!({"x": 1}));
     assert_eq!(invalid.unwrap_err().kind, ToolErrorKind::InvalidInput);
 }
 
@@ -574,12 +586,12 @@ fn a_tool_unregistered_mid_run_is_refused_per_call() {
     let (def, input) = tools
         .parse(&ide_core::ai::model::ToolCall {
             id: "1".into(),
-            name: "axiom__project_info__v1".into(),
+            name: "sorite__project_info__v1".into(),
             arguments: json!({}),
         })
         .unwrap();
     let limits = def.limits;
-    f.ide.unregister_capability("axiom.project_info");
+    f.ide.unregister_capability("sorite.project_info");
     let mut state = ide_core::ai_tools::AgentTools::new("p/m");
     let mut session = ToolSession {
         ide: &mut f.ide,

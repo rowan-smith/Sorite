@@ -94,7 +94,7 @@ Settings live in the user config directory (`~/.config/axiom` on Linux; override
 ```toml
 # settings.toml
 profile = "generic"
-theme = "axiom.solarized/dark"
+theme = "sorite.solarized/dark"
 font_size = 14.0
 disabled_extensions = []
 

@@ -1,0 +1,41 @@
+# Bundled C and C++ support. Data only: the providers named here are
+# compiled into the IDE; compilers, CMake, Meson, Make, clangd and the
+# debuggers are programs the user installs.
+manifest_version = 2
+id = "axiom.cpp"
+name = "C and C++"
+version = "0.1.0"
+engine = "^0.1"
+publisher = "axiom"
+description = "C and C++ files, Tree-sitter highlighting, CMake, Meson, Make, compile database and standalone project discovery, GCC/Clang/MSVC selection, configure, build, test and run tasks with compiler, sanitizer and test results, clangd, and LLDB or GDB debugging."
+
+[[contributes.languages]]
+id = "c"
+name = "C"
+extensions = ["c"]
+grammar = "c"
+provider_contract = 3
+
+[contributes.languages.providers]
+project = "axiom.cpp/project"
+toolchain = "axiom.cpp/toolchain"
+semantic = "axiom.cpp/clangd"
+tasks = "axiom.cpp/tasks"
+debug = "axiom.cpp/native-debug"
+
+# `.h` is C++ here: one header extension serves both languages, clangd
+# reads either from the compile database, and C++ highlighting is a
+# superset for headers.
+[[contributes.languages]]
+id = "cpp"
+name = "C++"
+extensions = ["cpp", "cc", "cxx", "c++", "h", "hpp", "hh", "hxx", "ipp", "ixx", "cppm"]
+grammar = "cpp"
+provider_contract = 3
+
+[contributes.languages.providers]
+project = "axiom.cpp/project"
+toolchain = "axiom.cpp/toolchain"
+semantic = "axiom.cpp/clangd"
+tasks = "axiom.cpp/tasks"
+debug = "axiom.cpp/native-debug"

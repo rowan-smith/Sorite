@@ -415,7 +415,7 @@ pub(crate) struct CargoProjects {
 impl CargoProjects {
     pub(crate) fn new() -> Self {
         Self {
-            id: id("axiom.rust/project"),
+            id: id("sorite.rust/project"),
         }
     }
 }
@@ -471,7 +471,7 @@ pub(crate) struct RustToolchain {
 impl RustToolchain {
     pub(crate) fn new() -> Self {
         Self {
-            id: id("axiom.rust/toolchain"),
+            id: id("sorite.rust/toolchain"),
         }
     }
 }
@@ -559,7 +559,7 @@ pub(crate) struct CargoTasks {
 impl CargoTasks {
     pub(crate) fn new() -> Self {
         Self {
-            id: id("axiom.rust/cargo"),
+            id: id("sorite.rust/cargo"),
         }
     }
 }
@@ -996,7 +996,7 @@ pub(crate) struct RustDebug {
 impl RustDebug {
     pub(crate) fn new() -> Self {
         Self {
-            id: id("axiom.rust/lldb-dap"),
+            id: id("sorite.rust/lldb-dap"),
         }
     }
 }
@@ -1350,7 +1350,7 @@ log = { version = "0.4", optional = true }
                 &ToolchainRequest {
                     project: Some(ProjectDescriptor {
                         id: "x".into(),
-                        provider: id("axiom.rust/project"),
+                        provider: id("sorite.rust/project"),
                         root: dir.path().to_path_buf(),
                         language: LanguageId::new("rust"),
                         toolchain: None,

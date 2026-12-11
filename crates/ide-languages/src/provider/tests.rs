@@ -16,14 +16,14 @@ fn refs(pairs: &[(ProviderRole, &str)]) -> BTreeMap<ProviderRole, String> {
 #[test]
 fn provider_ids_are_qualified_and_lowercase() {
     assert_eq!(
-        ProviderId::parse("axiom.rust/project").unwrap().owner(),
-        "axiom.rust"
+        ProviderId::parse("sorite.rust/project").unwrap().owner(),
+        "sorite.rust"
     );
     for bad in [
         "rust",
         "axiom/project",
         "Axiom.rust/x",
-        "axiom.rust/",
+        "sorite.rust/",
         "/usr/bin/cargo",
         "a.b/c/d",
     ] {
@@ -36,17 +36,17 @@ fn references_resolve_only_to_registered_providers_with_that_role() {
     let registry = registry();
     let ok = registry
         .resolve(&refs(&[
-            (ProviderRole::Project, "axiom.rust/project"),
-            (ProviderRole::Semantic, "axiom.rust/rust-analyzer"),
+            (ProviderRole::Project, "sorite.rust/project"),
+            (ProviderRole::Semantic, "sorite.rust/rust-analyzer"),
         ]))
         .unwrap();
     assert_eq!(
         ok.get(ProviderRole::Project).unwrap().as_str(),
-        "axiom.rust/project"
+        "sorite.rust/project"
     );
-    let unknown = registry.resolve(&refs(&[(ProviderRole::Project, "axiom.go/project")]));
+    let unknown = registry.resolve(&refs(&[(ProviderRole::Project, "sorite.go/project")]));
     assert!(matches!(unknown, Err(ProviderError::Invalid(m)) if m.contains("unknown")));
-    let wrong_role = registry.resolve(&refs(&[(ProviderRole::Semantic, "axiom.rust/project")]));
+    let wrong_role = registry.resolve(&refs(&[(ProviderRole::Semantic, "sorite.rust/project")]));
     assert!(matches!(wrong_role, Err(ProviderError::Invalid(m)) if m.contains("does not offer")));
     let not_an_id = registry.resolve(&refs(&[(ProviderRole::Debug, "./run.sh")]));
     assert!(not_an_id.is_err());
@@ -56,7 +56,7 @@ fn references_resolve_only_to_registered_providers_with_that_role() {
 fn duplicate_registration_is_refused() {
     let mut registry = registry();
     let again = registry
-        .get(&ProviderId::parse("axiom.rust/project").unwrap())
+        .get(&ProviderId::parse("sorite.rust/project").unwrap())
         .unwrap()
         .clone();
     assert!(registry.register(again).is_err());
@@ -66,7 +66,7 @@ fn duplicate_registration_is_refused() {
 fn absent_capabilities_are_explicit() {
     let registry = registry();
     let project = registry
-        .get(&ProviderId::parse("axiom.rust/project").unwrap())
+        .get(&ProviderId::parse("sorite.rust/project").unwrap())
         .unwrap();
     let descriptor = ProjectDescriptor {
         id: "x".into(),
@@ -99,7 +99,7 @@ fn absent_capabilities_are_explicit() {
         Err(ProviderError::Unsupported { role: "debug", .. })
     ));
     let semantic = registry
-        .get(&ProviderId::parse("axiom.rust/rust-analyzer").unwrap())
+        .get(&ProviderId::parse("sorite.rust/rust-analyzer").unwrap())
         .unwrap()
         .semantic()
         .unwrap();
@@ -177,12 +177,12 @@ fn discovers_mixed_projects_from_names_only() {
     assert_eq!(
         found,
         [
-            ("axiom.csharp/project#dotnet", "csharp", vec!["App"]),
-            ("axiom.csharp/project#dotnet/App", "csharp", vec!["App"]),
-            ("axiom.python/project#tools/py", "python", vec!["helper"]),
+            ("sorite.csharp/project#dotnet", "csharp", vec!["App"]),
+            ("sorite.csharp/project#dotnet/App", "csharp", vec!["App"]),
+            ("sorite.python/project#tools/py", "python", vec!["helper"]),
             // One project per Cargo workspace; members are its targets
             // (the package itself, then its library).
-            ("axiom.rust/project#.", "rust", vec!["core", "core"]),
+            ("sorite.rust/project#.", "rust", vec!["core", "core"]),
         ]
     );
     let sln = &report.projects[0].targets[0];
@@ -355,7 +355,7 @@ fn toolchains_come_only_from_the_resolved_tools() {
 
     let registry = registry();
     let toolchain = registry
-        .get(&ProviderId::parse("axiom.csharp/toolchain").unwrap())
+        .get(&ProviderId::parse("sorite.csharp/toolchain").unwrap())
         .unwrap();
     let request = |tools| ToolchainRequest {
         project: None,
@@ -427,7 +427,7 @@ fn registrations_carry_headers_and_unsupported_versions_are_refused() {
     assert!(
         headers
             .iter()
-            .any(|h| h.id.to_string() == "axiom.rust/project")
+            .any(|h| h.id.to_string() == "sorite.rust/project")
     );
     for (minor_or_major, contract) in [
         (

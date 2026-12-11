@@ -586,7 +586,7 @@ fn a_python_interpreter_is_chosen_from_the_tasks_panel() {
     frames(&mut h, 2);
     h.get_by_label(".venv (Python 3.13.1)").click();
     frames(&mut h, 3);
-    let project = "axiom.python/project#.";
+    let project = "sorite.python/project#.";
     assert_eq!(
         h.state().ide.selected_toolchain(project),
         Some(python.as_path())
@@ -1621,7 +1621,7 @@ fn the_agent_plans_reads_proposes_for_review_and_stops_on_request() {
         ),
         Reply::Tool(Box::new(|_| {
             (
-                "axiom__read_range__v1".into(),
+                "sorite__read_range__v1".into(),
                 serde_json::json!({"path": "src/util.rs", "start_line": 1, "end_line": 1}),
             )
         })),
@@ -1634,7 +1634,7 @@ fn the_agent_plans_reads_proposes_for_review_and_stops_on_request() {
                 .unwrap()
                 .to_owned();
             (
-                "axiom__propose_edit__v1".into(),
+                "sorite__propose_edit__v1".into(),
                 serde_json::json!({"explanation": "rename", "changes": [{"path": "src/util.rs",
                     "revision": revision, "edits": [{"start_line": 1, "end_line": 1,
                     "old_text": "pub fn old() {}\n", "new_text": "pub fn renamed() {}\n"}]}]}),
@@ -1672,7 +1672,7 @@ fn the_agent_plans_reads_proposes_for_review_and_stops_on_request() {
     wait_until(&mut h, "the proposal", |app| {
         agent_state(app) == "waiting for proposal review"
     });
-    assert!(ai.requests.lock().unwrap()[1].contains("axiom__run_task__v1"));
+    assert!(ai.requests.lock().unwrap()[1].contains("sorite__run_task__v1"));
     h.get_by_label("Review proposal").click();
     wait_until(&mut h, "the review", |app| {
         matches!(app.dialog, Some(Dialog::Review(_)))
@@ -1704,7 +1704,7 @@ fn the_agent_plans_reads_proposes_for_review_and_stops_on_request() {
         .iter()
         .map(|a| a.tool.clone())
         .collect();
-    assert_eq!(audit, vec!["axiom.read_range@1", "axiom.propose_edit@1"]);
+    assert_eq!(audit, vec!["sorite.read_range@1", "sorite.propose_edit@1"]);
 
     // A second run, stopped while the model is answering.
     h.get_by_label("New run").click();

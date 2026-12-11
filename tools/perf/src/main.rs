@@ -471,12 +471,12 @@ fn main() -> Result<(), String> {
     for (name, tool, args) in [
         (
             "agent_list_files_workspace",
-            "axiom__list_files__v1",
+            "sorite__list_files__v1",
             json!({}),
         ),
         (
             "agent_search_text_no_match",
-            "axiom__search_text__v1",
+            "sorite__search_text__v1",
             json!({"query": "no_such_text_anywhere"}),
         ),
     ] {

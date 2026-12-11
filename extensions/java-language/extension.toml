@@ -1,13 +1,18 @@
 # Bundled Java support. Data only: the providers named here are compiled
 # into the IDE; the JDK, Maven, Gradle and JDT LS are programs the user
 # installs.
-manifest_version = 2
-id = "axiom.java"
+manifest_version = 4
+id = "sorite.java"
 name = "Java"
 version = "0.1.0"
-engine = "^0.1"
-publisher = "axiom"
+publisher = "sorite"
 description = "Java files, Tree-sitter highlighting, Maven, Gradle and standalone project discovery, JDK selection, build, run and test tasks with JUnit results, and Eclipse JDT Language Server."
+
+# Built in: active from start-up, as before format 4. Data only.
+activation = ["onStartup"]
+
+[host]
+api = "^0.1"
 
 [[contributes.languages]]
 id = "java"
@@ -17,7 +22,7 @@ grammar = "java"
 provider_contract = 3
 
 [contributes.languages.providers]
-project = "axiom.java/project"
-toolchain = "axiom.java/toolchain"
-semantic = "axiom.java/jdtls"
-tasks = "axiom.java/tasks"
+project = "sorite.java/project"
+toolchain = "sorite.java/toolchain"
+semantic = "sorite.java/jdtls"
+tasks = "sorite.java/tasks"
