@@ -56,6 +56,131 @@ struct TabDrag {
     doc: DocumentId,
 }
 
+/// The tab menu: the same items wherever an open editor is listed (the
+/// tab strip, Open Files).
+fn tab_menu(
+    ui: &mut egui::Ui,
+    group: usize,
+    doc: DocumentId,
+    pinned: bool,
+    actions: &mut Vec<TabAction>,
+) {
+    if ui.button(if pinned { "Unpin" } else { "Pin" }).clicked() {
+        actions.push(TabAction::Pin(group, doc, !pinned));
+        ui.close();
+    }
+    if ui.button("Split Right").clicked() {
+        actions.push(TabAction::Split(doc));
+        ui.close();
+    }
+    if ui.button("Close").clicked() {
+        actions.push(TabAction::Close(group, doc));
+        ui.close();
+    }
+}
+
+/// What an editor tab shows.
+struct EditorTab {
+    name: String,
+    pinned: bool,
+    dirty: bool,
+    selected: bool,
+}
+
+/// An editor tab as the prototype draws it: `height` high, the pin, the
+/// name, and a close button that shows a dot while the file has unsaved
+/// changes and the tab is not hovered; the selected tab has the editor's
+/// background and an accent line on top. Returns the tab's response and
+/// whether its close button was pressed.
+fn editor_tab(
+    ui: &mut egui::Ui,
+    labels: &mut Labels,
+    tab: &EditorTab,
+    height: f32,
+) -> (egui::Response, bool) {
+    let t = style::tokens(ui.ctx());
+    let c = style::colors(ui.ctx());
+    let color = if tab.selected { c.strong } else { c.muted };
+    let icon = t.sizes.icon;
+    let close_side = icon + t.spacing.s;
+    let pin = if tab.pinned { icon + t.spacing.s } else { 0.0 };
+    // The whole tab is at most `max_tab` wide: the name is cut first.
+    let chrome = t.spacing.l + pin + t.spacing.m + close_side + t.spacing.m;
+    let label = labels.lay(
+        ui.ctx(),
+        &tab.name,
+        color,
+        (t.sizes.max_tab - chrome).max(icon),
+    );
+    let text = Labels::size(ui.ctx(), &label);
+    let width = chrome + text.x;
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(width, height), Sense::click_and_drag());
+    let a11y = format!(
+        "{}{}{}",
+        tab.name,
+        if tab.dirty { ", modified" } else { "" },
+        if tab.pinned { ", pinned" } else { "" }
+    );
+    response.widget_info(|| WidgetInfo::labeled(Role::Tab, true, &a11y));
+    components::mark_selected(ui, &response, tab.selected);
+    let painter = ui.painter();
+    if tab.selected {
+        painter.rect_filled(rect, 0.0, c.editor);
+        let top =
+            egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), 2.0 * t.shape.border));
+        painter.rect_filled(top, 0.0, c.accent);
+    } else if response.hovered() {
+        painter.rect_filled(rect, 0.0, c.hover);
+    }
+    painter.line_segment(
+        [rect.right_top(), rect.right_bottom()],
+        egui::Stroke::new(t.shape.border, c.border),
+    );
+    if response.has_focus() {
+        components::focus_ring(ui, rect, &response);
+    }
+    let mut x = rect.left() + t.spacing.l;
+    if tab.pinned {
+        let at = egui::Rect::from_min_size(
+            egui::pos2(x, rect.center().y - icon / 2.0),
+            egui::vec2(icon, icon),
+        );
+        icons::paint(ui.painter(), at, Icon::Pin, c.muted);
+        x += pin;
+    }
+    labels.paint(
+        ui.painter(),
+        egui::pos2(x, rect.center().y - text.y / 2.0),
+        &label,
+    );
+    let close_rect = egui::Rect::from_center_size(
+        egui::pos2(
+            rect.right() - t.spacing.m - close_side / 2.0,
+            rect.center().y,
+        ),
+        egui::vec2(close_side, close_side),
+    );
+    let close_id = response.id.with("close");
+    let close = ui.interact(close_rect, close_id, Sense::click());
+    let name = format!("Close {}", tab.name);
+    close.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+    let over = close.hovered() || response.hovered();
+    if close.hovered() {
+        ui.painter()
+            .rect_filled(close_rect, style::radius(t.shape.radius), c.hover);
+    }
+    let glyph =
+        egui::Rect::from_center_size(close_rect.center(), egui::Vec2::splat(icon - t.spacing.s));
+    if tab.dirty && !over {
+        ui.painter()
+            .circle_filled(close_rect.center(), t.spacing.s, color);
+    } else if over || tab.selected || tab.dirty {
+        icons::paint(ui.painter(), glyph, Icon::Close, c.muted);
+    }
+    (response, close.clicked())
+}
+
 /// What a tab strip asks for.
 enum TabAction {
     Activate(usize, DocumentId),
@@ -250,7 +375,7 @@ impl AxiomApp {
             sizes.editor_min_width,
         );
         let fit_bottom = ide_workbench::model::components::fit_dock(
-            room.height() - sizes.editor_tabs,
+            room.height() - sizes.editor_tabs - sizes.breadcrumbs,
             layout.panel_height as f32,
             sizes.dock_min,
             sizes.editor_min_height,
@@ -829,6 +954,7 @@ impl AxiomApp {
         let width = area.width() / count as f32;
         let mut actions = Vec::new();
         let mut panes = Vec::new();
+        let mut reveal = None;
         for g in 0..count {
             let rect = egui::Rect::from_min_size(
                 egui::pos2(area.min.x + width * g as f32, area.min.y),
@@ -841,95 +967,182 @@ impl AxiomApp {
                     .layout(egui::Layout::top_down(egui::Align::Min)),
             );
             actions.extend(self.tab_strip(&mut gui, g));
-            gui.separator();
+            if let Some(doc) = self.shell.groups.groups[g].active
+                && let Some(key) = self.breadcrumb_row(&mut gui, doc)
+            {
+                reveal = Some(key);
+            }
             panes.push((g, gui.available_rect_before_wrap()));
         }
         for action in actions {
             self.tab_action(action);
         }
+        if let Some(key) = reveal {
+            // A place in the breadcrumbs: shown in the Project tool window.
+            self.shell.show_view("explorer");
+            if key.rel.is_empty()
+                && self.explorer.view() != ide_workbench::model::explorer::View::Files
+            {
+                self.explorer
+                    .set_view(ide_workbench::model::explorer::View::Files);
+            }
+            let multi = self.ide.roots().len() > 1;
+            self.explorer.reveal(key, multi);
+        }
         panes
+    }
+
+    /// The breadcrumb row of `doc` (UI-007): its places from the
+    /// workspace folder down. Returns a place that was chosen.
+    fn breadcrumb_row(&mut self, ui: &mut egui::Ui, doc: DocumentId) -> Option<TreeKey> {
+        use ide_workbench::model::breadcrumbs::{CrumbKind, breadcrumbs};
+        let d = self.ide.document(doc)?;
+        let crumbs = breadcrumbs(&self.ide, &d.path, d.untitled);
+        let t = style::tokens(ui.ctx());
+        let c = style::colors(ui.ctx());
+        let width = ui.available_width();
+        let (rect, _) =
+            ui.allocate_exact_size(egui::vec2(width, t.sizes.breadcrumbs), Sense::hover());
+        ui.painter().line_segment(
+            [rect.left_bottom(), rect.right_bottom()],
+            egui::Stroke::new(t.shape.border, c.border),
+        );
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(rect.shrink2(egui::vec2(t.spacing.l, 0.0)))
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        child.spacing_mut().item_spacing.x = t.spacing.s;
+        let mut chosen = None;
+        let icon = t.sizes.icon;
+        for (i, crumb) in crumbs.iter().enumerate() {
+            if i > 0 {
+                let (at, _) = child.allocate_exact_size(egui::vec2(icon, icon), Sense::hover());
+                icons::paint(child.painter(), at, Icon::Chevron, c.muted);
+            }
+            let glyph = match crumb.kind {
+                CrumbKind::Root => Some(Icon::Layers),
+                CrumbKind::Project => Some(Icon::Box),
+                CrumbKind::File => Some(Icon::File),
+                CrumbKind::Folder | CrumbKind::Elided => None,
+            };
+            if let Some(glyph) = glyph {
+                let (at, _) = child.allocate_exact_size(egui::vec2(icon, icon), Sense::hover());
+                let tint = if crumb.kind == CrumbKind::File {
+                    c.text
+                } else {
+                    c.muted
+                };
+                icons::paint(child.painter(), at, glyph, tint);
+            }
+            let color = if crumb.kind == CrumbKind::File {
+                c.text
+            } else {
+                c.muted
+            };
+            let room = child.available_width().max(t.spacing.m);
+            let label = self.labels.lay(child.ctx(), &crumb.label, color, room);
+            let size = Labels::size(child.ctx(), &label);
+            let sense = if crumb.key.is_some() {
+                Sense::click()
+            } else {
+                Sense::hover()
+            };
+            let (at, response) = child.allocate_exact_size(size, sense);
+            if response.hovered() && crumb.key.is_some() {
+                child.painter().rect_filled(
+                    at.expand(t.spacing.xs),
+                    style::radius(t.shape.radius),
+                    c.hover,
+                );
+            }
+            self.labels.paint(child.painter(), at.min, &label);
+            let name = match crumb.kind {
+                CrumbKind::Elided => "More folders".to_string(),
+                _ => crumb.label.clone(),
+            };
+            let enabled = crumb.key.is_some();
+            response.widget_info(|| WidgetInfo::labeled(Role::Link, enabled, &name));
+            if response.clicked() {
+                chosen = crumb.key.clone();
+            }
+        }
+        chosen
     }
 
     fn tab_strip(&mut self, ui: &mut egui::Ui, group: usize) -> Vec<TabAction> {
         let mut actions = Vec::new();
         let g = self.shell.groups.groups[group].clone();
-        ui.horizontal(|ui| {
-            egui::ScrollArea::horizontal()
-                .id_salt(("tabs", group))
-                .max_width(ui.available_width() - crate::style::sizes(ui.ctx()).icon_button)
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        for doc in &g.tabs {
-                            let Some(d) = self.ide.document(*doc) else {
-                                continue;
-                            };
-                            let pinned = g.pinned.contains(doc);
-                            let dirty = d.is_dirty();
-                            let name = d.file_name();
-                            let path = d.path.display().to_string();
-                            let selected = g.active == Some(*doc);
-                            let label = format!(
-                                "{name}{}{}",
-                                if pinned { " (pinned)" } else { "" },
-                                if dirty { " •" } else { "" }
-                            );
-                            let a11y = format!(
-                                "{name}{}{}",
-                                if dirty { ", modified" } else { "" },
-                                if pinned { ", pinned" } else { "" }
-                            );
-                            let labels = &mut self.labels;
-                            let response = tab_widget(
-                                ui,
-                                Some(&mut *labels),
-                                &label,
-                                &a11y,
-                                selected,
-                                Sense::click_and_drag(),
-                            );
-                            let response = response.on_hover_ui(|ui| {
-                                labels.show(ui, &path, ui.visuals().text_color());
-                            });
-                            if response.drag_started() {
-                                response.dnd_set_drag_payload(TabDrag { group, doc: *doc });
-                            }
-                            if let Some(drag) = response.dnd_release_payload::<TabDrag>() {
-                                if drag.group == group {
-                                    actions.push(TabAction::Reorder(group, drag.doc, *doc));
-                                } else {
-                                    let at = g.tabs.iter().position(|t| t == doc);
-                                    actions.push(TabAction::Move(*drag, group, at));
-                                }
-                            }
-                            if response.clicked() {
-                                actions.push(TabAction::Activate(group, *doc));
-                            }
-                            if response.middle_clicked() {
-                                actions.push(TabAction::Close(group, *doc));
-                            }
-                            components::context_menu(ui, &response, |ui| {
-                                if ui.button(if pinned { "Unpin" } else { "Pin" }).clicked() {
-                                    actions.push(TabAction::Pin(group, *doc, !pinned));
-                                    ui.close();
-                                }
-                                if ui.button("Split Right").clicked() {
-                                    actions.push(TabAction::Split(*doc));
-                                    ui.close();
-                                }
-                                if ui.button("Close").clicked() {
-                                    actions.push(TabAction::Close(group, *doc));
-                                    ui.close();
-                                }
-                            });
-                            let close = icons::button(ui, Icon::Close, &format!("Close {name}"));
-                            if close.clicked() {
-                                actions.push(TabAction::Close(group, *doc));
+        let t = style::tokens(ui.ctx());
+        let c = style::colors(ui.ctx());
+        let height = t.sizes.editor_tabs;
+        let (strip, _) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), height), Sense::hover());
+        ui.painter().rect_filled(strip, 0.0, c.panel);
+        ui.painter().line_segment(
+            [strip.left_bottom(), strip.right_bottom()],
+            egui::Stroke::new(t.shape.border, c.border),
+        );
+        let mut ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(strip)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        let ui = &mut ui;
+        ui.spacing_mut().item_spacing.x = 0.0;
+        egui::ScrollArea::horizontal()
+            .id_salt(("tabs", group))
+            .max_width(ui.available_width() - t.sizes.icon_button - t.spacing.m)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    for doc in &g.tabs {
+                        let Some(d) = self.ide.document(*doc) else {
+                            continue;
+                        };
+                        let tab = EditorTab {
+                            name: d.file_name(),
+                            pinned: g.pinned.contains(doc),
+                            dirty: d.is_dirty(),
+                            selected: g.active == Some(*doc),
+                        };
+                        let path = d.path.display().to_string();
+                        let (response, close) = editor_tab(ui, &mut self.labels, &tab, height);
+                        let labels = &mut self.labels;
+                        let response = response.on_hover_ui(|ui| {
+                            labels.show(ui, &path, ui.visuals().text_color());
+                        });
+                        if response.drag_started() {
+                            response.dnd_set_drag_payload(TabDrag { group, doc: *doc });
+                        }
+                        if let Some(drag) = response.dnd_release_payload::<TabDrag>() {
+                            if drag.group == group {
+                                actions.push(TabAction::Reorder(group, drag.doc, *doc));
+                            } else {
+                                let at = g.tabs.iter().position(|t| t == doc);
+                                actions.push(TabAction::Move(*drag, group, at));
                             }
                         }
-                    });
+                        if close {
+                            actions.push(TabAction::Close(group, *doc));
+                        } else if response.clicked() {
+                            actions.push(TabAction::Activate(group, *doc));
+                        }
+                        if response.middle_clicked() {
+                            actions.push(TabAction::Close(group, *doc));
+                        }
+                        let pinned = tab.pinned;
+                        components::context_menu(ui, &response, |ui| {
+                            tab_menu(ui, group, *doc, pinned, &mut actions);
+                        });
+                    }
                 });
-            // Every tab, also those scrolled out of sight.
-            let all = egui::containers::menu::MenuButton::new("Tabs").ui(ui, |ui| {
+            });
+        // Every tab, also those scrolled out of sight.
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add_space(t.spacing.s);
+            let all = icons::button(ui, Icon::Down, "Open editors");
+            egui::Popup::menu(&all).show(|ui| {
                 for doc in &g.tabs {
                     if let Some(d) = self.ide.document(*doc)
                         && ui.button(d.file_name()).clicked()
@@ -939,8 +1152,6 @@ impl AxiomApp {
                     }
                 }
             });
-            all.0
-                .widget_info(|| WidgetInfo::labeled(Role::Button, true, "Open editors"));
             // Dropped past the last tab: move to the end of this group.
             let rest = ui.allocate_response(ui.available_size(), Sense::hover());
             if let Some(drag) = rest.dnd_release_payload::<TabDrag>()

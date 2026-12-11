@@ -124,6 +124,7 @@ fn page() -> String {
         ("left_panel", z.left_panel),
         ("right_panel", z.right_panel),
         ("editor_tabs", z.editor_tabs),
+        ("breadcrumbs", z.breadcrumbs),
         ("bottom_dock", z.bottom_dock),
         ("status_bar", z.status_bar),
         ("panel_header", z.panel_header),

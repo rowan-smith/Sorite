@@ -80,6 +80,7 @@ Default logical sizes (unified UI U4): starting points, not constraints. Both th
 | `left_panel` | 260 |
 | `right_panel` | 305 |
 | `editor_tabs` | 36 |
+| `breadcrumbs` | 28 |
 | `bottom_dock` | 230 |
 | `status_bar` | 24 |
 | `panel_header` | 38 |

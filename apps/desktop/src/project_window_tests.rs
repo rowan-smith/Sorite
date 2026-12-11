@@ -162,3 +162,46 @@ fn follow_selects_the_active_file_and_open_files_lists_the_tabs() {
             .is_none()
     );
 }
+
+/// The editor's breadcrumbs name the file's places; choosing a folder
+/// shows it in the Project tool window. Tabs are the strip's height and
+/// mark unsaved changes in their name.
+#[test]
+fn breadcrumbs_reveal_places_and_tabs_mark_changes() {
+    let ws = workspace();
+    let mut h = opened(&ws);
+    let file = ws.path("src/util/mod.rs");
+    h.state_mut().open_file(&file);
+    let deadline = std::time::Instant::now() + super::kit::WAIT;
+    while h.query_by_role_and_label(Role::Link, "mod.rs").is_none() {
+        assert!(std::time::Instant::now() < deadline, "no breadcrumbs");
+        h.step();
+    }
+    for place in ["project", "src", "util", "mod.rs"] {
+        h.get_by_role_and_label(Role::Link, place);
+    }
+    // Collapse everything, then choose `util` in the breadcrumbs.
+    h.state_mut().explorer.collapse_all();
+    frames(&mut h, 2);
+    assert!(h.query_by_role_and_label(Role::TreeItem, "util").is_none());
+    h.get_by_role_and_label(Role::Link, "util").click();
+    wait_for_row(&mut h, "util");
+    assert!(h.get_by_role_and_label(Role::TreeItem, "util").is_focused());
+    let tab = h.get_by_role_and_label(Role::Tab, "mod.rs");
+    assert_eq!(
+        tab.rect().height(),
+        ide_workbench::model::tokens::sorite_dark()
+            .sizes
+            .editor_tabs
+    );
+    // An unsaved change is in the tab's name.
+    h.get_by_label("Editor: mod.rs").click();
+    frames(&mut h, 2);
+    h.get_by_label("Editor: mod.rs").type_text("x");
+    frames(&mut h, 3);
+    assert!(
+        h.state().ide.documents().any(|d| d.is_dirty()),
+        "the text reached the editor"
+    );
+    h.get_by_role_and_label(Role::Tab, "mod.rs, modified");
+}
