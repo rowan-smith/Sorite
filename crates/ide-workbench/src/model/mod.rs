@@ -33,6 +33,7 @@ pub mod palette;
 pub mod resources;
 pub mod roots;
 pub mod run;
+pub mod semantics;
 pub mod service;
 pub mod shell;
 pub mod snippets;
