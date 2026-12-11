@@ -21,6 +21,8 @@ pub enum ToolKind {
     FormatterOrLinter,
     Profiler,
     VcsClient,
+    /// Reads compiled code back into source (Phase 3 022).
+    Decompiler,
 }
 
 impl ToolKind {
@@ -36,6 +38,7 @@ impl ToolKind {
             Self::FormatterOrLinter => "formatter or linter",
             Self::Profiler => "profiler",
             Self::VcsClient => "version control client",
+            Self::Decompiler => "decompiler",
         }
     }
 }

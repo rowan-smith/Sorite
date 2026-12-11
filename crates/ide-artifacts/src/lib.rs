@@ -23,6 +23,7 @@ mod registry;
 use std::fmt;
 
 pub use archive_provider::ArchiveProvider;
+pub use ide_contracts::CancelToken;
 pub use model::*;
 pub use registry::{Refusal, Registration, Registry};
 
@@ -39,6 +40,13 @@ pub trait ArtifactProvider: Send + Sync + fmt::Debug {
     /// Whether this provider reads the artifact, from its name and first
     /// bytes.
     fn sniff(&self, probe: &Probe<'_>) -> bool;
+    /// Names of files beside the artifact to read with it (for example
+    /// `Lib.pdb` for `Lib.dll`). At most four are read; missing ones are
+    /// skipped.
+    fn companions(&self, name: &str) -> Vec<String> {
+        let _ = name;
+        Vec::new()
+    }
     fn inspect(&self, input: &ArtifactInput, budget: &Budget) -> Result<Inspection, ArtifactError>;
     /// One virtual document named by a key from the inspection.
     fn document(

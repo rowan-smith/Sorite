@@ -25,10 +25,7 @@ fn zip(members: &[(&str, &[u8])]) -> Vec<u8> {
 }
 
 fn input(name: &str, bytes: Vec<u8>) -> ArtifactInput {
-    ArtifactInput {
-        name: name.into(),
-        bytes: Arc::from(bytes),
-    }
+    ArtifactInput::new(name, Arc::<[u8]>::from(bytes))
 }
 
 fn budget(limits: Limits) -> Budget {

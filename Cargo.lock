@@ -1959,6 +1959,7 @@ dependencies = [
  "flate2",
  "globset",
  "ide-ai",
+ "ide-artifacts",
  "ide-contracts",
  "ide-core",
  "ide-debug",
@@ -1983,6 +1984,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "toml",
+ "zip",
 ]
 
 [[package]]
@@ -2046,6 +2048,8 @@ dependencies = [
 name = "ide-lang-dotnet"
 version = "0.1.0"
 dependencies = [
+ "flate2",
+ "ide-artifacts",
  "ide-language-api",
  "ide-toolchains",
  "roxmltree",
@@ -2059,6 +2063,7 @@ dependencies = [
 name = "ide-lang-java"
 version = "0.1.0"
 dependencies = [
+ "ide-artifacts",
  "ide-language-api",
  "ide-toolchains",
  "regex",
@@ -2128,6 +2133,7 @@ name = "ide-languages"
 version = "0.1.0"
 dependencies = [
  "crossbeam-channel",
+ "ide-artifacts",
  "ide-contracts",
  "ide-lang-cpp",
  "ide-lang-dotnet",

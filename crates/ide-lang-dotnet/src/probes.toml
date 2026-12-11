@@ -129,6 +129,19 @@ origin = { package-manager = "dotnet tool" }
 roots = ["~/.dotnet/tools"]
 bin = "."
 
+# ILSpy's command-line decompiler (MIT), installed by the user with
+# `dotnet tool install --global ilspycmd`. Used for decompiled C# of
+# inspected assemblies (Phase 3 022).
+[[tool]]
+id = "ilspycmd"
+kind = "decompiler"
+executables = ["ilspycmd"]
+
+[[tool.location]]
+origin = { package-manager = "dotnet tool" }
+roots = ["~/.dotnet/tools"]
+bin = "."
+
 [[tool]]
 id = "netcoredbg"
 kind = "debug-adapter"

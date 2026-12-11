@@ -25,6 +25,28 @@ pub const INSPECT_ACCESS: AccessClass = AccessClass::Query(Sensitivity::Content)
 pub struct ArtifactInput {
     pub name: String,
     pub bytes: Arc<[u8]>,
+    /// Files beside the artifact that the provider asked for
+    /// ([`crate::ArtifactProvider::companions`]), by name, when they exist
+    /// (for example a `.pdb` beside a `.dll`). Read by the host within the
+    /// same limits.
+    pub companions: Vec<(String, Arc<[u8]>)>,
+}
+
+impl ArtifactInput {
+    pub fn new(name: impl Into<String>, bytes: impl Into<Arc<[u8]>>) -> Self {
+        Self {
+            name: name.into(),
+            bytes: bytes.into(),
+            companions: Vec::new(),
+        }
+    }
+
+    pub fn companion(&self, name: &str) -> Option<&Arc<[u8]>> {
+        self.companions
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, b)| b)
+    }
 }
 
 /// The start of an artifact, for choosing a provider without reading all
@@ -122,6 +144,11 @@ impl Budget {
         Ok(())
     }
 
+    /// Time left before the deadline (zero once it has passed).
+    pub fn remaining(&self) -> std::time::Duration {
+        self.deadline.saturating_duration_since(Instant::now())
+    }
+
     pub fn cancel_token(&self) -> &CancelToken {
         &self.cancel
     }
@@ -189,6 +216,43 @@ pub struct DocumentEntry {
     pub key: String,
     pub title: String,
     pub provenance: Provenance,
+    /// Made by an external tool rather than by the provider: the host
+    /// finds, supervises and bounds it (never the provider).
+    pub tool: Option<ToolRequest>,
+}
+
+/// An external tool run by the host on the artifact to make a document
+/// (for example a decompiler). The host resolves `tool` through the shared
+/// toolchain service, copies the artifact to a private temporary folder,
+/// runs the tool there with a deadline and bounded output, and shows its
+/// standard output.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolRequest {
+    /// The tool id known to the toolchain probes (`ilspycmd`).
+    pub tool: String,
+    pub args: Vec<ToolArg>,
+    /// Language of the output, for highlighting.
+    pub language: Option<String>,
+    /// Shown when the tool is not installed: what it is and how to get it.
+    pub missing: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToolArg {
+    Text(String),
+    /// The path of the temporary copy of the artifact.
+    Input,
+}
+
+/// A source line and the virtual document line made from it, for going
+/// from source to compiled code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceAnchor {
+    /// The source path as recorded at build time.
+    pub path: String,
+    pub line: u32,
+    pub document: String,
+    pub document_line: u32,
 }
 
 /// What one inspection found.
@@ -203,6 +267,8 @@ pub struct Inspection {
     pub documents: Vec<DocumentEntry>,
     /// Problems found and skipped (for example an unsupported entry).
     pub warnings: Vec<String>,
+    /// Source lines and where they appear (bounded like mappings).
+    pub anchors: Vec<SourceAnchor>,
     /// A limit was reached: the lists are incomplete.
     pub truncated: bool,
 }
@@ -278,6 +344,12 @@ impl Inspection {
     /// Refuse a result larger than the limits allow (a provider is checked,
     /// not trusted).
     pub fn check(&self, limits: &Limits) -> Result<(), ArtifactError> {
+        if self.anchors.len() > limits.max_mappings {
+            return Err(ArtifactError::Provider(format!(
+                "the result has {} source anchors, more than allowed",
+                self.anchors.len()
+            )));
+        }
         let items = self.nodes.len() + self.symbols.len() + self.documents.len();
         if items > limits.max_items.saturating_mul(3) || self.summary.len() > limits.max_items {
             return Err(ArtifactError::Provider(format!(

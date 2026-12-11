@@ -4,8 +4,8 @@ use super::{ContractVersion, DocumentId, ExecutionTarget, RootId};
 
 /// Version of the invalidation vocabulary. 1.1 added `Toolchains`,
 /// `Output` and `RegistryKind::OutputChannels` (PF-011); 1.2 added
-/// `Notifications` (NF-R8); 1.3 added `RunConfigurations` (Phase 3 018); 1.4 added `Appearance` (NF-R13).
-pub const INVALIDATION_VERSION: ContractVersion = ContractVersion::new(1, 4);
+/// `Notifications` (NF-R8); 1.3 added `RunConfigurations` (Phase 3 018); 1.4 added `Appearance` (NF-R13); 1.5 added `Artifacts` (Phase 3 021).
+pub const INVALIDATION_VERSION: ContractVersion = ContractVersion::new(1, 5);
 
 /// Longest output channel id an `Output` value carries.
 pub const MAX_CHANNEL_ID: usize = 128;
@@ -85,6 +85,9 @@ pub enum Invalidation {
     Appearance {
         slot: Option<crate::appearance::Slot>,
     },
+    /// Open artifacts, their inspections or virtual documents changed, or
+    /// one became stale (since 1.5).
+    Artifacts,
 }
 
 /// Which registry changed.

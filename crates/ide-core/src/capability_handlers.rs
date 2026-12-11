@@ -515,6 +515,14 @@ fn context_sources() -> Vec<Capability> {
             Ide::no_estimate,
         ),
         source(
+            "sorite.context.artifact",
+            "An inspected compiled artifact or one of its virtual documents.",
+            Content,
+            2,
+            Ide::artifact_source,
+            Ide::no_estimate,
+        ),
+        source(
             "sorite.context.debugger",
             "The paused debugger's state.",
             Debugger,
