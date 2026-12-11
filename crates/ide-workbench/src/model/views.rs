@@ -71,6 +71,7 @@ const fn view(id: &'static str, title: &'static str, dock: Dock, bar: bool) -> V
 pub const VIEWS: &[ViewDef] = &[
     view("explorer", "Project", Dock::Left, true),
     view("search", "Search", Dock::Left, true),
+    view("vcs", "Version Control", Dock::Left, true),
     view("history", "Local History", Dock::Left, false),
     view("toolchains", "Development Environment", Dock::Left, false),
     view("extensions", "Extensions", Dock::Left, false),
@@ -92,6 +93,10 @@ pub const VIEWS: &[ViewDef] = &[
 /// service but is the window's own tool window; so is the Extensions view
 /// (EM-005), over the core's extension view model.
 pub const WINDOW_VIEWS: &[&str] = &["notifications", "extensions"];
+
+/// Views of the native window offered only with a workspace open: the
+/// Version Control tool window (NF-019) reads the core's repositories.
+pub const WORKSPACE_WINDOW_VIEWS: &[&str] = &["vcs"];
 
 /// The native shell's first layout (U4 sizes; the bottom dock opens on
 /// Problems). Used when a workspace has no layout of its own yet, that is
@@ -471,7 +476,14 @@ mod tests {
         let l = base();
         assert_eq!(
             ids(views_in(&l, Dock::Left, &all)),
-            ["explorer", "search", "history", "toolchains", "extensions"]
+            [
+                "explorer",
+                "search",
+                "vcs",
+                "history",
+                "toolchains",
+                "extensions"
+            ]
         );
         assert_eq!(
             ids(views_in(&l, Dock::Right, &all)),
@@ -535,7 +547,14 @@ mod tests {
         assert!(reorder_view(&mut l, "search", -1, &all));
         assert_eq!(
             ids(views_in(&l, Dock::Left, &all)),
-            ["search", "explorer", "history", "toolchains", "extensions"]
+            [
+                "search",
+                "explorer",
+                "vcs",
+                "history",
+                "toolchains",
+                "extensions"
+            ]
         );
         assert!(reorder_view(&mut l, "output", -1, &all));
         assert_eq!(
@@ -623,7 +642,7 @@ mod tests {
     fn the_bars_hold_the_unified_groups_and_whatever_a_dock_shows() {
         let l = native_default();
         let b = activity_bars(&l, &all);
-        assert_eq!(ids(b.left), ["explorer", "search"]);
+        assert_eq!(ids(b.left), ["explorer", "search", "vcs"]);
         assert_eq!(ids(b.bottom), ["problems", "debug", "tasks", "terminal"]);
         assert_eq!(ids(b.right), ["ai", "notifications", "outline"]);
         // Views not built natively yet are absent, not disabled.
@@ -640,13 +659,13 @@ mod tests {
         assert_eq!(l.bar.len(), 2);
         assert_eq!(
             ids(bar_entries(&l, Dock::Left, &all)),
-            ["explorer", "history"]
+            ["explorer", "vcs", "history"]
         );
         // Shown means on the bar, so it can be closed from there.
         show_view(&mut l, "search");
         assert_eq!(
             ids(bar_entries(&l, Dock::Left, &all)),
-            ["explorer", "search", "history"]
+            ["explorer", "search", "vcs", "history"]
         );
         toggle_view(&mut l, "search", &all);
         assert!(

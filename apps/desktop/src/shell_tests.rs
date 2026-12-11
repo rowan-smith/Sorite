@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::accesskit::Role;
 use eframe::egui::{self, Key, Modifiers};
 use egui_kittest::Harness;
-use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::kittest::{NodeT, Queryable, by};
 use ide_core::commands::ids;
 use ide_workbench::model::layouts::Layouts;
 use ide_workbench::model::views::{Dock, dock_of};
@@ -1210,6 +1210,102 @@ fn the_branch_selector_follows_the_repository() {
     press(&mut h, Modifiers::NONE, Key::Escape);
     frames(&mut h, 2);
     assert!(h.query_by_label_contains("Name (required)").is_none());
+}
+
+/// NF-019: the Version Control tool window lists the repository's changes
+/// grouped by the provider's states, runs the provider's change actions
+/// on a file, and commits with the typed message through the operation
+/// form (plan, review, run); the message is cleared once it succeeded.
+#[test]
+fn the_version_control_tool_window_stages_and_commits() {
+    let ws = Workspace::new().file("a.txt", "one\n");
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(args)
+            .current_dir(&ws.root)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+    };
+    if git(&["init", "-q", "-b", "main"]).is_none() {
+        eprintln!("git is not available: skipped");
+        return;
+    }
+    git(&["config", "user.name", "Test"]).unwrap();
+    git(&["config", "user.email", "test@example.invalid"]).unwrap();
+    std::fs::write(ws.root.join("a.txt"), "one\n").unwrap();
+    git(&["add", "a.txt"]).unwrap();
+    git(&["commit", "-q", "-m", "start"]).unwrap();
+    std::fs::write(ws.root.join("a.txt"), "two\n").unwrap();
+    std::fs::write(ws.root.join("b.txt"), "new\n").unwrap();
+    let mut h = opened(&ws);
+    // Committing may run repository code (hooks): it needs trust.
+    h.state_mut().ide.set_workspace_trust(true).unwrap();
+    h.state_mut().show_view("vcs");
+    wait_until(&mut h, "the changes", |app| {
+        app.ide.vcs_repositories().iter().any(|r| r.changes == 2)
+    });
+    frames(&mut h, 3);
+    h.get_by_label_contains("Changed in working tree (1)");
+    h.get_by_label_contains("Untracked (1)");
+    h.get(by().label("b.txt, Untracked").role(Role::TreeItem));
+    // A change action from the file's menu.
+    h.get(by().label("a.txt, Modified").role(Role::TreeItem))
+        .click_secondary();
+    frames(&mut h, 4);
+    h.get_by_label("Stage").click();
+    wait_until(&mut h, "the staged file", |app| {
+        app.ide
+            .vcs_changes("git", &app.ide.vcs_repositories()[0].root)
+            .iter()
+            .any(|(p, s)| p.ends_with("a.txt") && s.states.iter().any(|l| l.label == "Staged"))
+    });
+    assert_eq!(
+        git(&["status", "--porcelain"]).unwrap(),
+        "M  a.txt\n?? b.txt\n"
+    );
+    frames(&mut h, 3);
+    h.get_by_label_contains("Staged (1)");
+    // Commit with the message.
+    h.get_by_label("Message").click();
+    frames(&mut h, 1);
+    h.event(egui::Event::Text("Change a".into()));
+    frames(&mut h, 2);
+    h.get_by_label("Commit…").click();
+    frames(&mut h, 4);
+    assert!(matches!(
+        h.state().dialog,
+        Some(super::super::Dialog::VcsOperation(_))
+    ));
+    h.get_by_label("Review").click();
+    wait_until(&mut h, "the plan", |app| {
+        matches!(
+            &app.dialog,
+            Some(super::super::Dialog::VcsOperation(f))
+                if matches!(f.stage, ide_workbench::model::vcs_form::Stage::Review(_))
+        )
+    });
+    frames(&mut h, 3);
+    // The form's Run (the left bar has a Run view too): the modal's,
+    // drawn last.
+    h.query_all(by().label("Run").role(Role::Button))
+        .last()
+        .unwrap()
+        .click();
+    let root = ws.root.clone();
+    wait_until(&mut h, "the commit", move |_| {
+        std::process::Command::new("git")
+            .args(["log", "-1", "--format=%s"])
+            .current_dir(&root)
+            .output()
+            .is_ok_and(|o| o.stdout == b"Change a\n")
+    });
+    wait_until(&mut h, "the message to clear", |app| {
+        app.vcs.message.is_empty()
+    });
+    assert_eq!(git(&["log", "-1", "--format=%s"]).unwrap(), "Change a\n");
+    assert_eq!(git(&["status", "--porcelain"]).unwrap(), "?? b.txt\n");
 }
 
 /// UI-005: Keyboard Shortcuts lists the key map and edits it through the

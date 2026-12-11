@@ -1,0 +1,242 @@
+//! The Version Control tool window (NF-019). The model is
+//! `ide_workbench::model::vcs`: repositories, changed files grouped by
+//! the provider's states, change actions, the message operations and the
+//! provider's other operations. This draws it and forwards the choices;
+//! operations open the shared operation form (plan, review, run).
+
+use eframe::egui::{self, Key, Role, WidgetInfo};
+use ide_core::Notice;
+use ide_workbench::model::icons::Icon;
+use ide_workbench::model::vcs::{Intent, MessageOperation, VcsView};
+use ide_workbench::model::vcs_form::OperationForm;
+
+use super::{AxiomApp, Dialog};
+use crate::components;
+use crate::icons;
+use crate::labels::Labels;
+use crate::style;
+use crate::workflows::named;
+
+/// What a click asks for beyond the model's intents.
+enum Ask {
+    Intent(Intent),
+    Form(Box<OperationForm>),
+    Message(MessageOperation),
+}
+
+impl AxiomApp {
+    pub(super) fn vcs_view(&mut self, ui: &mut egui::Ui) {
+        let workspace = self.ide.workspace().map(|w| w.root().to_path_buf());
+        let view = self.vcs.view(&mut self.ide, workspace.as_deref());
+        let mut asks = Vec::new();
+        draw(
+            ui,
+            &mut self.vcs.message,
+            &mut self.labels,
+            &view,
+            &mut asks,
+        );
+        for ask in asks {
+            match ask {
+                Ask::Form(form) => self.dialog = Some(Dialog::VcsOperation(form)),
+                Ask::Message(op) => {
+                    if let Some(form) = self.vcs.open_message_form(&self.ide, &view, &op) {
+                        self.dialog = Some(Dialog::VcsOperation(Box::new(form)));
+                    }
+                }
+                Ask::Intent(intent) => match self.vcs.apply(&mut self.ide, &view, intent) {
+                    Ok(then) => {
+                        for t in then {
+                            if let Intent::Open(path) = t {
+                                self.open_file(&path);
+                            }
+                        }
+                    }
+                    Err(e) => self.notify(Notice::Warning(e)),
+                },
+            }
+        }
+    }
+}
+
+fn row_height(ui: &egui::Ui) -> f32 {
+    let t = style::tokens(ui.ctx());
+    t.sizes
+        .row
+        .max((ui.text_style_height(&egui::TextStyle::Body) + t.spacing.s).round())
+}
+
+fn draw(
+    ui: &mut egui::Ui,
+    message: &mut String,
+    labels: &mut Labels,
+    view: &VcsView,
+    asks: &mut Vec<Ask>,
+) {
+    let c = style::colors(ui.ctx());
+    ui.horizontal(|ui| {
+        if view.repos.len() > 1 {
+            let label = ui.label("Repository:");
+            let current = view
+                .repos
+                .iter()
+                .find(|r| r.chosen)
+                .map_or_else(String::new, |r| r.text.clone());
+            egui::ComboBox::from_id_salt("vcs-repository")
+                .selected_text(current)
+                .show_ui(ui, |ui| {
+                    for r in &view.repos {
+                        if ui.selectable_label(r.chosen, &r.text).clicked() {
+                            asks.push(Ask::Intent(Intent::ChooseRepository(r.root.clone())));
+                        }
+                    }
+                })
+                .response
+                .labelled_by(label.id);
+        }
+        if view.root.is_some()
+            && icons::button(ui, Icon::Restart, "Refresh version control status").clicked()
+        {
+            asks.push(Ask::Intent(Intent::Refresh));
+        }
+        if let Some((text, hover)) = &view.header {
+            let r = ui.label(text).on_hover_text(hover);
+            r.widget_info(|| WidgetInfo::labeled(Role::Status, true, hover));
+        }
+    });
+    if view.running > 0 {
+        ui.weak(format!("{} operations running…", view.running));
+    }
+    // The provider's operations, as it groups them.
+    if let Some(offer) = &view.offer
+        && !view.operation_groups.is_empty()
+    {
+        ui.horizontal_wrapped(|ui| {
+            for (group, ops) in &view.operation_groups {
+                ui.menu_button(group, |ui| {
+                    for &i in ops {
+                        if ui
+                            .button(format!("{}…", offer.operations[i].label))
+                            .clicked()
+                        {
+                            asks.push(Ask::Form(Box::new(OperationForm::new(offer.clone(), i))));
+                            ui.close();
+                        }
+                    }
+                });
+            }
+        });
+    }
+    // The message and the operations that take it.
+    if !view.message_operations.is_empty() {
+        named(
+            ui.add(
+                egui::TextEdit::multiline(message)
+                    .desired_rows(3)
+                    .desired_width(f32::INFINITY)
+                    .hint_text("Message"),
+            ),
+            "Message",
+        );
+        ui.horizontal(|ui| {
+            for op in &view.message_operations {
+                let enabled = !message.trim().is_empty();
+                if ui
+                    .add_enabled(enabled, egui::Button::new(format!("{}…", op.label)))
+                    .on_disabled_hover_text("Type a message first")
+                    .clicked()
+                {
+                    // The form reviews and runs it like any operation.
+                    asks.push(Ask::Message(op.clone()));
+                }
+            }
+        });
+    }
+    if let Some(note) = &view.note {
+        ui.weak(note);
+    }
+    let h = row_height(ui);
+    let t = style::tokens(ui.ctx());
+    egui::ScrollArea::vertical()
+        .id_salt("vcs-changes")
+        .auto_shrink(false)
+        .show(ui, |ui| {
+            for (g, group) in view.groups.iter().enumerate() {
+                let title = format!("{} ({})", group.title, group.rows.len());
+                egui::CollapsingHeader::new(&title)
+                    .id_salt(("vcs-group", &group.title))
+                    .default_open(true)
+                    .show(ui, |ui| {
+                        if !view.actions.is_empty() {
+                            ui.horizontal(|ui| {
+                                for a in &view.actions {
+                                    if ui
+                                        .small_button(format!("{} All", a.label))
+                                        .on_hover_text(format!(
+                                            "{} every file in {}",
+                                            a.label, group.title
+                                        ))
+                                        .clicked()
+                                    {
+                                        asks.push(Ask::Intent(Intent::ApplyGroup {
+                                            group: g,
+                                            action: a.id.clone(),
+                                        }));
+                                    }
+                                }
+                            });
+                        }
+                        for (i, row) in group.rows.iter().enumerate() {
+                            let name = format!("{}, {}", row.text, row.words);
+                            let r = components::tree_row(
+                                ui,
+                                egui::Id::unique(("sorite-", "vcs-change", g, i)),
+                                h,
+                                &name,
+                                2,
+                                None,
+                                row.selected,
+                                i == 0,
+                            );
+                            let x = r.rect.left() + t.spacing.s;
+                            let mid = r.rect.center().y;
+                            let letter = labels.lay(ui.ctx(), row.letter, c.muted, t.spacing.l);
+                            let ls = Labels::size(ui.ctx(), &letter);
+                            labels.paint(ui.painter(), egui::pos2(x, mid - ls.y / 2.0), &letter);
+                            let x = x + t.spacing.l + t.spacing.s;
+                            let room = (r.rect.right() - x - t.spacing.s).max(0.0);
+                            let text = labels.lay(ui.ctx(), &row.text, c.text, room);
+                            let ts = Labels::size(ui.ctx(), &text);
+                            labels.paint(ui.painter(), egui::pos2(x, mid - ts.y / 2.0), &text);
+                            let open = r.response.double_clicked()
+                                || r.key == Some(components::TreeKey::Enter)
+                                || (r.response.has_focus()
+                                    && ui.input(|i| i.key_pressed(Key::Enter)));
+                            if open {
+                                asks.push(Ask::Intent(Intent::Open(row.path.clone())));
+                            } else if r.response.clicked() {
+                                asks.push(Ask::Intent(Intent::Select(row.path.clone())));
+                            }
+                            r.response.on_hover_text(&row.words).context_menu(|ui| {
+                                if ui.button("Open").clicked() {
+                                    asks.push(Ask::Intent(Intent::Open(row.path.clone())));
+                                    ui.close();
+                                }
+                                for a in &view.actions {
+                                    if ui.button(&a.label).clicked() {
+                                        asks.push(Ask::Intent(Intent::Apply {
+                                            path: row.path.clone(),
+                                            action: a.id.clone(),
+                                        }));
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        }
+                    });
+            }
+            if view.more {
+                ui.weak("More changed files than shown.");
+            }
+        });
+}
