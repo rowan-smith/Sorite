@@ -15,7 +15,7 @@ Evidence for the [extension management queue](./extension-management.md) (`/next
 |---|---|---|
 | EM-001 | Reconcile the plan with the repository; baseline | Done |
 | EM-002 | Manifest format 5 and trusted classification | Done |
-| EM-003 | Categories and the extension query | Pending |
+| EM-003 | Categories and the extension query | Done |
 | EM-004 | Extensions view model | Pending |
 | EM-004A | Extension settings model | Pending |
 | EM-005 | Native Extensions view (with NF-022) | Pending |
@@ -138,3 +138,38 @@ None beyond the existing suites, as the package specifies. `cargo clippy -p axio
   - The `ide-core` tests extensions, session, languages, foundations, contracts, declared_adapters, capabilities, commands and subsystems pass.
   - `cargo clippy -p ide-extensions -p ide-schemas -p ide-core --all-targets -D warnings` passes, as do `cargo fmt --check`, `selection.py check-tiers`, the `tools/ci` unit tests and the docs build.
 - The WebView workspaces (`session-host`, `src-tauri`) were not built locally: their lock files were refreshed and push CI builds them.
+
+## EM-003 — Categories and the extension query
+
+**Result:** done. Pure functions in `ide-extensions`, with no new dependency and no core state. Specification: [Finding extensions](../architecture/platform/extension-management.md#finding-extensions).
+
+### What was built
+
+- `categories::effective` lists the declared categories, or else derives them from contributions. The derivation rules:
+  - languages give `languages`;
+  - `sorite.vcs.*` bindings give `version-control`;
+  - themes give `themes`;
+  - a debug role or a declared debug adapter gives `debuggers`;
+  - `sorite.testing.*` gives `testing`;
+  - `sorite.files.format` gives `formatters`;
+  - `sorite.ai.*` gives `ai`;
+  - keymaps give `keymaps`;
+  - decorations give `editor`;
+  - anything else is `other`.
+- `ExtensionRecord::status()` is the display status, derived from `ExtensionState` and `Lifecycle` as the specification's table says. Activating and deactivating show as Active, marked transient. This mapping is the one EM-007 builds on.
+- `ExtensionQuery`:
+  - `parse` never fails. It reports problems and bounds the input to 256 bytes and 16 terms.
+  - `matches` and `run` filter and sort the records.
+  - `to_text` writes the canonical text back.
+  - Every term in the specification is supported, including quoted values and the resource sorts, which are reported as unavailable.
+
+### Tests
+
+- `ide-extensions` `tests/query.rs` (7 tests). The records are the nine bundled extensions, five user extensions in every status (inactive, disabled, incompatible, awaiting permissions, failed) and a format 3 extension:
+  - golden queries: `@bundled @tag:languages`, `@author:Sorite`, a quoted author, `@category:languages @category:themes`, every trust and status filter, OR within a key and AND across keys, free words, and `@tag:` matching categories;
+  - every sort, including the unavailable resource sorts;
+  - reported problems, case, bounds and text round trips;
+  - derived categories: for each format 4 fixture they are a subset of what its format 5 successor declares;
+  - a 20,000-input no-panic and bound check.
+- A query over 256 records took 0.36 to 0.42 ms in three runs of a debug build on the Linux VM. This is advisory and never asserted.
+- Commands, with these results: `cargo test -p ide-extensions --test query` passes; `cargo clippy -p ide-extensions --all-targets -D warnings`, `cargo fmt --check` and `selection.py check-tiers` pass, as does the docs build.

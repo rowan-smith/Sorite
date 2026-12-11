@@ -31,7 +31,6 @@
 
 ## Order
 
-- 003 — Category vocabulary and the extension query (`003-categories-query.md`)
 - 004 — Extensions view model in the core (`004-extensions-view-model.md`)
 - 004A — Extension settings model (`004A-extension-settings-model.md`)
 - 005 — Native Extensions view (amendment to NF-022) (`005-native-extensions-view.md`)
