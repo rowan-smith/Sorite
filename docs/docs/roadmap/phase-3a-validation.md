@@ -5,9 +5,9 @@ sidebar_label: Phase 3A validation
 
 # Phase 3A validation
 
-:::info[In progress]
+:::info[All packages done; checkpoint awaiting the owner's review]
 
-Evidence for [Phase 3A, platform foundations](./phase-3a.md). Baseline commit `5c05155` on `claude/project-thread-yyz7ay` (Phase 3 013C complete plus its CI fixes). A package is marked done only with the evidence in its section below. Performance figures are advisory and never a CI, merge or release gate.
+Evidence for [Phase 3A, platform foundations](./phase-3a.md). The [PF-016 checkpoint](#pf-016-phase-3a-checkpoint) compares everything with the baseline. Baseline commit `5c05155` on `claude/project-thread-yyz7ay` (Phase 3 013C complete plus its CI fixes). A package is marked done only with the evidence in its section below. Performance figures are advisory and never a CI, merge or release gate.
 
 :::
 
@@ -28,8 +28,8 @@ Evidence for [Phase 3A, platform foundations](./phase-3a.md). Baseline commit `5
 | PF-012 | One outbound client and one redaction module | Done (limits listed) |
 | PF-013 | Manifest format 4 | Done (limits listed) |
 | PF-014 | Declared protocol adapters | Done (limits listed) |
-| PF-015 | AI platform registries and the interoperability seam | Pending |
-| PF-016 | Phase 3A checkpoint | Pending |
+| PF-015 | AI platform registries and the interoperability seam | Done (limits listed) |
+| PF-016 | Phase 3A checkpoint | Done; stopped for the owner's review |
 
 ## Entry format
 
@@ -1169,3 +1169,231 @@ None taken. Nothing runs at start-up: adapters register providers only for activ
 - The consent prompt exists in the WebView frontend's host only; egui shows "needs consent" and points there.
 - A declared debug adapter only launches single files; attach and project build artifacts from declared adapters are not supported.
 - Tested on Linux only here; Windows and macOS run in extended CI.
+
+## PF-015: AI platform registries and the interoperability seam
+
+Commits `pf(015)` (registries and run table, the core owns the session, the seam, close-out). Environment as in PF-001.
+
+**Earlier extended CI:** run 48693215100 on `5a9d7f1` (PF-012, PF-013): all jobs passed, including the Windows WebView development build that was still running when PF-014 was written.
+
+### What was built
+
+- **Model providers** (`ide-ai/src/providers.rs`): `ModelProviderEntry` (kind, origin, validate, preview body, client, model listing) in a `ModelProviders` registry keyed by `ProviderKindId`. The four built-in kinds are entries wrapping the existing clients; their validation rules moved into the entries unchanged. `ProviderConfig.kind` names an entry, `ResolvedRoute` carries the entry's origin, and the service builds bodies, seals, clients and catalogs through the entry. Settings are unchanged.
+- **Workflows** (`workflows.rs`): `Workflow` data (instruction, context recipe of `ContextNeed` items, answer kind, tool allow-list, task kind, origin) in a `Workflows` registry. The eleven commands are the built-in entries; `AiCommand` remains a typed handle for the wire and menus and reads everything from the entry. `Instruction::Workflow` replaces `Instruction::Command`. The session runs any registered workflow by id.
+- **Agents** (`agents.rs`): `AgentDescriptor` with an `AgentDriver` (built in, or external through an adapter). Sorite's loop is the built-in entry; an external entry cannot use `sorite.` ids or the built-in driver, and its limits are capped at the built-in agent's.
+- **Runs** (`run.rs`): one `Runs` table with typed states (queued, running, awaiting approval, awaiting tool, cancelled, failed, completed), a fixed transition table, final terminal states, per-run limits (turns, tool calls, bytes, wall time), at most eight runs in flight, bounded finished history and observers that receive bounded summaries. The session puts chat, workflow, edit, inline and agent runs in it: previews start in awaiting approval, model jobs map to their run, the built-in agent's own state machine is mirrored into its run.
+- **The core owns the session** (`Ide` field `ai`, reason in `ide-fields.txt`): `Ide::poll` drives it, `next_wakeup` includes its deadlines, `Ide::ai` reads it, `Ide::with_ai` and `ai_mut` take intents (marking `Invalidation::Ai` when it changed), `Ide::take_ai_outputs` hands over notices and proposals (bounded at 64). Neither frontend holds or polls a session. Shutdown cancels model jobs and runs.
+- **The seam** (`ide-ai/src/interop.rs`, `ide-core/src/ai_interop.rs`): data-only traits for an external tool source and an external agent; a model-provider adapter is a provider entry with origin External, registered with `AiSession::register_model_provider` (the service is rebuilt with it). External agents register as agents; the person starts a run; the host builds `Caller::Agent { run, provider: adapter id, model: "external" }` and its cancel token and deadline. Each turn takes at most 16 requests: tool calls become `call_capability` with that context, proposals go to `submit_proposal`, messages and the summary are bounded progress text. External tool calls run as a content query for the caller (the sharing permission), with bounded arguments; results are framed as attributed data that cannot close their own frame; cancelled calls are stopped and late results dropped.
+
+### Decisions
+
+- **Ownership through lending, not forwarding.** The session acts through the core's checked interfaces (capabilities, proposals, the access check), so `Ide::with_ai` lends it the whole core for one intent. This is one `Ide` field with a reason rather than a `Cx` subsystem, because a `Cx` cannot reach those interfaces; frontends went from 122 call sites on their own session to the same calls through `Ide`.
+- **`AiCommand` stays as a handle.** The WebView is feature-frozen and its wire names the eleven commands; the enum now only maps to workflow ids.
+- **External runs use the capability registry as their only tool surface.** An external agent never gets Sorite's built-in tool loop or its grants; it gets the registry under its own identity, which is what the access check already governs.
+- **External tool calls need sharing, not an agent-only class.** Sending arguments to an outside tool is content leaving the machine, so the check is the content-query rule for the caller.
+
+### Requirement to evidence
+
+| Requirement | Evidence |
+|---|---|
+| Providers, agents, workflows registered; no fixed lists | `providers.rs` (`built_in_kinds_are_entries_and_adapters_cannot_take_their_names`), `agents.rs`, `workflows.rs`; `default_factory` is `factory_for(ModelProviders::built_in())` |
+| Existing workflows identical | `ide-ai/tests/workflows.rs` snapshot (`tests/fixtures/workflows.txt`, recorded from the enum before the change); service and core AI suites unchanged and passing |
+| Provider settings unchanged | `config` unit tests including `ai_provider_kinds_capabilities_and_prices_are_configured` (same messages) |
+| Run state machine, cancellation from every state, limits, observers | `run.rs` unit tests (5) |
+| Core owns and polls the session | `Ide` field `ai`; frontends compile without a session; egui AI and agent tests, session host tests and the src-tauri `ai` target pass |
+| Adapter traits and synthetic adapters per role | `ide-core/tests/ai_interop.rs` (agent, tool source), `ide-ai/tests/providers.rs` (model provider) |
+| No role reads without sharing | `an_external_agent_reads_only_with_the_sharing_permission`, `external_tools_are_untrusted_data_and_need_the_sharing_permission` |
+| No writes outside a reviewed proposal; no processes; cannot approve | `an_external_agent_cannot_write_run_processes_or_approve` (run_task and propose_edit refused as calls, proposal held for the person with the agent as proposer though it claimed the user, approval with the agent's context refused, file unchanged) |
+| Identity set by the host only | same test (a `caller` field in arguments is invalid input; the claimed `source` is replaced by the real proposer) |
+| Nothing after cancellation | `nothing_is_taken_from_an_agent_after_cancellation`, `a_cancelled_external_tool_call_is_stopped_and_its_late_result_dropped` |
+| Network only to the consented endpoint (model provider) | `an_adapter_kind_is_used_only_as_configured_and_only_on_dispatch` (client created on dispatch only, with the configured endpoint and secret; a configuration change makes the route stale) |
+| Prompt-injection corpus | `INJECTIONS` (8 cases) inside the read file and as external tool output: framed once, trust and sharing unchanged, approvals still needed |
+| Per-run and per-adapter limits | `an_external_agent_is_held_to_its_run_limits_and_one_run_at_a_time` |
+| Owner thread under a flooding adapter (I-10) | `a_flooding_agent_gets_a_bounded_share_of_each_turn` (16 requests a turn, edits apply between turns) |
+| Idle cost zero | `an_unused_ai_session_costs_no_polling`; `AiSession::new` starts no thread and `Ide::poll` skips an idle session |
+| Context budgeting by registered priority, inclusions recorded | Existing since PF-009 (`ContextEngine` over `context_sources`, `omitted` list); `ide-ai/tests/context.rs` |
+
+### Checks run
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all -- --check`; `cargo clippy --all-targets -- -D warnings` (root workspace incl. the egui app, `session-host`, `src-tauri`) | Clean |
+| `npm run build` in `docs`; `python3 -m unittest` in `tools/ci` | Clean; OK |
+| `cargo test -p ide-ai` | Passed (new: `workflows` 1, `providers` 2, run unit 5, interop unit 1) |
+| `cargo test -p ide-core`, each test target separately, and `--lib` | All passed (lib 122; new `ai_interop` 9; real-toolchain targets ignored as before) |
+| `cargo test` in `session-host`; `src-tauri --test ai`; egui AI, agent, inline and debugger tests | Passed (9; 5; 7) |
+
+### Measurements
+
+None taken. The flood test asserts each owner turn stays bounded (16 requests); no timing figure is recorded.
+
+### Limitations and unverified behaviour
+
+- No real adapter or protocol exists; registration is a host API used by tests. When one is chosen, registering it needs the person's consent like an extension with network or process permissions; that prompt does not exist yet.
+- External agents see only registered queries as tools (not the built-in agent's proposal and task tools) and propose through `Propose`; running a configured task from an external agent is not offered.
+- Workflow `when` triggers and outward exposure of the registry to an external agent are not built.
+- Run summaries are not shown by either frontend yet (NF-020 presents them).
+- Tested on Linux only here; Windows and macOS run in extended CI.
+
+
+## PF-016: Phase 3A checkpoint
+
+The checkpoint before Phase 3 018. Phase 3A delivered what the plan asked for, with one finding fixed here, one limitation carried forward as an amendment and two budgets still not met. Nothing critical for correctness, security or data loss is carried past it. **Phase 3 018 and the native frontend packages that depend on Phase 3A wait for the owner's review.**
+
+### Summary for the owner
+
+| Question | Answer |
+|---|---|
+| Did the foundations do what the plan said? | Yes for PF-001 to PF-015; per-recommendation status is in the [traceability matrix](./phase-3a.md#audit-recommendation-traceability) (26 done, some in mechanism with the rest moved to a named package; 2 partly done; 1 superseded; 5 deferred or open as planned) |
+| At the cost allowed? | Typing, owner turns, dispatch and access checks are **faster** than the baseline. Memory is **slightly higher**: +2.2 MiB for the core alone, +3.8 MiB for the whole WebView app with a file open. B-5 (owner turn independent of open documents) is still not met |
+| Was anything weakened? | No test was disabled or loosened. The checkpoint added a test for invariants I-1, I-2, I-3 and I-7 and fixed one rule breach found by extended CI |
+| Findings | One fixed (F-1), one amendment (F-2), three advisory (F-3 to F-5); see below |
+| Decisions for the owner | Listed under "Owner decisions" below |
+
+### Changed files
+
+- `crates/ide-core/tests/foundations.rs` (new, fast tier): I-1, I-2, I-3 and I-7 in one binary so its thread and process counts are its own.
+- `b16ad8c`: `crates/ide-toolchains/src/launch.rs` (`LaunchEnvironment::find`), `crates/ide-core/src/declared_adapters.rs`, `crates/ide-core/tests/declared_adapters.rs`, `tools/ci/selection.py` and its tests (F-1).
+- `.github/workflows/ci.yml`: cache Maven and Gradle downloads in the real-toolchains job (F-5).
+- Status admonitions of every page in `docs/docs/architecture/platform/`, the `interfaces.md` table, the identity table in `security-model.md`, the traceability matrix in `phase-3a.md`, this section, and raw results in [phase-3a-pf016-checkpoint.json](./data/phase-3a-pf016-checkpoint.json).
+
+### Environment
+
+As PF-001: virtual machine (cloud container), 4 vCPU x86-64 (Intel Xeon at 2.10 GHz; the baseline did not record the CPU model, so the host may differ), 15 GiB, Linux 6.18, rustc 1.97.0, Node 22.23.5, Xvfb `:99` 1600x1000x24 (virtual display, scale 1), WebKitGTK software rendering, Wry sandbox on. Release builds of `eee71b9` (PF-015 close-out); `b16ad8c` changes nothing on a measured path. Five runs unless stated; ranges are the lowest and highest run. Nothing else ran during measurements. **Advisory only.**
+
+### Measurements against the baseline
+
+| Budget | Layer | Workload | PF-001 baseline | PF-016 | Change |
+|---|---|---|---|---|---|
+| B-1 | Core document | Keystroke, 100 KB Rust file (`axiom-perf --json`) | median 0.037 ms (0.035 to 0.039), p95 0.063 ms | median 0.024 ms (0.024 to 0.027), p95 0.036 ms (0.030 to 0.041) | Faster |
+| B-1 | Core document | Keystroke, 900 KB Rust file | median 0.048 ms, p95 0.077 ms | median 0.026 ms (0.026 to 0.027), p95 0.036 ms (0.033 to 0.039) | Faster |
+| B-1 | Core document | Keystroke through the test target, 200 ms injected latency (`target_latency`, 1 run) | p95 0.005 to 0.008 ms (PF-006A) | p50 0.003 ms, p95 0.004 ms, max 0.06 ms | Same |
+| B-2 | Platform | New session plus opening the 500-file sample | median 2.29 ms (2.04 to 2.34), p95 2.54 ms | median 2.12 ms (2.08 to 2.25), p95 2.46 ms | Within spread |
+| B-3 | Core document | Core alone, sample folder open, no documents (PSS) | 12.2 MiB (12.1 to 12.3) | 14.4 MiB (13.6 to 14.4) | **+2.2 MiB** (F-4) |
+| B-3 | Core document | All sample files open | 28.1 MiB (26.4 to 28.7) | 30.2 MiB (29.7 to 31.0) | +2.1 MiB, the same offset |
+| B-3 | Complete workspace | WebView app, `small.rs` open, at startup (PSS, 5 processes) | 263.3 MiB (262.3 to 266.0) | 267.1 MiB (266.6 to 268.8) | **+3.8 MiB** (+1.4%) |
+| B-3 | Complete workspace | Same, idle after 5 s | 263.0 MiB | 263.9 MiB | +0.9 MiB |
+| B-3 | Complete workspace | WebView app, empty folder | 243.6 MiB (240.6 to 246.3) | 246.8 MiB (242.7 to 250.6) | +3.2 MiB |
+| B-4 | Platform | Session with an empty folder and N installed declarative extensions (`--extensions N`) | 0: 11.53, 10: 11.49, 100: 12.32 MiB (all enabled) | 0: 13.60, 10: 13.83, 100: 14.13 MiB (installed, none active) | About 5 KiB per inactive extension (was 8 KiB per enabled one). The base moved with F-4 |
+| B-5 | Platform | Owner turn, no-op job, 0 / 10 / 100 documents (`owner_turns --runs 5`) | p50 28 / 19 / 136 µs | p50 22 / 17 / 66 µs (65 to 74), p95 at 100: 79 to 109 µs | Faster; still grows with documents |
+| B-5 | Platform | Owner turn, one typed character, 10 / 100 documents | p50 107 / 574 µs, p95 at 100: 897 µs | p50 66 / 216 µs (212 to 224), p95 at 100: 274 to 297 µs | 2.7 times faster at 100; B-5 still not met |
+| B-5 | Platform | Bridge round trip, trivial command, no frame wait (`workloads.py --workloads ipc`) | p50 1 ms, p95 1 ms | p50 0 ms, p95 1 ms (1 to 2) | Same |
+| B-5 | Platform | Idle bridge traffic, 10 s, file open | 8 `semantic_request` calls, 0 events | 8 `semantic_request` calls, 0 events, every run | Same (F-3) |
+| B-6 | Platform | `execute_command(select all)` (`command_dispatch`) | 0.77 µs before PF-007 | 0.60 to 0.84 µs | Same |
+| B-6 | Platform | Command lookup, 10 / 1,000 / 10,000 extension commands | 0.12 / 2.9 / 37 µs | 0.05 / 0.05 / 0.05 µs | Constant |
+| B-7 | Platform | Access check, user command / agent content query / process step | 0.40 to 0.62 / 0.44 to 0.83 / 0.44 to 0.75 µs (PF-005) | 0.33 to 0.37 / 0.36 to 0.38 / 0.38 µs | Same or faster |
+| B-7 | Platform | Capability call `sorite.toolchain_snapshot` against the direct call (`capability_dispatch`) | 5.84 to 5.88 against 3.69 to 3.82 µs (PF-009) | 5.62 to 5.71 against 3.79 to 6.10 µs | Same |
+| B-8 | Platform | Events per owner turn under a storm | Capped at 64, overflow becomes one `Resync` (PF-004) | Unchanged: `a_storm_stays_bounded_and_overflow_becomes_one_resync` | Same |
+| B-8 | Platform | Events during the bridge workload (`ipc`) | 31 events per run | 35 to 37 per run | +2 `toolchainsChanged`, +2 `tasksChanged`: PF-011's toolchain invalidation, with the matching `toolchain_*` refetches |
+| B-9 | Build | Clean and incremental builds | Root 392 s clean, 5.5 to 5.8 s per edit | Root 333 s clean, 5.7 to 6.3 s per edit | See "Build times" below |
+| Objective | Complete workspace | Warm start to ready, empty folder (`compare.py`) | 461 ms (430 to 2,060) | 343 ms (322 to 6,120; the first run is cold, the second 562 ms) | Faster |
+| Objective | Complete workspace | Typing to next frame, 100 KB file | p95 23 ms (21 to 24), p99 28 ms | p95 17 ms (17 to 17), p99 18 to 21 ms | Faster |
+| Objective | Complete workspace | Idle CPU over 10 s, `small.rs` open (`idle_cpu.py --runs 5 --settle 12`) | 0.11 CPU s; without focus 0.01 s | 0.08 CPU s (0.06 to 0.10); without focus 0.01 s | Same or lower |
+
+**Reading the changes.** The faster figures are consistent with PF-004 (no per-turn fingerprints), PF-007 (indexed lookup) and the PF-006 pool, but the whole-app gains (startup, typing to frame) are larger than those packages explain and the host CPU may differ from the baseline's, so **they are recorded, not claimed**. Language services were again not measured; the separate efficiency investigation owns them.
+
+#### F-4: where the extra core memory is
+
+The core's resident set at session start grew by 2.2 MiB, of which 0.4 MiB is already present before `Ide::new` (a larger binary: six ecosystem crates, three more grammars). `valgrind --tool=massif` on `axiom-perf --extensions 0` puts the whole heap peak at 1.6 MB, of which the largest single item is parsing the eight bundled manifests (about 20 KB transient). So the growth is **not retained heap**; it is most likely code and read-only data touched at start-up by the new crates and registries. **Unconfirmed**: a page-level breakdown (`smaps` by mapping) was not made. Whole-app memory grew by 3.8 MiB at startup and 0.9 MiB once idle.
+
+### Build times (B-9)
+
+`tools/perf/build_times.sh <manifest-dir> <empty-target-dir> <label>` as in PF-001: one clean dev build, then a comment appended to one file and `cargo build` again, one run each, the three workspaces one after another with each target deleted before the next. Nothing else ran. The language edit is now in `ide-lang-rust/src/providers.rs` (the code PF-001 edited moved there in 013D).
+
+| Workspace | Clean build | Edit in `ide-text` | Edit in `ide-core` | Edit in the Rust language crate |
+|---|---|---|---|---|
+| Root (all members, now 21) | 392 s, now **333 s** | 5.7 s, now 6.3 s | 5.8 s, now 5.7 s | 5.5 s, now 5.7 s |
+| WebView app | 447 s, now **409 s** | 6.7 s, now 6.1 s | 6.5 s, now 6.3 s | 6.2 s, now 6.0 s |
+| Session host | 61 s, now 59 s | 3.9 s, now 3.5 s | 3.9 s, now 3.7 s | 3.8 s, now 3.5 s |
+
+Clean builds are faster despite eight more crates (more of the graph compiles in parallel after the ecosystem split), but one run on a virtual machine whose host may differ from the baseline's is not enough to claim a gain. Incremental edits are unchanged within a second: the core still compiles once per workspace (A-9), as expected.
+
+### Structural counts
+
+`tools/perf/structure_counts.sh` at `eee71b9`.
+
+| Count | PF-001 | PF-016 | Note |
+|---|---|---|---|
+| Root workspace members | 13 | 21 | `ide-contracts`, `ide-language-api`, six `ide-lang-*` crates (ADR 0042, 0050) |
+| Fields on `Ide` | 73 | 75 | 69 after PF-006; added since with a reason each in `tests/fixtures/ide-fields.txt`: `targets`, `proposals`, `capabilities`, `presentation`, `output`, `ai` (`ai` moved from both frontends into the core) |
+| Public methods on `Ide` | 396 | 465 | New entry points of PF-005 to PF-015; the core gained subsystems, not a second session object |
+| Bridge commands | 190 | 196 | Presentation (4, PF-010) and the development environment view (2, 013D); the WebView has been frozen since 013E |
+| Session-host fingerprint reporters | 18, plus the diagnostics and semantic fingerprints in `pump` | 0 fingerprints. 15 `report_*` functions remain, each reading the core's invalidation marks or a subsystem's own change counter | The comparisons are gone; the per-document language status walk remains (B-5, P4-040) |
+| Fixed lists and `match` dispatch | Command list in the session, AI tool list in `ide-ai`, presentation in the WebView | Registries with static first-party tables: `command_handlers.rs`, `capability_handlers.rs`, built-in presentation; oracle fixtures keep each unchanged | The session host still dispatches bridge commands with one `match` (R-25, superseded by ADR 0044) |
+| `ide-core` lines (src) | 39,258 | 51,192 | Largest: `session.rs` 4,255, `semantics.rs` 3,394, `tasks.rs` 1,930, `ai_session.rs` 1,814 |
+
+### Invariants I-1 to I-10
+
+Every invariant has a test in a CI tier. Fast-tier targets run on every affected branch push on Linux; the extended tier runs the whole workspace on Linux, macOS and Windows.
+
+| Invariant | Tests (tier) | Status |
+|---|---|---|
+| I-1 Nothing contributed is called from the edit path | `foundations::the_foundations_cost_nothing_until_used_and_leave_nothing_behind` (fast, new): a counting external agent with a run in flight and a counting tool source see no call during 500 `Ide::edit` calls; `targets::latency_delays_replies_but_never_editing` (fast) | Met. Paint and layout belong to the frontends: NF tests own them |
+| I-2 Edit path only marks invalidations | Same test: edits mark only `Document`, `Diagnostics` or `Semantics` | Met |
+| I-3 No thread or process with nothing active | Same test (Linux): the threads after start are the pre-Phase 3A workers only (file pool, scan pool, watcher, structured and syntax workers) and no child process; `lazy_start::version_control_workers_start_on_first_use`; `ai_interop::an_unused_ai_session_costs_no_polling` (fast) | Met on Linux; thread names are not read on macOS or Windows |
+| I-4 Inactive extensions run nothing | `registry::activation_events_and_deactivation_leave_nothing_behind` (ide-extensions, fast); `extensions::activation_events_register_behaviour_and_disabling_removes_everything`; `presentation::many_contributions_cost_nothing_while_hidden` (fast); B-4 above (0 active) | Met |
+| I-5 Deadlines, cancellation, a hung handler does not block the owner | `capabilities::cancelling_or_passing_the_deadline_ends_a_call_mid_way`; `ai_interop::a_cancelled_external_tool_call_is_stopped_and_its_late_result_dropped`; `outbound::a_stalled_body_times_out` (ide-process); `transport::a_silent_server_hits_the_bounded_response_timeout` (ide-ai); `lsp_lifecycle::repeated_crashes_give_up` (deep) | **Met for every out-of-process path; not for in-process interop adapters** (F-2) |
+| I-6 Every new queue, buffer, feed and cache is bounded | `invalidations::a_storm_stays_bounded_and_overflow_becomes_one_resync` (unit); `capabilities::an_oversized_result_is_cut_and_marked`; `proposals::pending_proposals_are_bounded_per_caller_and_expire`; `presentation::a_declarative_tree_is_lazy_paged_bounded_and_attributed`; `access::the_audit_log_is_bounded_and_has_no_content`; `output::channels_stay_bounded_and_report_gaps` (unit); `outbound::an_oversized_body_is_cut_by_the_reader_limit` | Met |
+| I-7 Deactivation and shutdown release what activation took | `foundations` (25 disable and enable cycles: registrations, commands, threads and processes back to their counts); `commands::a_synthetic_registrant_registers_runs_is_denied_and_is_removed`; `subsystems::shutdown_cancels_a_running_version_control_read` | Met |
+| I-8 Invalidations carry no content, coalesced and capped | The `Invalidation` enum holds ids only (`ide-contracts`); the storm test above | Met |
+| I-9 Late results are dropped | `capabilities::a_late_result_for_an_older_revision_is_stale`; `targets::a_disconnection_interrupts_work_in_flight_and_its_late_reply_is_dropped`; `subsystems::a_read_finishing_after_the_workspace_changed_is_dropped`; the cancelled external tool call above | Met |
+| I-10 Background callers cannot starve the person | `capabilities::a_flood_from_a_background_caller_is_limited_and_the_person_is_not`; `ai_interop::a_flooding_agent_gets_a_bounded_share_of_each_turn`; `background::the_persons_scans_run_before_queued_background_scans` (unit) | Met |
+
+### Threat review
+
+Checked against [security-model.md](../architecture/platform/security-model.md). The bypass and hostile suites are the fast-tier targets `access`, `capabilities`, `commands`, `presentation`, `proposals`, `extensions`, `declared_adapters`, `ai_interop` (ide-core), `outbound` (ide-process), `manifest_fuzz` and `registry` (ide-extensions); the extended tier runs them on Linux, macOS and Windows.
+
+| Threat | Control in place | Evidence |
+|---|---|---|
+| A caller reaching the core around the access check | One check in the registries; static boundary scans | `access` (classification table), `commands::every_handler_kind_dispatches_and_keeps_the_callers_restrictions`, `capabilities::access_matrix_follows_the_registered_class` |
+| Confused deputy and escalation through delegation | Host-established identity; delegation narrows | `proposals::only_the_person_approves_and_never_through_a_delegate`, `ai_interop::an_external_agent_cannot_write_run_processes_or_approve` |
+| Consent forged by an extension or agent | Consent only through the host's native prompt | `extensions::consent_comes_only_from_the_native_prompt_and_is_per_workspace` |
+| A program swapped after approval | Identity of the approved program re-checked | `declared_adapters::any_change_to_the_approved_program_or_launch_asks_again` |
+| Programs from the workspace or the extension | Refused | `declared_adapters::programs_in_the_workspace_or_the_extension_and_missing_ones_are_refused` |
+| Data exfiltration through outbound requests | One outbound module, no bypass, redirects drop credentials | `outbound::no_request_bypasses_the_module`, `a_redirect_to_another_host_carries_no_credentials` |
+| Prompt injection in data | Framed as untrusted, cannot change grants | `ai_interop` corpus of eight injections |
+| Hostile manifests and view data | Validation, limits, fuzzing | `manifest_fuzz`, `presentation::hostile_view_data_is_contained` |
+| Tool lookup outside the toolchain service | Structural scan | `path_lookups::tools_are_found_only_through_the_toolchain_service` (caught F-1) |
+
+No new threat class was found. Containment for **executable** extensions stays open, as the security model says, because no runtime is selected.
+
+### Findings
+
+| # | Severity | Finding | Disposition |
+|---|---|---|---|
+| F-1 | P1 (rule breach, no exploit) | PF-014 looked up a declared adapter's program with a direct `PATH` search in the core. Extended CI on `eee71b9` caught it on all three systems; no branch push had run the scan, because it lives in `ide-toolchains` and the change was in `ide-core`. The same run also failed on Windows because a test wrote a backslash path into a TOML basic string | **Fixed in `b16ad8c`**: `LaunchEnvironment::find` searches the `PATH` the toolchain service built (absolute entries only, unit test); CI selection now runs `ide-toolchains` with any Rust change (`REPOSITORY_SCANS`, test added); the test uses a literal string |
+| F-2 | P2 (design limit) | The interop seam's traits (`ExternalAgent`, `ExternalToolSource`) are called on the owner thread. Bounded per turn, but a blocking implementation would block it. Only in-process first-party code can implement them today, since no runtime exists | **Amendment** for 036, P4-033 and P4-036: the first real adapter runs out of process (or on a worker) behind a bounded channel, so the trait methods never wait |
+| F-3 | P3 | The WebView still makes 8 `semantic_request` calls per idle 10 s (seen at PF-001) | WebView feature freeze: recorded for NF-020 (native semantics); not fixed in the WebView |
+| F-4 | P3 | +2.2 MiB core memory at session start, not retained heap | Advisory; page-level attribution left for the efficiency investigation |
+| F-5 | P3 (CI) | Java real-toolchain tests failed on Maven Central HTTP 429 (rate limiting of shared runners), not on product code | Maven and Gradle downloads cached in the real-toolchains job |
+
+### Owner decisions
+
+1. **Release Phase 3 018** and the native frontend packages that wait on Phase 3A, or ask for changes.
+2. **ADR statuses**: 0050 to 0058 are all recorded as accepted (0050 to 0054 and 0058 on 2026-12-10, 0055 to 0057 at the 013E checkpoint). Confirm that nothing in this checkpoint changes that.
+3. **Budgets B-2 to B-4** were provisional until the baseline existed (decision 8). The checkpoint figures above are the first comparison; confirm or change the budgets.
+4. **Amendment F-2** to 036, P4-033 and P4-036.
+5. Still open and separately gated, unchanged: the executable extension runtime (P4-036), external AI protocols, remote transport, marketplace and signing, SDK licence and the seven licensing questions, database tooling (P4-028, P4-029, P5-011), and the Dependabot alerts in the reference hosts' lockfiles (since 005).
+
+### Amendments still needed in later queues
+
+- 036, P4-033, P4-036: F-2 (adapters never block the owner thread).
+- P4-040: the remaining per-document reporters (B-5), the remaining subsystem migrations (R-13), and the remaining reporters listed under PF-004.
+- NF-020: idle semantic requests (F-3) should not be carried into the native workbench.
+- Already applied in earlier packages and still current: manifest-declared views (P4-035), new tools, context and workflows (036, P4-033, P4-034), the generated settings view (P5-009), application names (NF-001).
+
+### Pending verification
+
+None of these blocks the checkpoint.
+
+- **Physical hardware**: every frontend and complete-workspace figure (startup, memory, typing to frame, idle CPU). All figures here are from one virtual machine with a virtual display and software rendering.
+- **macOS and Windows performance**: not measured; functional suites run there in extended CI.
+- **I-3 on macOS and Windows**: the thread check reads `/proc` and runs on Linux only.
+- **Extended CI on the checkpoint commit**: dispatched with the commit; recorded in the owner message.
+
+### Checks run
+
+- `cargo test -p ide-core --test foundations`, `--test declared_adapters`; `cargo test -p ide-toolchains --lib --test path_lookups`: pass.
+- `cargo clippy -p ide-core -p ide-toolchains --tests -D warnings`, `cargo fmt --check`: clean. `python3 -m unittest discover -s tools/ci`: 30 tests OK.
+- Extended CI on `eee71b9` (run 48706158021): WebView candidates on three systems, documentation, licences and both .NET jobs passed; Rust on three systems failed on F-1, and real toolchains on F-5.
+- Documentation build: see the commit.

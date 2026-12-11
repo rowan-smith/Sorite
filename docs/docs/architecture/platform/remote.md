@@ -7,7 +7,7 @@ sidebar_label: Remote development
 
 :::info[Status]
 
-Proposed in [ADR 0057](../../adr/0057-execution-targets-and-remote-boundaries.md). Nothing remote is implemented and none is planned by this specification. The architecture decision belongs to P4-039 (remote, SSH and WSL assessment) and P4-038 (containers). This page only fixes boundaries so that those packages are not blocked by choices made earlier.
+Accepted in [ADR 0057](../../adr/0057-execution-targets-and-remote-boundaries.md). **Existing**: the execution-target foundation (PF-006A: target states, epochs, the synthetic test target) and execution targets on process specifications and services (PF-011); only the local target launches anything. **Nothing remote is implemented or approved**: the transport and the architecture decision belong to P4-039 (remote, SSH and WSL) and P4-038 (containers).
 
 :::
 

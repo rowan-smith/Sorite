@@ -7,7 +7,7 @@ sidebar_label: Performance budgets
 
 :::info[Status]
 
-Proposed. Existing measurements are quoted from [performance](../../performance.md) and the [Phase 2.5H report](../../roadmap/phase-2-5h.md) and were taken in a container with software rendering. **No new measurement was made for this specification.** Budgets are advisory engineering objectives: per [AGENTS.md](https://github.com/rowan-smith/Sorite/blob/main/AGENTS.md), no numeric threshold may gate CI, a merge or a release. Structural invariants are different: they are correctness properties and are tested.
+Accepted with ADRs 0050 to 0058. Budgets are advisory engineering objectives: per [AGENTS.md](https://github.com/rowan-smith/Sorite/blob/main/AGENTS.md), no numeric threshold may gate CI, a merge or a release. Structural invariants are correctness properties and are tested. The baseline is PF-001 and the comparison after Phase 3A is in the [PF-016 checkpoint](../../roadmap/phase-3a-validation.md#pf-016-phase-3a-checkpoint), both from one virtual machine with software rendering; physical hardware is pending verification.
 
 :::
 

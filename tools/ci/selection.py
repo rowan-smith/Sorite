@@ -23,6 +23,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 TIERS_FILE = Path(__file__).with_name("test-tiers.toml")
+# Packages whose tests scan every crate's sources (`ide-toolchains`
+# `path_lookups`: no PATH lookups outside the toolchain service). They run
+# whenever any Rust package is tested, since a change anywhere can break them.
+REPOSITORY_SCANS = {"ide-toolchains"}
 
 # Paths that change nothing that is built or tested.
 INERT_PREFIXES = ("next-impl/", ".skills/")
@@ -220,6 +224,8 @@ def plan(
             reason += "; changed files unknown, testing everything"
     else:
         scope = classify(changed, packages)
+        if scope["packages"]:
+            scope["packages"] |= REPOSITORY_SCANS & set(packages)
 
     selected = sorted(scope["packages"]) if tier != "none" else []
     rust = bool(selected)

@@ -299,6 +299,16 @@ jobs:
           tar -xzf "$RUNNER_TEMP/jdtls.tar.gz" -C "$RUNNER_TEMP/jdtls"
           echo "JDTLS_HOME=$RUNNER_TEMP/jdtls" >> "$GITHUB_ENV"
           mvn --version
+      # Maven Central rate-limits shared runners (HTTP 429 seen on eee71b9):
+      # keep the artefacts the Java tests download between runs.
+      - name: Cache Maven and Gradle downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.m2/repository
+            ~/.gradle/caches/modules-2
+          key: java-real-${{ hashFiles('crates/ide-core/tests/java_real.rs', 'crates/ide-lang-java/tests/*.rs') }}
+          restore-keys: java-real-
       - uses: Swatinem/rust-cache@v2
       - name: Native editor view fuzzing (5 minutes, NF-002)
         if: ${{ !cancelled() }}
