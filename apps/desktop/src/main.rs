@@ -211,6 +211,24 @@ fn restart_args(
     out
 }
 
+/// System fonts that draw the key symbols macOS key titles use; egui's
+/// bundled interface font lacks them. No font is bundled for this.
+const SYMBOL_FONTS: &[&str] = if cfg!(target_os = "macos") {
+    &[
+        "/System/Library/Fonts/Apple Symbols.ttf",
+        "/System/Library/Fonts/Supplemental/Apple Symbols.ttf",
+    ]
+} else {
+    &[]
+};
+
+/// The platform's symbol font, read once at start-up: its path and bytes.
+pub(crate) fn symbol_font() -> Option<(&'static str, Vec<u8>)> {
+    SYMBOL_FONTS
+        .iter()
+        .find_map(|p| std::fs::read(p).ok().map(|b| (*p, b)))
+}
+
 /// Start this program again, on `workspace` (Restart Sorite). The new
 /// process is independent of this one, which is exiting.
 pub(crate) fn start_again(workspace: Option<&std::path::Path>) -> std::io::Result<()> {

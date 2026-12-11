@@ -197,3 +197,23 @@ pub fn apply(ctx: &egui::Context, theme: &Theme) {
         s.spacing.interact_size.y = t.sizes.row;
     });
 }
+
+/// Add a system symbol font (`bytes`, from [`crate::symbol_font`]) as the
+/// last fallback of both egui font families, so key titles written the
+/// platform's way (⌘ ⌥ ⇧ ⌃ ⎋ ⌫ ⌦ ⇥ ↩ on macOS) are drawn rather than shown
+/// as missing glyphs: egui's bundled interface font lacks them.
+pub fn install_symbol_fallback(ctx: &egui::Context, bytes: Vec<u8>) {
+    let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert(
+        "system-symbols".into(),
+        std::sync::Arc::new(egui::FontData::from_owned(bytes)),
+    );
+    for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+        fonts
+            .families
+            .entry(family)
+            .or_default()
+            .push("system-symbols".into());
+    }
+    ctx.set_fonts(fonts);
+}
