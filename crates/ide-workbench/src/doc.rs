@@ -53,124 +53,6 @@ pub struct DecoCache {
     pub palette: Option<HashMap<HighlightClass, Rgba>>,
     /// The host draws diagnostics itself (from the core's decorations).
     pub skip_diagnostics: bool,
-    /// Rainbow bracket colours by depth, when the setting is on. Call
-    /// [`DecoCache::invalidate`] after changing it.
-    pub rainbow: Option<[Rgba; RAINBOW_COLOURS]>,
-}
-
-/// Depth colours of rainbow brackets (the WebView editor's six).
-pub const RAINBOW_COLOURS: usize = 6;
-
-/// Characters before a block scanned to know the nesting depth at its
-/// start (the WebView editor's `RAINBOW_LOOKBACK`): a very long block can
-/// start its colours at the wrong depth; that only changes a colour.
-pub const RAINBOW_LOOKBACK: usize = 20_000;
-
-/// Lines before a block whose strings and comments are skipped when
-/// counting its depth. Further back, brackets are counted without the
-/// syntax, as the WebView editor counts outside the spans it holds (about
-/// a screen around the view): asking the core for the whole lookback would
-/// highlight hundreds of lines again on every edit (NF-018).
-pub const RAINBOW_SYNTAX_LINES: usize = 64;
-
-/// Lines longer than this (in characters) are passed over by rainbow
-/// brackets: not coloured, and not counted in the depth (two of the editor
-/// view's long-line pieces).
-pub const RAINBOW_MAX_LINE: usize = 4096;
-
-/// Brackets of `lines` with their colour, as `(line, byte range, colour)`:
-/// depth counted from at most [`RAINBOW_LOOKBACK`] characters before the
-/// first line; brackets inside strings and comments (the core's syntax
-/// spans of `lines` and [`RAINBOW_SYNTAX_LINES`] before them) skipped. The
-/// WebView editor's `rainbowBrackets`.
-pub fn rainbow_spans(
-    ide: &Ide,
-    id: DocumentId,
-    lines: Range<usize>,
-    colours: &[Rgba; RAINBOW_COLOURS],
-) -> Spans {
-    let mut out = Vec::new();
-    let Some(text) = ide.document(id).map(|d| &d.text) else {
-        return out;
-    };
-    let rope = text.rope();
-    if lines.start >= rope.len_lines() || lines.is_empty() {
-        return out;
-    }
-    let from = rope.line_to_char(lines.start);
-    let to = if lines.end >= rope.len_lines() {
-        rope.len_chars()
-    } else {
-        rope.line_to_char(lines.end)
-    };
-    let scan_from = from.saturating_sub(RAINBOW_LOOKBACK);
-    let first_line = rope.char_to_line(scan_from);
-    let syntax_from = first_line.max(lines.start.saturating_sub(RAINBOW_SYNTAX_LINES));
-    let mut skip: Vec<Range<usize>> = ide
-        .syntax_spans(id, syntax_from..lines.end)
-        .into_iter()
-        .filter(|(_, c)| {
-            matches!(
-                c,
-                HighlightClass::String | HighlightClass::Comment | HighlightClass::Escape
-            )
-        })
-        .map(|(r, _)| r)
-        .collect();
-    skip.sort_by_key(|r| r.start);
-    let mut depth: usize = 0;
-    let mut s = 0;
-    // Line by line, so a very long line (minified code, data) is passed
-    // over whole: neither coloured nor counted. Scanning it would read the
-    // whole line on every edit, where the WebView colours only the window
-    // CodeMirror draws (H04).
-    let mut line = first_line;
-    while line < lines.end && line < rope.len_lines() {
-        let start = rope.line_to_char(line).max(scan_from);
-        let end = if line + 1 >= rope.len_lines() {
-            rope.len_chars()
-        } else {
-            rope.line_to_char(line + 1)
-        }
-        .min(to);
-        if end.saturating_sub(rope.line_to_char(line)) > RAINBOW_MAX_LINE {
-            line += 1;
-            continue;
-        }
-        let line_byte = rope.line_to_byte(line);
-        for (k, ch) in rope
-            .chars_at(start)
-            .take(end.saturating_sub(start))
-            .enumerate()
-        {
-            let i = start + k;
-            while s < skip.len() && skip[s].end <= i {
-                s += 1;
-            }
-            if skip.get(s).is_some_and(|r| r.start <= i) {
-                continue;
-            }
-            let level = match ch {
-                '(' | '[' | '{' => {
-                    depth += 1;
-                    Some(depth - 1)
-                }
-                ')' | ']' | '}' => {
-                    depth = depth.saturating_sub(1);
-                    Some(depth)
-                }
-                _ => None,
-            };
-            if let Some(level) = level
-                && i >= from
-            {
-                let at = rope.char_to_byte(i) - line_byte;
-                out.push((line, at..at + 1, colours[level % RAINBOW_COLOURS]));
-            }
-        }
-        line += 1;
-    }
-    out
 }
 
 impl DecoCache {
@@ -261,9 +143,6 @@ impl CoreSource<'_> {
                         out.push((line, s..e, color));
                     }
                 }
-            }
-            if let Some(colours) = &cache.rainbow {
-                out.extend(rainbow_spans(self.ide, self.id, lines.clone(), colours));
             }
             // Keep a bounded number of blocks: a screen or two of each view.
             if cache.blocks.len() > 32 {

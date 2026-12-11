@@ -2118,7 +2118,30 @@ impl View {
             self.marks.background = None;
             self.marks.gutter.clear();
             self.marks.guides = None;
+            self.marks.placed_guides.clear();
             src.marks(line, &mut self.marks);
+            for g in &self.marks.placed_guides {
+                // A band fills its columns; a line is one pixel wide, or
+                // as wide as the caret for the active scope.
+                let x = (text_x + g.column as f32 * sh.char_w).round();
+                let w = if g.band > 0 {
+                    (text_x + (g.column + g.band) as f32 * sh.char_w).round() - x
+                } else if g.active {
+                    caret_w.max(2.0)
+                } else {
+                    1.0
+                };
+                let x0 = x.max(clip_l);
+                if x + w > x0 && x0 < self.width {
+                    scene.below.push(Rect {
+                        x: x0,
+                        y,
+                        w: x + w - x0,
+                        h,
+                        color: g.color,
+                    });
+                }
+            }
             if let Some(g) = self.marks.guides {
                 // One pixel wide, the line's full height, at each level's
                 // first column (text columns are `char_w` wide).

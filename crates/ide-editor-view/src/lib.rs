@@ -159,6 +159,21 @@ pub struct LineMarks {
     pub gutter: Vec<Mark>,
     /// Indentation guides on this line.
     pub guides: Option<Guides>,
+    /// Guides a decoration provider placed on this line (Rainbow
+    /// Indents), drawn instead of [`LineMarks::guides`] where present.
+    pub placed_guides: Vec<PlacedGuide>,
+}
+
+/// One indentation guide at a display column, in its own colour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlacedGuide {
+    /// Display column (tabs expanded) of the guide's left edge.
+    pub column: u32,
+    /// Columns a band fills from `column`; 0 draws a thin line.
+    pub band: u32,
+    pub color: Rgba,
+    /// The guide of the scope the caret is in: a line is drawn wider.
+    pub active: bool,
 }
 
 /// Indentation guides of a line: a vertical line at the start of each of

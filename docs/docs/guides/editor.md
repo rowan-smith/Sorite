@@ -45,8 +45,8 @@ Blocks come from the language server's folding ranges when it provides them, and
 
 ## Guides, brackets and sticky scroll
 
-- **Indentation guides:** a thin line at each indentation level. On by default; set `indent_guides = false` under `[editor]` in `settings.toml` to turn them off.
-- **Rainbow brackets:** brackets coloured by nesting depth, with the bundled Rainbow Brackets extension ([editor appearance extensions](./editor-appearance.md)); off by default. Brackets in strings and comments are not coloured. Lines longer than 4,096 characters are left uncoloured, and strings or comments that begin more than 64 lines above the screen are not recognised as such when the depth is counted.
+- **Indentation guides:** a thin line at each indentation level. On by default; set `indent_guides = false` under `[editor]` in `settings.toml` to turn them off. With the bundled Rainbow Indents extension on, its guides (coloured by level, as lines or bands, with the scope around the caret drawn stronger) replace these ([editor appearance extensions](./editor-appearance.md)).
+- **Rainbow brackets:** brackets coloured by nesting depth, with the bundled Rainbow Brackets extension ([editor appearance extensions](./editor-appearance.md)); off by default. Brackets in strings and comments are not coloured; an unmatched closing bracket is drawn in the error colour.
 - **Bracket matching:** the bracket at the caret and its partner are highlighted. A bracket with no partner, or the wrong one, is highlighted in the error colour.
 - **Sticky scroll:** the lines that open the blocks around the top of the view stay pinned there. Click one to go to it. **View › Toggle Sticky Scroll** turns it off.
 

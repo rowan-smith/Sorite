@@ -1886,7 +1886,20 @@ The Extensions tool window, its settings frame and the native consent prompt, ov
 - New icon `Up` (Move Up in reorderable lists).
 - The token lint (`views_use_tokens_only`) now also covers `extensions_ui.rs` and `run_configs_ui.rs`; the latter had four unmarked width ratios, now marked.
 - Scene snapshots `apps/desktop/snapshots/extensions-{dark,light}-{list,settings}.scene`.
-- Not yet: the Settings dialog link (NF-023) and native drawing of the computed decorations (next package).
+- Not yet: the Settings dialog link (NF-023). Native drawing of the computed decorations followed in [EM-005B's native part](#native-rainbow-decorations).
+
+## After checkpoint B: native rainbow decorations (EM-005B) {#native-rainbow-decorations}
+
+The native editor draws the core's computed decorations (decoration contract 2), so Rainbow Brackets and Rainbow Indents work in the native workbench. The editor reads them through `Ide::decorations` like every other decoration and colours them through `Ide::colour_role`; nothing in the frontend names an extension or a provider.
+
+- `Foreground(role)`: the text in the role's colour, over syntax and semantic colours. `Error`: the text in the theme's error colour (an unmatched bracket).
+- `Guide`: a new per-line list in the editor view, `LineMarks::placed_guides` (`PlacedGuide { column, band, color, active }`), drawn under the text at the guide's display column. A line is one pixel wide at 70 % of the role colour; the active scope's line is opaque and as wide as the caret (at least 2 px). A band fills up to the next guide (the last to the line's indentation, else one indent unit) at the extension's band opacity, 1.5 times stronger for the active scope.
+- On a line that has guides from a provider, the ordinary single-colour guides are not drawn. On lines without them (Rainbow Indents off, or a far line whose checkpoints are still being filled) the ordinary guides stay, as before.
+- Role colours are resolved once a frame (at most the twelve nesting roles), so theme changes and appearance overrides show on the next frame.
+- **Retired:** the frontend's own rainbow brackets (`doc::rainbow_spans`, `DecoCache.rainbow`, `RAINBOW_*` constants and the setup in the editor host), with its three tests in `ide-workbench` `tests/editing.rs`. The bracket-matching half of the NF-018 regression test stays (`bracket_syntax_requests_stay_near_the_caret`). Depth, strings and comments, and long lines are now the core provider's and are tested there (`ide-editor-decorations`, `ide-core` `tests/rainbow.rs`).
+- Tests (`axiom-desktop`): `rainbow_extensions_draw_the_cores_computed_decorations` (bracket colours by depth, guides per level in their role colours with no ordinary guides beside them, the active scope wider and opaque after a caret move, bands columns wide after a settings change) and `without_the_rainbow_extensions_the_ordinary_guides_stay`. The existing `indent_guides_follow_the_setting` still passes.
+- Screenshots (real window, debug build): `em005b-01-rainbow-dark` (whole window), `em005b-02-rainbow-dark-zoom`, `em005b-03-band-dark-zoom` (band style), `em005b-04-rainbow-light-zoom`.
+- Not measured: drawing cost in the native editor with the extensions on. The core's scan costs are in the EM-005B ledger; the per-frame cost here is one lookup per decoration of the visible lines. Not verified: high-DPI and physical hardware (mandatory before NF-027).
 
 ## Test inventory
 

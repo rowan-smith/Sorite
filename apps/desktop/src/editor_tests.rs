@@ -1124,6 +1124,142 @@ fn indent_guides_follow_the_setting() {
     assert_eq!(guides("[editor]\nindent_guides = false\n"), 0);
 }
 
+/// EM-005B: Rainbow Brackets and Rainbow Indents reach the native editor
+/// only as the core's computed decorations: brackets in their nesting
+/// role's colour, guides placed by the provider in their level's colour
+/// (instead of the ordinary guides), bands when the style is `band`.
+#[test]
+fn rainbow_extensions_draw_the_cores_computed_decorations() {
+    use ide_core::extensions::settings::{SettingData, SettingLayer};
+    let text = "fn a() {\n    if x {\n        y();\n\n        z();\n    }\n}\n";
+    let both = "enabled_extensions = [\"sorite.rainbow-brackets\", \"sorite.rainbow-indents\"]\n";
+    let (_dir, mut h) = editor_in("doc.rs", text, both, None);
+    let id = doc_id(&h);
+    let role = |h: &Harness<'static, AxiomApp>, name: &str| {
+        h.state().ide.colour_role(name).expect("a known role").0
+    };
+    let bracket = |h: &Harness<'static, AxiomApp>, line: usize, byte: usize| {
+        let app = h.state();
+        let deco = app.views[&id].line_deco(&app.ide, id, line);
+        deco.spans
+            .iter()
+            .rev()
+            .find(|(r, _)| r.start == byte)
+            .map(|(_, c)| *c)
+    };
+    wait_until(&mut h, "the bracket colours", |app| {
+        let deco = app.views[&id].line_deco(&app.ide, id, 0);
+        let outer = app.ide.colour_role("editor.bracketNesting.1").unwrap().0;
+        deco.spans.iter().any(|(r, c)| r.start == 4 && *c == outer)
+    });
+    let (outer, inner) = (
+        role(&h, "editor.bracketNesting.1"),
+        role(&h, "editor.bracketNesting.3"),
+    );
+    assert_eq!(bracket(&h, 0, 4), Some(outer), "( of fn a()");
+    assert_eq!(bracket(&h, 0, 7), Some(outer), "{{ of fn a()");
+    assert_eq!(bracket(&h, 2, 9), Some(inner), "( of y() two blocks in");
+    // Guides: the provider's, one per level in the level's colour, the
+    // blank line taking the guides of the line above it (2 + 1: its own
+    // column is not a guide); the ordinary single-colour guides give way.
+    let theme = ide_workbench::model::tokens::editor_theme(h.state().ide.theme());
+    let ordinary = crate::editor_host::guide_color(&theme);
+    let rects = |h: &Harness<'static, AxiomApp>, color: [u8; 4]| {
+        h.state()
+            .editor
+            .scene()
+            .below
+            .iter()
+            .filter(|r| r.color == color)
+            .map(|r| r.w)
+            .collect::<Vec<f32>>()
+    };
+    let level = |h: &Harness<'static, AxiomApp>, n: usize, share: f32| {
+        let c = role(h, &format!("editor.indentNesting.{n}"));
+        [c[0], c[1], c[2], (f32::from(c[3]) * share).round() as u8]
+    };
+    wait_until(&mut h, "the rainbow guides", |app| {
+        app.editor
+            .scene()
+            .below
+            .iter()
+            .any(|r| r.w == 1.0 && r.color != ordinary)
+    });
+    let first = level(&h, 1, 0.7);
+    let second = level(&h, 2, 0.7);
+    // Lines 1..=5 have the outer guide; lines 2..=4 the second.
+    assert_eq!(rects(&h, first), vec![1.0; 5], "level 1 guides");
+    assert_eq!(rects(&h, second), vec![1.0; 3], "level 2 guides");
+    assert!(
+        rects(&h, ordinary).iter().all(|w| *w != 1.0),
+        "no ordinary guides beside the provider's"
+    );
+    // The active scope: the innermost guide run through the caret's line
+    // is drawn wider and at full strength.
+    h.state_mut()
+        .ide
+        .set_extension_setting(
+            "sorite.rainbow-indents",
+            "active_scope",
+            SettingLayer::User,
+            SettingData::Bool(true),
+        )
+        .unwrap();
+    caret(&mut h, 28);
+    let active = level(&h, 2, 1.0);
+    wait_until(&mut h, "the active guides", |app| {
+        app.editor.scene().below.iter().any(|r| r.color == active)
+    });
+    let widths = rects(&h, active);
+    assert_eq!(widths.len(), 3, "lines 2..=4 of the if block");
+    assert!(widths.iter().all(|w| *w >= 2.0), "wider: {widths:?}");
+    assert_eq!(rects(&h, first).len(), 5, "the outer run stays inactive");
+    // Bands fill their indentation columns at the band opacity (40 %).
+    h.state_mut()
+        .ide
+        .set_extension_setting(
+            "sorite.rainbow-indents",
+            "style",
+            SettingLayer::User,
+            SettingData::Text("band".into()),
+        )
+        .unwrap();
+    let band = level(&h, 1, 0.4);
+    wait_until(&mut h, "the bands", |app| {
+        app.editor.scene().below.iter().any(|r| r.color == band)
+    });
+    let widths = rects(&h, band);
+    assert_eq!(widths.len(), 5);
+    assert!(
+        widths.iter().all(|w| *w > 4.0),
+        "bands are columns wide: {widths:?}"
+    );
+}
+
+/// With Rainbow Indents off (the default), the ordinary guides stay and no
+/// bracket is recoloured.
+#[test]
+fn without_the_rainbow_extensions_the_ordinary_guides_stay() {
+    let text = "fn a() {\n    if x {\n        y();\n    }\n}\n";
+    let (_dir, h) = editor_in("doc.rs", text, "", None);
+    let id = doc_id(&h);
+    let app = h.state();
+    assert!(app.ide.decoration_providers().is_empty());
+    let theme = ide_workbench::model::tokens::editor_theme(app.ide.theme());
+    let ordinary = crate::editor_host::guide_color(&theme);
+    let count = app
+        .editor
+        .scene()
+        .below
+        .iter()
+        .filter(|r| r.w == 1.0 && r.color == ordinary)
+        .count();
+    assert_eq!(count, 4, "1 + 2 + 1 ordinary guides");
+    let outer = app.ide.colour_role("editor.bracketNesting.1").unwrap().0;
+    let deco = app.views[&id].line_deco(&app.ide, id, 0);
+    assert!(!deco.spans.iter().any(|(r, c)| r.start == 4 && *c == outer));
+}
+
 #[test]
 fn sticky_scroll_is_on_and_toggles_for_every_editor() {
     let mut text = String::from("fn f() {\n");
