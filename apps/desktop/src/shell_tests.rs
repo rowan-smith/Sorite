@@ -1188,3 +1188,57 @@ fn keyboard_shortcuts_edit_the_key_map() {
     assert!(title.contains("F5"), "{title}");
     h.get_by_label(&title);
 }
+
+/// The Keymap picker in Keyboard Shortcuts chooses a base keymap from
+/// extensions (sorite.keymap-intellij): its keys apply at once, the
+/// choice is saved, and Sorite (default) goes back.
+#[test]
+fn keyboard_shortcuts_choose_the_intellij_keymap() {
+    let ws = workspace();
+    let mut h = opened(&ws);
+    command(&mut h, "app.keyboardShortcuts");
+    frames(&mut h, 2);
+    let id = h
+        .state()
+        .ide
+        .keymaps()
+        .iter()
+        .find(|k| k.label.contains("IntelliJ"))
+        .map(|k| (k.id.clone(), k.label.clone()))
+        .expect("the bundled IntelliJ keymap");
+    h.get_by_role_and_label(Role::ComboBox, "Keymap")
+        .click_accesskit();
+    frames(&mut h, 2);
+    h.get_by_label(&id.1).click_accesskit();
+    frames(&mut h, 3);
+    assert_eq!(h.state().ide.selected_keymap(), Some(id.0.as_str()));
+    let chord = |h: &Harness<'static, AxiomApp>| {
+        h.state()
+            .keymap
+            .current()
+            .chord_for("editor.duplicateLine")
+            .map(|k| k.to_string())
+    };
+    assert_eq!(
+        chord(&h).as_deref(),
+        Some(if cfg!(target_os = "macos") {
+            "Cmd+D"
+        } else {
+            "Ctrl+D"
+        })
+    );
+    // An accessibility click leaves the list open (a pointer click
+    // closes it); open it only if it closed.
+    if h.query_by_role_and_label(Role::Button, "Sorite (default)")
+        .is_none()
+    {
+        h.get_by_role_and_label(Role::ComboBox, "Keymap")
+            .click_accesskit();
+        frames(&mut h, 2);
+    }
+    h.get_by_role_and_label(Role::Button, "Sorite (default)")
+        .click_accesskit();
+    frames(&mut h, 3);
+    assert_eq!(h.state().ide.selected_keymap(), None);
+    assert_ne!(chord(&h).as_deref(), Some("Ctrl+D"));
+}
