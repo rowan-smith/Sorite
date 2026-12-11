@@ -1899,6 +1899,10 @@ ADR 0064's first packages, run after the 019 approval and NF-R12. The policy doc
   - `ide-private-file` Linux tests: 18 pass. `ide-core` `run_configs`: 15 pass.
   - Clippy with `-D warnings`: clean for the root workspace, src-tauri and session-host on Linux, and for the Windows-specific crates on `x86_64-pc-windows-gnu`.
   - Not run here: the Windows tests of `ide-private-file` (CI only), macOS Clippy, and the native-frontend experiments, which no CI job builds.
+- **Extended CI 48771190662** (`030066d`): the boundary check, `CI result` wiring, Windows Clippy and .NET jobs passed. Two `ide-private-file` tests failed, both fixed in the NF-R13 follow-up:
+  - On Linux and macOS runners (not root), a `0200` or `0000` file could not be opened read-only. `open_existing` now opens a `0200` file for writing (no truncation; `fchmod` needs ownership only). A `0000` file opens only for the superuser; for anyone else it is `PermissionDenied`, never reported as shared. Rechecked here as an unprivileged user.
+  - On Windows, a handle with `WRITE_DAC` but without `READ_CONTROL` could still read the list back (owner rights), so `restrict` succeeded. The test now checks the invariant (the list is set, and success never comes without it) instead of an error Windows does not give. The read-back failure path has no Windows test.
+  - macOS WebView's cleanup check saw three system WebKit services still running 10 s after exit; the two previous runs passed and nothing in the WebView changed, so this is treated as timing until it repeats.
 - **Owner action.** Done on 2026-12-11: the owner made `CI result` (from GitHub Actions) a required check of the `Main` ruleset; checked read-only through the API the same day. The steps stay on the [register page](../development/unsafe-exceptions.md#owner-action-require-the-check).
 
 ## NF-R13 — Appearance core

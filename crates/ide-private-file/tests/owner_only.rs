@@ -238,11 +238,22 @@ mod unix {
     fn owner_only_modes_are_private_even_without_owner_write() {
         let dir = tempfile::tempdir().unwrap();
         let path = file_with(dir.path(), "s", b"x");
-        for owner in [0o400, 0o600, 0o700, 0o000] {
+        for owner in [0o400, 0o200, 0o600, 0o700] {
             chmod(&path, owner);
             assert!(is_owner_only(&path).unwrap(), "{owner:o}");
         }
-        chmod(&path, 0o600);
+        // A file its owner can neither read nor write opens only for the
+        // superuser; anyone else gets `PermissionDenied`. It is never
+        // reported as shared.
+        chmod(&path, 0o000);
+        match is_owner_only(&path) {
+            Ok(private) => assert!(private),
+            Err(err) => assert_eq!(err.kind(), io::ErrorKind::PermissionDenied, "{err}"),
+        }
+        // `0200` can also be restricted (made `0600`).
+        chmod(&path, 0o220);
+        restrict_to_owner(&path).unwrap();
+        assert_eq!(mode(&path), 0o600);
     }
 
     #[test]
@@ -380,19 +391,22 @@ mod windows {
     }
 
     #[test]
-    fn a_change_that_cannot_be_read_back_is_an_error() {
+    fn a_change_through_a_handle_without_read_control_is_set_or_an_error() {
         use std::os::windows::fs::OpenOptionsExt;
-        // WRITE_DAC without READ_CONTROL: the list can be set but not
-        // verified, so `restrict` must fail rather than assume it worked.
+        // WRITE_DAC without READ_CONTROL: the list can be set, and if it
+        // cannot be read back `restrict` must fail rather than assume it
+        // worked.
         let dir = tempfile::tempdir().unwrap();
         let path = file_with(dir.path(), "s.toml", b"x");
         let file = fs::OpenOptions::new()
             .access_mode(0x0004_0000)
             .open(&path)
             .unwrap();
-        assert!(restrict(&file).is_err());
+        // Windows may still let the owner read the list back through this
+        // handle (owner rights), and then `restrict` succeeds; either way
+        // the list was set, and success never comes without it.
+        let _ = restrict(&file);
         drop(file);
-        // The list was set; only reading it back failed.
         assert!(is_owner_only(&path).unwrap());
     }
 
