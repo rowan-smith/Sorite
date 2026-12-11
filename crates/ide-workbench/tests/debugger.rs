@@ -61,10 +61,14 @@ fn fake_adapter() -> PathBuf {
 }
 
 fn start(r: &mut Rig) {
+    start_with(r, &[]);
+}
+
+fn start_with(r: &mut Rig, args: &[&str]) {
     let plan = LaunchPlan {
         adapter: Invocation {
             program: fake_adapter(),
-            args: Vec::new(),
+            args: args.iter().map(|a| (*a).to_owned()).collect(),
             cwd: r.root.clone(),
             env: Default::default(),
         },
@@ -323,6 +327,233 @@ fn variables_open_on_demand_and_watches_evaluate_only_when_asked() {
     );
     dock.apply(&mut r.ide, Intent::Stop).unwrap();
     wait(&mut r, "the end", |ide| !debug::live(ide));
+}
+
+/// Phase 3 019 in the dock: exception filters, function and data
+/// breakpoints, loaded sources (a file opens in the editor, a served one
+/// is shown read-only), disassembly at the paused instruction, memory and
+/// instruction steps; each offered only by a debugger that can.
+#[test]
+fn the_dock_offers_what_the_debugger_can_do() {
+    let mut r = rig();
+    fs::write(&r.program, "a = 1\nb = 2\nfn work\nobj = 3\nraise\nd = 4\n").unwrap();
+    let p = r.program.clone();
+    r.ide.toggle_breakpoint(&p, 2).unwrap();
+    let mut dock = Debugger::default();
+    // Function breakpoints are kept without a session.
+    dock.apply(&mut r.ide, Intent::AddFunctionBreakpoint(" work ".into()))
+        .unwrap();
+    assert!(
+        dock.apply(&mut r.ide, Intent::AddFunctionBreakpoint("work".into()))
+            .is_err()
+    );
+    let view = dock.view(&r.ide, Vec::new());
+    let function = view
+        .breakpoints
+        .iter()
+        .find(|b| b.function.is_some())
+        .unwrap();
+    assert_eq!(function.text, "function work");
+    assert_eq!(view.features, debug::Features::default());
+    start_with(&mut r, &["--native", "--threads"]);
+    wait(&mut r, "the stop", |ide| {
+        ide.debug_session().is_some_and(|s| !s.scopes().is_empty())
+    });
+    let view = dock.view(&r.ide, Vec::new());
+    assert!(view.features.data_breakpoints && view.features.loaded_sources);
+    assert!(view.features.disassemble && view.features.read_memory);
+    assert!(view.features.step_instruction && view.features.function_breakpoints);
+    let filters: Vec<(&str, bool)> = view
+        .exception_filters
+        .iter()
+        .map(|f| (f.label.as_str(), f.on))
+        .collect();
+    assert_eq!(filters, [("Raised", false), ("Uncaught", true)]);
+    dock.apply(
+        &mut r.ide,
+        Intent::SetExceptionFilter("raised".into(), true),
+    )
+    .unwrap();
+    let view = dock.view(&r.ide, Vec::new());
+    assert!(view.exception_filters.iter().all(|f| f.on));
+
+    // Open Locals: obj carries its container, name and memory.
+    dock.apply(&mut r.ide, Intent::Expand(100)).unwrap();
+    wait(&mut r, "locals", |ide| {
+        ide.debug_session().is_some_and(|s| {
+            matches!(
+                s.children(100),
+                Some(ide_core::debug::Children::Loaded { .. })
+            )
+        })
+    });
+    let view = dock.view(&r.ide, Vec::new());
+    let obj = view
+        .variables
+        .iter()
+        .find(|v| v.text.starts_with("obj ="))
+        .unwrap();
+    assert_eq!(obj.variable, Some((100, "obj".to_owned())));
+    assert_eq!(obj.memory.as_deref(), Some("0x2000"));
+    assert!(
+        view.variables[0].variable.is_none(),
+        "a scope is no variable"
+    );
+    dock.apply(
+        &mut r.ide,
+        Intent::AddDataBreakpoint {
+            container: 100,
+            name: "obj".into(),
+            access: ide_core::debug::DataAccess::Write,
+        },
+    )
+    .unwrap();
+    wait(&mut r, "the data breakpoint", |ide| {
+        ide.debug_data_breakpoints()
+            .first()
+            .is_some_and(|d| d.verified)
+    });
+    let view = dock.view(&r.ide, Vec::new());
+    assert_eq!(view.data_breakpoints[0].text, "obj (when written)");
+    assert_eq!(view.data_breakpoints[0].status, "set");
+
+    // Memory, as rows of sixteen bytes.
+    dock.apply(
+        &mut r.ide,
+        Intent::ReadMemory {
+            reference: "0x2000".into(),
+            offset: 0,
+        },
+    )
+    .unwrap();
+    wait(&mut r, "memory", |ide| {
+        ide.debug_session()
+            .and_then(|s| s.memory())
+            .is_some_and(|m| matches!(m.state, ide_core::debug::MemoryState::Loaded { .. }))
+    });
+    let view = dock.view(&r.ide, Vec::new());
+    let memory = view.memory.unwrap();
+    assert_eq!(memory.lines.len(), 4, "{memory:?}");
+    assert!(
+        memory.lines[0].starts_with("0x0000000000002000  00 01 02"),
+        "{:?}",
+        memory.lines[0]
+    );
+    assert!(memory.note.unwrap().contains("192 bytes"));
+    assert!(
+        dock.apply(
+            &mut r.ide,
+            Intent::ReadMemory {
+                reference: " ".into(),
+                offset: 0
+            }
+        )
+        .is_err()
+    );
+
+    // Disassembly is fetched when its tab is shown, once per stop.
+    assert_eq!(wanted_now(&mut dock, &r), None);
+    dock.tab = Tab::Disassembly;
+    let view = dock.view(&r.ide, Vec::new());
+    assert!(view.can_disassemble);
+    let intent = dock.wanted(&r.ide, &view).unwrap();
+    assert_eq!(intent, Intent::Disassemble);
+    dock.apply(&mut r.ide, intent).unwrap();
+    assert_eq!(wanted_now(&mut dock, &r), None);
+    wait(&mut r, "the disassembly", |ide| {
+        ide.debug_session()
+            .and_then(|s| s.disassembly())
+            .is_some_and(|d| matches!(d.state, ide_core::debug::DisassemblyState::Loaded(_)))
+    });
+    let view = dock.view(&r.ide, Vec::new());
+    let code = view.disassembly.unwrap();
+    let current = code.current.unwrap();
+    assert!(code.lines[current].contains("0x1000"), "{code:?}");
+    assert!(code.lines.iter().any(|l| l.starts_with("notes.md:")));
+
+    // Loaded sources: asked for once when the tab is shown.
+    dock.tab = Tab::Sources;
+    let view = dock.view(&r.ide, Vec::new());
+    let intent = dock.wanted(&r.ide, &view).unwrap();
+    assert_eq!(intent, Intent::RefreshSources);
+    dock.apply(&mut r.ide, intent).unwrap();
+    assert_eq!(wanted_now(&mut dock, &r), None);
+    wait(&mut r, "loaded sources", |ide| {
+        ide.debug_session()
+            .is_some_and(|s| s.loaded_sources().len() == 2)
+    });
+    let view = dock.view(&r.ide, Vec::new());
+    assert_eq!(view.sources[0].path.as_deref(), Some(p.as_path()));
+    assert_eq!(view.sources[1].reference, Some(7));
+    dock.apply(
+        &mut r.ide,
+        Intent::ShowSource {
+            reference: 7,
+            name: "gen.js".into(),
+        },
+    )
+    .unwrap();
+    wait(&mut r, "the served source", |ide| {
+        ide.debug_session().is_some_and(|s| {
+            matches!(
+                s.source_text(7),
+                Some(ide_core::debug::SourceText::Loaded { .. })
+            )
+        })
+    });
+    let view = dock.view(&r.ide, Vec::new());
+    let source = view.source.unwrap();
+    assert_eq!(source.lines, ["// generated", "function spawn() {}"]);
+    assert!(source.title.contains("read-only"));
+
+    // One machine instruction.
+    dock.apply(
+        &mut r.ide,
+        Intent::StepInstruction(ide_core::debug::InstructionStep::Over),
+    )
+    .unwrap();
+    wait(&mut r, "the instruction step", |ide| {
+        ide.debug_session()
+            .is_some_and(|s| s.state() == &SessionState::Stopped && !s.scopes().is_empty())
+            && ide.debug_position().is_some_and(|(_, l)| l == 3)
+    });
+    dock.apply(&mut r.ide, Intent::RemoveDataBreakpoint(0))
+        .unwrap();
+    dock.apply(&mut r.ide, Intent::RemoveFunctionBreakpoint(0))
+        .unwrap();
+    assert!(r.ide.function_breakpoints().is_empty());
+    dock.apply(&mut r.ide, Intent::Stop).unwrap();
+    wait(&mut r, "the end", |ide| !debug::live(ide));
+    let view = dock.view(&r.ide, Vec::new());
+    assert!(!view.controls.live);
+}
+
+/// A debugger without the 019 kinds: nothing is offered or fetched.
+#[test]
+fn a_basic_debugger_offers_none_of_them() {
+    let mut r = rig();
+    let p = r.program.clone();
+    r.ide.toggle_breakpoint(&p, 2).unwrap();
+    let mut dock = Debugger::default();
+    start_with(&mut r, &["--basic"]);
+    wait(&mut r, "the stop", |ide| {
+        ide.debug_session().is_some_and(|s| !s.scopes().is_empty())
+    });
+    let view = dock.view(&r.ide, Vec::new());
+    assert_eq!(view.features, debug::Features::default());
+    for tab in [Tab::Sources, Tab::Disassembly, Tab::Memory] {
+        dock.tab = tab;
+        let view = dock.view(&r.ide, Vec::new());
+        assert_eq!(dock.wanted(&r.ide, &view), None, "{tab:?}");
+    }
+    assert!(dock.apply(&mut r.ide, Intent::Disassemble).is_err());
+    dock.apply(&mut r.ide, Intent::Stop).unwrap();
+    wait(&mut r, "the end", |ide| !debug::live(ide));
+}
+
+fn wanted_now(dock: &mut Debugger, r: &Rig) -> Option<Intent> {
+    let view = dock.view(&r.ide, Vec::new());
+    dock.wanted(&r.ide, &view)
 }
 
 #[test]

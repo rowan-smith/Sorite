@@ -244,7 +244,7 @@
    "native_entry": "palette",
    "place": "Toolbar: contextual debug controls; Debugger dock",
    "package": "NF-017",
-   "note": "Phase 3 019 command; the Debugger dock's controls arrive with NF-017"
+   "note": "Phase 3 019 command; Step Instruction and Step Into Instruction in the Debugger's Disassembly tab when the debugger can step by instruction (native Debugger additions, Phase 3 019)"
   },
   "debug.stepInto": {
    "native": "working",
@@ -1149,7 +1149,7 @@
    "native_entry": "left bar, bottom group (bottom dock); toolbar Debug",
    "place": "Left bar, bottom: Debug; Debugger dock",
    "package": "NF-017",
-   "note": "model::debug, debug_ui.rs (NF-017)"
+   "note": "model::debug, debug_ui.rs (NF-017); exception filters, function and data breakpoints, Loaded Sources, Disassembly and Memory tabs (native Debugger additions, Phase 3 019)"
   },
   "history": {
    "native": "working",

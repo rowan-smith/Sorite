@@ -1237,11 +1237,21 @@ fn debugging_through_the_debug_panel_and_gutter() {
 /// Start the fake adapter on `program` (it pauses at the first
 /// breakpoint) and wait for the stop with its scopes.
 fn debug_with_fake(h: &mut Harness<'static, AxiomApp>, f: &Fixture, program: &Path, line: u32) {
+    debug_with_fake_args(h, f, program, line, &[]);
+}
+
+fn debug_with_fake_args(
+    h: &mut Harness<'static, AxiomApp>,
+    f: &Fixture,
+    program: &Path,
+    line: u32,
+    args: &[&str],
+) {
     use ide_core::languages::provider::{DebugRequest, Invocation, LaunchPlan};
     let plan = LaunchPlan {
         adapter: Invocation {
             program: fake_adapter(),
-            args: Vec::new(),
+            args: args.iter().map(|a| (*a).to_owned()).collect(),
             cwd: f.root.clone(),
             env: Default::default(),
         },
@@ -1352,6 +1362,133 @@ fn the_debugger_dock_from_the_keyboard_and_the_session_outlives_it() {
     // F5 continues; the disabled breakpoint does not stop it.
     h.key_press(Key::F5);
     wait_until(&mut h, "the end", |app| !debug::live(&app.ide));
+}
+
+/// Phase 3 019 in the native Debugger: exception filters and a function
+/// breakpoint in Breakpoints, a data breakpoint and memory from a
+/// variable's menu, the disassembly at the paused instruction with
+/// instruction steps, and a served source in Loaded Sources.
+#[test]
+fn the_debuggers_019_additions_from_the_dock() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::by;
+    let f = fixture();
+    let program = f.root.join("notes.md");
+    fs::write(&program, "a = 1\nb = 2\nc = 3\nobj = 4\nd = 5\n").unwrap();
+    let mut h = launch(&f);
+    h.state_mut().ide.set_workspace_trust(true).unwrap();
+    h.state_mut().open_path(&program);
+    wait_until(&mut h, "the file", |app| app.active().is_some());
+    h.state_mut().ide.toggle_breakpoint(&program, 2).unwrap();
+    debug_with_fake_args(&mut h, &f, &program, 2, &["--native", "--threads"]);
+
+    // Breakpoints: exception filters of this debugger, a function.
+    h.get_by_label("Breakpoints (1)").click();
+    frames(&mut h, 2);
+    h.get_by_label("Break on Raised").click();
+    frames(&mut h, 2);
+    let id = h.state().ide.debug_label().unwrap().0;
+    assert!(
+        h.state()
+            .ide
+            .debug_exception_filters(id)
+            .iter()
+            .all(|(_, _, on)| *on)
+    );
+    h.get_by_label("Function to break in").click();
+    frames(&mut h, 1);
+    h.event(egui::Event::Text("work".into()));
+    h.get_by_label("Add Function Breakpoint").click();
+    frames(&mut h, 2);
+    h.get(
+        by().label_contains("Function breakpoint function work")
+            .role(Role::Label),
+    );
+    assert_eq!(h.state().ide.function_breakpoints()[0].name, "work");
+
+    // A variable's menu: a data breakpoint, then its memory.
+    h.get_by_label("Variables").click();
+    frames(&mut h, 2);
+    h.get(by().label("Locals").role(Role::TreeItem)).click();
+    wait_until(&mut h, "locals", |app| {
+        app.ide.debug_session().is_some_and(|s| {
+            matches!(
+                s.children(100),
+                Some(ide_core::debug::Children::Loaded { .. })
+            )
+        })
+    });
+    frames(&mut h, 2);
+    h.get(by().label("obj = Obj").role(Role::TreeItem))
+        .click_secondary();
+    frames(&mut h, 4);
+    h.get_by_label("Break When Value Changes").click();
+    wait_until(&mut h, "the data breakpoint", |app| {
+        app.ide
+            .debug_data_breakpoints()
+            .first()
+            .is_some_and(|d| d.verified)
+    });
+    frames(&mut h, 2);
+    h.get(by().label("obj = Obj").role(Role::TreeItem))
+        .click_secondary();
+    frames(&mut h, 4);
+    h.get_by_label("View Memory").click();
+    wait_until(&mut h, "memory", |app| {
+        app.ide
+            .debug_session()
+            .and_then(|s| s.memory())
+            .is_some_and(|m| matches!(m.state, ide_core::debug::MemoryState::Loaded { .. }))
+    });
+    frames(&mut h, 3);
+    assert_eq!(
+        h.state().debug.model.tab,
+        ide_workbench::model::debug::Tab::Memory
+    );
+    h.get_by_label_contains("0x0000000000002000  00 01 02");
+
+    // Disassembly at the paused instruction, fetched when shown.
+    h.get_by_label("Disassembly").click();
+    wait_until(&mut h, "the disassembly", |app| {
+        app.ide
+            .debug_session()
+            .and_then(|s| s.disassembly())
+            .is_some_and(|d| matches!(d.state, ide_core::debug::DisassemblyState::Loaded(_)))
+    });
+    frames(&mut h, 3);
+    h.get_by_label_contains("Paused at 0x1000");
+    h.get_by_label("Step Instruction").click();
+    wait_until(&mut h, "the instruction step", |app| {
+        app.ide.debug_position().is_some_and(|(_, l)| l == 3)
+            && app
+                .ide
+                .debug_session()
+                .is_some_and(|s| !s.scopes().is_empty())
+    });
+
+    // Loaded sources, asked for when shown; a served one opens read-only.
+    h.get_by_label("Loaded Sources").click();
+    wait_until(&mut h, "loaded sources", |app| {
+        app.ide
+            .debug_session()
+            .is_some_and(|s| s.loaded_sources().len() == 2)
+    });
+    frames(&mut h, 2);
+    h.get_by_label_contains("gen.js").click();
+    wait_until(&mut h, "the served source", |app| {
+        app.ide.debug_session().is_some_and(|s| {
+            matches!(
+                s.source_text(7),
+                Some(ide_core::debug::SourceText::Loaded { .. })
+            )
+        })
+    });
+    frames(&mut h, 3);
+    h.get_by_label("// generated");
+    h.get_by_label("Stop Debugging (Shift+F5)").click();
+    wait_until(&mut h, "the end", |app| {
+        !ide_workbench::model::debug::live(&app.ide)
+    });
 }
 
 /// NF-017: the editor's debugger marks (paused line, three breakpoint
