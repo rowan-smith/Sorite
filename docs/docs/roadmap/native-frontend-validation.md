@@ -5,7 +5,7 @@ sidebar_label: Native frontend validation
 
 # Native frontend validation
 
-:::info[In progress: NF-012 to NF-018]
+:::info[Checkpoint B (NF-018): stopped for the owner's review]
 
 Evidence for the [native frontend migration](./native-frontend-migration.md) ([ADR 0044](../adr/0044-native-workbench-and-editor.md)), queue `next-impl/native-frontend`. Approved as a coordinated parallel track beside Phase 3A Stage B on 2026-12-10. The WebView workbench stays the production default until the owner approves the switch (NF-027). A package is marked done only with the evidence in its section. Performance figures are advisory and never a CI, merge or release gate.
 
@@ -30,7 +30,8 @@ Evidence for the [native frontend migration](./native-frontend-migration.md) ([A
 | NF-015 | Search, problems, inspections, workspace symbols | Done (real window on Linux only; Windows and macOS pending, PV-3) |
 | NF-016 | Terminal and tasks | Done (real window on Linux only; Windows and macOS pending, PV-3) |
 | NF-017 | Debugger and prediction | Done (real window with debugpy on Linux only; Windows and macOS pending, PV-3) |
-| NF-018 to NF-029 | Views, parity, switch, hardening | Pending |
+| NF-018 | Checkpoint B (daily editing) | Stopped for the owner's review (VM and CI evidence only; pending verification listed) |
+| NF-019 to NF-029 | Views, parity, switch, hardening | Pending |
 
 ## Entry format
 
@@ -49,8 +50,8 @@ One row per claim that could not be verified where it should have been. Every ro
 | PV-5 | Real screen readers with the native editor: NVDA and Narrator (Windows), VoiceOver (macOS), Orca (Linux); whether a moving text window is acceptable for large documents or a platform text provider is needed | No tester, physical machine or screen reader here | Platform trees read by `tools/native-frontend/a11y_tree_check.py` in CI (AT-SPI, UI Automation, AX); AccessKit consumer tests | The [screen-reader protocol](../testing/screen-reader-protocol.md) on each platform | NF-027; first run wanted at checkpoint A |
 | PV-6 | Real input methods (Japanese, Pinyin, Korean), emoji pickers, dead keys and AltGr with the native editor on Windows, macOS, X11 (IBus, Fcitx) and Wayland | No tester or physical machine; only X11 under Xvfb here | Injected composition tests; `tools/native-frontend/keyboard_check.py` on X11 (dead key, AltGr, primary selection) | The [input-method protocol](../testing/input-method-protocol.md) on each platform | NF-027; first run wanted at checkpoint A |
 | PV-7 | Start-up readiness and key-to-pixels measured from outside the process on Windows, macOS and Wayland | `xready` and `xlatency` use X11 screen capture and XTEST; no equivalent tool exists yet for the other systems | The app's own start-up and typing figures on all three CI systems (`kit.py --only self`); external figures on X11 under Xvfb | An external tool per system (or a high-speed camera on physical hardware), run with the kit | NF-027 |
-| PV-8 | The native shell in a real window: docks, splitter drags, tab drag between groups, the picker, the status bar, at 100 %, 150 % (fractional) and 200 % scale | No physical machine; NF-011 was checked headless only (egui_kittest), with no real-window run | `shell_tests.rs` (10 tests) and the scene snapshots on the CI runners of the three systems | The [native measurement kit](../development/native-benchmarks.md#native-application-and-the-measurement-kit) and a manual pass on each system at the three scales | NF-027 |
-| PV-9 | The native Explorer and Local History in a real window on the three systems: pointer and keyboard, file choosers for workspace folders, a large tree on real disks | No physical machine; NF-012 was checked headless only | `explorer_tests.rs` (7 tests) on the CI runners of the three systems; `explorer_scale` on the VM | A manual pass on each system; `explorer_scale` on physical machines | NF-027 |
+| PV-8 | The native shell in a real window: docks, splitter drags, tab drag between groups, the picker, the status bar, at 100 %, 150 % (fractional) and 200 % scale | No physical machine; NF-011 was checked headless only (egui_kittest), with no real-window run | `shell_tests.rs` (10 tests) and the scene snapshots on the CI runners of the three systems; used in a real window on Linux under Xvfb at scale 1 at checkpoint B ([dogfooding script](#dogfooding-script-week-equivalent-by-hand)) | The [native measurement kit](../development/native-benchmarks.md#native-application-and-the-measurement-kit) and a manual pass on each system at the three scales | NF-027 |
+| PV-9 | The native Explorer and Local History in a real window on the three systems: pointer and keyboard, file choosers for workspace folders, a large tree on real disks | No physical machine; NF-012 was checked headless only | `explorer_tests.rs` (7 tests) on the CI runners of the three systems; `explorer_scale` on the VM; used in a real window on Linux under Xvfb at checkpoint B | A manual pass on each system; `explorer_scale` on physical machines | NF-027 |
 
 ## Requests for shared-crate changes
 
@@ -1441,6 +1442,335 @@ None added. Debugging in the native window on Windows and macOS, and a screen re
 ### Limitations and unverified behaviour
 
 See the [limitations](./limitations.md#egui-fallback). The dock has no editor for breakpoint conditions or log messages. Function, exception and data breakpoints are listed by name only. Links in the debug console are not followed. Restart is a stop followed by a new start.
+
+## NF-018: Checkpoint B (daily editing)
+
+**Stopped for the owner's review.** NF-011 to NF-017 were reviewed together, in the unified frame of UI-001 to UI-008. The native application can now be used for daily editing of Rust, Python and C#:
+
+- shell, files, editor, language features, search, problems, terminal, tasks and the debugger;
+- checked by the real-tool acceptance tests in CI, and by hand in a real window under Xvfb (see the dogfooding script below).
+
+The checkpoint found nine defects and fixed all of them:
+
+- **CI defects.** Five: the push CI's plan had been red since NF-013, there were macOS and Windows test failures, and one CI job ran without a build.
+- **Performance regressions against the UI-001 baseline.** Four:
+  - 10-caret typing;
+  - long-line typing;
+  - typing below a long indented block;
+  - the terminal flood's frame time, fixed through the core as NF-R18.
+
+No critical correctness, security or data-loss issue is carried forward. Still unverified, and listed below:
+
+- hardware;
+- Windows and macOS in a real window;
+- real screen readers;
+- real input methods.
+
+### Changed files
+
+- `crates/ide-workbench/src/model/events.rs`, `model/explorer.rs`, `apps/desktop/src/app.rs`: the explorer fingerprint review (`af81c63`).
+- `apps/desktop/src/perf_workloads.rs`, `tools/native-frontend/kit.py`: the notification-load workload (`db911be`).
+- `crates/ide-workbench/src/model/brackets.rs`, `doc.rs`: the bracket and rainbow regressions (`2463f18`).
+- `crates/ide-editor-view/src/structure.rs`, `crates/ide-workbench/src/model/folding.rs`, `apps/desktop/src/editor_host.rs`: fold markers (`56b8656`).
+- `crates/ide-editor-view/src/testing.rs`, `apps/desktop/src/shell_tests.rs` and the scene snapshots: font-independent scene summaries (`24a0eda`, `0a3c11c`).
+- `apps/desktop/src/app.rs`: no native menu bar in tests (`bce1290`).
+- `apps/desktop/src/clipboard.rs`, `crates/ide-workbench/tests/terminal_tasks.rs`, `apps/desktop/src/acceptance_tests.rs`, `apps/desktop/src/ui_tests.rs`: test fixes.
+- `.github/workflows/ci.yml`, `tools/ci/test-tiers.toml`, `tools/ci/test_selection.py`: CI (`56066c7`, `24a0eda`).
+- `docs/docs/roadmap/data/unified-ui-inventory.json` and its page, `data/native-frontend-nf018-kit.json` (new, raw measurements), this section, the status table, the pending verification table, [limitations](./limitations.md), [unified UI validation](./unified-ui-validation.md#nf-018-checkpoint-b), the specification status; the queue's task file (removed).
+
+### Review of NF-011 to NF-017 against ADR 0044 and the specification
+
+| Rule | Finding | Evidence |
+|---|---|---|
+| Model and editor view are toolkit-free | Holds. NF-011 to NF-017 added `model::{shell, palette, menus, app_menu, explorer, structure, semantics, search, problems, terminal, tasks, debug, folding, brackets, status, notifications}`, all without egui, eframe, winit, wgpu or glow types | `grep` over `crates/ide-workbench` and `crates/ide-editor-view` |
+| Views reach files, processes and paths only through the core | Holds. Names come from `model::resources`, and the boundary lint now also refuses `replace('\\')` path munging (NF-015). The three listed exceptions are unchanged | `tests/boundary.rs`, `views_reach_files_only_through_the_core` |
+| No unsafe code | Holds in `ide-workbench`, `ide-editor-view` and `apps/desktop` (the macOS menu bar uses `muda`'s safe API) | `grep unsafe` |
+| Every queue, cache and buffer bounded | Holds. Added since checkpoint A: search results (core bound, 400 characters a line), problems rows, terminal output (newest 200 KiB in the Run window, parse in 4 KiB slices), task output per frame (`READ_PER_FRAME`), the debug console (core bound), fold-end cache (`CACHE_LINES`), rainbow brackets (64 lines of syntax above the view, lines over 4,096 characters passed over), notifications (500), breadcrumbs (8) | Constants in the crates; tests in each package section and below |
+| Editor never waits on a workspace service | Holds. Language features, search and task output are requests or polled snapshots. The terminal flood stall was a lock wait, fixed in the core (NF-R18) | `typing_never_waits_on_a_slow_or_lost_workspace`; the terminal flood measurement below |
+| Hidden views build nothing | Holds. Search, Problems, Run, Terminal and Debugger build only while shown; the project views read the projects only after the core marks them (`af81c63`) | `ViewSet` counters; `the_projects_are_read_again_only_after_the_core_marks_them` |
+| Fonts never come from a workspace | Holds | `ide-editor-view/src/layout.rs` |
+| Trust, permissions and confirmations stay in the core | Holds. Every new control runs a registered command through `execute_command_in` (one command path, unified-UI rule 3); the access-class fixture was not changed by an NF package | `ide-core/tests/fixtures/access-classes.txt` history |
+| Shared crates changed only by agreement | Holds: NF-R10 to NF-R18, each agreed with and landed by the Phase 3 owner | [Requests](#requests-for-shared-crate-changes) |
+
+### Regressions found and fixed at this checkpoint
+
+| Commit | What | Found by | Regression test |
+|---|---|---|---|
+| `56066c7` | The push CI's plan job had been red since NF-013: the new `ide-workbench` test targets were not classified in `tools/ci/test-tiers.toml`, so no push run tested anything after the plan | Checking push CI conclusions at this checkpoint | `python3 -m unittest discover -s tools/ci` (the plan's own check) |
+| `74a2b3f`, `36c7b79` | Once the plan ran, two lints failed off Linux: a clippy lint in a clipboard test on macOS and Windows, and unix-only imports in `terminal_tasks` on Windows | Push CI | The lints themselves |
+| `24a0eda` | Scene snapshots still depended on the system font on Windows. The debugger's gutter marks were drawn as font-sized spans, and the editor tab's width is its name in the interface font. Small marks are now summarised by cell, and a fill that is exactly a tab prints as a tab. The other-OS launch and accessibility steps ran after a failed build; they now run only when the build exists | Push CI on Windows | `the_shell_scene_in_both_themes`, `the_debugger_scene_in_both_themes` (no tolerance added; `compare_scenes` unchanged) |
+| `bce1290` | On macOS every UI test panicked: `muda`'s menu bar (polish after UI-008) must be created on the main thread, and test harnesses run off it. Tests do not install the native menu bar, which keeps its own model tests. The Rust acceptance test still named Problems rows as before NF-015 | Push CI on macOS; extended CI real toolchains | The macOS desktop suite; `rust_through_the_desktop_app` |
+| `0a3c11c` | Two macOS test failures that the menu bar's panic had hidden: the tab line of the scene was dropped by the size filter (a shorter name in SF), and the editor context menu test spelt the shortcut as Linux writes it (`Shift+F12` where macOS shows `⇧F12`) | Extended CI `48840394231` on macOS | The same tests |
+| `2463f18` | **Typing with 10 carets: p50 22 ms (UI-001 10.2 ms).** Bracket matching asked the core for syntax spans around the caret even when no bracket was near. **Long-line typing: 28 ms (16.3 ms).** Rainbow brackets asked for syntax from the top of the document and coloured lines of any length. Both now stay near the view | The checkpoint's measurement kit; callgrind | `bracket_and_rainbow_syntax_requests_stay_near_the_view`, `rainbow_brackets_pass_over_a_very_long_line` (both fail on the old code) |
+| `56b8656` | **Typing in a long indented block: 4.3 ms a frame in the app's own measure (UI-001 1.3 ms).** The fold marker of every visible line asked where its block ends, and each edit empties the cache, so a header over a 1,391-line function scanned the whole block on every frame. The gutter now asks whether a line folds, which reads the header and the first line with text below it | The kit's `--perf-typing` on its 100 KB sample; callgrind (`Folding::end` 13 % of instructions) | `whether_a_line_folds_agrees_with_its_fold_end_and_reads_two_lines` (agreement with the old answer, and two reads for a 20,000-line block) |
+| Phase 3 `36028eb` (NF-R18) | **Terminal flood frame p95 27 to 30 ms.** The interface waited on the terminal parser's lock while the reading thread parsed 16 KiB chunks. The core now parses in 4 KiB slices | The NF-016 flood measurement (carried to this checkpoint) | The core's terminal tests; the flood measurement below |
+
+Two of the Phase 3 owner's fixes were found here and fixed in their queue, then merged:
+
+- the `declared_lsp` test hardening (`043283d`);
+- the debugger's source evidence when a build lands outside the project (`f96740f`). Locally the Rust acceptance test reached it because of this container's `CARGO_TARGET_DIR`.
+
+### Explorer fingerprint review (UI-008 decision)
+
+**Done without a new abstraction** (`af81c63`):
+
+- The core has no projects revision counter. It marks the typed `Tasks` invalidation whenever project discovery starts, finishes or is forgotten, and on resync.
+- The events router reports that as `Effects::projects`. The Explorer then forgets its cached fingerprint and computes it once on the next refresh. No frame scans the discovery report.
+- Task output also marks `Tasks`. That costs one hash and no re-flattening unless the projects changed.
+- Test: `the_projects_are_read_again_only_after_the_core_marks_them` (`tests/project_views.rs`).
+
+A dedicated projects invalidation would make this exact. It would need a change to the core contract, so it is listed as a possible NF-R request, not made.
+
+### Idle memory attribution (UI-008 decision)
+
+**Conditions:** the same session, release builds of the UI-001 baseline (`9f4bff6`) and of this checkpoint, `small.rs` open, 12 s after start. The figures are Valgrind massif heap profiles and PSS from `/proc`.
+
+- **Measured:** PSS 122.3 MiB (baseline) against 130.7 MiB (this checkpoint), +8.5 MiB. The massif peak heap is 52.5 MiB against 58.1 MiB, +5.6 MiB.
+- **Heap: +5.0 MiB from extra text atlases.** Since UI-002 and the UI-008 polish, `Labels` creates one editor-view `Shared` per type size: body, small, and the icon badge size. The baseline had 2 and this checkpoint 4. Each `Shared` holds a 1 MiB glyph atlas, its GL texture and a font collection:
+  - editor view +2.0 MiB;
+  - Mesa (llvmpipe texture storage) +2.7 MiB;
+  - fontconfig +0.35 MiB.
+- **Heap: the rest.** About 0.6 MiB is spread over smaller allocations and was not itemised.
+- **Outside the heap: about 3 MiB.** The binary grew by 3 MB of code and read-only data (NF-013 to NF-017 and UI-002 to UI-008), mapped and partly resident.
+- **Proposed fix (not done at a checkpoint).** Either one `Shared` for all label sizes (a size in each layout key), or a smaller atlas for the label sizes. Either would recover about 4.5 MiB of the 5. See the owner decisions.
+
+### Notification load (UI-008 decision)
+
+`--perf-workload notifications` (`db911be`) works as follows:
+
+- It posts 12 bursts of 50 notifications through the core, 600 in all, past the store's bound of 500.
+- It types 10 characters after each burst, then opens the notification centre.
+- It is native only: the frozen WebView workbench gains no workloads.
+
+The results are in the measurement table below. The store stays at its bound, and typing under load stays at the idle typing figure.
+
+### Measurements by scope
+
+**Conditions.**
+
+- **Machine:** a virtual machine with 4 vCPU (Xeon 2.1 GHz) and 15.7 GiB, running Linux 6.18. Display: Xvfb at 1920 × 1080, scale 1, no refresh rate. Rendering: llvmpipe (software).
+- **Native application:** release build of this checkpoint's code (`56b8656`; the later commits change only tests and docs) in `target/perf`, with glow, the mesh presenter and a steady caret.
+- **Baseline:** the UI-001 baseline (`9f4bff6`) release build, run in the same session immediately before it.
+- **WebView workbench:** its release build, unchanged since its freeze, from the earlier run of the same session.
+- **Runs:** three per measurement, with medians reported. Warm start only.
+- **Commands:**
+  - Native and baseline: `xvfb-run -a -s "-screen 0 1920x1080x24" python3 tools/native-frontend/kit.py run --native BINARY --tools ... --machine virtual --runs 3 --workloads open50,tabs,scroll,large,longline,split,multiselect[,idle,terminal,panels,search,notifications]`.
+  - WebView: the same command with `--web` added.
+- **Raw file:** `data/native-frontend-nf018-kit.json` (native, baseline and WebView rows).
+- Advisory: a virtual machine, not hardware (PV-2).
+
+| Measurement | Boundary | Checkpoint A (NF-010) | UI-001 baseline, same session | NF-018 native | WebView |
+|---|---|---|---|---|---|
+| Key to changed pixels, 100 KB Rust (100 keys) | Outside the process (X11) | p50 11.3, p95 14.2 ms | p50 11.4, p95 13.5 ms | p50 12.0, p95 14.3 ms | p50 22.2, p95 30.5 ms |
+| First pixels after spawn | Outside the process (X11) | 116 ms (text 137) | 122 ms (text 144) | 155 ms (text 179) | 212 ms (text not detected) |
+| Start-up, warm, to first frame / ready | Each app's own mark | 152 ms | 139 to 147 ms | 164 to 184 ms | 450 to 535 ms to ready |
+| Typing frame, 100 KB sample (200 keys) | App's own (`ui_pass` / frame CPU) | Not recorded | 1.25 / 2.44 ms | 1.48 / 3.05 ms | Next frame 15 ms (its own mark) |
+| Idle memory, whole tree, after 12 s | Process tree (PSS) | 117.9 MiB, 1 process | 109.6 MiB, 1 process | 126.1 MiB, 1 process | 257.9 MiB, 5 processes |
+| `open50` per open | Steps | p50 18.0, p95 21.7 ms | p50 20.2, p95 22.8 ms | p50 20.3, p95 23.7 ms; PSS 151 MiB | p50 76, p95 125 ms; PSS 391 MiB |
+| `tabs` switch | Steps | Not run | p50 9.7, p95 11.8 ms | p50 10.5, p95 12.5 ms | p50 65, p95 95 ms |
+| `scroll` page | Steps | Not run | p50 10.3, p95 13.5 ms | p50 10.6, p95 13.0 ms | p50 44, p95 74 ms |
+| `large` (10 MB) open / typing | Steps | Not run | 62.2 ms / p50 9.2, p95 13.4 ms | 73.4 ms / p50 9.7, p95 12.1 ms | 306 ms / p50 32, p95 33 ms |
+| `longline` (1 MiB line) open / typing | Steps | Not run | 27.1 ms / p50 14.3, p95 16.6 ms | 39.9 ms / p50 16.2, p95 20.4 ms | 106 ms / p50 32, p95 34 ms |
+| `split`, typing in both panes | Steps | p50 10.0, p95 12.5 ms | p50 10.7, p95 13.1 ms | p50 13.8, p95 16.3 ms; PSS 169 MiB | p50 63, p95 87 ms; PSS 391 MiB |
+| `multiselect`, 10 carets | Steps | p50 9.3 to 9.6 ms alone | p50 9.7, p95 13.1 ms | p50 10.0, p95 13.3 ms | p50 25, p95 33 ms |
+| `terminal` flood | Steps | Not run | 263.5 ms (UI-001 run) | 218.8 ms | 232 ms |
+| `idle`, 10 s window | CPU from `/proc` | 0.14 CPU s | 0.16 CPU s (UI-001 run) | 0.2 CPU s; PSS 128.8 MiB | 0.2 CPU s; PSS 261.8 MiB |
+| `panels`, show a tool window | Steps | Not run | p50 7.6, p95 9.1 ms (UI-001 run) | p50 7.5, p95 8.9 ms | Native only |
+| `search`, workspace text search | Steps | Not run | p50 20.4, p95 23.8 ms (UI-001 run) | p50 24.8, p95 31.2 ms | Native only |
+| `notifications` (new) | Steps | None | None | Burst frame p50 7.8, p95 8.8 ms; typing under load p50 7.8, p95 9.3 ms; opening the centre 11.7 ms; PSS peak 133.2 MiB | Native only |
+
+The baseline column was measured in this session for the first eleven rows. Where it says "UI-001 run", the figure is the UI-001 baseline's own table, because those workloads were not run again.
+
+**Reading the figures.**
+
+- **Native and WebView.** The native workbench is faster than the WebView workbench on every row:
+  - two to six times on the editing steps;
+  - about half the key-to-pixels time;
+  - half the memory, in one process instead of five;
+  - the terminal flood is now also faster.
+- **Native against the UI-001 baseline.** Key-to-pixels, `open50`, `scroll` and `multiselect` are within this machine's run-to-run spread.
+- **Still above the baseline:**
+  - Start-up to the first frame is +20 to +35 ms, and first pixels +33 ms.
+  - Opening `large` takes +11 ms and opening `longline` +13 ms.
+  - Typing in `split` is +3 ms, and `tabs` +0.8 ms.
+  - The app's own typing frame is +0.6 ms of CPU.
+  - Search is +4 ms.
+
+  A callgrind comparison of `tabs`, `longline` and typing finds the cost spread over the unified UI's drawing: tessellated meshes (`paint_mesh`), tab strips, explorer rows, gutter marks, guides and rainbow brackets. Under llvmpipe, fill dominates and no single function stands out. After the three fixes above, nothing localised is left to fix in a checkpoint. This is owner decision 3.
+- **Memory.** Idle memory is 16.5 MiB above the baseline in this session (126.1 against 109.6 MiB). In the attribution session it was 8.5 MiB (130.7 against 122.3). Figures from different sessions are not compared. About 5 MiB is the label atlases (above).
+- **Terminal flood.** It is now faster than the WebView (218.8 against 232 ms). With NF-R18, the native frame during the flood has a median of about 10 ms and a p95 of 15 to 20 ms in four of five runs (one run 37 ms), against 27 to 30 ms before.
+
+Not measured here:
+
+- cold start (UV-1);
+- memory with language servers running (the kit's workloads start none);
+- CPU while a language server indexes;
+- any of this on hardware (PV-2, PV-4).
+
+### Dogfooding script (week-equivalent, by hand)
+
+**Setup:** a real window under Xvfb (1600 × 1000, scale 1, Sorite Dark), the release build above, and real tools: rust-analyzer 1.97.0, cargo 1.97.0, lldb-dap 18, Pyright 1.1.414 and debugpy. Two workspaces: a small Cargo binary with two modules, and a Python script with `pyproject.toml`. The pointer and keyboard were driven by `xdotool`, the way a person would use them. Screenshots are in the owner's folder (`/mnt/project-files/unified-ui/nf018-*.png`).
+
+**What a week of daily use exercises, step by step:**
+
+| Step | Done | Result | Screenshot |
+|---|---|---|---|
+| Open a folder; the Project window shows the project, targets and files; open `main.rs` from the tree | Pointer | As expected; inlay hints from rust-analyzer | `nf018-01-open-project-dark` |
+| Type a line with a type error; save with Ctrl+S | Keyboard | The error appears on save (cargo check), underlined; Problems lists it with the related note | `nf018-02-diagnostic-problems-dark` |
+| Undo with Ctrl+Z | Keyboard | Each press undoes one word or punctuation group, the core's rule (shared with the WebView workbench), so nine presses removed the typed line | None |
+| Go to Definition (F12) on `stock.total()` | Keyboard | Opens `stock.rs` at `total`, with the breadcrumbs and lenses | `nf018-03-go-to-definition-dark` |
+| Search for `names` in the Search tool window | Keyboard | 4 matches in 2 files, highlighted; after the next edit, the results are marked out of date with Search Again | `nf018-04-search-dark` |
+| Run the `cargo build` task in the Run window; then Run from the toolbar | Pointer | Both succeed; output, tabs for errors, problems and tests; two "Finished" notifications | `nf018-05-run-from-toolbar-dark`, `nf018-07-notifications-dark` |
+| Open a terminal (+) and run commands | Pointer, keyboard | The shell starts in the folder; output and prompt as expected | `nf018-06-terminal-dark` |
+| Set a breakpoint in the gutter; Debug from the toolbar (Rust, lldb-dap) | Pointer | Builds, stops at the breakpoint; call stack, prediction note, gutter marks | `nf018-08-debug-rust-paused-dark` |
+| Step over; Stop | Pointer | Steps to the next line; the prediction note follows | `nf018-09-debug-rust-step-dark` |
+| Python: breakpoint, Debug, expand Locals | Pointer | Stops; Locals lists `discount` and `prices` | `nf018-10-debug-python-locals-dark` |
+
+**Differences and findings recorded:**
+
+1. The Run window's output shows cargo's JSON `build-finished` line. It is the core's kept output, not filtered by either workbench. This is not native-specific; it is noted for the Phase 3 cargo task owner.
+2. In the Rust session, one click on Locals did not expand it before the next step. In the Python session the same click did. It was not reproduced further, so it is recorded here, not claimed as a defect.
+3. With the default layout at 1000 px, the debugger dock shows two rows of variables. The dock can be resized, and the layout is kept.
+4. Python's toolbar shows "No run targets" for a plain script project, as the core offers no run target for it. The Debug button still debugs the open file.
+5. Nothing else differed from the WebView workbench beyond the [limitations](./limitations.md#egui-fallback) already listed.
+
+Not done by hand here:
+
+- Windows and macOS;
+- scales 1.5 and 2;
+- a real input method or screen reader;
+- C#. C# runs only in the real-tool acceptance test in CI, with csharp-ls and netcoredbg.
+
+### Parity status by area
+
+The inventory has 216 entries (format 1, generated from the registries; [inventory](./unified-ui-inventory.md)): **169 working, 19 partial, 28 missing** (UI-008: 196 entries, 139, 26, 31; the 20 new entries came with NF-013 to NF-017 and Phase 3 018 to 025). The list below says what the native workbench does against the WebView workbench in each area this checkpoint covers. The differences that remain are on the [limitations page](./limitations.md#egui-fallback).
+
+| Area | Status | Packages | What differs or is missing |
+|---|---|---|---|
+| Shell | At parity, with additions | NF-011, UI-004, UI-005 | Popups and pickers stay inside the window. Extension capability status items are not shown. The macOS menu bar has not been tried on a Mac (UV-6) |
+| Files | At parity | NF-012, UI-007 | Local History shows relative times. Move To and Copy To preview on the interface thread. A reviewed change does not list its file operations (NF-020) |
+| Editor | At parity, with two recorded multi-caret differences | NF-013 | The two core multi-caret rules. No soft wrap toggle. Change marks have no Revert or navigation, and there is no annotations gutter (NF-019). Fold keys are not in the key map. The find bar is still the egui application's own (inventory: partial) |
+| Language features | At parity except the lens position | NF-014 | Lenses are drawn at the end of the line. No Run or Debug lenses (a Phase 3 package). The references list is still the egui application's own (inventory `locations`: partial; it was not converted in NF-014, found here) |
+| Search and problems | At parity | NF-015 | Replace reaches the first 400 characters of a line, as in the WebView. Out-of-date results are detected for open documents only. Problems does not list missing tools until NF-023 |
+| Terminal | Ahead of the WebView (colours, selection, links) | NF-016 | Bold as bright, no italic, no background fill past the text, bar cursor only |
+| Tasks | At parity, partial in style | NF-016 | The Run window's problem and test lists use toolkit labels (inventory `tasks`: partial). The task editor is the egui application's own (Phase 3 018) |
+| Debugger | At parity except for editors | NF-017 | No editor for conditions or log messages. Function, exception and data breakpoints are listed by name only. Debug console links are not followed |
+| Run configurations | Not yet native | Phase 3 018, after this checkpoint | `run.selectConfiguration`, `run.editConfigurations` and the `sorite.status.run` item are missing; the toolbar lists run targets |
+
+The inventory lines for Search, Problems, Terminal and Debugger (views and components) still said "the egui app's own view" after NF-015 to NF-017. They are corrected here to working. The Run window stays partial. The other open lines name their package: NF-019 version control (15 missing, 1 partial), NF-020 AI (4 partial, one shared with NF-024), NF-021 Markdown preview (3 missing), NF-022 contributed views (1 missing, 1 partial), NF-023 Development Environment (2 missing, 2 partial), NF-024 and UI-003 prompts (2 partial), run configurations under NF-015 and Phase 3 018 (3 missing, 2 partial), Phase 3 024 artifacts (4 missing), and the shell's two open UI-004 and UI-005 lines (2 partial).
+
+The [parity list](#parity-list) of the WebView workbench is unchanged since checkpoint A. The WebView has been frozen since 013E.
+
+### Older egui panels
+
+| Panel | State |
+|---|---|
+| Debugger (`debug_ui.rs`) | Converted in NF-017 to `model::debug`, shared tree rows and the toolbar |
+| Prediction (`prediction_ui.rs`) | Removed in NF-017. The debugger's prediction parts come from `model::debug` |
+| Search, Problems | Replaced in NF-015 (`search_ui.rs`, `problems_ui.rs`) |
+| Terminal, Run | Replaced in NF-016 (`terminal_ui.rs`, `tasks_ui.rs` on `text_view.rs`). The Run window's problem and test lists still use toolkit labels |
+| Explorer, Local History | Replaced in NF-012 and UI-007 |
+| Notices | Replaced by the notification centre (UI-006) |
+| Still the egui application's own | References list (`references_panel`), find bar (`workflows::find_bar`), AI and agent views (`ai_ui.rs`, `agent_ui.rs`, NF-020), review and request preview dialogs (NF-020), Extensions dialog (NF-022), Development Environment list (NF-023), task editor (Phase 3 018), prompt banners (NF-024) |
+
+### Security and correctness assessment
+
+- **Trust boundaries.** NF-011 to NF-017 added no entry into the core. Every toolbar button, menu entry, context menu entry and key runs a registered command through `execute_command_in`, which applies the access classes (ADR 0053). Terminals and tasks start only through the core's commands. The workspace trust prompt and execution permission are unchanged, and debug sessions start through the core's launch checks.
+- **Untrusted output.** Terminal output is parsed in the core with bounded slices. The native view draws at most the screen and bounded scrollback. Links open only on Ctrl+click: `http(s)` through the system browser, and `path:line` through the core's `open_file`, as a file opened from the menu, resolved under the terminal's folder. Task and debug console output is bounded (200 KiB shown, the core's limits kept). Language server replies (hover, lenses, hints) are drawn as text; nothing in them runs.
+- **Secrets.** Run-configuration secrets are masked by the core in kept output (Phase 3 018). The native views show only the masked text.
+- **Fuzzing.** `arbitrary_text_never_panics` (five minutes, NF-002) still passes in CI. No new parser was added in NF-011 to NF-017; the ANSI router in `model::terminal` is tested with malformed sequences.
+- **Open defect (not critical).** NF-002's mixed-direction wrapping (5 of 300 seeds), deferred by the owner to before NF-026.
+- **Correctness found here.** The regressions above were performance and test defects. No data-loss or security issue was found.
+
+### Handover to Phase 3 (from this checkpoint)
+
+Proposed for the owner's confirmation:
+
+1. **From Phase 3 019 on, a package that adds a view builds it natively only**, in the unified shell (ADR 0062's eleven rules), with an inventory line. The WebView workbench stays frozen.
+   - The view lives in new files: a `model::<feature>` module in `ide-workbench` (toolkit-free, tested with the core) and a `<feature>_ui.rs` drawn with the shared components in `apps/desktop`.
+   - It is registered through the presentation registry and the command registry.
+2. **Phase 3 018 to 025 views that are not native yet** (run configurations, artifacts) are adopted natively by this queue first: run configurations right after this checkpoint, as the owner decided, then the artifact commands.
+3. **Interleaving.** One queue's package per commit. Phase 3 keeps `ide-core` and below, and NF keeps `ide-workbench`, `ide-editor-view` and `apps/desktop`.
+   - A Phase 3 package that needs a view adds its model module and view as its own commit on its branch.
+   - The NF thread merges it, reviews it against the rules, and fixes shell integration if needed.
+   - Shared-crate changes stay NF-R requests.
+   - The inventory (`data/unified-ui-inventory.json`) lives on this branch only. The Phase 3 owner offered to own its lines for their packages once the file is on their branch, so merging this branch's inventory into `yyz7ay` is proposed (owner decision 4).
+4. **NF-019 onward** (version control views, AI, Markdown, contributed views, settings) continue in queue order after the owner's approval, with run configurations first.
+
+### Unified UI
+
+This checkpoint presents the unified frame with NF-013 to NF-017 inside it:
+
+- **Screenshots.** The dogfooding screenshots above, and the dock beside the prototype's dock (`nf018-side-by-side-dock-dark.png`, prototype left).
+- **U20 measures.** The table above, against the UI-001 baseline.
+- **Inventory status.** In [unified UI validation](./unified-ui-validation.md#nf-018-checkpoint-b), with the older egui panels listed above.
+- **Interim report.** There, under the U24 headings.
+
+The frame itself is unchanged since the UI-008 polish. No view added a private chrome, colour or command path; `views_use_tokens_only` and the command registry tests pass.
+
+### CI and cross-platform evidence
+
+| Run | Commit | Result |
+|---|---|---|
+| Push runs from `56066c7` on | NF-018 commits | The plan job is green again. The fixes for each OS are listed above |
+| Extended `48840394231` | `bce1290` | Linux and Windows green. macOS: the two hidden test failures (fixed `0a3c11c`). Real toolchains: still running when this section was written |
+| Extended with development builds (checkpoint) | This section's commit | Dispatched with it; the result is recorded under [CI results](#nf-018-ci-results) when it finishes |
+
+Evidence by source:
+
+- **Linux:** from this container (Ubuntu 24.04, rustc 1.97.0, Xvfb) and the CI runner.
+- **Windows and macOS:** from the CI runners only.
+- No physical machine and no Wayland session was used.
+
+### Commands and outcomes (local, Linux VM, rustc 1.97.0)
+
+- `cargo fmt --check -p ide-editor-view -p ide-workbench -p axiom-desktop`: clean.
+- `cargo clippy -q -p ide-editor-view -p ide-workbench -p axiom-desktop --all-targets -- -D warnings`: clean.
+- `cargo test -q -p ide-editor-view --lib structure`: 3 passed.
+- `cargo test -q -p ide-workbench`: all suites pass (`editing` 15, `project_views`, `ui_inventory`, `terminal_tasks`, `debugger`, `search_problems` among them).
+- `xvfb-run -a cargo test -q -p axiom-desktop`: 145 passed, 4 ignored (the real-tool acceptance tests, which CI runs).
+- `python3 -m unittest discover -s tools/ci`: OK.
+- `cd docs && npm run build`: success.
+
+### Pending verification
+
+- **No row is cleared.**
+- **PV-8 and PV-9.** The shell, Explorer and Local History have now been used in a real window on Linux under Xvfb (the dogfooding script). Windows, macOS, the 150 % and 200 % scales, and physical machines are still needed.
+- **PV-3.** Still open for the input method and screen reader parts. The keyboard in a real window was used on X11 only.
+- **UV-1 to UV-6.** Unchanged.
+- **Not run:** the screen-reader and input-method protocols. No tester, physical machine or assistive technology was available.
+
+### Experimental builds
+
+The four unsigned native development builds come from the push run on the checkpoint commit:
+
+- `sorite-native-experimental-x86_64-unknown-linux-gnu`
+- `sorite-native-experimental-x86_64-pc-windows-msvc`
+- `sorite-native-experimental-aarch64-apple-darwin`
+- `sorite-native-experimental-x86_64-apple-darwin`
+
+They are run artifacts kept for 14 days: no signing, no release. The WebView builds for the same targets are in the same run. The run id is reported in the thread.
+
+### Owner decisions needed
+
+| | Decision | Recommendation |
+|---|---|---|
+| 1 | Continue to NF-019, after native run configurations (Phase 3 018 adoption) | Approve |
+| 2 | Idle memory: fix the label atlases (one `Shared` for all label sizes, or a smaller label atlas), about 4.5 MiB back | Approve as a small `nf(fix)` before NF-019. It changes only `ide-editor-view` and `labels.rs` |
+| 3 | The remaining per-frame cost of the unified UI on typing and tab switching under software rendering (table above) | Accept as measured. Track it in the editor-view work and on hardware (PV-2, PV-4): with llvmpipe the cost is pixel fill, and no single function dominates |
+| 4 | Handover rule above, and moving the UI inventory into `yyz7ay` so the Phase 3 owner keeps its lines | Approve |
+| 5 | The two egui lists found here (references and find bar) | Convert them with the next editor-adjacent package (NF-019 touches the gutter and lists) rather than now: the checkpoint adds no features |
+| 6 | Hardware and testers | Unchanged: required before NF-027 |
+
+### CI results {#nf-018-ci-results}
+
+The extended run with development builds on the checkpoint commit is in progress. Its result and the four native archives' run id are reported in the thread and recorded here.
+
+### Limitations and unverified behaviour
+
+- See the [limitations page](./limitations.md#egui-fallback). This checkpoint adds rainbow brackets passing over lines of more than 4,096 characters, and the two egui lists (references, find bar).
+- The remaining per-frame cost against UI-001 (measurements above) is measured with software rendering only.
+- All figures come from one virtual machine. Nothing here is a hardware claim.
 
 ## Test inventory
 

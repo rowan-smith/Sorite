@@ -1138,18 +1138,18 @@
    "note": ""
   },
   "search": {
-   "native": "partial",
-   "native_entry": "left bar (the egui app's own view)",
+   "native": "working",
+   "native_entry": "left bar (Search)",
    "place": "Left bar: Search tool window",
    "package": "NF-015",
-   "note": ""
+   "note": "model::search, search_ui.rs (NF-015)"
   },
   "debug": {
-   "native": "partial",
-   "native_entry": "left bar, bottom group (bottom dock) (the egui app's own view)",
+   "native": "working",
+   "native_entry": "left bar, bottom group (bottom dock); toolbar Debug",
    "place": "Left bar, bottom: Debug; Debugger dock",
    "package": "NF-017",
-   "note": ""
+   "note": "model::debug, debug_ui.rs (NF-017)"
   },
   "history": {
    "native": "working",
@@ -1187,32 +1187,32 @@
    "note": ""
   },
   "problems": {
-   "native": "partial",
-   "native_entry": "left bar, bottom group (bottom dock) (the egui app's own view)",
+   "native": "working",
+   "native_entry": "left bar, bottom group (bottom dock)",
    "place": "Bottom dock: Problems",
    "package": "NF-015",
-   "note": ""
+   "note": "model::problems, problems_ui.rs (NF-015)"
   },
   "locations": {
    "native": "partial",
    "native_entry": "bottom dock tab; off the bar by default (the egui app's own view)",
    "place": "Bottom dock: usages",
    "package": "NF-014",
-   "note": ""
+   "note": "Not converted in NF-014: the egui app's own list; found at NF-018"
   },
   "tasks": {
    "native": "partial",
-   "native_entry": "left bar, bottom group (Run, bottom dock) (the egui app's own view)",
+   "native_entry": "left bar, bottom group (Run, bottom dock)",
    "place": "Bottom dock: Run",
    "package": "NF-016",
-   "note": ""
+   "note": "Run window on model::tasks (NF-016); its problem and test lists still use toolkit labels"
   },
   "terminal": {
-   "native": "partial",
-   "native_entry": "left bar, bottom group (bottom dock) (the egui app's own view)",
+   "native": "working",
+   "native_entry": "left bar, bottom group (bottom dock)",
    "place": "Bottom dock: Terminal",
    "package": "NF-016",
-   "note": ""
+   "note": "model::terminal, terminal_ui.rs drawn by the editor view (NF-016)"
   },
   "output": {
    "native": "working",
@@ -1259,10 +1259,10 @@
    "native_entry": "components::context_menu"
   },
   "DebugPanel": {
-   "native": "partial",
+   "native": "working",
    "place": "Debugger dock",
    "package": "NF-017",
-   "note": "The egui app's own view",
+   "note": "debug_ui.rs on model::debug (NF-017)",
    "native_entry": ""
   },
   "DeclarativeView": {
@@ -1311,7 +1311,7 @@
    "native": "partial",
    "place": "Bottom dock: usages",
    "package": "NF-014",
-   "note": "The egui app's own view",
+   "note": "The egui app's own list; not converted in NF-014 (found at NF-018)",
    "native_entry": ""
   },
   "MarkdownPreview": {
@@ -1336,10 +1336,10 @@
    "native_entry": ""
   },
   "Problems": {
-   "native": "partial",
+   "native": "working",
    "place": "Bottom dock: Problems",
    "package": "NF-015",
-   "note": "The egui app's own view",
+   "note": "problems_ui.rs on model::problems (NF-015)",
    "native_entry": ""
   },
   "Prompts": {
@@ -1364,10 +1364,10 @@
    "native_entry": ""
   },
   "SearchView": {
-   "native": "partial",
+   "native": "working",
    "place": "Left bar: Search tool window",
    "package": "NF-015",
-   "note": "The egui app's own view",
+   "note": "search_ui.rs on model::search (NF-015)",
    "native_entry": ""
   },
   "Splitter": {
@@ -1388,14 +1388,14 @@
    "native": "partial",
    "place": "Bottom dock: Run",
    "package": "NF-016",
-   "note": "The egui app's own view",
+   "note": "Run window (tasks_ui.rs, text_view.rs) on model::tasks; problem and test lists use toolkit labels",
    "native_entry": ""
   },
   "TerminalPanel": {
-   "native": "partial",
+   "native": "working",
    "place": "Bottom dock: Terminal",
    "package": "NF-016",
-   "note": "The egui app's own view",
+   "note": "terminal_ui.rs on model::terminal (NF-016)",
    "native_entry": ""
   },
   "Toolchains": {

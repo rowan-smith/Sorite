@@ -37,6 +37,8 @@ The egui app now edits through the native editor view (NF-003), so it has severa
 - Find in Files replaces only matches within the first 400 characters of a line (the core keeps that much of each line); later matches on a long line are listed but left alone. The WebView has the same limit.
 - Search results are marked out of date when an open file is edited after the search, but not when a file changes on disk; search again to refresh them.
 - Problems does not list the development environment's missing or incompatible tools as the WebView does; they come with the Development Environment view (NF-023).
+- Rainbow brackets (off by default) pass over lines longer than 4,096 characters, which are neither coloured nor counted. Strings and comments that start more than 64 lines above the screen are counted as code when the colours are worked out, so a bracket inside one can shift the colours below it.
+- The references list and the find bar are still the egui application's own controls, drawn with the toolkit's labels and not yet the shared components (found at checkpoint B).
 - Inline AI suggestions: the first line is drawn in the text, further lines in a box below it.
 - No soft wrap toggle.
 - The caret does not blink when the window is drawn in software (Linux without a GPU device), and elsewhere it blinks only for 10 s after input. Both editors blink for 10 s after input or a focus change; the WebView's also blinks with software rendering. Set `[native] caret = "blink"` or `"steady"` to choose ([native rendering](../architecture/native-rendering.md#caret)).

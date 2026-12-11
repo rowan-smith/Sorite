@@ -691,3 +691,82 @@ The seven deviations the owner asked for, each through a shared token, component
 - **Dependency.** `muda` 0.22.2, a `cfg(target_os = "macos")` dependency of `apps/desktop` only, default features off. See [dependencies](../development/dependencies.md#native-frontend).
 - **Verification.** The model and the accelerator mapping are tested on every system. The macOS code could not be linked here (no macOS SDK for `ring`'s C code), so it was type-checked against muda for `aarch64-apple-darwin` with stand-in types for the Sorite ones; CI's macOS jobs build the real app. Behaviour on a Mac is UV-6, open.
 - **Binary size.** Not measured yet: compare the macOS dev build archives of the next push run with run `48736060424`.
+
+## NF-018: Checkpoint B {#nf-018-checkpoint-b}
+
+The native frontend queue's checkpoint B presents the unified frame with the views of NF-013 to NF-017 inside it. The full checkpoint is in the [native frontend ledger](./native-frontend-validation.md#nf-018-checkpoint-b-daily-editing). This section holds the unified-UI parts that the queue's amendment asks for.
+
+### Measurements (U20)
+
+The native workbench was measured against the UI-001 baseline rebuilt and run in the same session, with the conditions and the full table in [the ledger](./native-frontend-validation.md#measurements-by-scope).
+
+- **Within the run-to-run spread:** key-to-pixels (p50 12.0 against 11.4 ms), `open50`, `scroll` and `multiselect`.
+- **Above the baseline:**
+  - start-up to the first frame, +20 to +35 ms;
+  - opening the 10 MB and 1 MiB-line files, +11 and +13 ms;
+  - typing in a split, +3 ms;
+  - tab switching, +0.8 ms;
+  - search, +4 ms;
+  - idle memory, +16.5 MiB in this session. About 5 MiB of it is the label atlases (one text atlas per type size); a fix is proposed to the owner.
+
+Three regressions this checkpoint found were fixed, each with a test: 10-caret typing, long-line typing, and typing below a long indented block. The rest is spread over drawing the unified UI under software rendering. The notification-load benchmark (deferred from UI-006) is in the same table.
+
+### Beside the prototype
+
+The dogfooding screenshots (`/mnt/project-files/unified-ui/nf018-*.png`) show the shell with the Search, Problems, Run, Terminal, Debugger and Notifications views that NF-015 to NF-017 built. `nf018-side-by-side-dock-dark.png` puts the prototype's dock (left) beside the application's Debugger dock (right).
+
+Deliberate deviations stay as listed at [UI-008](#ui-008-checkpoint-the-unified-frame), with two additions:
+
+- the bottom dock also has References and Output tabs, which are real views that the prototype does not show;
+- the Debugger's header carries the prediction switches (NF-017).
+
+### Inventory status
+
+216 entries: **169 working, 19 partial, 28 missing**. At UI-008 there were 196 entries: 139 working, 26 partial, 31 missing.
+
+- **New entries.** NF-013 to NF-017 and Phase 3 018 to 025 registered 20 new entries.
+- **Corrected lines.** The Search, Problems, Terminal and Debugger lines (views and components) still described the egui application's views. They are corrected to working. The Run window stays partial, because its problem and test lists use toolkit labels.
+- **References list.** It was not converted by NF-014. It is marked partial with that note.
+- **Open lines.** Every open line names its package ([inventory](./unified-ui-inventory.md)).
+
+### Older egui panels
+
+- **Removed or replaced:**
+  - the notice list (UI-006);
+  - Explorer and Local History (NF-012, UI-007);
+  - Search and Problems (NF-015);
+  - Terminal and Run (NF-016);
+  - the Debugger, converted, and the prediction panel, removed (NF-017).
+- **Still present:**
+  - references list and find bar (proposed for the next editor-adjacent package);
+  - AI and agent views, review and request preview dialogs (NF-020);
+  - Extensions dialog (NF-022);
+  - Development Environment list (NF-023);
+  - task editor (Phase 3 018);
+  - prompt banners (NF-024).
+
+### Interim report (U24)
+
+- **Summary of UI changes since UI-008.** These views now sit in the unified shell:
+  - the editor's gutter marks, guides, rainbow brackets, folding and find (NF-013);
+  - Structure, breadcrumb symbols, lenses, hints and the editor context menu (NF-014);
+  - Search and Problems (NF-015);
+  - Terminal and the Run window (NF-016);
+  - the Debugger with prediction (NF-017).
+
+  The seven UI-008 polish items and the macOS menu bar are in place.
+- **Features integrated.** 169 of 216 inventory entries.
+- **Incomplete or unavailable.**
+  - 19 partial and 28 missing, each with its package.
+  - Run configurations are not native yet: they come next, by the owner's decision.
+  - Version control views come in NF-019.
+- **Architectural changes.** None beyond ADR 0062. Shared-crate changes came as NF-R10 to NF-R18, each landed by the core's owner.
+- **Removed or consolidated.** See above.
+- **Test results.** In the [ledger](./native-frontend-validation.md#nf-018-checkpoint-b-daily-editing).
+- **Before and after measurements.** Above.
+- **Remaining defects and follow-up:**
+  - the label atlas memory (owner decision);
+  - the remaining per-frame cost under software rendering;
+  - the two egui lists;
+  - UV-1 to UV-6;
+  - the NF-002 wrapping defect (before NF-026).
