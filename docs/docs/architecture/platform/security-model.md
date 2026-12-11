@@ -7,7 +7,7 @@ sidebar_label: Security model
 
 :::info[Status]
 
-Proposed in [ADR 0053](../../adr/0053-caller-identity-and-access-classes.md) and [ADR 0055](../../adr/0055-extension-platform.md). Workspace trust, epochs, the anchored reader, process supervision and AI grants are **Existing** ([security and workspace trust](../security.md)). This page extends that model to extensions, agents and remote hosts; it does not replace it.
+Accepted in [ADR 0053](../../adr/0053-caller-identity-and-access-classes.md) and [ADR 0055](../../adr/0055-extension-platform.md). **Existing**: workspace trust, epochs, the anchored reader, process supervision and AI grants (older, [security and workspace trust](../security.md)); caller identity, access classes and the audit log (PF-005); per-installation grants with native consent (PF-013); approval of declared adapters (PF-014); one redaction module and one outbound client (PF-012); the AI interop seam (PF-015). **Open**: containment for executable extensions (no runtime selected) and the licensing questions below.
 
 :::
 
@@ -76,11 +76,11 @@ Rules:
 
 | Concern | Requirement | Status |
 |---|---|---|
-| Identity | One id format, `publisher.name`. An id is a security principal: permissions and grants attach to it. | Proposed (PF-013) |
-| Namespace | Built-in ids move to `sorite.*`; that prefix is reserved and refused for third-party packages | Proposed |
+| Identity | One id format, `publisher.name`. An id is a security principal: permissions and grants attach to it. | Existing (PF-013): grants attach to the installation (`InstallId`) |
+| Namespace | Built-in ids move to `sorite.*`; that prefix is reserved and refused for third-party packages | Existing (PF-013), with an alias table for old `axiom.*` ids |
 | Integrity | A package lists a hash for every file; verified on install and on load; a mismatch disables the extension and says why | Proposed (P4-035) |
 | Authenticity | A signature field exists in the package format from the first version; verification needs publisher keys and a trust list | Open; needs the owner's approval |
-| Updates | Explicit; an update that adds permissions or changes the publisher needs consent again; versions are pinned in settings | Proposed (P4-035) |
+| Updates | Explicit; an update that adds permissions or changes the publisher needs consent again; versions are pinned in settings | Partly existing: an update keeps grants only for unchanged permissions (PF-013). Pinning and the update flow: P4-035 |
 | Revocation | A local revocation list (ids, versions, hashes) checked at load. Where the list comes from is a distribution decision. | Open |
 | Workspace-supplied extensions | Never loaded. A workspace may only recommend ids. | Existing rule, kept |
 

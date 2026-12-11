@@ -5,9 +5,9 @@ sidebar_label: Interfaces
 
 # Interface definitions
 
-:::warning[Mostly proposals, not code]
+:::info[Sketches; the code is the source of truth]
 
-The shapes below show intent and constraints. Names, fields and signatures are settled by the package that implements each one, after inspecting the code at that time. Nothing here exists in the repository unless marked Existing in the table below.
+The shapes below were written before Phase 3A to show intent and constraints. Every package has since settled its own names, fields and signatures; the table below says what exists and how it differs. Where a sketch and the code disagree, the code wins.
 
 :::
 
@@ -23,20 +23,20 @@ All shared types live in `ide-contracts` unless a comment says otherwise. They a
 | `ContractVersion`, `VersionRange` | Existing | `VersionRange` fields are private so an empty range cannot be built, also not from data. |
 | `Origin`, `ProviderHeader` | Existing | `Origin::Extension { id }` is a struct variant. Used by the version control registry (`Registry::headers`). |
 | `ExecutionTarget`, `ResourceId`, `Place`, `RelPath`, `RootId`, `DocumentId`, `LooseFileId`, `AppFileKind` | Existing | `ExecutionTarget::Named { id }` and `Place::Loose { id }` are struct variants; `Place::Application` names its kind `file`. The core's own `RootId` and `DocumentId` are not migrated yet. |
-| `Sensitivity`, `Privilege`, `AccessClass`, `Scope` | Existing | Unused until PF-005. |
+| `Sensitivity`, `Privilege`, `AccessClass`, `Scope` | Existing | Used by the access check since PF-005. |
 | `Budget`, `TimeBudget`, `CancelRequest` | Existing | `Budget.time` is a `TimeBudget`, not a `Duration`. |
 | `CancelToken`, `Deadline` | Existing (runtime) | `CancelToken::child` added. The version control `Cancel` is this type; the AI and language-provider tokens wrap it and convert both ways. |
 | `Caller`, `CallContext` | Existing (runtime) | `delegate` also takes the delegate's deadline and refuses chains longer than eight. No `Deserialize`, so neither can come from request data. |
 | `CallerRecord` | Existing | New: the wire record of a caller for reviews and audit, since a `Caller` is never serialised. `Proposal.source` is a `CallerRecord`. |
 | `ContractError` | Existing | `Limit { what }` holds a `String`; `Invalid { what, reason }` added for malformed input. |
-| `Invalidation`, `RegistryKind` | Existing | `Registry { registry }` is a struct variant. Not emitted until PF-004. |
+| `Invalidation`, `RegistryKind` | Existing | `Registry { registry }` is a struct variant. Emitted since PF-004; `Toolchains` and `Output { channel }` added in PF-011 (contract 1.1). |
 | `Proposal`, `Change`, `TextTarget`, `Expect`, `TextEdit`, `Position`, `WorkspacePath`, `FileVersion` | Existing | `WorkspacePath.path` is a `RelPath`; `FileVersion` is a length and a content hash. `Proposal::validate` checks bounds, overlapping edits and paths written twice. Not used by the engines until PF-008. |
 | `TargetStatus`, `TargetState`, `Ide::target_status`, `Ide::targets`, `Ide::target_of` (`ide_core::targets`) | Existing (PF-006A) | `TargetState` is `Connected`, `Disconnected` or `Resynchronising` (from reconnection until the frontend takes the coalesced `Resync`). Only `Local` exists in products; `ide_core::testing::TestTarget` (feature `testing`) attaches a synthetic one. |
 | `Cx`, `Subsystem` (`ide_core::subsystem`) | Existing (PF-006, PF-006A) | The four lifecycle steps of ADR 0054 plus `resync(cx, target)`, a default method that marks `Resync { target }`. |
-| `RequestCx`, `Authorisation`, `InstallId`, `Provenance`, `Events` | Proposed | Added by the packages that need them (PF-004, PF-005, PF-013). |
+| `Authorization` (`ide_core::access`), `InstallId` (`ide_contracts::runtime`), `Provenance` (`ide_extensions::install`) | Existing (PF-005, PF-013) | Spelled `Authorization`; it carries origin, class, root and permission epoch. No `RequestCx`: subsystems take `Cx` and callers a `CallContext`. No `Events` type: frontends take marks with `Ide::take_invalidations`. |
 | AI registries and run table (`ide_ai::providers`, `workflows`, `agents`, `run`), `Ide::ai`, `Ide::with_ai`, `Ide::take_ai_outputs` | Existing (PF-015) | Provider kinds are `ModelProviderEntry` values in `ModelProviders`, keyed by `ProviderKindId`; `ProviderConfig.kind` names one. Workflows are `Workflow` data; `AiCommand` is a typed handle for the built-in ones. |
 | Interoperability seam (`ide_ai::interop`: `ExternalToolSource`, `ExternalAgent`, `AgentRequest`, `AgentReply`; `AiSession::register_tool_source`, `register_external_agent`, `register_model_provider`) | Existing (PF-015) | Data-only; the host builds identity. Proven with synthetic adapters in tests; no protocol chosen. |
-| Everything else in `ide-core` and `ide-ai` below | Proposed | |
+| Command handlers (`ide_core::commands`, PF-007), proposals (`ide_core::proposals`, PF-008), capabilities (`ide_core::capabilities`, PF-009), presentation (`ide_core::presentation`, PF-010), service supervision (`ide_process::supervision`, PF-011), redaction and the outbound client (`ide_process::redaction`, `outbound`, PF-012), manifest format 4 (`ide_extensions`, PF-013), declared adapters (`ide_extensions::adapters`, PF-014) | Existing | Each package's ledger section lists its differences from the sketches below. |
 
 ## Identity and versions
 

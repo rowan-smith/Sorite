@@ -5,9 +5,9 @@ sidebar_label: Overview
 
 # Platform foundations: master specification
 
-:::info[Status: approved as a plan on 2026-12-10; not yet implemented]
+:::info[Status: Stage A to C delivered; checkpoint PF-016 on 2026-12-11]
 
-The owner approved Phase 3A and its sequencing, accepted ADRs 0050 to 0054 and 0058 with clarifications, and approved the direction of ADRs 0055 to 0057, whose formal acceptance is decided at the 013E checkpoint. Nothing here is implemented unless a line says **Existing**. No executable extension runtime, remote transport, external AI protocol or SDK licence is selected. The decisions and requirements are recorded in [Phase 3A](../../roadmap/phase-3a.md#owner-approval-and-requirements).
+The owner approved Phase 3A on 2026-12-10 and accepted ADRs 0050 to 0058 (0055 to 0057 at the 013E checkpoint). PF-001 to PF-015 are **Existing**; the [Phase 3A validation ledger](../../roadmap/phase-3a-validation.md) has the evidence and the PF-016 checkpoint. Still not selected, and each needing separate approval: an executable extension runtime, a remote transport, an external AI protocol and an SDK licence.
 
 :::
 

@@ -7,7 +7,7 @@ sidebar_label: Crates
 
 :::info[Status]
 
-The current structure is **Existing** at `60f625a`. The proposed structure combines [ADR 0042](../../adr/0042-ecosystem-language-crates.md) (Proposed, endorsed in direction by the owner) with proposed ADRs [0050](../../adr/0050-platform-contracts-crate.md) and [0054](../../adr/0054-subsystem-ownership.md).
+**Existing** at the PF-016 checkpoint (2026-12-11): `ide-contracts` (PF-002, [ADR 0050](../../adr/0050-platform-contracts-crate.md)), the ecosystem split of [ADR 0042](../../adr/0042-ecosystem-language-crates.md) (`ide-language-api` and six `ide-lang-*` crates, 013D and 014 to 017) and subsystem ownership inside `ide-core` ([ADR 0054](../../adr/0054-subsystem-ownership.md), PF-006; the remaining subsystems move when next changed, P4-040). All three ADRs are accepted. Extracting `ide-lsp`, `ide-syntax` and `ide-structured` stays **Deferred** until a consumer needs them.
 
 :::
 
