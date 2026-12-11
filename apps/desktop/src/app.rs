@@ -26,7 +26,7 @@ use crate::{Args, style};
 use ide_workbench::model::debug::{self as debug_model, DebugTarget, Intent as DebugAction};
 use ide_workbench::model::layouts::Layouts;
 use ide_workbench::model::palette::Palette;
-use ide_workbench::model::shell::Shell;
+use ide_workbench::model::shell::{Shell, TabKey};
 use ide_workbench::model::views::{self, Dock};
 
 /// Files opened from one drop on the window.
@@ -61,6 +61,12 @@ enum Dialog {
     OpenFolder {
         input: String,
     },
+    /// Inspect Artifact: the file to inspect.
+    InspectArtifact {
+        input: String,
+    },
+    /// A choice an artifact command asks for.
+    ArtifactChoice(artifacts_ui::ArtifactChoice, Picker),
     ConfirmClose(DocumentId),
     ConfirmExit,
     SaveConflict {
@@ -234,6 +240,8 @@ pub struct AxiomApp {
     run_cache: run_configs_ui::RunCache,
     /// The Extensions tool window (EM-005).
     extensions: ide_workbench::model::extensions::Pane,
+    /// Inspected artifacts shown in editor tabs (Phase 3 021 to 025).
+    artifact_tabs: artifacts_ui::ArtifactTabs,
     /// Start again once the window has closed (Restart Sorite).
     restart: bool,
     /// A toolbar popup its command asked to open (a key, the palette).
@@ -323,6 +331,7 @@ impl AxiomApp {
             run: Default::default(),
             run_cache: Default::default(),
             extensions: Default::default(),
+            artifact_tabs: Default::default(),
             restart: false,
             toolbar_open: None,
             vcs_pending: Vec::new(),
@@ -501,14 +510,15 @@ impl AxiomApp {
     /// core when no other group shows it.
     fn close_document(&mut self, id: DocumentId, force: bool) {
         let group = self.shell.groups.active;
-        let group = if self.shell.groups.groups[group].tabs.contains(&id) {
+        let key = TabKey::Document(id);
+        let group = if self.shell.groups.groups[group].tabs.contains(&key) {
             group
         } else {
             self.shell
                 .groups
                 .groups
                 .iter()
-                .position(|g| g.tabs.contains(&id))
+                .position(|g| g.tabs.contains(&key))
                 .unwrap_or(group)
         };
         self.close_tab(group, id, force);
@@ -521,7 +531,7 @@ impl AxiomApp {
             .groups
             .iter()
             .enumerate()
-            .any(|(i, g)| i != group && g.tabs.contains(&id));
+            .any(|(i, g)| i != group && g.tabs.contains(&TabKey::Document(id)));
         if elsewhere {
             self.shell.close_tab(group, id, None);
             return;
@@ -1114,6 +1124,10 @@ impl AxiomApp {
             }
             ids::AI_STOP_INLINE => self.stop_inline(),
             ids::MANAGE_EXTENSIONS => self.show_view("extensions"),
+            ids::INSPECT_ARTIFACT => self.inspect_artifact_command(),
+            ids::COMPARE_ARTIFACTS => self.compare_artifacts_command(),
+            ids::CANCEL_ARTIFACTS => self.cancel_artifacts_command(),
+            ids::SHOW_LISTING => self.show_listing_command(),
             _ => match self.ide.execute_command(id, self.active()) {
                 Ok(CommandOutcome::Done) => {
                     if let Some(doc) = self.active() {
@@ -1350,7 +1364,7 @@ impl AxiomApp {
                 .groups
                 .groups
                 .iter()
-                .flat_map(|g| g.tabs.iter().copied())
+                .flat_map(|g| g.tabs.iter().filter_map(|t| t.document()))
                 .filter(|d| fx.closed.contains(&ide_core::invalidations::document(*d)))
                 .collect();
             for doc in gone {
@@ -1944,7 +1958,7 @@ impl AxiomApp {
             }
         }
 
-        let Some(active) = self.active() else {
+        if self.shell.active_tab().is_none() {
             ui.vertical_centered(|ui| {
                 brand(ui);
                 let palette = self
@@ -1957,101 +1971,111 @@ impl AxiomApp {
                 ));
             });
             return;
-        };
-        if let Some(doc) = self.ide.document(active)
-            && doc.disk_state != DiskState::InSync
-        {
-            let mut reload = false;
-            let mut keep = false;
-            let mut compare = false;
-            let mut save_as = false;
-            egui::Frame::new()
-                .fill(style::banner(ui.ctx()))
-                .inner_margin(style::margin(ui.ctx()))
-                .show(ui, |ui| {
-                    ui.horizontal_wrapped(|ui| match doc.disk_state {
-                        DiskState::ModifiedOnDisk => {
-                            ui.label("This file changed on disk and you have unsaved changes.");
-                            compare = ui.button("Compare").clicked();
-                            reload = ui.button("Reload from disk…").clicked();
-                            keep = ui.button("Keep mine").clicked();
-                            save_as = ui.button("Save As…").clicked();
-                        }
-                        DiskState::DeletedOnDisk => {
-                            ui.label("This file was deleted on disk. Saving will recreate it.");
-                            keep = ui.button("Dismiss").clicked();
-                        }
-                        DiskState::ReplacedOnDisk => {
-                            ui.label(
-                                "This path is now a link, folder or special file. Saving there is refused.",
-                            );
-                            save_as = ui.button("Save As…").clicked();
-                        }
-                        DiskState::Inaccessible => {
-                            ui.label("This file can no longer be read. Your buffer is kept.");
-                            save_as = ui.button("Save As…").clicked();
-                        }
-                        DiskState::InSync => {}
-                    });
-                });
-            if reload {
-                self.dialog = Some(Dialog::ConfirmReload(active));
-            }
-            if compare {
-                self.open_compare(active);
-            }
-            if keep {
-                self.ide.keep_buffer_over_disk(active);
-            }
-            if save_as {
-                self.open_save_as(active);
-            }
         }
-        // Find marks belong to the active editor while the bar is open.
-        for (doc, view) in self.views.iter_mut() {
-            if !self.find.open || *doc != active {
+        let active_doc = self.active();
+        if active_doc.is_none() {
+            for view in self.views.values_mut() {
                 view.find_matches = None;
             }
         }
-        if self.find.open {
-            let query = self.find.fields.query();
-            let revision = self.ide.document(active).map(|d| d.revision().0);
-            let found = match &self.find_count {
-                Some((q, d, r, found)) if *q == query && *d == active && Some(*r) == revision => {
-                    found.clone()
+        if let Some(active) = active_doc {
+            if let Some(doc) = self.ide.document(active)
+                && doc.disk_state != DiskState::InSync
+            {
+                let mut reload = false;
+                let mut keep = false;
+                let mut compare = false;
+                let mut save_as = false;
+                egui::Frame::new()
+                    .fill(style::banner(ui.ctx()))
+                    .inner_margin(style::margin(ui.ctx()))
+                    .show(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| match doc.disk_state {
+                            DiskState::ModifiedOnDisk => {
+                                ui.label("This file changed on disk and you have unsaved changes.");
+                                compare = ui.button("Compare").clicked();
+                                reload = ui.button("Reload from disk…").clicked();
+                                keep = ui.button("Keep mine").clicked();
+                                save_as = ui.button("Save As…").clicked();
+                            }
+                            DiskState::DeletedOnDisk => {
+                                ui.label("This file was deleted on disk. Saving will recreate it.");
+                                keep = ui.button("Dismiss").clicked();
+                            }
+                            DiskState::ReplacedOnDisk => {
+                                ui.label(
+                                    "This path is now a link, folder or special file. Saving there is refused.",
+                                );
+                                save_as = ui.button("Save As…").clicked();
+                            }
+                            DiskState::Inaccessible => {
+                                ui.label("This file can no longer be read. Your buffer is kept.");
+                                save_as = ui.button("Save As…").clicked();
+                            }
+                            DiskState::InSync => {}
+                        });
+                    });
+                if reload {
+                    self.dialog = Some(Dialog::ConfirmReload(active));
                 }
-                _ => {
-                    let found = self
-                        .ide
-                        .find_in_document(active, &query)
-                        .map(std::rc::Rc::new);
-                    self.find_count = revision.map(|r| (query, active, r, found.clone()));
-                    found
+                if compare {
+                    self.open_compare(active);
                 }
-            };
-            // Every match is marked in the editor; the selected one is
-            // counted ("3 of 12").
-            let selected = self
-                .ide
-                .document(active)
-                .map(|d| d.selection.start()..d.selection.end());
-            let status = found.as_ref().map(|m| workflows::FindStatus {
-                count: m.len(),
-                current: selected.and_then(|s| {
-                    m.binary_search_by_key(&s.start, |r| r.start)
-                        .ok()
-                        .filter(|&i| m[i] == s)
-                }),
-            });
-            if let (Ok(m), Some(r)) = (&found, revision) {
-                self.views.entry(active).or_default().find_matches =
-                    (!self.find.fields.pattern.is_empty()).then(|| (r, m.clone()));
+                if keep {
+                    self.ide.keep_buffer_over_disk(active);
+                }
+                if save_as {
+                    self.open_save_as(active);
+                }
             }
-            let status = status.map_err(|e| e.clone());
-            if let Some(action) = workflows::find_bar(ui, &mut self.find, &status) {
-                self.find_action(action);
+            // Find marks belong to the active editor while the bar is open.
+            for (doc, view) in self.views.iter_mut() {
+                if !self.find.open || *doc != active {
+                    view.find_matches = None;
+                }
             }
-            ui.separator();
+            if self.find.open {
+                let query = self.find.fields.query();
+                let revision = self.ide.document(active).map(|d| d.revision().0);
+                let found = match &self.find_count {
+                    Some((q, d, r, found))
+                        if *q == query && *d == active && Some(*r) == revision =>
+                    {
+                        found.clone()
+                    }
+                    _ => {
+                        let found = self
+                            .ide
+                            .find_in_document(active, &query)
+                            .map(std::rc::Rc::new);
+                        self.find_count = revision.map(|r| (query, active, r, found.clone()));
+                        found
+                    }
+                };
+                // Every match is marked in the editor; the selected one is
+                // counted ("3 of 12").
+                let selected = self
+                    .ide
+                    .document(active)
+                    .map(|d| d.selection.start()..d.selection.end());
+                let status = found.as_ref().map(|m| workflows::FindStatus {
+                    count: m.len(),
+                    current: selected.and_then(|s| {
+                        m.binary_search_by_key(&s.start, |r| r.start)
+                            .ok()
+                            .filter(|&i| m[i] == s)
+                    }),
+                });
+                if let (Ok(m), Some(r)) = (&found, revision) {
+                    self.views.entry(active).or_default().find_matches =
+                        (!self.find.fields.pattern.is_empty()).then(|| (r, m.clone()));
+                }
+                let status = status.map_err(|e| e.clone());
+                if let Some(action) = workflows::find_bar(ui, &mut self.find, &status) {
+                    self.find_action(action);
+                }
+                ui.separator();
+            }
         }
         let font_size = self.ide.settings().font_size;
         let ghost = self.ghost_view();
@@ -2063,7 +2087,7 @@ impl AxiomApp {
         let mut lens_click = None;
         let mut menus = Vec::new();
         for (pane, rect) in panes {
-            let Some(doc) = self.shell.groups.groups.get(pane).and_then(|g| g.active) else {
+            let Some(tab) = self.shell.groups.groups.get(pane).and_then(|g| g.active) else {
                 continue;
             };
             let mut pane_ui = ui.new_child(
@@ -2071,6 +2095,13 @@ impl AxiomApp {
                     .max_rect(rect)
                     .id_salt(("pane", pane)),
             );
+            let doc = match tab {
+                TabKey::Document(doc) => doc,
+                TabKey::Artifact(id) => {
+                    self.artifact_pane(&mut pane_ui, id, pane);
+                    continue;
+                }
+            };
             let focused_before = self.editor.focused_widget;
             let out = editor_host::show(
                 &mut pane_ui,
@@ -2080,7 +2111,11 @@ impl AxiomApp {
                 self.views.entry(doc).or_default(),
                 pane,
                 font_size,
-                if doc == active { ghost.as_ref() } else { None },
+                if Some(doc) == active_doc {
+                    ghost.as_ref()
+                } else {
+                    None
+                },
             );
             // Typing or clicking in a group makes it the active one.
             if self.editor.focused_widget != focused_before
@@ -2226,6 +2261,43 @@ impl AxiomApp {
                 } else if keep_open {
                     next = Some(Dialog::OpenFolder { input });
                 }
+            }
+            Dialog::InspectArtifact { mut input } => {
+                let mut open = None;
+                modal.show(ctx, |ui| {
+                    ui.heading("Inspect Artifact");
+                    let label =
+                        ui.label("File to inspect (an archive, assembly, class file or binary):");
+                    let response = ui
+                        .add(
+                            egui::TextEdit::singleline(&mut input)
+                                .desired_width(crate::style::sizes(ui.ctx()).field_wide),
+                        )
+                        .labelled_by(label.id);
+                    response.request_focus();
+                    let enter = response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                    ui.horizontal(|ui| {
+                        if ui.button("Inspect").clicked() || enter {
+                            open = Some(input.clone());
+                        }
+                        if ui.button("Browse…").clicked()
+                            && let Some(file) = rfd::FileDialog::new().pick_file()
+                        {
+                            open = Some(file.display().to_string());
+                        }
+                        if ui.button("Cancel").clicked() {
+                            keep_open = false;
+                        }
+                    });
+                });
+                if let Some(path) = open {
+                    self.inspect_artifact_path(&expand_home(path.trim()));
+                } else if keep_open {
+                    next = Some(Dialog::InspectArtifact { input });
+                }
+            }
+            Dialog::ArtifactChoice(choice, picker) => {
+                next = self.artifact_choice_dialog(ctx, modal, choice, picker);
             }
             Dialog::ConfirmClose(id) => {
                 let name = self
@@ -3598,6 +3670,9 @@ mod run_configs_ui;
 
 #[path = "extensions_ui.rs"]
 mod extensions_ui;
+
+#[path = "artifacts_ui.rs"]
+mod artifacts_ui;
 
 #[path = "notifications_ui.rs"]
 mod notifications_ui;

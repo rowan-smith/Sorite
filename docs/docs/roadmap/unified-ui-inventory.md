@@ -10,7 +10,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 **Native state:** *working* means the native application reaches it from the model or the core; *partial* means it is reached but drawn by the egui application's own older view or only part of it is there; *missing* means the native application has no entry point yet. Every registered command is also reached from the command palette, which becomes Search Everywhere's actions (UI-005).
 
-Totals: 174 working, 17 partial, 25 missing.
+Totals: 178 working, 17 partial, 21 missing.
 
 ## Commands
 
@@ -194,10 +194,10 @@ Totals: 174 working, 17 partial, 25 missing.
 | Application Menu | `app.menu` | toolbar | none (native shell only) | working | Toolbar: Sorite mark and menu button | UI-005 |
 | Next Editor | `app.nextTab` | palette, application menu, key | palette, main menu, key | working | Editor tabs: keys | UI-007 |
 | Previous Editor | `app.previousTab` | palette, application menu, key | palette, main menu, key | working | Editor tabs: keys | UI-007 |
-| Cancel Artifact Inspection | `artifact.cancel` |  | palette, main menu | missing | Editor tab (artifact view); palette | Phase 3 024 |
-| Compare Artifacts… | `artifact.compare` |  | palette, main menu | missing | Editor tab (artifact view); palette | Phase 3 024 |
-| Inspect Artifact | `artifact.inspect` |  | palette, main menu, Explorer menu | missing | Editor tab (artifact view); palette | Phase 3 024 |
-| Show Compiler Listing… | `artifact.showListing` |  | palette, main menu, editor menu | missing | Editor tab (listing view); editor context menu | Phase 3 024 |
+| Cancel Artifact Inspection | `artifact.cancel` | palette, application menu, artifact tab header | palette, main menu | working | editor tab (artifact view) | Native artifacts (Phase 3 021-025) |
+| Compare Artifacts… | `artifact.compare` | palette, application menu, artifact tab header | palette, main menu | working | editor tab (artifact view) | Native artifacts (Phase 3 021-025) |
+| Inspect Artifact | `artifact.inspect` | palette, application menu, project tool window file menu | palette, main menu, Explorer menu | working | editor tab (artifact view) | Native artifacts (Phase 3 021-025) |
+| Show Compiler Listing… | `artifact.showListing` | editor context menu, palette | palette, main menu, editor menu | working | editor tab (listing view) | Native artifacts (Phase 3 021-025) |
 | Fold | `editor.fold` | palette, application menu, key, gutter | none (native shell only) | working | Editor: gutter and keys; View > Folding | NF-013 |
 | Fold All | `editor.foldAll` | palette, application menu, key, gutter | none (native shell only) | working | Editor: gutter and keys; View > Folding | NF-013 |
 | Unfold | `editor.unfold` | palette, application menu, key, gutter | none (native shell only) | working | Editor: gutter and keys; View > Folding | NF-013 |

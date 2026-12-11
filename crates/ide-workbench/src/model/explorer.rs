@@ -596,7 +596,11 @@ impl Explorer {
 
     /// [`Explorer::refresh`] with the editor groups the open-files view
     /// lists.
-    pub fn refresh_with(&mut self, ide: &Ide, tabs: &Groups<DocumentId>) -> Vec<(RootId, NodeId)> {
+    pub fn refresh_with(
+        &mut self,
+        ide: &Ide,
+        tabs: &Groups<super::shell::TabKey>,
+    ) -> Vec<(RootId, NodeId)> {
         let mut stamp = vec![ide.roots_generation(), self.expansion];
         stamp.extend(ide.roots().iter().map(|r| r.tree.version()));
         let sources = match self.view {
@@ -1453,15 +1457,18 @@ fn projects_fingerprint(ide: &Ide) -> u64 {
 
 /// The open documents in tab order, each once, with whether it is pinned
 /// in any group.
-fn open_documents(ide: &Ide, tabs: &Groups<DocumentId>) -> Vec<OpenDoc> {
+fn open_documents(ide: &Ide, tabs: &Groups<super::shell::TabKey>) -> Vec<OpenDoc> {
     let mut out: Vec<OpenDoc> = Vec::new();
     for group in &tabs.groups {
-        for doc in &group.tabs {
-            let pinned = group.pinned.contains(doc);
-            if let Some(entry) = out.iter_mut().find(|e| e.0 == *doc) {
+        for key in &group.tabs {
+            let Some(doc) = key.document() else {
+                continue;
+            };
+            let pinned = group.pinned.contains(key);
+            if let Some(entry) = out.iter_mut().find(|e| e.0 == doc) {
                 entry.2 |= pinned;
-            } else if let Some(d) = ide.document(*doc) {
-                out.push((*doc, d.path.clone(), pinned));
+            } else if let Some(d) = ide.document(doc) {
+                out.push((doc, d.path.clone(), pinned));
             }
         }
     }

@@ -318,7 +318,11 @@ fn tabs_pin_split_close_reopen_and_drag() {
         h.state().shell.groups.groups[0]
             .tabs
             .iter()
-            .filter_map(|d| h.state().ide.document(*d).map(|d| d.file_name()))
+            .filter_map(|d| {
+                d.document()
+                    .and_then(|d| h.state().ide.document(d))
+                    .map(|d| d.file_name())
+            })
             .collect()
     };
     assert_eq!(tabs(&h), ["notes.md", "main.rs"], "pinned first");

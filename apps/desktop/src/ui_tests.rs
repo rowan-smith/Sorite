@@ -3138,6 +3138,7 @@ fn views_use_tokens_only() {
         "editor_host.rs",
         "explorer.rs",
         "extensions_ui.rs",
+        "artifacts_ui.rs",
         "gallery.rs",
         "history_ui.rs",
         "labels.rs",
@@ -3324,4 +3325,205 @@ fn save_formats_first_when_format_on_save_is_on() {
     // The fake server trims trailing blanks (and adds no final newline).
     assert_eq!(saved, "fn main() {\n    let x = 1;\n}\n// end");
     assert_eq!(active_text(h.state()), saved);
+}
+
+/// Phase 3 021 to 025 adopted natively: an artifact opens as a read-only
+/// editor tab with its tree, opens a document from the tree, follows a
+/// mapped line to the source the artifact holds, compares with another
+/// artifact through the chooser, and closing the tab closes it in the core.
+#[test]
+fn an_artifact_opens_in_a_read_only_tab_and_its_lines_lead_to_the_source() {
+    use ide_core::artifacts::{DocumentView, MappingTarget};
+    use ide_core::commands::ids;
+    use ide_workbench::model::shell::TabKey;
+    const CART: &str = "bytecode/com/acme/shop/Cart.class";
+    let f = fixture();
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../crates/ide-lang-java/tests/fixtures/bytecode");
+    fs::copy(
+        fixtures.join("shop-with-sources.jar"),
+        f.root.join("shop.jar"),
+    )
+    .unwrap();
+    fs::copy(fixtures.join("shop.jar"), f.root.join("shop-old.jar")).unwrap();
+    let mut h = launch(&f);
+    frames(&mut h, 2);
+    let jar = ide_core::workspace::canonicalize(&f.root.join("shop.jar")).unwrap();
+    h.state_mut().inspect_artifact_path(&jar);
+    let id = match h.state().shell.active_tab() {
+        Some(TabKey::Artifact(id)) => id,
+        other => panic!("the artifact's tab is active: {other:?}"),
+    };
+    wait_until(&mut h, "the first document", |app| {
+        let page = app.artifact_tabs.pages.get(id);
+        let entry = app.ide.artifact(id);
+        matches!(
+            (page.and_then(|p| p.document.clone()), entry),
+            (Some(key), Some(e)) if matches!(e.document(&key), Some(DocumentView::Ready(_)))
+        )
+    });
+    frames(&mut h, 2);
+    assert!(
+        h.query_by_label("Read-only").is_some(),
+        "the tab says it is read-only"
+    );
+    // The tree opens the class's bytecode.
+    let inspection = h
+        .state()
+        .ide
+        .artifact(id)
+        .unwrap()
+        .inspection()
+        .unwrap()
+        .clone();
+    let (rows, _) = ide_workbench::model::artifacts::rows(&inspection, "");
+    let row = rows
+        .iter()
+        .find(|r| r.document.as_deref() == Some(CART))
+        .unwrap();
+    let text = match &row.detail {
+        Some(d) => format!("{}  {d}", row.label),
+        None => row.label.clone(),
+    };
+    h.get_by_label(&text).scroll_to_me();
+    frames(&mut h, 20);
+    h.get_by_label(&text).click();
+    wait_until(&mut h, "the bytecode", |app| {
+        matches!(
+            app.ide.artifact(id).and_then(|e| e.document(CART)),
+            Some(DocumentView::Ready(_))
+        )
+    });
+    frames(&mut h, 2);
+    assert_eq!(
+        h.state()
+            .artifact_tabs
+            .pages
+            .get(id)
+            .unwrap()
+            .document
+            .as_deref(),
+        Some(CART)
+    );
+    // A mapped line leads to the source stored in the jar.
+    let Some(DocumentView::Ready(doc)) =
+        h.state().ide.artifact(id).unwrap().document(CART).cloned()
+    else {
+        unreachable!()
+    };
+    let mapped = doc
+        .mappings
+        .iter()
+        .find(
+            |m| matches!(&m.target, MappingTarget::Document { key, .. } if key.ends_with(".java")),
+        )
+        .expect("a line mapped to the source")
+        .line;
+    h.state_mut().artifact_tabs.pages.page(id).reveal = Some(mapped);
+    frames(&mut h, 2);
+    h.get_by_label("Follow Line").click();
+    frames(&mut h, 2);
+    let shown = h
+        .state()
+        .artifact_tabs
+        .pages
+        .get(id)
+        .unwrap()
+        .document
+        .clone();
+    assert_eq!(
+        shown.as_deref(),
+        Some("com/acme/shop/Cart.java"),
+        "the jar's source"
+    );
+    // Compare with another artifact, chosen in the chooser.
+    let old = ide_core::workspace::canonicalize(&f.root.join("shop-old.jar")).unwrap();
+    h.state_mut().inspect_artifact_path(&old);
+    let other = h
+        .state()
+        .shell
+        .active_tab()
+        .and_then(TabKey::artifact)
+        .unwrap();
+    wait_until(&mut h, "the second inspection", |app| {
+        app.ide
+            .artifact(other)
+            .is_some_and(|e| e.inspection().is_some())
+    });
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(ids::COMPARE_ARTIFACTS, &ctx);
+    frames(&mut h, 4);
+    h.key_press(egui::Key::Enter);
+    frames(&mut h, 2);
+    let compared = h
+        .state()
+        .artifact_tabs
+        .pages
+        .get(other)
+        .unwrap()
+        .comparison
+        .clone();
+    let (name, result) = compared.expect("a comparison");
+    assert_eq!(name, "shop.jar");
+    let cmp = result.expect("comparable");
+    assert!(
+        !cmp.added.is_empty()
+            || !cmp.removed.is_empty()
+            || !cmp.changed.is_empty()
+            || !cmp.summary.is_empty(),
+        "the jar with sources differs from the one without"
+    );
+    assert!(h.query_by_label("Compared with shop.jar").is_some());
+    // Closing both tabs closes the artifacts in the core.
+    for key in [TabKey::Artifact(other), TabKey::Artifact(id)] {
+        let group = h.state().shell.groups.active;
+        if let TabKey::Artifact(a) = key {
+            h.state_mut().close_artifact_tab(group, a);
+        }
+    }
+    frames(&mut h, 1);
+    assert!(h.state().ide.artifacts().is_empty());
+    assert!(h.state().shell.active_tab().is_none());
+}
+
+/// Show Compiler Listing… offers the kinds the active file can have, with
+/// a profile where debug and release differ, and is refused, not run, in
+/// a folder that is not trusted.
+#[test]
+fn show_listing_offers_the_files_listings_and_respects_trust() {
+    use ide_core::commands::ids;
+    let f = fixture();
+    let mut h = launch(&f);
+    frames(&mut h, 2);
+    let main = ide_core::workspace::canonicalize(&f.root.join("src/main.rs")).unwrap();
+    h.state_mut().open_path(&main);
+    wait_until(&mut h, "main.rs", |app| app.active().is_some());
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(ids::SHOW_LISTING, &ctx);
+    frames(&mut h, 4);
+    let labels: Vec<String> = match &h.state().dialog {
+        Some(Dialog::ArtifactChoice(choice, _)) => match choice {
+            super::artifacts_ui::ArtifactChoice::Listing(path, kinds) => {
+                assert_eq!(path, &main);
+                kinds.iter().map(|(l, ..)| l.clone()).collect()
+            }
+            super::artifacts_ui::ArtifactChoice::CompareWith(..) => panic!("the listing chooser"),
+        },
+        _ => panic!("a chooser"),
+    };
+    assert!(labels.iter().any(|l| l.contains("(debug)")), "{labels:?}");
+    assert!(labels.iter().any(|l| l.contains("(release)")), "{labels:?}");
+    assert!(h.query_by_label("Show Compiler Listing").is_some());
+    // Untrusted: choosing one is refused with the reason, nothing runs.
+    let trusted = h
+        .state()
+        .ide
+        .workspace()
+        .is_some_and(|w| w.trust().is_trusted());
+    h.key_press(egui::Key::Enter);
+    frames(&mut h, 2);
+    assert!(h.state().dialog.is_none());
+    if !trusted {
+        assert!(h.state().ide.artifacts().is_empty(), "no listing was made");
+    }
 }
