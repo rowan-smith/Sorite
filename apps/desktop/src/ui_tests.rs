@@ -627,6 +627,76 @@ fn the_editor_context_menu_runs_language_and_clipboard_commands() {
 }
 
 #[test]
+fn a_remote_schema_downloads_only_after_the_person_agrees() {
+    let f = fixture();
+    // A host that never resolves: the download starts and fails quietly
+    // in the background; nothing leaves the machine.
+    fs::write(
+        f.root.join("remote.json"),
+        "{\"$schema\": \"https://schemas.invalid/app.json\"}\n",
+    )
+    .unwrap();
+    let mut h = launch(&f);
+    open_from_explorer(&mut h, &f, "remote.json");
+    wait_until(&mut h, "the schema status", |app| {
+        let id = app.active().unwrap();
+        app.ide
+            .schema_status(id)
+            .is_some_and(|s| s.downloadable.is_some())
+    });
+    // The status bar entry offers it; Cancel (the default) does nothing.
+    h.step();
+    h.get_by_label("Schema: download").click();
+    h.step();
+    h.step();
+    assert!(matches!(
+        h.state().dialog,
+        Some(Dialog::ConfirmSchemaDownload { .. })
+    ));
+    h.key_press(Key::Enter);
+    h.step();
+    h.step();
+    assert!(h.state().dialog.is_none(), "Enter chose Cancel");
+    let id = h.state().active().unwrap();
+    assert!(!h.state().ide.schema_status(id).unwrap().downloading);
+    // Download, from the palette's command.
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command("schema.download", &ctx);
+    h.step();
+    h.step();
+    h.get_by_label("Download").click();
+    h.step();
+    wait_for_label_containing(
+        &mut h,
+        "Downloading schema https://schemas.invalid/app.json",
+    );
+}
+
+#[test]
+fn go_to_definition_follows_a_markdown_link() {
+    let f = fixture();
+    fs::write(
+        f.root.join("README.md"),
+        "# Notes\n\nSee [the code](src/main.rs).\n",
+    )
+    .unwrap();
+    let mut h = launch(&f);
+    open_from_explorer(&mut h, &f, "README.md");
+    let id = h.state().active().unwrap();
+    let at = active_text(h.state()).find("the code").unwrap();
+    h.state_mut()
+        .ide
+        .set_selection(id, ide_core::text::Selection::caret(at));
+    h.step();
+    let ctx = h.ctx.clone();
+    h.state_mut()
+        .run_command(ide_core::commands::ids::GOTO_DEFINITION, &ctx);
+    wait_until(&mut h, "src/main.rs to open", |app| {
+        active_path(app).is_some_and(|p| p.ends_with(native("src/main.rs")))
+    });
+}
+
+#[test]
 fn semantic_features_through_the_real_ui() {
     let f = fixture();
     fs::write(

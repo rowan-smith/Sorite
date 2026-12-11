@@ -10,7 +10,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 **Native state:** *working* means the native application reaches it from the model or the core; *partial* means it is reached but drawn by the egui application's own older view or only part of it is there; *missing* means the native application has no entry point yet. Every registered command is also reached from the command palette, which becomes Search Everywhere's actions (UI-005).
 
-Totals: 157 working, 27 partial, 28 missing.
+Totals: 161 working, 27 partial, 24 missing.
 
 ## Commands
 
@@ -96,7 +96,6 @@ Totals: 157 working, 27 partial, 28 missing.
 | Save | `file.save` | palette, application menu, key | palette, main menu, tab menu, toolbar, key | working | Application menu (toolbar); editor tab menu | UI-005 |
 | Save All | `file.saveAll` | palette, application menu, key | palette, main menu, key | working | Application menu (toolbar) | UI-005 |
 | Save As… | `file.saveAs` | palette, application menu, key | palette, main menu, key | working | Application menu (toolbar) | UI-005 |
-| Download Schema for This File | `schema.download` | none | page command (palette) | missing | Editor: notice action; Search Everywhere actions | NF-014 |
 
 ### Go
 
@@ -132,6 +131,7 @@ Totals: 157 working, 27 partial, 28 missing.
 | Show Outgoing Calls | `language.showOutgoingCalls` | palette | palette, main menu | working | Editor: context menu and keys | NF-014 |
 | Show Subtypes | `language.showSubtypes` | palette | palette, main menu | working | Editor: context menu and keys | NF-014 |
 | Show Supertypes | `language.showSupertypes` | palette | palette, main menu | working | Editor: context menu and keys | NF-014 |
+| Download Schema | `schema.download` | palette, status bar (Schema: download) | page command (palette) | working | Editor: notice action; Search Everywhere actions | NF-014 |
 
 ### Preferences
 
@@ -203,7 +203,7 @@ Totals: 157 working, 27 partial, 28 missing.
 | Toggle Distraction-Free Mode | `view.distractionFree` | palette, application menu | page command (palette) | working | Application menu: View | UI-005 |
 | Focus Editor | `view.focusEditor` | palette, key | palette, main menu, key | working | Keys | UI-004 |
 | Show Local History | `view.localHistory` | rail tab (no command yet) | page command (palette) | partial | Left bar, registered: Local history | UI-004 |
-| Show Outline | `view.outline` | none | page command (palette) | missing | Right bar, contextual: Structure; breadcrumbs | NF-014 |
+| Show Structure | `view.outline` | palette, right bar | page command (palette) | working | Right bar, contextual: Structure; breadcrumbs | NF-014 |
 | Reopen Closed Editor | `view.reopenClosedEditor` | palette, application menu | page command (palette) | working | Editor tab menu; keys | UI-007 |
 | Reset Layout | `view.resetLayout` | palette, application menu | page command (palette) | working | Application menu: View | UI-005 |
 | Select Color Theme | `view.selectTheme` | View menu: Theme submenu | page command (palette) | partial | Settings: Appearance | NF-023 |
@@ -249,7 +249,7 @@ Totals: 157 working, 27 partial, 28 missing.
 | Search | `search` | left bar (the egui app's own view) | partial | Left bar: Search tool window | NF-015 |  |
 | Run and Debug | `debug` | left bar, bottom group (bottom dock) (the egui app's own view) | partial | Left bar, bottom: Debug; Debugger dock | NF-017 |  |
 | Local History | `history` | bar menu; off the bar by default | working | Left bar, registered: Local history | UI-007 |  |
-| Outline | `outline` | none | missing | Right bar, contextual: Structure; breadcrumbs | NF-014 |  |
+| Outline | `outline` | right bar (Structure) | working | Right bar, contextual: Structure; breadcrumbs | NF-014 | Filter, fold, follow caret, keyboard tree |
 | Development Environment | `toolchains` | none (the egui app's Dev Environment list) | missing | Settings: Build, execution and deployment; Development Environment tool window | NF-023 |  |
 | AI | `ai` | right bar (AI Assistant) (the egui app's own view) | partial | Right bar: AI assistance | NF-020 |  |
 | Markdown Preview | `preview` | none | missing | Editor workspace: Markdown preview tab | NF-021 |  |
@@ -302,7 +302,7 @@ Totals: 157 working, 27 partial, 28 missing.
 | `Locations` | Definitions and references from the core's language services. | partial | Bottom dock: usages | NF-014 | The egui app's own view |
 | `MarkdownPreview` | The Markdown preview view: the active Markdown document rendered by the core as inert HTML (no script, nothing fetched), kept in step with the editor. | missing | Editor workspace: Markdown preview tab | NF-021 |  |
 | `MergePane` | The three-way merge editor's pane: the provider-labelled sides above the file's own editor, which is the editable result. | missing | Editor workspace: merge editor | NF-019 |  |
-| `Outline` | The outline view and the breadcrumbs above the editor. | missing | Right bar, contextual: Structure; breadcrumbs | NF-014 |  |
+| `Outline` | The outline view and the breadcrumbs above the editor. | working | Right bar, contextual: Structure; breadcrumbs | NF-014 | Structure tool window: model::structure, structure_ui.rs |
 | `Problems` | The Problems panel: the folder's diagnostics from the core, most severe files first. | partial | Bottom dock: Problems | NF-015 | The egui app's own view |
 | `Prompts` | Questions about unsaved changes and the conflict comparison, shown as banners in the workbench. | partial | Shared banner and modal dialog components | UI-003, NF-024 | The egui app's own banners |
 | `QuickOpen` | Go to File (Ctrl+P): the core's quick-open list, ranked by the core's fuzzy match as you type. | working | Search Everywhere: files | UI-005 | The NF-011 picker |
