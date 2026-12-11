@@ -41,6 +41,7 @@ fn fake_server(args: &[&str]) -> ServerConfig {
         env: Vec::new(),
         initialization_options: None,
         approved: None,
+        client_commands: Vec::new(),
     }
 }
 
@@ -269,6 +270,7 @@ fn missing_server_is_reported_once_and_not_retried() {
         env: Vec::new(),
         initialization_options: None,
         approved: None,
+        client_commands: Vec::new(),
     };
     let mut manager = LanguageServiceManager::new(policy(100), || {});
     let u = uri(dir.path(), "a.rs");

@@ -1190,7 +1190,11 @@ impl LanguageServiceManager {
         );
         client.request(
             "initialize",
-            initialize_params(&key.root, config.initialization_options.clone()),
+            initialize_params(
+                &key.root,
+                config.initialization_options.clone(),
+                &config.client_commands,
+            ),
             PendingKind::Initialize,
         )?;
         Ok(Service {
@@ -1662,7 +1666,11 @@ fn lsp_position(position: Utf16Position) -> Position {
 }
 
 #[allow(deprecated)] // root_uri is deprecated but still read by many servers.
-fn initialize_params(root: &std::path::Path, options: Option<Value>) -> InitializeParams {
+fn initialize_params(
+    root: &std::path::Path,
+    options: Option<Value>,
+    commands: &[String],
+) -> InitializeParams {
     let root_uri = path_to_uri(root);
     InitializeParams {
         process_id: Some(std::process::id()),
@@ -1714,6 +1722,10 @@ fn initialize_params(root: &std::path::Path, options: Option<Value>) -> Initiali
                 }),
                 ..Default::default()
             }),
+            // The server-specific commands the editor carries out (code
+            // lens commands); servers may leave out lenses otherwise.
+            experimental: (!commands.is_empty())
+                .then(|| serde_json::json!({ "commands": { "commands": commands } })),
             ..Default::default()
         },
         client_info: Some(lsp_types::ClientInfo {
