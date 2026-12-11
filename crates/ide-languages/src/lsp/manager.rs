@@ -18,18 +18,19 @@ use std::time::{Duration, Instant};
 use ide_text::{AppliedChange, Utf16Position};
 use lsp_types::{
     ClientCapabilities, CodeActionCapabilityResolveSupport, CodeActionClientCapabilities,
-    CodeActionKindLiteralSupport, CodeActionLiteralSupport, CompletionClientCapabilities,
-    CompletionItemCapability, CompletionItemCapabilityResolveSupport, Diagnostic,
-    DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
+    CodeActionKindLiteralSupport, CodeActionLiteralSupport, CodeLensWorkspaceClientCapabilities,
+    CompletionClientCapabilities, CompletionItemCapability, CompletionItemCapabilityResolveSupport,
+    Diagnostic, DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
     DidSaveTextDocumentParams, FailureHandlingKind, GeneralClientCapabilities, GotoCapability,
-    HoverClientCapabilities, InitializeParams, InitializeResult, MarkupKind,
-    ParameterInformationSettings, Position, PositionEncodingKind,
-    PublishDiagnosticsClientCapabilities, Range, RenameClientCapabilities, ResourceOperationKind,
-    ServerCapabilities, SignatureHelpClientCapabilities, SignatureInformationSettings,
-    TextDocumentClientCapabilities, TextDocumentContentChangeEvent, TextDocumentIdentifier,
-    TextDocumentItem, TextDocumentSyncCapability, TextDocumentSyncClientCapabilities,
-    TextDocumentSyncKind, Uri, VersionedTextDocumentIdentifier, WorkspaceClientCapabilities,
-    WorkspaceEditClientCapabilities, WorkspaceFolder,
+    HoverClientCapabilities, InitializeParams, InitializeResult,
+    InlayHintWorkspaceClientCapabilities, MarkupKind, ParameterInformationSettings, Position,
+    PositionEncodingKind, PublishDiagnosticsClientCapabilities, Range, RenameClientCapabilities,
+    ResourceOperationKind, SemanticTokensWorkspaceClientCapabilities, ServerCapabilities,
+    SignatureHelpClientCapabilities, SignatureInformationSettings, TextDocumentClientCapabilities,
+    TextDocumentContentChangeEvent, TextDocumentIdentifier, TextDocumentItem,
+    TextDocumentSyncCapability, TextDocumentSyncClientCapabilities, TextDocumentSyncKind, Uri,
+    VersionedTextDocumentIdentifier, WorkspaceClientCapabilities, WorkspaceEditClientCapabilities,
+    WorkspaceFolder,
 };
 use serde_json::Value;
 
@@ -1699,6 +1700,18 @@ fn initialize_params(root: &std::path::Path, options: Option<Value>) -> Initiali
                 }),
                 configuration: Some(true),
                 workspace_folders: Some(true),
+                // Servers only send `workspace/*/refresh` to clients that
+                // say they handle it (rust-analyzer included); held
+                // results are then dropped and asked for again.
+                inlay_hint: Some(InlayHintWorkspaceClientCapabilities {
+                    refresh_support: Some(true),
+                }),
+                code_lens: Some(CodeLensWorkspaceClientCapabilities {
+                    refresh_support: Some(true),
+                }),
+                semantic_tokens: Some(SemanticTokensWorkspaceClientCapabilities {
+                    refresh_support: Some(true),
+                }),
                 ..Default::default()
             }),
             ..Default::default()
