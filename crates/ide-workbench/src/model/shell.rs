@@ -35,6 +35,9 @@ pub const SHELL_COMMANDS: &[(&str, &str, &str, &[CommandContext])] = {
         ("view.splitEditor", "Split Editor", "View", &[Editor]),
         ("editor.moveLineUp", "Move Line Up", "Edit", &[Editor]),
         ("editor.moveLineDown", "Move Line Down", "Edit", &[Editor]),
+        ("edit.cut", "Cut", "Edit", &[Editor]),
+        ("edit.copy", "Copy", "Edit", &[Editor]),
+        ("edit.paste", "Paste", "Edit", &[Editor]),
         ("editor.copyLineUp", "Copy Line Up", "Edit", &[Editor]),
         ("editor.duplicateLine", "Duplicate Line", "Edit", &[Editor]),
         ("editor.deleteLine", "Delete Line", "Edit", &[Editor]),
@@ -189,10 +192,25 @@ pub fn line_command(id: &str) -> Option<ide_editor_view::LineOp> {
 }
 
 /// Register [`SHELL_COMMANDS`] in the core's registry (frontend kind).
+/// Shell commands also listed in the editor's context menu (NF-014).
+pub const EDITOR_CONTEXT: &[&str] = &[
+    "editor.codeLensActions",
+    "editor.surroundWith",
+    "edit.cut",
+    "edit.copy",
+    "edit.paste",
+];
+
 pub fn register_commands(ide: &mut Ide) -> Vec<RegisterError> {
     use crate::model::keymap::FRONTEND_DEFAULTS;
     ide.register_commands(SHELL_COMMANDS.iter().map(|(id, title, category, when)| {
-        let command = CommandDescriptor::frontend(FRONTEND, id, title, category, when);
+        let mut command = CommandDescriptor::frontend(FRONTEND, id, title, category, when);
+        if EDITOR_CONTEXT.contains(id) {
+            command
+                .meta
+                .menus
+                .push(ide_core::commands::MenuLocation::EditorContext);
+        }
         match FRONTEND_DEFAULTS.iter().find(|(c, _)| c == id) {
             Some((_, chord)) => command.with_default_shortcut(chord),
             None => command,

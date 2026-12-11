@@ -581,6 +581,52 @@ fn breadcrumbs_end_with_the_symbols_at_the_caret() {
 }
 
 #[test]
+fn the_editor_context_menu_runs_language_and_clipboard_commands() {
+    let f = fixture();
+    fs::write(
+        f.root.join("src/main.rs"),
+        "fn helper() {}\nfn main() {\n    helper();\n}\n",
+    )
+    .unwrap();
+    let mut h = launch_with_server(&f);
+    open_from_explorer(&mut h, &f, "src/main.rs");
+    let id = h.state().active().unwrap();
+    h.get_by_label("Editor: main.rs").click();
+    h.step();
+    // The keyboard opens it at the caret, which stays (in `helper`'s call).
+    h.state_mut()
+        .ide
+        .set_selection(id, ide_core::text::Selection::caret(31));
+    h.step();
+    h.key_press_modifiers(Modifiers::SHIFT, Key::F10);
+    h.step();
+    h.step();
+    // Titles, shortcuts and order from the registry and the key map.
+    h.get_by_label("Go to Definition F12");
+    h.get_by_label("Rename Symbol… F2");
+    h.get_by_label("Find References Shift+F12").click();
+    h.step();
+    assert_eq!(h.state().ide.document(id).unwrap().selection.head, 31);
+    wait_until(&mut h, "the references of `helper`", |app| {
+        app.ide.locations().is_some_and(|l| !l.items.is_empty())
+    });
+    // A secondary click inside the selection keeps it: Cut takes it all.
+    h.get_by_label("Editor: main.rs").click();
+    h.step();
+    let ctx = h.ctx.clone();
+    h.state_mut()
+        .run_command(ide_core::commands::ids::SELECT_ALL, &ctx);
+    h.step();
+    h.get_by_label("Editor: main.rs").click_secondary();
+    h.step();
+    h.step();
+    h.get_by_label("Cut").click();
+    h.step();
+    h.step();
+    assert_eq!(h.state().ide.document(id).unwrap().text.len_chars(), 0);
+}
+
+#[test]
 fn semantic_features_through_the_real_ui() {
     let f = fixture();
     fs::write(

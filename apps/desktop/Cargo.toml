@@ -28,10 +28,9 @@ eframe.workspace = true
 rfd.workspace = true
 log.workspace = true
 env_logger.workspace = true
-
-# Linux primary selection (select to copy, middle-click to paste). Already
-# in the tree through eframe's clipboard support; same features.
-[target.'cfg(target_os = "linux")'.dependencies]
+# The clipboard read by the editor's context menu Paste (every platform)
+# and the Linux primary selection (select to copy, middle-click to paste).
+# Already in the tree through eframe's clipboard support; same features.
 arboard = { version = "3.7", default-features = false }
 
 # The native macOS menu bar (UI-008 owner decision, macOS only): built

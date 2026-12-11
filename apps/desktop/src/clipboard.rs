@@ -16,6 +16,16 @@ pub fn from_system(text: &str) -> String {
     text.replace("\r\n", "\n")
 }
 
+/// The system clipboard's text, with `\n` line breaks, for a Paste chosen
+/// from a menu (keys paste through the windowing layer's own event).
+pub fn system_text() -> Result<String, String> {
+    let mut board = arboard::Clipboard::new().map_err(|e| e.to_string())?;
+    board
+        .get_text()
+        .map(|t| from_system(&t))
+        .map_err(|e| e.to_string())
+}
+
 /// The largest selection offered as the primary selection.
 pub const MAX_PRIMARY_BYTES: usize = 1024 * 1024;
 

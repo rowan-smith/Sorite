@@ -747,6 +747,26 @@ impl AxiomApp {
             ctx.request_repaint();
             return;
         }
+        if let Some(clip) = match id {
+            "edit.cut" => Some(Ok(editor_host::Clip::Cut)),
+            "edit.copy" => Some(Ok(editor_host::Clip::Copy)),
+            "edit.paste" => Some(crate::clipboard::system_text().map(editor_host::Clip::Paste)),
+            _ => None,
+        } {
+            match (self.active(), clip) {
+                (Some(doc), Ok(clip)) => {
+                    let view = self.views.entry(doc).or_default();
+                    view.clipboard = Some(clip);
+                    view.request_focus = true;
+                }
+                (_, Err(err)) => self.notify(Notice::Warning(format!(
+                    "Could not read the clipboard: {err}"
+                ))),
+                (None, Ok(_)) => {}
+            }
+            ctx.request_repaint();
+            return;
+        }
         if id == "editor.codeLensActions" {
             if let Some(doc) = self.active()
                 && let Some(d) = self.ide.document(doc)
@@ -1390,8 +1410,7 @@ impl AxiomApp {
                     else {
                         continue;
                     };
-                    let button = egui::Button::new(&shown.title)
-                        .shortcut_text(shown.shortcut.unwrap_or_default());
+                    let button = menu_button(&shown);
                     if ui.add_enabled(shown.enabled, button).clicked() {
                         picked.command = Some((*id).to_owned());
                         ui.close();
@@ -1993,6 +2012,7 @@ impl AxiomApp {
         let panes = self.tab_strips(ui);
         let mut output = editor_host::EditorOutput::default();
         let mut lens_click = None;
+        let mut menus = Vec::new();
         for (pane, rect) in panes {
             let Some(doc) = self.shell.groups.groups.get(pane).and_then(|g| g.active) else {
                 continue;
@@ -2024,6 +2044,10 @@ impl AxiomApp {
                     .focus(ide_workbench::model::focus::Region::Editors(pane));
             }
             output.goto_definition |= out.goto_definition;
+            if let Some(response) = out.response {
+                let anchor = out.caret_rect.unwrap_or(response.rect);
+                menus.push((response, anchor));
+            }
             if let Some(line) = out.lens_line {
                 lens_click = Some((doc, line));
             }
@@ -2032,7 +2056,38 @@ impl AxiomApp {
             output.ghost_dismiss |= out.ghost_dismiss;
             output.notice = output.notice.or(out.notice);
         }
+        // The editor's context menu (NF-014): the shared structure, run
+        // through the command path like the application menu.
+        let mut picked = MenuPick::default();
+        if !menus.is_empty() {
+            let keymap = self.keymap.get(&self.ide).clone();
+            let scene = self.command_scene();
+            let entries = app_menu::editor_context(&self.ide);
+            let platform = Platform::current();
+            // Opened from the editor area, not the pane: the editor's own
+            // accessibility node holds its text, not the menu.
+            for (response, anchor) in &menus {
+                crate::components::context_menu_at(ui, response, *anchor, |ui| {
+                    for entry in &entries {
+                        let Some(id) = entry else {
+                            ui.separator();
+                            continue;
+                        };
+                        let Some(shown) = app_menu::shown(&self.ide, &keymap, platform, &scene, id)
+                        else {
+                            continue;
+                        };
+                        let button = menu_button(&shown);
+                        if ui.add_enabled(shown.enabled, button).clicked() {
+                            picked.command = Some(id.clone());
+                            ui.close();
+                        }
+                    }
+                });
+            }
+        }
         ui.advance_cursor_after_rect(area);
+        self.apply_menu_pick(picked, &ui.ctx().clone());
         self.inline_after_editor(&output, &ui.ctx().clone());
         if let Some(notice) = output.notice.clone() {
             self.notify(notice);
@@ -3541,6 +3596,16 @@ mod perf_workloads;
 #[cfg(test)]
 #[path = "ui_tests.rs"]
 mod ui_tests;
+
+/// A menu entry: its title, and its shortcut when it has one (an empty
+/// shortcut text would end the accessible name with a space).
+fn menu_button(shown: &app_menu::Shown) -> egui::Button<'_> {
+    let button = egui::Button::new(&shown.title);
+    match &shown.shortcut {
+        Some(keys) => button.shortcut_text(keys),
+        None => button,
+    }
+}
 
 /// The plain list the fallback frontend shows: each project's tools, what
 /// they resolve to and why, then the user's overrides (bounded by the
