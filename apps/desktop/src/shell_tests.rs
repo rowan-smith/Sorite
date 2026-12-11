@@ -259,7 +259,9 @@ fn the_palette_and_quick_open_work_from_the_keyboard() {
     assert_eq!(all.accesskit_node().is_selected(), Some(true));
     type_text(&mut h, "helper");
     frames(&mut h, 2);
-    h.get_by_role_and_label(Role::ListBoxOption, "src/helper.rs");
+    // Paths are shown the platform's way (`src\helper.rs` on Windows).
+    let helper = Path::new("src").join("helper.rs").display().to_string();
+    h.get_by_role_and_label(Role::ListBoxOption, &helper);
     h.get_by_role_and_label(Role::ListBoxOption, "Find in Files: helper");
     press(&mut h, Modifiers::NONE, Key::Tab);
     frames(&mut h, 2);
@@ -543,6 +545,8 @@ fn scene_summary(h: &Harness<'static, AxiomApp>, ws: &Workspace) -> String {
         .and_then(|p| p.file_name())
         .map(|n| n.to_string_lossy().trim_start_matches('.').to_owned())
         .unwrap_or_default();
+    let settings = ws.config.join("settings.toml").display().to_string();
+    let settings_escaped = format!("{settings:?}").trim_matches('"').to_owned();
     let mut scene = String::from("# tree\n");
     // Text runs of a label naming the temporary folder wrap by its random
     // name: left out.
@@ -563,7 +567,11 @@ fn scene_summary(h: &Harness<'static, AxiomApp>, ws: &Workspace) -> String {
             Some(i) if line.ends_with(")\"") => format!("{}\"", &line[..i]),
             _ => line,
         };
+        // The AI view names the settings file: its path differs per system
+        // (and is escaped in the outline).
         let line = line
+            .replace(&settings_escaped, "<settings>")
+            .replace(&settings, "<settings>")
             .replace(&root_name, "<root>")
             .replace(&temp, "<temp>")
             .replace("Sharing on", "Sharing <state>")

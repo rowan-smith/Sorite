@@ -250,6 +250,16 @@ pub struct AxiomApp {
 impl AxiomApp {
     pub fn new(cc: &eframe::CreationContext<'_>, args: Args, process_start: Instant) -> Self {
         let ctx = cc.egui_ctx.clone();
+        match crate::symbol_font() {
+            Some((font, bytes)) => {
+                style::install_symbol_fallback(&ctx, bytes);
+                log::debug!("key symbols drawn with {font}");
+            }
+            None if cfg!(target_os = "macos") => {
+                log::warn!("no system symbol font found: key titles may show missing glyphs");
+            }
+            None => {}
+        }
         let config = args
             .config
             .clone()

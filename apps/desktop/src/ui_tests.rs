@@ -2102,3 +2102,31 @@ fn views_use_tokens_only() {
         problems.join("\n")
     );
 }
+
+/// Every key title this platform writes (menus, tooltips, the empty
+/// editor) can be drawn with the window's fonts. Regression: on macOS the
+/// ⌘ ⌥ ⇧ ⌃ symbols were missing from egui's interface font, so every view
+/// that showed a shortcut drew missing glyphs (and kittest panicked).
+#[test]
+fn every_key_title_has_a_glyph_in_the_interface_font() {
+    use ide_workbench::keys::{Platform, label};
+    let f = fixture();
+    let mut h = launch(&f);
+    frames(&mut h, 2);
+    let platform = Platform::current();
+    let titles: Vec<String> = h
+        .state()
+        .ide
+        .keymap()
+        .bindings()
+        .into_iter()
+        .map(|(_, chord)| label(chord, platform))
+        .collect();
+    assert!(!titles.is_empty());
+    let font = egui::FontId::proportional(14.0);
+    let missing: Vec<&String> = titles
+        .iter()
+        .filter(|t| !h.ctx.fonts_mut(|f| f.has_glyphs(&font, t)))
+        .collect();
+    assert!(missing.is_empty(), "no glyph for {missing:?}");
+}
