@@ -25,9 +25,11 @@ ide-vcs = ["conflicts", "git", "history", "modules", "operations", "staging", "s
 
 [deep]
 # rust_real, dotnet_real, python_real, java_real, javascript_real, cpp_real, jvm_real, debug_real,
-# run_configs_real: opt-in (#[ignore])
+# run_configs_real, predict_real: opt-in (#[ignore])
 # tests; the real-toolchains job runs them.
 ide-core = ["async_core", "cpp_real", "debug_real", "dotnet_real", "hardening_acceptance", "java_real", "javascript_real", "python_real", "run_configs_real", "rust_real"]
 ide-languages = ["declared_lsp", "lsp_lifecycle"]
-ide-lang-java = ["jvm_real"]
+ide-lang-cpp = ["predict_real"]
+ide-lang-java = ["jvm_real", "predict_real"]
+ide-lang-javascript = ["predict_real"]
 ide-toolchains = ["shell_import"]
