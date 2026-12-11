@@ -89,3 +89,10 @@ The ledger, the hardware kit, the manual protocols, the parity list.
 ## Amendment 2026-12-11: unified UI integration
 
 Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. The checkpoint also presents the unified UI: screenshots beside the reference, the U20 measures against the UI-001 baseline, the inventory status of unified-ui-validation.md, the list of older egui panels removed or still present, and an interim report under the U24 headings.
+
+## Amendment 2026-12-11: UI-008 owner decisions
+
+- Attribute the ~5 MiB idle memory increase measured at UI-008 (accepted provisionally; the objectives are not relaxed) with an allocation profile, and report it against the [UI-001 baseline](/docs/docs/roadmap/unified-ui-validation.md#ui-001-baseline).
+- Add the notification-load benchmark deferred from UI-006 to the measurement kit and report it.
+- Review whether the Project tool window's project fingerprint (`ef6967a`) can be replaced by an existing revision counter or typed invalidation, so the frame path stops scanning project state; do not add a new abstraction for it.
+- Adopting Phase 3 018 run configurations natively (toolbar and configuration editor) comes after this checkpoint.
