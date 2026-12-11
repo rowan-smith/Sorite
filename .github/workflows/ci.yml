@@ -604,7 +604,9 @@ jobs:
     needs: plan
     if: needs.plan.outputs.docs == 'true'
     runs-on: ubuntu-slim
-    timeout-minutes: 15
+    # Some shared runners compile the site 20 times slower than usual
+    # (runs 48816131246 and 48832252239 stopped at 15 minutes).
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: docs

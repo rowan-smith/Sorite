@@ -425,19 +425,30 @@ impl Drop for Background {
 /// The next job: one from `high` whenever one is waiting, else from
 /// `low`, else whichever arrives first. `None` once `high` is closed.
 fn next_job(high: &Receiver<Queued>, low: &Receiver<Queued>) -> Option<Queued> {
-    if let Ok(job) = high.try_recv() {
-        return Some(job);
-    }
-    if let Ok(job) = low.try_recv() {
-        return Some(job);
-    }
-    crossbeam_channel::select! {
-        recv(high) -> job => job.ok(),
-        recv(low) -> job => match job {
-            Ok(job) => Some(job),
+    use crossbeam_channel::TryRecvError;
+    loop {
+        // The person's work always first, also when both queues filled
+        // while this worker slept (a `select!` would pick at random).
+        let high_gone = match high.try_recv() {
+            Ok(job) => return Some(job),
+            Err(TryRecvError::Disconnected) => true,
+            Err(TryRecvError::Empty) => false,
+        };
+        match low.try_recv() {
+            Ok(job) => return Some(job),
             // No background queue (the file-work pool): wait on `high`.
-            Err(_) => high.recv().ok(),
-        },
+            Err(TryRecvError::Disconnected) => return high.recv().ok(),
+            Err(TryRecvError::Empty) => {}
+        }
+        if high_gone {
+            return None;
+        }
+        // Sleep until either queue has a job (or closes), then look again
+        // in priority order.
+        let mut ready = crossbeam_channel::Select::new();
+        ready.recv(high);
+        ready.recv(low);
+        ready.ready();
     }
 }
 
