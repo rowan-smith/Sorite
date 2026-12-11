@@ -3902,6 +3902,19 @@ impl Ide {
         Ok(())
     }
 
+    /// Report `[keybindings]` entries for commands that do not exist. A
+    /// frontend calls this once after registering its own commands; the
+    /// keymap itself never warns about unknown ids, since a frontend
+    /// command is unknown until it is registered (NF-R7).
+    pub fn check_keybindings(&mut self) {
+        let warnings =
+            crate::keybindings::Keymap::unknown_overrides(&self.settings.keybindings, |id| {
+                self.commands.get(id).is_some()
+            });
+        self.notices
+            .extend(warnings.into_iter().map(Notice::Warning));
+    }
+
     fn rebuild_keymap(&mut self) {
         let (keymap, warnings) = crate::keybindings::Keymap::build_with(
             &self.settings.keybindings,

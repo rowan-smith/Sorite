@@ -224,7 +224,8 @@ impl AxiomApp {
         {
             options.server_overrides = args.language_servers.clone();
         }
-        let ide = Ide::new(options);
+        let mut ide = Ide::new(options);
+        ide.check_keybindings();
         let mut app = Self {
             ide,
             tabs: Vec::new(),

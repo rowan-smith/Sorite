@@ -201,7 +201,8 @@ impl Keymap {
         }
         for (command, chord) in overrides {
             if !known(command) {
-                warnings.push(format!("keybindings: unknown command `{command}`"));
+                // Reported by `unknown_overrides` once every command is
+                // registered: a frontend registers its own after start-up.
                 continue;
             }
             if chord.trim().is_empty() {
@@ -230,6 +231,18 @@ impl Keymap {
             }
         }
         (Self { by_command }, warnings)
+    }
+
+    /// Warnings for overrides naming no command `known` accepts.
+    pub fn unknown_overrides(
+        overrides: &BTreeMap<String, String>,
+        known: impl Fn(&str) -> bool,
+    ) -> Vec<String> {
+        overrides
+            .keys()
+            .filter(|command| !known(command))
+            .map(|command| format!("keybindings: unknown command `{command}`"))
+            .collect()
     }
 
     pub fn chord_for(&self, command: &str) -> Option<&KeyChord> {
@@ -293,7 +306,11 @@ mod tests {
             Some(&KeyChord::parse("Ctrl+S").unwrap()),
             "an invalid override keeps the default"
         );
-        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert_eq!(warnings.len(), 1, "only the invalid chord: {warnings:?}");
+        assert_eq!(
+            Keymap::unknown_overrides(&overrides, |c| c != "no.such"),
+            ["keybindings: unknown command `no.such`"]
+        );
         let order: Vec<_> = map
             .bindings()
             .into_iter()
