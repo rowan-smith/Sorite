@@ -86,10 +86,14 @@ MultilineTextInput "Editor: main.rs"
 180 8 180 28 #ffffffff
 0 456 640 24 #e8edf3ff
 0 44 48 416 #e8edf3ff
+4 48 tab 36 #0000000a
+4 300 tab 36 #0000000a
 592 44 48 416 #e8edf3ff
+600 48 tab 36 #0000000a
 40 44 124 416 #eef1f5ff
 484 44 120 416 #eef1f5ff
 160 232 436 228 #eef1f5ff
+168 240 tab 20 #dce7faff
 160 44 320 184 #f8f9fbff
 168 52 300 76 #dfdad0ff
 168 132 304 36 #eef1f5ff

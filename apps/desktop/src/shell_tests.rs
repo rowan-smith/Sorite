@@ -630,9 +630,8 @@ fn scene_summary(h: &Harness<'static, AxiomApp>, ws: &Workspace) -> String {
             egui::Pos2::ZERO,
             h.ctx.content_rect().size(),
         ));
-        if r.width() * r.height() < 4000.0 {
-            continue;
-        }
+        // Before the size filter: a tab with a short name on another
+        // system's font can be smaller than the limit.
         if is_tab(r) {
             scene.push_str(&format!(
                 "{} {} tab {} #{:02x}{:02x}{:02x}{:02x}\n",
@@ -644,6 +643,9 @@ fn scene_summary(h: &Harness<'static, AxiomApp>, ws: &Workspace) -> String {
                 c.b(),
                 c.a()
             ));
+            continue;
+        }
+        if r.width() * r.height() < 4000.0 {
             continue;
         }
         scene.push_str(&format!(
