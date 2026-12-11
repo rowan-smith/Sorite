@@ -97,8 +97,11 @@ fn places_are_typed_with_the_folder_label_when_there_are_several() {
     );
     assert_eq!(files::parse_place(&ide, "nowhere/c.rs"), None);
     assert_eq!(files::place_text(&ide, &Key::new(lib, "c.rs")), "lib/c.rs");
-    // Core messages name places, not absolute paths.
-    let message = format!("{} exists", d.join("lib").join("b.rs").display());
+    // Core messages name places, not absolute paths. The core writes a
+    // folder's path as it holds it (canonical: `/private/var` on macOS, the
+    // long name on Windows), not as the test spelled it.
+    let held = ide.roots()[1].root().to_path_buf();
+    let message = format!("{} exists", held.join("b.rs").display());
     assert_eq!(files::relative_message(&ide, &message), "lib/b.rs exists");
     let _ = std::fs::remove_dir_all(&d);
 }
