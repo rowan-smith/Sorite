@@ -31,7 +31,9 @@ mod lifecycle;
 mod manifest;
 pub mod metadata;
 pub mod permissions;
+pub mod query;
 mod settings;
+mod status;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -54,7 +56,9 @@ pub use manifest::{
     SettingContribution, SettingScope, SettingValue, ThemeContribution, ThemeKind, check,
 };
 pub use permissions::Permission;
+pub use query::ExtensionQuery;
 pub use settings::{SettingControl, SettingField, setting_fields};
+pub use status::{DisplayStatus, Status};
 
 pub const MANIFEST_FILE: &str = "extension.toml";
 
