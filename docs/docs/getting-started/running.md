@@ -117,6 +117,9 @@ exclude = ["*.log"]         # never copied (secrets are never copied anyway)
 enabled = true              # predict the next steps while paused
 languages = { python = false }  # per-language override
 
+# Optional base keymap; your [keybindings] still win.
+keymap = "sorite.keymap-intellij/intellij"
+
 [keybindings]
 "search.findInFiles" = "Ctrl+Alt+F"
 "go.toLine" = ""            # remove the shortcut

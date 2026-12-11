@@ -1934,3 +1934,13 @@ Requests from the native frontend thread after NF-014.
 ## Final acceptance
 
 Record per-language and supporting-file capability matrix, native platform results, functional/build/security checks, approved distribution decisions, advisory performance assessment relative to Phase 2.5H, and independent review. No hard performance gates.
+
+## IntelliJ keymap (EM-010 keymaps brought forward)
+
+Owner request (2026-12-11): an IntelliJ keymap now, to test with familiar keys. The keymap part of EM-010, done early by the Phase 3 queue owner; themes and icon packs as bundled packs stay in EM-010.
+
+- **Manifest.** `contributes.keymaps` (id, label, description, bindings: command id to chord, at most 512) in manifest format 4, not format 5 as EM-010 proposed: additive and data only, like `languages.classify`. Validation bounds ids and chords; the schema `sorite-extension.json` describes it. Test: `keymaps_are_bounded_data_in_format_4`.
+- **Core.** `Keymap::build_layered`: defaults, then frontend and extension defaults, then the base keymap (replaces listed commands' chords, takes its chords from other commands, empty unbinds), then `[keybindings]`. Setting `keymap` (`publisher.extension/id`, schema updated). `Ide::keymaps`, `selected_keymap`, `active_keymap`, `set_keymap` (marks `Registry{Commands}`). The registry keeps the enabled extensions' keymaps; a disabled keymap extension falls back to the defaults and keeps the selection. No new `Ide` field.
+- **Bundled `sorite.keymap-intellij`.** About 60 bindings from the JetBrains default keymap for Windows and Linux, including frontend commands (line operations, folding, tool windows). Tests in `ide-core/tests/commands.rs`: chords replace defaults, the person's keys win, a frontend command registered later picks the base up, persisted and read back, disable and re-enable, and every binding parses, names a known or frontend command and shares no chord.
+- **Limitations.** One chord per command; no two-stroke chords or double Shift (Search Everywhere keeps no key in this keymap); on macOS `Ctrl` is Command, so this is not the JetBrains macOS keymap. The native Settings picker belongs to the native frontend thread.
+

@@ -287,6 +287,28 @@ pub struct Contributes {
     /// Declared language servers and debug adapters (format 4, PF-014).
     #[serde(default)]
     pub adapters: Vec<crate::adapters::AdapterContribution>,
+    /// Named base keymaps (format 4; EM-010 brought forward).
+    #[serde(default)]
+    pub keymaps: Vec<KeymapContribution>,
+}
+
+/// Most bindings one keymap may list.
+pub const MAX_KEYMAP_BINDINGS: usize = 512;
+
+/// A named base keymap: command id to chord (`Ctrl+Alt+L`), data only.
+/// Selected with the `keymap` setting (`publisher.extension/id`); it
+/// replaces the default chords of the commands it lists, an empty chord
+/// unbinds one, and the user's `[keybindings]` still win. Chords are
+/// checked when the keymap is built: a chord or command this build does
+/// not know is reported and skipped.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KeymapContribution {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub description: String,
+    pub bindings: BTreeMap<String, String>,
 }
 
 /// A contract bound to a trusted, compiled-in provider (format 3).
@@ -827,6 +849,12 @@ impl RawManifest {
                     ManifestError::NeedsFormat4("contributes.adapters"),
                 );
             }
+            if !self.contributes.keymaps.is_empty() {
+                p.error(
+                    "contributes.keymaps",
+                    ManifestError::NeedsFormat4("contributes.keymaps"),
+                );
+            }
             for (i, language) in self.contributes.languages.iter().enumerate() {
                 if language.icon.is_some() {
                     p.error(
@@ -1222,6 +1250,51 @@ impl Manifest {
         );
         for (path, id, message) in crate::adapters::problems(self) {
             p.error(path, invalid("adapter", &id, message));
+        }
+        check_ids(
+            p,
+            "keymap",
+            "keymaps",
+            c.keymaps.iter().map(|d| d.id.as_str()),
+        );
+        for (i, keymap) in c.keymaps.iter().enumerate() {
+            let path = format!("contributes.keymaps.{i}");
+            if keymap.label.len() > MAX_TEXT || keymap.description.len() > MAX_TEXT {
+                p.error(path.clone(), ManifestError::TooLong("label"));
+            }
+            if keymap.bindings.len() > MAX_KEYMAP_BINDINGS {
+                p.error(
+                    path.clone(),
+                    invalid(
+                        "keymap",
+                        &keymap.id,
+                        format!("more than {MAX_KEYMAP_BINDINGS} bindings"),
+                    ),
+                );
+            }
+            for (command, chord) in &keymap.bindings {
+                let command_ok = !command.is_empty()
+                    && command.len() <= 128
+                    && command
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || "._-/".contains(c));
+                let chord_ok = chord.len() <= 64
+                    && chord.chars().all(|c| c.is_ascii_alphanumeric() || c == '+');
+                if !command_ok || !chord_ok {
+                    p.error(
+                        path.clone(),
+                        invalid(
+                            "keymap",
+                            &keymap.id,
+                            format!(
+                                "`{}` = `{}` is not a command id and a chord such as `Ctrl+Alt+L`",
+                                command.chars().take(64).collect::<String>(),
+                                chord.chars().take(64).collect::<String>()
+                            ),
+                        ),
+                    );
+                }
+            }
         }
 
         for (i, theme) in c.themes.iter().enumerate() {
@@ -2155,6 +2228,54 @@ menus = ["palette", "editorContext"]
             problems
                 .iter()
                 .any(|p| p.error == ManifestError::NeedsFormat4("languages.classify")),
+            "{problems:?}"
+        );
+    }
+
+    fn keymap_manifest(format: u32, bindings: &str) -> String {
+        let header = if format >= 4 {
+            "[host]\napi = \"^0.1\"\n"
+        } else {
+            "engine = \"^0.1\"\n"
+        };
+        format!(
+            "manifest_version = {format}\nid = \"example.keys\"\nname = \"Keys\"\nversion = \"1.0.0\"\n{header}\
+             [[contributes.keymaps]]\nid = \"classic\"\nlabel = \"Classic\"\n\
+             [contributes.keymaps.bindings]\n{bindings}\n"
+        )
+    }
+
+    #[test]
+    fn keymaps_are_bounded_data_in_format_4() {
+        let (manifest, problems) = check(&keymap_manifest(
+            4,
+            "\"language.gotoDefinition\" = \"Ctrl+B\"\n\"file.save\" = \"\"",
+        ));
+        assert!(problems.is_empty(), "{problems:?}");
+        let keymap = &manifest.unwrap().contributes.keymaps[0];
+        assert_eq!(keymap.bindings["language.gotoDefinition"], "Ctrl+B");
+        for bad in [
+            "\"a b\" = \"Ctrl+B\"",
+            "\"go.x\" = \"Ctrl B\"",
+            "\"go.x\" = \"Ctrl+\\u0000\"",
+        ] {
+            let (_, problems) = check(&keymap_manifest(4, bad));
+            assert!(
+                problems.iter().any(|p| !p.warning && p.path == "contributes.keymaps.0"),
+                "{bad}: {problems:?}"
+            );
+        }
+        let many = (0..=MAX_KEYMAP_BINDINGS)
+            .map(|i| format!("\"c.n{i}\" = \"F1\""))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let (_, problems) = check(&keymap_manifest(4, &many));
+        assert!(problems.iter().any(|p| p.path == "contributes.keymaps.0"));
+        let (_, problems) = check(&keymap_manifest(3, "\"go.x\" = \"F1\""));
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.error == ManifestError::NeedsFormat4("contributes.keymaps")),
             "{problems:?}"
         );
     }

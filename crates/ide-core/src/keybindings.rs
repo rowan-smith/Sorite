@@ -159,6 +159,18 @@ impl fmt::Display for KeyChord {
     }
 }
 
+/// A base keymap an extension contributes (`contributes.keymaps`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BaseKeymap {
+    /// `publisher.extension/id`, the value of the `keymap` setting.
+    pub id: String,
+    pub label: String,
+    pub description: String,
+    pub extension: String,
+    /// Command id to chord; an empty chord unbinds.
+    pub bindings: BTreeMap<String, String>,
+}
+
 /// The effective shortcuts.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Keymap {
@@ -183,6 +195,22 @@ impl Keymap {
         contributed_defaults: &[(String, String)],
         known: impl Fn(&str) -> bool,
     ) -> (Self, Vec<String>) {
+        Self::build_layered(overrides, contributed_defaults, None, known)
+    }
+
+    /// [`Keymap::build_with`] over a base keymap (an extension's
+    /// `contributes.keymaps`, chosen with the `keymap` setting). The base
+    /// replaces the default chords of the commands it lists and takes its
+    /// chords from any other command; an empty chord unbinds. The user's
+    /// overrides still win. Entries for commands not registered yet are
+    /// skipped quietly (a frontend registers its own after start-up);
+    /// unreadable chords are reported.
+    pub fn build_layered(
+        overrides: &BTreeMap<String, String>,
+        contributed_defaults: &[(String, String)],
+        base: Option<(&str, &BTreeMap<String, String>)>,
+        known: impl Fn(&str) -> bool,
+    ) -> (Self, Vec<String>) {
         let mut warnings = Vec::new();
         let mut by_command: BTreeMap<String, KeyChord> = DEFAULT_BINDINGS
             .iter()
@@ -200,6 +228,24 @@ impl Keymap {
                     }
                 }
                 Err(err) => warnings.push(format!("keybindings: `{command}`: {err}")),
+            }
+        }
+        if let Some((name, base)) = base {
+            for (command, chord) in base {
+                if !known(command) {
+                    continue;
+                }
+                if chord.trim().is_empty() {
+                    by_command.remove(command);
+                    continue;
+                }
+                match KeyChord::parse(chord) {
+                    Ok(chord) => {
+                        by_command.retain(|c, k| *k != chord || c == command);
+                        by_command.insert(command.clone(), chord);
+                    }
+                    Err(err) => warnings.push(format!("keymap {name}: `{command}`: {err}")),
+                }
             }
         }
         for (command, chord) in overrides {

@@ -623,6 +623,12 @@ pub struct Settings {
     /// Shortcut overrides: command id → key chord such as `"Ctrl+Shift+F"`.
     /// An empty string removes the default shortcut.
     pub keybindings: BTreeMap<String, String>,
+    /// Base keymap, `publisher.extension/id` of a contributed keymap
+    /// (`sorite.keymap-intellij/intellij`); unset is Sorite's default. A
+    /// keymap whose extension is disabled or missing falls back to the
+    /// default and stays selected for when it comes back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keymap: Option<String>,
     /// Predictive debugging (`[prediction]`).
     pub prediction: crate::prediction::PredictionSettings,
     /// Local history bounds and exclusions (`[history]`); turning it on
@@ -871,6 +877,7 @@ impl Default for Settings {
             ai: None,
             editor: EditorSettings::default(),
             keybindings: BTreeMap::new(),
+            keymap: None,
             prediction: crate::prediction::PredictionSettings::default(),
             history: crate::history::HistorySettings::default(),
             language: BTreeMap::new(),
