@@ -7,7 +7,7 @@ id = "sorite.javascript"
 name = "JavaScript and TypeScript"
 version = "0.1.0"
 publisher = "sorite"
-description = "JavaScript, JSX, TypeScript and TSX files, Tree-sitter highlighting, npm, pnpm and Yarn workspaces, Node.js selection, script, TypeScript, Vitest and Jest tasks, typescript-language-server, and Node.js debugging through js-debug."
+description = "JavaScript, JSX, TypeScript and TSX files, Tree-sitter highlighting, npm, pnpm and Yarn workspaces, Node.js selection, script, TypeScript, Vitest and Jest tasks, typescript-language-server, Node.js debugging through js-debug, and debugger prediction."
 
 # Built in: active from start-up, as before format 4. Data only.
 activation = ["onStartup"]
@@ -29,6 +29,7 @@ toolchain = "sorite.javascript/toolchain"
 semantic = "sorite.javascript/typescript-language-server"
 tasks = "sorite.javascript/tasks"
 debug = "sorite.javascript/debug"
+prediction = "sorite.javascript/predict"
 
 [[contributes.languages]]
 id = "typescriptreact"
@@ -44,6 +45,7 @@ toolchain = "sorite.javascript/toolchain"
 semantic = "sorite.javascript/typescript-language-server"
 tasks = "sorite.javascript/tasks"
 debug = "sorite.javascript/debug"
+prediction = "sorite.javascript/predict"
 
 [[contributes.languages]]
 id = "javascript"
@@ -72,3 +74,4 @@ toolchain = "sorite.javascript/toolchain"
 semantic = "sorite.javascript/typescript-language-server"
 tasks = "sorite.javascript/tasks"
 debug = "sorite.javascript/debug"
+prediction = "sorite.javascript/predict"

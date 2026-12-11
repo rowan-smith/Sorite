@@ -538,7 +538,7 @@ impl<'s> Interp<'s, '_> {
                     } => {
                         matches!(target, IntType::Fixed { bits, .. } if from_bits <= bits)
                     }
-                    IntType::Unbounded => false,
+                    IntType::Unbounded | IntType::Number => false,
                 };
                 if ok {
                     Ok(Value::Int {
