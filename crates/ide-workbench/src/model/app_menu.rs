@@ -219,6 +219,35 @@ pub fn structure() -> Vec<Node> {
     ]
 }
 
+/// The editor's context menu (NF-014): every registered command listed in
+/// the `editorContext` menu (built-ins, extensions' contributions and the
+/// native shell's), as the WebView workbench lists them. Grouped by
+/// category in the order the registry first lists each; `None` is a
+/// separator between groups. Shown like the application menu's entries
+/// (`shown`).
+pub fn editor_context(ide: &Ide) -> Vec<Option<String>> {
+    use ide_core::commands::MenuLocation;
+    let mut groups: Vec<(&str, Vec<String>)> = Vec::new();
+    for c in ide.commands().iter() {
+        if !c.meta.menus.contains(&MenuLocation::EditorContext) {
+            continue;
+        }
+        let category = c.meta.category.as_str();
+        match groups.iter_mut().find(|(g, _)| *g == category) {
+            Some((_, ids)) => ids.push(c.id.clone()),
+            None => groups.push((category, vec![c.id.clone()])),
+        }
+    }
+    let mut out = Vec::new();
+    for (i, (_, ids)) in groups.into_iter().enumerate() {
+        if i > 0 {
+            out.push(None);
+        }
+        out.extend(ids.into_iter().map(Some));
+    }
+    out
+}
+
 /// A command entry as a surface shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shown {
@@ -481,6 +510,19 @@ mod tests {
             .filter(|id| ide.commands().get(id).is_none())
             .collect();
         assert!(missing.is_empty(), "not registered: {missing:?}");
+        // The editor's context menu: the language commands and the
+        // shell's clipboard, in groups.
+        let context = editor_context(&ide);
+        for id in [
+            ids::GOTO_DEFINITION,
+            ids::FIND_REFERENCES,
+            "edit.cut",
+            "edit.paste",
+            "editor.surroundWith",
+        ] {
+            assert!(context.contains(&Some(id.to_owned())), "{id}: {context:?}");
+        }
+        assert!(context.contains(&None), "groups are separated");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

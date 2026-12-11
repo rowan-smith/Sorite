@@ -188,6 +188,8 @@ pub struct ViewState {
     /// offsets) and view actions to apply in the focused pane on the next
     /// frame, through the same path as input.
     pub scripted_carets: Option<Vec<usize>>,
+    /// A clipboard command from the context menu, for the next frame.
+    pub clipboard: Option<Clip>,
     pub scripted: Vec<Action>,
     /// Folding commands for the focused pane, on the next frame.
     pub fold_commands: Vec<FoldCommand>,
@@ -294,6 +296,15 @@ impl ViewState {
     }
 }
 
+/// A clipboard command chosen from a menu rather than typed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Clip {
+    Cut,
+    Copy,
+    /// The system clipboard's text, read by the shell.
+    Paste(String),
+}
+
 #[derive(Debug, Default)]
 pub struct EditorOutput {
     pub goto_definition: bool,
@@ -305,6 +316,11 @@ pub struct EditorOutput {
     /// The inline suggestion's accept or dismiss key was pressed.
     pub ghost_accept: bool,
     pub ghost_dismiss: bool,
+    /// The editor's response: its context menu (NF-014) opens on it.
+    pub response: Option<egui::Response>,
+    /// The caret on screen, when shown: the keyboard opens the context
+    /// menu below it.
+    pub caret_rect: Option<Rect>,
 }
 
 /// An inline AI suggestion to draw at `offset` (the caret). It is not part
@@ -998,6 +1014,28 @@ pub fn show(
     // Tab and Escape, after how many of `actions`.
     let mut keys_at: Vec<(usize, Key, Modifiers)> = Vec::new();
     let mut copy = None;
+    // The context menu's Cut, Copy and Paste (NF-014): applied by the
+    // pane that has the keyboard, as the keys would be.
+    if pane == state.focused_pane
+        && let Some(clip) = state.clipboard.take()
+    {
+        match clip {
+            Clip::Cut => copy = Some(true),
+            Clip::Copy => copy = Some(false),
+            Clip::Paste(t) => {
+                let t = crate::clipboard::from_system(&t);
+                let size = ide.document(id).map_or(0, |d| d.text.len_bytes());
+                if size + t.len() > ide_core::text::MAX_DOCUMENT_BYTES {
+                    output.notice = Some(Notice::Warning(format!(
+                        "Paste refused: the document would exceed {} MiB",
+                        ide_core::text::MAX_DOCUMENT_BYTES >> 20
+                    )));
+                } else {
+                    actions.push(Action::Paste(t));
+                }
+            }
+        }
+    }
     if has_focus {
         // While a popup is open, Escape closes it instead of leaving the
         // editor (egui applies this filter to the next frame's keys).
@@ -1166,6 +1204,34 @@ pub fn show(
             }
         } else if response.dragged() && state.panes[pane].thumb_drag.is_none() {
             actions.push(Action::Drag { x, y });
+        }
+    }
+    // A secondary click outside every selection moves the caret there
+    // first, so the context menu acts where it was opened (as in the
+    // WebView editor).
+    if let Some(p) = pointer
+        && response.contains_pointer()
+        && ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Secondary))
+    {
+        let (x, y) = to_view(p);
+        response.request_focus();
+        if x >= view.gutter_width()
+            && let Some(pos) = view.pos_at(shared, &src!(), x, y)
+            && let Some(d) = ide.document(id)
+        {
+            let at = doc::pos_to_char(&d.text, pos);
+            let inside = std::iter::once(&d.selection)
+                .chain(&d.secondary_selections)
+                .any(|s| s.start() <= at && at <= s.end() && s.start() != s.end());
+            if !inside {
+                actions.push(Action::Press {
+                    x,
+                    y,
+                    extend: false,
+                    add: false,
+                    clicks: 1,
+                });
+            }
         }
     }
     // Middle click pastes the primary selection where clicked (Linux).
@@ -1509,6 +1575,13 @@ pub fn show(
         },
         has_focus && caret_on,
     );
+    if let Some((x, y, w, h)) = caret {
+        output.caret_rect = Some(Rect::from_min_size(
+            to_screen(x, y),
+            Vec2::new(w / ppp, h / ppp),
+        ))
+        .filter(|r| rect.contains_rect(*r));
+    }
     if has_focus && let Some((x, y, w, h)) = caret {
         let cursor_rect = Rect::from_min_size(to_screen(x, y), Vec2::new(w / ppp, h / ppp));
         ctx.output_mut(|o| {
@@ -1754,6 +1827,7 @@ pub fn show(
         let font_id = FontId::monospace(font_size); // not a size: the editor font setting
         popups(ui, ide, id, state, &font_id, &mut output);
     }
+    output.response = Some(response);
     output
 }
 

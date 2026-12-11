@@ -66,6 +66,17 @@ pub fn context_menu(
     response: &egui::Response,
     add_contents: impl FnOnce(&mut egui::Ui),
 ) {
+    context_menu_at(ui, response, response.rect, add_contents);
+}
+
+/// [`context_menu`] whose keyboard opening goes below `key_anchor` (the
+/// caret of a text area) rather than below the whole control.
+pub fn context_menu_at(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    key_anchor: egui::Rect,
+    add_contents: impl FnOnce(&mut egui::Ui),
+) {
     let by_key_id = egui::Popup::default_response_id(response).with("by-key");
     if context_menu_keys(ui, response) {
         ui.ctx().data_mut(|d| d.insert_temp(by_key_id, true));
@@ -78,7 +89,7 @@ pub fn context_menu(
         .unwrap_or(false);
     let mut popup = egui::Popup::context_menu(response);
     if by_key {
-        popup = popup.anchor(egui::PopupAnchor::ParentRect(response.rect));
+        popup = popup.anchor(egui::PopupAnchor::ParentRect(key_anchor));
     }
     popup.show(add_contents);
 }

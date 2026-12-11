@@ -260,12 +260,33 @@
    "package": "NF-017",
    "note": ""
   },
+  "edit.copy": {
+   "native": "working",
+   "native_entry": "palette, editor context menu, key",
+   "place": "Editor: keys and context menu",
+   "package": "NF-014",
+   "note": "Keys go through the windowing layer's own clipboard events; the command acts on the focused editor"
+  },
+  "edit.cut": {
+   "native": "working",
+   "native_entry": "palette, editor context menu, key",
+   "place": "Editor: keys and context menu",
+   "package": "NF-014",
+   "note": "Keys go through the windowing layer's own clipboard events; the command acts on the focused editor"
+  },
   "edit.find": {
    "native": "working",
    "native_entry": "palette, application menu, key",
    "place": "Editor: keys and context menu",
    "package": "NF-013",
    "note": ""
+  },
+  "edit.paste": {
+   "native": "working",
+   "native_entry": "palette, editor context menu, key",
+   "place": "Editor: keys and context menu",
+   "package": "NF-014",
+   "note": "Keys go through the windowing layer's own clipboard events; the command acts on the focused editor"
   },
   "edit.redo": {
    "native": "working",
@@ -304,7 +325,7 @@
   },
   "editor.codeLensActions": {
    "native": "working",
-   "native_entry": "palette, click on a lens",
+   "native_entry": "palette, click on a lens, editor context menu",
    "place": "Editor: code lenses at the end of the line",
    "package": "NF-014",
    "note": "Runs a lens the client allows; lenses a server only shows are not offered"
@@ -388,7 +409,7 @@
   },
   "editor.surroundWith": {
    "native": "working",
-   "native_entry": "palette, application menu",
+   "native_entry": "palette, application menu, editor context menu",
    "place": "Editor: context menu and keys",
    "package": "NF-013",
    "note": ""
@@ -507,7 +528,7 @@
   },
   "language.findReferences": {
    "native": "working",
-   "native_entry": "palette, application menu, key",
+   "native_entry": "palette, application menu, key, editor context menu",
    "place": "Editor: context menu and keys",
    "package": "NF-014",
    "note": ""
@@ -521,7 +542,7 @@
   },
   "language.formatDocument": {
    "native": "working",
-   "native_entry": "palette, application menu, key",
+   "native_entry": "palette, application menu, key, editor context menu",
    "place": "Editor: context menu and keys",
    "package": "NF-014",
    "note": ""
@@ -535,14 +556,14 @@
   },
   "language.goToImplementations": {
    "native": "working",
-   "native_entry": "palette",
+   "native_entry": "palette, editor context menu",
    "place": "Editor: context menu and keys",
    "package": "NF-014",
    "note": ""
   },
   "language.gotoDefinition": {
    "native": "working",
-   "native_entry": "palette, application menu, key",
+   "native_entry": "palette, application menu, key, editor context menu",
    "place": "Editor: context menu and keys",
    "package": "NF-014",
    "note": ""
@@ -563,7 +584,7 @@
   },
   "language.quickFix": {
    "native": "working",
-   "native_entry": "palette, application menu, key",
+   "native_entry": "palette, application menu, key, editor context menu",
    "place": "Editor: context menu and keys",
    "package": "NF-014",
    "note": ""
@@ -584,7 +605,7 @@
   },
   "language.renameSymbol": {
    "native": "working",
-   "native_entry": "palette, application menu, key",
+   "native_entry": "palette, application menu, key, editor context menu",
    "place": "Editor: context menu and keys",
    "package": "NF-014",
    "note": ""
@@ -598,7 +619,7 @@
   },
   "language.showIncomingCalls": {
    "native": "working",
-   "native_entry": "palette",
+   "native_entry": "palette, editor context menu",
    "place": "Editor: context menu and keys",
    "package": "NF-014",
    "note": ""

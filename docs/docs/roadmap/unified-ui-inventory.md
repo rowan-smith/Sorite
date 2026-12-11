@@ -10,7 +10,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 **Native state:** *working* means the native application reaches it from the model or the core; *partial* means it is reached but drawn by the egui application's own older view or only part of it is there; *missing* means the native application has no entry point yet. Every registered command is also reached from the command palette, which becomes Search Everywhere's actions (UI-005).
 
-Totals: 154 working, 27 partial, 28 missing.
+Totals: 157 working, 27 partial, 28 missing.
 
 ## Commands
 
@@ -57,19 +57,22 @@ Totals: 154 working, 27 partial, 28 missing.
 
 | Command | Id | Native today | WebView today | State | Unified place | Package |
 |---|---|---|---|---|---|---|
+| Copy | `edit.copy` | palette, editor context menu, key | none (native shell only) | working | Editor: keys and context menu | NF-014 |
+| Cut | `edit.cut` | palette, editor context menu, key | none (native shell only) | working | Editor: keys and context menu | NF-014 |
 | Find | `edit.find` | palette, application menu, key | palette, main menu, key | working | Editor: keys and context menu | NF-013 |
+| Paste | `edit.paste` | palette, editor context menu, key | none (native shell only) | working | Editor: keys and context menu | NF-014 |
 | Redo | `edit.redo` | palette, application menu, key | palette, main menu, key | working | Editor: keys and context menu | NF-013 |
 | Replace | `edit.replace` | palette, application menu, key | palette, main menu, key | working | Editor: keys and context menu | NF-013 |
 | Select All | `edit.selectAll` | palette, application menu, key | palette, main menu, key | working | Editor: keys and context menu | NF-013 |
 | Undo | `edit.undo` | palette, application menu, key | palette, main menu, key | working | Editor: keys and context menu | NF-013 |
 | Undo Last Multi-File Change | `edit.undoLastChangeSet` | palette, application menu | palette, main menu | working | Application menu (toolbar) | UI-005 |
-| Code Lens Actions… | `editor.codeLensActions` | palette, click on a lens | none (native shell only) | working | Editor: code lenses at the end of the line | NF-014 |
+| Code Lens Actions… | `editor.codeLensActions` | palette, click on a lens, editor context menu | none (native shell only) | working | Editor: code lenses at the end of the line | NF-014 |
 | Copy Line Up | `editor.copyLineUp` | palette, application menu, key | none (native shell only) | working | Editor: keys | NF-013 |
 | Delete Line | `editor.deleteLine` | palette, application menu, key | page command (palette) | working | Editor: keys | NF-013 |
 | Duplicate Line | `editor.duplicateLine` | palette, application menu, key | page command (palette) | working | Editor: keys and context menu | NF-013 |
 | Move Line Down | `editor.moveLineDown` | palette, application menu, key | page command (palette) | working | Editor: keys | NF-013 |
 | Move Line Up | `editor.moveLineUp` | palette, application menu, key | page command (palette) | working | Editor: keys | NF-013 |
-| Surround With Template… | `editor.surroundWith` | palette, application menu | page command (palette) | working | Editor: context menu and keys | NF-013 |
+| Surround With Template… | `editor.surroundWith` | palette, application menu, editor context menu | page command (palette) | working | Editor: context menu and keys | NF-013 |
 
 ### Extensions
 
@@ -112,20 +115,20 @@ Totals: 154 working, 27 partial, 28 missing.
 | Show Parameter Hints | `editor.signatureHelp` | palette, application menu, key | palette, main menu, key | working | Editor: keys | NF-014 |
 | Trigger Suggestions | `editor.triggerSuggest` | palette, application menu, key | palette, main menu, key | working | Editor: keys | NF-014 |
 | Extract… | `language.extract` | palette | palette, main menu | working | Editor: context menu and keys | NF-014 |
-| Find References | `language.findReferences` | palette, application menu, key | palette, main menu, editor menu, key | working | Editor: context menu and keys | NF-014 |
+| Find References | `language.findReferences` | palette, application menu, key, editor context menu | palette, main menu, editor menu, key | working | Editor: context menu and keys | NF-014 |
 | Fix All | `language.fixAll` | palette | palette, main menu | working | Editor: context menu and keys | NF-014 |
-| Format Document | `language.formatDocument` | palette, application menu, key | palette, main menu, editor menu, key | working | Editor: context menu and keys | NF-014 |
+| Format Document | `language.formatDocument` | palette, application menu, key, editor context menu | palette, main menu, editor menu, key | working | Editor: context menu and keys | NF-014 |
 | Format Selection | `language.formatSelection` | palette | palette, main menu | working | Editor: context menu and keys | NF-014 |
-| Go to Implementations | `language.goToImplementations` | palette | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
-| Go to Definition | `language.gotoDefinition` | palette, application menu, key | palette, main menu, editor menu, key | working | Editor: context menu and keys | NF-014 |
+| Go to Implementations | `language.goToImplementations` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
+| Go to Definition | `language.gotoDefinition` | palette, application menu, key, editor context menu | palette, main menu, editor menu, key | working | Editor: context menu and keys | NF-014 |
 | Move… | `language.move` | palette | palette, main menu | working | Editor: context menu and keys | NF-014 |
 | Organize Imports | `language.organizeImports` | palette | palette, main menu | working | Editor: context menu and keys | NF-014 |
-| Quick Fix… | `language.quickFix` | palette, application menu, key | palette, main menu, editor menu, key | working | Editor: context menu and keys | NF-014 |
+| Quick Fix… | `language.quickFix` | palette, application menu, key, editor context menu | palette, main menu, editor menu, key | working | Editor: context menu and keys | NF-014 |
 | Refactor… | `language.refactor` | palette | palette, main menu | working | Editor: context menu and keys | NF-014 |
 | Remove Unused Imports | `language.removeUnusedImports` | palette | palette, main menu | working | Editor: context menu and keys | NF-014 |
-| Rename Symbol… | `language.renameSymbol` | palette, application menu, key | palette, main menu, editor menu, key | working | Editor: context menu and keys | NF-014 |
+| Rename Symbol… | `language.renameSymbol` | palette, application menu, key, editor context menu | palette, main menu, editor menu, key | working | Editor: context menu and keys | NF-014 |
 | Restart Language Servers | `language.restartServers` | palette, application menu | palette, main menu | working | Status bar: language service item; application menu | UI-004 |
-| Show Incoming Calls | `language.showIncomingCalls` | palette | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
+| Show Incoming Calls | `language.showIncomingCalls` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
 | Show Outgoing Calls | `language.showOutgoingCalls` | palette | palette, main menu | working | Editor: context menu and keys | NF-014 |
 | Show Subtypes | `language.showSubtypes` | palette | palette, main menu | working | Editor: context menu and keys | NF-014 |
 | Show Supertypes | `language.showSupertypes` | palette | palette, main menu | working | Editor: context menu and keys | NF-014 |
