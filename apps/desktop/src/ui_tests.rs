@@ -88,6 +88,20 @@ fn active_text(app: &AxiomApp) -> String {
         .unwrap_or_default()
 }
 
+/// Text drawn by an editor view (task output, a terminal) is in the
+/// accessibility tree as text runs: whether one contains `needle`.
+fn text_run_contains(h: &Harness<'static, AxiomApp>, needle: &str) -> bool {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::by;
+    h.query_all(
+        by().predicate(|n| {
+            n.role() == Role::TextRun && n.value().is_some_and(|v| v.contains(needle))
+        }),
+    )
+    .next()
+    .is_some()
+}
+
 fn active_path(app: &AxiomApp) -> Option<PathBuf> {
     app.active()
         .and_then(|d| app.ide.document(d))
@@ -1031,7 +1045,7 @@ fn the_tasks_panel_shows_provider_tasks_and_their_toolchain() {
     // The projects may be found again once version control (the toolbar's
     // branch selector) has found Git: the line follows.
     wait_for_label_containing(&mut h, "Toolchain: cargo");
-    h.get_by_label("Start");
+    h.get_by_label("Run Task");
 }
 
 #[test]
@@ -1292,7 +1306,7 @@ fn tasks_run_from_the_keyboard_with_separate_output_and_cancel() {
     h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::U);
     frames(&mut h, 2);
     h.get_by_label_contains("No tasks yet");
-    h.get_by_label("+ Command…").click();
+    h.get_by_label("New Command…").click();
     frames(&mut h, 2);
     use egui::accesskit::Role;
     use egui_kittest::kittest::by;
@@ -1350,18 +1364,17 @@ fn tasks_run_from_the_keyboard_with_separate_output_and_cancel() {
         run_state(app).is_some_and(|s| !s.is_active())
     });
     h.get_by_label_contains("Say hello: failed (exit code 2)");
-    h.get_by_label_contains("hello from task");
-    assert!(
-        h.query_by_label_contains("oops").is_none(),
-        "stderr is separate"
-    );
+    // The output is drawn by the editor view: its text is in text runs.
+    frames(&mut h, 2);
+    assert!(text_run_contains(&h, "hello from task"));
+    assert!(!text_run_contains(&h, "oops"), "stderr is separate");
     h.get_by_label("Errors").click();
     frames(&mut h, 2);
-    h.get_by_label_contains("oops on stderr");
-    assert!(h.query_by_label_contains("hello from task").is_none());
+    assert!(text_run_contains(&h, "oops on stderr"));
+    assert!(!text_run_contains(&h, "hello from task"));
 
     // A long-running command can be cancelled from the panel.
-    h.get_by_label("Edit…").click();
+    h.get_by_label("Edit Task…").click();
     frames(&mut h, 2);
     let mut draft = match &h.state().dialog {
         Some(Dialog::TaskEditor(d)) => (**d).clone(),
@@ -1372,15 +1385,33 @@ fn tasks_run_from_the_keyboard_with_separate_output_and_cancel() {
     frames(&mut h, 1);
     h.get_by_label("Save").click();
     frames(&mut h, 2);
-    h.get_by_label("Start").click();
+    h.get_by_label("Run Task").click();
     wait_until(&mut h, "running", |app| {
         run_state(app) == Some(ide_core::tasks::RunState::Running)
     });
-    h.get_by_label("Cancel").click();
+    h.get_by_label("Stop Task").click();
     wait_until(&mut h, "cancelled", |app| {
         run_state(app) == Some(ide_core::tasks::RunState::Cancelled)
     });
     h.get_by_label_contains("Say hello: cancelled");
+
+    // Run Task Again starts the shown run's task again.
+    let before = h.state().ide.task_runs().len();
+    h.get_by_label("Run Task Again").click();
+    wait_until(&mut h, "the second run", |app| {
+        app.ide.task_runs().len() > before && run_state(app).is_some_and(|s| s.is_active())
+    });
+    h.get_by_label("Stop Task").click();
+    wait_until(&mut h, "stopped again", |app| {
+        run_state(app).is_some_and(|s| !s.is_active())
+    });
+    // A hidden Run window builds nothing.
+    h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::U);
+    frames(&mut h, 2);
+    assert!(!h.state().shell_view_shown("tasks"));
+    let builds = h.state().tasks.model.builds;
+    frames(&mut h, 5);
+    assert_eq!(h.state().tasks.model.builds, builds);
 }
 
 #[cfg(unix)]

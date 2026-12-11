@@ -24,6 +24,7 @@ mod structure_ui;
 mod style;
 mod tasks_ui;
 mod terminal_ui;
+mod text_view;
 mod workflows;
 
 use std::path::PathBuf;
