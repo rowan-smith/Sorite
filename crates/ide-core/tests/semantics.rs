@@ -64,6 +64,7 @@ fn fixture_with_settings(args: &[&str], files: &[(&str, &str)], settings: &str) 
             env: Vec::new(),
             initialization_options: None,
             approved: None,
+            client_commands: Vec::new(),
         }),
     )];
     let mut ide = Ide::new(options);
@@ -1292,4 +1293,26 @@ fn server_refresh_requests_drop_held_results_so_they_are_asked_again() {
             && ide.semantic_tokens(main).is_some()
     });
     assert_eq!(f.ide.semantic_refreshes(main), 3);
+}
+
+#[test]
+fn the_server_is_told_which_lens_commands_the_editor_carries_out() {
+    // rust-analyzer leaves out reference and implementation lenses unless
+    // the client lists `rust-analyzer.showReferences`.
+    let dir = tempfile::tempdir().unwrap();
+    let record = dir.path().join("received.jsonl");
+    let record_arg = record.to_string_lossy().into_owned();
+    let mut f = fixture(&["--record", &record_arg], &[("src/main.rs", MAIN)]);
+    open(&mut f, "src/main.rs");
+    let initialize = fs::read_to_string(&record)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+        .find(|m| m["method"] == "initialize")
+        .expect("initialize recorded");
+    let commands = &initialize["params"]["capabilities"]["experimental"]["commands"]["commands"];
+    assert_eq!(
+        *commands,
+        serde_json::json!(["rust-analyzer.showReferences"])
+    );
 }

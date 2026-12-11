@@ -507,10 +507,19 @@ impl Ide {
                 *arg = arg.replace("{data}", &data);
             }
         }
+        let provider = self.language_provider(language, ProviderRole::Semantic);
+        if let Some(provider) = &provider {
+            // Lens commands the editor carries out for this server.
+            for command in provider.client_lens_commands() {
+                if !config.client_commands.iter().any(|c| c == command) {
+                    config.client_commands.push((*command).to_owned());
+                }
+            }
+        }
         let Some(project) = project else {
             return config;
         };
-        if let Some(provider) = self.language_provider(language, ProviderRole::Semantic)
+        if let Some(provider) = provider
             && let Some(settings) = provider.server_settings(project)
         {
             config.settings = Some(settings);

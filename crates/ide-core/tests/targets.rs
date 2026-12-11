@@ -329,6 +329,7 @@ fn language_servers_follow_their_target_without_restart_loops() {
             env: Vec::new(),
             initialization_options: None,
             approved: None,
+            client_commands: Vec::new(),
         }),
     )];
     let mut ide = Ide::new(options);

@@ -29,6 +29,7 @@ fn fake_server(args: &[&str]) -> ServerConfig {
         env: Vec::new(),
         initialization_options: None,
         approved: None,
+        client_commands: Vec::new(),
     }
 }
 
