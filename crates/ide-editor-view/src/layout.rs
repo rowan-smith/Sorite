@@ -412,6 +412,20 @@ impl Laid {
     }
 }
 
+/// Characters of a label that are shaped; the rest is dropped.
+pub const LABEL_MAX_CHARS: usize = 1024;
+
+/// A laid-out label: glyphs in physical pixels, origin at its top-left
+/// corner, drawn from the [`Shared`] atlas that laid it out.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Label {
+    pub glyphs: Vec<crate::Quad>,
+    pub width: f32,
+    pub height: f32,
+    /// The text did not fit and ends in an ellipsis.
+    pub truncated: bool,
+}
+
 /// Fonts, the layout cache and the glyph atlas. One per window: views of
 /// any number of documents share it.
 pub struct Shared {
@@ -488,6 +502,65 @@ impl Shared {
 
     pub fn cached(&self) -> usize {
         self.cache.len()
+    }
+
+    /// Lay out a label: user text outside the document (a tab title, a
+    /// path, a branch name) with this layout's fonts, font fallback and
+    /// emoji, on one row. Line breaks and other control characters show
+    /// as spaces; at most [`LABEL_MAX_CHARS`] characters are shaped. Text
+    /// wider than `max_width` (physical pixels) ends in an ellipsis.
+    /// Laid-out labels share the line cache and its bound.
+    pub fn label(&mut self, text: &str, color: Rgba, max_width: f32) -> Label {
+        let clean: String = text
+            .chars()
+            .take(LABEL_MAX_CHARS)
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect();
+        let whole = self.label_of(&clean, color);
+        if whole.width <= max_width || clean.is_empty() {
+            return whole;
+        }
+        // Longest prefix (in characters) that fits with the ellipsis.
+        let ends: Vec<usize> = clean.char_indices().map(|(i, _)| i).collect();
+        let (mut lo, mut hi) = (0, ends.len() - 1);
+        let mut best = self.label_of("…", color);
+        while lo < hi {
+            let mid = (lo + hi).div_ceil(2);
+            let cut = format!("{}…", clean[..ends[mid]].trim_end());
+            let laid = self.label_of(&cut, color);
+            if laid.width <= max_width {
+                best = laid;
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        best.truncated = true;
+        best
+    }
+
+    fn label_of(&mut self, text: &str, color: Rgba) -> Label {
+        let mut deco = LineDeco::default();
+        deco.spans.push((0..text.len(), color));
+        let laid = self.lay(0, text, &deco, None);
+        Label {
+            glyphs: laid
+                .glyphs
+                .iter()
+                .map(|g| crate::Quad {
+                    x: g.x,
+                    y: g.y,
+                    w: g.slot.w as f32,
+                    h: g.slot.h as f32,
+                    u: g.slot.u as f32,
+                    v: g.slot.v as f32,
+                    color: g.color,
+                })
+                .collect(),
+            width: laid.width.ceil(),
+            height: self.style.row_h,
+            truncated: false,
+        }
     }
 
     /// Bytes of display text held by the layout cache (the retained copies).

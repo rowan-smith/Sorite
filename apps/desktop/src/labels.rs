@@ -1,0 +1,106 @@
+//! User text in the shell (tab titles, paths, branch names) laid out by the
+//! editor view's layout: the same shaping, font fallback, emoji and
+//! bidirectional text as the editor, not the toolkit's text engine (NF-011).
+//!
+//! One [`Labels`] per window: its own fonts, layout cache (bounded by
+//! [`ide_editor_view::Shared::capacity`]) and glyph atlas, with the
+//! interface font family at the interface text size.
+
+use eframe::egui::{self, Color32, Pos2, Role, Sense, Vec2, WidgetInfo};
+use ide_editor_view::{Colors, Label, Scene, Shared, Style};
+
+use crate::present;
+
+/// Interface fonts of each system, then the generic families. Emoji after
+/// the text fonts, as in the editor's list.
+pub const FAMILY: &str = "system-ui, Segoe UI, Helvetica Neue, Ubuntu, DejaVu Sans, Liberation Sans, sans-serif, emoji, Segoe UI Emoji, Apple Color Emoji";
+
+#[derive(Default)]
+pub struct Labels {
+    shared: Option<Shared>,
+    atlas: present::Atlas,
+    /// Labels laid out since start (a hidden shell lays out none).
+    pub laid: u64,
+}
+
+impl std::fmt::Debug for Labels {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Labels")
+            .field("cached", &self.shared.as_ref().map(Shared::cached))
+            .field("laid", &self.laid)
+            .finish()
+    }
+}
+
+impl Labels {
+    /// Start of a frame: follow the interface text size and scale, and age
+    /// the layout cache.
+    pub fn begin_frame(&mut self, ctx: &egui::Context) {
+        let ppp = ctx.pixels_per_point();
+        let points = ctx.global_style().text_styles[&egui::TextStyle::Button].size;
+        let px = (points * ppp).round().max(1.0);
+        let style = Style {
+            family: FAMILY.into(),
+            row_h: (px * 1.3).round(),
+            ..Style::new(px)
+        };
+        let shared = self
+            .shared
+            .get_or_insert_with(|| Shared::new(style.clone(), Colors::default()));
+        shared.set_style(style);
+        shared.begin_frame();
+    }
+
+    /// Lay out `text` in `color`, at most `max_width` points wide (an
+    /// ellipsis ends what does not fit). Sizes of the result are physical
+    /// pixels.
+    pub fn lay(
+        &mut self,
+        ctx: &egui::Context,
+        text: &str,
+        color: Color32,
+        max_width: f32,
+    ) -> Label {
+        if self.shared.is_none() {
+            self.begin_frame(ctx);
+        }
+        let shared = self.shared.as_mut().expect("created above");
+        self.laid += 1;
+        let ppp = ctx.pixels_per_point();
+        shared.label(text, color.to_srgba_unmultiplied(), max_width * ppp)
+    }
+
+    /// Size of a laid-out label in points.
+    pub fn size(ctx: &egui::Context, label: &Label) -> Vec2 {
+        let ppp = ctx.pixels_per_point();
+        Vec2::new(label.width / ppp, label.height / ppp)
+    }
+
+    /// Draw `label` with its top-left corner at `at` (points), snapped to
+    /// the pixel grid.
+    pub fn paint(&mut self, painter: &egui::Painter, at: Pos2, label: &Label) {
+        let Some(shared) = self.shared.as_mut() else {
+            return;
+        };
+        let ppp = painter.ctx().pixels_per_point();
+        let origin = Pos2::new((at.x * ppp).round(), (at.y * ppp).round());
+        let scene = Scene {
+            glyphs: label.glyphs.clone(),
+            ..Scene::default()
+        };
+        present::present(painter, &mut self.atlas, shared, &scene, origin, ppp, false);
+    }
+
+    /// A label widget: `text` laid out and drawn, named `text` for
+    /// assistive technology.
+    pub fn show(&mut self, ui: &mut egui::Ui, text: &str, color: Color32) -> egui::Response {
+        let label = self.lay(ui.ctx(), text, color, ui.available_width().max(1.0));
+        let size = Self::size(ui.ctx(), &label);
+        let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+        if ui.is_rect_visible(rect) {
+            self.paint(ui.painter(), rect.min, &label);
+        }
+        response.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
+        response
+    }
+}
