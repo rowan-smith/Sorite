@@ -73,6 +73,7 @@ Since the Phase 3 013E checkpoint (2026-12-10) every ADR listed here is accepted
 | [0059](./0059-shared-toolchain-discovery.md) | One shared toolchain discovery service, probes as data | Accepted 2026-12-10 |
 | [0060](./0060-requirement-roles-and-resolution.md) | Requirement roles and pure resolution | Accepted 2026-12-10 |
 | [0061](./0061-managed-tool-installations.md) | Managed tool installations: catalogue, verification, consent | Accepted 2026-12-10 |
+| [0062](./0062-run-configurations.md) | Run configurations owned by the core, stored shared, private and secret | Proposed |
 
 ## Template
 

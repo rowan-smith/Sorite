@@ -29,7 +29,7 @@ flowchart LR
 | `sorite.vcs.provider`, `.diff`, `.operations`, `.history`, `.conflicts` | 1 | version control registry | Explorer, status bar, watcher, exclusions, editor, AI | Unsupported until 006–010 ([design](./version-control.md)) |
 | `sorite.semantic.advanced`, `.inspections`, `.refactor` | 1 | `ide-languages` | editor, Problems, review | Implemented (012, [ADR 0041](../adr/0041-advanced-semantic-intelligence.md)) |
 | `sorite.files.format`, `.embeddedRegions`, `.schema` | 1 | core | editor, language servers, validation | Implemented (013; see [Supporting files](./supporting-files.md)) |
-| `sorite.execution.suggestions` | 1 | `ide-languages` | run profiles | Unsupported until 018 |
+| `sorite.execution.suggestions` | 1 | core run configurations, from `ide-languages` projects and tasks | run profiles, execution toolbar | Implemented (018; see [Run configurations](./run-configurations.md)) |
 | `sorite.artifacts` | 1 | `ide-languages` | virtual documents | Unsupported until 021 |
 | `sorite.testing`, `sorite.testing.coverage` | 1 | `ide-languages` | Test explorer, decorations | Unsupported until 026/027 |
 | `sorite.packages` | 1 | `ide-languages` | Dependencies view | Unsupported until 028/029 |
