@@ -59,6 +59,13 @@ const NATIVE: &[(&str, &str, NativeFn)] = &[
     (ids::REMOVE_ALL_BREAKPOINTS, "breakpoints", |ide, _| {
         ide.clear_breakpoints()
     }),
+    (ids::CANCEL_ARTIFACTS, "artifacts", |ide, _| {
+        if ide.cancel_artifacts() {
+            Ok(())
+        } else {
+            Err("nothing is being inspected".into())
+        }
+    }),
     (ids::SAVE, "documents", save),
     (ids::SAVE_ALL, "documents", save_all),
     (ids::UNDO, "documents", |ide, c| {

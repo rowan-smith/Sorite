@@ -96,3 +96,6 @@ recovery
 search
 keymap
 agent_scans
+# Subsystem: compiled artifact inspection, its provider registry, open
+# artifacts, read-only virtual documents and cache (Phase 3 021).
+artifacts
