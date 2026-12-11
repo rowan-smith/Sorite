@@ -238,7 +238,9 @@ pub struct Change {
 /// transaction and then gives the view the selections of record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Intent {
-    /// Single selection: the core applies its own typing rules.
+    /// Typing at every selection: the core applies its own typing rules
+    /// at each one (NF-R12), as one undo step. So do the commands below,
+    /// up to `Indent`.
     Type(String),
     Paste(String),
     Newline,
@@ -248,7 +250,8 @@ pub enum Intent {
     Indent,
     Undo,
     Redo,
-    /// Several carets: ascending, non-overlapping changes. After the edit
+    /// Computed replacements (paste, cut, drop of several pieces):
+    /// ascending, non-overlapping changes. After the edit
     /// each caret sits at the end of its inserted text.
     Changes(Vec<Change>),
     /// A computed edit (line operations): ascending, non-overlapping

@@ -18,7 +18,7 @@ This page covers the editing features of the native editor: the editor of the na
 Typing, Enter, Backspace, Delete, Tab and paste act at every caret. Each action is one undo step. A caret at the end of a wrapped row, or at a boundary between left-to-right and right-to-left text, keeps its side through undo, redo and edits made elsewhere.
 
 :::note
-The core applies its typing rules (auto-indent, closing brackets and quotes, deleting a bracket pair) at one caret. With several carets, the editor inserts plainly for now. The core change that applies the rules at every caret is coordinated with the core's owner. Until it lands, see the [limitations](../roadmap/limitations.md#native-workbench-in-progress).
+The core applies its typing rules (auto-indent, closing brackets and quotes, deleting a bracket pair) at every caret, as one undo step. Two cases differ from the WebView editor, which lets the main caret decide for all carets; the [limitations](../roadmap/limitations.md) list them.
 :::
 
 ## Lines

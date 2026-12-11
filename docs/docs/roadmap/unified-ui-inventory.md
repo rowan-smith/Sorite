@@ -10,7 +10,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 **Native state:** *working* means the native application reaches it from the model or the core; *partial* means it is reached but drawn by the egui application's own older view or only part of it is there; *missing* means the native application has no entry point yet. Every registered command is also reached from the command palette, which becomes Search Everywhere's actions (UI-005).
 
-Totals: 150 working, 27 partial, 28 missing.
+Totals: 153 working, 27 partial, 28 missing.
 
 ## Commands
 
@@ -43,11 +43,14 @@ Totals: 150 working, 27 partial, 28 missing.
 | Command | Id | Native today | WebView today | State | Unified place | Package |
 |---|---|---|---|---|---|---|
 | Pause | `debug.pause` | palette, application menu, key | palette, main menu, key | working | Toolbar: contextual debug controls; Debugger dock | UI-005 |
+| Remove All Breakpoints | `debug.removeAllBreakpoints` | palette | palette, main menu | working | Toolbar: contextual debug controls; Debugger dock | NF-017 |
 | Start or Continue Debugging | `debug.startOrContinue` | palette, application menu, key | palette, main menu, toolbar, key | working | Toolbar: Debug | UI-005 |
+| Step Instruction | `debug.stepInstruction` | palette | palette, main menu | working | Toolbar: contextual debug controls; Debugger dock | NF-017 |
 | Step Into | `debug.stepInto` | palette, application menu, key | palette, main menu, key | working | Toolbar: contextual debug controls; Debugger dock | UI-005 |
 | Step Out | `debug.stepOut` | palette, application menu, key | palette, main menu, key | working | Toolbar: contextual debug controls; Debugger dock | UI-005 |
 | Step Over | `debug.stepOver` | palette, application menu, key | palette, main menu, key | working | Toolbar: contextual debug controls; Debugger dock | UI-005 |
 | Stop Debugging | `debug.stop` | palette, application menu, key | palette, main menu, key | working | Toolbar: contextual debug controls; Debugger dock | UI-005 |
+| Stop All Debug Sessions | `debug.stopAll` | palette | palette, main menu | working | Toolbar: contextual debug controls; Debugger dock | NF-017 |
 | Toggle Breakpoint | `debug.toggleBreakpoint` | palette, application menu, key | palette, main menu, key | working | Editor gutter | NF-017 |
 
 ### Edit

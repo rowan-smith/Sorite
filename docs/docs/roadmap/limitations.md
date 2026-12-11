@@ -29,7 +29,7 @@ Sorite's default frontend is the WebView workbench (`apps/desktop-web`, [ADR 002
 
 The egui app now edits through the native editor view (NF-003), so it has several carets (Ctrl+Alt+Up/Down), a split view, shaping of complex scripts, right-to-left text, emoji from system fonts and inline IME composition. Its accessibility tree exposes the text: the visible lines and 200 lines either side of the caret. What is still missing next to the WebView:
 
-- With several carets, typing inserts plainly: auto-indent, closing brackets and quotes, and deleting a bracket pair apply at one caret only. The core change for every caret is coordinated (NF-013). Line operations, folding, column selection, bracket matching, snippets and templates, and find highlighting of every match work as in the WebView ([editing guide](../guides/editor.md)).
+- With several carets, the core's typing rules apply at every caret, with the two differences from the WebView editor listed above. Line operations, folding, column selection, bracket matching, snippets and templates, and find highlighting of every match work as in the WebView ([editing guide](../guides/editor.md)).
 - Change marks in the gutter have no preview with Revert, and **Alt+F5** does not move between changes. There is no annotations (blame) gutter. These come with the version control views (NF-019).
 - There is no editor context menu yet: Surround With Template… is in the Edit menu and the palette.
 - Inline AI suggestions: the first line is drawn in the text, further lines in a box below it.

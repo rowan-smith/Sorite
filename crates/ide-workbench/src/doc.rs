@@ -14,7 +14,7 @@ use ide_core::Ide;
 use ide_core::documents::{DocumentId, Severity};
 use ide_core::languages::HighlightClass;
 use ide_core::replica::{ReplicaChange, ReplicaLimits, ReplicaUpdate, SyncOutcome};
-use ide_core::text::{Document, EditCommand, EditGroupHint, Selection};
+use ide_core::text::{Document, EditCommand, EditGroupHint, Selection, SelectionSet};
 use ide_editor_view::{Change, Inlay, Intent, LineDeco, Pos, Rgba, Sel, Source, View};
 
 const BLOCK: usize = 64;
@@ -739,8 +739,11 @@ pub fn apply(ide: &mut Ide, id: DocumentId, view: &mut View, intent: Intent) -> 
         }
         other => {
             if moved {
-                let primary = to_selection(text, &view.selections()[0]);
-                ide.set_selection(id, primary);
+                // Every caret: the core types at each one (NF-R12).
+                let sels = view.selections();
+                let primary = to_selection(text, &sels[0]);
+                let secondary = sels[1..].iter().map(|s| to_selection(text, s)).collect();
+                ide.set_selections(id, SelectionSet::new(primary, secondary));
             }
             match other {
                 Intent::Type(t) => ide.edit(id, EditCommand::Type(t)),
