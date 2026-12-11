@@ -8,7 +8,7 @@ Evidence for the [unified UI integration](./unified-ui.md) queue (`next-impl/uni
 
 :::info[Status]
 
-UI-001 to UI-006 are done. UI-007 follows; the queue stops at UI-008 for the owner's review.
+UI-001 to UI-007 are done. UI-008, the checkpoint, follows; the queue stops there for the owner's review.
 
 :::
 
@@ -21,6 +21,7 @@ Rows here are added when a package cannot verify something on real hardware, wit
 | UV-2 | The UI-004 shell in a real window on Windows and macOS (bars, collapse, small windows, layout kept) | Only Linux under Xvfb here; CI runs the kittest suite on the three systems but not a real window | Linux Xvfb screenshots (see UI-004); kittest on three systems in CI | Open the app on each system, walk the bars by keyboard and pointer, shrink the window | UI-008 (real-window check in the deep tier) |
 | UV-3 | The UI-005 toolbar, Search Everywhere and branch operations in a real window on Windows and macOS, and the macOS key titles (⌘) in menus and tooltips | Only Linux under Xvfb here | Linux Xvfb screenshots (see UI-005); kittest on three systems in CI | Open the app on each system, use every toolbar item by keyboard and pointer, rebind a key | UI-008 (real-window check in the deep tier) |
 | UV-4 | The UI-006 notification centre, transient notifications and their screen-reader announcements in a real window on Windows and macOS, and with a real screen reader on each system | Only Linux under Xvfb here; live regions are checked in the accessibility tree, not heard | Linux Xvfb screenshots (see UI-006); kittest on three systems in CI | Run a task and a failing build on each system with NVDA, Narrator, VoiceOver and Orca; check errors interrupt and results wait | UI-008 (real window), NF-027 (screen readers, with PV-5) |
+| UV-5 | The UI-007 Project tool window (three views, Follow Active File, Open Files, breadcrumbs) and the restyled editor tabs in a real window on Windows and macOS, and the project view against real multi-project repositories of each ecosystem | Only Linux under Xvfb here, with small fixtures | Linux Xvfb screenshots (see UI-007); kittest on three systems in CI; fixtures for Rust, .NET, Java, JavaScript and C++ | Open a real repository of each ecosystem on each system; switch views, follow files, use the rows by keyboard and pointer | UI-008 (real window), NF-027 (repositories on physical machines) |
 | UV-1 | The UI-001 baseline on physical machines of the three systems, cold start included | No physical hardware; cold start needs the page cache dropped, which this container cannot do | VM figures below (warm start only) | The [measurement kit](../development/native-benchmarks.md#native-application-and-the-measurement-kit) with `--machine physical` on each system, after a reboot for cold start | NF-027 (with PV-2) |
 
 ## UI-001: Audit, feature inventory and baseline measurements
@@ -435,4 +436,80 @@ Advisory, debug build, Linux VM under Xvfb, kittest (not a real window): with 10
 - No operating-system notifications, no persistence across restarts, no grouping by source (folding by key only).
 - Language server starts, AI runs and history restores do not notify (their views report them); a server crash or extension failure arrives through its core notice.
 - A settings change to `native.transient_notifications` is applied at the next change of notifications, not at once.
+
+## UI-007: Retrofit of delivered native views
+
+The views delivered before the unified shell, on it: the Project tool window with its three views, the editor's tabs and breadcrumbs, and the bottom dock's header.
+
+### Changed files
+
+- `crates/ide-workbench/src/model/explorer.rs`: `View` (Project, All Files, Open Files) with `set_view`, `load_options`/`save_options` (`explorer.view`, `explorer.follow` in the layout's options); logical rows (`Kind`: root, project, group, target, reference, fact, note, document) with keys whose path starts with `/`, so focus, expansion, keys and menus work alike in every view; `refresh_with` reads the tab model for Open Files; `follow_active` (selects without taking keyboard focus: `scroll_requested`), `reveal_active`, `collapse_all`, `document_of`. Rows that start open (folders of the focused view, projects, groups of open files) are kept in a `collapsed` set.
+- `crates/ide-workbench/src/model/breadcrumbs.rs` (new): the active file's places, project folders marked, bounded to `MAX_CRUMBS` (8). `tokens.rs`: `breadcrumbs` size (28).
+- `apps/desktop/src/shell_ui.rs`: the Project tool window's toolbar (`explorer_tools`; as many buttons as fit in priority order, every command in the view's menu) and its view; `HeaderPart` lets a view put its own controls in the shared header; a view with its own toolbar has Close in its menu, as the prototype draws it. Editor tabs (`editor_tab`): the `editor_tabs` height, flush, the selected tab on the editor's background with an accent line, a pin, a close button inside the tab that shows a dot for unsaved changes; one `tab_menu`. `breadcrumb_row`. The bottom dock's tab row is the header's height and has the shown view's menu.
+- `apps/desktop/src/explorer.rs`: logical rows (icons, details, the pin, a close button on open documents), their menus (an open document's is the tab menu), and the actions they ask for. `app.rs`: the Explorer is made from the workspace's layout options (`explorer_for`); the empty editor names the Project tool window.
+- Tests: `crates/ide-workbench/tests/project_views.rs` (new, 7), breadcrumbs model tests (2), `apps/desktop/src/project_window_tests.rs` (new, 4); `explorer_tests.rs` ported (below); shell tests and scene snapshots updated. `examples/explorer_scale.rs` measures the focused view and Follow Active File.
+- Docs: [Project tool window guide](../guides/project-tool-window.md) (new, with the interim view's limitations), [design tokens](../development/design-tokens.md), inventory.
+
+Fix on the way: `0859882` (the key map test searched for `Ctrl+F5`, which the core writes `Cmd+F5` on macOS; extended CI 48722343835 on macOS).
+
+### Shared-crate requests
+
+- **NF-R9** (agreed with the Phase 3 owner and landed by them at `b07a5e7`, merged at `5dc867e`): `WorkbenchLayout::options`, small per-view option values kept per workspace (at most 32, keys and values at most 64 bytes, no control characters, unknown keys kept; the WebView's layout save carries them over).
+
+### Decisions
+
+- **One tree, three views.** The focused view and Open Files are views of the same Explorer model, not separate widgets: expansion is shared (a folder open in one view is open in the others), and the keyboard, menus, virtualisation and accessibility of the NF-012 tree hold in all three.
+- **The focused view is the default**, as in the prototype. A folder no provider describes shows a note and its files, so nothing is hidden by the default.
+- **Interim project data is what the providers report, no more.** Targets, their kind, frameworks and direct references, and unresolved facts are shown as reported; package-registry dependencies are not listed (the providers do not read them without a build). P4-007 to P4-009 replace the source, not the view.
+- **Follow Active File never takes keyboard focus** and opens only the folders between the file's project (or the workspace folder) and the file; Reveal Active File does the same once and focuses the row.
+- **The toolbar degrades to the menu.** At the default width the three views and Follow fit; Collapse All and Reveal join them as the tool window widens. The menu always has every command, so nothing is lost when narrow (this closes the UI-005 note about crowded headers for this view).
+- **Open Files closes a document in every group** that shows it, since its row stands for the document; Pin and Split act on the first group that shows it. The tab strip's menu and the row's menu offer the same three commands.
+- **Older panels stay where UI-004 put them** (Search, Debug, AI, Problems, References, Tasks, Terminal, Development Environment): each is drawn with tokens (the `views_use_tokens_only` test covers them) and is listed in the inventory with the NF package that replaces it. None was found doing less than it shows, so none is marked unavailable.
+- **No duplicate entry points were found** by the inventory for these views; the explorer header's New File and New Folder buttons moved into the view's menu (also on every folder's row menu).
+
+### Requirement to evidence
+
+| Requirement | Evidence |
+|---|---|
+| Header toolbar: three views, Follow (persistent, visible state), reveal, collapse, more; no drop-down, no footer | `the_focused_view_shows_the_project_and_the_toolbar_its_state`, `a_long_folder_name_does_not_widen_the_project_window` (toolbar stays inside the tool window), screenshots |
+| Focused view from the providers; honest fallback | `a_rust_workspace_shows_its_packages_targets_and_files`, `every_ecosystem_with_a_provider_shows_a_project` (Rust, .NET, Java, JavaScript, C++), `a_folder_no_provider_describes_says_so_and_shows_its_files` |
+| All Files is the unfiltered tree | `a_folder_no_provider_describes_says_so_and_shows_its_files`; the NF-012 tests in `tests/explorer.rs` and `explorer_tests.rs` run on All Files |
+| The choice persists per workspace | `the_view_and_follow_are_stored_as_layout_options`, `the_view_choice_is_kept_per_workspace` (reopens the workspace) |
+| Open Files from the tab model, grouped, dirty and pinned, close, tab menu | `open_files_come_from_the_tab_model_grouped_by_project_or_folder`, `follow_selects_the_active_file_and_open_files_lists_the_tabs` |
+| Follow Active File expands only the path | `follow_active_file_opens_only_the_path_to_the_file`, `follow_in_the_focused_view_opens_the_project_and_the_folders_inside_it`, `explorer_scale` (200 of 1,000,200 entries' folders: one opens) |
+| File operations, multi-root, trust, version control and ignore badges, menus, history, drag and drop keep working | `explorer_tests.rs` (7, unchanged apart from the view) and the history tests pass; file rows of every view are the NF-012 rows |
+| Editor chrome: tab strip 36 high, dirty and pinned, split groups, breadcrumbs, empty state | `breadcrumbs_reveal_places_and_tabs_mark_changes`, `tab_titles_are_laid_out_by_the_editor_layout` (a long title still cut within `max_tab`), `the_shell_is_named_for_assistive_technology`, scene snapshots; breadcrumbs model tests |
+| Output and other bottom views with the shared header | Scene snapshots (`Problems view actions` in the dock's header row) |
+| Older panels placed, restyled, listed with their package | `views_use_tokens_only`; inventory lines (Search NF-015, Debug NF-017, AI NF-020, Problems NF-015, References NF-014, Tasks and Terminal NF-016) |
+| Tree virtualisation at a million entries | `explorer_scale` below |
+
+Ported tests, with the reason: `explorer_tests.rs` now opens the All Files view first (its tests are about the file tree; the focused view has its own tests); `the_side_bar_width_is_the_layouts` finds the splitter by the view's menu button (the Project tool window has no Close button in its header); `a_focused_tab_opens_its_menu_from_the_keyboard` asks for the tab by its role (Follow Active File lists `main.rs` in the tree too); `a_long_folder_name_does_not_widen_the_project_window` checks the header's buttons in both views (the folder's name is now shown in All Files only). `tests/explorer.rs` and `explorer_scale` construct the All Files view explicitly.
+
+Inventory: the Explorer view and component, Output, and the file and editor commands reached from the Project tool window's menus and the tab menu are updated; every line marked UI-007 is closed by this package.
+
+### Checks run
+
+`cargo clippy -p ide-workbench -p axiom-desktop --all-targets -- -D warnings` and `cargo fmt --all --check` are clean. `xvfb-run -a cargo test -p axiom-desktop` (117 passed, 4 ignored) and `cargo test -p ide-workbench` pass. Docs `npm run build` passes. Real window: Linux under Xvfb, debug build, a small Cargo project: the focused view (dark), its targets (light), Open Files with the restyled tab strip and breadcrumbs (dark), in `/mnt/project-files/unified-ui/ui-007-*.png`, shared with the owner in the thread.
+
+### Measurements
+
+`cargo run --release -p ide-workbench --example explorer_scale -- 200 5000`, virtual machine, 4 vCPU, Linux, rustc 1.97.0, release build, no window (model only). Advisory; compared with the NF-012 figures in the [native frontend ledger](./native-frontend-validation.md):
+
+| Measure (1,000,200 rows) | NF-012 | UI-007 |
+|---|---|---|
+| Flattening all rows after a change (All Files) | 73 ms (max 99) | 69.8 ms (max 74.8) |
+| Flattening, focused view (no provider: the note and the same rows) | | 61.6 ms (max 66.2) |
+| One screen of 50 rows | 0.013 ms (p95 0.019) | 0.014 ms (p95 0.019) |
+| Follow Active File to the last file, everything collapsed | | 0.5 ms, 5,200 rows shown after (one folder opened) |
+| Resident memory after listing | 277 MiB | 276 MiB |
+
+The other U20 measures (start, idle, typing, panel switching) are not affected by a model change of the tree and are taken again by the UI-008 checkpoint.
+
+### Pending verification and limitations
+
+- UV-5 (above): real windows on Windows and macOS; real repositories.
+- The focused view lists no package-registry dependencies; depth differs by ecosystem; a nested project is listed at the top level as well as among the outer project's files (see the [guide](../guides/project-tool-window.md#what-the-project-view-can-and-cannot-know)).
+- Gutter change markers (lines changed against version control) are not drawn yet; NF-013 adds them with the gutter's other marks. Line numbers, breakpoints, the debugger's position and predictions are drawn as before.
+- The breadcrumbs name places, not symbols; symbol crumbs come with NF-014's document symbols.
+- A narrow Project tool window keeps Collapse All and Reveal Active File in its menu only.
 

@@ -1769,24 +1769,40 @@ fn panel_tabs(
     shown: &str,
 ) -> Option<ViewAction> {
     let mut action = None;
-    ui.horizontal(|ui| {
-        for v in listed {
-            let selected = v.id == shown;
-            let r = tab_widget(ui, None, v.title, v.title, selected, Sense::click());
-            if r.clicked() {
-                action = Some(ViewAction::Show(v.id));
+    // The dock's tabs are its tool window header: the header's height.
+    let height = style::sizes(ui.ctx()).panel_header;
+    let row = egui::vec2(ui.available_width(), height);
+    ui.allocate_ui_with_layout(
+        row,
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            for v in listed {
+                let selected = v.id == shown;
+                let r = tab_widget(ui, None, v.title, v.title, selected, Sense::click());
+                if r.clicked() {
+                    action = Some(ViewAction::Show(v.id));
+                }
+                components::context_menu(ui, &r, |ui| {
+                    if let Some(a) = view_menu(ui, v.id) {
+                        action = Some(a);
+                    }
+                });
             }
-            components::context_menu(ui, &r, |ui| {
-                if let Some(a) = view_menu(ui, v.id) {
-                    action = Some(a);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if icons::button(ui, Icon::Close, "Close panel").clicked() {
+                    action = Some(ViewAction::CloseDock(Dock::Bottom));
+                }
+                // The shown view's menu, as a side tool window's header has.
+                if let Some(v) = listed.iter().find(|v| v.id == shown) {
+                    let more = icons::button(ui, Icon::More, &format!("{} view actions", v.title));
+                    egui::Popup::menu(&more).show(|ui| {
+                        if let Some(a) = view_menu(ui, v.id) {
+                            action = Some(a);
+                        }
+                    });
                 }
             });
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if icons::button(ui, Icon::Close, "Close panel").clicked() {
-                action = Some(ViewAction::CloseDock(Dock::Bottom));
-            }
-        });
-    });
+        },
+    );
     action
 }

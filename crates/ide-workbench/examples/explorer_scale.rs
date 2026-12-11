@@ -142,6 +142,34 @@ fn main() {
     let index_miss = ms(t.elapsed());
     assert_eq!(found, Some(rows - 1));
 
+    // UI-007: the focused view of the same folder (no project provider
+    // describes it: the note, then the same files), and Follow Active
+    // File to the last file, which opens one folder only.
+    explorer.set_view(View::Project);
+    let mut project_flatten = Vec::new();
+    for _ in 0..5 {
+        explorer.toggle(&Key::new(rid, "d0000"), Some(false));
+        explorer.refresh(&ide);
+        explorer.toggle(&Key::new(rid, "d0000"), Some(true));
+        let t = Instant::now();
+        explorer.refresh(&ide);
+        project_flatten.push(ms(t.elapsed()));
+    }
+    let project_rows = explorer.len();
+    explorer.set_view(View::Files);
+    explorer.collapse_all();
+    explorer.refresh(&ide);
+    let deep = root
+        .join(format!("d{:04}", dirs - 1))
+        .join(format!("f{:05}.txt", files - 1));
+    let doc = ide.open_file(&deep).unwrap();
+    let t = Instant::now();
+    explorer.follow_active(&ide, Some(doc));
+    explorer.refresh(&ide);
+    let follow = ms(t.elapsed());
+    let follow_rows = explorer.len();
+    assert_eq!(follow_rows, dirs + files, "only the file's folder opens");
+
     println!("explorer_scale: {dirs} folders x {files} files");
     println!("  rows shown           {rows}");
     println!("  listing (core)       {:.0} ms", ms(listed));
@@ -163,6 +191,12 @@ fn main() {
     println!("  set focus far        {set_focus_far:.1} ms");
     println!("  focus a clicked row  {focus_row:.3} ms");
     println!("  find row, hint miss  {index_miss:.1} ms");
+    println!(
+        "  project view flatten p50 {:.1} ms  max {:.1} ms ({project_rows} rows)",
+        percentile(&mut project_flatten.clone(), 0.5),
+        percentile(&mut project_flatten, 1.0)
+    );
+    println!("  follow to last file  {follow:.1} ms ({follow_rows} rows after)");
     println!(
         "  RSS                  {rss_start:.0} MiB start, {rss_listed:.0} MiB listed ({:.0} B a row)",
         (rss_listed - rss_start) * 1024.0 * 1024.0 / rows as f64

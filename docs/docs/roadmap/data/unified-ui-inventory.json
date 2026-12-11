@@ -360,14 +360,14 @@
   },
   "file.delete": {
    "native": "working",
-   "native_entry": "palette, application menu, Explorer menu",
+   "native_entry": "palette, application menu, Project tool window menu",
    "place": "Project tool window: context menu; application menu",
    "package": "UI-007",
    "note": ""
   },
   "file.new": {
    "native": "working",
-   "native_entry": "palette, application menu, key, Explorer menu",
+   "native_entry": "palette, application menu, key, Project tool window menu",
    "place": "Application menu (toolbar)",
    "package": "UI-005",
    "note": ""
@@ -388,7 +388,7 @@
   },
   "file.rename": {
    "native": "working",
-   "native_entry": "palette, application menu, Explorer menu",
+   "native_entry": "palette, application menu, Project tool window menu",
    "place": "Project tool window: context menu; application menu",
    "package": "UI-007",
    "note": ""
@@ -815,7 +815,7 @@
   },
   "view.splitEditor": {
    "native": "working",
-   "native_entry": "palette, application menu",
+   "native_entry": "palette, application menu, editor tab menu, Open Files menu",
    "place": "Editor tab menu",
    "package": "UI-007",
    "note": ""
@@ -857,7 +857,7 @@
   },
   "view.togglePinEditor": {
    "native": "working",
-   "native_entry": "palette, application menu",
+   "native_entry": "palette, application menu, editor tab menu, Open Files menu",
    "place": "Editor tab menu",
    "package": "UI-007",
    "note": ""
@@ -999,7 +999,7 @@
  "views": {
   "explorer": {
    "native": "working",
-   "native_entry": "left bar (Project)",
+   "native_entry": "left bar (Project): focused project, all files and open files views",
    "place": "Left bar: Project tool window (focused project, all files, open files)",
    "package": "UI-007",
    "note": ""
@@ -1083,7 +1083,7 @@
   },
   "output": {
    "native": "working",
-   "native_entry": "bottom dock tab; off the bar by default",
+   "native_entry": "bottom dock tab, with the view's menu; off the bar by default",
    "place": "Bottom dock: Output",
    "package": "UI-007",
    "note": ""
@@ -1150,7 +1150,7 @@
    "native": "working",
    "place": "Project tool window",
    "package": "UI-007",
-   "note": "NF-012",
+   "note": "NF-012; three views and Follow Active File in UI-007",
    "native_entry": ""
   },
   "Extensions": {

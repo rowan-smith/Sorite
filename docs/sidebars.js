@@ -21,6 +21,7 @@ module.exports = {
       items: [
         'guides/setup-and-capabilities',
         'guides/toolbar',
+        'guides/project-tool-window',
         'guides/notifications',
         'guides/tasks',
         'guides/debugging',
