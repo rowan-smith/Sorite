@@ -23,6 +23,8 @@ fn fake_server() -> PathBuf {
     let exe = std::env::current_exe().unwrap();
     let dir = exe.parent().unwrap().parent().unwrap();
     let path = dir.join(format!("ide-fake-lsp{}", std::env::consts::EXE_SUFFIX));
+    // Built when missing; `cargo build -p ide-languages` refreshes an
+    // older one (`cargo test` holds the build lock while tests run).
     if !path.exists() {
         let status = Command::new(env!("CARGO"))
             .args(["build", "-p", "ide-languages", "--bin", "ide-fake-lsp"])
@@ -295,4 +297,42 @@ fn a_slow_server_never_holds_the_editor_and_old_results_stay_marked() {
     settle(&mut rig, &mut sem, &frame, "the next answer", |sem, ide| {
         sem.outline(ide, id).is_some_and(|o| o.current)
     });
+}
+
+#[test]
+fn results_asked_while_the_server_indexed_are_asked_again_when_it_refreshes() {
+    // The server answers colours, hints and lenses with nothing until it
+    // has seen each request, then asks the client to refresh (NF-R14).
+    let mut rig = rig_with(&["--indexing"]);
+    let id = rig.id;
+    let mut sem = Semantic::default();
+    let frame = Frame {
+        visible: 0..8,
+        caret: None,
+    };
+    settle(
+        &mut rig,
+        &mut sem,
+        &frame,
+        "results after the refresh",
+        |sem, ide| {
+            ide.semantic_refreshes(id) > 0
+                && !line(sem, ide, id, 0).tokens.is_empty()
+                && !line(sem, ide, id, 4).hints.is_empty()
+                && !line(sem, ide, id, 0).lenses.is_empty()
+        },
+    );
+    // Asked again once per kind, not once per counter step (the counter
+    // moves three times for the round), and nothing more afterwards.
+    let sent = sem.sent();
+    assert!(
+        sent.tokens <= 3 && sent.lenses <= 3 && sent.hints <= 2,
+        "{sent:?}"
+    );
+    let mut rounds = 0;
+    settle(&mut rig, &mut sem, &frame, "quiet", |_, _| {
+        rounds += 1;
+        rounds > 30
+    });
+    assert_eq!(sem.sent(), sent, "nothing more is asked");
 }

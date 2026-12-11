@@ -245,6 +245,9 @@ pub struct Semantic {
     rev: u64,
     /// When the text last changed (the typing pause starts there).
     changed_at: Option<Instant>,
+    /// The core's count of the server's refresh requests for this
+    /// document when last seen (NF-R14).
+    refreshes: u64,
     /// The core changed its answers: take them on the next update.
     stale: bool,
     asked: Asked,
@@ -323,6 +326,27 @@ impl Semantic {
         if *frame != self.frame {
             self.frame = frame.clone();
             self.frame_at = Some(now);
+        }
+        // The server asked for its colours, hints or lenses again (it
+        // answered early, while indexing): the core dropped them, so what
+        // was asked for this revision is asked again, once. What is drawn
+        // stays, as carried results, until the new answers come.
+        let refreshes = ide.semantic_refreshes(id);
+        if refreshes != self.refreshes {
+            self.refreshes = refreshes;
+            if ide.semantic_tokens(id).is_none() {
+                self.asked.tokens = Ask::default();
+                self.tokens_from = None;
+            }
+            if ide.code_lenses(id).is_none() {
+                self.asked.lenses = Ask::default();
+                self.lenses_from = None;
+            }
+            if ide.inlay_hints(id).is_none() {
+                self.asked.hints = None;
+                self.hints_from = None;
+            }
+            self.stale = true;
         }
         // Answers are taken when the core says they changed, and while
         // one that was asked for this revision is missing (some arrive
