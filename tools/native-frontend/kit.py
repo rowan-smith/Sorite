@@ -56,7 +56,7 @@ CONDITIONS = [
 WEB_ONLY = {"lifecycle", "ipc"}
 # Workloads only the native app has (UI-001: the frozen WebView workbench
 # gains no new workloads); their WebView figures are recorded as missing.
-NATIVE_ONLY = {"panels", "search"}
+NATIVE_ONLY = {"panels", "search", "notifications"}
 
 
 def sh(*cmd: str, timeout: float = 20) -> str | None:
