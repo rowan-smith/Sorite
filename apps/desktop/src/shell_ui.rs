@@ -472,6 +472,33 @@ impl AxiomApp {
                     }
                 }
                 ExplorerAction::Root(action) => self.root_action(action),
+                ExplorerAction::Duplicate(key) => {
+                    let ran = ide_workbench::model::files::duplicate(&self.ide, &key)
+                        .and_then(|plan| {
+                            ide_workbench::model::files::run(&mut self.ide, &plan)
+                                .map(|_| ())
+                                .map_err(|p| match p {
+                                    ide_workbench::model::files::Preview::Refused(why) => {
+                                        why.join("; ")
+                                    }
+                                    ide_workbench::model::files::Preview::Unsaved(name) => {
+                                        format!("{name} has unsaved changes")
+                                    }
+                                    ide_workbench::model::files::Preview::Steps(_) => String::new(),
+                                })
+                        });
+                    if let Err(err) = ran {
+                        self.notify(Notice::Warning(err));
+                    }
+                }
+                ExplorerAction::Transfer(key, copy) => {
+                    let input = ide_workbench::model::files::place_text(&self.ide, &key);
+                    self.dialog = Some(super::Dialog::Transfer { key, copy, input });
+                }
+                ExplorerAction::CopyPath(key) => {
+                    let text = ide_workbench::model::files::place_text(&self.ide, &key);
+                    ui.ctx().copy_text(text);
+                }
             }
         }
     }

@@ -34,6 +34,19 @@ pub const SHELL_COMMANDS: &[(&str, &str, &str, &[CommandContext])] = {
     &[
         ("view.splitEditor", "Split Editor", "View", &[Editor]),
         (
+            "workspace.addFolder",
+            "Add Folder to Workspace…",
+            "Workspace",
+            &[Workspace],
+        ),
+        ("workspace.openFile", "Open Workspace…", "Workspace", &[]),
+        (
+            "workspace.saveAs",
+            "Save Workspace As…",
+            "Workspace",
+            &[Workspace],
+        ),
+        (
             "go.workspaceSymbol",
             "Go to Symbol in Workspace…",
             "Go",

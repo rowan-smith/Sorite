@@ -191,3 +191,39 @@ fn a_slow_folder_shows_loading_and_never_blocks() {
     assert!(h.state().explorer.is_expanded(&key));
     wait_for_row(&mut h, "main.rs");
 }
+
+/// Duplicate, and Move To with the core's checked steps shown first.
+#[test]
+fn duplicate_and_move_to_show_the_steps_before_running() {
+    let ws = workspace();
+    let mut h = opened(&ws);
+    h.get_by_role_and_label(Role::TreeItem, "notes.md")
+        .click_secondary();
+    frames(&mut h, 2);
+    h.get_by_label("Duplicate").click();
+    let copy = ws.path("notes copy.md");
+    wait_until(&mut h, "the duplicate", |_| copy.is_file());
+    wait_for_row(&mut h, "notes copy.md");
+    frames(&mut h, 2);
+
+    h.get_by_role_and_label(Role::TreeItem, "notes.md")
+        .click_secondary();
+    frames(&mut h, 2);
+    h.get_by_label("Move To…").click();
+    frames(&mut h, 2);
+    // The destination starts as the source: the core refuses that.
+    assert!(matches!(
+        h.state().dialog,
+        Some(super::super::Dialog::Transfer { copy: false, .. })
+    ));
+    if let Some(super::super::Dialog::Transfer { input, .. }) = &mut h.state_mut().dialog {
+        *input = "src/notes.md".into();
+    }
+    frames(&mut h, 2);
+    h.get_by_label("Move notes.md to src/notes.md");
+    assert!(ws.path("notes.md").is_file(), "nothing ran yet");
+    h.get_by_role_and_label(Role::Button, "Move To").click();
+    let moved = ws.path("src/notes.md");
+    wait_until(&mut h, "the move", |_| moved.is_file());
+    assert!(!ws.path("notes.md").exists());
+}
