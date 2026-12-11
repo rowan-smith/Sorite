@@ -62,13 +62,18 @@ fn notices_are_kept_in_their_channel() {
             .iter()
             .any(|l| l.level == OutputLevel::Error && l.text.contains("settings"))
     );
-    // Polling again neither repeats them nor marks anything.
+    // Polling again neither repeats them nor marks their channel. (Other
+    // channels may legitimately get lines on a later poll: on macOS a
+    // background line arrived here, so only `notices` is asserted.)
     ide.poll(Instant::now());
     assert_eq!(ide.output_channels()[0].last_seq, channels[0].last_seq);
+    let marks = ide.take_invalidations();
     assert!(
-        !ide.take_invalidations()
-            .iter()
-            .any(|m| matches!(m, Invalidation::Output { .. }))
+        !marks.contains(&Invalidation::Output {
+            channel: NOTICES.into()
+        }),
+        "{marks:?} {:?}",
+        ide.output_channels()
     );
 }
 
