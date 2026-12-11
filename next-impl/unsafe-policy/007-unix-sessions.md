@@ -1,6 +1,6 @@
 # UP-007: Unix session ownership without `unsafe`
 
-Review section 4. No exception requested.
+**Approved as an investigation 2026-12-11.** E-04 stays unapproved; safe alternatives are preferred. Review section 4.
 
 ## Requirements
 
