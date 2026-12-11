@@ -18,10 +18,8 @@ use crate::keys::{self, Platform};
 
 /// Default chords of the native shell's own commands.
 pub const FRONTEND_DEFAULTS: &[(&str, &str)] = &[
-    // F5 stays Start Debugging; Run has its own key (owner, UI-001).
-    ("run.start", "Ctrl+F5"),
-    ("run.restart", "Ctrl+Shift+F5"),
-    ("run.stop", "Ctrl+F2"),
+    // F5 stays Start Debugging; Run is the core's `run.run` on Ctrl+F5
+    // and Rerun its `run.rerun` on Ctrl+Shift+F5 (owner, UI-001).
     ("search.everywhere", "Ctrl+Shift+A"),
     ("view.toggleProject", "Alt+1"),
     ("view.toggleTerminal", "Alt+F12"),
@@ -96,13 +94,10 @@ mod tests {
         let mut map = NativeKeymap::default();
         map.get(&ide);
         assert_eq!(
-            map.label("run.start", Platform::Other).as_deref(),
+            map.label("run.run", Platform::Other).as_deref(),
             Some("Ctrl+F5")
         );
-        assert_eq!(
-            map.label("run.start", Platform::Mac).as_deref(),
-            Some("⌘F5")
-        );
+        assert_eq!(map.label("run.run", Platform::Mac).as_deref(), Some("⌘F5"));
         assert_eq!(
             map.label("debug.startOrContinue", Platform::Other)
                 .as_deref(),
@@ -120,12 +115,12 @@ mod tests {
 
         let (ide, dir) = session(
             "overrides",
-            "[keybindings]\n\"run.start\" = \"Ctrl+Alt+R\"\n\"view.toggleProject\" = \"\"\n",
+            "[keybindings]\n\"run.run\" = \"Ctrl+Alt+R\"\n\"view.toggleProject\" = \"\"\n",
         );
         let mut map = NativeKeymap::default();
         map.get(&ide);
         assert_eq!(
-            map.label("run.start", Platform::Other).as_deref(),
+            map.label("run.run", Platform::Other).as_deref(),
             Some("Ctrl+Alt+R")
         );
         assert_eq!(
@@ -141,18 +136,17 @@ mod tests {
         let (mut ide, dir) = session("edit", "");
         let mut map = NativeKeymap::default();
         map.get(&ide);
-        ide.set_keybinding("run.start", Some("Ctrl+Alt+F5"))
-            .unwrap();
+        ide.set_keybinding("run.run", Some("Ctrl+Alt+F5")).unwrap();
         map.get(&ide);
         assert_eq!(
-            map.label("run.start", Platform::Other).as_deref(),
+            map.label("run.run", Platform::Other).as_deref(),
             Some("Ctrl+Alt+F5")
         );
         assert_eq!(map.builds, 2);
-        ide.set_keybinding("run.start", None).unwrap();
+        ide.set_keybinding("run.run", None).unwrap();
         map.get(&ide);
         assert_eq!(
-            map.label("run.start", Platform::Other).as_deref(),
+            map.label("run.run", Platform::Other).as_deref(),
             Some("Ctrl+F5"),
             "back to the default"
         );

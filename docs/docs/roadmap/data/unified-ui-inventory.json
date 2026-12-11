@@ -568,13 +568,6 @@
    "package": "NF-021",
    "note": ""
   },
-  "run.restart": {
-   "native": "working",
-   "native_entry": "toolbar",
-   "place": "Toolbar: Restart (while a task runs)",
-   "package": "UI-005",
-   "note": "Interim run controls until Phase 3 018"
-  },
   "run.selectTarget": {
    "native": "working",
    "native_entry": "toolbar",
@@ -582,19 +575,12 @@
    "package": "UI-005",
    "note": "Lists the tasks the language modules found; interim until Phase 3 018"
   },
-  "run.start": {
-   "native": "working",
-   "native_entry": "toolbar",
-   "place": "Toolbar: Run",
-   "package": "UI-005",
-   "note": "Its own key (Ctrl+F5); F5 stays Debug"
-  },
   "run.stop": {
    "native": "working",
    "native_entry": "toolbar",
    "place": "Toolbar: Stop (while something runs)",
-   "package": "UI-005",
-   "note": ""
+   "package": "UI-005, NF-015",
+   "note": "Stops a core run session, else the selected target's run"
   },
   "schema.download": {
    "native": "missing",
@@ -994,6 +980,41 @@
    "place": "Right bar: Notifications",
    "package": "UI-006",
    "note": "Opens the notification centre; the status-bar progress runs it too"
+  },
+  "run.debug": {
+   "native": "partial",
+   "native_entry": "palette, application menu",
+   "place": "Toolbar: Debug with a run configuration",
+   "package": "NF-015",
+   "note": "Runs in the core; the native toolbar adopts run configurations after NF-018"
+  },
+  "run.editConfigurations": {
+   "native": "missing",
+   "native_entry": "",
+   "place": "Run / Debug Configurations dialog (U15)",
+   "package": "NF-015",
+   "note": "Native configuration editor after NF-018 (owner decision)"
+  },
+  "run.rerun": {
+   "native": "working",
+   "native_entry": "toolbar, key",
+   "place": "Toolbar: Rerun (while something runs)",
+   "package": "UI-005, NF-015",
+   "note": "Without a configuration: restarts the selected target"
+  },
+  "run.run": {
+   "native": "working",
+   "native_entry": "toolbar, key",
+   "place": "Toolbar: Run",
+   "package": "UI-005, NF-015",
+   "note": "Ctrl+F5 (F5 stays Debug). Until the native run configurations (after NF-018) a workspace without a configuration runs the selected target"
+  },
+  "run.selectConfiguration": {
+   "native": "missing",
+   "native_entry": "",
+   "place": "Toolbar: run configuration selector",
+   "package": "NF-015",
+   "note": "A frontend picker; the toolbar lists run targets until run configurations are adopted after NF-018"
   }
  },
  "views": {
@@ -1313,8 +1334,8 @@
    "native": "working",
    "place": "Toolbar: branch selector (not repeated in the status bar)",
    "package": "UI-005",
-   "note": "U17: the branch moves to the toolbar in UI-005; the status bar keeps it until then",
-   "native_entry": "status bar"
+   "note": "Off the status bar by default since the UI-008 polish (the toolbar shows the branch); the bar's menu shows it again",
+   "native_entry": "toolbar; status bar when shown"
   },
   "sorite.status.caret": {
    "native": "working",
@@ -1378,6 +1399,13 @@
    "package": "UI-004",
    "note": "Shown only for a remote or disconnected folder",
    "native_entry": "status bar"
+  },
+  "sorite.status.run": {
+   "native": "missing",
+   "native_entry": "",
+   "place": "Status bar: the running configuration",
+   "package": "NF-015",
+   "note": "Shown with the native run configurations after NF-018"
   }
  },
  "settings": {},

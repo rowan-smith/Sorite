@@ -68,13 +68,13 @@ pub fn entries(state: State) -> Vec<Entry> {
     out.push(e(Slot::Search, "search.everywhere", 7));
     if state.workspace {
         out.push(e(Slot::Target, "run.selectTarget", 5));
-        out.push(e(Slot::Run, "run.start", 9));
+        out.push(e(Slot::Run, ide_core::commands::ids::RUN_SELECTED, 9));
         out.push(e(Slot::Debug, ide_core::commands::ids::DEBUG_START, 9));
         if state.running {
-            out.push(e(Slot::Stop, "run.stop", 9));
+            out.push(e(Slot::Stop, ide_core::commands::ids::RUN_STOP, 9));
         }
         if state.restartable {
-            out.push(e(Slot::Restart, "run.restart", 3));
+            out.push(e(Slot::Restart, ide_core::commands::ids::RUN_RERUN, 3));
         }
     }
     out.push(e(Slot::Settings, SETTINGS, 8));

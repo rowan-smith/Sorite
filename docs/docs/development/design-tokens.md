@@ -68,6 +68,29 @@ WCAG 2 contrast ratio of each text-on-surface pair the tokens define, against it
 | focus ring on panel | 3.0 | 6.02 | 4.82 |
 | focus ring on editor | 3.0 | 6.42 | 5.18 |
 | border on panel (non-text) | 1.2 | 1.33 | 1.23 |
+| green badge on panel | 4.5 | 9.01 | 5.29 |
+| green badge on toolbar | 4.5 | 8.57 | 5.29 |
+| green badge on editor | 4.5 | 9.61 | 5.69 |
+| blue badge on panel | 4.5 | 7.68 | 5.58 |
+| blue badge on toolbar | 4.5 | 7.31 | 5.58 |
+| blue badge on editor | 4.5 | 8.19 | 6.00 |
+| yellow badge on panel | 4.5 | 8.47 | 5.79 |
+| yellow badge on toolbar | 4.5 | 8.07 | 5.79 |
+| yellow badge on editor | 4.5 | 9.04 | 6.23 |
+| orange badge on panel | 4.5 | 7.24 | 5.45 |
+| orange badge on toolbar | 4.5 | 6.89 | 5.45 |
+| orange badge on editor | 4.5 | 7.72 | 5.86 |
+| purple badge on panel | 4.5 | 7.36 | 5.71 |
+| purple badge on toolbar | 4.5 | 7.01 | 5.71 |
+| purple badge on editor | 4.5 | 7.85 | 6.14 |
+| red badge on panel | 4.5 | 6.54 | 5.41 |
+| red badge on toolbar | 4.5 | 6.22 | 5.41 |
+| red badge on editor | 4.5 | 6.97 | 5.82 |
+| teal badge on panel | 4.5 | 8.41 | 5.55 |
+| teal badge on toolbar | 4.5 | 8.01 | 5.55 |
+| teal badge on editor | 4.5 | 8.97 | 5.97 |
+| success icon on toolbar | 3.0 | 7.92 | 5.29 |
+| error icon on toolbar | 3.0 | 6.22 | 5.41 |
 
 ## Sizes
 
@@ -86,6 +109,7 @@ Default logical sizes (unified UI U4): starting points, not constraints. Both th
 | `panel_header` | 38 |
 | `row` | 22 |
 | `icon` | 16 |
+| `file_icon` | 20 |
 | `icon_button` | 28 |
 | `max_tab` | 240 |
 | `splitter` | 4 |
@@ -122,6 +146,7 @@ Default logical sizes (unified UI U4): starting points, not constraints. Both th
 | type `small` | 11 |
 | type `heading` | 15 |
 | type `brand` (the wordmark) | 16 |
+| type `badge` (file-type badges) | 9.5 |
 | type `line_height` (multiple of the size) | 1.3 |
 | shape `border` | 1 |
 | shape `radius` (buttons, inputs, tabs) | 4 |

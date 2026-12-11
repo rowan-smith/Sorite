@@ -54,6 +54,38 @@ pub struct Palette {
     pub current_line: Rgba,
     /// Line numbers.
     pub gutter_text: Rgba,
+    /// File-type badge colours, by the tone a language module names
+    /// (`IconTone`); `Muted` is `text_muted`.
+    pub tones: Tones,
+}
+
+/// The colours of the file-type badges' tones.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Tones {
+    pub green: Rgba,
+    pub blue: Rgba,
+    pub yellow: Rgba,
+    pub orange: Rgba,
+    pub purple: Rgba,
+    pub red: Rgba,
+    pub teal: Rgba,
+}
+
+impl Palette {
+    /// The colour of a file-type badge tone.
+    pub fn tone(&self, tone: ide_core::languages::IconTone) -> Rgba {
+        use ide_core::languages::IconTone as T;
+        match tone {
+            T::Green => self.tones.green,
+            T::Blue => self.tones.blue,
+            T::Yellow => self.tones.yellow,
+            T::Orange => self.tones.orange,
+            T::Purple => self.tones.purple,
+            T::Red => self.tones.red,
+            T::Teal => self.tones.teal,
+            T::Muted => self.text_muted,
+        }
+    }
 }
 
 /// Default logical sizes (U4): starting points, not constraints.
@@ -74,6 +106,9 @@ pub struct Sizes {
     pub row: f32,
     /// An icon drawn in a row or a button.
     pub icon: f32,
+    /// The slot a file's icon or badge takes before its name (three badge
+    /// characters fit).
+    pub file_icon: f32,
     /// A square icon-only button.
     pub icon_button: f32,
     /// The widest tab title before it is cut.
@@ -148,6 +183,8 @@ pub struct Type {
     pub heading: f32,
     /// The Sorite wordmark beside the mark in the toolbar.
     pub brand: f32,
+    /// A file-type badge ("RS", "{}") in the tree and on tabs.
+    pub badge: f32,
     /// Line height as a multiple of the font size.
     pub line_height: f32,
 }
@@ -207,6 +244,7 @@ const SIZES: Sizes = Sizes {
     panel_header: 38.0,
     row: 22.0,
     icon: 16.0,
+    file_icon: 20.0,
     icon_button: 28.0,
     max_tab: 240.0,
     splitter: 4.0,
@@ -248,6 +286,7 @@ const TYPE: Type = Type {
     small: 11.0,
     heading: 15.0,
     brand: 16.0,
+    badge: 9.5,
     line_height: 1.3,
 };
 
@@ -292,6 +331,17 @@ pub const fn sorite_dark() -> Tokens {
             input: hex(0x161920),
             current_line: hex(0x202833),
             gutter_text: hex(0x677386),
+            // The prototype's badge colours where it has them (green,
+            // yellow, blue), the others in the same lightness.
+            tones: Tones {
+                green: hex(0x8fceaa),
+                blue: hex(0x8cb4ed),
+                yellow: hex(0xd9b673),
+                orange: hex(0xe39d6b),
+                purple: hex(0xb9a2ee),
+                red: hex(0xee8591),
+                teal: hex(0x6fc9c2),
+            },
         },
         sizes: SIZES,
         spacing: SPACING,
@@ -333,6 +383,16 @@ pub const fn sorite_light() -> Tokens {
             input: hex(0xffffff),
             current_line: hex(0xe7edf8),
             gutter_text: hex(0x7a8599),
+            // Darkened to pass on the light surfaces.
+            tones: Tones {
+                green: hex(0x23704f),
+                blue: hex(0x2f5fa8),
+                yellow: hex(0x815400),
+                orange: hex(0x9c4a12),
+                purple: hex(0x6a4bb0),
+                red: hex(0xb3313d),
+                teal: hex(0x1b6b66),
+            },
         },
         sizes: SIZES,
         spacing: SPACING,
@@ -490,6 +550,96 @@ pub const TEXT_PAIRS: &[Pair] = &[
     ("focus ring on panel", |p| p.focus_ring, |p| p.panel, 3.0),
     ("focus ring on editor", |p| p.focus_ring, |p| p.editor, 3.0),
     ("border on panel (non-text)", |p| p.border, |p| p.panel, 1.2),
+    // File-type badges: in the tree (panel), on inactive tabs (toolbar)
+    // and on the active tab (editor).
+    ("green badge on panel", |p| p.tones.green, |p| p.panel, 4.5),
+    (
+        "green badge on toolbar",
+        |p| p.tones.green,
+        |p| p.toolbar,
+        4.5,
+    ),
+    (
+        "green badge on editor",
+        |p| p.tones.green,
+        |p| p.editor,
+        4.5,
+    ),
+    ("blue badge on panel", |p| p.tones.blue, |p| p.panel, 4.5),
+    (
+        "blue badge on toolbar",
+        |p| p.tones.blue,
+        |p| p.toolbar,
+        4.5,
+    ),
+    ("blue badge on editor", |p| p.tones.blue, |p| p.editor, 4.5),
+    (
+        "yellow badge on panel",
+        |p| p.tones.yellow,
+        |p| p.panel,
+        4.5,
+    ),
+    (
+        "yellow badge on toolbar",
+        |p| p.tones.yellow,
+        |p| p.toolbar,
+        4.5,
+    ),
+    (
+        "yellow badge on editor",
+        |p| p.tones.yellow,
+        |p| p.editor,
+        4.5,
+    ),
+    (
+        "orange badge on panel",
+        |p| p.tones.orange,
+        |p| p.panel,
+        4.5,
+    ),
+    (
+        "orange badge on toolbar",
+        |p| p.tones.orange,
+        |p| p.toolbar,
+        4.5,
+    ),
+    (
+        "orange badge on editor",
+        |p| p.tones.orange,
+        |p| p.editor,
+        4.5,
+    ),
+    (
+        "purple badge on panel",
+        |p| p.tones.purple,
+        |p| p.panel,
+        4.5,
+    ),
+    (
+        "purple badge on toolbar",
+        |p| p.tones.purple,
+        |p| p.toolbar,
+        4.5,
+    ),
+    (
+        "purple badge on editor",
+        |p| p.tones.purple,
+        |p| p.editor,
+        4.5,
+    ),
+    ("red badge on panel", |p| p.tones.red, |p| p.panel, 4.5),
+    ("red badge on toolbar", |p| p.tones.red, |p| p.toolbar, 4.5),
+    ("red badge on editor", |p| p.tones.red, |p| p.editor, 4.5),
+    ("teal badge on panel", |p| p.tones.teal, |p| p.panel, 4.5),
+    (
+        "teal badge on toolbar",
+        |p| p.tones.teal,
+        |p| p.toolbar,
+        4.5,
+    ),
+    ("teal badge on editor", |p| p.tones.teal, |p| p.editor, 4.5),
+    ("success icon on toolbar", |p| p.success, |p| p.toolbar, 3.0),
+    ("error icon on toolbar", |p| p.error, |p| p.toolbar, 3.0),
 ];
 
 #[cfg(test)]

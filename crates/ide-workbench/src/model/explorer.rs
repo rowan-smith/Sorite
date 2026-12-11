@@ -31,6 +31,7 @@ use ide_core::trust::Permission;
 use ide_core::workspace::{NodeId, NodeKind, RootId};
 use ide_core::{Ide, ProjectsState};
 
+use super::file_icons::{self, FileIcon};
 use super::roots::{RootRow, root_badge};
 use super::tabs::Groups;
 
@@ -167,6 +168,10 @@ pub struct Row {
     pub doc: Option<DocumentId>,
     /// Pinned in an editor group (Open Files).
     pub pinned: bool,
+    /// The file-type or folder icon of a file, folder or open document
+    /// (none for workspace folders and logical rows, which have their
+    /// kind's icon).
+    pub icon: Option<FileIcon>,
 }
 
 /// What a row stands for.
@@ -1113,6 +1118,9 @@ impl Explorer {
                     place: item.place.clone(),
                     doc: item.doc,
                     pinned: item.pinned,
+                    icon: doc
+                        .filter(|_| item.kind == Kind::Document)
+                        .map(|d| file_icons::of_file(ide, &d.path)),
                     key,
                 });
             }
@@ -1168,6 +1176,13 @@ impl Explorer {
             place: None,
             doc: None,
             pinned: false,
+            icon: if is_root {
+                None
+            } else if folder {
+                Some(FileIcon::Folder)
+            } else {
+                Some(file_icons::of_file(ide, &node.path))
+            },
             key,
         })
     }

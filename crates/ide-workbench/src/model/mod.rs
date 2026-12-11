@@ -14,6 +14,7 @@ pub mod commands;
 pub mod components;
 pub mod events;
 pub mod explorer;
+pub mod file_icons;
 pub mod files;
 pub mod focus;
 pub mod geometry;

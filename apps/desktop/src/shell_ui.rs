@@ -16,6 +16,7 @@ use ide_core::documents::DocumentId;
 use ide_core::presentation::Side;
 use ide_workbench::model::commands::{self as wb_commands, Scene};
 use ide_workbench::model::components::Splitter;
+use ide_workbench::model::file_icons::{self, FileIcon};
 use ide_workbench::model::focus::Region;
 use ide_workbench::model::palette::{self, Mode, Outcome, Palette};
 use ide_workbench::model::shell::{ShellRun, offered};
@@ -82,6 +83,7 @@ fn tab_menu(
 /// What an editor tab shows.
 struct EditorTab {
     name: String,
+    icon: FileIcon,
     pinned: bool,
     dirty: bool,
     selected: bool,
@@ -105,7 +107,8 @@ fn editor_tab(
     let close_side = icon + t.spacing.s;
     let pin = if tab.pinned { icon + t.spacing.s } else { 0.0 };
     // The whole tab is at most `max_tab` wide: the name is cut first.
-    let chrome = t.spacing.l + pin + t.spacing.m + close_side + t.spacing.m;
+    let badge = t.sizes.file_icon + t.spacing.s;
+    let chrome = t.spacing.l + pin + badge + t.spacing.m + close_side + t.spacing.m;
     let label = labels.lay(
         ui.ctx(),
         &tab.name,
@@ -149,6 +152,12 @@ fn editor_tab(
         icons::paint(ui.painter(), at, Icon::Pin, c.muted);
         x += pin;
     }
+    let at = egui::Rect::from_min_size(
+        egui::pos2(x, rect.center().y - icon / 2.0),
+        egui::vec2(t.sizes.file_icon, icon),
+    );
+    icons::paint_file(ui.painter(), labels, at, &tab.icon);
+    x += badge;
     labels.paint(
         ui.painter(),
         egui::pos2(x, rect.center().y - text.y / 2.0),
@@ -1120,6 +1129,11 @@ impl AxiomApp {
                         };
                         let tab = EditorTab {
                             name: d.file_name(),
+                            icon: if d.untitled {
+                                FileIcon::File
+                            } else {
+                                file_icons::of_file(&self.ide, &d.path)
+                            },
                             pinned: g.pinned.contains(doc),
                             dirty: d.is_dirty(),
                             selected: g.active == Some(*doc),

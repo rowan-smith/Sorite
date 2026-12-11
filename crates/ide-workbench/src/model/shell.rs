@@ -116,12 +116,9 @@ pub const SHELL_COMMANDS: &[(&str, &str, &str, &[CommandContext])] = {
             "View",
             &[],
         ),
-        // The toolbar (UI-005). Run starts the selected run target (a
-        // task, until the run configurations of Phase 3 018); Stop and
-        // Restart act on what runs.
-        ("run.start", "Run", "Run", &[Workspace]),
-        ("run.restart", "Restart", "Run", &[Workspace]),
-        ("run.stop", "Stop", "Run", &[Workspace]),
+        // The toolbar (UI-005). Run, Stop and Rerun are the core's
+        // `run.run`, `run.stop` and `run.rerun`; until the native run
+        // configurations the app runs the selected target with them.
         (
             "run.selectTarget",
             "Select Run Configuration…",
