@@ -1138,7 +1138,12 @@ fn keyboard_shortcuts_edit_the_key_map() {
             .keybindings
             .get("run.start")
             .map(String::as_str),
-        Some("Ctrl+Alt+F6"),
+        // Saved as the key map writes the primary modifier here.
+        Some(if cfg!(target_os = "macos") {
+            "Cmd+Alt+F6"
+        } else {
+            "Ctrl+Alt+F6"
+        }),
         "saved as an override"
     );
     assert!(h.state().ide.task_runs().is_empty(), "the key ran nothing");
