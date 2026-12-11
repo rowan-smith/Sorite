@@ -209,6 +209,23 @@ sequenceDiagram
 Consent and supervision are not a sandbox. An approved program runs with your full privileges, as every language server and debugger does today. The prompt says so.
 :::
 
+### Keymaps
+
+`[[contributes.keymaps]]` (format 4) names a base keymap: data only, at most 512 bindings of command id to chord. The `keymap` setting chooses one by `publisher.extension/id`. It replaces Sorite's default chord for each command it lists and takes that chord from any other command; an empty chord removes a default. Your `[keybindings]` still win. A command not registered yet (one a frontend adds later) is picked up when it registers; a chord this build cannot read is reported and skipped. If the keymap's extension is disabled or missing, Sorite's keys apply and the setting is kept for when it comes back.
+
+```toml
+[[contributes.keymaps]]
+id = "intellij"
+label = "IntelliJ"
+
+[contributes.keymaps.bindings]
+"language.gotoDefinition" = "Ctrl+B"
+"file.save" = ""          # no key; Ctrl+S saves all instead
+"file.saveAll" = "Ctrl+S"
+```
+
+One chord per command, with `Ctrl` meaning Command on macOS. Two-stroke chords and double-tap keys (IntelliJ's double Shift) cannot be written yet.
+
 ## Bundled extensions
 
 All are format 4, built in (trusted, no consent) and active from start-up.
@@ -217,6 +234,7 @@ All are format 4, built in (trusted, no consent) and active from start-up.
 |---|---|
 | `sorite.todo-highlights` | A decoration for TODO/FIXME/HACK and an "Insert TODO Comment" command. |
 | `sorite.solarized` | Solarized light and dark editor themes. |
+| `sorite.keymap-intellij` | The IntelliJ keymap (JetBrains default keys for Windows and Linux), chosen with `keymap = "sorite.keymap-intellij/intellij"`. |
 | `sorite.rust` | Rust files, highlighting, Cargo project discovery, `cargo` detection, rust-analyzer. |
 | `sorite.csharp` | C# files, solution and project discovery, `dotnet` detection. |
 | `sorite.python` | Python files, project discovery, interpreter choice, Pyright, tasks and debugpy plans. |

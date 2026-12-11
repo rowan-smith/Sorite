@@ -154,6 +154,8 @@ pub struct ActiveContributions {
     pub capabilities: Vec<Contributed<contracts::CapabilityBinding>>,
     /// Declared language servers and debug adapters (active extensions).
     pub adapters: Vec<Contributed<AdapterContribution>>,
+    /// Named base keymaps (data; enabled extensions).
+    pub keymaps: Vec<Contributed<crate::manifest::KeymapContribution>>,
 }
 
 impl ActiveContributions {
@@ -168,6 +170,7 @@ impl ActiveContributions {
             || self.settings.iter().any(|c| by(&c.extension_id))
             || self.capabilities.iter().any(|c| by(&c.extension_id))
             || self.adapters.iter().any(|c| by(&c.extension_id))
+            || self.keymaps.iter().any(|c| by(&c.extension_id))
     }
 }
 
@@ -855,6 +858,11 @@ impl ExtensionRegistry {
                 }));
             out.settings
                 .extend(c.settings.iter().cloned().map(|item| Contributed {
+                    extension_id: record.id.clone(),
+                    item,
+                }));
+            out.keymaps
+                .extend(c.keymaps.iter().cloned().map(|item| Contributed {
                     extension_id: record.id.clone(),
                     item,
                 }));

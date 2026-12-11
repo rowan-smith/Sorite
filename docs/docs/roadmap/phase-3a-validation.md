@@ -536,7 +536,7 @@ None was added in a synchronous form.
 | Disconnect: `Target` invalidation, `Disconnected` from entry points, editing unaffected | `disconnected_entry_points_refuse_with_a_typed_error_and_editing_goes_on` (edit, undo, redo; save, save_async, open, reload, create, terminal) |
 | Reconnect: epoch advances, exactly one `Resync`, save then succeeds with the edits made meanwhile | Same test |
 | Latency: replies held, editing never waits | `latency_delays_replies_but_never_editing` (200 ms; slowest edit below half the latency; the written revision is confirmed and later edits stay dirty) |
-| Dropped and failed replies; not replayed | `lost_and_failed_replies_are_reported_and_not_replayed` |
+| Dropped and failed replies; not replayed | `a_lost_reply_is_reported_and_not_replayed`, `a_failed_reply_is_reported_and_nothing_opens` |
 | Work in flight interrupted; stale result dropped after reconnection | `a_disconnection_interrupts_work_in_flight_and_its_late_reply_is_dropped` |
 | Unsaved text never discarded | Asserted in every case above |
 | Constant-time checks, nothing on the typing path | `target_ready` returns at once when no target is attached; editing calls none of it |
