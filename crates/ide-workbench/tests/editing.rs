@@ -621,3 +621,31 @@ fn several_carets_undo_and_redo_through_the_core() {
         );
     }
 }
+
+#[test]
+fn brackets_match_around_the_caret_and_skip_strings() {
+    use ide_workbench::model::brackets::{BracketMatch, at_caret};
+    let text = "f(a[1], \")\") {\n  g(]\n}\n";
+    let mut rig = rig_file("brackets", "lib.rs", text, "");
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while rig.ide.syntax_spans(rig.id, 0..1).is_empty() && std::time::Instant::now() < until {
+        rig.ide.poll(std::time::Instant::now());
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let m = |caret: usize| at_caret(&rig.ide, rig.id, caret);
+    let at = |at: usize, other: Option<usize>| Some(BracketMatch { at, other });
+    // Before "(": the one after the caret, matched past the ")" in a string.
+    assert_eq!(m(1), at(1, Some(11)));
+    // After "(" (nothing after the caret that is a bracket): the one before.
+    assert_eq!(m(2), at(1, Some(11)));
+    // After the closing ")": backwards.
+    assert_eq!(m(12), at(11, Some(1)));
+    // "[" and "]".
+    assert_eq!(m(3), at(3, Some(5)));
+    // "{" spans lines; "(" before a "]" has a wrong partner.
+    assert_eq!(m(13), at(13, Some(21)));
+    assert_eq!(m(18), at(18, None));
+    // Inside the string: no bracket.
+    assert_eq!(m(9), None);
+    assert_eq!(m(0), None);
+}

@@ -1431,3 +1431,32 @@ fn find_marks_every_match_and_counts_the_selected_one() {
     frames(&mut h, 2);
     assert_eq!(marked(&h), 0);
 }
+
+#[test]
+fn the_bracket_at_the_caret_and_its_partner_are_marked() {
+    let (_dir, mut h) = editor_with("f(a[1])\n(\n", "");
+    let theme = ide_workbench::model::tokens::editor_theme(h.state().ide.theme());
+    let tinted = |c: [u8; 4]| [c[0], c[1], c[2], (f32::from(c[3]) * 0.4).round() as u8];
+    let (matched, unmatched) = (tinted(theme.highlight.0), tinted(theme.error.0));
+    let count = |h: &Harness<'static, AxiomApp>, color: [u8; 4]| {
+        let s = h.state().editor.scene();
+        s.below
+            .iter()
+            .chain(&s.above)
+            .filter(|r| r.color == color)
+            .count()
+    };
+    caret(&mut h, 1);
+    frames(&mut h, 2);
+    assert_eq!(count(&h, matched), 2, "( and )");
+    caret(&mut h, 6);
+    frames(&mut h, 2);
+    assert_eq!(count(&h, matched), 2, ") after the caret and its (");
+    caret(&mut h, 2);
+    frames(&mut h, 2);
+    assert_eq!(count(&h, matched), 2, "( before the caret");
+    caret(&mut h, 8);
+    frames(&mut h, 2);
+    assert_eq!(count(&h, unmatched), 1, "a ( without a partner");
+    assert_eq!(count(&h, matched), 0);
+}
