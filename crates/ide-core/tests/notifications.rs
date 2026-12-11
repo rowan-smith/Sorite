@@ -225,3 +225,39 @@ fn an_extensions_action_runs_with_the_extensions_grants() {
     assert!(!err.is_empty() && !err.contains("unknown"), "{err}");
     assert!(ide.run_notification_action(mine, 5, None).is_err());
 }
+
+#[test]
+fn a_file_operation_reports_its_outcome_and_cannot_be_cancelled() {
+    use ide_core::resources::ResourceOp;
+    let (dir, mut ide) = ide();
+    let root = ide_core::workspace::canonicalize(dir.path())
+        .unwrap()
+        .join("work");
+    let seen = ide.notifications_since(0).revision;
+    ide.apply_resources(
+        "New folder",
+        &[ResourceOp::CreateFolder {
+            path: root.join("made"),
+        }],
+        None,
+    )
+    .unwrap();
+    let page = ide.notifications_since(seen);
+    let id = page
+        .changed
+        .iter()
+        .find(|n| n.source == NotificationSource::Subsystem("files"))
+        .expect("a files notification")
+        .id;
+    assert!(ide.cancel_notification(id).is_err(), "not cancellable");
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !ide.notification(id).unwrap().finished {
+        assert!(Instant::now() < deadline, "timed out");
+        ide.poll(Instant::now());
+        ide.wait_for_background(Duration::from_millis(10));
+    }
+    let done = ide.notification(id).unwrap();
+    assert_eq!(done.level, NotificationLevel::Success);
+    assert!(root.join("made").is_dir());
+}

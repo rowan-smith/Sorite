@@ -179,6 +179,8 @@ pub(crate) enum Operation {
     Task(crate::tasks::RunId),
     Vcs(u64),
     Install(u64),
+    /// A file operation (create, move, copy, delete); not cancellable.
+    Files(crate::resources::ResourceTxnId),
 }
 
 #[derive(Debug)]
@@ -455,6 +457,7 @@ impl Ide {
                 self.vcs_cancel_operation(run);
             }
             Operation::Install(job) => self.toolchain_cancel(job),
+            Operation::Files(_) => return Err("nothing to cancel".into()),
         }
         Ok(())
     }
@@ -510,6 +513,7 @@ impl Ide {
                 Operation::Task(run) => self.sync_task_notification(id, run),
                 Operation::Vcs(run) => self.sync_vcs_notification(id, run),
                 Operation::Install(job) => self.sync_install_notification(id, job),
+                Operation::Files(txn) => self.sync_files_notification(id, txn),
             }
         }
     }
@@ -582,6 +586,35 @@ impl Ide {
             }
             Some(Ok(summary)) => self.finish_notification(id, NotificationLevel::Success, summary),
             Some(Err(reason)) => self.finish_notification(id, NotificationLevel::Error, reason),
+        }
+    }
+
+    fn sync_files_notification(
+        &mut self,
+        id: NotificationId,
+        txn: crate::resources::ResourceTxnId,
+    ) {
+        let Some(record) = self.resource_transactions().iter().find(|r| r.id == txn) else {
+            self.finish_notification(id, NotificationLevel::Info, "No longer tracked");
+            return;
+        };
+        if let Some((step, reason)) = &record.failed {
+            let text = match record.ops.get(*step) {
+                Some(op) => format!("{}: {reason}", op.describe()),
+                None => reason.clone(),
+            };
+            self.finish_notification(id, NotificationLevel::Error, &text);
+        } else if !record.running {
+            self.finish_notification(id, NotificationLevel::Success, "Done");
+        } else if !record.ops.is_empty() {
+            let fraction = Some(record.completed as f32 / record.ops.len() as f32);
+            let current = self
+                .notification(id)
+                .and_then(|n| n.progress)
+                .and_then(|p| p.fraction);
+            if fraction != current {
+                self.notification_progress(id, fraction, None);
+            }
         }
     }
 
