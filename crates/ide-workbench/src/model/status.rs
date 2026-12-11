@@ -6,9 +6,11 @@
 
 use std::path::Path;
 
+use ide_core::contracts::wire::ExecutionTarget;
 use ide_core::documents::DocumentId;
 use ide_core::languages::lsp::ServiceState;
 use ide_core::presentation::{Side, StatusText};
+use ide_core::targets::TargetState;
 use ide_core::trust::{DecisionSource, Permission, Resolved};
 use ide_core::vcs::{RepoStatus, VcsRepositoryView};
 use ide_core::{Ide, SemanticStatus};
@@ -247,9 +249,40 @@ fn built_in(ide: &Ide, active: Option<DocumentId>, id: &str) -> Option<Entry> {
             let doc = doc?;
             Some(entry(id, format!("r{}", doc.revision().0), "Core revision"))
         }
-        // The WebView's replica sync state. The native workbench edits the
-        // core's document directly: there is nothing to sync.
-        "sorite.status.sync" => None,
+        // The WebView shows its replica's sync state here. The native
+        // workbench edits the core's document directly, so it shows the
+        // connection of the folder's target instead (nothing when local).
+        "sorite.status.sync" => {
+            let path = doc
+                .map(|d| d.path.clone())
+                .or_else(|| ide.workspace().map(|w| w.root().to_path_buf()))?;
+            let target = ide.target_of(&path);
+            let ExecutionTarget::Named { id: name } = &target else {
+                return None;
+            };
+            let state = ide.target_status(&target)?.state;
+            let mut e = match state {
+                TargetState::Connected => entry(
+                    id,
+                    format!("Connected: {name}"),
+                    format!("The folder is served by {name}"),
+                ),
+                TargetState::Resynchronising => entry(
+                    id,
+                    format!("Reconnecting: {name}…"),
+                    format!("{name} reconnected; views are reading again"),
+                ),
+                TargetState::Disconnected => entry(
+                    id,
+                    format!("Disconnected: {name}"),
+                    format!(
+                        "{name} is not reachable: open, save and file operations wait or fail; editing continues"
+                    ),
+                ),
+            };
+            e.problem = state == TargetState::Disconnected;
+            Some(e)
+        }
         _ => None,
     }
 }
