@@ -1,0 +1,89 @@
+# Unsafe exception register: the machine-readable mirror of
+# docs/docs/development/unsafe-exceptions.md (ADR 0064). The page is the
+# record people read; this file is what tools/ci/unsafe_check.py enforces.
+# Change both together, and only with the owner's approval.
+#
+# status: candidate | approved-in-principle | approved | suspended | retired
+#   approved              unsafe allowed in `modules`, calls limited to
+#                         `operations`; the crate lints unsafe_code at deny.
+#   approved-in-principle code may exist but no other first-party crate may
+#                         depend on its crate (not shipped) until approved.
+#   suspended             code stays, behind `suspend_feature`, which no
+#                         first-party crate may enable.
+#   candidate, retired    no unsafe code anywhere for this entry.
+# modules: "<file>#<module path>" (module path "" = the whole file).
+# operations: foreign functions the module's unsafe blocks may call.
+
+[[exception]]
+id = "E-01"
+title = "Owner-only access list for the run secrets file"
+status = "approved"
+crate = "crates/ide-private-file"
+modules = ["crates/ide-private-file/src/lib.rs#imp::sys"]
+operations = [
+    "GetCurrentProcess",
+    "OpenProcessToken",
+    "CloseHandle",
+    "GetTokenInformation",
+    "IsValidSid",
+    "SetEntriesInAclW",
+    "SetSecurityInfo",
+    "GetSecurityInfo",
+    "GetSecurityDescriptorControl",
+    "GetAclInformation",
+    "GetAce",
+    "EqualSid",
+    "LocalFree",
+]
+# Besides calls: reads of TOKEN_USER, ACE_HEADER and ACCESS_ALLOWED_ACE
+# fields through pointers the calls above returned.
+platforms = ["windows"]
+approved = { date = "2026-12-11", source = "ADR 0063 (Phase 3 018); handle-based rework ADR 0064 owner decision (UP-003)" }
+adr = "0064"
+exit = "Phase 3 036: Windows secrets in Credential Manager; the secrets file and this crate are removed"
+
+[[exception]]
+id = "E-02"
+title = "Suspended start before job assignment"
+status = "approved-in-principle"
+crate = "crates/ide-sys"
+modules = ["crates/ide-sys/src/windows/job.rs#"]
+operations = [
+    "CreateToolhelp32Snapshot",
+    "Thread32First",
+    "Thread32Next",
+    "OpenThread",
+    "ResumeThread",
+    "CloseHandle",
+]
+platforms = ["windows"]
+approved = { date = "2026-12-11", source = "ADR 0064 owner decision (in principle; UP-004 soundness review pending)" }
+adr = "0064"
+
+[[exception]]
+id = "E-03"
+title = "Handle-based save publication"
+status = "candidate"
+crate = "crates/ide-sys"
+modules = ["crates/ide-sys/src/windows/fs.rs#"]
+operations = []
+platforms = ["windows"]
+adr = "0064"
+
+[[exception]]
+id = "E-04"
+title = "Session ownership through pre_exec and setsid"
+status = "candidate"
+modules = []
+operations = []
+platforms = ["unix"]
+adr = "0064"
+
+[[exception]]
+id = "E-05"
+title = "glibc mallopt and malloc_trim"
+status = "candidate"
+modules = []
+operations = []
+platforms = ["linux"]
+adr = "0064"

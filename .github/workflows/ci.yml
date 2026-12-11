@@ -54,6 +54,8 @@ jobs:
       desktop_smoke: ${{ steps.plan.outputs.desktop_smoke }}
       other_os: ${{ steps.plan.outputs.other_os }}
       other_os_tests: ${{ steps.plan.outputs.other_os_tests }}
+      platform_lint: ${{ steps.plan.outputs.platform_lint }}
+      required_jobs: ${{ steps.plan.outputs.required_jobs }}
       real_toolchains: ${{ steps.plan.outputs.real_toolchains }}
       dependencies: ${{ steps.plan.outputs.dependencies }}
       docs: ${{ steps.plan.outputs.docs }}
@@ -93,6 +95,22 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # ADR 0064: the supplementary unsafe boundary check and the seeded lint
+  # cases, on every push and pull request whatever the tier (cheap).
+  unsafe-boundary:
+    name: Unsafe boundary check
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Boundary check (register, lint tables, sources, patches, config)
+        run: python3 tools/ci/unsafe_check.py
+      - name: Install the toolchain pinned in rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Seeded cases (the lints or the check refuse each way unsafe can hide)
+        run: python3 tools/ci/unsafe_lint_cases.py
+
   rust-linux:
     name: Rust (Linux)
     needs: plan
@@ -111,6 +129,8 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Clippy (affected packages, all targets)
         run: |
+          # Never lint nothing: the plan selected this job for Rust changes.
+          [ -n "$PACKAGES" ] || { echo "no packages selected although Rust changed"; exit 1; }
           args=()
           for p in $PACKAGES; do args+=(-p "$p"); done
           cargo clippy --locked --all-targets "${args[@]}" -- -D warnings
@@ -175,7 +195,9 @@ jobs:
   other-platforms:
     name: Rust (${{ matrix.os }})
     needs: plan
-    if: needs.plan.outputs.other_os == 'true'
+    # Clippy runs for every Rust change (ADR 0064: code behind platform
+    # conditions is only linted here); builds and tests follow the tier.
+    if: needs.plan.outputs.other_os == 'true' || needs.plan.outputs.platform_lint == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -186,12 +208,26 @@ jobs:
     # (unused items, deprecations) fail the build as clippy does on Linux.
     env:
       RUSTFLAGS: -D warnings
+      PACKAGES: ${{ needs.plan.outputs.packages }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - name: Install the toolchain pinned in rust-toolchain.toml
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
+      - name: Clippy (affected packages, all targets, this platform)
+        run: |
+          [ -n "$PACKAGES" ] || { echo "no packages selected although Rust changed"; exit 1; }
+          args=()
+          for p in $PACKAGES; do args+=(-p "$p"); done
+          cargo clippy --locked --all-targets "${args[@]}" -- -D warnings
+      - name: Seeded unsafe lint cases (the cfg(windows) case runs here)
+        if: matrix.os == 'windows-latest'
+        run: python tools/ci/unsafe_lint_cases.py
       - name: Build workspace and tests
+        if: needs.plan.outputs.other_os == 'true'
         run: cargo build --workspace --all-targets --locked
       # Full suites on these platforms run in the extended tier until they
       # have a passing history; ready PRs build only.
@@ -734,6 +770,9 @@ jobs:
           workspaces: apps/desktop-web/src-tauri
       - run: npm ci
       - run: npm run build
+      - name: Clippy (this platform)
+        working-directory: apps/desktop-web/src-tauri
+        run: cargo clippy --locked --all-targets -- -D warnings
       - name: Rust tests
         working-directory: apps/desktop-web/src-tauri
         run: cargo test --locked --no-fail-fast
@@ -933,30 +972,23 @@ jobs:
 
   result:
     name: CI result
-    needs: [plan, rust-linux, other-platforms, real-toolchains, dotnet-sdks, dependencies, docs, web-candidate, web-other-platforms]
+    needs: [plan, unsafe-boundary, rust-linux, other-platforms, real-toolchains, dotnet-sdks, dependencies, docs, web-candidate, web-other-platforms]
     if: always()
     runs-on: ubuntu-slim
     timeout-minutes: 5
+    # Reads this run's jobs to see every matrix leg.
+    permissions:
+      actions: read
+      contents: read
     env:
       NEEDS: ${{ toJSON(needs) }}
+      REQUIRED: ${{ needs.plan.outputs.required_jobs }}
+      GITHUB_TOKEN: ${{ github.token }}
     steps:
-      - name: Every selected job passed
-        run: |
-          python3 - <<'PY'
-          import json, os, sys
-          needs = json.loads(os.environ["NEEDS"])
-          plan = needs["plan"]
-          if plan["result"] != "success":
-              sys.exit(f"plan: {plan['result']}")
-          tier = plan["outputs"].get("tier", "?")
-          failed = []
-          for job, data in needs.items():
-              status = data["result"]
-              shown = "not applicable" if status == "skipped" else status
-              print(f"{job}: {shown}")
-              if status not in ("success", "skipped"):
-                  failed.append(job)
-          print(f"tier: {tier} ({plan['outputs'].get('reason', '')})")
-          if failed:
-              sys.exit("failed: " + ", ".join(failed))
-          PY
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tools/ci
+      # A job the plan selected must have run and passed: skipped,
+      # cancelled or missing fails, whatever the reason (ADR 0064, UP-002).
+      - name: Every selected job ran and passed
+        run: python3 tools/ci/ci_result.py

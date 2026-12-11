@@ -96,10 +96,12 @@ Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundati
 
 Owner decision 2026-12-11: the database interface is built here, with the feature. Until this package is delivered, database tooling appears only on the settings Experiments page as not implemented; when it is delivered, this package removes that entry or turns it into the feature's experimental switch.
 
-## Amendment 2026-12-11: appearance and icon packs
-
-Requested by the owner on 2026-12-11; ADR 0065 accepted with conditions the same day (/docs/docs/adr/0065-appearance-packs-and-semantic-icons.md). Specification /docs/docs/architecture/appearance-packs.md; order of work /docs/docs/roadmap/appearance-packs.md#4-order-of-work-in-the-queues. If this package is approved, database objects publish the `db.*` keys so packs can map them.
-
+<<<<<<< HEAD
 ## Amendment 2026-12-11: Docker services and Services foundations
 
 Approved by the owner on 2026-12-11 (/docs/docs/roadmap/docker-services.md; ADRs 0067, 0068, 0069; queue /next-impl/docker-services/). Database connections build on the Services foundations (DS-001 to DS-006), which run immediately before this package when database tooling is approved: connections are Services connections (identity, storage, states, execution target, grants), schemas and objects are Services resource trees, query output and logs are Services streams, credentials use the shared credential store, and permissions use the effect classes of ADR 0068 (Inspect reads, Operate changes data, Destroy drops or truncates, Execute runs arbitrary statements; an operation may need several). Do not build a second connection manager, resource tree, stream mechanism, permission system or secrets store. Database semantics stay in the database provider. The Database tool window uses the Services components.
+=======
+## Amendment 2026-12-11: appearance and icon packs
+
+Requested by the owner on 2026-12-11; ADR 0065 accepted with conditions the same day (/docs/docs/adr/0065-appearance-packs-and-semantic-icons.md). Specification /docs/docs/architecture/appearance-packs.md; order of work /docs/docs/roadmap/appearance-packs.md#4-order-of-work-in-the-queues. If this package is approved, database objects publish the `db.*` keys so packs can map them.
+>>>>>>> 53db976

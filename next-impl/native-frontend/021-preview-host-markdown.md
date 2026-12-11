@@ -104,3 +104,7 @@ Approved by the owner on 2026-12-10 (Phase 3A; /docs/docs/roadmap/phase-3a.md; s
 ## Amendment 2026-12-11: unified UI integration
 
 Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. Depends additionally on UI-003. **Place: preview as an editor-workspace tab or split (U8).** The native frame around web content (header, toolbar, loading, error and unavailable states) uses tokens and shared components; web content receives the theme tokens as data so previews follow light and dark.
+
+## Amendment 2026-12-11: Markdown preview as a bundled extension
+
+Owner decision with ADR 0073 (/docs/docs/roadmap/extension-management.md#amendment-after-nf-013). Markdown preview is a bundled extension, **enabled by default**, listed in the Extensions view and following the disable contract of ADR 0072: disabling it closes its previews, ends its preview host process if it owns it exclusively, drops its caches and leaves Markdown editing (a core supporting language) unaffected. The manifest and the binding are added with EM-002 and EM-008 where they exist; otherwise this package records the gap for them.

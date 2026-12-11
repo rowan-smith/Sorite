@@ -181,6 +181,71 @@ class Impact(unittest.TestCase):
             self.assertEqual(ci.dependants(ws, {"a"}), {"a", "b"})
 
 
+class Required(unittest.TestCase):
+    """The jobs `CI result` insists on (ADR 0064, UP-002)."""
+
+    def test_rust_changes_lint_on_every_platform_in_every_tier(self):
+        p = plan("push", ["crates/ide-text/src/lib.rs"], ref="refs/heads/feature")
+        self.assertEqual(p["tier"], "fast")
+        self.assertTrue(p["platform_lint"])
+        self.assertFalse(p["other_os"])
+        self.assertEqual(
+            p["required_jobs"],
+            ["Unsafe boundary check", "Rust (Linux)", "Rust (macos-latest)", "Rust (windows-latest)",
+             "WebView candidate (Linux)"],
+        )
+
+    def test_register_lint_tables_and_ci_tooling_select_platform_lints(self):
+        for path in ["unsafe-exceptions.toml", "Cargo.toml", "crates/ide-private-file/Cargo.toml",
+                     "tools/ci/unsafe_check.py", ".github/workflows/ci.yml", ".github/CODEOWNERS"]:
+            p = plan("push", [path], ref="refs/heads/x")
+            self.assertTrue(p["platform_lint"], path)
+            self.assertIn("Rust (windows-latest)", p["required_jobs"], path)
+
+    def test_the_boundary_check_is_always_required(self):
+        for changed in (["docs/docs/vision.md"], ["README.md"], []):
+            p = plan("push", changed, ref="refs/heads/x")
+            self.assertEqual(p["required_jobs"][0], "Unsafe boundary check", changed)
+        p = plan("pull_request", ["crates/ide-text/src/lib.rs"], draft=True)
+        self.assertEqual(p["required_jobs"], ["Unsafe boundary check"])
+
+    def test_docs_only_requires_no_rust_job(self):
+        p = plan("push", ["docs/docs/vision.md"], ref="refs/heads/x")
+        self.assertEqual(p["required_jobs"], ["Unsafe boundary check", "Documentation build"])
+
+    def test_extended_requires_every_job_and_leg(self):
+        p = plan("workflow_dispatch", None, requested_tier="extended")
+        for job in ["Rust (Linux)", "Rust (macos-latest)", "Rust (windows-latest)",
+                    "Real toolchains (opt-in tests)", ".NET SDK 10.0 (opt-in tests)",
+                    ".NET SDK 11.0 (opt-in tests)", "Licences and advisories", "Documentation build",
+                    "WebView candidate (Linux)", "WebView candidate (macos-latest)",
+                    "WebView candidate (windows-latest)"]:
+            self.assertIn(job, p["required_jobs"])
+
+    def test_required_names_match_the_workflow(self):
+        import re
+        text = (ci.ROOT / ".github/workflows/ci.yml").read_text()
+        names = re.findall(r"^    name: (.+)$", text, re.M)
+        patterns = [
+            re.compile("^" + "(.+)".join(re.escape(part) for part in re.split(r"\$\{\{ matrix\.\w+ \}\}", n)) + "$")
+            for n in names
+        ]
+        every = ci.required_jobs({k: True for k in ("rust", "other_os", "platform_lint", "real_toolchains",
+                                                     "dependencies", "docs", "web")})
+        for job in every:
+            matched = [p for p in patterns if p.match(job)]
+            self.assertTrue(matched, f"{job!r} is not a job name in ci.yml")
+            leg = matched[0].match(job).groups()
+            for value in leg:
+                self.assertIn(value, text, f"{value!r} is not a matrix value in ci.yml")
+
+    def test_required_jobs_reach_the_github_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            ci.write_outputs({"required_jobs": ["A (b)", "C"]}, str(out))
+            self.assertEqual(out.read_text(), 'required_jobs=["A (b)", "C"]\n')
+
+
 class Ranges(unittest.TestCase):
     def test_new_branch_or_missing_commit_means_unknown(self):
         self.assertIsNone(ci.changed_files(ci.ZERO_SHA, "HEAD"))

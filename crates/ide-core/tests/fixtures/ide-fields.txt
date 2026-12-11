@@ -68,6 +68,9 @@ run_configs
 # Subsystem: breakpoints kept per workspace, their options, function
 # breakpoints and exception filters (Phase 3 019).
 breakpoints
+# Subsystem: appearance selection, built-in icon packs, overrides, the key
+# interner and classification rules (NF-R13, ADR 0065).
+appearance
 waker
 syntax
 supporting

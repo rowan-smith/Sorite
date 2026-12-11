@@ -239,6 +239,15 @@ impl Exclusions {
         }
     }
 
+    /// Whether the deciding provider's attributes mark the file at `path`
+    /// as generated (Git's `linguist-generated`), for appearance
+    /// classification.
+    pub fn generated(&self, path: &Path) -> bool {
+        self.deciding(path, false)
+            .and_then(|(rules, _)| rules.generated(path))
+            .unwrap_or(false)
+    }
+
     /// The rule that decides whether `path` is ignored, if any.
     pub fn explain(&self, path: &Path, is_dir: bool) -> Option<IgnoreExplanation> {
         let (rules, _) = self.deciding(path, is_dir)?;

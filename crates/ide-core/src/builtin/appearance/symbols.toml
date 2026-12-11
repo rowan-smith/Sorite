@@ -1,0 +1,76 @@
+# Built-in symbol icons (ADR 0065, NF-R13), in the mapping schema of packs
+# (docs/docs/architecture/appearance-packs.md section 6). Built-in glyphs
+# and badges only: no files are read. Generic keys must stay mapped (a test
+# checks every slot).
+
+[assets]
+generic = { glyph = "file" }
+symbol-file = { glyph = "code", badge = "F", tint = "muted" }
+module = { glyph = "code", badge = "M", tint = "muted" }
+namespace = { glyph = "code", badge = "N", tint = "muted" }
+package = { glyph = "code", badge = "P", tint = "muted" }
+class = { glyph = "code", badge = "C", tint = "orange" }
+method = { glyph = "code", badge = "m", tint = "purple" }
+property = { glyph = "code", badge = "p", tint = "blue" }
+field = { glyph = "code", badge = "f", tint = "blue" }
+constructor = { glyph = "code", badge = "c", tint = "purple" }
+enum = { glyph = "code", badge = "E", tint = "green" }
+interface = { glyph = "code", badge = "I", tint = "teal" }
+function = { glyph = "code", badge = "ƒ", tint = "purple" }
+variable = { glyph = "code", badge = "v", tint = "blue" }
+constant = { glyph = "code", badge = "K", tint = "yellow" }
+string = { glyph = "code", badge = "S", tint = "green" }
+number = { glyph = "code", badge = "#", tint = "green" }
+boolean = { glyph = "code", badge = "B", tint = "green" }
+array = { glyph = "code", badge = "[]", tint = "blue" }
+object = { glyph = "code", badge = "{}", tint = "blue" }
+key = { glyph = "code", badge = "k", tint = "blue" }
+null = { glyph = "code", badge = "∅", tint = "muted" }
+enum-member = { glyph = "code", badge = "e", tint = "yellow" }
+struct = { glyph = "code", badge = "S", tint = "green" }
+event = { glyph = "code", badge = "ev", tint = "red" }
+operator = { glyph = "code", badge = "op", tint = "muted" }
+type-parameter = { glyph = "code", badge = "T", tint = "teal" }
+record = { glyph = "code", badge = "R", tint = "green" }
+trait = { glyph = "code", badge = "T", tint = "teal" }
+macro = { glyph = "code", badge = "!", tint = "red" }
+test = { glyph = "code", badge = "✓", tint = "green" }
+keyword = { glyph = "code", badge = "kw", tint = "purple" }
+snippet = { glyph = "code", badge = "sn", tint = "muted" }
+text = { glyph = "code", badge = "ab", tint = "muted" }
+
+[map]
+"resource.file" = "generic"
+"symbol.file" = "symbol-file"
+"symbol.module" = "module"
+"symbol.namespace" = "namespace"
+"symbol.package" = "package"
+"symbol.class" = "class"
+"symbol.method" = "method"
+"symbol.property" = "property"
+"symbol.field" = "field"
+"symbol.constructor" = "constructor"
+"symbol.enum" = "enum"
+"symbol.interface" = "interface"
+"symbol.function" = "function"
+"symbol.variable" = "variable"
+"symbol.constant" = "constant"
+"symbol.string" = "string"
+"symbol.number" = "number"
+"symbol.boolean" = "boolean"
+"symbol.array" = "array"
+"symbol.object" = "object"
+"symbol.key" = "key"
+"symbol.null" = "null"
+"symbol.enum-member" = "enum-member"
+"symbol.struct" = "struct"
+"symbol.event" = "event"
+"symbol.operator" = "operator"
+"symbol.type-parameter" = "type-parameter"
+"symbol.record" = "record"
+"symbol.trait" = "trait"
+"symbol.macro" = "macro"
+"symbol.test" = "test"
+"symbol.keyword" = "keyword"
+"symbol.snippet" = "snippet"
+"symbol.text" = "text"

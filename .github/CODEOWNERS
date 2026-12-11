@@ -1,0 +1,28 @@
+# Protected configuration (ADR 0064, UP-002): changes here need the owner's
+# review once the ruleset requires code-owner review. See
+# docs/docs/development/unsafe-exceptions.md, "How owner review is enforced".
+
+# CI and its tooling
+/.github/workflows/                                   @rowan-smith
+/.github/CODEOWNERS                                   @rowan-smith
+/tools/ci/                                            @rowan-smith
+
+# Lint tables: every Cargo workspace root and the exception crates
+/Cargo.toml                                           @rowan-smith
+/apps/desktop-web/src-tauri/Cargo.toml                @rowan-smith
+/apps/desktop-web/session-host/Cargo.toml             @rowan-smith
+/apps/desktop-web/hosts/tauri3-wry/Cargo.toml         @rowan-smith
+/apps/desktop-web/hosts/tauri2-servo/Cargo.toml       @rowan-smith
+/experiments/native-frontend/Cargo.toml               @rowan-smith
+/experiments/native-frontend/webview-lab/Cargo.toml   @rowan-smith
+/.cargo/                                              @rowan-smith
+/clippy.toml                                          @rowan-smith
+/rust-toolchain.toml                                  @rowan-smith
+/deny.toml                                            @rowan-smith
+
+# The unsafe exception register, its policy and the exception crates
+/unsafe-exceptions.toml                               @rowan-smith
+/docs/docs/development/unsafe-exceptions.md           @rowan-smith
+/docs/docs/adr/0064-unsafe-rust-exception-policy.md   @rowan-smith
+/crates/ide-private-file/                             @rowan-smith
+/crates/ide-sys/                                      @rowan-smith

@@ -52,7 +52,7 @@ Linux x86_64 container (4 CPUs), Rust 1.97.0, running as root (permission-denied
 | `cargo test -p axiom-desktop` | 22 passed, 4 ignored (real-tool acceptance) |
 | `npm run build` (docs) | success |
 
-**Residual risks.** Outside Unix, parent folders are checked by path before the open and after the read; a swap undone in between is not detected (no safe handle-relative open in `std`, and the workspace forbids `unsafe`). A hard link inside the folder to an outside file is read like any file. Cancellation cannot interrupt a blocked kernel call.
+**Residual risks.** Outside Unix, parent folders are checked by path before the open and after the read; a swap undone in between is not detected (no safe handle-relative open in `std`; a handle-relative open would need `unsafe`, which has no approved exception: see the [limitations review](./unsafe-exception-review.md), and UP-005 for safe pinning). The gap stays open. A hard link inside the folder to an outside file is read like any file. Cancellation cannot interrupt a blocked kernel call.
 
 ## 002 — Save publication and rollback integrity
 

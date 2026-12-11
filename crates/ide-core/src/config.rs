@@ -612,7 +612,9 @@ impl AiSettings {
 pub struct Settings {
     /// Active profile id.
     pub profile: String,
-    /// Theme id chosen by the user; `None` uses the profile default.
+    /// Theme id chosen before `[appearance]` existed: read, and moved to
+    /// `appearance.color_theme` on the next save.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub theme: Option<String>,
     pub font_size: f32,
     pub disabled_extensions: BTreeSet<String>,
@@ -641,6 +643,9 @@ pub struct Settings {
     pub toolchains: ToolchainsSettings,
     /// The native app (`[native]`); the WebView app ignores it.
     pub native: NativeSettings,
+    /// Icon packs, colour theme, icon size, high contrast and overrides
+    /// (`[appearance]`, ADR 0065).
+    pub appearance: crate::appearance::AppearanceSettings,
 }
 
 /// `[native]` settings, read by the native app before its first window.
@@ -875,6 +880,7 @@ impl Default for Settings {
             schemas: SchemasSettings::default(),
             toolchains: ToolchainsSettings::default(),
             native: NativeSettings::default(),
+            appearance: Default::default(),
         }
     }
 }
@@ -897,6 +903,15 @@ impl Settings {
             insert_spaces: over.insert_spaces.unwrap_or(self.editor.insert_spaces),
             format_on_save: over.format_on_save.unwrap_or(self.editor.format_on_save),
         }
+    }
+
+    /// The colour theme the person chose (`[appearance] color_theme`, or
+    /// the older top-level `theme`); `None` uses the profile's default.
+    pub fn color_theme(&self) -> Option<&str> {
+        self.appearance
+            .color_theme
+            .as_deref()
+            .or(self.theme.as_deref())
     }
 
     /// Load settings; a missing file yields defaults.

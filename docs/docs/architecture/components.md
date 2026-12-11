@@ -72,7 +72,7 @@ flowchart LR
 - UI state (tab order, explorer expansion, scroll position, dialogs) stays in the app. Document state (text, selection, diagnostics) stays in the core so a future second view or a headless client sees the same truth.
 - Threads are explicit: each supervised process has a monitor (wait and reap), a watchdog (deadlines) and a stderr drain; a language server adds reader and writer threads; each AI request has one thread. They communicate with the UI thread through channels and a *waker* callback that requests a repaint. There is no async runtime.
 - Errors are values. Library code returns `Result`; the session converts failures into user-visible `Notice`s. Panics are reserved for violated internal invariants.
-- `unsafe` is forbidden workspace-wide (`unsafe_code = "forbid"`). Unsafe code lives only inside reviewed dependencies.
+- `unsafe` is forbidden in every crate (`unsafe_code = "forbid"`) except the registered exceptions of [ADR 0064](../adr/0064-unsafe-rust-exception-policy.md), each limited to named modules and operations in the [register](../development/unsafe-exceptions.md). Otherwise unsafe code lives only inside reviewed dependencies.
 
 ## Key third-party components
 

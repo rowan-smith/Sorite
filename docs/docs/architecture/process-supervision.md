@@ -44,7 +44,7 @@ sequenceDiagram
 :::warning[What ownership cannot cover]
 
 - A descendant that deliberately leaves the tree (a daemon that starts its own session on Unix, or breaks away from the job on Windows) is not tracked.
-- On Windows a child that starts a grandchild in the instant before it is assigned to the job could escape. Closing this gap needs a suspended start (`CREATE_SUSPENDED` then resume, or `PROC_THREAD_ATTRIBUTE_JOB_LIST`), which needs `unsafe` Win32 calls; the repository forbids `unsafe` and no safe wrapper in use offers it. The gap is accepted and recorded.
+- On Windows a child that starts a grandchild in the instant before it is assigned to the job could escape. Closing this gap needs a suspended start (`CREATE_SUSPENDED` then resume, or `PROC_THREAD_ATTRIBUTE_JOB_LIST`), which needs `unsafe` Win32 calls and no safe wrapper in use offers it. That is register entry E-02 of the [unsafe exception register](../development/unsafe-exceptions.md), approved in principle and not yet implemented (UP-004, which needs an independent soundness review). Until then the gap is open, accepted and recorded.
 - If waiting for the root fails, no signal is sent to its group any more: the root may already be gone and its id reused.
 - Linux runs every test against the real kernel. macOS and Windows run the full test suites in the extended CI tier, and the real language tools in a manual job ([Phase 2 hardening, task 010](../roadmap/phase-2-hardening.md)); FreeBSD is type-checked only.
 

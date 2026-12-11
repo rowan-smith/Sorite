@@ -18,6 +18,18 @@ api = "^0.1"
 id = "csharp"
 name = "C#"
 icon = { badge = "C#", tone = "green" }
+classify = [
+  { suffix = ".csproj", role = "build-manifest" },
+  { suffix = ".sln", role = "build-manifest" },
+  { suffix = ".slnx", role = "build-manifest" },
+  { name = "Directory.Build.props", role = "config" },
+  { name = "global.json", role = "config" },
+  { name = "packages.lock.json", role = "lockfile" },
+  { suffix = ".Designer.cs", role = "generated" },
+  { suffix = ".g.cs", role = "generated" },
+  { suffix = "Tests.cs", role = "test" },
+  { folder = "Migrations", role = "migration" },
+]
 extensions = ["cs", "csx"]
 grammar = "c_sharp"
 provider_contract = 3
