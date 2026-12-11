@@ -112,7 +112,7 @@ The breadcrumbs under the tabs end with the symbols around the caret, such as *i
 
 ### Context menu
 
-Right-click in the editor, or press **Shift+F10** or the menu key, for the language commands (Go to Definition, Find References, Go to Implementations, Show Incoming Calls, Rename Symbol, Format Document, Quick Fix), the AI commands, and Cut, Copy, Paste, Surround With Template… and Code Lens Actions…. A right-click outside the selection moves the caret there first. The keyboard opens the menu below the caret. Commands that extensions add to the editor's context menu appear here too.
+Right-click in the editor, or press **Shift+F10** or the menu key, for the language commands (Go to Definition, Find References, Go to Implementations, the call and type hierarchies, Rename Symbol, the refactorings, Quick Fix, Organize Imports and the other source actions, Format Document and Format Selection), the AI commands, and Cut, Copy, Paste, Surround With Template… and Code Lens Actions…. A right-click outside the selection moves the caret there first. The keyboard opens the menu below the caret. Commands that extensions add to the editor's context menu appear here too.
 
 ### Links and schemas
 

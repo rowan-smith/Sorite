@@ -26,7 +26,7 @@ Evidence for the [native frontend migration](./native-frontend-migration.md) ([A
 | NF-011 | Shell: rails, docks, tabs, splits, status bar, palette, quick open, menus | Done (gaps and pending verification listed; ADR 0040 amendment proposed) |
 | NF-012 | Explorer, file operations, local history | Done (real window pending, PV-9) |
 | NF-013 | Editor features and multi-caret correctness | Done (real window pending, PV-3, PV-6) |
-| NF-014 | Language features in the editor | In progress |
+| NF-014 | Language features in the editor | Done (real window pending, PV-3, PV-6; rust-analyzer lenses with the Phase 3 owner) |
 | NF-015 to NF-029 | Views, parity, switch, hardening | Pending |
 
 ## Entry format
@@ -1166,6 +1166,7 @@ The native editor shows what the core's language intelligence delivers, as the W
 - **Code lenses sit at the end of their line.** This is JetBrains' *right of the declaration* code vision placement, and it keeps lines from moving as lenses arrive. The WebView draws them above the line ([limitations](./limitations.md#egui-fallback)). Only lenses the core allows can be clicked.
 - **The context menu comes from the registry.** It lists every command marked for `editorContext` (built-ins, extensions' and the shell's), grouped by category, with the titles, shortcuts and enablement of the application menu, as the WebView lists them. Cut, Copy and Paste are shell commands so the menu runs through the one command path; their keys still go through the windowing layer.
 - **arboard on every platform.** The menu's Paste must read the clipboard, which egui only does for a paste key. arboard 3.7 is already in the tree on all three platforms through eframe, with the same features, so no crate is added ([dependencies](../development/dependencies.md)).
+- **A refresh or a dropped request is asked again, boundedly.** When a server asks the client to refresh (rust-analyzer does once it has indexed), the core drops what it held and counts the refresh (`Ide::semantic_refreshes`, NF-R14); the model asks again once when the count moves. rust-analyzer also drops some requests while busy, so a request the core took but that stays unanswered for 2 s is asked again, at most 5 times per revision. The client declares refresh support (NF-R16). Found with screenshots against real rust-analyzer, where hints were missing until the first edit.
 - **Schema downloads are confirmed in the app.** The status entry and the palette command open a first-party dialog with the WebView host's wording, Cancel first; only then is the core called with the confirmation.
 
 ### Requirement to evidence
@@ -1180,6 +1181,7 @@ The native editor shows what the core's language intelligence delivers, as the W
 | Schemas: status, download prompt, completion and hover | `a_remote_schema_downloads_only_after_the_person_agrees`; completion and hover from schemas are the core's and reach the editor's popups unchanged |
 | Markdown links | `go_to_definition_follows_a_markdown_link` |
 | Language status in the status bar | Native since NF-011 (`model::status`, port of `languageStatus.test.ts`) |
+| Real servers that answer early or drop requests | `results_asked_while_the_server_indexed_are_asked_again_when_it_refreshes` (fake server's `--indexing`); `an_unanswered_request_is_asked_again_a_bounded_number_of_times`; real rust-analyzer 1.97 in a real window: all hints without an edit (screenshots below) |
 | Slow workspace: pending and stale states, input never blocked | `a_slow_server_never_holds_the_editor_and_old_results_stay_marked` (1.5 s per answer: updates return at once, results carried and marked not current). Disconnection of a language server is the core's *crashed* status (NF-011) |
 | Port `semantics.test.ts` and the session-host language tests | Revision-bound results and retries: `results_arrive_…` and the `Ask` retries. Anchors through edits: the carry through the change feed (same test); the *length mismatch* case does not apply, because the native editor reads the core's text instead of a copy. *Nothing dispatched when nothing changed*: `Semantic::version` and `nothing_is_asked_…`. Preferred code action: the native Quick Fix (NF-011). Every view of a document: one `ViewState` per document, invalidated from `Invalidation::Semantics`. Outline for the confirmed revision and dropped for another: `results_arrive_…`. Token decoding: unit tests |
 | Keyboard and accessibility | Structure rows are tree items with level, expanded and selected state and one tab stop; arrows, Home, End and Enter. Breadcrumb symbols are links. The context menu opens by Shift+F10 and the menu key (test above) |
@@ -1190,7 +1192,20 @@ Structure is a registered right tool window on the shared bar, drawn with the sh
 
 ### Commands and outcomes
 
-(Filled at close-out.)
+Ubuntu 24.04.5 container, Linux 6.18 x86_64, rustc 1.97.0, rust-analyzer 1.97.0, Xvfb for the UI tests and screenshots. Run on 739418d plus the close-out changes (after merging the Phase 3 branch with NF-R14, NF-R15 and NF-R16).
+
+| Command | Outcome |
+|---|---|
+| `cargo fmt --all -- --check`; `cargo clippy -p ide-editor-view -p ide-workbench -p axiom-desktop --all-targets -- -D warnings` | Pass |
+| `python3 tools/ci/unsafe_check.py` | Pass (38 manifests) |
+| `cargo test -p ide-editor-view` | Pass |
+| `cargo test -p ide-workbench` | Pass: 170 (the inventory page regenerated once for the commands NF-R15 put in the context menu) |
+| `xvfb-run -a cargo test -p axiom-desktop` | Pass: 138, 4 ignored (the real-tool acceptance tests, as before) |
+| Real window against rust-analyzer (screenshots) | Hints, colours, occurrences, Structure, breadcrumbs and the context menu shown; no lenses from rust-analyzer (limitation) |
+
+### Screenshots
+
+Real window (Xvfb, 1600×1000, glow in software) with real rust-analyzer 1.97 on a small Cargo project: `nf014-structure-breadcrumbs-dark.png`, `nf014-context-menu-dark.png`, `nf014-inlay-hints-dark.png`, `nf014-structure-hints-light.png` in the project files (`unified-ui/`).
 
 ### Pending verification
 
@@ -1198,10 +1213,9 @@ None added. Real windows, screen readers and input methods remain under PV-3, PV
 
 ### Limitations and unverified behaviour
 
-- **Open defect (NF-R14):** with rust-analyzer, inlay hints and code lenses appear only after the first edit once indexing finishes. The server's refresh requests are acknowledged by the language client but not acted on, so an early empty answer stays for that revision. This affects both workbenches. It was found with screenshots against real rust-analyzer and is fixed in the core by the Phase 3 owner.
+- rust-analyzer answers code lenses with an empty list: the language client declares none of the rust-analyzer commands it can carry out. Lenses are verified with the fake server only; the Phase 3 owner is looking into it.
 - Code lenses at the end of the line (see decisions).
 - Go to declaration has no core request.
-- Hierarchy, refactor and source actions are not in the context menu until the registry marks them (NF-R15).
 
 ## Test inventory
 

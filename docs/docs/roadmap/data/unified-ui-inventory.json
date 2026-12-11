@@ -521,7 +521,7 @@
   },
   "language.extract": {
    "native": "working",
-   "native_entry": "palette",
+   "native_entry": "palette, editor context menu",
    "place": "Editor: context menu and keys",
    "package": "NF-014",
    "note": ""
@@ -535,7 +535,7 @@
   },
   "language.fixAll": {
    "native": "working",
-   "native_entry": "palette",
+   "native_entry": "palette, editor context menu",
    "place": "Editor: context menu and keys",
    "package": "NF-014",
    "note": ""
@@ -549,7 +549,7 @@
   },
   "language.formatSelection": {
    "native": "working",
-   "native_entry": "palette",
+   "native_entry": "palette, editor context menu",
    "place": "Editor: context menu and keys",
    "package": "NF-014",
    "note": ""
@@ -570,14 +570,14 @@
   },
   "language.move": {
    "native": "working",
-   "native_entry": "palette",
+   "native_entry": "palette, editor context menu",
    "place": "Editor: context menu and keys",
    "package": "NF-014",
    "note": ""
   },
   "language.organizeImports": {
    "native": "working",
-   "native_entry": "palette",
+   "native_entry": "palette, editor context menu",
    "place": "Editor: context menu and keys",
    "package": "NF-014",
    "note": ""
@@ -591,14 +591,14 @@
   },
   "language.refactor": {
    "native": "working",
-   "native_entry": "palette",
+   "native_entry": "palette, editor context menu",
    "place": "Editor: context menu and keys",
    "package": "NF-014",
    "note": ""
   },
   "language.removeUnusedImports": {
    "native": "working",
-   "native_entry": "palette",
+   "native_entry": "palette, editor context menu",
    "place": "Editor: context menu and keys",
    "package": "NF-014",
    "note": ""
@@ -626,21 +626,21 @@
   },
   "language.showOutgoingCalls": {
    "native": "working",
-   "native_entry": "palette",
+   "native_entry": "palette, editor context menu",
    "place": "Editor: context menu and keys",
    "package": "NF-014",
    "note": ""
   },
   "language.showSubtypes": {
    "native": "working",
-   "native_entry": "palette",
+   "native_entry": "palette, editor context menu",
    "place": "Editor: context menu and keys",
    "package": "NF-014",
    "note": ""
   },
   "language.showSupertypes": {
    "native": "working",
-   "native_entry": "palette",
+   "native_entry": "palette, editor context menu",
    "place": "Editor: context menu and keys",
    "package": "NF-014",
    "note": ""

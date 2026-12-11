@@ -113,24 +113,24 @@ Totals: 161 working, 27 partial, 24 missing.
 | Show Hover | `editor.showHover` | palette, application menu, key | palette, main menu, key | working | Editor: keys | NF-014 |
 | Show Parameter Hints | `editor.signatureHelp` | palette, application menu, key | palette, main menu, key | working | Editor: keys | NF-014 |
 | Trigger Suggestions | `editor.triggerSuggest` | palette, application menu, key | palette, main menu, key | working | Editor: keys | NF-014 |
-| Extract… | `language.extract` | palette | palette, main menu | working | Editor: context menu and keys | NF-014 |
+| Extract… | `language.extract` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
 | Find References | `language.findReferences` | palette, application menu, key, editor context menu | palette, main menu, editor menu, key | working | Editor: context menu and keys | NF-014 |
-| Fix All | `language.fixAll` | palette | palette, main menu | working | Editor: context menu and keys | NF-014 |
+| Fix All | `language.fixAll` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
 | Format Document | `language.formatDocument` | palette, application menu, key, editor context menu | palette, main menu, editor menu, key | working | Editor: context menu and keys | NF-014 |
-| Format Selection | `language.formatSelection` | palette | palette, main menu | working | Editor: context menu and keys | NF-014 |
+| Format Selection | `language.formatSelection` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
 | Go to Implementations | `language.goToImplementations` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
 | Go to Definition | `language.gotoDefinition` | palette, application menu, key, editor context menu | palette, main menu, editor menu, key | working | Editor: context menu and keys | NF-014 |
-| Move… | `language.move` | palette | palette, main menu | working | Editor: context menu and keys | NF-014 |
-| Organize Imports | `language.organizeImports` | palette | palette, main menu | working | Editor: context menu and keys | NF-014 |
+| Move… | `language.move` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
+| Organize Imports | `language.organizeImports` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
 | Quick Fix… | `language.quickFix` | palette, application menu, key, editor context menu | palette, main menu, editor menu, key | working | Editor: context menu and keys | NF-014 |
-| Refactor… | `language.refactor` | palette | palette, main menu | working | Editor: context menu and keys | NF-014 |
-| Remove Unused Imports | `language.removeUnusedImports` | palette | palette, main menu | working | Editor: context menu and keys | NF-014 |
+| Refactor… | `language.refactor` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
+| Remove Unused Imports | `language.removeUnusedImports` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
 | Rename Symbol… | `language.renameSymbol` | palette, application menu, key, editor context menu | palette, main menu, editor menu, key | working | Editor: context menu and keys | NF-014 |
 | Restart Language Servers | `language.restartServers` | palette, application menu | palette, main menu | working | Status bar: language service item; application menu | UI-004 |
 | Show Incoming Calls | `language.showIncomingCalls` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
-| Show Outgoing Calls | `language.showOutgoingCalls` | palette | palette, main menu | working | Editor: context menu and keys | NF-014 |
-| Show Subtypes | `language.showSubtypes` | palette | palette, main menu | working | Editor: context menu and keys | NF-014 |
-| Show Supertypes | `language.showSupertypes` | palette | palette, main menu | working | Editor: context menu and keys | NF-014 |
+| Show Outgoing Calls | `language.showOutgoingCalls` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
+| Show Subtypes | `language.showSubtypes` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
+| Show Supertypes | `language.showSupertypes` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
 | Download Schema | `schema.download` | palette, status bar (Schema: download) | page command (palette) | working | Editor: notice action; Search Everywhere actions | NF-014 |
 
 ### Preferences
