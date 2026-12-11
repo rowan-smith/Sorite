@@ -1396,3 +1396,38 @@ fn tool_windows_shown_hidden_and_resized_keep_the_editor_state() {
     frames(&mut h, 2);
     assert_eq!(active_text(h.state()), text);
 }
+
+#[test]
+fn find_marks_every_match_and_counts_the_selected_one() {
+    let (_dir, mut h) = editor_with("one two one\nthree one\n", "");
+    let theme = ide_workbench::model::tokens::editor_theme(h.state().ide.theme());
+    let mut mark = theme.highlight.0;
+    if mark[3] == 255 {
+        mark[3] = 64;
+    }
+    let marked = |h: &Harness<'static, AxiomApp>| {
+        let s = h.state().editor.scene();
+        s.below
+            .iter()
+            .chain(&s.above)
+            .filter(|r| r.color == mark)
+            .count()
+    };
+    assert_eq!(marked(&h), 0);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::F);
+    frames(&mut h, 2);
+    h.get_by_label("Find").type_text("one");
+    frames(&mut h, 2);
+    assert_eq!(marked(&h), 3, "every match is marked");
+    h.get_by_label("3 found");
+    h.key_press(Key::Enter);
+    frames(&mut h, 2);
+    h.get_by_label("1 of 3");
+    h.key_press(Key::Enter);
+    frames(&mut h, 2);
+    h.get_by_label("2 of 3");
+    // Closing the bar takes the marks away.
+    h.key_press(Key::Escape);
+    frames(&mut h, 2);
+    assert_eq!(marked(&h), 0);
+}
