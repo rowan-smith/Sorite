@@ -53,6 +53,13 @@ type FoldMarks = (u64, Vec<(usize, usize)>, Vec<Range<usize>>);
 /// The gutter mark column of fold markers (after breakpoints and the
 /// debugger's marks).
 const FOLD_COLUMN: u8 = 2;
+
+/// Brackets to mark (chars, sorted) and whether each has a partner.
+type BracketMarks = Rc<Vec<(usize, bool)>>;
+
+/// Carets whose brackets are matched (the first ones; more carets are
+/// edited as usual, without the marks).
+const MAX_BRACKET_CARETS: usize = 64;
 /// The AccessKit id of a text run: its line and the byte it starts at,
 /// so that positions stay valid while the tree changes around them.
 fn run_id(editor: egui::Id, run: &ide_editor_view::A11yLine) -> egui::Id {
@@ -193,6 +200,9 @@ pub struct ViewState {
     changes: Changes,
     /// Caret affinity the core does not keep.
     affinity: doc::Affinity,
+    /// Bracket matches at the carets, for the revision and carets they
+    /// were found at.
+    brackets: Option<(u64, Vec<usize>, BracketMarks)>,
     /// The find bar's matches (char ranges, sorted) and the revision they
     /// were found at; set by the app while the bar is open.
     pub find_matches: Option<(u64, Rc<Vec<Range<usize>>>)>,
@@ -311,6 +321,9 @@ struct Extras {
     snippet: Vec<Range<usize>>,
     /// Find matches (chars, sorted) to mark.
     found: Option<Rc<Vec<Range<usize>>>>,
+    /// Brackets at the carets and their partners (chars, sorted), with
+    /// whether each is matched.
+    brackets: BracketMarks,
     /// Version control change marks, sorted by line, and the colours of
     /// added, modified and deleted lines.
     changes: Vec<ChangeMark>,
@@ -339,6 +352,7 @@ impl Extras {
             guides: None,
             snippet: Vec::new(),
             found: None,
+            brackets: Rc::default(),
             changes: Vec::new(),
             change_colors: [[0; 4]; 3],
             blocks: RefCell::default(),
@@ -483,6 +497,30 @@ impl Source for AppSource<'_> {
                     out.squiggles
                         .push((bytes.start..end, rgba(theme.decoration_color(style))));
                 }
+            }
+        }
+        if !self.extras.brackets.is_empty()
+            && let Some(doc) = self.core.ide.document(self.core.id)
+        {
+            // Matching brackets (and unmatched ones in the error colour).
+            let rope = doc.text.rope();
+            let start = rope.line_to_char(line);
+            let lb = rope.line_to_byte(line);
+            let end_char = rope.byte_to_char(lb + self.core.line_len(line));
+            let b = &self.extras.brackets;
+            let first = b.partition_point(|(c, _)| *c < start);
+            for &(c, matched) in b[first..].iter().take_while(|(c, _)| *c < end_char) {
+                let a = rope.char_to_byte(c) - lb;
+                if a < range.start || a >= range.end {
+                    continue;
+                }
+                let color = if matched {
+                    theme.highlight
+                } else {
+                    theme.error
+                };
+                let fill = tint(rgba(color), 0.4); // not a size: a tint
+                out.backgrounds.push((a..a + 1, fill));
             }
         }
         if let Some(found) = &self.extras.found
@@ -1281,6 +1319,37 @@ pub fn show(
         ctx.request_repaint_after(next);
     }
     state.affinity.note(ide, id, &view);
+    // Brackets at the carets (at most MAX_BRACKET_CARETS), found again
+    // when the text or the carets change.
+    if let Some(d) = ide.document(id) {
+        let rev = d.revision().0;
+        let heads: Vec<usize> = std::iter::once(&d.selection)
+            .chain(&d.secondary_selections)
+            .take(MAX_BRACKET_CARETS)
+            .map(|s| s.head)
+            .collect();
+        let fresh = state
+            .brackets
+            .as_ref()
+            .is_some_and(|(r, h, _)| *r == rev && *h == heads);
+        if !fresh {
+            let mut marks = Vec::new();
+            for &h in &heads {
+                if let Some(m) = ide_workbench::model::brackets::at_caret(ide, id, h) {
+                    marks.push((m.at, m.other.is_some()));
+                    marks.extend(m.other.map(|o| (o, true)));
+                }
+            }
+            marks.sort_unstable();
+            marks.dedup();
+            state.brackets = Some((rev, heads, Rc::new(marks)));
+        }
+        extras.brackets = state
+            .brackets
+            .as_ref()
+            .map(|b| b.2.clone())
+            .unwrap_or_default();
+    }
     extras.snippet = state
         .snippet
         .as_ref()
