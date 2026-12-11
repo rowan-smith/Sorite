@@ -270,6 +270,130 @@ fn view_and_core_never_diverge() {
     }
 }
 
+/// The multi-caret vectors (CodeMirror's results with several carets,
+/// tools/native-frontend/multicaret_vectors.mjs): typed through the view,
+/// every case gives what the core's typing at every caret gives (NF-R12),
+/// text and selections. Where the core and CodeMirror differ, the core's
+/// typing_vectors.rs lists the deliberate differences; here the native
+/// path must add none of its own.
+#[test]
+fn multicaret_vectors_pass_through_the_view_as_the_core_types_them() {
+    use ide_core::text::{Document, EditCommand, EditOptions, IndentUnit, Selection, SelectionSet};
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../apps/desktop-web/tests/typing-vectors-multicaret.json");
+    let vectors: Vec<serde_json::Value> =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    assert!(vectors.len() > 1000);
+    let settings = [
+        ("default", "", EditOptions::default()),
+        (
+            "plain",
+            "[editor]\nauto_indent = false\nauto_close_brackets = false\n",
+            EditOptions::PLAIN,
+        ),
+        (
+            "closeOnly",
+            "[editor]\nauto_indent = false\nauto_close_brackets = true\n",
+            EditOptions {
+                auto_indent: false,
+                auto_close: true,
+                ..EditOptions::default()
+            },
+        ),
+        (
+            "tabs",
+            "[editor]\ninsert_spaces = false\n",
+            EditOptions {
+                indent_unit: IndentUnit::Tab,
+                ..EditOptions::default()
+            },
+        ),
+    ];
+    let (mut checked, mut as_codemirror) = (0, 0);
+    for (name, toml, options) in settings {
+        let mut rig = rig(&format!("multicaret-{name}"), "", toml);
+        let mut view = View::new();
+        for v in vectors.iter().filter(|v| v["options"] == name) {
+            let text = v["text"].as_str().unwrap();
+            rig.act(&mut view, Action::SelectAll, &mut []);
+            rig.act(&mut view, Action::Paste(text.into()), &mut []);
+            assert_eq!(rig.text(), text);
+            let doc0 = Document::from_text(text);
+            let at = |d: &Document, o: &serde_json::Value| {
+                d.checked_utf16_offset_to_char(o.as_u64().unwrap() as usize)
+                    .unwrap()
+            };
+            let ranges: Vec<(usize, usize)> = v["selections"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| (at(&doc0, &r[0]), at(&doc0, &r[1])))
+                .collect();
+            let main = v["main"].as_u64().unwrap() as usize;
+            // The view: the main selection first.
+            let order: Vec<usize> = std::iter::once(main)
+                .chain((0..ranges.len()).filter(|i| *i != main))
+                .collect();
+            view.set_selections(
+                order
+                    .iter()
+                    .map(|i| {
+                        Sel::new(
+                            doc::char_to_pos(&doc0, ranges[*i].0),
+                            doc::char_to_pos(&doc0, ranges[*i].1),
+                        )
+                    })
+                    .collect(),
+            );
+            let (action, command) = match v["command"].as_str().unwrap() {
+                "newline" => (Action::Newline, EditCommand::Newline),
+                "backspace" => (Action::Backspace, EditCommand::Backspace),
+                t => (Action::Text(t.into()), EditCommand::Type(t.into())),
+            };
+            rig.act(&mut view, action, &mut []);
+            // The core typing at every caret, directly.
+            let sel = |r: (usize, usize)| Selection::new(r.0, r.1);
+            let mut set = SelectionSet::new(
+                sel(ranges[main]),
+                order[1..].iter().map(|i| sel(ranges[*i])).collect(),
+            );
+            let mut expected = doc0;
+            expected
+                .execute_each_with(&mut set, command, options)
+                .unwrap();
+            assert_eq!(rig.text(), expected.text(), "{v}");
+            let (ordered, _) = set.ordered();
+            let mut want: Vec<(usize, usize)> =
+                ordered.iter().map(|s| (s.anchor, s.head)).collect();
+            let mut got = rig.chars(&view);
+            want.sort_unstable();
+            got.sort_unstable();
+            assert_eq!(got, want, "{v}");
+            if rig.text() == v["result"].as_str().unwrap() {
+                as_codemirror += 1;
+            }
+            checked += 1;
+        }
+    }
+    assert_eq!(checked, vectors.len());
+    // Phase 3 found 1,548 of 1,650 equal to CodeMirror; the rest are the
+    // differences listed on the limitations page.
+    assert!(
+        as_codemirror >= 1_548,
+        "{as_codemirror} of {checked} as CodeMirror"
+    );
+}
+
+#[test]
+fn backspace_at_several_carets_deletes_a_whole_grapheme_at_each() {
+    let mut rig = rig("graphemes", "e\u{301}\n👍🏽\n", "");
+    let mut view = View::new();
+    view.set_selections(vec![Sel::caret(Pos::new(0, 3)), Sel::caret(Pos::new(1, 8))]);
+    rig.act(&mut view, Action::Backspace, &mut []);
+    assert_eq!(rig.text(), "\n\n");
+    assert_eq!(view.selections().len(), 2);
+}
+
 #[test]
 fn several_carets_edit_as_one_transaction() {
     let mut rig = rig("multi", "aaa\nbbb\nccc\n", "");

@@ -197,12 +197,26 @@
    "package": "UI-005",
    "note": ""
   },
+  "debug.removeAllBreakpoints": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Toolbar: contextual debug controls; Debugger dock",
+   "package": "NF-017",
+   "note": "Phase 3 019 command; the Debugger dock's controls arrive with NF-017"
+  },
   "debug.startOrContinue": {
    "native": "working",
    "native_entry": "palette, application menu, key",
    "place": "Toolbar: Debug",
    "package": "UI-005",
    "note": ""
+  },
+  "debug.stepInstruction": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Toolbar: contextual debug controls; Debugger dock",
+   "package": "NF-017",
+   "note": "Phase 3 019 command; the Debugger dock's controls arrive with NF-017"
   },
   "debug.stepInto": {
    "native": "working",
@@ -231,6 +245,13 @@
    "place": "Toolbar: contextual debug controls; Debugger dock",
    "package": "UI-005",
    "note": ""
+  },
+  "debug.stopAll": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Toolbar: contextual debug controls; Debugger dock",
+   "package": "NF-017",
+   "note": "Phase 3 019 command; the Debugger dock's controls arrive with NF-017"
   },
   "debug.toggleBreakpoint": {
    "native": "working",

@@ -107,18 +107,18 @@ fn combining_marks_and_emoji_sequences_are_one_step() {
             e + 5 + thumb + family
         ]
     );
-    // With several carets the view computes the deletion itself: a whole
-    // grapheme goes.
-    let (mut src, mut sh, mut view) = setup("e\u{301}\n👍🏽\n");
+    // With several carets the core deletes at each one (NF-R12): the view
+    // asks for it (ide-workbench's editing tests check that a whole
+    // grapheme goes at each caret).
+    let (src, mut sh, mut view) = setup("e\u{301}\n👍🏽\n");
     view.set_selections(vec![
         ide_editor_view::Sel::caret(Pos::new(0, 3)),
         ide_editor_view::Sel::caret(Pos::new(1, 8)),
     ]);
-    let Some(Intent::Changes(changes)) = view.act(&mut sh, &src, Action::Backspace) else {
-        panic!("a change set");
-    };
-    src.apply(&changes);
-    assert_eq!(src.text(), "\n\n");
+    assert_eq!(
+        view.act(&mut sh, &src, Action::Backspace),
+        Some(Intent::Backspace)
+    );
 }
 
 #[test]

@@ -1672,30 +1672,21 @@ impl View {
     /// returned for the host to apply to the core.
     pub fn act(&mut self, sh: &mut Shared, src: &dyn Source, action: Action) -> Option<Intent> {
         self.sync(sh, src);
-        let multi = self.sels.len() > 1;
         let intent = match action {
             Action::Text(t) | Action::Commit(t) => {
                 self.preedit = None;
-                if t.is_empty() {
-                    None
-                } else if multi {
-                    self.changes(src, &t, None)
-                } else {
-                    Some(Intent::Type(t))
-                }
+                // At every caret: the core applies its typing rules at each
+                // (NF-R12), as one undo step.
+                (!t.is_empty()).then_some(Intent::Type(t))
             }
             Action::Paste(t) => self.paste(sh, src, t),
-            Action::Newline if multi => self.changes(src, "\n", None),
             Action::Newline => Some(Intent::Newline),
-            Action::Backspace if multi => self.changes(src, "", Some(false)),
             Action::Backspace => Some(Intent::Backspace),
-            Action::Delete if multi => self.changes(src, "", Some(true)),
             Action::Delete => Some(Intent::Delete),
             Action::DeleteWordBack => {
                 self.sels.truncate(1);
                 Some(Intent::DeleteWordBack)
             }
-            Action::Tab if multi => self.changes(src, "\t", None),
             Action::Tab => Some(Intent::Indent),
             Action::Undo => Some(Intent::Undo),
             Action::Redo => Some(Intent::Redo),

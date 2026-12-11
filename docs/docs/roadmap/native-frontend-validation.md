@@ -25,8 +25,9 @@ Evidence for the [native frontend migration](./native-frontend-migration.md) ([A
 | NF-010 | Checkpoint A | Approved by the owner 2026-12-11 (after the checkpoint CI fixes) |
 | NF-011 | Shell: rails, docks, tabs, splits, status bar, palette, quick open, menus | Done (gaps and pending verification listed; ADR 0040 amendment proposed) |
 | NF-012 | Explorer, file operations, local history | Done (real window pending, PV-9) |
-| NF-013 | Editor features and multi-caret correctness | In progress: typing rules at every caret wait for NF-R12 |
-| NF-014 to NF-029 | Views, parity, switch, hardening | Pending |
+| NF-013 | Editor features and multi-caret correctness | Done (real window pending, PV-3, PV-6) |
+| NF-014 | Language features in the editor | In progress |
+| NF-015 to NF-029 | Views, parity, switch, hardening | Pending |
 
 ## Entry format
 
@@ -56,7 +57,7 @@ Changes the native frontend needs in crates owned by the Phase 3 queue (`ide-cor
 |---|---|---|---|---|
 | NF-R1 | `ide-contracts` (test only) | The dependency test of ADR 0050 refuses any `ide-*` library that depends on `ide-core`. `ide-workbench` sits above the core by ADR 0044, with the applications. Add it to an explicit allow-list of frontend-layer crates in `tests/dependencies.rs`; the rule stays for everything below the core | NF-001 | Agreed with the Phase 3 owner; approved by the owner 2026-12-10 (only `ide-workbench`; any new entry needs the owner's approval). Done in NF-001 |
 | NF-R3 | `ide-core` | Mark core invalidations the workbench model needs: (1) `DocumentClosed` when a document closes (`close_document`, a removed folder, a deleted file); the contract variant exists but nothing marks it. (2) An invalidation for toolchain discovery and installs. (3) One for output channels. Until then the workbench forgets tabs of documents it closed itself, and the Development Environment and Output views pull when shown (`events::WITHOUT_EVENTS`) | NF-007 (adapters), NF-016 and NF-023 (views) | Agreed 2026-12-10. (1) Done in the Phase 3 queue's PF-010 commit (a83e919): `close_document` marks it, and the workbench's own-close adapter is gone (`workbench_model` now requires the mark). (2) and (3) done in PF-011 (3603ee7: `Invalidation::Toolchains`, `Output { channel }`, `RegistryKind::OutputChannels`, contract version 1.1). Consumed in NF-011 (7bcf161); the pull-on-show adapters are removed. **Done** |
-| NF-R12 | `ide-core`, `ide-text` | The core's typing rules (auto-indent, closing brackets and quotes, deleting a pair, comment continuation) applied at every selection in one transaction, one undo step, with the WebView editor's behaviour as the reference where it differs from the one-caret rule. Reference: `apps/desktop-web/tests/typing-vectors-multicaret.json` (generated from the WebView's code by `tools/native-frontend/multicaret_vectors.mjs`) | NF-013 | Agreed with the Phase 3 owner 2026-12-11, to land after its 019 stop; the vector file's format was sent to that thread |
+| NF-R12 | `ide-core`, `ide-text` | The core's typing rules (auto-indent, closing brackets and quotes, deleting a pair, comment continuation) applied at every selection in one transaction, one undo step, with the WebView editor's behaviour as the reference where it differs from the one-caret rule. Reference: `apps/desktop-web/tests/typing-vectors-multicaret.json` (generated from the WebView's code by `tools/native-frontend/multicaret_vectors.mjs`) | NF-013 | Landed 2026-12-11 (`phase3(fix)` 89f0a17: `Document::execute_each_with`, `Ide::set_selections`; merged here d0debca). The core's `typing_vectors.rs` checks the vector file with an allow-list of two deliberate differences |
 
 Known future requests, from the specification: typed core events to views (PF-004, consumed by NF-007), presentation registry shapes (PF-010) and execution-target places (PF-006A, consumed by NF-008); terminal snapshot colours and core multi-caret typing rules (backlog candidates recorded in Stage C).
 
@@ -1079,7 +1080,7 @@ PV-9 added (Explorer and Local History in a real window on three systems; the la
 
 ## NF-013: Editor features and multi-caret correctness
 
-The native editor has the WebView editor's editing features. Typing rules at every caret wait for the core change NF-R12; everything else in the package is done. Guide: [editing in the native editor](../guides/editor.md).
+The native editor has the WebView editor's editing features, and several carets type through the core's rules at every caret (NF-R12). Guide: [editing in the native editor](../guides/editor.md).
 
 ### Changed files
 
@@ -1092,7 +1093,7 @@ The native editor has the WebView editor's editing features. Typing rules at eve
 
 ### Decisions
 
-- **Typing rules stay in the core.** The view computes only edits that are not typing rules: line operations, column selection and folds. Line operations reach the core as one replacement with the selections afterwards (`Intent::Replace`), one undo step.
+- **Typing rules stay in the core.** The view computes only edits that are not typing rules: line operations, column selection, folds, and pastes and cuts of several pieces. Typing, Enter, Backspace, Delete and Tab with several carets now reach the core as the same command as with one (`Intent::Type`, `Newline`, ...), after the view's selections are made the core's (`Ide::set_selections`); the core applies its rules at each caret in one undo step (NF-R12). Line operations reach the core as one replacement with the selections afterwards (`Intent::Replace`), one undo step.
 - **Multi-caret reference from the WebView's own code.** The 1,650 cases are generated by running the WebView's `conveniences.ts` and CodeMirror rather than written by hand. The part the WebView does not export is mirrored, and checked against the core's 1,150 single-caret cases. They are in a file of their own: the core's file is regenerated from the core.
 - **Presentation state follows the text through the core's change feed.** Folds, snippet stops and change marks are kept as UTF-16 offsets and moved with `doc::map_offsets`: a start keeps left of an insert at it and an end takes it. When the feed no longer reaches back, they are dropped. The text is never touched.
 - **Caret affinity is the view's.** The core keeps positions only. The view remembers affinity for the last 32 selection sets, so undo and redo get it back, and carets carried through an edit keep theirs.
@@ -1112,7 +1113,7 @@ The native editor has the WebView editor's editing features. Typing rules at eve
 | Format on save and range | `save_formats_first_when_format_on_save_is_on`; Format Document and Format Selection are core commands (inventory) |
 | Gutter: numbers, folds, breakpoints, change marks, annotations | Folds and breakpoints above; `marks_come_from_the_core_and_follow_edits_until_it_diffs_again`; `change_marks_show_beside_lines_changed_since_the_index`. The annotations gutter belongs to NF-019 |
 | Decorations: diagnostics, highlights, inlays, ghost text, lens anchors | Diagnostics and highlights (the core's decorations) and ghost text were drawn before this package (NF-003) and are unchanged. The view draws inlays, which carry the predictions' notes and ghost text today; inlay hints and code lenses come with NF-014, which owns them (its task lists both). Bracket matching added: `brackets_match_around_the_caret_and_skip_strings`, `the_bracket_at_the_caret_and_its_partner_are_marked` |
-| Multi-caret typing rules in the core | **Waiting for NF-R12.** Reference cases: `typing-vectors-multicaret.json` |
+| Multi-caret typing rules in the core | `multicaret_vectors_pass_through_the_view_as_the_core_types_them`: all 1,650 cases typed through the view give exactly the core's result (text and selections); the core's own test lists the two deliberate differences from CodeMirror (102 cases; [limitations](./limitations.md)). `backspace_at_several_carets_deletes_a_whole_grapheme_at_each`; `several_carets_edit_as_one_transaction` |
 | Caret affinity survives undo, redo, external edits | `caret_affinity_survives_undo_redo_and_edits_made_elsewhere` |
 | Column selection and add-caret commands | `alt_drag_selects_a_column_on_every_line`; Ctrl+Alt+Up and Down and Alt+click from NF-003 |
 | Property test: several carets with undo and redo | `several_carets_undo_and_redo_through_the_core` (8 seeds, 120 edits each); `view_and_core_never_diverge` (NF-003) |
@@ -1131,8 +1132,9 @@ Ubuntu 24.04.5 container, Linux 6.18 x86_64, rustc 1.97.0, Node 22.23, Xvfb for 
 |---|---|
 | `cargo fmt --all -- --check`; `cargo clippy -p ide-editor-view -p ide-workbench -p axiom-desktop --all-targets -- -D warnings` | Pass |
 | `cargo test -p ide-editor-view`; `cargo test -p ide-workbench` | Pass |
-| `xvfb-run -a cargo test -p axiom-desktop` | Pass: 131, 4 ignored (the real-tool acceptance tests, as before) |
+| `xvfb-run -a cargo test -p axiom-desktop` | Pass: 131, 4 ignored (the real-tool acceptance tests, as before); again after NF-R12 was merged: same |
 | `node --experimental-strip-types tools/native-frontend/multicaret_vectors.mjs --check` | 1,650 cases up to date; 1,150 single-caret cases agree with the core |
+| `cargo test -p ide-workbench --test editing` (after NF-R12) | Pass: 1,650 of 1,650 multi-caret cases as the core types them; the text equals CodeMirror's in at least 1,548 |
 
 ### Pending verification
 
@@ -1140,7 +1142,7 @@ None added. The editor's features were checked headless (egui_kittest) and are c
 
 ### Limitations and unverified behaviour
 
-- Several carets type plainly until NF-R12 lands (the limitations page says so).
+- With several carets, the core applies its rules at each caret where CodeMirror lets the main caret decide, and Backspace in leading blanks deletes one character (the two differences the core lists).
 - Change marks have no preview, Revert or navigation, and there is no annotations gutter (NF-019).
 - There is no editor context menu yet; Surround With Template… is in the Edit menu and the palette.
 - Fold keys are not in the key map, so they cannot be rebound.
