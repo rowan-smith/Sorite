@@ -40,6 +40,7 @@ pub fn views_for(invalidation: &Invalidation) -> &'static [&'static str] {
         Invalidation::Ai => &["ai"],
         Invalidation::Toolchains => &["toolchains"],
         Invalidation::Notifications => &["notifications"],
+        Invalidation::Extensions | Invalidation::ExtensionSettings { .. } => &["extensions"],
         Invalidation::Output { .. }
         | Invalidation::Registry {
             registry: RegistryKind::OutputChannels,
@@ -80,6 +81,9 @@ pub struct Effects {
     /// one can start (trust, folders, toolchains, tasks) may have changed:
     /// the toolbar's selection and the run status item are read again.
     pub run: bool,
+    /// The installed extensions, their states, grants or settings changed:
+    /// the Extensions view and an open extension settings page read again.
+    pub extensions: bool,
 }
 
 /// Route one drained batch. Bounded by the batch, which the core bounds.
@@ -99,6 +103,7 @@ pub fn route(batch: impl IntoIterator<Item = Invalidation>, views: &mut ViewSet)
                 fx.notifications = true;
                 fx.projects = true;
                 fx.run = true;
+                fx.extensions = true;
                 views.invalidate_all();
             }
             Invalidation::Registry {
@@ -108,9 +113,12 @@ pub fn route(batch: impl IntoIterator<Item = Invalidation>, views: &mut ViewSet)
                 registry: RegistryKind::Presentation,
             }
             | Invalidation::Presentation => fx.presentation = true,
-            Invalidation::Language { .. }
-            | Invalidation::Target { .. }
-            | Invalidation::Extensions => fx.status = true,
+            Invalidation::Language { .. } | Invalidation::Target { .. } => fx.status = true,
+            Invalidation::Extensions => {
+                fx.status = true;
+                fx.extensions = true;
+            }
+            Invalidation::ExtensionSettings { .. } => fx.extensions = true,
             Invalidation::Notifications => fx.notifications = true,
             Invalidation::Tasks => {
                 fx.projects = true;
@@ -119,7 +127,10 @@ pub fn route(batch: impl IntoIterator<Item = Invalidation>, views: &mut ViewSet)
             Invalidation::RunConfigurations
             | Invalidation::Toolchains
             | Invalidation::Roots
-            | Invalidation::Permissions { .. } => fx.run = true,
+            | Invalidation::Permissions { .. } => {
+                fx.run = true;
+                fx.extensions = true;
+            }
             Invalidation::Document { doc, revision } => fx.documents.push((doc, revision)),
             Invalidation::DocumentClosed { doc } => fx.closed.push(doc),
             Invalidation::Semantics { doc } => fx.semantics.push(doc),
@@ -204,6 +215,7 @@ mod tests {
             Invalidation::Semantics { doc: DocumentId(1) },
             Invalidation::Toolchains,
             Invalidation::Notifications,
+            Invalidation::Extensions,
             Invalidation::Output {
                 channel: "notices".into(),
             },

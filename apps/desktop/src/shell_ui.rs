@@ -49,6 +49,7 @@ pub(super) const NATIVE_VIEWS: &[&str] = &[
     "output",
     "notifications",
     "outline",
+    "extensions",
 ];
 
 /// A tab being dragged: its group and document.
@@ -211,6 +212,9 @@ enum ViewAction {
     CloseDock(Dock),
     /// Put a view on its activity bar or take it off.
     Bar(&'static str, bool),
+    /// A crumb of a tool window's frame header: show the page at that
+    /// depth (0 is the view's own root page).
+    Back(&'static str, usize),
 }
 
 impl AxiomApp {
@@ -438,12 +442,15 @@ impl AxiomApp {
                         }
                     } else {
                         let own = s.id == "explorer";
+                        let crumbs = self.frame_crumbs(s.id);
                         let mut tools = |ui: &mut egui::Ui, part: HeaderPart| {
                             if own {
                                 self.explorer_tools(ui, part);
                             }
                         };
-                        if let Some(a) = view_header(ui, s.id, dock, own, &mut tools) {
+                        if let Some(a) =
+                            view_header(ui, s.id, dock, own, crumbs.as_deref(), &mut tools)
+                        {
                             actions.push(a);
                         }
                     }
@@ -522,6 +529,7 @@ impl AxiomApp {
             ViewAction::Reorder(id, delta) => self.shell.reorder_view(id, delta, avail),
             ViewAction::Hide(id) => self.hide_view(id),
             ViewAction::Bar(id, on) => self.shell.set_on_bar(id, on),
+            ViewAction::Back(id, depth) => self.frame_back(id, depth),
             ViewAction::CloseDock(dock) => self.shell.change_layout(|l| match dock {
                 Dock::Left => l.sidebar_visible = false,
                 Dock::Right => l.right_visible = false,
@@ -550,6 +558,7 @@ impl AxiomApp {
             "history" => self.history_view(ui),
             "notifications" => self.notifications_view(ui),
             "outline" => self.structure_view(ui),
+            "extensions" => self.extensions_view(ui),
             _ => {
                 ui.weak("This view is not available in the native workbench yet.");
             }
@@ -1875,11 +1884,12 @@ fn view_header(
     id: &'static str,
     dock: Dock,
     own_toolbar: bool,
+    crumbs: Option<&[ide_workbench::model::frames::Crumb]>,
     tools: &mut dyn FnMut(&mut egui::Ui, HeaderPart),
 ) -> Option<ViewAction> {
     let title = views::view_def(id).map_or(id, |v| v.title);
     let mut action = None;
-    components::tool_window_header(ui, title, |ui| {
+    let toolbar = |ui: &mut egui::Ui| {
         // A view with its own toolbar has Close in its menu, as in the
         // prototype, so the toolbar fits the default width.
         if !own_toolbar && icons::button(ui, Icon::Close, "Close side bar").clicked() {
@@ -1901,7 +1911,18 @@ fn view_header(
             }
         });
         tools(ui, HeaderPart::Toolbar);
-    });
+    };
+    // A page shown over the view's own (frame replacement): the
+    // breadcrumb names the way back in place of the title.
+    match crumbs {
+        Some(crumbs) if crumbs.len() > 1 => {
+            let (back, ()) = components::frame_header(ui, crumbs, toolbar);
+            if let Some(depth) = back {
+                action = Some(ViewAction::Back(id, depth));
+            }
+        }
+        _ => components::tool_window_header(ui, title, toolbar),
+    }
     action
 }
 

@@ -541,6 +541,53 @@ fn the_shell_scene_in_both_themes() {
     }
 }
 
+/// The Extensions tool window (EM-005) in both themes as a scene summary:
+/// the list filtered to the rainbow extensions, and Rainbow Brackets'
+/// settings shown in its frame. After an intended change:
+/// `UPDATE_SNAPSHOTS=1 xvfb-run -a cargo test -p axiom-desktop shell::the_extensions_scene`.
+#[test]
+fn the_extensions_scene_in_both_themes() {
+    for theme in ["dark", "light"] {
+        for page in ["list", "settings"] {
+            let ws = workspace().settings(&format!("theme = \"builtin.{theme}\"\n"));
+            let mut h = opened(&ws);
+            command(&mut h, "extensions.manage");
+            h.state_mut().extensions.set_query("rainbow");
+            frames(&mut h, 3);
+            if page == "settings" {
+                let app = h.state_mut();
+                app.extensions
+                    .open_settings(&app.ide, "sorite.rainbow-brackets");
+                frames(&mut h, 4);
+            }
+            // How labels wrap and truncate is left out (their text is in
+            // the label itself): only the tree, roles, names and fills.
+            let scene: String = scene_summary(&h, &ws)
+                .lines()
+                .filter(|l| !l.trim_start().starts_with("TextRun "))
+                .map(|l| format!("{l}\n"))
+                .collect();
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("snapshots")
+                .join(format!("extensions-{theme}-{page}.scene"));
+            if std::env::var_os("UPDATE_SNAPSHOTS").is_some() {
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(&path, &scene).unwrap();
+                continue;
+            }
+            let expected = std::fs::read_to_string(&path).unwrap_or_else(|e| {
+                panic!("{}: {e}; write it with UPDATE_SNAPSHOTS=1", path.display())
+            });
+            if let Err(diff) = super::kit::compare_scenes(&expected, &scene) {
+                panic!(
+                    "the {theme} extensions {page} differs from {}:\n{diff}",
+                    path.display()
+                );
+            }
+        }
+    }
+}
+
 fn scene_summary(h: &Harness<'static, AxiomApp>, ws: &Workspace) -> String {
     let root_name = ws.root.file_name().unwrap().to_string_lossy().into_owned();
     // The AI view names the settings file, in a temporary folder.

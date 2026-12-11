@@ -53,4 +53,4 @@ The three languages are tested end to end through the desktop application on **L
 
 ## A mixed folder
 
-One folder can hold all three languages. Each project gets its own server, started with its first open file and stopped about 30 seconds after its last file closes (the [profile](../architecture/profiles.md) sets this). **Run Build Task** (Ctrl+Shift+B) and **Run Test Task** (Run menu or command palette) run the task of the project that contains the active file. Disabling a language's extension in **View → Manage Extensions** stops only its server.
+One folder can hold all three languages. Each project gets its own server, started with its first open file and stopped about 30 seconds after its last file closes (the [profile](../architecture/profiles.md) sets this). **Run Build Task** (Ctrl+Shift+B) and **Run Test Task** (Run menu or command palette) run the task of the project that contains the active file. Disabling a language's extension in the [Extensions](extensions.md) tool window (**Manage Extensions**) stops only its server.

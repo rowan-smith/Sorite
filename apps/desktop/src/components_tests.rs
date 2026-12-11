@@ -53,7 +53,7 @@ fn harness(width: f32, ppp: f32, dark: bool) -> Harness<'static, State> {
         )
 }
 
-fn steps(h: &mut Harness<'static, State>, n: usize) {
+fn steps<S>(h: &mut Harness<'static, S>, n: usize) {
     for _ in 0..n {
         h.step();
     }
@@ -301,4 +301,72 @@ fn the_gallery_scene_in_both_themes_and_two_scales() {
             }
         }
     }
+}
+
+/// Frame replacement is a shared component (EM-005): a second tool window
+/// (a Run window showing one task's output over its list) uses the same
+/// stack and header as the Extensions view. Crumbs are links a pointer or
+/// the keyboard follows; the current page is not a link.
+#[test]
+fn a_second_tool_window_replaces_its_frame_and_goes_back_by_breadcrumb() {
+    use ide_workbench::model::frames::FrameStack;
+    struct Run {
+        frames: FrameStack<&'static str>,
+        shown: Vec<String>,
+    }
+    let mut frames = FrameStack::new("Run");
+    frames.push("build", vec!["cargo build".into(), "Output".into()]);
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(260.0, 200.0))
+        .build_ui_state(
+            |ui, s: &mut Run| {
+                let crumbs = s.frames.breadcrumb();
+                let (back, ()) = crate::components::frame_header(ui, &crumbs, |ui| {
+                    let _ = ui.button("Stop");
+                });
+                if let Some(depth) = back {
+                    s.frames.back_to(depth);
+                }
+                s.shown = s.frames.breadcrumb().into_iter().map(|c| c.text).collect();
+                ui.label(match s.frames.current() {
+                    Some(page) => format!("Page {page}"),
+                    None => "Task list".into(),
+                });
+            },
+            Run {
+                frames,
+                shown: Vec::new(),
+            },
+        );
+    steps(&mut h, 2);
+    assert_eq!(h.state().shown, ["Run", "cargo build", "Output"]);
+    assert_eq!(
+        h.get_by_label("Back to Run").accesskit_node().role(),
+        Role::Link
+    );
+    assert_eq!(
+        h.get_by_label("Output").accesskit_node().role(),
+        Role::Label
+    );
+    h.get_by_label("Page build");
+    assert_every_control_named(h.root().accesskit_node());
+
+    // The keyboard: Tab to the first crumb, Enter follows it.
+    h.key_press(Key::Tab);
+    steps(&mut h, 1);
+    assert!(h.get_by_label("Back to Run").is_focused());
+    h.key_press(Key::Enter);
+    steps(&mut h, 2);
+    assert_eq!(h.state().shown, ["Run"]);
+    h.get_by_label("Task list");
+    assert!(h.query_by_label("Back to Run").is_none());
+
+    // A pointer follows a crumb too.
+    h.state_mut()
+        .frames
+        .push("build", vec!["cargo build".into(), "Output".into()]);
+    steps(&mut h, 2);
+    h.get_by_label("Back to Run").click();
+    steps(&mut h, 2);
+    assert_eq!(h.state().shown, ["Run"]);
 }

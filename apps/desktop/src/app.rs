@@ -9,7 +9,6 @@ use ide_ai::commands::AiCommand;
 use ide_core::commands::ids;
 use ide_core::config::ConfigPaths;
 use ide_core::documents::{DiskState, DocumentId, ExternalVersion, SaveError};
-use ide_core::extensions::ExtensionState;
 use ide_core::keybindings::KeyChord;
 use ide_core::metrics::{ProcessTreeMemory, process_tree_memory};
 use ide_core::{CommandOutcome, Ide, IdeEvent, IdeOptions, Notice, OpenRequest};
@@ -150,7 +149,6 @@ enum Dialog {
         destinations: Vec<String>,
         then: Option<ide_ai::commands::AiCommand>,
     },
-    Extensions,
     /// The development environment as a plain list (013D; the WebView
     /// has the full view): rebuilt when the toolchain state changes.
     DevEnvironment {
@@ -234,6 +232,8 @@ pub struct AxiomApp {
     run: ide_workbench::model::run::RunControls,
     /// The run configuration selection and status, read on change.
     run_cache: run_configs_ui::RunCache,
+    /// The Extensions tool window (EM-005).
+    extensions: ide_workbench::model::extensions::Pane,
     /// Start again once the window has closed (Restart Sorite).
     restart: bool,
     /// A toolbar popup its command asked to open (a key, the palette).
@@ -322,6 +322,7 @@ impl AxiomApp {
             keymap: Default::default(),
             run: Default::default(),
             run_cache: Default::default(),
+            extensions: Default::default(),
             restart: false,
             toolbar_open: None,
             vcs_pending: Vec::new(),
@@ -1112,7 +1113,7 @@ impl AxiomApp {
                 }
             }
             ids::AI_STOP_INLINE => self.stop_inline(),
-            ids::MANAGE_EXTENSIONS => self.dialog = Some(Dialog::Extensions),
+            ids::MANAGE_EXTENSIONS => self.show_view("extensions"),
             _ => match self.ide.execute_command(id, self.active()) {
                 Ok(CommandOutcome::Done) => {
                     if let Some(doc) = self.active() {
@@ -1331,6 +1332,9 @@ impl AxiomApp {
         }
         if fx.run {
             self.run_cache.stale();
+        }
+        if fx.extensions {
+            self.extensions.stale();
         }
         for (doc, view) in &mut self.views {
             if fx
@@ -3257,82 +3261,6 @@ impl AxiomApp {
                     next = Some(Dialog::AllowDebugger { destinations, then });
                 }
             }
-            Dialog::Extensions => {
-                let mut toggle = None;
-                modal.show(ctx, |ui| {
-                    ui.set_width(crate::style::sizes(ui.ctx()).dialog);
-                    ui.heading("Extensions");
-                    ui.label(format!(
-                        "User extensions are read from {}",
-                        self.ide.config_paths().extensions().display()
-                    ));
-                    ui.separator();
-                    for record in self.ide.extensions().records() {
-                        ui.horizontal(|ui| {
-                            let name = record
-                                .manifest
-                                .as_ref()
-                                .map_or(record.id.as_str(), |m| m.name.as_str());
-                            let version = record
-                                .manifest
-                                .as_ref()
-                                .map(|m| m.version.clone())
-                                .unwrap_or_default();
-                            match &record.state {
-                                ExtensionState::Enabled
-                                | ExtensionState::Disabled
-                                | ExtensionState::MissingDependency(_)
-                                | ExtensionState::NeedsConsent(_)
-                                | ExtensionState::Conflict(_) => {
-                                    // A waiting extension is on; it activates
-                                    // once what it requires is enabled.
-                                    let mut enabled = record.state != ExtensionState::Disabled;
-                                    if ui
-                                        .checkbox(&mut enabled, format!("{name} {version}"))
-                                        .changed()
-                                    {
-                                        toggle = Some((record.id.clone(), enabled));
-                                    }
-                                    ui.weak(&record.id);
-                                    match &record.state {
-                                        ExtensionState::MissingDependency(reason)
-                                        | ExtensionState::Conflict(reason) => {
-                                            ui.colored_label(ui.visuals().warn_fg_color, reason);
-                                        }
-                                        ExtensionState::NeedsConsent(missing) => {
-                                            ui.colored_label(
-                                                ui.visuals().warn_fg_color,
-                                                format!(
-                                                    "Asks for {}; approve it in the main (WebView) frontend",
-                                                    missing.join(", ")
-                                                ),
-                                            );
-                                        }
-                                        _ => {}
-                                    }
-                                }
-                                ExtensionState::Incompatible(reason)
-                                | ExtensionState::Invalid(reason) => {
-                                    ui.label(format!("{name} {version}"));
-                                    ui.colored_label(ui.visuals().warn_fg_color, reason);
-                                }
-                            }
-                        });
-                    }
-                    ui.separator();
-                    if ui.button("Close").clicked() {
-                        keep_open = false;
-                    }
-                });
-                if let Some((id, enabled)) = toggle
-                    && let Err(err) = self.ide.set_extension_enabled(&id, enabled)
-                {
-                    self.notify(Notice::Error(err));
-                }
-                if keep_open && !escape {
-                    next = Some(Dialog::Extensions);
-                }
-            }
             Dialog::DevEnvironment { version, mut lines } => {
                 let now = self.ide.toolchains_version();
                 if now != version {
@@ -3667,6 +3595,9 @@ mod toolbar_ui;
 
 #[path = "run_configs_ui.rs"]
 mod run_configs_ui;
+
+#[path = "extensions_ui.rs"]
+mod extensions_ui;
 
 #[path = "notifications_ui.rs"]
 mod notifications_ui;

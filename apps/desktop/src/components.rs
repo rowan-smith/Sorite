@@ -130,6 +130,133 @@ pub fn tool_window_header<R>(
     .inner
 }
 
+/// The header of a tool window showing a page over its root (frame
+/// replacement, a shared component): the breadcrumb in place of the
+/// title, then the toolbar on the right. Every crumb but the current page
+/// is a link (Tab reaches it, Enter or Space chooses it); returns the
+/// depth chosen, if any, and the toolbar's result.
+pub fn frame_header<R>(
+    ui: &mut egui::Ui,
+    crumbs: &[ide_workbench::model::frames::Crumb],
+    toolbar: impl FnOnce(&mut egui::Ui) -> R,
+) -> (Option<usize>, R) {
+    let t = style::tokens(ui.ctx());
+    let c = style::colors(ui.ctx());
+    let height = t.sizes.panel_header;
+    let mut chosen = None;
+    let inner = ui
+        .allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), height),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                // The crumbs first (reading and Tab order), in the room the
+                // toolbar left last frame, each truncated to its share;
+                // then the toolbar on the right.
+                let measured = ui.scope_id().with("sorite-frame-header-toolbar");
+                let toolbar_width = ui
+                    .ctx()
+                    .data(|d| d.get_temp::<f32>(measured))
+                    .unwrap_or(0.0);
+                let room = (ui.available_width() - toolbar_width - t.spacing.s).max(0.0);
+                {
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(room, height),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.spacing_mut().item_spacing.x = t.spacing.xs;
+                            let chevron = t.sizes.icon * t.text.small / t.text.ui;
+                            // Natural widths; when they do not fit, the
+                            // crumbs between the first and the current one
+                            // give up room first, then those two.
+                            let font = egui::TextStyle::Body.resolve(ui.style());
+                            let mut widths: Vec<f32> = crumbs
+                                .iter()
+                                .map(|c| {
+                                    ui.fonts_mut(|f| {
+                                        f.layout_no_wrap(
+                                            c.text.clone(),
+                                            font.clone(),
+                                            egui::Color32::WHITE, // not a size: measuring only
+                                        )
+                                        .size()
+                                        .x
+                                    }) + t.spacing.xs
+                                })
+                                .collect();
+                            let gaps = crumbs.len().saturating_sub(1) as f32
+                                * (chevron + 2.0 * t.spacing.xs);
+                            let mut over = widths.iter().sum::<f32>() + gaps - room;
+                            let n = widths.len();
+                            let order: Vec<usize> =
+                                (1..n.saturating_sub(1)).chain([0, n - 1]).collect();
+                            for i in order {
+                                if over <= 0.0 {
+                                    break;
+                                }
+                                let give = (widths[i] - chevron).max(0.0).min(over);
+                                widths[i] -= give;
+                                over -= give;
+                            }
+                            for (i, crumb) in crumbs.iter().enumerate() {
+                                if i > 0 {
+                                    let (at, _) = ui.allocate_exact_size(
+                                        egui::vec2(chevron, chevron),
+                                        Sense::hover(),
+                                    );
+                                    icons::paint(ui.painter(), at, Icon::Chevron, c.muted);
+                                }
+                                let text = if crumb.current {
+                                    egui::RichText::new(&crumb.text).strong()
+                                } else {
+                                    egui::RichText::new(&crumb.text).color(c.muted)
+                                };
+                                let label = egui::Label::new(text).truncate();
+                                let label = if crumb.current {
+                                    label
+                                } else {
+                                    label.sense(Sense::click())
+                                };
+                                let r = ui
+                                    .allocate_ui(egui::vec2(widths[i], height), |ui| ui.add(label))
+                                    .inner;
+                                if crumb.current {
+                                    let name = crumb.text.clone();
+                                    r.widget_info(|| WidgetInfo::labeled(Role::Label, true, &name));
+                                } else {
+                                    let name = format!("Back to {}", crumb.text);
+                                    r.widget_info(|| WidgetInfo::labeled(Role::Link, true, &name));
+                                    focus_ring(ui, r.rect, &r);
+                                    let keyed = r.has_focus()
+                                        && ui.input_mut(|i| {
+                                            i.consume_key(Modifiers::NONE, Key::Enter)
+                                                || i.consume_key(Modifiers::NONE, Key::Space)
+                                        });
+                                    if r.clicked() || keyed {
+                                        chosen = Some(crumb.depth);
+                                    }
+                                }
+                            }
+                        },
+                    );
+                }
+                let (inner, used) = ui
+                    .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let inner = toolbar(ui);
+                        (inner, ui.min_rect().width())
+                    })
+                    .inner;
+                if (used - toolbar_width).abs() > 0.5 {
+                    ui.ctx().data_mut(|d| d.insert_temp(measured, used));
+                    ui.ctx()
+                        .request_discard("the frame header's toolbar width changed");
+                }
+                inner
+            },
+        )
+        .inner;
+    (chosen, inner)
+}
+
 /// An icon toggle (match case, pin, filter): a toggle button to a screen
 /// reader. Returns the response; `on` flips on click or Space.
 pub fn icon_toggle(ui: &mut egui::Ui, icon: Icon, name: &str, on: &mut bool) -> egui::Response {

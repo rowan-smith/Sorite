@@ -73,6 +73,7 @@ pub const VIEWS: &[ViewDef] = &[
     view("search", "Search", Dock::Left, true),
     view("history", "Local History", Dock::Left, false),
     view("toolchains", "Development Environment", Dock::Left, false),
+    view("extensions", "Extensions", Dock::Left, false),
     view("ai", "AI Assistant", Dock::Right, true),
     view("notifications", "Notifications", Dock::Right, true),
     view("outline", "Structure", Dock::Right, true),
@@ -88,8 +89,9 @@ pub const VIEWS: &[ViewDef] = &[
 /// Views of the native window itself, which the core's presentation
 /// registry does not list (the WebView workbench has none of them): always
 /// offered. The notification centre (UI-006) reads the core's notification
-/// service but is the window's own tool window.
-pub const WINDOW_VIEWS: &[&str] = &["notifications"];
+/// service but is the window's own tool window; so is the Extensions view
+/// (EM-005), over the core's extension view model.
+pub const WINDOW_VIEWS: &[&str] = &["notifications", "extensions"];
 
 /// The native shell's first layout (U4 sizes; the bottom dock opens on
 /// Problems). Used when a workspace has no layout of its own yet, that is
@@ -469,7 +471,7 @@ mod tests {
         let l = base();
         assert_eq!(
             ids(views_in(&l, Dock::Left, &all)),
-            ["explorer", "search", "history", "toolchains"]
+            ["explorer", "search", "history", "toolchains", "extensions"]
         );
         assert_eq!(
             ids(views_in(&l, Dock::Right, &all)),
@@ -533,7 +535,7 @@ mod tests {
         assert!(reorder_view(&mut l, "search", -1, &all));
         assert_eq!(
             ids(views_in(&l, Dock::Left, &all)),
-            ["search", "explorer", "history", "toolchains"]
+            ["search", "explorer", "history", "toolchains", "extensions"]
         );
         assert!(reorder_view(&mut l, "output", -1, &all));
         assert_eq!(

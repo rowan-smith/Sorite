@@ -23,6 +23,7 @@ module.exports = {
         'guides/toolbar',
         'guides/editor',
         'guides/editor-appearance',
+        'guides/extensions',
         'guides/project-tool-window',
         'guides/search-and-problems',
         'guides/notifications',

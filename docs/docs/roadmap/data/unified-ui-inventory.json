@@ -451,10 +451,10 @@
   },
   "extensions.manage": {
    "native": "working",
-   "native_entry": "palette, application menu",
-   "place": "Settings: Extensions",
-   "package": "NF-022",
-   "note": ""
+   "native_entry": "palette, application menu, toolbar settings menu",
+   "place": "Extensions tool window (left dock)",
+   "package": "EM-005",
+   "note": "Shows the Extensions tool window; the Settings page link arrives with the native Settings dialog (NF-023)"
   },
   "file.close": {
    "native": "working",
@@ -1287,10 +1287,10 @@
    "native_entry": ""
   },
   "Extensions": {
-   "native": "partial",
-   "place": "Settings: Extensions",
-   "package": "NF-022",
-   "note": "The egui app's own dialog",
+   "native": "working",
+   "place": "Extensions tool window (left dock)",
+   "package": "EM-005",
+   "note": "List with query, chips, pickers and sort; details; native consent prompt; settings in the same frame (Extensions > Name > Settings)",
    "native_entry": ""
   },
   "FindBar": {

@@ -522,7 +522,7 @@ fn environment(ui: &mut egui::Ui, env: &mut Vec<EnvRow>, secrets: &[String]) {
                         ui.add(
                             egui::TextEdit::singleline(&mut row.name)
                                 .hint_text("NAME")
-                                .desired_width(s.field_narrow * 0.6),
+                                .desired_width(s.field_narrow * 0.6), // not a size: a share of the narrow field
                         ),
                         &format!("Variable {} name", i + 1),
                     );
@@ -544,7 +544,7 @@ fn environment(ui: &mut egui::Ui, env: &mut Vec<EnvRow>, secrets: &[String]) {
                             egui::TextEdit::singleline(&mut row.value)
                                 .password(row.secret)
                                 .hint_text(hint)
-                                .desired_width(s.field_narrow * 0.8),
+                                .desired_width(s.field_narrow * 0.8), // not a size: a share of the narrow field
                         ),
                         &format!("Variable {} value", i + 1),
                     );
@@ -604,7 +604,7 @@ fn choice(
     );
     let r = egui::ComboBox::from_id_salt(salt)
         .selected_text(shown)
-        .width(style::sizes(ui.ctx()).field_narrow * 1.2)
+        .width(style::sizes(ui.ctx()).field_narrow * 1.2) // not a size: a share of the narrow field
         .show_ui(ui, |ui| {
             for (id, text) in choices {
                 ui.selectable_value(value, id.clone(), text);
@@ -681,7 +681,7 @@ fn compound(ui: &mut egui::Ui, rows: &mut Vec<ComponentRow>, choices: &[(String,
                         named(
                             ui.add(
                                 egui::TextEdit::singleline(&mut row.ready_value)
-                                    .desired_width(style::sizes(ui.ctx()).field_narrow * 0.6),
+                                    .desired_width(style::sizes(ui.ctx()).field_narrow * 0.6), // not a size: a share of the narrow field
                             ),
                             &format!("Component {} readiness", i + 1),
                         );

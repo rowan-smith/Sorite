@@ -10,7 +10,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 **Native state:** *working* means the native application reaches it from the model or the core; *partial* means it is reached but drawn by the egui application's own older view or only part of it is there; *missing* means the native application has no entry point yet. Every registered command is also reached from the command palette, which becomes Search Everywhere's actions (UI-005).
 
-Totals: 173 working, 18 partial, 25 missing.
+Totals: 174 working, 17 partial, 25 missing.
 
 ## Commands
 
@@ -78,7 +78,7 @@ Totals: 173 working, 18 partial, 25 missing.
 
 | Command | Id | Native today | WebView today | State | Unified place | Package |
 |---|---|---|---|---|---|---|
-| Manage Extensions | `extensions.manage` | palette, application menu | palette, main menu | working | Settings: Extensions | NF-022 |
+| Manage Extensions | `extensions.manage` | palette, application menu, toolbar settings menu | palette, main menu | working | Extensions tool window (left dock) | EM-005 |
 
 ### File
 
@@ -300,7 +300,7 @@ Totals: 173 working, 18 partial, 25 missing.
 | `DeclarativeView` | A contributed view drawn by the page's own components from a capability's data (PF-010). | missing | Tool window drawn from a capability's data | NF-022 |  |
 | `DiffView` | Read-only comparisons, side by side or unified. | partial | Editor workspace: diff tab | NF-019 | Native compare dialog for disk and local-history copies only |
 | `Explorer` | The explorer: the core's file tree, read one folder at a time when it is expanded (`list_folder`). | working | Project tool window | UI-007 | NF-012; three views and Follow Active File in UI-007 |
-| `Extensions` | Extension management, as in the egui app: the installed extensions with an enable switch (persisted; contributions are rebuilt by the core). | partial | Settings: Extensions | NF-022 | The egui app's own dialog |
+| `Extensions` | Extension management, as in the egui app: the installed extensions with an enable switch (persisted; contributions are rebuilt by the core). | working | Extensions tool window (left dock) | EM-005 | List with query, chips, pickers and sort; details; native consent prompt; settings in the same frame (Extensions > Name > Settings) |
 | `FindBar` | Find and replace in the active document, through the core's search (the same matching as the egui editor). | partial | Editor: find bar | NF-013 | The egui app's own find bar |
 | `HistoryPanel` | Local history and recent file operations (Phase 3 task 004). | working | Left bar, registered: Local history | UI-007 | NF-012 |
 | `Locations` | Definitions and references from the core's language services. | partial | Bottom dock: usages | NF-014 | The egui app's own list; not converted in NF-014 (found at NF-018) |
