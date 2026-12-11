@@ -440,6 +440,16 @@ fn open_locals(h: &mut H) {
     if session.children(reference).is_none() {
         let name = session.scopes()[0].name.clone();
         frames(h, 2);
+        // A transient notification (bottom right, a few seconds) can lie
+        // over the row; a person would dismiss it or wait for it to go.
+        let row = h.get_by_label(&name).rect().center();
+        if h.ctx
+            .layer_id_at(row)
+            .is_some_and(|l| l.order != egui::Order::Background)
+        {
+            h.state_mut().toasts.clear();
+            frames(h, 2);
+        }
         h.get_by_label(&name).click();
     }
     wait_for(h, "locals", STEP, |app| {
