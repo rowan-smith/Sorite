@@ -28,7 +28,8 @@
 //!   does not exist;
 //! - `--semantic` advertises and answers completion, hover, signature help,
 //!   references, formatting, rename and code actions (see `semantic.rs`);
-//! - `--delay <method>=<ms>` (repeatable) answers that method after a delay;
+//! - `--delay <method>=<ms>` (repeatable) answers that method (a semantic
+//!   request or `workspace/executeCommand`) after a delay;
 //! - a document containing `PUBLISH_OTHER` also gets a warning published for
 //!   `other.rs` in the same folder, which the client never opened.
 //! - `workspace/executeCommand`: `fake.echo` answers its arguments;
@@ -157,6 +158,9 @@ fn main() {
                         })
                     }
                     "workspace/executeCommand" => {
+                        if let Some(delay) = delays.get("workspace/executeCommand") {
+                            std::thread::sleep(*delay);
+                        }
                         let params = &request.params;
                         let arguments = params["arguments"].as_array().cloned().unwrap_or_default();
                         match params["command"].as_str().unwrap_or_default() {

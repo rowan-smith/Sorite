@@ -58,6 +58,9 @@ pub struct ResourcePolicy {
     pub restart_backoff: Duration,
     pub init_timeout: Duration,
     pub request_timeout: Duration,
+    /// `workspace/executeCommand` requests, which can wait for a project
+    /// import (JDT LS starting a debug session on a cold workspace).
+    pub command_timeout: Duration,
     pub shutdown_timeout: Duration,
     /// Queue and message limits of each connection.
     pub transport: TransportLimits,
@@ -74,6 +77,14 @@ pub struct ResourcePolicy {
 }
 
 impl ResourcePolicy {
+    /// How long a request of `kind` may wait for its answer.
+    pub fn timeout_for(&self, kind: &PendingKind) -> Duration {
+        match kind {
+            PendingKind::Command { .. } => self.command_timeout.max(self.request_timeout),
+            _ => self.request_timeout,
+        }
+    }
+
     /// The shared supervised-service policy with this policy's restart
     /// limits ([`ServicePolicy::LANGUAGE_SERVER`] by default).
     pub fn service_policy(&self) -> ServicePolicy {
@@ -94,6 +105,7 @@ impl Default for ResourcePolicy {
             restart_backoff: Duration::from_secs(2),
             init_timeout: Duration::from_secs(60),
             request_timeout: Duration::from_secs(10),
+            command_timeout: Duration::from_secs(60),
             shutdown_timeout: Duration::from_secs(2),
             transport: TransportLimits::default(),
             max_inbound_bytes: 256 * 1024 * 1024,
@@ -1039,8 +1051,7 @@ impl LanguageServiceManager {
         let requests = self.services.values().filter_map(|s| {
             s.client
                 .as_ref()
-                .and_then(LspClient::oldest_pending)
-                .map(|sent| sent + self.policy.request_timeout)
+                .and_then(|c| c.next_expiry(|kind| self.policy.timeout_for(kind)))
         });
         lifecycle.chain(requests).min()
     }
@@ -1595,7 +1606,7 @@ impl LanguageServiceManager {
                 _ => {}
             }
             if let Some(client) = &service.client {
-                for (_, kind) in client.take_expired(now, policy.request_timeout) {
+                for (_, kind) in client.take_expired(now, |kind| policy.timeout_for(kind)) {
                     events.extend(unanswered(
                         key,
                         kind,
