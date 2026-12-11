@@ -607,6 +607,8 @@ pub struct CommandRegistry {
     /// Keyed by [`CommandSource::label`], at most
     /// [`MAX_COUNTED_ORIGINS`] + 1 entries.
     counters: BTreeMap<String, OriginCounters>,
+    /// Base keymaps the enabled extensions contribute.
+    keymaps: Vec<crate::keybindings::BaseKeymap>,
 }
 
 impl CommandRegistry {
@@ -866,6 +868,11 @@ impl CommandRegistry {
     /// Default shortcuts of frontend and extension commands, for the
     /// keymap: frontend commands first, so on a clash between the two the
     /// first-party key stays.
+    /// Base keymaps of the enabled extensions.
+    pub fn keymaps(&self) -> &[crate::keybindings::BaseKeymap] {
+        &self.keymaps
+    }
+
     pub fn contributed_defaults(&self) -> Vec<(String, String)> {
         let defaults = |frontend: bool| {
             self.iter()
@@ -896,6 +903,17 @@ impl CommandRegistry {
         for old in std::mem::take(&mut self.groups[group]) {
             self.index.remove(&old.id);
         }
+        self.keymaps = contributions
+            .keymaps
+            .iter()
+            .map(|c| crate::keybindings::BaseKeymap {
+                id: c.qualified_id(&c.item.id),
+                label: c.item.label.clone(),
+                description: c.item.description.clone(),
+                extension: c.extension_id.clone(),
+                bindings: c.item.bindings.clone(),
+            })
+            .collect();
         let mut refused = Vec::new();
         for contributed in &contributions.commands {
             let item = &contributed.item;

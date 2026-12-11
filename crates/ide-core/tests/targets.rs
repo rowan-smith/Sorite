@@ -224,7 +224,7 @@ fn latency_delays_replies_but_never_editing() {
 }
 
 #[test]
-fn lost_and_failed_replies_are_reported_and_not_replayed() {
+fn a_lost_reply_is_reported_and_not_replayed() {
     let mut f = fixture();
     let doc = f.doc;
     f.type_text("x");
@@ -244,7 +244,13 @@ fn lost_and_failed_replies_are_reported_and_not_replayed() {
         assert!(!saved(&f.ide.poll(Instant::now()), doc), "never replayed");
         std::thread::sleep(Duration::from_millis(2));
     }
+}
 
+#[test]
+fn a_failed_reply_is_reported_and_nothing_opens() {
+    // A fixture of its own: a lost save still wrote the file, and the file
+    // watcher's follow-up (late on macOS) would take the injected fault.
+    let mut f = fixture();
     f.remote.fail_replies(
         1,
         ContractError::Unavailable {

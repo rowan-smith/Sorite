@@ -130,6 +130,7 @@ use semantics::SemanticState;
 pub const BUNDLED_EXTENSIONS: &[&str] = &[
     include_str!("../../../extensions/todo-highlights/extension.toml"),
     include_str!("../../../extensions/solarized-themes/extension.toml"),
+    include_str!("../../../extensions/keymap-intellij/extension.toml"),
     include_str!("../../../extensions/rust-language/extension.toml"),
     include_str!("../../../extensions/csharp-language/extension.toml"),
     include_str!("../../../extensions/python-language/extension.toml"),
@@ -3622,9 +3623,13 @@ impl Ide {
     }
 
     fn commands_changed(&mut self) {
-        let (keymap, _) = crate::keybindings::Keymap::build_with(
+        let base = self
+            .active_keymap()
+            .map(|k| (k.label.as_str(), &k.bindings));
+        let (keymap, _) = crate::keybindings::Keymap::build_layered(
             &self.settings.keybindings,
             &self.commands.contributed_defaults(),
+            base,
             |id| self.commands.get(id).is_some(),
         );
         self.commands.apply_keymap(&keymap);
@@ -4071,6 +4076,43 @@ impl Ide {
         Ok(())
     }
 
+    /// Base keymaps the enabled extensions contribute.
+    pub fn keymaps(&self) -> &[crate::keybindings::BaseKeymap] {
+        self.commands.keymaps()
+    }
+
+    /// The `keymap` setting, whether or not that keymap is available.
+    pub fn selected_keymap(&self) -> Option<&str> {
+        self.settings.keymap.as_deref()
+    }
+
+    /// The base keymap in use: the selected one if its extension is
+    /// enabled, otherwise none (Sorite's default).
+    pub fn active_keymap(&self) -> Option<&crate::keybindings::BaseKeymap> {
+        let wanted = self.settings.keymap.as_deref()?;
+        self.commands.keymaps().iter().find(|k| k.id == wanted)
+    }
+
+    /// Choose the base keymap (`None` for Sorite's default) and save the
+    /// settings. The user's `[keybindings]` are kept and still win.
+    pub fn set_keymap(&mut self, id: Option<&str>) -> Result<(), String> {
+        if let Some(id) = id
+            && !self.commands.keymaps().iter().any(|k| k.id == id)
+        {
+            return Err(format!("no keymap `{id}` (is its extension enabled?)"));
+        }
+        if self.settings.keymap.as_deref() == id {
+            return Ok(());
+        }
+        self.settings.keymap = id.map(str::to_owned);
+        self.persist_settings();
+        self.rebuild_keymap();
+        self.mark(crate::invalidations::Invalidation::Registry {
+            registry: crate::invalidations::RegistryKind::Commands,
+        });
+        Ok(())
+    }
+
     /// Report `[keybindings]` entries for commands that do not exist. A
     /// frontend calls this once after registering its own commands; the
     /// keymap itself never warns about unknown ids, since a frontend
@@ -4085,9 +4127,13 @@ impl Ide {
     }
 
     fn rebuild_keymap(&mut self) {
-        let (keymap, warnings) = crate::keybindings::Keymap::build_with(
+        let base = self
+            .active_keymap()
+            .map(|k| (k.label.as_str(), &k.bindings));
+        let (keymap, warnings) = crate::keybindings::Keymap::build_layered(
             &self.settings.keybindings,
             &self.commands.contributed_defaults(),
+            base,
             |id| self.commands.get(id).is_some(),
         );
         self.notices
