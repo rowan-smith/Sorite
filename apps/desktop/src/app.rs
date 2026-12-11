@@ -1242,6 +1242,12 @@ impl AxiomApp {
     /// was picked there (the in-window menu's calls).
     #[cfg(target_os = "macos")]
     fn native_menu_bar(&mut self, ctx: &egui::Context) {
+        // AppKit menus can only be made on the process's main thread; the
+        // UI tests drive the app from the test harness's threads (and have
+        // no application to own a menu bar).
+        if cfg!(test) {
+            return;
+        }
         let mut bar = self
             .menu_bar
             .take()
