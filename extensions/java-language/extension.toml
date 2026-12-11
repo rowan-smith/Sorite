@@ -6,7 +6,7 @@ id = "sorite.java"
 name = "Java"
 version = "0.1.0"
 publisher = "sorite"
-description = "Java files, Tree-sitter highlighting, Maven, Gradle and standalone project discovery, JDK selection, build, run and test tasks with JUnit results, Eclipse JDT Language Server, and debugging through its java-debug plugin."
+description = "Java files, Tree-sitter highlighting, Maven, Gradle and standalone project discovery, JDK selection, build, run and test tasks with JUnit results, Eclipse JDT Language Server, and debugging through its java-debug plugin, debugger prediction."
 
 # Built in: active from start-up, as before format 4. Data only.
 activation = ["onStartup"]
@@ -38,3 +38,4 @@ toolchain = "sorite.java/toolchain"
 semantic = "sorite.java/jdtls"
 tasks = "sorite.java/tasks"
 debug = "sorite.java/debug"
+prediction = "sorite.java/predict"

@@ -324,6 +324,7 @@ jobs:
         run: |
           cargo test --locked -p ide-core --test java_real -- --ignored --test-threads=1
           cargo test --locked -p ide-lang-java --test jvm_real -- --ignored
+          cargo test --locked -p ide-lang-java --test predict_real -- --ignored
       - name: JavaScript and TypeScript vertical slice against Node.js, pnpm and typescript-language-server
         if: ${{ !cancelled() }}
         run: cargo test --locked -p ide-core --test javascript_real -- --ignored --test-threads=1
