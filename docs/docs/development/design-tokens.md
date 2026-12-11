@@ -101,6 +101,8 @@ Default logical sizes (unified UI U4): starting points, not constraints. Both th
 | `side_max` | 800 |
 | `dock_min` | 60 |
 | `dock_max` | 1200 |
+| `editor_min_width` | 320 |
+| `editor_min_height` | 120 |
 | `scrollbar` | 10 |
 | `thumb_min` | 16 |
 | `popup_min` | 260 |

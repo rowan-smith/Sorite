@@ -23,8 +23,8 @@ use super::layouts::Layouts;
 use super::palette::Palette;
 use super::tabs::{Groups, remember_closed, take_closed};
 use super::views::{
-    Dock, ViewSet, dock_visible, hide_view, move_view, reorder_view, reset_layout, show_view,
-    toggle_dock, toggle_view,
+    ActivityBars, Dock, ViewSet, activity_bars, dock_visible, hide_view, move_view, reorder_view,
+    reset_layout, show_view, toggle_dock, toggle_view,
 };
 
 /// Commands of the native shell the core does not carry out: (id,
@@ -85,7 +85,31 @@ pub const SHELL_COMMANDS: &[(&str, &str, &str, &[CommandContext])] = {
             &[Editor],
         ),
         ("view.showOutput", "Show Output", "View", &[]),
-        ("view.showExplorer", "Show Explorer", "View", &[Workspace]),
+        ("view.showExplorer", "Show Project", "View", &[Workspace]),
+        // One command per tool window (U4), so each can have a key
+        // (UI-005 key map). The core's own toggles cover Problems, Run
+        // (`view.toggleTasks`), Debug and the AI assistant.
+        ("view.toggleProject", "Toggle Project", "View", &[Workspace]),
+        ("view.toggleSearch", "Toggle Search", "View", &[Workspace]),
+        (
+            "view.toggleTerminal",
+            "Toggle Terminal",
+            "View",
+            &[Workspace],
+        ),
+        (
+            "view.toggleHistory",
+            "Toggle Local History",
+            "View",
+            &[Workspace],
+        ),
+        (
+            "view.toggleReferences",
+            "Toggle References",
+            "View",
+            &[Workspace],
+        ),
+        ("view.toggleOutput", "Toggle Output", "View", &[]),
     ]
 };
 
@@ -238,6 +262,17 @@ impl Shell {
         });
     }
 
+    /// The entries of the activity bars now.
+    pub fn activity_bars(&self, available: &dyn Fn(&str) -> bool) -> ActivityBars {
+        activity_bars(self.layout(), available)
+    }
+
+    /// Put `id` on its activity bar or take it off. Taking off the view a
+    /// tool window shows leaves it there until another is chosen.
+    pub fn set_on_bar(&mut self, id: &str, on: bool) {
+        self.change_layout(|l| super::views::set_on_bar(l, id, on));
+    }
+
     pub fn dock_visible(&self, dock: Dock) -> bool {
         dock_visible(self.layout(), dock)
     }
@@ -292,6 +327,12 @@ impl Shell {
             ids::TOGGLE_TASKS => return view(self, "tasks"),
             ids::TOGGLE_DEBUG => return view(self, "debug"),
             ids::AI_CHAT => return view(self, "ai"),
+            "view.toggleProject" => return view(self, "explorer"),
+            "view.toggleSearch" => return view(self, "search"),
+            "view.toggleTerminal" => return view(self, "terminal"),
+            "view.toggleHistory" => return view(self, "history"),
+            "view.toggleReferences" => return view(self, "locations"),
+            "view.toggleOutput" => return view(self, "output"),
             "view.showOutput" | "view.showExplorer" | ids::FIND_IN_FILES => {
                 let target = match id {
                     "view.showOutput" => "output",

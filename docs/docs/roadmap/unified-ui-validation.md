@@ -8,7 +8,7 @@ Evidence for the [unified UI integration](./unified-ui.md) queue (`next-impl/uni
 
 :::info[Status]
 
-UI-001 is done. UI-002 to UI-007 follow; the queue stops at UI-008 for the owner's review.
+UI-001 to UI-004 are done. UI-005 to UI-007 follow; the queue stops at UI-008 for the owner's review.
 
 :::
 
@@ -18,6 +18,7 @@ Rows here are added when a package cannot verify something on real hardware, wit
 
 | Id | What | Why not verified here | Evidence so far | How to verify | Cleared by |
 |---|---|---|---|---|---|
+| UV-2 | The UI-004 shell in a real window on Windows and macOS (bars, collapse, small windows, layout kept) | Only Linux under Xvfb here; CI runs the kittest suite on the three systems but not a real window | Linux Xvfb screenshots (see UI-004); kittest on three systems in CI | Open the app on each system, walk the bars by keyboard and pointer, shrink the window | UI-008 (real-window check in the deep tier) |
 | UV-1 | The UI-001 baseline on physical machines of the three systems, cold start included | No physical hardware; cold start needs the page cache dropped, which this container cannot do | VM figures below (warm start only) | The [measurement kit](../development/native-benchmarks.md#native-application-and-the-measurement-kit) with `--machine physical` on each system, after a reboot for cold start | NF-027 (with PV-2) |
 
 ## UI-001: Audit, feature inventory and baseline measurements
@@ -249,3 +250,65 @@ Not re-run. The shell's frame gains one memory lookup per dock (its handle) and 
 - The platform accessibility tree check (`a11y_tree_check.py`) runs in CI on the editor, not on the gallery. The gallery's tree is checked through AccessKit in the tests only.
 - Explorer rows still open their menu through their own key handling at the pointer's place. They move to `components::context_menu` when the Explorer is retrofitted (UI-007).
 - The older views (Search, Problems, Tasks, Terminal, Debug, AI) do not use the components yet. Their view packages and UI-007 move them.
+
+## UI-004: Shell retrofit
+
+### Changed files
+
+- `crates/ide-workbench/src/model/views.rs`: each view has a default for being on its activity bar (`ViewDef::bar`); unified titles (Project, Debug, Run, AI Assistant) and docks (Debug and Run in the bottom dock); `native_default` (260, 305, 230, dock on Problems); `on_bar`, `set_on_bar`, `bar_entries`, `activity_bars`; Reset Layout clears the bar choices.
+- `crates/ide-workbench/src/model/layouts.rs`: a layout nobody changed starts as the native default; `Layouts::damaged` from the core's `WorkbenchState::load_checked` (NF-R5).
+- `crates/ide-workbench/src/model/shell.rs`: `activity_bars`, `set_on_bar`, and a command for every tool window (`view.toggleProject`, `view.toggleSearch`, `view.toggleTerminal`, `view.toggleHistory`, `view.toggleReferences`, `view.toggleOutput`; Problems, Run, Debug and the assistant already had theirs).
+- `crates/ide-workbench/src/model/components.rs`: `fit_sides` and `fit_dock` (small windows); `tokens.rs`: `editor_min_width` 320 and `editor_min_height` 120.
+- `crates/ide-workbench/src/model/status.rs`: saved state and the revision are not shown, the profile only when it is not the generic one; the file's encoding and line endings are added.
+- `apps/desktop/src/shell_ui.rs`: the two activity bars (`activity_bar`, foot group, the bar's own menu, *Remove from Activity Bar*), the status bar at 24 points, fitted docks; a dock claims its whole size (egui 0.38 sizes a panel to its contents, which shrank a short view's dock and stored the shrunk size; found by the screenshots).
+- `apps/desktop/src/components.rs`: `activity_button_on` puts the selected indicator on the right bar's outer edge. `editor_host.rs`: `ViewState::serial`. `app.rs`: the damaged-layout notice. `ui_kit.rs`: `open_sized`.
+- Tests: `shell_tests.rs` (`the_activity_bars_open_collapse_and_configure_their_tools`, `shell_operations_keep_the_editor_view_and_running_work`, `a_small_window_keeps_the_editor_and_the_bars`; scene snapshots for collapsed and small windows, `apps/desktop/snapshots/shell-{dark,light}{,-collapsed,-small}.scene`), model unit tests in `views.rs`, `layouts.rs`, `components.rs`, `status.rs`.
+- Docs: [native frontend shell](../architecture/native-frontend.md#shell), [ADR 0040](../adr/0040-docked-views-and-workspace-layout.md) amendment (proposed), [design tokens](../development/design-tokens.md), inventory.
+
+### Shared-crate requests
+
+- **NF-R4** (landed by the Phase 3 queue at `9ea43a0`): `WorkbenchLayout::bar`, id → on or off, bounded and clamped like `docks`; old files load with it empty, and the WebView's layout save keeps the stored choices.
+- **NF-R5** (landed at `04cc693`): `WorkbenchState::load_checked` gives the reason a stored layout file was not used.
+
+### Decisions
+
+- **Bottom-dock tools sit at the left bar's foot.** The reference puts Problems, Debug, Run and Terminal at the bottom of the left bar; they open their dock tab, and the dock's tab strip still lists every bottom view (References and Output included).
+- **Absent, not disabled.** Git (no native view before NF-016) and Notifications (UI-006) have no bar entry yet; the Outline, Development Environment and Markdown Preview views are not offered natively yet (their packages).
+- **What is on a bar.** Project, Search, Problems, Debug, Run, Terminal and the AI assistant by default; Local History, References and Output are reached from the bar's menu, the dock tabs, the View menu, the palette and their command. A shown view is always on its bar, so its window can be closed where it is.
+- **Debug and Run default to the bottom dock natively.** The WebView keeps its defaults; only moves are stored, so one layout file still serves both.
+- **Status bar (Rowan, 02:10Z: as recommended).** Trust and AI sharing stay (trust chrome); saved state (on the tab) and the revision go; the profile only when it is not the generic one; schema, generated file and remote connection only when they apply (already so); the branch stays until UI-005 moves it to the toolbar. Encoding and line endings are added (U17).
+- **Small windows.** Right tool window first, then left, down to their minimum (120), then not drawn for that frame; the dock keeps the editor 120 high. Stored sizes are not changed.
+
+### Requirement to evidence
+
+| Requirement | Evidence |
+|---|---|
+| Default layout and sizes of U4, the two bars' groups | `the_native_default_has_the_unified_sizes_and_reset_keeps_sizes`, `the_bars_hold_the_unified_groups_and_whatever_a_dock_shows`, `the_side_bar_width_is_the_layouts`, scene snapshots |
+| Entries only for views that exist | `the_bars_hold_the_unified_groups_and_whatever_a_dock_shows` (unavailable views absent) |
+| Selecting the active entry collapses, another switches; independent windows | `the_activity_bars_open_collapse_and_configure_their_tools`, `the_rails_are_reachable_from_the_keyboard`, `rails_collapse_independently` |
+| User-configurable bar visibility, move, reorder, reset | `the_user_chooses_what_sits_on_a_bar_and_reset_restores_it`, `docks_follow_the_model_and_the_layout_is_kept_per_workspace` |
+| Persistence per workspace; corrupt layout gives the default with a notice | `layout_survives_a_restart_and_is_kept_per_workspace`, `a_damaged_file_gives_defaults` (reason reported), bar choice read back in the activity-bar test |
+| No shell operation rebuilds the editor view or ends work | `shell_operations_keep_the_editor_view_and_running_work` (view serial, text, selection, undo, document count across 16 commands, a move and a resize) |
+| Status bar of U17, 24 high | `items_follow_the_registry_order_and_the_open_editor`, `the_shell_is_named_for_assistive_technology` |
+| A command per tool window | `SHELL_COMMANDS`; the editor test runs each |
+| Small windows | `tool_windows_give_way_right_first_and_the_editor_keeps_its_room`, `the_dock_gives_way_before_the_editor`, `a_small_window_keeps_the_editor_and_the_bars`, small-window snapshots |
+
+Inventory: the six new commands added as working; the status lines for saved state, revision and profile record the owner's answer; the views' native entries name their bar.
+
+### Checks run
+
+`cargo clippy -p ide-workbench -p axiom-desktop --all-targets -- -D warnings` is clean. `xvfb-run -a cargo test -p axiom-desktop`: 97 passed, 4 ignored (one run had to be repeated after the disk filled). `cargo test -p ide-workbench`: the library and each test target pass. Real window: Linux under Xvfb, debug build, four screenshots (default dark, everything open dark and light, a 760 by 520 window), in `/mnt/project-files/unified-ui/ui-004-wip-*.png`, shared with the owner in the thread.
+
+### Measurements
+
+Not re-run in this package. Panel switching and collapse are measured by the kit's `panels` workload against the [UI-001 baseline](#ui-001-baseline) at UI-008, with the shell complete.
+
+### Pending verification and limitations
+
+- UV-2: Windows and macOS real windows (above).
+- Keys: every tool window has a command; default keys and changing them come with the UI-005 key map. Focus moves between the bars, tool windows, editor and dock with Tab, and between regions with F6 (NF-011).
+- A collapsed tool window keeps its view state (`ViewSet::release` exists but no delay policy frees it yet); hidden views build and poll nothing, as before.
+- The top toolbar and menu bar are the NF-011 ones until UI-005; the restricted-mode banner is restyled with notifications in UI-006.
+- In a small window, a narrow right tool window's header actions crowd its title (seen in the 760 by 520 screenshot); tool window headers move to toolbar overflow in UI-007.
+- The editor tab strip keeps its NF-011 height; its reference height and look are UI-007's view retrofit.
+

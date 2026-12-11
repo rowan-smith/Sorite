@@ -145,6 +145,8 @@ fn page() -> String {
         ("side_max", z.side_max),
         ("dock_min", z.dock_min),
         ("dock_max", z.dock_max),
+        ("editor_min_width", z.editor_min_width),
+        ("editor_min_height", z.editor_min_height),
         ("scrollbar", z.scrollbar),
         ("thumb_min", z.thumb_min),
         ("popup_min", z.popup_min),

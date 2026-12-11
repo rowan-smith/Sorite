@@ -65,14 +65,25 @@ fn the_shell_is_named_for_assistive_technology() {
     open(&mut h, &ws, "src/main.rs");
     frames(&mut h, 3);
     assert_every_control_named(h.root().accesskit_node());
-    for title in ["Explorer", "Search", "Run and Debug", "AI"] {
+    // The activity bars (U6, U7), the bottom group opening dock tabs.
+    for title in [
+        "Project",
+        "Search",
+        "Problems",
+        "Debug",
+        "Run",
+        "Terminal",
+        "AI Assistant",
+    ] {
         h.get_by_role_and_label(Role::Tab, title);
     }
-    // The status bar, in the core's order.
+    // The status bar, in the core's order; nothing constant (U17).
     h.get_by_label("Restricted");
     assert!(h.query_by_label("Sharing off").is_some() || h.query_by_label("Sharing on").is_some());
     h.get_by_label("Ln 1, Col 1");
-    h.get_by_label("Saved");
+    for gone in ["Saved", "r0", "Profile: Generic"] {
+        assert!(h.query_by_label(gone).is_none(), "{gone} is not shown");
+    }
     // The run toolbar, bound to the commands.
     h.get_by_label_contains("Run Build Task");
     h.get_by_label_contains("Run Test Task");
@@ -125,7 +136,15 @@ fn docks_follow_the_model_and_the_layout_is_kept_per_workspace() {
     let ws = workspace();
     let mut h = opened(&ws);
     command(&mut h, "view.togglePanel");
-    for title in ["Problems", "References", "Tasks", "Terminal", "Output"] {
+    for title in ["Problems", "Debug", "Run", "Terminal"] {
+        // On the bar and in the dock's tab strip.
+        assert_eq!(
+            h.query_all_by_role_and_label(Role::Tab, title).count(),
+            2,
+            "{title}"
+        );
+    }
+    for title in ["References", "Output"] {
         h.get_by_role_and_label(Role::Tab, title);
     }
     h.get_by_role_and_label(Role::Tab, "Output").click();
@@ -143,7 +162,7 @@ fn docks_follow_the_model_and_the_layout_is_kept_per_workspace() {
     assert_eq!(h.state().shell.layout().right_activity, "search");
 
     command(&mut h, "view.distractionFree");
-    assert!(h.query_by_role_and_label(Role::Tab, "Explorer").is_none());
+    assert!(h.query_by_role_and_label(Role::Tab, "Project").is_none());
     assert!(h.query_by_role_and_label(Role::Tab, "Problems").is_none());
     command(&mut h, "view.distractionFree");
 
@@ -168,7 +187,7 @@ fn the_side_bar_width_is_the_layouts() {
     let ws = workspace();
     let mut h = opened(&ws);
     let width = h.state().shell.layout().sidebar_width;
-    assert_eq!(width, 240, "default");
+    assert_eq!(width, 260, "the unified default (U4)");
     // Drag the side bar's edge, just right of its close button, 100
     // points to the right.
     let close = h.get_by_label("Close side bar").rect();
@@ -432,75 +451,128 @@ fn tab_titles_are_laid_out_by_the_editor_layout() {
 /// `UPDATE_SNAPSHOTS=1 xvfb-run -a cargo test -p axiom-desktop shell::the_shell_scene`.
 #[test]
 fn the_shell_scene_in_both_themes() {
+    // (name, window, set-up): the default layout with the dock open
+    // (NF-011's scene), everything collapsed, and a small window with
+    // every tool window open (UI-004).
+    type Setup = fn(&mut Harness<'static, AxiomApp>);
+    let cases: [(&str, egui::Vec2, Setup); 3] = [
+        ("", egui::vec2(1280.0, 800.0), |h| {
+            command(h, "view.togglePanel")
+        }),
+        ("-collapsed", egui::vec2(1280.0, 800.0), |h| {
+            command(h, "view.toggleLeftSideBar")
+        }),
+        ("-small", egui::vec2(640.0, 480.0), |h| {
+            h.state_mut().shell.change_layout(|l| {
+                l.right_visible = true;
+                l.panel_visible = true;
+            })
+        }),
+    ];
     for theme in ["dark", "light"] {
-        let ws = workspace().settings(&format!("theme = \"builtin.{theme}\"\n"));
-        let mut h = opened(&ws);
-        open(&mut h, &ws, "src/main.rs");
-        command(&mut h, "view.togglePanel");
-        frames(&mut h, 3);
-        let root_name = ws.root.file_name().unwrap().to_string_lossy().into_owned();
-        let mut scene = String::from("# tree\n");
-        for line in super::kit::outline(h.root().accesskit_node()) {
-            // Shortcut labels differ per platform (Ctrl+ or Cmd symbols).
-            let line = match line.rfind(" (") {
-                Some(i) if line.ends_with(")\"") => format!("{}\"", &line[..i]),
-                _ => line,
-            };
-            let line = line
-                .replace(&root_name, "<root>")
-                .replace("Sharing on", "Sharing <state>")
-                .replace("Sharing off", "Sharing <state>");
-            scene.push_str(&line);
-            scene.push('\n');
-        }
-        scene.push_str("# fills\n");
-        let snap = |v: f32| (v / 4.0).round() as i32 * 4;
-        let mut fills = Vec::new();
-        fn rects(shape: &egui::Shape, out: &mut Vec<(egui::Rect, egui::Color32)>) {
-            match shape {
-                egui::Shape::Rect(r) if r.fill.a() > 0 => out.push((r.rect, r.fill)),
-                egui::Shape::Vec(v) => v.iter().for_each(|s| rects(s, out)),
-                _ => {}
-            }
-        }
-        for clipped in &h.output().shapes {
-            rects(&clipped.shape, &mut fills);
-        }
-        for (r, c) in fills {
-            let r = r.intersect(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                h.ctx.content_rect().size(),
-            ));
-            if r.width() * r.height() < 4000.0 {
+        for (case, size, setup) in cases {
+            let ws = workspace().settings(&format!("theme = \"builtin.{theme}\"\n"));
+            let mut h = ws.open_sized(size);
+            wait_until(&mut h, "the folder to open", |app| {
+                app.ide.workspace().is_some()
+            });
+            frames(&mut h, 3);
+            open(&mut h, &ws, "src/main.rs");
+            setup(&mut h);
+            frames(&mut h, 3);
+            let scene = scene_summary(&h, &ws);
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("snapshots")
+                .join(format!("shell-{theme}{case}.scene"));
+            if std::env::var_os("UPDATE_SNAPSHOTS").is_some() {
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(&path, &scene).unwrap();
                 continue;
             }
-            scene.push_str(&format!(
-                "{} {} {} {} #{:02x}{:02x}{:02x}{:02x}\n",
-                snap(r.min.x),
-                snap(r.min.y),
-                snap(r.width()),
-                snap(r.height()),
-                c.r(),
-                c.g(),
-                c.b(),
-                c.a()
-            ));
-        }
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("snapshots")
-            .join(format!("shell-{theme}.scene"));
-        if std::env::var_os("UPDATE_SNAPSHOTS").is_some() {
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(&path, &scene).unwrap();
-            continue;
-        }
-        let expected = std::fs::read_to_string(&path).unwrap_or_else(|e| {
-            panic!("{}: {e}; write it with UPDATE_SNAPSHOTS=1", path.display())
-        });
-        if let Err(diff) = super::kit::compare_scenes(&expected, &scene) {
-            panic!("the {theme} shell differs from {}:\n{diff}", path.display());
+            let expected = std::fs::read_to_string(&path).unwrap_or_else(|e| {
+                panic!("{}: {e}; write it with UPDATE_SNAPSHOTS=1", path.display())
+            });
+            if let Err(diff) = super::kit::compare_scenes(&expected, &scene) {
+                panic!(
+                    "the {theme}{case} shell differs from {}:\n{diff}",
+                    path.display()
+                );
+            }
         }
     }
+}
+
+fn scene_summary(h: &Harness<'static, AxiomApp>, ws: &Workspace) -> String {
+    let root_name = ws.root.file_name().unwrap().to_string_lossy().into_owned();
+    // The AI view names the settings file, in a temporary folder.
+    let temp = ws
+        .config
+        .parent()
+        .and_then(|p| p.file_name())
+        .map(|n| n.to_string_lossy().trim_start_matches('.').to_owned())
+        .unwrap_or_default();
+    let mut scene = String::from("# tree\n");
+    // Text runs of a label naming the temporary folder wrap by its random
+    // name: left out.
+    let mut skip_below: Option<usize> = None;
+    let indent = |l: &str| l.len() - l.trim_start().len();
+    for line in super::kit::outline(h.root().accesskit_node()) {
+        if let Some(n) = skip_below {
+            if indent(&line) > n {
+                continue;
+            }
+            skip_below = None;
+        }
+        if line.contains(&temp) {
+            skip_below = Some(indent(&line));
+        }
+        // Shortcut labels differ per platform (Ctrl+ or Cmd symbols).
+        let line = match line.rfind(" (") {
+            Some(i) if line.ends_with(")\"") => format!("{}\"", &line[..i]),
+            _ => line,
+        };
+        let line = line
+            .replace(&root_name, "<root>")
+            .replace(&temp, "<temp>")
+            .replace("Sharing on", "Sharing <state>")
+            .replace("Sharing off", "Sharing <state>");
+        scene.push_str(&line);
+        scene.push('\n');
+    }
+    scene.push_str("# fills\n");
+    let snap = |v: f32| (v / 4.0).round() as i32 * 4;
+    let mut fills = Vec::new();
+    fn rects(shape: &egui::Shape, out: &mut Vec<(egui::Rect, egui::Color32)>) {
+        match shape {
+            egui::Shape::Rect(r) if r.fill.a() > 0 => out.push((r.rect, r.fill)),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| rects(s, out)),
+            _ => {}
+        }
+    }
+    for clipped in &h.output().shapes {
+        rects(&clipped.shape, &mut fills);
+    }
+    for (r, c) in fills {
+        let r = r.intersect(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            h.ctx.content_rect().size(),
+        ));
+        if r.width() * r.height() < 4000.0 {
+            continue;
+        }
+        scene.push_str(&format!(
+            "{} {} {} {} #{:02x}{:02x}{:02x}{:02x}\n",
+            snap(r.min.x),
+            snap(r.min.y),
+            snap(r.width()),
+            snap(r.height()),
+            c.r(),
+            c.g(),
+            c.b(),
+            c.a()
+        ));
+    }
+    scene
 }
 
 /// UI-002: switching theme at run time restyles the chrome from the
@@ -545,7 +617,7 @@ fn a_dock_resizes_from_the_keyboard() {
     let mut h = opened(&ws);
     frames(&mut h, 2);
     let before = h.state().shell.layout().sidebar_width;
-    let handle = h.get_by_label("Resize Explorer");
+    let handle = h.get_by_label("Resize Project");
     assert_eq!(handle.accesskit_node().role(), Role::Splitter);
     handle.focus();
     // egui keeps arrow keys on a control from its second focused frame.
@@ -566,7 +638,10 @@ fn a_dock_resizes_from_the_keyboard() {
     h.key_press(Key::ArrowLeft);
     frames(&mut h, 3);
     assert_eq!(h.state().shell.layout().sidebar_width, narrowest);
-    assert!(h.get_by_label("Resize Explorer").is_focused(), "focus stays on the handle");
+    assert!(
+        h.get_by_label("Resize Project").is_focused(),
+        "focus stays on the handle"
+    );
 }
 
 /// UI-003 (closes the NF-011 gap): Shift+F10 opens a focused tab's
@@ -582,5 +657,146 @@ fn a_focused_tab_opens_its_menu_from_the_keyboard() {
     frames(&mut h, 2);
     h.key_press_modifiers(Modifiers::SHIFT, Key::F10);
     frames(&mut h, 2);
-    assert!(h.query_by_label("Split Right").is_some(), "the tab's menu is open");
+    assert!(
+        h.query_by_label("Split Right").is_some(),
+        "the tab's menu is open"
+    );
+}
+
+/// UI-004: the left bar's foot opens the bottom dock's tools; choosing
+/// the shown tool collapses its tool window; the bar's menus take tools
+/// off and put them back, and the choice is kept for the workspace.
+#[test]
+fn the_activity_bars_open_collapse_and_configure_their_tools() {
+    let ws = workspace();
+    let mut h = opened(&ws);
+    h.get_by_role_and_label(Role::Tab, "Run").click();
+    frames(&mut h, 3);
+    let layout = h.state().shell.layout().clone();
+    assert!(layout.panel_visible && layout.panel_activity == "tasks");
+    assert!(layout.sidebar_visible, "the left tool window stays");
+    // Both the bar entry and the dock tab are selected.
+    assert!(
+        h.query_all_by_role_and_label(Role::Tab, "Run")
+            .all(|n| n.accesskit_node().is_selected() == Some(true))
+    );
+    h.query_all_by_role_and_label(Role::Tab, "Run")
+        .next()
+        .unwrap()
+        .click();
+    frames(&mut h, 3);
+    assert!(!h.state().shell.layout().panel_visible, "collapsed");
+    assert!(h.state().shell.layout().sidebar_visible);
+
+    // Take Search off the bar from its menu.
+    h.get_by_role_and_label(Role::Tab, "Search")
+        .click_secondary();
+    frames(&mut h, 2);
+    h.get_by_label("Remove from Activity Bar").click();
+    frames(&mut h, 3);
+    assert!(h.query_by_role_and_label(Role::Tab, "Search").is_none());
+    assert_eq!(h.state().shell.layout().bar.get("search"), Some(&false));
+    // The command still shows it, on the bar while shown.
+    command(&mut h, "view.toggleSearch");
+    frames(&mut h, 2);
+    h.get_by_role_and_label(Role::Tab, "Search");
+    // Kept for the workspace.
+    frames(&mut h, 2);
+    let stored = Layouts::load(
+        &ide_core::config::ConfigPaths::at(&ws.config).workbench_state(),
+        Some(&ws.root),
+    );
+    assert_eq!(stored.layout.bar.get("search"), Some(&false));
+    // Reset puts it back.
+    command(&mut h, "view.resetLayout");
+    assert!(h.state().shell.layout().bar.is_empty());
+}
+
+/// UI-004: every tool window has a command (so the UI-005 key map can
+/// bind it), and showing, hiding, collapsing, moving or resizing tool
+/// windows never builds the editor's view again: its serial, caret,
+/// selection, scroll and undo are kept, and nothing is closed.
+#[test]
+fn shell_operations_keep_the_editor_view_and_running_work() {
+    let ws = workspace();
+    let mut h = opened(&ws);
+    open(&mut h, &ws, "src/main.rs");
+    frames(&mut h, 2);
+    let doc = h.state().active().unwrap();
+    type_text(&mut h, "// kept\n");
+    frames(&mut h, 2);
+    let before = |h: &Harness<'static, AxiomApp>| {
+        let app = h.state();
+        let d = app.ide.document(doc).unwrap();
+        (
+            app.views[&doc].serial,
+            d.text.text(),
+            d.selection,
+            d.text.can_undo(),
+            app.ide.documents().count(),
+            app.editor.paints > 0,
+        )
+    };
+    let start = before(&h);
+    for id in [
+        "view.toggleProject",
+        "view.toggleSearch",
+        "view.toggleTerminal",
+        "view.toggleHistory",
+        "view.toggleReferences",
+        "view.toggleOutput",
+        ids::TOGGLE_PROBLEMS,
+        ids::TOGGLE_TASKS,
+        ids::TOGGLE_DEBUG,
+        ids::AI_CHAT,
+        "view.toggleLeftSideBar",
+        "view.toggleRightSideBar",
+        "view.togglePanel",
+        "view.distractionFree",
+        "view.distractionFree",
+        "view.resetLayout",
+    ] {
+        command(&mut h, id);
+        assert_eq!(before(&h), start, "after {id}");
+    }
+    h.state_mut().shell.move_view("terminal", Dock::Right);
+    frames(&mut h, 2);
+    h.state_mut().shell.change_layout(|l| l.right_width = 400);
+    frames(&mut h, 2);
+    assert_eq!(before(&h), start, "after moving and resizing");
+    let views = &h.state().shell.views;
+    assert!(views.is_built("terminal") && views.counters("terminal").builds == 1);
+}
+
+/// UI-004: in a small window the tool windows give way before the
+/// editor, which keeps its room; the bars stay.
+#[test]
+fn a_small_window_keeps_the_editor_and_the_bars() {
+    let ws = workspace();
+    let mut h = ws.open_sized(egui::vec2(640.0, 480.0));
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    open(&mut h, &ws, "src/main.rs");
+    h.state_mut().shell.change_layout(|l| {
+        l.right_visible = true;
+        l.panel_visible = true;
+    });
+    frames(&mut h, 4);
+    let sizes = ide_workbench::model::tokens::sorite_dark().sizes;
+    let editor = h.get_by_role_and_label(Role::Tab, "main.rs").rect();
+    let project = h.query_by_label("Resize Project").map(|n| n.rect());
+    let assistant = h.query_by_label("Resize AI Assistant").map(|n| n.rect());
+    if let (Some(l), Some(r)) = (project, assistant) {
+        assert!(
+            r.left() - l.right() >= sizes.editor_min_width - 2.0 * sizes.side_min,
+            "the editor keeps its room: {l:?} {r:?}"
+        );
+    }
+    assert!(editor.width() > 0.0);
+    h.get_by_role_and_label(Role::Tab, "Project");
+    assert!(h.query_all_by_role_and_label(Role::Tab, "Terminal").count() >= 1);
+    // The stored sizes are kept for a larger window.
+    let l = h.state().shell.layout();
+    assert_eq!((l.sidebar_width, l.right_width), (260, 305));
 }

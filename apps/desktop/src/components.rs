@@ -187,6 +187,19 @@ pub fn activity_button(
     selected: bool,
     badge: Option<&str>,
 ) -> egui::Response {
+    activity_button_on(ui, icon, name, selected, badge, false)
+}
+
+/// [`activity_button`] on the left (`right` false) or right bar: the
+/// selected-tool indicator sits on the bar's outer edge.
+pub fn activity_button_on(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    name: &str,
+    selected: bool,
+    badge: Option<&str>,
+    right: bool,
+) -> egui::Response {
     let t = style::tokens(ui.ctx());
     let c = style::colors(ui.ctx());
     let side = t.sizes.activity_bar - t.spacing.m;
@@ -210,8 +223,13 @@ pub fn activity_button(
     }
     if selected {
         // The selected-tool indicator on the bar's outer edge.
+        let x = if right {
+            rect.right() + t.spacing.s - t.shape.indicator
+        } else {
+            rect.left() - t.spacing.s
+        };
         let bar = egui::Rect::from_min_size(
-            egui::pos2(rect.left() - t.spacing.s, rect.top() + t.spacing.s),
+            egui::pos2(x, rect.top() + t.spacing.s),
             egui::vec2(t.shape.indicator, rect.height() - 2.0 * t.spacing.s),
         );
         ui.painter().rect_filled(bar, 0.0, c.accent);

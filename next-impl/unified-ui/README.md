@@ -27,7 +27,6 @@ This directory holds the **foundation and retrofit** packages UI-001 to UI-008. 
 
 ## Order
 
-- 004 — Shell retrofit: activity bars, tool windows, dock, status bar, persistence (`004-shell-retrofit.md`)
 - 005 — Top toolbar, application menu and Search Everywhere (`005-toolbar-menu-search-everywhere.md`)
 - 006 — Notification service, notification centre and shared progress (`006-notification-service-centre.md`)
 - 007 — Retrofit of delivered native views (`007-retrofit-delivered-views.md`)

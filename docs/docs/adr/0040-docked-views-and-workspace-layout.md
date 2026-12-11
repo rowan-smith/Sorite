@@ -16,6 +16,15 @@ The native workbench ([ADR 0044](./0044-native-workbench-and-editor.md)) carries
 Pinned tabs and the closed list stay per session in both workbenches.
 :::
 
+:::note[Amendment (proposed, UI-004, 2026-12-11): two activity bars and bar choices]
+The unified shell ([unified UI](../roadmap/unified-ui.md) U4, U6, U7) changes how the native workbench presents the three docks. Proposed for the owner's review at the UI-008 checkpoint:
+
+1. **Two activity bars.** The left bar has the left tool window's tools at the top and the bottom dock's at its foot: choosing a foot entry opens its tab in the bottom dock. The right bar has the right tool window's tools. Choosing the shown tool collapses its window; the three areas collapse and resize independently.
+2. **Not every view is on a bar.** Each view has a default for being on its bar (Project, Search, Problems, Debug, Run, Terminal and the AI assistant are); the user puts views on or takes them off. The choice is stored in `WorkbenchLayout::bar` (id → on or off, bounded like `docks`, NF-R4), per workspace, and cleared by Reset Layout. A view a dock shows is on its bar while shown, so it can always be closed there. Views stay reachable through the View menu, the palette and one command each.
+3. **Native defaults.** A layout nobody has changed (the core's default) starts with the reference sizes (left 260, right 305, dock 230) and the dock on Problems. Debug and Run (`tasks`) default to the bottom dock in the native workbench; the WebView keeps its defaults. A moved view is stored as before, so a layout still carries over.
+4. **Small windows.** Tool windows give way before the editor (right first, then left, then the dock); the stored sizes are kept for a larger window.
+:::
+
 ## Context
 
 Task 011 asks for a desktop shell with independent left and right icon rails and a bottom panel, views that can be moved, reordered, hidden and pinned, distraction-free mode, a layout reset, and a layout that persists globally and per workspace. Views must render only when shown, and hiding one must not stop work it started. ADR 0029 makes the WebView the primary frontend and keeps egui as a fallback without new features.

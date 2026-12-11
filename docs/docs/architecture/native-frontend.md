@@ -164,10 +164,10 @@ The native application draws the shell from the model (NF-011). `ide_workbench::
 flowchart TB
   subgraph frame[Window]
     top[Menu bar and run toolbar]
-    lr[Left rail] --- ld[Left dock]
+    lr[Left activity bar: tools at the top, dock tools at the foot] --- ld[Left tool window]
     ld --- groups[Editor groups: tab strip and editor per group]
     groups --- rd[Right dock]
-    rd --- rr[Right rail]
+    rd --- rr[Right activity bar]
     groups --- bd[Bottom dock: panel tabs]
     status[Status bar]
   end
@@ -179,16 +179,18 @@ flowchart TB
 
 | Part | Model | Notes |
 |---|---|---|
-| Rails and docks | `views` and `layouts` through `Shell` | Three docks with splitters. Show, hide, move, reorder, reset and distraction-free run as commands (`view.*`), so the palette, menus and keys share one path. A view is offered only when the core's presentation registry says its conditions hold (`shell::offered`). The layout is saved per workspace in the core's `workbench.toml` (the same file and view ids as the WebView workbench), after the pointer is released |
+| Activity bars and docks | `views` and `layouts` through `Shell` | Two activity bars (UI-004): the left one lists the left tool window's tools at the top and the bottom dock's at its foot, the right one the right tool window's. Only views that are offered and on their bar have an entry (`views::activity_bars`, the user's choice in the layout's `bar`); the shown view of a dock always has one. The bars' own menu puts tools on or takes them off. Three docks with splitters; in a small window the tool windows give way before the editor (`components::fit_sides`, `fit_dock`) without changing the stored sizes. Every tool window has a command (`view.toggle*`). Show, hide, move, reorder, reset and distraction-free run as commands (`view.*`), so the palette, menus and keys share one path. A view is offered only when the core's presentation registry says its conditions hold (`shell::offered`). The layout is saved per workspace in the core's `workbench.toml` (the same file and view ids as the WebView workbench), after the pointer is released |
 | Editor groups | `tabs::Groups<DocumentId>` | Pin, reorder, drag within and between groups, close, reopen closed (20), split (8 groups), next and previous. Closing a tab closes the document in the core only when no other group shows it. A tab strip's overflow menu lists every tab |
 | Pickers | `palette::Palette` | One modal picker for commands, quick open (files, and `#` for workspace symbols, asked 150 ms after the last key) and choices. At most 50 rows; a query is cut at 512 bytes. The picker traps focus and returns it to the editor |
-| Status bar | `status::entries` | The core's presentation registry orders the items (side, priority, id). Each built-in item is filled from the core: trust, sharing, profile, version control, caret, language, language service, generated file, editing settings, schema, saved state, revision, and the folder's target connection. Items with a command run it through the core. Items whose text comes from a capability wait for NF-022 |
+| Status bar | `status::entries` | The core's presentation registry orders the items (side, priority, id). Each built-in item is filled from the core: trust, sharing, profile (only when not the generic one), version control (until the toolbar takes it, UI-005), caret, language, language service, generated file, editing settings, schema, and the folder's target connection; saved state and the revision are not shown (unified UI U17). The shell adds the file's encoding and line endings. The bar is 24 points high Items with a command run it through the core. Items whose text comes from a capability wait for NF-022 |
 | Output | `output::OutputView` | Reads the core's output channels incrementally (`Ide::output_since`, at most four pages a pull, trimmed to the core's line bound) and adds a Workbench channel for this window's own messages (200 lines) |
 | Run toolbar | Commands | Debug or Continue, Pause, Stop, Test and Build call the existing task and debug commands |
 
 User text in the shell (tab titles, the path in a tab's tooltip, status bar text) is laid out by the editor view's layout (`ide_editor_view::Shared::label`), not by egui's text engine, so it has the editor's shaping, font fallback, emoji and bidirectional text. A label is one row, at most 1,024 characters are shaped, control characters show as spaces, and text wider than its room ends in an ellipsis. Labels share the layout cache and its bound. Fixed interface words (menu names, view titles) stay with the toolkit.
 
-Accessibility: every control has a role and a name. Editor and panel tabs report `selected`, rail buttons and status items are buttons, the picker is a combo box with list-box options, and tabs have a named close button. `apps/desktop/src/shell_tests.rs` walks the tree, drives the shell from the keyboard and pointer, and keeps a scene snapshot (the tree and the large filled areas) in a dark and a light theme.
+Showing, hiding, collapsing, moving or resizing a tool window never builds the editor's view again (each view state carries a serial number the tests compare) and never closes a document, task, terminal or debug session. A damaged layout file gives the default layout and a notice.
+
+Accessibility: every control has a role and a name. Editor and panel tabs report `selected`, activity-bar buttons and status items are buttons, the picker is a combo box with list-box options, and tabs have a named close button. `apps/desktop/src/shell_tests.rs` walks the tree, drives the shell from the keyboard and pointer, and keeps scene snapshots (the tree and the large filled areas) in a dark and a light theme: the default layout with the dock open, everything collapsed, and a small window.
 
 
 ## Shared components and interaction rules

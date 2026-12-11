@@ -311,6 +311,51 @@ pub fn binding(ctrl: bool, alt: bool, shift: bool, command: bool, key: &str) -> 
     Some(parts.join("+"))
 }
 
+/// The widths the left and right tool windows are drawn at in a window
+/// whose room between the activity bars is `available`, so the editor
+/// keeps `editor_min` (U4 small windows). The right one gives way first,
+/// then the left, down to `min`; one that still does not fit is not drawn
+/// this frame (`None`). The stored sizes are not changed: a larger window
+/// gets them back.
+pub fn fit_sides(
+    available: f32,
+    left: Option<f32>,
+    right: Option<f32>,
+    min: f32,
+    editor_min: f32,
+) -> (Option<f32>, Option<f32>) {
+    let room = (available - editor_min).max(0.0);
+    let total = |l: Option<f32>, r: Option<f32>| l.unwrap_or(0.0) + r.unwrap_or(0.0);
+    let (mut l, mut r) = (left, right);
+    let shrink = |side: &mut Option<f32>, excess: f32| -> f32 {
+        let Some(w) = side else { return excess };
+        let take = excess.min((*w - min).max(0.0));
+        *w -= take;
+        excess - take
+    };
+    let excess = total(l, r) - room;
+    if excess > 0.0 {
+        let excess = shrink(&mut r, excess);
+        shrink(&mut l, excess);
+    }
+    if total(l, r) > room {
+        r = None;
+        l = left.map(|w| w.min(room));
+    }
+    if l.is_some_and(|w| w < min) {
+        l = None;
+    }
+    (l, r)
+}
+
+/// The height the bottom dock is drawn at when `available` is the height
+/// between the tab strip and the status bar: the editor keeps
+/// `editor_min`; below `min` the dock is not drawn this frame.
+pub fn fit_dock(available: f32, height: f32, min: f32, editor_min: f32) -> Option<f32> {
+    let h = height.min((available - editor_min).max(0.0));
+    (h >= min).then_some(h)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -426,5 +471,42 @@ mod tests {
             cancel: None,
         };
         assert_eq!(p.announcement(), "Indexing: 42%");
+    }
+
+    #[test]
+    fn tool_windows_give_way_right_first_and_the_editor_keeps_its_room() {
+        let fit = |a, l, r| fit_sides(a, l, r, 120.0, 320.0);
+        assert_eq!(
+            fit(2000.0, Some(260.0), Some(305.0)),
+            (Some(260.0), Some(305.0))
+        );
+        // 850 - 320 = 530 room: the right one gives 35.
+        assert_eq!(
+            fit(850.0, Some(260.0), Some(305.0)),
+            (Some(260.0), Some(270.0))
+        );
+        // 700: room 380; right down to 120, left 260.
+        assert_eq!(
+            fit(700.0, Some(260.0), Some(305.0)),
+            (Some(260.0), Some(120.0))
+        );
+        // 600: room 280; right at 120, left at 160.
+        assert_eq!(
+            fit(600.0, Some(260.0), Some(305.0)),
+            (Some(160.0), Some(120.0))
+        );
+        // 500: room 180; both at their minimum do not fit: right goes.
+        assert_eq!(fit(500.0, Some(260.0), Some(305.0)), (Some(180.0), None));
+        // 400: room 80: nothing fits beside the editor.
+        assert_eq!(fit(400.0, Some(260.0), Some(305.0)), (None, None));
+        assert_eq!(fit(400.0, None, None), (None, None));
+        assert_eq!(fit(600.0, None, Some(305.0)), (None, Some(280.0)));
+    }
+
+    #[test]
+    fn the_dock_gives_way_before_the_editor() {
+        assert_eq!(fit_dock(800.0, 230.0, 60.0, 120.0), Some(230.0));
+        assert_eq!(fit_dock(300.0, 230.0, 60.0, 120.0), Some(180.0));
+        assert_eq!(fit_dock(150.0, 230.0, 60.0, 120.0), None);
     }
 }
