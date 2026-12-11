@@ -2359,6 +2359,7 @@ impl Ide {
             let key = ServiceKey {
                 root: PathBuf::new(),
                 server_id: "Sorite".into(),
+                target: crate::targets::ExecutionTarget::Local,
             };
             let mut events = Vec::new();
             self.present_code_actions(id, key, scope, actions, &mut events);

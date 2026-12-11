@@ -34,11 +34,6 @@ const ALLOWED: &[&str] = &[
     "http_proxy",
     "https_proxy",
     "no_proxy",
-    "VIRTUAL_ENV",
-    "CONDA_PREFIX",
-    "JAVA_HOME",
-    "GOPATH",
-    "GOROOT",
     // Windows system variables many tools need to start at all.
     "SystemRoot",
     "SystemDrive",
@@ -62,8 +57,9 @@ const ALLOWED: &[&str] = &[
 ];
 
 /// Prefixes passed on under the minimal policy for every process (locale).
-/// Toolchain prefixes (`CARGO_`, `DOTNET_`...) are not known here: the
-/// caller names them in [`crate::ProcessSpec::inherit_prefixes`].
+/// Ecosystem variables (`CARGO_`, `DOTNET_`, `JAVA_HOME`, `VIRTUAL_ENV`...)
+/// are not known here: the launching provider declares them in
+/// [`crate::ProcessSpec::inherit_prefixes`] (PF-011, audit R-19).
 const ALLOWED_PREFIXES: &[&str] = &["LC_"];
 
 /// Name fragments that mark a variable as a likely secret; never passed on

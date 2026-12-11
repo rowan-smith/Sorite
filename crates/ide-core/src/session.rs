@@ -2282,6 +2282,7 @@ impl Ide {
                             .service_root(&doc.path, &doc.language)
                             .unwrap_or_else(|| ws.root().to_path_buf()),
                         server_id: server.id.clone(),
+                        target: self.target_of(&doc.path),
                     });
                     match self.services.status(&key) {
                         Some(status) => SemanticStatus::Service {
@@ -2421,6 +2422,7 @@ impl Ide {
         };
         let server = self.server_config_for(&server, &language, &root);
         let key = ServiceKey {
+            target: self.target_of(&root),
             root,
             server_id: server.id.clone(),
         };
@@ -3837,6 +3839,26 @@ impl Ide {
 
     /// A target reconnected: every subsystem resynchronises once.
     #[cfg_attr(not(any(test, feature = "testing")), allow(dead_code))]
+    /// Supervised services of a disconnected target: language servers are
+    /// suspended, a debug session on it ends (PF-011).
+    pub(crate) fn supervised_target_lost(&mut self, target: &crate::targets::ExecutionTarget) {
+        self.services.target_disconnected(target);
+        if let Some(active) = self.debug.active.as_mut()
+            && active.session.target() == target
+        {
+            active.session.target_lost();
+            self.mark(crate::contracts::Invalidation::Debug);
+        }
+    }
+
+    /// The target is back: suspended language servers that documents still
+    /// need start again.
+    pub(crate) fn supervised_target_back(&mut self, target: &crate::targets::ExecutionTarget) {
+        if let Err(err) = self.services.target_reconnected(target) {
+            log::warn!("a language server of a reconnected target did not start: {err}");
+        }
+    }
+
     pub(crate) fn subsystems_resync(&mut self, target: &crate::targets::ExecutionTarget) {
         self.each_subsystem(Instant::now(), |s, cx| s.resync(cx, target));
     }

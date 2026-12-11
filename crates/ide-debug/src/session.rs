@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use ide_process::framing::FrameLimits;
-use ide_process::{Owner, Supervisor};
+use ide_process::{Decision, ExecutionTarget, Owner, ServicePolicy, Stop, Supervision, Supervisor};
 use serde_json::{Value, json};
 
 use crate::connection::{AdapterCommand, Connection, ConnectionError, Incoming, Waker};
@@ -94,6 +94,8 @@ pub struct LaunchSpec {
     pub request: RequestKind,
     /// The adapter-specific `launch`/`attach` arguments.
     pub arguments: Value,
+    /// Where the adapter runs (PF-011); only `Local` starts.
+    pub target: ExecutionTarget,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -358,6 +360,10 @@ struct Outstanding {
 #[derive(Debug)]
 pub struct Session {
     connection: Connection,
+    /// The shared supervised-service policy ([`ServicePolicy::DEBUG_ADAPTER`]):
+    /// an adapter is never restarted behind the person's back.
+    supervision: Supervision,
+    target: ExecutionTarget,
     limits: Limits,
     request: RequestKind,
     arguments: Value,
@@ -439,14 +445,19 @@ impl Session {
     ) -> Result<Self, SessionError> {
         let connection = Connection::spawn(
             &spec.adapter,
+            &spec.target,
             owner,
             supervisor,
             limits.frame,
             limits.queue,
             waker,
         )?;
+        let mut supervision = Supervision::new();
+        supervision.started(Instant::now());
         let mut session = Self {
             connection,
+            supervision,
+            target: spec.target.clone(),
             request: spec.request,
             arguments: spec.arguments.clone(),
             state: SessionState::Launching,
@@ -961,6 +972,31 @@ impl Session {
         }
     }
 
+    /// Where the adapter runs.
+    pub fn target(&self) -> &ExecutionTarget {
+        &self.target
+    }
+
+    /// The adapter's restart bookkeeping (the shared policy).
+    pub fn supervision(&self) -> &Supervision {
+        &self.supervision
+    }
+
+    /// The session's execution target disconnected: the adapter cannot be
+    /// reached, so the session ends (failed) and is not restarted; a new
+    /// session can start once the target is back.
+    pub fn target_lost(&mut self) {
+        self.supervision.suspend();
+        if self.state.is_live() {
+            self.connection.kill();
+            self.pending.clear();
+            self.state = SessionState::Failed(
+                "the debug target disconnected; start the session again when it is back".into(),
+            );
+            self.version += 1;
+        }
+    }
+
     fn fail(&mut self, message: String) {
         if self.state.is_live() {
             self.state = SessionState::Failed(message);
@@ -1086,6 +1122,17 @@ impl Session {
         // The adapter's tree goes with it.
         self.connection.terminate(self.limits.stop_grace);
         let ending = self.stop_requested || self.exit_code.is_some();
+        if !ending {
+            let stop = if self.state == SessionState::Launching {
+                Stop::LaunchFailure
+            } else {
+                Stop::Crash
+            };
+            let decision =
+                self.supervision
+                    .stopped(&ServicePolicy::DEBUG_ADAPTER, stop, true, Instant::now());
+            debug_assert_eq!(decision, Decision::GiveUp, "adapters are not restarted");
+        }
         match reason {
             None if ending => self.state = SessionState::Ended,
             None => {

@@ -282,6 +282,9 @@ impl Ide {
         entry.state = TargetState::Disconnected;
         let pending = self.pending_jobs_for(target);
         self.targets.interrupted.extend(pending);
+        // Supervised services of the target: unavailable, never restarted
+        // in a loop while it is away (PF-011).
+        self.supervised_target_lost(target);
         self.mark(Invalidation::Target {
             target: target.clone(),
         });
@@ -298,6 +301,7 @@ impl Ide {
         }
         entry.state = TargetState::Resynchronising;
         entry.epoch += 1;
+        self.supervised_target_back(target);
         self.mark(Invalidation::Target {
             target: target.clone(),
         });

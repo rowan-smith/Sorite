@@ -283,6 +283,7 @@ impl LspClient {
     pub fn spawn(
         config: &ServerConfig,
         root: &Path,
+        target: &ide_process::ExecutionTarget,
         supervisor: &Supervisor,
         generation: u64,
         limits: TransportLimits,
@@ -299,6 +300,7 @@ impl LspClient {
             },
         )
         .args(&config.args);
+        spec.target = target.clone();
         spec.env_policy = EnvPolicy::Minimal;
         spec.inherit_prefixes = config.inherit_env.clone();
         spec.env = config

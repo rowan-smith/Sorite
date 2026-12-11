@@ -64,6 +64,9 @@ impl TestTarget {
             id: ide_contracts::wire::TargetId::parse(name).expect("a valid target name"),
         };
         let link = Arc::new(TestLink::default());
+        // Its supervised services (language servers, debug adapters) run
+        // here, keyed by the target, as they would run on it.
+        ide_process::emulate_target_locally(target.clone());
         ide.attach_target(root, target.clone(), link.clone());
         TestTarget { target, link }
     }
