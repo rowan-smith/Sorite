@@ -15,7 +15,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::{Range, RangeInclusive};
 use std::path::{Path, PathBuf};
 
-use ide_core::debug::{Children, DebugSession, SessionState, SourceMatch, WatchResult};
+use ide_core::debug::{
+    Children, DataAccess, DebugSession, DisassemblyState, FunctionBreakpoint, InstructionStep,
+    MemoryState, SessionState, SourceMatch, SourceText, WatchResult,
+};
 use ide_core::languages::LanguageId;
 use ide_core::languages::predict::{PredictEnd, PredictKind, PredictResult};
 use ide_core::prediction::PredictionView;
@@ -38,6 +41,17 @@ pub const MAX_CONSOLE_LINES: usize = 2000;
 pub const MAX_CONSOLE_BYTES: usize = 256 * 1024;
 /// Length of a typed watch or console expression, at most.
 pub const MAX_EXPRESSION: usize = 4096;
+/// Instructions disassembled from the paused one. None before it: code of
+/// variable-length instructions (x86) cannot be decoded backwards
+/// reliably, and lldb-dap answers a negative offset with bytes decoded
+/// from the middle of instructions.
+pub const DISASSEMBLY_COUNT: u64 = 64;
+/// Bytes read for the memory view (the core allows more).
+pub const MEMORY_COUNT: u64 = 256;
+/// Bytes per row of the memory view.
+pub const MEMORY_ROW: usize = 16;
+/// Lines of a served source shown, at most (the session bounds its bytes).
+pub const MAX_SOURCE_LINES: usize = 20_000;
 
 // ---- prediction (moved from the egui application's prediction_ui) ----
 
@@ -460,15 +474,24 @@ pub enum Tab {
     Console,
     Breakpoints,
     Threads,
+    /// Sources the program loaded (scripts, modules, generated code).
+    Sources,
+    /// Machine code around the paused instruction (native code).
+    Disassembly,
+    /// The program's memory, read only (native code).
+    Memory,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 5] = [
+    pub const ALL: [Tab; 8] = [
         Tab::Variables,
         Tab::Watches,
         Tab::Console,
         Tab::Breakpoints,
         Tab::Threads,
+        Tab::Sources,
+        Tab::Disassembly,
+        Tab::Memory,
     ];
 
     pub fn title(self) -> &'static str {
@@ -478,6 +501,9 @@ impl Tab {
             Tab::Console => "Console",
             Tab::Breakpoints => "Breakpoints",
             Tab::Threads => "Threads",
+            Tab::Sources => "Loaded Sources",
+            Tab::Disassembly => "Disassembly",
+            Tab::Memory => "Memory",
         }
     }
 }
@@ -514,6 +540,40 @@ pub enum Intent {
     SetEnabled(PathBuf, u32, bool),
     RemoveBreakpoint(PathBuf, u32),
     RemoveAllBreakpoints,
+    /// Break when the function of this name is entered.
+    AddFunctionBreakpoint(String),
+    /// Remove the function breakpoint at this index.
+    RemoveFunctionBreakpoint(usize),
+    /// An exception filter of the focused session on or off.
+    SetExceptionFilter(String, bool),
+    /// Break when a variable (by its container and name) is accessed.
+    AddDataBreakpoint {
+        container: i64,
+        name: String,
+        access: DataAccess,
+    },
+    /// Remove the focused session's data breakpoint at this index.
+    RemoveDataBreakpoint(usize),
+    /// Step one machine instruction.
+    StepInstruction(InstructionStep),
+    /// Ask the program for its loaded sources again.
+    RefreshSources,
+    /// Show a source the debugger serves (no file on disk).
+    ShowSource {
+        reference: i64,
+        name: String,
+    },
+    /// Open a loaded source's file in the editor (the host does it).
+    OpenSource(PathBuf),
+    /// Show a tab of the Debugger.
+    ShowTab(Tab),
+    /// Disassemble around the selected frame's instruction.
+    Disassemble,
+    /// Read memory at a reference (a variable's or a typed address).
+    ReadMemory {
+        reference: String,
+        offset: i64,
+    },
     /// Prediction on or off for every language without an override.
     SetPrediction(bool),
     /// Override prediction for one language (`None` follows the global
@@ -551,6 +611,57 @@ pub struct VarRow {
     pub level: usize,
     pub text: String,
     pub kind: VarKind,
+    /// A variable (not a scope): its container's reference and its name,
+    /// for a data breakpoint.
+    pub variable: Option<(i64, String)>,
+    /// Where it lives in memory (native code).
+    pub memory: Option<String>,
+}
+
+/// An exception filter of the focused session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FilterRow {
+    pub filter: String,
+    pub label: String,
+    pub on: bool,
+}
+
+/// A data breakpoint of the focused session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DataRow {
+    pub text: String,
+    pub status: String,
+    pub verified: bool,
+}
+
+/// A source the program loaded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceRow {
+    pub name: String,
+    pub path: Option<PathBuf>,
+    pub reference: Option<i64>,
+}
+
+/// What the focused session's debugger can do beyond the basics.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Features {
+    pub function_breakpoints: bool,
+    pub data_breakpoints: bool,
+    pub loaded_sources: bool,
+    pub disassemble: bool,
+    pub read_memory: bool,
+    pub step_instruction: bool,
+}
+
+/// Lines of a read-only text: a served source, a disassembly or memory.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TextPanel {
+    pub title: String,
+    /// "Loading…", a failure, or a note on what was left out.
+    pub note: Option<String>,
+    pub lines: Vec<String>,
+    /// The line to mark (the paused instruction).
+    pub current: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -564,6 +675,8 @@ pub struct WatchRow {
 pub struct BreakpointRow {
     /// `None` for a function breakpoint.
     pub place: Option<(PathBuf, u32)>,
+    /// The index of a function breakpoint.
+    pub function: Option<usize>,
     pub text: String,
     pub kind: BreakpointKind,
     pub enabled: bool,
@@ -635,6 +748,17 @@ pub struct DebugView {
     pub threads: Vec<ThreadRow>,
     pub prediction: PredictionSection,
     pub console_dropped: u64,
+    pub features: Features,
+    pub exception_filters: Vec<FilterRow>,
+    pub data_breakpoints: Vec<DataRow>,
+    pub sources: Vec<SourceRow>,
+    pub sources_dropped: u64,
+    /// The served source the person chose.
+    pub source: Option<TextPanel>,
+    pub disassembly: Option<TextPanel>,
+    /// The selected frame has an instruction to disassemble around.
+    pub can_disassemble: bool,
+    pub memory: Option<TextPanel>,
 }
 
 /// What the dock keeps between frames.
@@ -655,6 +779,18 @@ pub struct Debugger {
     pub console: ConsoleText,
     /// Views built (the hidden-view assertion).
     pub builds: u64,
+    /// Typed in the Breakpoints tab: a function to break in.
+    pub function_input: String,
+    /// Typed in the Memory tab: a memory reference (an address).
+    pub memory_input: String,
+    /// The served source shown in Loaded Sources: its session, reference
+    /// and name.
+    source: Option<(u64, i64, String)>,
+    /// The session whose loaded sources were asked for.
+    sources_asked: Option<u64>,
+    /// The stop and instruction last disassembled, so a refusal is not
+    /// asked again every frame.
+    disassembled: Option<(Option<(u64, u64)>, String)>,
 }
 
 impl Debugger {
@@ -694,8 +830,74 @@ impl Debugger {
             ..DebugView::default()
         };
         let Some(session) = session else {
+            self.source = None;
             return view;
         };
+        let caps = session.capabilities();
+        view.features = Features {
+            function_breakpoints: caps.function_breakpoints,
+            data_breakpoints: caps.data_breakpoints,
+            loaded_sources: caps.loaded_sources,
+            disassemble: caps.disassemble,
+            read_memory: caps.read_memory,
+            step_instruction: caps.stepping_granularity,
+        };
+        if let Some((id, _)) = ide.debug_label() {
+            view.exception_filters = ide
+                .debug_exception_filters(id)
+                .into_iter()
+                .map(|(filter, label, on)| FilterRow {
+                    label: if label.is_empty() {
+                        filter.clone()
+                    } else {
+                        label
+                    },
+                    filter,
+                    on,
+                })
+                .collect();
+        }
+        view.data_breakpoints = ide
+            .debug_data_breakpoints()
+            .iter()
+            .map(|d| DataRow {
+                text: format!("{} ({})", d.name, access_words(d.access)),
+                status: if d.verified {
+                    "set".into()
+                } else {
+                    match &d.message {
+                        Some(m) => format!("not set: {m}"),
+                        None => "waiting for the debugger".into(),
+                    }
+                },
+                verified: d.verified,
+            })
+            .collect();
+        view.sources = session
+            .loaded_sources()
+            .iter()
+            .map(|s| SourceRow {
+                name: s.name.clone(),
+                path: s.path.clone(),
+                reference: s.reference,
+            })
+            .collect();
+        view.sources_dropped = session.loaded_sources_dropped();
+        let focused = ide.debug_label().map(|(id, _)| id);
+        view.source = self
+            .source
+            .as_ref()
+            .filter(|(id, _, _)| Some(*id) == focused)
+            .map(|(_, reference, name)| source_panel(session, *reference, name));
+        let ip = session
+            .selected_frame()
+            .and_then(|id| session.frames().iter().find(|f| f.id == id))
+            .and_then(|f| f.instruction_pointer.clone());
+        view.can_disassemble = paused && caps.disassemble && ip.is_some();
+        view.disassembly = session
+            .disassembly()
+            .map(|d| disassembly_panel(d, ip.as_deref()));
+        view.memory = session.memory().map(memory_panel);
         let label = ide.debug_label().map(|(_, l)| l).unwrap_or_default();
         let mut status = format!("{label}: {}", session_words(session));
         if let Some(stop) = session.stop_info()
@@ -741,6 +943,7 @@ impl Debugger {
                     title,
                     false,
                     0,
+                    (None, None),
                     &mut view.variables,
                 );
             }
@@ -775,6 +978,7 @@ impl Debugger {
         view
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn variable_rows(
         &self,
         session: &DebugSession,
@@ -782,6 +986,7 @@ impl Debugger {
         text: String,
         lazy: bool,
         level: usize,
+        named: (Option<(i64, String)>, Option<String>),
         out: &mut Vec<VarRow>,
     ) {
         if out.len() >= MAX_VARIABLE_ROWS {
@@ -796,6 +1001,8 @@ impl Debugger {
                 expanded,
                 lazy,
             },
+            variable: named.0,
+            memory: named.1,
         });
         if !expanded {
             return;
@@ -804,6 +1011,8 @@ impl Debugger {
             level: level + 1,
             text,
             kind,
+            variable: None,
+            memory: None,
         };
         match session.children(reference) {
             None | Some(Children::Loading) => out.push(row("…".into(), VarKind::Loading)),
@@ -820,6 +1029,10 @@ impl Debugger {
                     if let Some(t) = &item.type_name {
                         text.push_str(&format!(": {t}"));
                     }
+                    let named = (
+                        Some((reference, item.name.clone())),
+                        item.memory_reference.clone(),
+                    );
                     if item.reference > 0 && level + 1 < MAX_DEPTH {
                         if item.lazy {
                             text.push_str(" (opening runs code)");
@@ -830,10 +1043,15 @@ impl Debugger {
                             text,
                             item.lazy,
                             level + 1,
+                            named,
                             out,
                         );
                     } else {
-                        out.push(row(text, VarKind::Leaf));
+                        out.push(VarRow {
+                            variable: named.0,
+                            memory: named.1,
+                            ..row(text, VarKind::Leaf)
+                        });
                     }
                 }
                 if *truncated {
@@ -946,6 +1164,91 @@ impl Debugger {
             }
             Intent::RemoveBreakpoint(path, line) => none(ide.remove_breakpoint(&path, line)),
             Intent::RemoveAllBreakpoints => none(ide.clear_breakpoints()),
+            Intent::AddFunctionBreakpoint(name) => {
+                let breakpoint = FunctionBreakpoint {
+                    name: name.trim().to_owned(),
+                    condition: None,
+                    hit_condition: None,
+                };
+                breakpoint.check()?;
+                let mut all = ide.function_breakpoints().to_vec();
+                if all.iter().any(|b| b.name == breakpoint.name) {
+                    return Err(format!(
+                        "there is a breakpoint on {} already",
+                        breakpoint.name
+                    ));
+                }
+                all.push(breakpoint);
+                none(ide.set_function_breakpoints(all))
+            }
+            Intent::RemoveFunctionBreakpoint(index) => {
+                let mut all = ide.function_breakpoints().to_vec();
+                if index >= all.len() {
+                    return Err("no such function breakpoint".into());
+                }
+                all.remove(index);
+                none(ide.set_function_breakpoints(all))
+            }
+            Intent::SetExceptionFilter(filter, on) => {
+                let (id, _) = ide.debug_label().ok_or("no program is being debugged")?;
+                let chosen = ide
+                    .debug_exception_filters(id)
+                    .into_iter()
+                    .filter(|(f, _, was)| if *f == filter { on } else { *was })
+                    .map(|(f, _, _)| f)
+                    .collect();
+                none(ide.set_debug_exception_filters(id, chosen))
+            }
+            Intent::AddDataBreakpoint {
+                container,
+                name,
+                access,
+            } => none(ide.debug_add_data_breakpoint(container, &name, access)),
+            Intent::RemoveDataBreakpoint(index) => none(ide.debug_remove_data_breakpoint(index)),
+            Intent::StepInstruction(step) => none(ide.debug_step_instruction(step)),
+            Intent::RefreshSources => {
+                self.sources_asked = ide.debug_label().map(|(id, _)| id);
+                none(ide.debug_request_loaded_sources())
+            }
+            Intent::ShowSource { reference, name } => {
+                let (id, _) = ide.debug_label().ok_or("no program is being debugged")?;
+                self.source = Some((id, reference, name));
+                let loaded = ide
+                    .debug_session()
+                    .and_then(|s| s.source_text(reference))
+                    .is_some_and(|t| !matches!(t, SourceText::Failed(_)));
+                if loaded {
+                    Ok(Vec::new())
+                } else {
+                    none(ide.debug_load_source(reference))
+                }
+            }
+            // The host opens files; nothing for the core.
+            Intent::OpenSource(_) => Ok(Vec::new()),
+            Intent::ShowTab(tab) => {
+                self.tab = tab;
+                Ok(Vec::new())
+            }
+            Intent::Disassemble => {
+                let session = ide.debug_session().ok_or("no program is being debugged")?;
+                let ip = session
+                    .selected_frame()
+                    .and_then(|id| session.frames().iter().find(|f| f.id == id))
+                    .and_then(|f| f.instruction_pointer.clone())
+                    .ok_or("the selected frame has no instruction to disassemble")?;
+                self.disassembled = Some((self.stop, ip.clone()));
+                none(ide.debug_disassemble(&ip, 0, DISASSEMBLY_COUNT))
+            }
+            Intent::ReadMemory { reference, offset } => {
+                let reference = reference.trim();
+                if reference.is_empty() {
+                    return Err("type a memory reference, such as an address".into());
+                }
+                if reference.len() > MAX_EXPRESSION {
+                    return Err(format!("a reference is at most {MAX_EXPRESSION} bytes"));
+                }
+                none(ide.debug_read_memory(reference, offset, MEMORY_COUNT))
+            }
             Intent::SetPrediction(on) => {
                 ide.set_prediction_enabled(on);
                 Ok(Vec::new())
@@ -965,6 +1268,33 @@ impl Debugger {
         };
         self.last = Some(target);
         Ok(Vec::new())
+    }
+
+    /// What the shown tab needs fetched without the person asking: the
+    /// loaded sources once per session, and the disassembly around the
+    /// selected frame when it is not shown yet. Neither runs the
+    /// program's code.
+    pub fn wanted(&self, ide: &Ide, view: &DebugView) -> Option<Intent> {
+        match self.tab {
+            Tab::Sources if view.features.loaded_sources => {
+                let id = ide.debug_label().map(|(id, _)| id)?;
+                (self.sources_asked != Some(id)).then_some(Intent::RefreshSources)
+            }
+            Tab::Disassembly if view.can_disassemble => {
+                let session = ide.debug_session()?;
+                let ip = session
+                    .selected_frame()
+                    .and_then(|id| session.frames().iter().find(|f| f.id == id))
+                    .and_then(|f| f.instruction_pointer.as_deref())?;
+                let shown = session.disassembly().map(|d| d.reference.as_str());
+                let asked = self
+                    .disassembled
+                    .as_ref()
+                    .is_some_and(|(stop, r)| *stop == self.stop && r == ip);
+                (shown != Some(ip) && !asked).then_some(Intent::Disassemble)
+            }
+            _ => None,
+        }
     }
 
     /// Read the focused session's console into [`Debugger::console`]
@@ -1084,6 +1414,7 @@ fn breakpoint_rows(ide: &Ide) -> Vec<BreakpointRow> {
                 });
             rows.push(BreakpointRow {
                 place: Some((path.clone(), line)),
+                function: None,
                 text,
                 kind,
                 enabled,
@@ -1091,16 +1422,181 @@ fn breakpoint_rows(ide: &Ide) -> Vec<BreakpointRow> {
             });
         }
     }
+    let first_function = rows.len();
     for f in ide.function_breakpoints().iter().take(MAX_BREAKPOINT_ROWS) {
         rows.push(BreakpointRow {
             place: None,
+            function: Some(rows.len() - first_function),
             text: format!("function {}", f.name),
             kind: BreakpointKind::Line,
             enabled: true,
-            status: None,
+            status: live
+                .then(|| {
+                    ide.debug_function_breakpoints()
+                        .iter()
+                        .find(|b| b.breakpoint.name == f.name)
+                })
+                .flatten()
+                .map(|b| match (b.verified, &b.message) {
+                    (true, _) => "set".to_owned(),
+                    (false, Some(m)) => format!("not set: {m}"),
+                    (false, None) => "not set".to_owned(),
+                }),
         });
     }
     rows
+}
+
+fn access_words(access: DataAccess) -> &'static str {
+    match access {
+        DataAccess::Read => "when read",
+        DataAccess::Write => "when written",
+        DataAccess::ReadWrite => "when read or written",
+    }
+}
+
+fn source_panel(session: &DebugSession, reference: i64, name: &str) -> TextPanel {
+    let mut panel = TextPanel {
+        title: format!("{name} (served by the debugger, read-only)"),
+        ..TextPanel::default()
+    };
+    match session.source_text(reference) {
+        None | Some(SourceText::Loading) => panel.note = Some("Loading…".into()),
+        Some(SourceText::Failed(e)) => panel.note = Some(format!("Not available: {e}")),
+        Some(SourceText::Loaded { text, truncated }) => {
+            let mut lines = text.lines();
+            panel.lines = lines
+                .by_ref()
+                .take(MAX_SOURCE_LINES)
+                .map(str::to_owned)
+                .collect();
+            if *truncated || lines.next().is_some() {
+                panel.note = Some("The source is longer than shown.".into());
+            }
+        }
+    }
+    panel
+}
+
+fn disassembly_panel(view: &ide_core::debug::DisassemblyView, ip: Option<&str>) -> TextPanel {
+    let mut panel = TextPanel {
+        title: format!("From {}", view.reference),
+        ..TextPanel::default()
+    };
+    match &view.state {
+        DisassemblyState::Loading => panel.note = Some("Loading…".into()),
+        DisassemblyState::Failed(e) => panel.note = Some(format!("Not available: {e}")),
+        DisassemblyState::Loaded(instructions) => {
+            let ip = ip.and_then(parse_address);
+            let mut place: Option<(Option<&Path>, Option<u32>)> = None;
+            for i in instructions {
+                let here = (i.path.as_deref(), i.line);
+                if i.line.is_some() && place != Some(here) {
+                    let file = i
+                        .path
+                        .as_deref()
+                        .and_then(Path::file_name)
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    panel.lines.push(format!(
+                        "{file}:{}{}",
+                        i.line.unwrap_or_default(),
+                        i.symbol
+                            .as_deref()
+                            .map(|s| format!("  {s}"))
+                            .unwrap_or_default()
+                    ));
+                }
+                place = Some(here);
+                if ip.is_some() && parse_address(&i.address) == ip {
+                    panel.current = Some(panel.lines.len());
+                }
+                // Adapters separate the mnemonic with a tab.
+                let text: String = i.text.split_whitespace().collect::<Vec<_>>().join(" ");
+                panel.lines.push(format!(
+                    "  {:<18} {:<24} {text}",
+                    i.address,
+                    i.bytes.as_deref().unwrap_or(""),
+                ));
+            }
+        }
+    }
+    panel
+}
+
+fn memory_panel(view: &ide_core::debug::MemoryView) -> TextPanel {
+    let mut panel = TextPanel {
+        title: if view.offset == 0 {
+            format!("{} bytes at {}", view.count, view.reference)
+        } else {
+            format!(
+                "{} bytes at {} {:+}",
+                view.count, view.reference, view.offset
+            )
+        },
+        ..TextPanel::default()
+    };
+    match &view.state {
+        MemoryState::Loading => panel.note = Some("Loading…".into()),
+        MemoryState::Failed(e) => panel.note = Some(format!("Not available: {e}")),
+        MemoryState::Loaded {
+            address,
+            bytes,
+            unreadable,
+        } => {
+            panel.lines = hex_rows(address, bytes);
+            if *unreadable > 0 {
+                panel.note = Some(format!("{unreadable} bytes after these could not be read."));
+            } else if bytes.is_empty() {
+                panel.note = Some("No bytes could be read.".into());
+            }
+        }
+    }
+    panel
+}
+
+/// An address as the adapter writes it (`0x…` hexadecimal or decimal).
+fn parse_address(text: &str) -> Option<u64> {
+    let text = text.trim();
+    match text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+        Some(hex) => u64::from_str_radix(hex, 16).ok(),
+        None => text.parse().ok(),
+    }
+}
+
+/// Rows of a hex dump: address (or offset when the address is not a
+/// number), sixteen bytes, and the printable ASCII.
+pub fn hex_rows(address: &str, bytes: &[u8]) -> Vec<String> {
+    let base = parse_address(address);
+    bytes
+        .chunks(MEMORY_ROW)
+        .enumerate()
+        .map(|(i, chunk)| {
+            let at = (i * MEMORY_ROW) as u64;
+            let place = match base {
+                Some(b) => format!("{:#018x}", b.wrapping_add(at)),
+                None => format!("+{at:#06x}"),
+            };
+            let mut hex = String::with_capacity(MEMORY_ROW * 3);
+            for j in 0..MEMORY_ROW {
+                match chunk.get(j) {
+                    Some(b) => hex.push_str(&format!("{b:02x} ")),
+                    None => hex.push_str("   "),
+                }
+            }
+            let ascii: String = chunk
+                .iter()
+                .map(|&b| {
+                    if b.is_ascii_graphic() || b == b' ' {
+                        b as char
+                    } else {
+                        '.'
+                    }
+                })
+                .collect();
+            format!("{place}  {hex} {ascii}")
+        })
+        .collect()
 }
 
 fn prediction_section(ide: &Ide) -> PredictionSection {
@@ -1420,6 +1916,24 @@ mod tests {
         assert!(bounded_expression(&"x".repeat(MAX_EXPRESSION + 1)).is_err());
     }
 
+    #[test]
+    fn memory_rows_show_address_bytes_and_text() {
+        let bytes: Vec<u8> = (0x41..0x41 + 20).collect();
+        let rows = hex_rows("0x10", &bytes);
+        assert_eq!(rows.len(), 2);
+        assert!(
+            rows[0].starts_with("0x0000000000000010  41 42 43"),
+            "{rows:?}"
+        );
+        assert!(rows[0].ends_with(" ABCDEFGHIJKLMNOP"), "{rows:?}");
+        assert!(rows[1].starts_with("0x0000000000000020  51 52 53 54    "));
+        assert!(rows[1].ends_with(" QRST"));
+        // An address that is not a number: offsets instead.
+        let rows = hex_rows("main+4", &[0, 0x7f]);
+        assert!(rows[0].starts_with("+0x0000  00 7f "), "{rows:?}");
+        assert!(rows[0].ends_with(" .."));
+    }
+
     fn rows(kinds: &[(usize, VarKind)]) -> Vec<VarRow> {
         kinds
             .iter()
@@ -1427,6 +1941,8 @@ mod tests {
                 level: *level,
                 text: String::new(),
                 kind: kind.clone(),
+                variable: None,
+                memory: None,
             })
             .collect()
     }

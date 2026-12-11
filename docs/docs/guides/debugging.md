@@ -47,6 +47,11 @@ In the native workbench the Debugger sits in the bottom dock (bug icon in the le
 - **Variables:** the call stack beside the variables tree. Arrow keys move, **Right** opens a value, **Left** closes it.
 - **Watches**, **Console** (type an expression and press **Enter** while paused), **Breakpoints** and **Threads** tabs.
 - **Breakpoints** lists each breakpoint with its kind (breakpoint, conditional, logpoint) and what the debugger said about it. You can switch one off without removing it. In the gutter a dot is a breakpoint, a ring is switched off or not set, **?** is conditional and **»** is a logpoint.
+- **Break on exceptions** (in **Breakpoints**) lists the exception filters the running debugger offers. **Add Function Breakpoint** breaks when a function of that name is entered; the list says whether the debugger could set it.
+- **Data breakpoints:** while paused, right-click a variable and pick **Break When Value Changes**, **Is Read** or **Is Accessed**. They last for the session, and only some debuggers offer them. **View Memory** in the same menu shows where the variable lives (native code).
+- **Loaded Sources** lists the scripts and modules the program loaded, when its debugger reports them. A source with a file opens in the editor; one the debugger serves (generated code) is shown read-only.
+- **Disassembly** shows the machine code from the paused instruction, with the source lines between instructions, and **Step Instruction** and **Step Into Instruction** when the debugger can step by instruction. **Memory** reads 256 bytes at an address you type (read only).
+- Each of these appears only when the running debugger supports it, and says so otherwise.
 - **Prediction details** keeps three things apart: what the paused program reported (observed), what the source alone says (which lines run), and what was predicted without running anything.
 
 Closing the dock does not end a session.

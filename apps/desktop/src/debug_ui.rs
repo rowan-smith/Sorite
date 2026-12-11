@@ -9,9 +9,11 @@
 
 use eframe::egui::{self, Color32, Key, Role, WidgetInfo};
 use ide_core::Ide;
+use ide_core::debug::{DataAccess, InstructionStep};
 use ide_editor_view::View;
 use ide_workbench::model::debug::{
-    self as model, BreakpointKind, DebugTarget, DebugView, Debugger, Intent, Tab, VarKind,
+    self as model, BreakpointKind, DebugTarget, DebugView, Debugger, Intent, Tab, TextPanel,
+    VarKind,
 };
 use ide_workbench::model::icons::Icon;
 
@@ -105,6 +107,7 @@ pub fn show(
     let mut intents = Vec::new();
     let view = panel.model.view(ide, targets);
     let c = style::colors(ui.ctx());
+    intents.extend(panel.model.wanted(ide, &view));
 
     // Target, execution controls, session.
     ui.horizontal(|ui| {
@@ -188,8 +191,14 @@ pub fn show(
                 Tab::Watches if !view.watches.is_empty() => {
                     format!("{} ({})", tab.title(), view.watches.len())
                 }
-                Tab::Breakpoints if !view.breakpoints.is_empty() => {
-                    format!("{} ({})", tab.title(), view.breakpoints.len())
+                Tab::Breakpoints
+                    if !view.breakpoints.is_empty() || !view.data_breakpoints.is_empty() =>
+                {
+                    format!(
+                        "{} ({})",
+                        tab.title(),
+                        view.breakpoints.len() + view.data_breakpoints.len()
+                    )
                 }
                 _ => tab.title().to_owned(),
             };
@@ -201,8 +210,11 @@ pub fn show(
         Tab::Variables => variables_tab(ui, panel, labels, &view, &mut intents),
         Tab::Watches => watches_tab(ui, panel, labels, &view, &mut intents),
         Tab::Console => console_tab(ui, ide, panel, host, font_size, &view, &mut intents),
-        Tab::Breakpoints => breakpoints_tab(ui, labels, &view, &mut intents),
+        Tab::Breakpoints => breakpoints_tab(ui, panel, labels, &view, &mut intents),
         Tab::Threads => threads_tab(ui, labels, &view, &mut intents),
+        Tab::Sources => sources_tab(ui, labels, &view, &mut intents),
+        Tab::Disassembly => disassembly_tab(ui, &view, &mut intents),
+        Tab::Memory => memory_tab(ui, panel, &view, &mut intents),
     }
     intents
 }
@@ -401,6 +413,7 @@ fn variables_tab(
                         indent + icon + t.spacing.s,
                         &[(&row.text, color)],
                     );
+                    variable_menu(&r.response, row, view, intents);
                     if r.response.clicked() {
                         panel.model.selected_row = i;
                         key = Some(model::TreeKey::Toggle);
@@ -551,6 +564,7 @@ fn console_tab(
 
 fn breakpoints_tab(
     ui: &mut egui::Ui,
+    panel: &mut DebugPanel,
     labels: &mut Labels,
     view: &DebugView,
     intents: &mut Vec<Intent>,
@@ -559,12 +573,52 @@ fn breakpoints_tab(
     for problem in &view.breakpoint_problems {
         ui.colored_label(c.warning, problem);
     }
-    if view.breakpoints.is_empty() {
-        ui.weak("No breakpoints. Press F9 on a line, or click its gutter.");
-        return;
+    if !view.exception_filters.is_empty() {
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Break on exceptions:");
+            for f in &view.exception_filters {
+                let mut on = f.on;
+                if named(
+                    ui.checkbox(&mut on, &f.label),
+                    &format!("Break on {}", f.label),
+                )
+                .changed()
+                {
+                    intents.push(Intent::SetExceptionFilter(f.filter.clone(), on));
+                }
+            }
+        });
     }
-    if ui.button("Remove All Breakpoints").clicked() {
-        intents.push(Intent::RemoveAllBreakpoints);
+    ui.horizontal(|ui| {
+        let input = named(
+            ui.add(
+                egui::TextEdit::singleline(&mut panel.model.function_input)
+                    .desired_width(style::sizes(ui.ctx()).field_narrow)
+                    .hint_text("function name"),
+            ),
+            "Function to break in",
+        );
+        let submit = input.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+        if (ui.button("Add Function Breakpoint").clicked() || submit)
+            && !panel.model.function_input.trim().is_empty()
+        {
+            intents.push(Intent::AddFunctionBreakpoint(std::mem::take(
+                &mut panel.model.function_input,
+            )));
+        }
+        if view.controls.live && !view.features.function_breakpoints {
+            ui.weak("This debugger has no function breakpoints.");
+        }
+        if !view.breakpoints.is_empty() && ui.button("Remove All Breakpoints").clicked() {
+            intents.push(Intent::RemoveAllBreakpoints);
+        }
+    });
+    if view.breakpoints.is_empty() && view.data_breakpoints.is_empty() {
+        ui.weak(
+            "No breakpoints. Press F9 on a line, or click its gutter. While paused, a \
+             variable's menu adds a data breakpoint.",
+        );
+        return;
     }
     let h = row_height(ui);
     egui::ScrollArea::vertical()
@@ -573,10 +627,11 @@ fn breakpoints_tab(
         .show(ui, |ui| {
             for b in &view.breakpoints {
                 ui.horizontal(|ui| {
-                    let kind = match b.kind {
-                        BreakpointKind::Line => "Breakpoint",
-                        BreakpointKind::Conditional => "Conditional breakpoint",
-                        BreakpointKind::Log => "Logpoint",
+                    let kind = match (b.function, b.kind) {
+                        (Some(_), _) => "Function breakpoint",
+                        (None, BreakpointKind::Line) => "Breakpoint",
+                        (None, BreakpointKind::Conditional) => "Conditional breakpoint",
+                        (None, BreakpointKind::Log) => "Logpoint",
                     };
                     if let Some((path, line)) = &b.place {
                         let mut on = b.enabled;
@@ -590,6 +645,12 @@ fn breakpoints_tab(
                         {
                             intents.push(Intent::RemoveBreakpoint(path.clone(), *line));
                         }
+                    }
+                    if let Some(index) = b.function
+                        && icons::button(ui, Icon::Close, &format!("Remove {kind} {}", b.text))
+                            .clicked()
+                    {
+                        intents.push(Intent::RemoveFunctionBreakpoint(index));
                     }
                     let status = b.status.as_deref().unwrap_or("");
                     let name = format!("{kind} {} {status}", b.text);
@@ -608,7 +669,293 @@ fn breakpoints_tab(
                     );
                 });
             }
+            for (index, d) in view.data_breakpoints.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    let kind = "Data breakpoint";
+                    if icons::button(ui, Icon::Close, &format!("Remove {kind} {}", d.text))
+                        .clicked()
+                    {
+                        intents.push(Intent::RemoveDataBreakpoint(index));
+                    }
+                    let name = format!("{kind} {} {}", d.text, d.status);
+                    let (rect, response) = ui.allocate_exact_size(
+                        egui::vec2(ui.available_width(), h),
+                        egui::Sense::hover(),
+                    );
+                    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, &name));
+                    let color = if d.verified { c.text } else { c.muted };
+                    paint_texts(
+                        ui,
+                        labels,
+                        rect,
+                        0.0,
+                        &[(kind, c.muted), (&d.text, color), (&d.status, c.muted)],
+                    );
+                });
+            }
+            if !view.data_breakpoints.is_empty() {
+                ui.weak("Data breakpoints last for this debugging session only.");
+            }
         });
+}
+
+/// A variable's menu: data breakpoints and its memory.
+fn variable_menu(
+    response: &egui::Response,
+    row: &model::VarRow,
+    view: &DebugView,
+    intents: &mut Vec<Intent>,
+) {
+    let Some((container, name)) = &row.variable else {
+        return;
+    };
+    response.context_menu(|ui| {
+        let data = view.features.data_breakpoints && view.controls.paused;
+        for (label, access) in [
+            ("Break When Value Changes", DataAccess::Write),
+            ("Break When Value Is Read", DataAccess::Read),
+            ("Break When Value Is Accessed", DataAccess::ReadWrite),
+        ] {
+            if ui.add_enabled(data, egui::Button::new(label)).clicked() {
+                intents.push(Intent::AddDataBreakpoint {
+                    container: *container,
+                    name: name.clone(),
+                    access,
+                });
+                ui.close();
+            }
+        }
+        if !view.features.data_breakpoints {
+            ui.weak("This debugger has no data breakpoints.");
+        }
+        if let Some(reference) = &row.memory
+            && ui
+                .add_enabled(view.features.read_memory, egui::Button::new("View Memory"))
+                .clicked()
+        {
+            intents.push(Intent::ReadMemory {
+                reference: reference.clone(),
+                offset: 0,
+            });
+            intents.push(Intent::ShowTab(Tab::Memory));
+            ui.close();
+        }
+    });
+}
+
+fn sources_tab(
+    ui: &mut egui::Ui,
+    labels: &mut Labels,
+    view: &DebugView,
+    intents: &mut Vec<Intent>,
+) {
+    let c = style::colors(ui.ctx());
+    if !view.controls.live {
+        ui.weak("Shown while a program is being debugged.");
+        return;
+    }
+    if !view.features.loaded_sources {
+        ui.weak("This debugger does not list the sources it loaded.");
+        return;
+    }
+    ui.horizontal(|ui| {
+        if ui.button("Refresh").clicked() {
+            intents.push(Intent::RefreshSources);
+        }
+        let mut count = format!("{} sources", view.sources.len());
+        if view.sources_dropped > 0 {
+            count.push_str(&format!(" ({} more not listed)", view.sources_dropped));
+        }
+        ui.weak(count);
+    });
+    let h = row_height(ui);
+    let list = |ui: &mut egui::Ui, labels: &mut Labels, intents: &mut Vec<Intent>| {
+        egui::ScrollArea::vertical()
+            .id_salt("debug-sources")
+            .auto_shrink(false)
+            .show_rows(ui, h, view.sources.len(), |ui, range| {
+                for i in range {
+                    let s = &view.sources[i];
+                    let place = match (&s.path, s.reference) {
+                        (Some(p), _) => p.display().to_string(),
+                        (None, Some(_)) => "served by the debugger".to_owned(),
+                        (None, None) => "no source".to_owned(),
+                    };
+                    let r = components::tree_row(
+                        ui,
+                        egui::Id::unique(("sorite-", "debug-source", i)),
+                        h,
+                        &format!("{} {place}", s.name),
+                        1,
+                        None,
+                        false,
+                        i == 0,
+                    );
+                    paint_texts(
+                        ui,
+                        labels,
+                        r.rect,
+                        0.0,
+                        &[(&s.name, c.text), (&place, c.muted)],
+                    );
+                    if r.response.clicked() || r.key == Some(TreeKey::Enter) {
+                        match (&s.path, s.reference) {
+                            (Some(p), _) => intents.push(Intent::OpenSource(p.clone())),
+                            (None, Some(reference)) => intents.push(Intent::ShowSource {
+                                reference,
+                                name: s.name.clone(),
+                            }),
+                            (None, None) => {}
+                        }
+                    }
+                }
+            });
+    };
+    match &view.source {
+        None => list(ui, labels, intents),
+        Some(source) => {
+            ui.columns(2, |columns| {
+                list(&mut columns[0], labels, intents);
+                text_panel(&mut columns[1], "debug-source-text", source);
+            });
+        }
+    }
+}
+
+fn disassembly_tab(ui: &mut egui::Ui, view: &DebugView, intents: &mut Vec<Intent>) {
+    if !view.controls.live {
+        ui.weak("Shown while a program is being debugged.");
+        return;
+    }
+    if !view.features.disassemble {
+        ui.weak("This debugger cannot disassemble (it is not debugging native code).");
+        return;
+    }
+    ui.horizontal(|ui| {
+        let step = view.controls.paused && view.features.step_instruction;
+        if ui
+            .add_enabled(step, egui::Button::new("Step Instruction"))
+            .clicked()
+        {
+            intents.push(Intent::StepInstruction(InstructionStep::Over));
+        }
+        if ui
+            .add_enabled(step, egui::Button::new("Step Into Instruction"))
+            .clicked()
+        {
+            intents.push(Intent::StepInstruction(InstructionStep::Into));
+        }
+        if ui
+            .add_enabled(view.can_disassemble, egui::Button::new("Refresh"))
+            .clicked()
+        {
+            intents.push(Intent::Disassemble);
+        }
+        if !view.features.step_instruction {
+            ui.weak("This debugger cannot step by instruction.");
+        }
+    });
+    match &view.disassembly {
+        Some(panel) => text_panel(ui, "debug-disassembly", panel),
+        None if !view.controls.paused => {
+            ui.weak("Shown while paused.");
+        }
+        None => {
+            ui.weak("The selected frame has no instruction to disassemble.");
+        }
+    }
+}
+
+fn memory_tab(
+    ui: &mut egui::Ui,
+    panel: &mut DebugPanel,
+    view: &DebugView,
+    intents: &mut Vec<Intent>,
+) {
+    if !view.controls.live {
+        ui.weak("Shown while a program is being debugged.");
+        return;
+    }
+    if !view.features.read_memory {
+        ui.weak("This debugger cannot read memory (it is not debugging native code).");
+        return;
+    }
+    ui.weak("Read only. A variable's menu shows the memory it lives in.");
+    ui.horizontal(|ui| {
+        let input = named(
+            ui.add_enabled(
+                view.controls.paused,
+                egui::TextEdit::singleline(&mut panel.model.memory_input)
+                    .desired_width(style::sizes(ui.ctx()).field_narrow)
+                    .hint_text("address, such as 0x1000"),
+            ),
+            "Memory reference",
+        );
+        let submit = input.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+        if (ui
+            .add_enabled(view.controls.paused, egui::Button::new("Read Memory"))
+            .clicked()
+            || submit)
+            && !panel.model.memory_input.trim().is_empty()
+        {
+            intents.push(Intent::ReadMemory {
+                reference: panel.model.memory_input.trim().to_owned(),
+                offset: 0,
+            });
+        }
+    });
+    match &view.memory {
+        Some(memory) => text_panel(ui, "debug-memory", memory),
+        None => {
+            ui.weak("Nothing read yet.");
+        }
+    }
+}
+
+/// Lines kept above the marked line when it is brought into view.
+const SCROLL_CONTEXT: usize = 3;
+
+/// A read-only text in monospace rows: a served source, a disassembly or
+/// a memory dump. The marked line (the paused instruction) is
+/// highlighted and kept in view.
+fn text_panel(ui: &mut egui::Ui, salt: &str, panel: &TextPanel) {
+    let c = style::colors(ui.ctx());
+    ui.strong(&panel.title);
+    if let Some(note) = &panel.note {
+        ui.weak(note);
+    }
+    let h = ui.text_style_height(&egui::TextStyle::Monospace);
+    let step = h + ui.spacing().item_spacing.y;
+    let mut area = egui::ScrollArea::both().id_salt(salt).auto_shrink(false);
+    // Bring the marked line into view once per text shown.
+    if let Some(current) = panel.current {
+        let key = egui::Id::unique(("sorite-", salt, "shown"));
+        let shown = (panel.title.clone(), current, panel.lines.len());
+        let before: Option<(String, usize, usize)> = ui.data(|d| d.get_temp(key));
+        if before.as_ref() != Some(&shown) {
+            ui.data_mut(|d| d.insert_temp(key, shown));
+            let above = current.saturating_sub(SCROLL_CONTEXT);
+            area = area.vertical_scroll_offset(above as f32 * step);
+        }
+    }
+    area.show_rows(ui, h, panel.lines.len(), |ui, range| {
+        for i in range {
+            let mut text = egui::RichText::new(&panel.lines[i]).monospace();
+            if panel.current == Some(i) {
+                text = text.color(c.accent).strong();
+            }
+            let r = ui.add(egui::Label::new(text).extend());
+            if panel.current == Some(i) {
+                r.widget_info(|| {
+                    WidgetInfo::labeled(
+                        Role::Label,
+                        true,
+                        format!("Paused at {}", panel.lines[i].trim()),
+                    )
+                });
+            }
+        }
+    });
 }
 
 fn threads_tab(

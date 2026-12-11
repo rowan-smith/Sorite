@@ -1768,6 +1768,10 @@ impl AxiomApp {
     /// Hand a debugger intent to the core through the Debugger's model
     /// (the one debugger state); the editor follows frame changes.
     fn debug_action(&mut self, intent: DebugAction) {
+        if let DebugAction::OpenSource(path) = &intent {
+            self.open_file(&path.clone());
+            return;
+        }
         match self.debug.model.apply(&mut self.ide, intent) {
             Ok(events) => self.handle_ide_events(events),
             Err(err) => self.notify(Notice::Warning(err)),

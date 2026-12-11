@@ -251,7 +251,7 @@ Totals: 178 working, 17 partial, 21 missing.
 |---|---|---|---|---|---|---|
 | Explorer | `explorer` | left bar (Project): focused project, all files and open files views | working | Left bar: Project tool window (focused project, all files, open files) | UI-007 |  |
 | Search | `search` | left bar (Search) | working | Left bar: Search tool window | NF-015 | model::search, search_ui.rs (NF-015) |
-| Run and Debug | `debug` | left bar, bottom group (bottom dock); toolbar Debug | working | Left bar, bottom: Debug; Debugger dock | NF-017 | model::debug, debug_ui.rs (NF-017) |
+| Run and Debug | `debug` | left bar, bottom group (bottom dock); toolbar Debug | working | Left bar, bottom: Debug; Debugger dock | NF-017 | model::debug, debug_ui.rs (NF-017); exception filters, function and data breakpoints, Loaded Sources, Disassembly and Memory tabs (native Debugger additions, Phase 3 019) |
 | Local History | `history` | bar menu; off the bar by default | working | Left bar, registered: Local history | UI-007 |  |
 | Outline | `outline` | right bar (Structure) | working | Right bar, contextual: Structure; breadcrumbs | NF-014 | Filter, fold, follow caret, keyboard tree |
 | Development Environment | `toolchains` | none (the egui app's Dev Environment list) | missing | Settings: Build, execution and deployment; Development Environment tool window | NF-023 |  |
