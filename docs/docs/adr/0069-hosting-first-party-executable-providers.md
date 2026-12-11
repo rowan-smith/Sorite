@@ -1,6 +1,6 @@
 # 0069: Hosting a first-party executable provider before a runtime exists
 
-- Status: Proposed (2026-12-11). Planning only; needs the owner's decision. It does not select, bypass or pre-empt the executable extension runtime (P4-036).
+- Status: Accepted by the owner on 2026-12-11 with the amendments below (option A, interim). It selects no runtime. Before: Proposed (2026-12-11).
 - Date: 2026-12-11
 - Builds on [0005](./0005-extension-execution-model.md), [0042](./0042-ecosystem-language-crates.md) (ecosystem crates), [0055](./0055-extension-platform.md) (tiers) and [0068](./0068-service-connections-and-privileged-service-permissions.md); plan: [Docker services extension](../roadmap/docker-services.md)
 
@@ -35,3 +35,13 @@ The proposal makes `sorite.docker` a first-party extension whose Docker integrat
 ## Validation
 
 DS-007 adds the dependency test and lifecycle tests (activation, idle release, disable removes contributions, revocation cancels); DS-022 records which acceptance criteria are met; DS-023 closes the interim status.
+
+## Owner decision (2026-12-11)
+
+The owner approved the Docker services plan, decisions D1 to D9 and this record on 2026-12-11, subject to amendments. This is approval of the plan and the architectural direction only: implementation waits for the approved prerequisites (see the [plan](../roadmap/docker-services.md#owner-decision-2026-12-11)). No executable extension runtime is selected or approved by it. The amendments that bind this record:
+
+- **Interim hosting, not containment.** This arrangement hosts a first-party provider; it is not a security containment mechanism and must never be described as one.
+- **Boundary and supervision stay.** The contract-only dependency boundary and supervised execution through `ide-process` are kept.
+- **Brokered execution interface.** The provider asks the host to run engine commands through a narrow, typed execution interface (connection, operation, argument list), so that it can move to a brokered runtime without ever being granted arbitrary process or engine access.
+- **DS-023 stays explicit.** Full install and uninstall through the extension lifecycle, and runtime containment, are not claimed until demonstrated.
+- **Prefer an approved runtime.** If the owner approves a suitable runtime before DS-007 starts, the provider is built on it rather than built in first and moved later.

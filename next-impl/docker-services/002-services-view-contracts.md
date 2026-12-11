@@ -8,7 +8,7 @@ Implement the Services model of ADR 0067 in the core and contracts: the `service
 
 ## Relevant architectural context
 
-Plan and gap assessment: /docs/docs/roadmap/docker-services.md. Contracts: /docs/docs/architecture/platform/services.md, ADR 0067, ADR 0068, ADR 0069 (all **proposed**; use them only as the owner approved or amended them, and stop if they are not approved). Owner proposal of 2026-12-11 (requirement ids R2 to R15 in the plan).
+Plan and gap assessment: /docs/docs/roadmap/docker-services.md. Contracts: /docs/docs/architecture/platform/services.md, ADR 0067, ADR 0068, ADR 0069 (accepted with amendments on 2026-12-11; the amendments bind this package). Owner proposal of 2026-12-11 (requirement ids R2 to R15 in the plan).
 
 ## Dependencies and prerequisites
 
@@ -80,3 +80,12 @@ Plan and gap assessment: /docs/docs/roadmap/docker-services.md. Contracts: /docs
 - Run the checks the queue README lists for every affected crate, plus the docs build. Report exact commands, tool versions, operating systems and real outcomes; disclose anything not run.
 - Append a section for DS-002 to the ledger /docs/docs/roadmap/docker-services-validation.md: changed files, decisions, requirement-to-evidence trace (R-ids of the plan), measurements with environment, limitations and unverified behaviour.
 - Commit as `ds(002): …` and delete this file and its line in the README in the same commit. A blocked package keeps its file with a blocker note; stop dependent work.
+
+## Amendment 2026-12-11: owner approval
+
+The owner approved the plan and ADRs 0067 to 0069 with amendments (/docs/docs/roadmap/docker-services.md#owner-decision-2026-12-11). In this package:
+
+- Extend the existing presentation, command, notification and output infrastructure; add only what Docker and databases (P4-028) both need. No Docker terminology anywhere in contracts, core or frontend.
+- If Stage A runs before P4-035, built-in registration is enough here and the manifest `[[contributes.services]]` table is delivered by DS-007 after P4-035.
+- Global limits (connections, providers, calls, streams, series, jobs, cached nodes) are implemented and tested with the per-connection bounds.
+- Operation records distinguish cancelled locally, cancel requested from the service, completed, failed and uncertain; uncertain outcomes trigger a reconciliation read. Rollback is never offered.

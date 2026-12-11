@@ -82,3 +82,7 @@ phase-4.md; phase-4-validation.md; matrices; limitations; all Phase 4 ADRs.
 ## Amendment 2026-12-11: unified UI integration
 
 Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. The acceptance trace includes the unified-UI amendments of this queue and the inventory status: every Phase 4 capability is reachable from the unified shell or listed as unavailable with its reason.
+
+## Amendment 2026-12-11: Docker services and Services foundations
+
+Approved by the owner on 2026-12-11 (/docs/docs/roadmap/docker-services.md; ADRs 0067, 0068, 0069; queue /next-impl/docker-services/). Final acceptance records the Docker services queue's status: DS-022 outcome, deferred DS packages and where they move, and that ADR 0069 hosting remains interim (install, uninstall and runtime containment not claimed until DS-023).

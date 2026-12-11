@@ -94,3 +94,7 @@ Approved by the owner with ADR 0063. The review verifies, before production acce
 ## Amendment 2026-12-11: debugger transports and attach (ADR 0066)
 
 Approved by the owner at the Phase 3 019 checkpoint. The review checks, on every platform: debug adapters that are servers listen on loopback only (and are refused otherwise); loopback is treated as reachable by every local process, so adapters run only for trusted folders, for the session's life, and with the adapter's own token where it has one; child sessions never widen what the parent was allowed to run; `runInTerminal` stays refused until an authorised, supervised implementation exists; and the attach policy (`ide_core::attach`) refuses other users', elevated and reused processes.
+
+## Amendment 2026-12-11: Docker services and Services foundations
+
+Approved by the owner on 2026-12-11 (/docs/docs/roadmap/docker-services.md; ADRs 0067, 0068, 0069; queue /next-impl/docker-services/). The threat review covers the Services subsystem and the Docker provider: effect-based permission classes, effective-endpoint validation, redirection by environment, CLI configuration, plugins or workspace programs, elevated container options, destructive confirmations, revocation, credential handling, sensitive logs and metadata, and that third parties and AI have no engine or execution access.

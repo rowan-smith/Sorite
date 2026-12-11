@@ -4,7 +4,7 @@ title: Docker services extension
 
 # Docker services extension: gap assessment and plan
 
-Status: **proposed, planning only. Nothing here is approved or implemented.** Requested by the owner on 2026-12-11 ("Proposal: Docker Services Extension"). The proposal asks for a repository-based gap assessment, the minimum reusable Services contracts, the ADRs and contracts that need owner approval, and the placement of Stages A to E before any implementation.
+Status: **plan, decisions D1 to D9 and ADRs 0067 to 0069 approved by the owner on 2026-12-11 with amendments ([owner decision](#owner-decision-2026-12-11)). This approves the plan and the architectural direction only; nothing is implemented, and no package starts before its approved prerequisites are met.** Requested by the owner on 2026-12-11 ("Proposal: Docker Services Extension"), which asked for a repository-based gap assessment, the minimum reusable Services contracts, the ADRs and contracts that need owner approval, and the placement of Stages A to E.
 
 Deliverables of this plan:
 
@@ -12,12 +12,12 @@ Deliverables of this plan:
 |---|---|
 | Gap assessment (this page) | [Gap assessment](#gap-assessment) |
 | Minimum Services contracts | [Services and service connections](../architecture/platform/services.md) (proposed specification) |
-| Records that need approval | [ADR 0067](../adr/0067-services-contribution-contracts.md) Services contracts, [ADR 0068](../adr/0068-service-connections-and-privileged-service-permissions.md) connections and permission classes, [ADR 0069](../adr/0069-hosting-first-party-executable-providers.md) hosting of the Docker provider before a runtime exists |
-| Queue | `next-impl/docker-services/` DS-001 to DS-023, worked inside Phase 4 ([placement](#placement-in-the-programme)) |
-| Owner decisions | [Decisions needed](#decisions-needed-from-the-owner) |
+| Records (accepted with amendments) | [ADR 0067](../adr/0067-services-contribution-contracts.md) Services contracts, [ADR 0068](../adr/0068-service-connections-and-privileged-service-permissions.md) connections and permission classes, [ADR 0069](../adr/0069-hosting-first-party-executable-providers.md) hosting of the Docker provider before a runtime exists |
+| Queue | `next-impl/docker-services/` DS-001 to DS-023, worked inside Phase 4 ([placement](#placement-in-the-programme)); validation ledger `docker-services-validation.md` (created by DS-001) |
+| Owner decisions | [Decisions needed](#decisions-approved-2026-12-11) |
 
 :::info[The one fact that shapes the plan]
-The proposal places Docker API integration, discovery, lifecycle and streaming in **Tier 2** (executable logic). Tier 2 has no runtime: ADR 0055 leaves the choice to P4-036 and the owner. A Docker extension that is a real extension package with executable logic therefore needs either a runtime decision or an explicit interim rule. ADR 0069 proposes the interim rule; it is the first decision this plan needs.
+The proposal places Docker API integration, discovery, lifecycle and streaming in **Tier 2** (executable logic). Tier 2 has no runtime: ADR 0055 leaves the choice to P4-036 and the owner. A Docker extension that is a real extension package with executable logic therefore needs either a runtime decision or an explicit interim rule. ADR 0069 sets the interim rule, approved by the owner as interim hosting only, not containment.
 :::
 
 ## Requirement map
@@ -113,33 +113,45 @@ The remaining roadmap keeps optional work late in Phase 4 so it cannot delay the
 
 ```mermaid
 flowchart LR
-  P35[P4-035 extension API maturity] --> A[Stage A: DS-001..006]
-  A --> P36[P4-036 runtime evaluation<br/>uses the Services provider as a workload]
+  A[Stage A: DS-001..006] --> P36[P4-036 runtime evaluation<br/>Services as a workload]
   P36 --> BC[Stages B and C: DS-007..016]
   BC --> P37[P4-037] --> P38[P4-038 re-scoped] --> P39[P4-039 remote decision]
-  P39 --> DE[Stages D and E: DS-017..022]
-  DE --> P40[P4-040 onward]
+  P39 --> DE[Stages D and E: DS-017..022] --> P40[P4-040 onward]
   R{{Owner approves a runtime}} -.-> DS23[DS-023 move to Tier 2]
 ```
 
+Stage A sits after P4-035, or **before P4-028 when database tooling is approved**, so that databases build on the same foundations.
+
+
 | Stage | Packages | Runs | Prerequisites | Checkpoint |
 |---|---|---|---|---|
-| A: foundations | DS-001 to DS-006 | After P4-035, before P4-036 | P4-035 (manifest views and lifecycle), NF-022 (declarative views drawn natively) | DS-006 |
-| B: management MVP | DS-007 to DS-010 | After P4-036 | Stage A approved; ADR 0069 decided | DS-010 |
-| C: Compose and workflows | DS-011 to DS-016 | After DS-010 | Phase 3 036 credential store (DS-012); Phase 3 018 run configurations | DS-016 |
-| D: advanced | DS-017 to DS-020 | After P4-039 | P4-039 decision for DS-019; P4-026 debugging maturity for DS-018 | (folded into DS-022) |
-| E: validation | DS-021, DS-022 | Before P4-040 | Stages B to D | DS-022 |
+| A: foundations | DS-001 to DS-006 | **Immediately before P4-028 if the owner approves database tooling** (so databases build on Services and nothing is duplicated); otherwise after P4-035 and before P4-036 | NF-022 (declarative views drawn natively); manifest `[[contributes.services]]` waits for P4-035 and is delivered by DS-007 if Stage A runs first | DS-006 |
+| B: management MVP | DS-007 to DS-010 | After P4-036 | Stage A approved; P4-035 | DS-010 |
+| C: Compose and workflows | DS-011 to DS-016 | After DS-010 | Phase 3 036 shared credential store (DS-012); Phase 3 018 run configurations | DS-016 |
+| D: advanced | DS-017 to DS-020 | After P4-039 | P4-039 decision for DS-019; P4-026 debugging maturity and an ADR 0066 amendment for DS-018 | (folded into DS-022) |
+| E: validation | DS-021, DS-022 | Before P4-040 | Stages B to D (deferred packages listed) | DS-022 |
 | Runtime move | DS-023 | When the owner approves a runtime | P4-036 decision | Its own review |
+
+### The Docker work never blocks the critical path
+
+Docker is optional Phase 4 work (P2). The owner required that it cannot indefinitely block the critical Phase 4 roadmap:
+
+- While a DS checkpoint waits for the owner, Phase 4 packages that do not depend on the Docker work continue.
+- A DS package whose prerequisite decision is still open when the queue reaches it (P4-039 for DS-019, a runtime for DS-023, the ADR 0066 amendment for DS-018) is deferred with a blocker note, and the queue continues. Deferred packages are listed at DS-022 and at P4-043.
+- If Stages B to E are not finished when the rest of Phase 4 reaches P4-040, the remaining DS packages move behind P4-043 (with the owner's agreement at that checkpoint) rather than holding Phase 4H.
+- Stage A runs before P4-028 only because databases would otherwise build a duplicate; if database tooling is not approved it does not move.
 
 **Who works it.** The Phase 4 queue owner, who owns `ide-core` and the shared crates, works Stage A. Stages B to E change the Docker package and its crate; core changes they need go back to the queue owner. Native views follow the native frontend track's ownership rules.
 
-**Interaction with running work.** Nothing in this plan changes Phase 3 or the native frontend queue. Two amendments are proposed and applied only after approval: a section in P4-035 (views must carry what DS-002 needs) and the re-scope of P4-038 (decision D6).
+**Interaction with running work.** Nothing in this plan changes Phase 3 or the native frontend queue. The approved amendments are applied to P4-028, P4-035, P4-036, P4-038, P4-039, P4-041 and P4-043 and to the master order in /next-impl/README.md.
 
-**Alternative placement.** Stage A could run directly after Phase 3 039 as a parallel track, with B and C following NF-026 (parity). That gets Docker earlier but competes with the indexing and semantics work the roadmap puts first. Offered as decision D2.
+**Alternative placement (not chosen).** Stage A could have run directly after Phase 3 039 as a parallel track. The owner approved the Phase 4 placement (D2).
 
-## Decisions needed from the owner
+## Decisions (approved 2026-12-11)
 
-| Id | Decision | Recommendation | Record |
+All nine were approved with the recommendation shown, subject to the amendments below.
+
+| Id | Decision | Approved | Record |
 |---|---|---|---|
 | D1 | How the Docker provider runs before a Tier 2 runtime exists | **Interim compiled-in first-party provider** under the rules of ADR 0069, labelled as such, moved to the runtime by DS-023; also used as a P4-036 measurement workload | ADR 0069 |
 | D2 | Where the work sits | **Phase 4, around P4-035 to P4-039**, as above | This page |
@@ -150,6 +162,21 @@ flowchart LR
 | D7 | Dockerfile and Compose language support | Bind Docker's `docker-language-server` as a **Tier 1 adapter the user installs** (consistent with ADR 0055); add a Dockerfile grammar in the Docker crate after a licence and size review | DS-014 |
 | D8 | Remote connection kinds | SSH contexts, WSL engines without Docker Desktop, and TCP with TLS wait for **P4-039's decision**; local socket, named pipe, Docker Desktop and local contexts ship in Stage B | ADR 0068 |
 | D9 | Third-party engine providers | A third-party package may never receive engine access directly; it uses `sorite.docker`'s typed operations. A third-party engine provider (for example a Podman package) is possible only after the runtime and containment decisions and is consented as root-equivalent | ADR 0068 |
+
+## Owner decision (2026-12-11)
+
+The owner approved the plan and D1 to D9 with these amendments, recorded in full in ADRs 0067, 0068 and 0069 and in the [Services specification](../architecture/platform/services.md):
+
+1. **Architecture.** ADRs 0067 to 0069 accepted with amendments; the interim compiled-in provider in its own crate behind public contracts; the Phase 4 placement and staged checkpoints; the Docker CLI as the initial transport; the re-scope of P4-038; the Docker language server and a Dockerfile grammar subject to the normal dependency, licensing and security review. Remote connections stay gated by P4-039. No executable extension runtime is selected or approved.
+2. **Generic Services.** Reusable across Docker, databases and future providers without speculative abstractions; extend the existing presentation, command, output, notification, execution and permission infrastructure; reconcile P4-028 so there is no duplicate connection manager, resource tree, stream or permission system; no Docker terminology in Services; the native frontend draws bounded data with the unified UI components.
+3. **Security.** Permissions follow actual effects and an operation may need several classes, including for privileged containers, host mounts, devices, host networking, Docker socket mounts and destructive Compose changes. Resolve and validate the effective endpoint before privileged operations; withdraw grants when an outside change to a context or setting changes it; nothing in the environment, CLI configuration, plugins or the workspace redirects an authorised operation; destructive confirmations are bound to the exact resources and operation and re-validated before execution; no unrestricted CLI, socket or pipe access for third parties; AI execution access off unless separately approved; grants never bypass trust or existing permissions.
+4. **Provider boundary.** ADR 0069 is interim hosting, not containment; keep the contract-only boundary and supervised execution; the execution interface must be able to move to a brokered runtime without arbitrary process or engine access; keep DS-023 explicit and claim nothing undemonstrated; prefer an approved runtime if one exists before implementation.
+5. **Cancellation and lifecycle.** Distinguish cancelling a local CLI process, cancelling a daemon operation and rolling back a completed action; promise none of them where Docker cannot guarantee it; report uncertain outcomes and reconcile with the daemon. Stopping a Sorite run configuration never stops or removes unrelated, independently created or previously running resources. Revocation immediately prevents new calls, cancels local work and invalidates sensitive cached data.
+6. **Compose and credentials.** Docker Compose is the authoritative interpreter. Resolved configurations are cached against every input (files, overrides, environment files, profiles, included files, execution context), never with unredacted secrets. The shared credential store and Docker's credential helpers are reused; no new secrets subsystem. Logs, labels, image metadata, build output and inspect results are treated as potentially sensitive; redacting known secrets is distinguished from any guarantee about arbitrary application output.
+7. **Performance.** Lazy activation, incremental updates, one shared event stream per active connection, bounded caches; global limits across connections, providers, operations, streams, metrics and pending jobs; coalesced event floods; no polling of hidden views; inactive resources released. Measure total consumption including subprocesses and attributable daemon-side overhead. Budgets stay advisory.
+8. **Scope.** DS-001 to DS-023 and their checkpoints kept; remote development, Kubernetes, development containers and further engine providers separately scoped; the Docker work must not block the critical Phase 4 roadmap ([rules](#the-docker-work-never-blocks-the-critical-path)).
+
+Approval of the plan and direction only: Phase 3 and the native frontend queue are not interrupted, and no Docker implementation starts before its prerequisites are met.
 
 ## Risks
 

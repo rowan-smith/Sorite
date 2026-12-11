@@ -1,6 +1,6 @@
 # 0068: Service connections and privileged service permissions
 
-- Status: Proposed (2026-12-11). Planning only; needs the owner's approval. The proposal says new permission classes and privileged contracts need separate architectural review; this record is that review's input.
+- Status: Accepted by the owner on 2026-12-11 with the amendments below. Before: Proposed (2026-12-11).
 - Date: 2026-12-11
 - Builds on [0053](./0053-caller-identity-and-access-classes.md) (caller identity and access classes), [0055](./0055-extension-platform.md) (permissions, installation identity), [0057](./0057-execution-targets-and-remote-boundaries.md) (execution targets) and [0067](./0067-services-contribution-contracts.md) (Services contracts); specification: [Services and service connections](../architecture/platform/services.md)
 
@@ -45,3 +45,17 @@ The proposal requires explicit authorisation per connection, separate inspection
 ## Validation
 
 DS-004 (model, storage, grants, revocation, consent), the security tests of DS-021 (forbidden class, revoked grant mid-stream, changed endpoint, hostile provider replies, secrets in arguments and output) and the Phase 4 security review (P4-041).
+
+## Owner decision (2026-12-11)
+
+The owner approved the Docker services plan, decisions D1 to D9 and this record on 2026-12-11, subject to amendments. This is approval of the plan and the architectural direction only: implementation waits for the approved prerequisites (see the [plan](../roadmap/docker-services.md#owner-decision-2026-12-11)). No executable extension runtime is selected or approved by it. The amendments that bind this record:
+
+- **Classes follow actual effects.** Inspect, Operate, Destroy and Execute are approved, but an operation is classified by what it actually does, and one operation may need several classes. Starting a container that is privileged, mounts host paths, adds devices or capabilities, uses host networking or host process namespaces, or mounts a Docker socket also needs **Execute** and is flagged as elevated in its confirmation; a Compose change that would remove or recreate containers, volumes or networks also needs **Destroy**.
+- **The effective endpoint is resolved and checked.** Before any privileged operation the host resolves the endpoint the call will really reach (context, host, TLS material) and compares it with the one the grant was given for. A change made outside Sorite, for example an edited Docker context or connection setting, withdraws the grant.
+- **No silent redirection.** Environment variables (`DOCKER_HOST`, `DOCKER_CONTEXT`, `DOCKER_CONFIG` and similar), CLI configuration, CLI plugins and programs found in a workspace cannot redirect an authorised operation; the CLI is resolved by the toolchain service and invoked with the endpoint named explicitly.
+- **Confirmations are bound.** A destructive confirmation names the exact resources and operation; before execution the host re-validates that they are unchanged (same ids, same endpoint) and asks again otherwise.
+- **Third parties never get the engine.** No unrestricted Docker CLI, socket or named-pipe access is exposed to third-party extensions.
+- **AI has no execution access.** AI agents and tools get no Operate, Destroy or Execute access to services unless the owner approves it separately.
+- **Grants add to, never replace, existing rules.** A connection grant does not bypass workspace trust, process, network, secret or any other existing permission.
+- **Revocation is immediate.** It prevents new authorised calls at once, cancels local work and invalidates cached sensitive data for the connection.
+- **Remote kinds stay gated** by P4-039.

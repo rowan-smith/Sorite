@@ -1,13 +1,13 @@
 ---
 title: Services and service connections
-sidebar_label: Services (proposed)
+sidebar_label: Services
 ---
 
 # Services and service connections
 
 :::info[Status]
 
-**Proposed** with [ADR 0067](../../adr/0067-services-contribution-contracts.md) (Services contracts), [ADR 0068](../../adr/0068-service-connections-and-privileged-service-permissions.md) (connections and permissions) and [ADR 0069](../../adr/0069-hosting-first-party-executable-providers.md) (hosting before a runtime exists). Nothing on this page is implemented. Plan and gap assessment: [Docker services extension](../../roadmap/docker-services.md).
+**Accepted direction, not implemented.** The owner accepted [ADR 0067](../../adr/0067-services-contribution-contracts.md) (Services contracts), [ADR 0068](../../adr/0068-service-connections-and-privileged-service-permissions.md) (connections and permissions) and [ADR 0069](../../adr/0069-hosting-first-party-executable-providers.md) (interim hosting) on 2026-12-11 with amendments, which this page includes. Shapes below are sketches; DS-002 to DS-005 fix the names. Plan and gap assessment: [Docker services extension](../../roadmap/docker-services.md).
 
 :::
 
@@ -28,7 +28,9 @@ flowchart LR
 
 - **Frontend.** Draws pages of data with first-party components and sends action requests. It never sees a socket path, a credential or provider markup. A browser frontend is the same: it talks to the authoritative host, never to an engine.
 - **Core (the authoritative host).** The `services` subsystem (ADR 0054) keeps connections, grants, subscriptions, streams and caches, validates every request and every reply, and cancels work when a grant or the trust of a root goes away.
-- **Provider.** Answers typed calls for one connection at a time. It starts processes only through `ide-process` on the connection's execution target. It holds no state the core needs to stay correct.
+- **Provider.** Answers typed calls for one connection at a time. It never starts a program itself: it asks the host, through a narrow **execution interface**, to run an engine command for a connection (below), and the host runs it through `ide-process` on the connection's execution target. It holds no state the core needs to stay correct.
+
+Services reuses what exists: views and commands through the presentation and command registries, logs through output channels, progress and outcomes through notifications, terminals and runs through the task runner, and grants through the access check. It adds only the shapes below.
 
 ## Model
 
@@ -112,14 +114,59 @@ pub trait ServiceProvider: Send + Sync {
 
 `ConnectionContext` is built by the core: the connection id, its execution target, the non-secret configuration, the granted classes and a way to obtain a named secret **for this call only**. The provider never stores it.
 
+### Execution interface (brokered)
+
+```rust
+pub struct ExecRequest {
+    pub operation: String,              // a declared operation id; decides the classes checked
+    pub args: Vec<String>,              // structured; the host adds the endpoint and refuses endpoint overrides
+    pub stdin: Option<SecretRef>,       // for example a registry password, fetched by the host
+    pub stream: Option<StreamSpec>,     // where output goes, with its bounds
+}
+// ConnectionContext::exec(&self, cx: &CallContext, req: ExecRequest) -> Result<ExecHandle, ContractError>
+```
+
+The provider names a declared operation and its arguments; the host resolves the program through the toolchain service, pins the connection's endpoint, applies a clean environment, checks the grant for the operation's effects and runs it under supervision. The same interface can be served by a brokered extension runtime later (ADR 0069), so the provider never needs arbitrary process or engine access.
+
 ### What the core does with each call
 
 | Step | Rule |
 |---|---|
-| Before the call | Check the connection's grant for the action's class (ADR 0068), the trust of any workspace root the request came from, the caller's authority (ADR 0053), and the action's node limit. Destroy and Execute classes are confirmed natively first. |
+| Before the call | Check the connection's grant for **every class the operation's effects need** (below), the trust of any workspace root the request reads or runs, any other permission it needs (network, secret), the caller's authority (ADR 0053) and the action's node limit. Destroy and elevated Execute are confirmed natively first. AI callers are refused anything beyond Inspect. |
 | During | Deadline and cancellation from the request; one in-flight `children` call per node, coalesced; per-connection concurrency limit (8). |
 | After | Bound and clean the reply before any frontend sees it (same limits and control-character removal as PF-010 pages), drop actions that are not declared, mask sensitive fields, then cache. |
 | Revocation | Withdrawing a grant, disabling the provider, losing trust or deleting the connection cancels every call, watch, stream and sampler of that connection and clears its cache. |
+
+### Permissions by effect
+
+An operation is classified by what it does, and may need several classes (ADR 0068 as amended):
+
+| Effect | Classes |
+|---|---|
+| List, inspect, read logs and metrics | Inspect |
+| Start, stop, restart, pause an existing resource; connect a network; tag | Operate |
+| Pull or push an image | Operate, plus network consent for the registry host |
+| Remove, prune, or a Compose change that removes or recreates containers, volumes or networks | Destroy (plus Operate or Execute for the rest of the change) |
+| Run code: exec, terminal, build, create and start from workspace content | Execute, plus execution trust for that root |
+| Elevated run: privileged, host path mounts, devices, added capabilities, host network or process namespaces, a mounted Docker socket | Execute, flagged as elevated in the confirmation |
+
+The provider declares each operation's possible effects; the host derives the classes from the actual request (for Compose, from the resolved configuration) and refuses when the declaration and the request disagree.
+
+### Endpoint integrity
+
+- Before any privileged operation, the host resolves the **effective endpoint** (the context's endpoint, host and TLS material) and compares it with the endpoint recorded in the grant; a difference, for example a Docker context edited outside Sorite, withdraws the grant and asks again.
+- Every command names the endpoint explicitly. The child environment drops `DOCKER_HOST`, `DOCKER_CONTEXT`, `DOCKER_CONFIG`, `DOCKER_TLS_VERIFY`, `DOCKER_CERT_PATH` and similar variables, so neither the IDE's environment nor CLI configuration can redirect an authorised call. The CLI itself, and its Compose and Buildx plugins, are resolved by the toolchain service and never from a workspace.
+- A destructive confirmation records the exact resource ids, the operation and the endpoint; just before execution the host checks they are unchanged and asks again if not.
+
+### Cancellation, rollback and outcomes
+
+| What | Meaning | Promise |
+|---|---|---|
+| Cancel the local process | Stop the CLI process Sorite started | Always possible |
+| Cancel the operation | Ask the engine to stop what it is doing | Only where the engine supports it; otherwise the record says it may continue |
+| Roll back | Undo a completed action | Never promised; removal is final |
+
+An operation whose result is unknown (the process was killed, the connection dropped) is recorded as **uncertain**, and the connection is reconciled with a fresh read of the affected resources before anything else is assumed. Stopping a Sorite run configuration stops or removes only resources that run created; resources that already existed or were created independently are never touched.
 
 ### Incremental updates
 
@@ -143,6 +190,8 @@ pub trait ServiceProvider: Send + Sync {
 | Concurrent calls | 8 per connection, 32 overall | Queued, then refused with a typed error |
 | Streams | 16 open per connection | Oldest unviewed closed |
 | Operation history | 100 per connection | Oldest finished dropped |
+
+Global limits apply on top, across every connection and provider: at most 8 connected connections, 32 concurrent calls, 64 open streams, 256 metric series, 128 pending jobs and 100,000 cached nodes. When a global limit is reached, the least recently shown work is released first, and new requests beyond it are refused with a typed error rather than queued without bound.
 
 ## Connections
 
@@ -168,6 +217,18 @@ stateDiagram-v2
 - **Execution target.** Each connection names the target from which the engine is reached. It defaults to `Local`. It is independent of the workspace's target, so a local workspace may use a remote engine and the reverse.
 - **Secrets.** Referenced by name; stored in the platform credential store (Phase 3 036). The provider receives a secret only inside one call's context.
 - **Several at once.** Each connection has its own state, cache, watch, grants and limits.
+
+## Sensitive data
+
+Logs, labels, image metadata, build output and inspect results are treated as potentially sensitive. Values Sorite knows to be secret (connection and registry credentials, values from the credential store, environment values the person marked secret) are masked everywhere; environment values in details are masked by default. Redaction of **known** secrets is not a guarantee about arbitrary application output: the documentation and the consent text say so, and that output is never sent to AI context without the existing AI grants.
+
+Compose configurations resolved by `docker compose config` are cached against all their inputs (every Compose file, override, environment file, profile, included file and the execution context and endpoint) and only after redaction; an unredacted secret is never cached.
+
+Credentials use the shared credential store (Phase 3 036) and Docker's own credential helpers; Sorite adds no secrets subsystem of its own.
+
+## Second consumer: databases
+
+Database tooling (P4-028, P4-029, still separately gated) builds on these foundations: database connections are Services connections, schemas and objects are resource trees, query output uses streams, and the same classes apply (Inspect reads, Operate changes data, Destroy drops or truncates, Execute runs arbitrary statements). Database semantics stay in the database provider.
 
 ## Lifecycle and cost
 
@@ -197,6 +258,7 @@ The same contract serves all four: frontends see only pages, details, streams an
 | Remove container, image, volume, network; prune | actions | Destroy (confirmed) | `docker container rm`, `docker image rm`, … |
 | Logs | stream `logs` | Inspect | `docker container logs --follow --tail <n> --timestamps <id>` |
 | Terminal | action | Execute | `docker container exec --interactive --tty <id> <shell>` in a provider terminal (DS-005) |
+| Create or run with elevated options | action | Execute, elevated | Flags derived from the request (privileged, mounts, devices, host network) |
 | Statistics | metrics | Inspect | `docker container stats --format json` (only while shown) |
 | Compose | project and service kinds | as above | `docker compose --project-name <p> --file <f>… config --format json`, `ps`, `up --detach`, `stop`, `restart`, `build`, `logs --follow` |
 | Build, pull, tag, push | image actions | Execute (build), Operate with network consent (pull, push) | `docker buildx build --progress rawjson …` or `docker build`, `docker image pull`, `tag`, `push` |

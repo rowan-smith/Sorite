@@ -8,7 +8,7 @@ Confirm, against the code at the time of starting, that the gap assessment in th
 
 ## Relevant architectural context
 
-Plan and gap assessment: /docs/docs/roadmap/docker-services.md. Contracts: /docs/docs/architecture/platform/services.md, ADR 0067, ADR 0068, ADR 0069 (all **proposed**; use them only as the owner approved or amended them, and stop if they are not approved). Owner proposal of 2026-12-11 (requirement ids R2 to R15 in the plan).
+Plan and gap assessment: /docs/docs/roadmap/docker-services.md. Contracts: /docs/docs/architecture/platform/services.md, ADR 0067, ADR 0068, ADR 0069 (accepted with amendments on 2026-12-11; the amendments bind this package). Owner proposal of 2026-12-11 (requirement ids R2 to R15 in the plan).
 
 ## Dependencies and prerequisites
 
@@ -24,7 +24,7 @@ Plan and gap assessment: /docs/docs/roadmap/docker-services.md. Contracts: /docs
 ## Functional requirements
 
 - Re-check every row of the gap table; mark rows closed by other work since 2026-12-11 and add any new gap, with file references.
-- Apply the approved amendments: the P4-035 section on view fields DS-002 needs, the re-scope of P4-038 (decision D6), the master-order entry in /next-impl/README.md, the ADR index and the docs sidebar.
+- Verify the amendments applied at approval (ADR index, sidebar, master order, P4-028, P4-035, P4-036, P4-038, P4-039, P4-041, P4-043) still match, and correct any drift.
 - Create /docs/docs/roadmap/docker-services-validation.md with the environment table.
 - Baseline: idle memory and start-up with no Docker package, so DS-021 can state the package's incremental cost.
 
@@ -71,3 +71,11 @@ Plan and gap assessment: /docs/docs/roadmap/docker-services.md. Contracts: /docs
 - Run the checks the queue README lists for every affected crate, plus the docs build. Report exact commands, tool versions, operating systems and real outcomes; disclose anything not run.
 - Append a section for DS-001 to the ledger /docs/docs/roadmap/docker-services-validation.md: changed files, decisions, requirement-to-evidence trace (R-ids of the plan), measurements with environment, limitations and unverified behaviour.
 - Commit as `ds(001): …` and delete this file and its line in the README in the same commit. A blocked package keeps its file with a blocker note; stop dependent work.
+
+## Amendment 2026-12-11: owner approval
+
+The owner approved the plan and ADRs 0067 to 0069 with amendments (/docs/docs/roadmap/docker-services.md#owner-decision-2026-12-11). In this package:
+
+- The ADR index, sidebar, master order and the P4-028, P4-035, P4-036, P4-038, P4-039, P4-041 and P4-043 amendments were applied when the plan was approved (2026-12-11). This package verifies they still match the repository and corrects drift instead of re-applying them.
+- Record whether database tooling was approved, because it decides where Stage A runs.
+- Baseline measurements include the whole process tree (subprocesses) so later packages can attribute Docker's incremental cost.

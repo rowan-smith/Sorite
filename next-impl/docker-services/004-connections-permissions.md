@@ -8,7 +8,7 @@ Implement ADR 0068: host-owned connections with identity, storage, states and ta
 
 ## Relevant architectural context
 
-Plan and gap assessment: /docs/docs/roadmap/docker-services.md. Contracts: /docs/docs/architecture/platform/services.md, ADR 0067, ADR 0068, ADR 0069 (all **proposed**; use them only as the owner approved or amended them, and stop if they are not approved). Owner proposal of 2026-12-11 (requirement ids R2 to R15 in the plan).
+Plan and gap assessment: /docs/docs/roadmap/docker-services.md. Contracts: /docs/docs/architecture/platform/services.md, ADR 0067, ADR 0068, ADR 0069 (accepted with amendments on 2026-12-11; the amendments bind this package). Owner proposal of 2026-12-11 (requirement ids R2 to R15 in the plan).
 
 ## Dependencies and prerequisites
 
@@ -77,3 +77,15 @@ Plan and gap assessment: /docs/docs/roadmap/docker-services.md. Contracts: /docs
 - Run the checks the queue README lists for every affected crate, plus the docs build. Report exact commands, tool versions, operating systems and real outcomes; disclose anything not run.
 - Append a section for DS-004 to the ledger /docs/docs/roadmap/docker-services-validation.md: changed files, decisions, requirement-to-evidence trace (R-ids of the plan), measurements with environment, limitations and unverified behaviour.
 - Commit as `ds(004): …` and delete this file and its line in the README in the same commit. A blocked package keeps its file with a blocker note; stop dependent work.
+
+## Amendment 2026-12-11: owner approval
+
+The owner approved the plan and ADRs 0067 to 0069 with amendments (/docs/docs/roadmap/docker-services.md#owner-decision-2026-12-11). In this package:
+
+- Classes follow actual effects; an operation may need several; the provider declares effects and the host derives classes from the actual request and refuses mismatches.
+- Effective endpoint resolved and compared with the grant before every privileged operation; an outside change withdraws the grant.
+- Destructive confirmations bind the exact resources, operation and endpoint and are re-validated immediately before execution.
+- Revocation refuses new calls at once, cancels local work and drops sensitive cached data.
+- AI callers get Inspect at most; Operate, Destroy and Execute for AI need separate owner approval.
+- A connection grant never replaces workspace trust or the network, secret and process permissions.
+- Credentials only through the shared credential store (Phase 3 036); no new secrets subsystem.
