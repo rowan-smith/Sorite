@@ -95,6 +95,10 @@ The owner asked for the unified interface (/docs/docs/roadmap/unified-ui.md, pro
 
 Identifiers are unique across queues: Phase 3 keeps its bare numbers (inserted packages take a letter suffix, as 004A–004K did in Phase 2.5); later queues use the prefixes P4, P4H, P5 and FINAL; Phase 3A uses PF. The Phase 2.5 file `014-integration-handoff.md` was closed as superseded on 2026-12-10. The native frontend queue uses the prefix NF. The unified UI queue uses the prefix UI.
 
+### Docker services queue (owner approval 2026-12-11)
+
+`docker-services/` holds DS-001 to DS-023 for the Docker services extension (/docs/docs/roadmap/docker-services.md, ADRs 0067 to 0069). It is worked **inside Phase 4** by the Phase 4 queue owner at the points marked "DS" in `phase-4/README.md`: Stage A before P4-028 if database tooling is approved, otherwise after P4-035; Stages B and C after P4-036; Stages D and E after P4-039. DS-023 waits for the owner's runtime decision. The Docker work is optional and never blocks the critical path. This approval is of the plan and direction only; it does not interrupt Phase 3 or the native frontend queue. Identifiers use the prefix DS.
+
 ### Checkpoint protocol
 
 At every package marked as a checkpoint, stop and record in the phase ledger:
@@ -133,6 +137,7 @@ Do not continue until the owner approves. No critical correctness, security or d
 - P5-011: Explorer, docks, settings and development tools (006–011): workflow review on the corpus and owner review of any proposed design deviations.
 - P5-017: Editor, views, onboarding and accessibility (012–017): cross-platform evidence and remaining accessibility gaps reviewed with the owner.
 - P5-020: End of Phase 5. The final integrated acceptance follows only with the owner's approval.
+- DS-006, DS-010, DS-016, DS-022: Docker services stages A, B, C and D/E (see `docker-services/README.md`); while one waits, Phase 4 packages that do not depend on it continue.
 - FINAL-001: End of the planned programme. Further work is ticket-driven.
 
 ### Parallel track: frontend feasibility (owner request 2026-12-09)

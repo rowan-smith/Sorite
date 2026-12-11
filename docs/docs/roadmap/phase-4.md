@@ -88,7 +88,7 @@ The numbers are the sections of the owner's Phase 4 specification.
 | P4-035 | Extension API maturity | P1 | Stabilise declarative extensions: versioned manifests and APIs, dependencies, lifecycle, and the full set of contribution points. |
 | P4-036 | Executable extension runtime: evaluation and isolated prototype | P2 | Evaluate execution and isolation models for code-running extensions and prototype the preferred one behind a flag, for an owner decision. |
 | P4-037 | Toolchain and environment maturity | P1 | Complete the development-environment experience on top of the Phase 3 toolchain service: health checks, environment configuration, build-system discovery and all six ecosystems. |
-| P4-038 | Containers, development containers and multi-service execution | P2 | Support container-based workflows through a modular provider: run and inspect containers, recognise development container definitions, and run multi-service applications. |
+| P4-038 | Containers: development containers and container execution targets (re-scoped 2026-12-11; Docker and Compose management moved to the [Docker services queue](./docker-services.md)) | P2 | Support container-based workflows through a modular provider: run and inspect containers, recognise development container definitions, and run multi-service applications. |
 | P4-039 | Remote, SSH and WSL development: contract and assessment | P2 | Decide how Sorite should support remote toolchains and define the provider contract, with a WSL or SSH vertical slice only if the owner approves the architecture. |
 | P4-040 | Reliability, recovery and failure isolation | P0 | Make Sorite dependable over long sessions: recover from crashes and failed services, migrate state safely, and stay consistent across windows. |
 | P4-041 | Security and privacy review of Phase 4 | P0 | Review every capability added in Phase 4 against the security boundaries and fix what the review confirms. |
@@ -102,3 +102,7 @@ Phase 4 does not authorise a frontend migration, a replacement rendering archite
 ## Completion
 
 Phase 4 is complete when every approved requirement is implemented, independently reviewed and verified, or deferred with the owner's approval (P4-043). Work then stops for owner review before Phase 4H.
+
+## Docker services (owner approval 2026-12-11)
+
+The owner approved the [Docker services plan](./docker-services.md) with Phase 4 placement: a reusable Services foundation (ADRs 0067 and 0068) that database tooling (P4-028, P4-029) also builds on, and the `sorite.docker` extension hosted as an interim compiled-in provider (ADR 0069). Its packages DS-001 to DS-023 are taken at the points marked in the Phase 4 queue. They are optional and never block the critical path. P4-038 is re-scoped to development containers and container execution targets.
