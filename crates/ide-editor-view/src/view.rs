@@ -2469,7 +2469,15 @@ impl View {
 
     /// Select columns `ax..bx` (text x) on every visible line from `a` to
     /// `b`: the primary selection is on `b`'s line, where the pointer is.
-    fn column_select(&mut self, sh: &mut Shared, src: &dyn Source, a: usize, ax: f32, b: usize, bx: f32) {
+    fn column_select(
+        &mut self,
+        sh: &mut Shared,
+        src: &dyn Source,
+        a: usize,
+        ax: f32,
+        b: usize,
+        bx: f32,
+    ) {
         let mid = sh.style.row_h * 0.5;
         let (first, last) = (a.min(b), a.max(b));
         let mut sels = Vec::new();

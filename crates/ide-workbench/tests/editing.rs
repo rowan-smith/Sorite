@@ -416,3 +416,62 @@ fn rainbow_brackets_count_depth_and_skip_strings_and_comments() {
     let later = doc::rainbow_spans(&rig.ide, rig.id, 2..3, &colours);
     assert_eq!(later.first().map(|(_, r, c)| (r.start, c[0])), Some((3, 1)));
 }
+
+#[test]
+fn templates_expand_and_tab_stops_follow_typing() {
+    use ide_workbench::model::snippets::{self, Snippet};
+    let settings = "[[template]]\nprefix = \"pair\"\nbody = \"(${1:a}, ${2:b}) $1$0\"\n";
+    let mut rig = rig("templates", "x pair", settings);
+    let mut view = View::new();
+    rig.select(&mut view, 6, 6);
+    let list = rig.ide.templates_for(rig.id);
+    let t = snippets::live_template_at("x pair", &list).expect("the prefix before the caret");
+    let index = t.index;
+    let mut s = snippets::expand(&mut rig.ide, rig.id, &mut view, index, 2..6)
+        .unwrap()
+        .expect("a session with stops");
+    assert_eq!(rig.text(), "x (a, b) a");
+    // The first stop is selected in both places it appears.
+    assert_eq!(rig.chars(&view), vec![(3, 4), (9, 10)]);
+    // Typing replaces both; the stops grow with the text.
+    rig.act(&mut view, Action::Text("one".into()), &mut []);
+    assert_eq!(rig.text(), "x (one, b) one");
+    assert!(s.follow(&mut rig.ide));
+    let carets: Vec<usize> = rig.chars(&view).iter().map(|s| s.1).collect();
+    assert!(s.holds(&rig.ide, &carets));
+    assert_eq!(s.fields(&rig.ide), vec![3..6, 11..14, 8..9]);
+    // Tab: the second stop.
+    let (sels, exit) = s.step(&rig.ide, 1);
+    assert!(!exit);
+    doc::select_chars(&mut rig.ide, rig.id, &mut view, &sels);
+    assert_eq!(rig.chars(&view), vec![(8, 9)]);
+    // Shift+Tab goes back; Tab twice more reaches the exit.
+    assert_eq!(s.step(&rig.ide, -1).0, vec![(3, 6), (11, 14)]);
+    s.step(&rig.ide, 1);
+    let (sels, exit) = s.step(&rig.ide, 1);
+    assert!(exit);
+    assert_eq!(sels, vec![(14, 14)]);
+    // A caret moved away does not hold the session.
+    assert!(!s.holds(&rig.ide, &[0]));
+    // One undo step takes the whole expansion back.
+    rig.act(&mut view, Action::Undo, &mut []);
+    rig.act(&mut view, Action::Undo, &mut []);
+    assert_eq!(rig.text(), "x pair");
+    assert!(Snippet::from_core(&rig.ide, rig.id).is_none());
+}
+
+#[test]
+fn surround_templates_wrap_the_selection() {
+    use ide_workbench::model::snippets;
+    let mut rig = rig("surround", "let v = value;", "");
+    let mut view = View::new();
+    rig.select(&mut view, 8, 13);
+    let list = rig.ide.templates_for(rig.id);
+    let paren = list.iter().find(|t| t.surround && t.prefix == "(").unwrap();
+    let index = paren.index;
+    let s = snippets::expand(&mut rig.ide, rig.id, &mut view, index, 8..13).unwrap();
+    assert_eq!(rig.text(), "let v = (value);");
+    // No stops but the exit: no session; the caret is after the wrap.
+    assert!(s.is_none());
+    assert_eq!(rig.chars(&view), vec![(15, 15)]);
+}

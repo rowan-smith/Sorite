@@ -10,7 +10,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 **Native state:** *working* means the native application reaches it from the model or the core; *partial* means it is reached but drawn by the egui application's own older view or only part of it is there; *missing* means the native application has no entry point yet. Every registered command is also reached from the command palette, which becomes Search Everywhere's actions (UI-005).
 
-Totals: 149 working, 27 partial, 29 missing.
+Totals: 150 working, 27 partial, 28 missing.
 
 ## Commands
 
@@ -65,7 +65,7 @@ Totals: 149 working, 27 partial, 29 missing.
 | Duplicate Line | `editor.duplicateLine` | palette, application menu, key | page command (palette) | working | Editor: keys and context menu | NF-013 |
 | Move Line Down | `editor.moveLineDown` | palette, application menu, key | page command (palette) | working | Editor: keys | NF-013 |
 | Move Line Up | `editor.moveLineUp` | palette, application menu, key | page command (palette) | working | Editor: keys | NF-013 |
-| Surround With Template… | `editor.surroundWith` | none | page command (palette) | missing | Editor: context menu and keys | NF-013 |
+| Surround With Template… | `editor.surroundWith` | palette, application menu | page command (palette) | working | Editor: context menu and keys | NF-013 |
 
 ### Extensions
 
