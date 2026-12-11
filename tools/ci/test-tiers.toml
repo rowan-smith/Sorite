@@ -9,6 +9,7 @@
 
 [fast]
 ide-artifacts = ["archive", "registry"]
+ide-artifacts-native = ["native"]
 ide-contracts = ["contracts", "dependencies"]
 ide-language-api = ["dependencies"]
 ide-ai = ["adapters", "agent", "context", "providers", "service", "transport", "workflows"]
@@ -27,9 +28,10 @@ ide-toolchains = ["discovery", "path_lookups"]
 ide-vcs = ["conflicts", "git", "history", "modules", "operations", "staging", "synthetic"]
 
 [deep]
-# rust_real, dotnet_real, python_real, java_real, javascript_real, cpp_real, jvm_real, debug_real, bytecode_real,
+# native_real, rust_real, dotnet_real, python_real, java_real, javascript_real, cpp_real, jvm_real, debug_real, bytecode_real,
 # run_configs_real, predict_real: opt-in (#[ignore])
 # tests; the real-toolchains job runs them.
+ide-artifacts-native = ["native_real"]
 ide-core = ["async_core", "cpp_real", "debug_real", "dotnet_real", "hardening_acceptance", "java_real", "javascript_real", "python_real", "run_configs_real", "rust_real"]
 ide-languages = ["declared_lsp", "lsp_lifecycle"]
 ide-lang-cpp = ["predict_real"]

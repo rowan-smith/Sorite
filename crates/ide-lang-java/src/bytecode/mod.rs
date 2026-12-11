@@ -346,6 +346,7 @@ impl ArtifactProvider for ClassProvider {
             mappings,
             unmapped,
             truncated,
+            addresses: Vec::new(),
         })
     }
 }

@@ -513,6 +513,7 @@ impl ArtifactProvider for Synthetic {
             ],
             unmapped: Some("only some lines carry debug information".into()),
             truncated: false,
+            addresses: Vec::new(),
         })
     }
 }
@@ -549,6 +550,7 @@ fn with_synthetic(f: &mut Fixture) -> Arc<AtomicBool> {
             "sorite.csharp/assembly",
             "sorite.java/bytecode",
             "sorite.artifacts/archive",
+            "sorite.artifacts/native",
             "acme.tools/synthetic"
         ]
     );
@@ -939,4 +941,221 @@ fn a_class_without_debug_data_is_unmapped_with_the_reason() {
         f.ide.artifact_target(id, "bytecode/Cart.class", line).unwrap(),
         ArtifactTarget::Unmapped(why) if why.contains("no source file")
     ));
+}
+
+// Native binaries through the built-in inspector (Phase 3 024).
+
+fn native_fixture(name: &str) -> Vec<u8> {
+    fs::read(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../ide-artifacts-native/tests/fixtures")
+            .join(name),
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_native_executable_navigates_assembly_source_and_debugger_addresses() {
+    let mut f = fixture();
+    let exe = f.root.join("build/shapes");
+    fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    fs::write(&exe, native_fixture("shapes-x64-debug")).unwrap();
+    // The build recorded `/src/shapes/src/shapes.cpp`; the workspace has
+    // it under `src/`.
+    let source = f.root.join("src/shapes.cpp");
+    fs::create_dir_all(source.parent().unwrap()).unwrap();
+    fs::write(&source, native_fixture("src/shapes.cpp")).unwrap();
+
+    let id = f.ide.inspect_artifact(&exe).unwrap();
+    let inspection = ready(&mut f.ide, id);
+    assert_eq!(
+        f.ide.artifact(id).unwrap().provider.as_ref().unwrap().0,
+        "sorite.artifacts/native"
+    );
+    let found = f
+        .ide
+        .find_artifact_symbol("shapes::area(shapes::Rect const&)");
+    let &(_, index) = found.first().unwrap();
+    let ArtifactTarget::Document { key, .. } = f.ide.artifact_symbol_target(id, index).unwrap()
+    else {
+        panic!("a function leads to its assembly");
+    };
+    let range = inspection
+        .ranges
+        .iter()
+        .find(|r| r.document == key)
+        .unwrap()
+        .clone();
+
+    // The debugger's instruction pointer: the document first, then the
+    // line once it is open.
+    let inside = range.start + 4;
+    assert_eq!(
+        f.ide.artifact_address(id, inside),
+        Some((key.clone(), None))
+    );
+    let doc = document(&mut f.ide, id, &key).unwrap();
+    let (_, line) = f.ide.artifact_address(id, inside).unwrap();
+    let line = line.unwrap();
+    assert!(
+        doc.text
+            .lines()
+            .nth(line as usize - 1)
+            .unwrap()
+            .starts_with("0x")
+    );
+    assert!(f.ide.artifact_address(id, 0).is_none());
+
+    // Assembly to source and back.
+    let imul = doc.text.lines().position(|l| l.contains("imul")).unwrap() as u32 + 1;
+    assert_eq!(
+        f.ide.artifact_target(id, &key, imul).unwrap(),
+        ArtifactTarget::Source {
+            path: source.clone(),
+            line: 11
+        }
+    );
+    let back = f.ide.artifact_lines_for_source(&source, 11);
+    assert!(
+        back.iter().any(|l| l.document == key && l.exact),
+        "{back:?}"
+    );
+    // The file is never changed.
+    assert_eq!(fs::read(&exe).unwrap(), native_fixture("shapes-x64-debug"));
+}
+
+// Compiler listings (Phase 3 024): rustc runs only with trust, writes the
+// listing to its output, and the listing navigates like an artifact.
+
+const LISTED: &str = "pub fn square(x: u64) -> u64 {\n    x.wrapping_mul(x)\n}\n\n#[inline(never)]\npub fn total(values: &[u64]) -> u64 {\n    let mut sum = 0u64;\n    for v in values {\n        sum = sum.wrapping_add(square(*v));\n    }\n    sum\n}\n";
+
+/// The `rustc` that runs this test's build (on `PATH`), chosen
+/// explicitly: a machine may have several, and the service picks none
+/// of equally good ones.
+fn pick_rustc(ide: &mut Ide) {
+    let name = if cfg!(windows) { "rustc.exe" } else { "rustc" };
+    let found = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|dir| dir.join(name))
+        .find(|p| p.is_file())
+        .expect("rustc on PATH");
+    ide.set_tool_override("rustc", Some(&found)).unwrap();
+}
+
+#[test]
+fn a_rust_listing_compiles_with_trust_and_maps_to_its_source() {
+    use ide_core::artifacts::{BuildProfile, ListingKind, ListingRequest};
+    let mut f = fixture();
+    let source = f.root.join("src/lib.rs");
+    fs::create_dir_all(source.parent().unwrap()).unwrap();
+    fs::write(&source, LISTED).unwrap();
+    fs::write(
+        f.root.join("Cargo.toml"),
+        "[package]\nname = \"listed\"\nedition = \"2021\"\n",
+    )
+    .unwrap();
+    assert_eq!(
+        f.ide.listing_kinds(&source),
+        [ListingKind::Assembly, ListingKind::LlvmIr, ListingKind::Mir]
+    );
+    let debug = ListingRequest::new(ListingKind::Assembly, BuildProfile::Debug);
+    // Untrusted: the compiler does not run.
+    let why = f.ide.generate_listing(&source, debug).unwrap_err();
+    assert!(why.contains("runs the compiler"), "{why}");
+    // C has no MIR; other files have no listings.
+    let c = f.root.join("a.c");
+    fs::write(&c, "int f(void) { return 1; }\n").unwrap();
+    let mir = ListingRequest::new(ListingKind::Mir, BuildProfile::Debug);
+    assert!(f.ide.generate_listing(&c, mir).is_err());
+    assert!(f.ide.listing_kinds(&f.root.join("Cargo.toml")).is_empty());
+
+    f.ide.set_workspace_trust(true).unwrap();
+    pick_rustc(&mut f.ide);
+    let id = f.ide.generate_listing(&source, debug).unwrap();
+    let inspection = ready(&mut f.ide, id);
+    let entry = f.ide.artifact(id).unwrap();
+    assert_eq!(entry.listing, Some(debug));
+    assert_eq!(
+        entry.provider.as_ref().unwrap().0,
+        "sorite.artifacts/listing"
+    );
+    let doc = match entry.document("listing") {
+        Some(DocumentView::Ready(doc)) => Arc::clone(doc),
+        other => panic!("no listing: {other:?}"),
+    };
+    assert_eq!(doc.provenance, Provenance::Generated);
+    assert!(
+        inspection.symbols.iter().any(|s| s.name.ends_with("total")),
+        "{:?}",
+        inspection.symbols
+    );
+    // A listing line of `sum = sum.wrapping_add(...)` leads to line 9, and
+    // line 9 leads back into the listing.
+    let back = f.ide.artifact_lines_for_source(&source, 9);
+    let line = back
+        .iter()
+        .find(|l| l.artifact == id && l.exact)
+        .unwrap_or_else(|| panic!("{back:?}"))
+        .line;
+    assert_eq!(
+        f.ide.artifact_target(id, "listing", line).unwrap(),
+        ArtifactTarget::Source {
+            path: source.clone(),
+            line: 9
+        }
+    );
+    // The source is never changed and nothing is written beside it.
+    assert_eq!(fs::read_to_string(&source).unwrap(), LISTED);
+    let mut names: Vec<_> = fs::read_dir(f.root.join("src"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["lib.rs"]);
+
+    // Release beside debug: optimisation changes the functions.
+    let release = ListingRequest::new(ListingKind::Assembly, BuildProfile::Release);
+    let optimised = f.ide.generate_listing(&source, release).unwrap();
+    assert_ne!(optimised, id);
+    ready(&mut f.ide, optimised);
+    let changes = f.ide.compare_listings(id, optimised).unwrap();
+    assert!(!changes.is_empty());
+    // MIR has no per-line source.
+    let mir_id = f.ide.generate_listing(&source, mir).unwrap();
+    ready(&mut f.ide, mir_id);
+    let mir_doc = match f.ide.artifact(mir_id).unwrap().document("listing") {
+        Some(DocumentView::Ready(doc)) => Arc::clone(doc),
+        other => panic!("no MIR: {other:?}"),
+    };
+    assert!(mir_doc.text.contains("fn total("), "{}", mir_doc.text);
+    assert!(f.ide.compare_listings(id, mir_id).is_err());
+
+    // A change to the source makes the listing stale; refreshing compiles
+    // it again.
+    fs::write(&source, format!("{LISTED}\npub fn more() -> u8 {{ 7 }}\n")).unwrap();
+    until(&mut f.ide, "staleness", |ide| {
+        ide.artifact(id).unwrap().stale
+    });
+    f.ide.refresh_artifact(id).unwrap();
+    let again = ready(&mut f.ide, id);
+    assert!(!f.ide.artifact(id).unwrap().stale);
+    assert!(again.symbols.iter().any(|s| s.name.ends_with("more")));
+}
+
+#[test]
+fn a_failing_compile_shows_the_compiler_error() {
+    use ide_core::artifacts::{BuildProfile, ListingKind, ListingRequest};
+    let mut f = fixture();
+    let source = f.root.join("broken.rs");
+    fs::write(&source, "pub fn f() -> u8 { \"no\" }\n").unwrap();
+    f.ide.set_workspace_trust(true).unwrap();
+    pick_rustc(&mut f.ide);
+    let id = f
+        .ide
+        .generate_listing(
+            &source,
+            ListingRequest::new(ListingKind::Assembly, BuildProfile::Debug),
+        )
+        .unwrap();
+    let why = failure(&mut f.ide, id);
+    assert!(why.contains("rustc failed"), "{why}");
 }

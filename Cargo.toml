@@ -22,6 +22,7 @@ members = [
     "crates/ide-debug",
     "crates/ide-vcs",
     "crates/ide-artifacts",
+    "crates/ide-artifacts-native",
     "crates/ide-schemas",
     "crates/ide-toolchains",
     "crates/ide-core",
@@ -47,6 +48,7 @@ default-members = [
     "crates/ide-debug",
     "crates/ide-vcs",
     "crates/ide-artifacts",
+    "crates/ide-artifacts-native",
     "crates/ide-schemas",
     "crates/ide-toolchains",
     "crates/ide-core",
@@ -82,6 +84,7 @@ ide-terminal = { path = "crates/ide-terminal" }
 ide-debug = { path = "crates/ide-debug" }
 ide-vcs = { path = "crates/ide-vcs" }
 ide-artifacts = { path = "crates/ide-artifacts" }
+ide-artifacts-native = { path = "crates/ide-artifacts-native" }
 ide-schemas = { path = "crates/ide-schemas" }
 ide-toolchains = { path = "crates/ide-toolchains" }
 
@@ -122,6 +125,16 @@ dirs = "7.0"
 ureq = "3.5"
 sha2 = "0.10"
 flate2 = "1.1"
+# Native binaries (Phase 3 024): object files and executables, DWARF line
+# tables, x86 and AArch64 disassembly, symbol demangling. Pure Rust.
+object = { version = "0.41", default-features = false, features = ["read", "std"] }
+gimli = { version = "0.34", default-features = false, features = ["read", "std"] }
+addr2line = { version = "0.27", default-features = false, features = ["std"] }
+iced-x86 = { version = "1.22", default-features = false, features = ["std", "decoder", "intel"] }
+yaxpeax-arch = { version = "0.3", default-features = false, features = ["std"] }
+yaxpeax-arm = { version = "0.5", default-features = false, features = ["std"] }
+rustc-demangle = "0.1"
+cpp_demangle = { version = "0.6", default-features = false, features = ["std"] }
 tar = { version = "0.4.46", default-features = false }
 zip = { version = "9.9", default-features = false, features = ["deflate-flate2"] }
 tempfile = "3.27"
