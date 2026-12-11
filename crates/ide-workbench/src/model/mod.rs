@@ -21,6 +21,7 @@ pub mod icons;
 pub mod keymap;
 pub mod layouts;
 pub mod menus;
+pub mod notifications;
 pub mod output;
 pub mod palette;
 pub mod resources;

@@ -46,6 +46,7 @@ pub(super) const NATIVE_VIEWS: &[&str] = &[
     "tasks",
     "terminal",
     "output",
+    "notifications",
 ];
 
 /// A tab being dragged: its group and document.
@@ -207,9 +208,20 @@ impl AxiomApp {
         let mut actions = Vec::new();
         if !layout.zen {
             let bars = self.shell.activity_bars(&avail);
-            activity_bar(ui, &layout, &bars, Dock::Left, &avail, &mut actions);
+            let unread = self.notifications.unread();
+            let badge =
+                move |id: &str| (id == "notifications" && unread > 0).then(|| unread.to_string());
+            activity_bar(ui, &layout, &bars, Dock::Left, &avail, &badge, &mut actions);
             if !bars.right.is_empty() {
-                activity_bar(ui, &layout, &bars, Dock::Right, &avail, &mut actions);
+                activity_bar(
+                    ui,
+                    &layout,
+                    &bars,
+                    Dock::Right,
+                    &avail,
+                    &badge,
+                    &mut actions,
+                );
             }
         }
 
@@ -382,6 +394,7 @@ impl AxiomApp {
             "terminal" => self.terminal_panel(ui),
             "output" => self.output_view(ui),
             "history" => self.history_view(ui),
+            "notifications" => self.notifications_view(ui),
             _ => {
                 ui.weak("This view is not available in the native workbench yet.");
             }
@@ -610,7 +623,11 @@ impl AxiomApp {
     /// The core's status items in its order; clicking one runs its
     /// command.
     pub(super) fn status_bar(&mut self, ui: &mut egui::Ui) {
-        let entries = status::entries(&self.ide, self.active());
+        let mut entries = status::entries(&self.ide, self.active());
+        // Running operations (UI-006), first on the left.
+        if let Some(e) = ide_workbench::model::notifications::status_entry(&self.notifications) {
+            entries.insert(0, e);
+        }
         let error = style::colors(ui.ctx()).error;
         let mut run = None;
         let labels = &mut self.labels;
@@ -1193,6 +1210,7 @@ fn activity_bar(
     bars: &views::ActivityBars,
     side: Dock,
     avail: &dyn Fn(&str) -> bool,
+    badge: &dyn Fn(&str) -> Option<String>,
     actions: &mut Vec<ViewAction>,
 ) {
     let t = crate::style::tokens(ui.ctx());
@@ -1220,7 +1238,7 @@ fn activity_bar(
             );
             let mut entry = |ui: &mut egui::Ui, v: &'static views::ViewDef, dock| {
                 let selected = shown_in(dock) == Some(v.id);
-                if let Some(a) = rail_button(ui, v, selected, right) {
+                if let Some(a) = rail_button(ui, v, selected, right, badge(v.id).as_deref()) {
                     actions.push(a);
                 }
             };
@@ -1270,9 +1288,10 @@ fn rail_button(
     v: &'static views::ViewDef,
     shown: bool,
     right: bool,
+    badge: Option<&str>,
 ) -> Option<ViewAction> {
     let response =
-        components::activity_button_on(ui, icons::of_view(v.id), v.title, shown, None, right);
+        components::activity_button_on(ui, icons::of_view(v.id), v.title, shown, badge, right);
     let mut action = None;
     if response.clicked() {
         action = Some(ViewAction::Toggle(v.id));

@@ -428,29 +428,34 @@ pub fn progress(ui: &mut egui::Ui, progress: &Progress) -> Option<String> {
     cancel
 }
 
-/// How serious a notification is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Level {
-    Info,
-    Warning,
-    Error,
+/// How serious a notification is (the notification model's levels).
+pub use ide_workbench::model::notifications::Level;
+
+/// The icon and colour of a notification level.
+pub fn level_look(ctx: &egui::Context, level: Level) -> (Icon, egui::Color32) {
+    let c = style::colors(ctx);
+    match level {
+        Level::Info => (Icon::Info, c.accent),
+        Level::Success => (Icon::Check, c.success),
+        Level::Warning => (Icon::Alert, c.warning),
+        Level::Error => (Icon::Alert, c.error),
+    }
 }
 
-/// One notification: an icon by level, the text, its action buttons and
-/// a dismiss button. Returns `Some(Some(i))` for action `i`, `Some(None)`
-/// for dismiss.
+/// One transient notification: an icon by level, the title and text, its
+/// action buttons and a dismiss button. `source` names who raised it (an
+/// extension is always named). A live region: a screen reader announces
+/// errors at once, others when it is idle. Returns `Some(Some(i))` for
+/// action `i`, `Some(None)` for dismiss.
 pub fn notification(
     ui: &mut egui::Ui,
     level: Level,
+    title: &str,
     text: &str,
+    source: Option<&str>,
     actions: &[&str],
 ) -> Option<Option<usize>> {
-    let c = style::colors(ui.ctx());
-    let (icon, color, kind) = match level {
-        Level::Info => (Icon::Info, c.accent, "Information"),
-        Level::Warning => (Icon::Alert, c.warning, "Warning"),
-        Level::Error => (Icon::Alert, c.error, "Error"),
-    };
+    let (icon, color) = level_look(ui.ctx(), level);
     let mut out = None;
     egui::Frame::popup(ui.style()).show(ui, |ui| {
         ui.set_max_width(style::sizes(ui.ctx()).popup);
@@ -458,18 +463,31 @@ pub fn notification(
             let side = style::sizes(ui.ctx()).icon;
             let (rect, _) = ui.allocate_exact_size(egui::vec2(side, side), Sense::hover());
             icons::paint(ui.painter(), rect, icon, color);
-            let message = ui.add(egui::Label::new(text).wrap());
-            let announcement = format!("{kind}: {text}");
-            let role = if level == Level::Error {
-                Role::Alert
+            let shown = match (title.is_empty(), text.is_empty()) {
+                (false, false) => format!("{title}\n{text}"),
+                (false, true) => title.to_owned(),
+                _ => text.to_owned(),
+            };
+            let message = ui.add(egui::Label::new(&shown).wrap());
+            let mut announcement = format!("{}: {}", level.name(), shown.replace('\n', ". "));
+            if let Some(source) = source {
+                announcement.push_str(&format!(" ({source})"));
+            }
+            let (role, live) = if level == Level::Error {
+                (Role::Alert, egui::accesskit::Live::Assertive)
             } else {
-                Role::Status
+                (Role::Status, egui::accesskit::Live::Polite)
             };
             message.widget_info(|| WidgetInfo::labeled(role, true, &announcement));
+            ui.ctx()
+                .accesskit_node_builder(message.id, |node| node.set_live(live));
             if icons::button(ui, Icon::Close, "Dismiss notification").clicked() {
                 out = Some(None);
             }
         });
+        if let Some(source) = source {
+            ui.weak(source);
+        }
         if !actions.is_empty() {
             ui.horizontal(|ui| {
                 for (i, a) in actions.iter().enumerate() {

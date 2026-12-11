@@ -10,7 +10,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 **Native state:** *working* means the native application reaches it from the model or the core; *partial* means it is reached but drawn by the egui application's own older view or only part of it is there; *missing* means the native application has no entry point yet. Every registered command is also reached from the command palette, which becomes Search Everywhere's actions (UI-005).
 
-Totals: 138 working, 26 partial, 31 missing.
+Totals: 139 working, 26 partial, 31 missing.
 
 ## Commands
 
@@ -198,6 +198,7 @@ Totals: 138 working, 26 partial, 31 missing.
 | Toggle Debug Panel | `view.toggleDebug` | palette, application menu, key | palette, main menu, key | working | Left bar, bottom: Debug (opens the dock) | UI-004 |
 | Toggle Local History | `view.toggleHistory` | palette | none (native shell only) | working | Bar menu: Local History (off the bar by default) | UI-004 |
 | Toggle Left Side Bar | `view.toggleLeftSideBar` | palette, application menu | page command (palette) | working | Activity bar: selected tool collapses its window | UI-004 |
+| Toggle Notifications | `view.toggleNotifications` | palette, activity bar | none (native shell only) | working | Right bar: Notifications | UI-006 |
 | Toggle Output | `view.toggleOutput` | palette | none (native shell only) | working | Bottom dock tab: Output | UI-004 |
 | Toggle Bottom Panel | `view.togglePanel` | palette, application menu | page command (palette) | working | Bottom dock header | UI-004 |
 | Pin or Unpin Editor | `view.togglePinEditor` | palette, application menu | page command (palette) | working | Editor tab menu | UI-007 |

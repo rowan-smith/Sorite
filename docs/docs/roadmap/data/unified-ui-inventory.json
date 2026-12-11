@@ -987,6 +987,13 @@
    "place": "Status bar: trust and sharing item; project tool window: folder menu",
    "package": "UI-004",
    "note": ""
+  },
+  "view.toggleNotifications": {
+   "native": "working",
+   "native_entry": "palette, activity bar",
+   "place": "Right bar: Notifications",
+   "package": "UI-006",
+   "note": "Opens the notification centre; the status-bar progress runs it too"
   }
  },
  "views": {

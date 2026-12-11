@@ -1807,11 +1807,16 @@ fn debugger_state_is_shared_only_after_its_own_permission() {
 }
 
 fn notes_text(app: &AxiomApp) -> String {
-    format!("{:?}", app.notices)
+    app.notifications
+        .rows()
+        .map(|e| format!("{:?} {} {}", e.item.level, e.title, e.text))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// NF-005: notices are live regions, so a screen reader announces them;
 /// errors interrupt, other notices wait. The dismiss button has a name.
+/// (UI-006: they are transient notifications of the centre.)
 #[test]
 fn notices_are_announced_to_assistive_technology() {
     use egui::accesskit::Live;
@@ -1842,7 +1847,7 @@ fn notices_are_announced_to_assistive_technology() {
         found.contains(&("Replaced 3".to_string(), Live::Polite)),
         "{found:?}"
     );
-    assert_eq!(h.query_all_by_label("Dismiss notice").count(), 2);
+    assert_eq!(h.query_all_by_label("Dismiss notification").count(), 2);
 }
 
 /// Show Hover from the keyboard is not replaced by the word under a
@@ -1944,6 +1949,9 @@ mod shell;
 
 #[path = "components_tests.rs"]
 mod components;
+
+#[path = "notifications_tests.rs"]
+mod notifications;
 
 /// NF-008: the application's views reach files, processes and paths only
 /// through the core and the workbench model's resources.

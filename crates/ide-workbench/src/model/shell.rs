@@ -110,6 +110,12 @@ pub const SHELL_COMMANDS: &[(&str, &str, &str, &[CommandContext])] = {
             &[Workspace],
         ),
         ("view.toggleOutput", "Toggle Output", "View", &[]),
+        (
+            "view.toggleNotifications",
+            "Toggle Notifications",
+            "View",
+            &[],
+        ),
         // The toolbar (UI-005). Run starts the selected run target (a
         // task, until the run configurations of Phase 3 018); Stop and
         // Restart act on what runs.
@@ -160,6 +166,9 @@ pub fn register_commands(ide: &mut Ide) -> Vec<RegisterError> {
 /// presentation registry and its conditions hold. `capability` answers
 /// for frontend capabilities (`localHistory`, `ai`, ...).
 pub fn offered(ide: &Ide, id: &str, capability: &dyn Fn(&str) -> bool) -> bool {
+    if super::views::WINDOW_VIEWS.contains(&id) {
+        return true;
+    }
     let Some(view) = ide.presentation().view(id) else {
         return false;
     };
@@ -369,6 +378,7 @@ impl Shell {
             "view.toggleHistory" => return view(self, "history"),
             "view.toggleReferences" => return view(self, "locations"),
             "view.toggleOutput" => return view(self, "output"),
+            "view.toggleNotifications" => return view(self, "notifications"),
             "view.showOutput" | "view.showExplorer" | ids::FIND_IN_FILES => {
                 let target = match id {
                     "view.showOutput" => "output",
