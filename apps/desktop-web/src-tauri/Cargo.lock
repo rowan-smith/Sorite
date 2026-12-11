@@ -1628,6 +1628,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ide-artifacts"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "ide-contracts",
+ "zip",
+]
+
+[[package]]
 name = "ide-contracts"
 version = "0.1.0"
 dependencies = [
@@ -1643,6 +1652,7 @@ dependencies = [
  "dirs",
  "globset",
  "ide-ai",
+ "ide-artifacts",
  "ide-contracts",
  "ide-debug",
  "ide-extensions",

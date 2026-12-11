@@ -181,6 +181,8 @@ pub(crate) enum Operation {
     Install(u64),
     /// A file operation (create, move, copy, delete); not cancellable.
     Files(crate::resources::ResourceTxnId),
+    /// An artifact inspection (Phase 3 021).
+    Artifact(crate::artifacts::ArtifactId),
 }
 
 #[derive(Debug)]
@@ -458,6 +460,9 @@ impl Ide {
             }
             Operation::Install(job) => self.toolchain_cancel(job),
             Operation::Files(_) => return Err("nothing to cancel".into()),
+            Operation::Artifact(artifact) => {
+                self.cancel_artifact(artifact);
+            }
         }
         Ok(())
     }
@@ -514,6 +519,7 @@ impl Ide {
                 Operation::Vcs(run) => self.sync_vcs_notification(id, run),
                 Operation::Install(job) => self.sync_install_notification(id, job),
                 Operation::Files(txn) => self.sync_files_notification(id, txn),
+                Operation::Artifact(artifact) => self.sync_artifact_notification(id, artifact),
             }
         }
     }

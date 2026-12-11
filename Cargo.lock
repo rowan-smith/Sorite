@@ -1726,6 +1726,7 @@ dependencies = [
  "flate2",
  "globset",
  "ide-ai",
+ "ide-artifacts",
  "ide-contracts",
  "ide-core",
  "ide-debug",
@@ -1750,6 +1751,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "toml",
+ "zip",
 ]
 
 [[package]]

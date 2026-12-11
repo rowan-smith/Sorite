@@ -1,0 +1,667 @@
+//! Phase 3 021: compiled artifact inspection in the core. The built-in
+//! archive provider reads real archives; synthetic providers registered
+//! through the same path stand for slow, panicking, hostile and mapping
+//! inspectors.
+
+use std::fs;
+use std::io::{Cursor, Write};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use ide_ai::host::{AiHost, ContextRequest, HostError};
+use ide_contracts::{ExtensionId, Origin};
+use ide_core::artifacts::{
+    ArtifactError, ArtifactInput, ArtifactProvider, ArtifactSymbol, ArtifactTarget, ArtifactView,
+    Budget, DocumentEntry, DocumentView, Hit, Inspection, Limits, Mapping, MappingTarget, MetaNode,
+    Probe, Provenance, Registration, VirtualDocument,
+};
+use ide_core::config::ConfigPaths;
+use ide_core::invalidations::Invalidation;
+use ide_core::notifications::NotificationLevel;
+use ide_core::{Ide, IdeOptions};
+use zip::write::SimpleFileOptions;
+
+fn zip(members: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    for (name, bytes) in members {
+        w.start_file(*name, options).unwrap();
+        w.write_all(bytes).unwrap();
+    }
+    w.finish().unwrap().into_inner()
+}
+
+const SOURCE: &str =
+    "package com.acme;\npublic class App {\n  public static void main(String[] a) {}\n}\n";
+
+fn jar(version: &str) -> Vec<u8> {
+    zip(&[
+        (
+            "META-INF/MANIFEST.MF",
+            format!("Manifest-Version: 1.0\nImplementation-Version: {version}\n").as_bytes(),
+        ),
+        ("com/acme/App.class", b"\xca\xfe\xba\xbe\0\0\0\x41"),
+        ("com/acme/App.java", SOURCE.as_bytes()),
+        ("com/acme/Hidden.class", b"\xca\xfe\xba\xbe"),
+    ])
+}
+
+struct Fixture {
+    _dir: tempfile::TempDir,
+    root: PathBuf,
+    ide: Ide,
+}
+
+fn fixture() -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
+    let root = base.join("project");
+    fs::create_dir_all(&root).unwrap();
+    let mut options = IdeOptions::new(ConfigPaths::at(base.join("config")));
+    options.global_excludes = ide_core::exclusions::GlobalExcludes::None;
+    let mut ide = Ide::new(options);
+    ide.open_workspace(&root).unwrap();
+    Fixture {
+        _dir: dir,
+        root,
+        ide,
+    }
+}
+
+fn until(ide: &mut Ide, what: &str, mut done: impl FnMut(&Ide) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        ide.poll(Instant::now());
+        ide.wait_for_background(Duration::from_millis(5));
+        if done(ide) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn settled(ide: &mut Ide, id: ide_core::artifacts::ArtifactId) -> ArtifactView {
+    until(ide, "the inspection", |ide| {
+        ide.artifact(id).is_some_and(|e| !e.busy())
+    });
+    ide.artifact(id).unwrap().view.clone()
+}
+
+fn ready(ide: &mut Ide, id: ide_core::artifacts::ArtifactId) -> Arc<Inspection> {
+    match settled(ide, id) {
+        ArtifactView::Ready(inspection) => inspection,
+        other => panic!("not inspected: {other:?}"),
+    }
+}
+
+fn failure(ide: &mut Ide, id: ide_core::artifacts::ArtifactId) -> String {
+    match settled(ide, id) {
+        ArtifactView::Failed(why) => why,
+        other => panic!("expected a failure, got {other:?}"),
+    }
+}
+
+fn document(
+    ide: &mut Ide,
+    id: ide_core::artifacts::ArtifactId,
+    key: &str,
+) -> Result<Arc<VirtualDocument>, String> {
+    ide.open_artifact_document(id, key)?;
+    until(ide, "the document", |ide| {
+        !matches!(
+            ide.artifact(id).and_then(|e| e.document(key)),
+            Some(DocumentView::Loading)
+        )
+    });
+    match ide.artifact(id).and_then(|e| e.document(key)) {
+        Some(DocumentView::Ready(d)) => Ok(Arc::clone(d)),
+        Some(DocumentView::Failed(why)) => Err(why.clone()),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_jar_is_inspected_read_only_with_documents_search_and_navigation() {
+    let mut f = fixture();
+    let path = f.root.join("lib/app.jar");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, jar("1.0")).unwrap();
+    let before = (
+        fs::read(&path).unwrap(),
+        fs::metadata(&path).unwrap().modified().unwrap(),
+    );
+    f.ide.take_invalidations();
+
+    let id = f.ide.inspect_artifact(&path).unwrap();
+    let inspection = ready(&mut f.ide, id);
+    assert!(
+        f.ide
+            .take_invalidations()
+            .contains(&Invalidation::Artifacts)
+    );
+    assert_eq!(inspection.kind, "Java archive");
+    assert!(
+        inspection
+            .summary
+            .iter()
+            .any(|(k, v)| k == "Implementation-Version" && v == "1.0"),
+        "{:?}",
+        inspection.summary
+    );
+    let entry = f.ide.artifact(id).unwrap();
+    assert_eq!(
+        entry.provider.as_ref().unwrap().0,
+        "sorite.artifacts/archive"
+    );
+    assert!(!entry.stale);
+    // The inspection was reported as an operation and finished.
+    let page = f.ide.notifications_since(0);
+    let note = page
+        .changed
+        .iter()
+        .find(|n| n.title == "Inspecting app.jar")
+        .expect("a notification");
+    assert_eq!(note.level, NotificationLevel::Success, "{note:?}");
+    assert!(note.progress.is_none());
+
+    // Mapped and unmapped symbols.
+    let app = inspection
+        .symbols
+        .iter()
+        .position(|s| s.name == "com.acme.App")
+        .unwrap();
+    let hidden = inspection
+        .symbols
+        .iter()
+        .position(|s| s.name == "com.acme.Hidden")
+        .unwrap();
+    let ArtifactTarget::Document { key, line } = f.ide.artifact_symbol_target(id, app).unwrap()
+    else {
+        panic!("App has its source in the archive");
+    };
+    assert_eq!((key.as_str(), line), ("com/acme/App.java", 1));
+    assert!(matches!(
+        f.ide.artifact_symbol_target(id, hidden).unwrap(),
+        ArtifactTarget::Unmapped(why) if why.contains("no source for com.acme.Hidden")
+    ));
+
+    // The virtual document: the stored text, labelled, never editable.
+    let doc = document(&mut f.ide, id, &key).unwrap();
+    assert_eq!(doc.text, SOURCE);
+    assert_eq!(doc.provenance, Provenance::Original);
+    assert!(matches!(
+        f.ide.artifact_target(id, &key, 2).unwrap(),
+        ArtifactTarget::Unmapped(_)
+    ));
+    assert!(
+        f.ide
+            .artifact_document_search(id, &key, "class App")
+            .contains(&Hit::Line { line: 2, column: 7 })
+    );
+    let hits = f.ide.artifact_search(id, "app");
+    assert!(hits.contains(&Hit::Symbol { index: app }), "{hits:?}");
+    // A key the inspection did not list is refused.
+    assert!(
+        f.ide
+            .open_artifact_document(id, "../../etc/passwd")
+            .is_err()
+    );
+
+    // Inspecting never changes the file.
+    assert_eq!(fs::read(&path).unwrap(), before.0);
+    assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), before.1);
+    assert!(f.ide.close_artifact(id));
+    assert!(f.ide.artifacts().is_empty());
+}
+
+#[test]
+fn the_same_bytes_are_inspected_once() {
+    let mut f = fixture();
+    let a = f.root.join("a.jar");
+    let b = f.root.join("b.jar");
+    fs::write(&a, jar("1.0")).unwrap();
+    fs::write(&b, jar("1.0")).unwrap();
+    let first = f.ide.inspect_artifact(&a).unwrap();
+    ready(&mut f.ide, first);
+    let calls = f.ide.artifact_provider_calls();
+    let second = f.ide.inspect_artifact(&b).unwrap();
+    ready(&mut f.ide, second);
+    assert_eq!(
+        f.ide.artifact_provider_calls(),
+        calls,
+        "served from the cache"
+    );
+    // Opening the same path again returns the same artifact, uninspected.
+    assert_eq!(f.ide.inspect_artifact(&a).unwrap(), first);
+    assert_eq!(f.ide.artifact_provider_calls(), calls);
+}
+
+#[test]
+fn a_changed_artifact_becomes_stale_and_shows_no_text_from_other_bytes() {
+    let mut f = fixture();
+    let path = f.root.join("app.jar");
+    fs::write(&path, jar("1.0")).unwrap();
+    let id = f.ide.inspect_artifact(&path).unwrap();
+    ready(&mut f.ide, id);
+    f.ide.take_invalidations();
+
+    // Rewrite it with other bytes (and a different size).
+    std::thread::sleep(Duration::from_millis(20));
+    fs::write(&path, jar("2.0.0-changed")).unwrap();
+    until(&mut f.ide, "the stale mark", |ide| {
+        ide.artifact(id).is_some_and(|e| e.stale)
+    });
+    assert!(
+        f.ide
+            .take_invalidations()
+            .contains(&Invalidation::Artifacts)
+    );
+    // What is shown is still the earlier inspection, marked stale.
+    assert!(f.ide.artifact(id).unwrap().inspection().is_some());
+    let err = document(&mut f.ide, id, "com/acme/App.java").unwrap_err();
+    assert!(err.contains("changed after it was inspected"), "{err}");
+
+    // Inspecting again reads the new bytes.
+    f.ide.refresh_artifact(id).unwrap();
+    let inspection = ready(&mut f.ide, id);
+    assert!(!f.ide.artifact(id).unwrap().stale);
+    assert!(inspection.summary.iter().any(|(_, v)| v == "2.0.0-changed"));
+    assert!(document(&mut f.ide, id, "com/acme/App.java").is_ok());
+}
+
+#[test]
+fn damaged_unknown_oversized_and_outside_files_are_refused() {
+    let mut f = fixture();
+    // Damaged archive.
+    let bad = f.root.join("bad.jar");
+    fs::write(&bad, b"PK\x03\x04 this is not a zip").unwrap();
+    let id = f.ide.inspect_artifact(&bad).unwrap();
+    let why = failure(&mut f.ide, id);
+    assert!(!why.is_empty());
+    // A file no inspector reads.
+    let text = f.root.join("notes.txt");
+    fs::write(&text, "hello").unwrap();
+    let id = f.ide.inspect_artifact(&text).unwrap();
+    assert!(failure(&mut f.ide, id).contains("no installed inspector"));
+    // Over the input limit: never read whole.
+    f.ide.set_artifact_limits(Limits {
+        max_input_bytes: 64,
+        ..Limits::default()
+    });
+    let big = f.root.join("big.jar");
+    fs::write(&big, jar("1.0")).unwrap();
+    let id = f.ide.inspect_artifact(&big).unwrap();
+    assert!(failure(&mut f.ide, id).contains("larger than"));
+    f.ide.set_artifact_limits(Limits::default());
+    // A zip bomb inside an archive (ratio over the limit).
+    let bomb = f.root.join("bomb.jar");
+    fs::write(
+        &bomb,
+        zip(&[("META-INF/MANIFEST.MF", &vec![b'a'; 8 << 20])]),
+    )
+    .unwrap();
+    let id = f.ide.inspect_artifact(&bomb).unwrap();
+    // Listed from the directory only: the oversized member is never
+    // expanded (no manifest summary) nor offered as a document.
+    let inspection = ready(&mut f.ide, id);
+    assert_eq!(inspection.kind, "ZIP archive", "{inspection:?}");
+    assert!(inspection.documents.is_empty(), "{inspection:?}");
+    assert!(
+        inspection
+            .summary
+            .iter()
+            .any(|(k, v)| k == "Size" && v.contains("expands to 8.0 MiB")),
+        "{inspection:?}"
+    );
+    // Outside the open folders, or through `..`.
+    let outside = f.root.parent().unwrap().join("outside.jar");
+    fs::write(&outside, jar("1.0")).unwrap();
+    assert!(f.ide.inspect_artifact(&outside).is_err());
+    assert!(
+        f.ide
+            .inspect_artifact(&f.root.join("../outside.jar"))
+            .is_err()
+    );
+    // A link inside the folder is never followed.
+    #[cfg(unix)]
+    {
+        let link = f.root.join("link.jar");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        let id = f.ide.inspect_artifact(&link).unwrap();
+        assert!(failure(&mut f.ide, id).contains("link"));
+    }
+}
+
+#[test]
+fn two_versions_are_compared() {
+    let mut f = fixture();
+    let old = f.root.join("old.jar");
+    let new = f.root.join("new.jar");
+    fs::write(&old, jar("1.0")).unwrap();
+    fs::write(
+        &new,
+        zip(&[
+            ("META-INF/MANIFEST.MF", b"Implementation-Version: 2.0\n"),
+            ("com/acme/App.class", b"\xca\xfe\xba\xbe\0\0\0\x41\0\0"),
+            ("com/acme/Added.class", b"\xca\xfe\xba\xbe"),
+        ]),
+    )
+    .unwrap();
+    let a = f.ide.inspect_artifact(&old).unwrap();
+    let b = f.ide.inspect_artifact(&new).unwrap();
+    ready(&mut f.ide, a);
+    ready(&mut f.ide, b);
+    let diff = f.ide.compare_artifacts(a, b).unwrap();
+    assert!(
+        diff.added.iter().any(|p| p.ends_with("Added.class")),
+        "{diff:?}"
+    );
+    assert!(
+        diff.removed.iter().any(|p| p.ends_with("Hidden.class")),
+        "{diff:?}"
+    );
+    assert!(
+        diff.summary
+            .iter()
+            .any(|(k, o, n)| k == "Implementation-Version" && o == "1.0" && n == "2.0"),
+        "{diff:?}"
+    );
+}
+
+// ---- synthetic providers ------------------------------------------------------
+
+/// Behaviour chosen by the first bytes of the artifact.
+#[derive(Debug, Default)]
+struct Synthetic {
+    /// Released by the test; the `HANG` inspector ignores its budget until
+    /// then.
+    release: Arc<AtomicBool>,
+}
+
+const DECOMPILED: &str = "class Lib {\n  int f() {\n    return 1;\n  }\n}\n";
+
+impl ArtifactProvider for Synthetic {
+    fn id(&self) -> &str {
+        "synthetic"
+    }
+    fn label(&self) -> &str {
+        "Synthetic inspector"
+    }
+    fn sniff(&self, probe: &Probe<'_>) -> bool {
+        probe.head.starts_with(b"SYN:")
+    }
+    fn inspect(&self, input: &ArtifactInput, budget: &Budget) -> Result<Inspection, ArtifactError> {
+        match &input.bytes[4..] {
+            b"panic" => panic!("synthetic inspector bug"),
+            b"hang" => {
+                // Never looks at the budget until released.
+                while !self.release.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Ok(Inspection::default())
+            }
+            b"slow" => loop {
+                budget.check()?;
+                std::thread::sleep(Duration::from_millis(5));
+            },
+            b"flood" => Ok(Inspection {
+                kind: "flood".into(),
+                nodes: (0..budget.limits.max_items * 3 + 1)
+                    .map(|i| MetaNode {
+                        depth: 0,
+                        label: format!("n{i}"),
+                        detail: None,
+                        document: None,
+                        warning: None,
+                    })
+                    .collect(),
+                ..Inspection::default()
+            }),
+            _ => Ok(Inspection {
+                kind: "Synthetic library".into(),
+                symbols: vec![ArtifactSymbol {
+                    name: "Lib".into(),
+                    kind: "class".into(),
+                    document: Some("Lib.decompiled".into()),
+                    line: Some(1),
+                    unmapped: None,
+                }],
+                documents: vec![
+                    DocumentEntry {
+                        key: "Lib.decompiled".into(),
+                        title: "Lib (decompiled)".into(),
+                        provenance: Provenance::Decompiled,
+                    },
+                    DocumentEntry {
+                        key: "huge".into(),
+                        title: "Too long".into(),
+                        provenance: Provenance::Generated,
+                    },
+                ],
+                ..Inspection::default()
+            }),
+        }
+    }
+    fn document(
+        &self,
+        _: &ArtifactInput,
+        key: &str,
+        budget: &Budget,
+    ) -> Result<VirtualDocument, ArtifactError> {
+        let text = match key {
+            "Lib.decompiled" => DECOMPILED.to_owned(),
+            // Over the document limit: the host refuses it.
+            "huge" => "x".repeat(budget.limits.max_document_bytes + 1),
+            other => return Err(ArtifactError::NotFound(other.into())),
+        };
+        Ok(VirtualDocument {
+            key: key.into(),
+            title: key.into(),
+            language: Some("java".into()),
+            text,
+            provenance: Provenance::Decompiled,
+            mappings: vec![
+                Mapping {
+                    line: 1,
+                    target: MappingTarget::Source {
+                        path: "com/acme/Lib.java".into(),
+                        line: 3,
+                    },
+                },
+                Mapping {
+                    line: 2,
+                    target: MappingTarget::Document {
+                        key: "Lib.decompiled".into(),
+                        line: 4,
+                    },
+                },
+                Mapping {
+                    line: 3,
+                    target: MappingTarget::Source {
+                        path: "com/acme/Missing.java".into(),
+                        line: 1,
+                    },
+                },
+            ],
+            unmapped: Some("only some lines carry debug information".into()),
+            truncated: false,
+        })
+    }
+}
+
+fn with_synthetic(f: &mut Fixture) -> Arc<AtomicBool> {
+    let release = Arc::new(AtomicBool::new(false));
+    let registration = Registration {
+        provider: Arc::new(Synthetic {
+            release: Arc::clone(&release),
+        }),
+        origin: Origin::Extension {
+            id: ExtensionId::parse("acme.tools").unwrap(),
+        },
+    };
+    assert!(f.ide.register_artifact_provider(registration));
+    // The same id again is refused.
+    assert!(!f.ide.register_artifact_provider(Registration {
+        provider: Arc::new(Synthetic::default()),
+        origin: Origin::Extension {
+            id: ExtensionId::parse("acme.tools").unwrap(),
+        },
+    }));
+    let ids: Vec<String> = f
+        .ide
+        .artifact_providers()
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(ids, ["sorite.artifacts/archive", "acme.tools/synthetic"]);
+    release
+}
+
+fn write(f: &Fixture, name: &str, body: &str) -> PathBuf {
+    let path = f.root.join(name);
+    fs::write(&path, format!("SYN:{body}")).unwrap();
+    path
+}
+
+#[test]
+fn a_panicking_or_flooding_provider_fails_alone() {
+    let mut f = fixture();
+    with_synthetic(&mut f);
+    let id = f
+        .ide
+        .inspect_artifact(&write(&f, "p.lib", "panic"))
+        .unwrap();
+    assert!(failure(&mut f.ide, id).contains("panicked"));
+    let id = f
+        .ide
+        .inspect_artifact(&write(&f, "f.lib", "flood"))
+        .unwrap();
+    assert!(failure(&mut f.ide, id).contains("out of bounds"));
+    // The session goes on: a good artifact still inspects.
+    let id = f.ide.inspect_artifact(&write(&f, "ok.lib", "ok")).unwrap();
+    assert_eq!(ready(&mut f.ide, id).kind, "Synthetic library");
+    // An oversized virtual document is refused by the host.
+    let err = document(&mut f.ide, id, "huge").unwrap_err();
+    assert!(err.contains("out of bounds"), "{err}");
+}
+
+#[test]
+fn slow_inspections_are_cancelled_and_overruns_time_out() {
+    let mut f = fixture();
+    let release = with_synthetic(&mut f);
+    // Cancelled through its notification.
+    let id = f.ide.inspect_artifact(&write(&f, "s.lib", "slow")).unwrap();
+    until(&mut f.ide, "the start", |ide| {
+        matches!(ide.artifact(id).unwrap().view, ArtifactView::Inspecting)
+    });
+    let note = f
+        .ide
+        .notifications_since(0)
+        .changed
+        .iter()
+        .find(|n| n.title == "Inspecting s.lib")
+        .map(|n| n.id)
+        .unwrap();
+    f.ide.cancel_notification(note).unwrap();
+    assert_eq!(settled(&mut f.ide, id), ArtifactView::Cancelled);
+    // The command reports nothing left to cancel.
+    assert!(f.ide.execute_command("artifact.cancel", None).is_err());
+
+    // A provider that ignores its budget is abandoned at the deadline.
+    f.ide.set_artifact_limits(Limits {
+        time: Duration::from_millis(100),
+        ..Limits::default()
+    });
+    let started = Instant::now();
+    let id = f.ide.inspect_artifact(&write(&f, "h.lib", "hang")).unwrap();
+    let why = failure(&mut f.ide, id);
+    assert!(why.contains("too long"), "{why}");
+    assert!(started.elapsed() < Duration::from_secs(10));
+    release.store(true, Ordering::SeqCst);
+}
+
+#[test]
+fn mapped_and_unmapped_lines_navigate_through_the_workspace() {
+    let mut f = fixture();
+    with_synthetic(&mut f);
+    let source = f.root.join("src/main/java/com/acme/Lib.java");
+    fs::create_dir_all(source.parent().unwrap()).unwrap();
+    fs::write(&source, "package com.acme;\n\nclass Lib {}\n").unwrap();
+    let id = f.ide.inspect_artifact(&write(&f, "lib.syn", "ok")).unwrap();
+    ready(&mut f.ide, id);
+    let doc = document(&mut f.ide, id, "Lib.decompiled").unwrap();
+    assert_eq!(doc.provenance, Provenance::Decompiled);
+    assert_eq!(
+        f.ide.artifact_target(id, "Lib.decompiled", 1).unwrap(),
+        ArtifactTarget::Source {
+            path: source.clone(),
+            line: 3
+        }
+    );
+    assert_eq!(
+        f.ide.artifact_target(id, "Lib.decompiled", 2).unwrap(),
+        ArtifactTarget::Document {
+            key: "Lib.decompiled".into(),
+            line: 4
+        }
+    );
+    assert!(matches!(
+        f.ide.artifact_target(id, "Lib.decompiled", 3).unwrap(),
+        ArtifactTarget::Unmapped(why) if why.contains("Missing.java")
+    ));
+    assert_eq!(
+        f.ide.artifact_target(id, "Lib.decompiled", 4).unwrap(),
+        ArtifactTarget::Unmapped("only some lines carry debug information".into())
+    );
+}
+
+#[test]
+fn ai_context_needs_sharing_and_labels_decompiled_text() {
+    let mut f = fixture();
+    with_synthetic(&mut f);
+    let id = f.ide.inspect_artifact(&write(&f, "lib.syn", "ok")).unwrap();
+    ready(&mut f.ide, id);
+    document(&mut f.ide, id, "Lib.decompiled").unwrap();
+    let request = ContextRequest::Artifact {
+        artifact: id.0,
+        document: Some("Lib.decompiled".into()),
+    };
+    f.ide.set_workspace_sharing(false).unwrap();
+    let denied = f.ide.ai_context(&request);
+    assert!(matches!(denied, Err(HostError::Denied(_))), "{denied:?}");
+    f.ide.set_workspace_sharing(true).unwrap();
+    let item = f.ide.ai_context(&request).unwrap();
+    assert!(
+        item.text
+            .starts_with("[decompiled: not the original source text from lib.syn]"),
+        "{}",
+        item.text
+    );
+    assert!(item.text.contains("return 1;"));
+    let summary = f
+        .ide
+        .ai_context(&ContextRequest::Artifact {
+            artifact: id.0,
+            document: None,
+        })
+        .unwrap();
+    assert!(summary.text.contains("class Lib"), "{}", summary.text);
+}
+
+#[test]
+fn restricting_the_folder_closes_its_artifacts() {
+    let mut f = fixture();
+    let path = f.root.join("app.jar");
+    fs::write(&path, jar("1.0")).unwrap();
+    let id = f.ide.inspect_artifact(&path).unwrap();
+    ready(&mut f.ide, id);
+    // Removing the folder drops what was read from it.
+    let other = f.root.parent().unwrap().join("other");
+    fs::create_dir_all(&other).unwrap();
+    f.ide.open_workspace(&other).unwrap();
+    assert!(f.ide.artifact(id).is_none());
+    assert!(f.ide.inspect_artifact(&path).is_err());
+}
