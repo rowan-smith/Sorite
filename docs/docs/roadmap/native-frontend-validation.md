@@ -27,7 +27,8 @@ Evidence for the [native frontend migration](./native-frontend-migration.md) ([A
 | NF-012 | Explorer, file operations, local history | Done (real window pending, PV-9) |
 | NF-013 | Editor features and multi-caret correctness | Done (real window pending, PV-3, PV-6) |
 | NF-014 | Language features in the editor | Done (real window pending, PV-3, PV-6) |
-| NF-015 to NF-029 | Views, parity, switch, hardening | Pending |
+| NF-015 | Search, problems, inspections, workspace symbols | Done (real window on Linux only; Windows and macOS pending, PV-3) |
+| NF-016 to NF-029 | Views, parity, switch, hardening | Pending |
 
 ## Entry format
 
@@ -1216,6 +1217,76 @@ None added. Real windows, screen readers and input methods remain under PV-3, PV
 - rust-analyzer's *Run* and *Debug* lenses stay off: the client announces only `rust-analyzer.showReferences` (462ea44), so rust-analyzer sends its *implementations* and *references* lenses. Run and Debug lenses are a separate Phase 3 package.
 - Code lenses at the end of the line (see decisions).
 - Go to declaration has no core request.
+
+## NF-015: Search, problems, inspections, workspace symbols
+
+Find in Files and Problems are native tool windows on toolkit-free models, replacing the slice panels. Workspace symbols were already in Search Everywhere (NF-011). Guide: [Search and Problems](../guides/search-and-problems.md).
+
+### Changed files
+
+- `crates/ide-workbench/src/model/`: `search` (new: fields, scope globs, hits grouped by file, rows, keyboard selection, status wording, stale and disconnected notes, replace all or per file as a proposal), `problems` (new: group by file or project, severity and text filters, inspection choices, profiles, rows and keyboard).
+- `apps/desktop`: `search_ui.rs` and `problems_ui.rs` (new), `components.rs` (`tree_row`, shared by both), `app.rs` (actions: open, quick fixes, inspections, profile, replace), `shell_ui.rs` (opening Search focuses its field), `toolbar_ui.rs` (Keymap picker in Keyboard Shortcuts), `workflows.rs` (the slice's search panel removed), `perf_workloads.rs`.
+- Tests: `ide-workbench` `tests/search_problems.rs` (new, 4) and unit tests in `search` (5) and `problems` (5); `apps/desktop` `ui_tests.rs` (2 new), `shell_tests.rs` (1 new; the rail test now expects focus in the search field), `editor_tests.rs` (row label); shell scene snapshots (the Problems header).
+- Docs: [Search and Problems](../guides/search-and-problems.md) (new), [limitations](./limitations.md#egui-fallback), this section.
+
+### Decisions
+
+- **Rows index the core's hits.** The view groups the core's hit list by file without copying it and builds only the rows in sight (`show_rows`). The core bounds the search (5,000 matches, 50,000 files, 2 MiB per file); the view adds no queue.
+- **The selection is kept by what it shows** (file, line, column), so streaming results do not move it.
+- **Replace is a reviewed proposal.** *Replace All…* and *Replace in This File…* both use the core's `proposal_from_search`; the per-file one keeps that file's changes. Nothing is written before the review dialog.
+- **Stale and disconnected are said, not hidden.** Results are marked out of date when an open document changed after the search; roots whose machine is disconnected are named. Search itself is not gated by targets (PF-006A).
+- **Names go through the resources model.** File names and suppression paths come from `model::resources` (the boundary lint refuses separator rewriting in the model).
+- **Problems groups by project** with the language modules' projects, else the root, and keeps file grouping as the default.
+- **Opening Search takes the keyboard**, as in other IDEs; the rail button still collapses the side bar again. Found in the real window.
+- **Keymap picker** (asked by the owner through the extensions thread): until the native Settings window (NF-023) it sits at the top of Keyboard Shortcuts and lists the core's base keymaps.
+
+### Requirement to evidence
+
+| Requirement | Evidence |
+|---|---|
+| Find in files: streaming over dirty buffers, scopes, exclusions | `results_group_by_file_include_unsaved_text_and_replace_after_review`; `options_and_scope_narrow_the_search_and_rerun_it`; `find_in_files_results_are_reached_and_opened_with_the_keyboard` |
+| Replace with preview | Same test (proposals per file and for all, nothing written); `replace_in_files_is_reviewed_before_buffers_change` (review dialog, partial accept) |
+| Problems: grouping, filtering, inspection levels, suppress, profiles | `problems_group_filter_and_follow_inspection_changes` (fake server's errors and linter warnings; suppress in a file, turn a rule off, saved); `problems_are_filtered_and_inspections_change_from_the_menu` (keyboard: Shift+F10, Turn Off, settings file) |
+| Quick fixes | Same UI test: *Show Quick Fixes* opens the problem and the core's code actions |
+| Workspace symbol search | Search Everywhere's Symbols category (NF-011: `palette` unit tests and the Search Everywhere tests in `shell_tests.rs`) |
+| Port `problems.test.ts` and the search tests | `rules_are_named_by_source_and_code_then_code_then_source`, `choices_suppress_per_file_and_folder_or_set_the_level` (problems.test.ts); `explorer.test.ts` search cases: `globs_split_on_commas_and_newlines`, `hits_group_by_file_in_the_order_found`. `src-tauri/tests/search.rs`: quick open (NF-011), hits with previews (`previews_split_around_the_match_by_characters`; UTF-16 counting is the WebView bridge's own and does not apply), scope (`options_and_scope_…`). `session-host` `previews_keep_the_match_and_count_utf16`: bridge only, does not apply |
+| Slow and disconnecting workspace | `a_disconnected_root_is_named_and_the_view_never_blocks` (2 s latency, then disconnect and reconnect: no frame over 500 ms, the root named while disconnected) |
+| Keyboard and accessibility | Rows are tree items with level, expanded and selected state and one tab stop; arrows and Enter; filters and toggles are named buttons; the status line is a live status. Both UI tests are keyboard-only and pass kittest's accessibility check |
+| Hidden view builds nothing | The models are built only from `render_view`; `Search::builds` and `Problems::builds` count builds |
+
+### Unified UI
+
+Search is the second entry of the left bar and Problems a bottom tab opened from the bar's bottom group, as the plan places them. Both use the shared tree row, labels, tokens, selection, focus ring, toggles and context menu; severities use the theme's error, warning and muted roles.
+
+### Commands and outcomes
+
+Ubuntu 24.04.5 container, Linux 6.18 x86_64, rustc 1.97.0, rust-analyzer 1.97.0, Xvfb for the UI tests and screenshots. Run on 437d216 plus the docs.
+
+| Command | Outcome |
+|---|---|
+| `cargo fmt --all -- --check` | Pass for the NF crates; one file of the Phase 3 merge (`ide-extensions/src/manifest.rs`) is reported to its owner |
+| `cargo clippy -p ide-workbench -p axiom-desktop --all-targets -- -D warnings` | Pass |
+| `python3 tools/ci/unsafe_check.py` | Pass (38 manifests) |
+| `cargo test -p ide-editor-view` | Pass: 51 |
+| `cargo test -p ide-workbench` | Pass: 189 |
+| `xvfb-run -a cargo test -p axiom-desktop` | Pass: 141, 4 ignored (the real-tool acceptance tests, as before) |
+| `cd docs && npm run build` | Pass |
+| Real window (screenshots) | Search with streamed, grouped results and the replace row; Problems against real rust-analyzer; the Keymap picker with IntelliJ keys |
+
+### Screenshots
+
+Real window (Xvfb, 1600×1000, glow in software): `nf015-search-dark.png`, `nf015-problems-light.png` (real rust-analyzer), `nf015-keymap-picker-dark.png`, `nf015-keymap-intellij-dark.png` in the project files (`unified-ui/`).
+
+### Pending verification
+
+None added. Real windows on Windows and macOS, screen readers and input methods remain under PV-3, PV-6 and PV-8.
+
+### Limitations and unverified behaviour
+
+- Replace reaches only matches within the first 400 characters of a line (the core's preview), as in the WebView.
+- Out-of-date results are detected for open documents only, not for changes on disk.
+- The WebView's development-environment section of Problems (missing tools) is not shown; it comes with the Development Environment view (NF-023).
+- Search Everywhere has no key in the IntelliJ keymap (double Shift cannot be bound yet).
 
 ## Test inventory
 

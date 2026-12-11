@@ -1,0 +1,62 @@
+---
+title: Search and Problems
+description: Find and replace across the workspace, and work through errors, warnings and inspections, in the native workbench.
+---
+
+# Search and Problems
+
+**Search** finds text in every file of the workspace and replaces it after you review the change. **Problems** lists what the language servers report and lets you change how loudly each rule is shown. Both are in the native workbench. Workspace symbols are in [Search Everywhere](toolbar.md).
+
+## Find in Files
+
+Open it from the second button of the left bar, or with **Ctrl+Shift+F** (**Alt+3** with the IntelliJ keymap). The keyboard goes to the search field.
+
+1. Type the text and press **Enter**.
+2. Results stream in, grouped by file, with the match highlighted and the count per file. **Stop** ends a long search.
+3. Choose a result, or press **Enter** on it, to open the file at the match.
+
+| Control | What it does |
+|---|---|
+| **Aa**, **W**, **.\*** | Match case, whole word, regular expression. Changing one searches again. |
+| Filter button | Shows *Files to include* and *Files to exclude* (globs separated by commas, such as `*.rs, src/**`) and *Search ignored files*. |
+| Chevron before the field | Shows the replace field and **Replace All…**. |
+
+Open files are searched as edited, including unsaved changes. When a file changes after the search, a note offers **Search Again**. When a folder's machine is disconnected, the view names it: its files may be missing from the results.
+
+### Replace
+
+Type the replacement and choose **Replace All…**, or **Replace in This File…** from a file row's menu (right-click or **Shift+F10**). Nothing changes until you accept the change in the review dialog. A file that changed since the search is refused rather than edited blindly. With a regular expression, `$1` inserts a group.
+
+### Keys in the results
+
+| Key | Action |
+|---|---|
+| **Down** in the field | Moves into the results |
+| **Up**, **Down** | Previous or next row |
+| **Left**, **Right** | Fold or unfold a file (Left on a match goes to its file) |
+| **Enter** | Opens the match, or folds the file |
+
+## Problems
+
+Open it from the bottom of the left bar or with **Ctrl+Shift+M**. Errors come first, then warnings, then information and hints.
+
+- **Errors**, **Warnings**, **Other**: show or hide each kind. The buttons show the counts.
+- **Group by File** or **Group by Project** (the project a language module found).
+- **Filter**: text in the message, the rule or the path.
+- **Profile**: the inspection profile, when the settings define some.
+
+Choose a problem to go to it. Its menu (right-click or **Shift+F10**) offers:
+
+- **Show Quick Fixes**: the language server's fixes at the problem, as in the editor (**Ctrl+.**).
+- **Suppress "rule" in This File** or **in This Folder**.
+- **Turn Off "rule"**, **Show as Error**, **Warning**, **Info** or **Hint**, or **Use the Server's Severity**.
+
+These choices are saved in `settings.toml` under `[inspections]` and apply at once. A rule is named `source/code` (such as `clippy/needless_return`), else its code or its source.
+
+:::note
+Language servers run only in a trusted folder. In restricted mode Problems says so instead of listing nothing.
+:::
+
+## Keymaps
+
+**Keyboard Shortcuts** (the gear menu) has a **Keymap** picker: *Sorite (default)* or a keymap from an extension, such as the bundled *IntelliJ*. Your own key changes stay on top of the keymap you choose. See [Keyboard](keyboard.md).
