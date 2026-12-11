@@ -256,20 +256,42 @@ impl WorkbenchState {
     /// Load the state; anything missing, unreadable or damaged gives
     /// defaults (it is only convenience state).
     pub fn load(path: &Path) -> Self {
-        let Ok((bytes, _)) = crate::fsio::read_bounded(path, MAX_WORKBENCH_STATE_BYTES) else {
-            return Self::default();
+        Self::load_checked(path).0
+    }
+
+    /// The same state as [`WorkbenchState::load`], with a short reason
+    /// when the file exists but could not be read or parsed (a missing
+    /// file is not a problem), so a frontend can say the layout was reset.
+    pub fn load_checked(path: &Path) -> (Self, Option<String>) {
+        let bytes = match crate::fsio::read_bounded(path, MAX_WORKBENCH_STATE_BYTES) {
+            Ok((bytes, _)) => bytes,
+            Err(crate::fsio::ReadError::NotFound) => {
+                return (Self::default(), None);
+            }
+            Err(err) => {
+                return (
+                    Self::default(),
+                    Some(format!("the saved layout could not be read ({err})")),
+                );
+            }
         };
-        let mut state: Self = std::str::from_utf8(&bytes)
-            .ok()
-            .and_then(|text| toml::from_str(text).ok())
-            .unwrap_or_default();
+        let parsed = std::str::from_utf8(&bytes)
+            .map_err(|_| "it is not UTF-8 text".to_owned())
+            .and_then(|text| toml::from_str::<Self>(text).map_err(|e| e.message().to_owned()));
+        let (mut state, problem) = match parsed {
+            Ok(state) => (state, None),
+            Err(why) => (
+                Self::default(),
+                Some(format!("the saved layout is damaged and was reset ({why})")),
+            ),
+        };
         state.layout = state.layout.clamped();
         state.workspace_layouts.truncate(MAX_RECENT_FOLDERS);
         for w in &mut state.workspace_layouts {
             w.layout = std::mem::take(&mut w.layout).clamped();
         }
         state.recent.truncate(MAX_RECENT_FOLDERS);
-        state
+        (state, problem)
     }
 
     pub fn save(&self, path: &Path) -> Result<(), ConfigError> {
@@ -946,6 +968,29 @@ mod tests {
         assert_eq!(loaded.layout.activity, "explorer");
         assert_eq!(loaded.recent, state.recent);
         fs::write(&path, "not [toml").unwrap();
+        assert_eq!(WorkbenchState::load(&path), WorkbenchState::default());
+    }
+
+    #[test]
+    fn checked_load_reports_damage_but_not_a_missing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = ConfigPaths::at(dir.path().join("cfg")).workbench_state();
+        assert_eq!(
+            WorkbenchState::load_checked(&path),
+            (WorkbenchState::default(), None)
+        );
+        let mut state = WorkbenchState::default();
+        state.layout.sidebar_width = 333;
+        state.save(&path).unwrap();
+        let (loaded, problem) = WorkbenchState::load_checked(&path);
+        assert_eq!((loaded.layout.sidebar_width, problem), (333, None));
+        assert_eq!(WorkbenchState::load(&path), loaded);
+        fs::write(&path, "not [toml").unwrap();
+        let (loaded, problem) = WorkbenchState::load_checked(&path);
+        assert_eq!(loaded, WorkbenchState::default());
+        assert!(problem.unwrap().contains("damaged"));
+        fs::write(&path, [0xff, 0xfe, 0x00]).unwrap();
+        assert!(WorkbenchState::load_checked(&path).1.is_some());
         assert_eq!(WorkbenchState::load(&path), WorkbenchState::default());
     }
 
