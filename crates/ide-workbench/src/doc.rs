@@ -333,10 +333,13 @@ impl Source for CoreSource<'_> {
             let lb = rope.line_to_byte(line);
             for d in &doc.diagnostics {
                 if d.range.start < end && d.range.end.max(d.range.start + 1) > start {
+                    // The theme's roles, as the core's decorations use.
+                    let theme = &self.ide.theme().editor;
                     let color = match d.severity {
-                        Severity::Error => [0xf7, 0x54, 0x64, 0xff],
-                        Severity::Warning => [0xf2, 0xc5, 0x5c, 0xff],
-                        _ => [0x86, 0x8a, 0x91, 0xff],
+                        Severity::Error => theme.error.0,
+                        Severity::Warning => theme.warning.0,
+                        Severity::Information => theme.info.0,
+                        Severity::Hint => theme.gutter_foreground.0,
                     };
                     let a = rope.char_to_byte(d.range.start.max(start)) - lb;
                     let b = rope.char_to_byte(d.range.end.min(end)) - lb;
