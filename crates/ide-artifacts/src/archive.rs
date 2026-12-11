@@ -46,7 +46,11 @@ pub fn declared_entries(bytes: &[u8]) -> Result<u64, ArtifactError> {
         .rev()
         .find(|&i| bytes[i..i + 4] == EOCD)
         .ok_or_else(malformed)?;
-    let u16_at = |i: usize| bytes.get(i..i + 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
+    let u16_at = |i: usize| {
+        bytes
+            .get(i..i + 2)
+            .map(|b| u16::from_le_bytes([b[0], b[1]]))
+    };
     let total = u16_at(at + 10).ok_or_else(malformed)?;
     if total != 0xFFFF {
         return Ok(u64::from(total));

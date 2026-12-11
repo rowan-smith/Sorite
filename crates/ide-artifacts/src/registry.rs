@@ -4,7 +4,9 @@
 
 use std::sync::Arc;
 
-use ide_contracts::{ContractError, ContractId, ExecutionTarget, Origin, ProviderHeader, QualifiedId};
+use ide_contracts::{
+    ContractError, ContractId, ExecutionTarget, Origin, ProviderHeader, QualifiedId,
+};
 
 use crate::ArtifactProvider;
 use crate::model::{BUILT_IN_EXTENSION, CONTRACT_ID, CONTRACT_VERSION, Probe};

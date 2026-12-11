@@ -31,16 +31,67 @@ const NESTED_ARCHIVES: &[&str] = &[
 
 /// Members shown as text by extension.
 const TEXT_EXTENSIONS: &[&str] = &[
-    "txt", "md", "xml", "json", "properties", "mf", "nuspec", "toml", "cfg", "ini", "yaml",
-    "yml", "java", "kt", "scala", "groovy", "cs", "fs", "vb", "py", "pyi", "js", "mjs", "cjs",
-    "ts", "html", "css", "sql", "csv", "rst", "pom", "gradle", "sh", "bat", "cmd", "ps1",
-    "targets", "props", "config", "list", "sf", "rs", "c", "h", "cpp", "hpp",
+    "txt",
+    "md",
+    "xml",
+    "json",
+    "properties",
+    "mf",
+    "nuspec",
+    "toml",
+    "cfg",
+    "ini",
+    "yaml",
+    "yml",
+    "java",
+    "kt",
+    "scala",
+    "groovy",
+    "cs",
+    "fs",
+    "vb",
+    "py",
+    "pyi",
+    "js",
+    "mjs",
+    "cjs",
+    "ts",
+    "html",
+    "css",
+    "sql",
+    "csv",
+    "rst",
+    "pom",
+    "gradle",
+    "sh",
+    "bat",
+    "cmd",
+    "ps1",
+    "targets",
+    "props",
+    "config",
+    "list",
+    "sf",
+    "rs",
+    "c",
+    "h",
+    "cpp",
+    "hpp",
 ];
 
 /// Members shown as text by name (no extension).
 const TEXT_NAMES: &[&str] = &[
-    "METADATA", "RECORD", "WHEEL", "INSTALLER", "LICENSE", "NOTICE", "README", "COPYING",
-    "AUTHORS", "CHANGELOG", "REQUESTED",
+    "METADATA",
+    "RECORD",
+    "WHEEL",
+    "INSTALLER",
+    "LICENSE",
+    "NOTICE",
+    "README",
+    "COPYING",
+    "AUTHORS",
+    "CHANGELOG",
+    "REQUESTED",
 ];
 
 fn is_zip(head: &[u8]) -> bool {
@@ -57,9 +108,7 @@ fn is_text(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     match extension(path) {
         Some(ext) => TEXT_EXTENSIONS.contains(&ext.as_str()),
-        None => TEXT_NAMES
-            .iter()
-            .any(|n| name.eq_ignore_ascii_case(n)),
+        None => TEXT_NAMES.iter().any(|n| name.eq_ignore_ascii_case(n)),
     }
 }
 
@@ -227,7 +276,9 @@ impl Walk<'_> {
                 let inner = match archive.read(index, self.budget, &mut self.expanded) {
                     Ok(b) => b,
                     Err(e @ (ArtifactError::Cancelled | ArtifactError::TimedOut)) => return Err(e),
-                    Err(e @ ArtifactError::Limit(_)) if self.expanded > self.budget.limits.max_expanded_bytes => {
+                    Err(e @ ArtifactError::Limit(_))
+                        if self.expanded > self.budget.limits.max_expanded_bytes =>
+                    {
                         return Err(e);
                     }
                     Err(e) => {
@@ -303,7 +354,9 @@ impl Walk<'_> {
                 .find(|k| {
                     k.strip_suffix(".java")
                         .or_else(|| k.strip_suffix(".kt"))
-                        .is_some_and(|stem| stem == relative || stem.ends_with(&format!("/{relative}")))
+                        .is_some_and(|stem| {
+                            stem == relative || stem.ends_with(&format!("/{relative}"))
+                        })
                 })
                 .cloned();
             match found {
@@ -317,7 +370,12 @@ impl Walk<'_> {
 }
 
 /// Read a small member as text for the summary, ignoring failures.
-fn small_text(archive: &mut Archive<'_>, path: &str, budget: &Budget, expanded: &mut u64) -> Option<String> {
+fn small_text(
+    archive: &mut Archive<'_>,
+    path: &str,
+    budget: &Budget,
+    expanded: &mut u64,
+) -> Option<String> {
     let index = archive.find(path)?.index;
     if archive.entries[index].size > 64 * 1024 {
         return None;
@@ -354,7 +412,8 @@ fn describe(input: &ArtifactInput, budget: &Budget) -> (String, Vec<(String, Str
         .filter_map(|e| e.path.clone())
         .collect();
     let mut add = |k: &str, v: &str| summary.push((k.to_owned(), v.to_owned()));
-    let kind = if let Some(manifest) = small_text(&mut archive, "META-INF/MANIFEST.MF", budget, &mut expanded)
+    let kind = if let Some(manifest) =
+        small_text(&mut archive, "META-INF/MANIFEST.MF", budget, &mut expanded)
     {
         for key in [
             "Main-Class",
@@ -367,7 +426,11 @@ fn describe(input: &ArtifactInput, budget: &Budget) -> (String, Vec<(String, Str
                 add(key, v);
             }
         }
-        if ext == "war" { "Java web archive" } else { "Java archive" }
+        if ext == "war" {
+            "Java web archive"
+        } else {
+            "Java archive"
+        }
     } else if let Some(nuspec) = paths
         .iter()
         .find(|p| !p.contains('/') && p.ends_with(".nuspec"))
@@ -401,7 +464,10 @@ fn describe(input: &ArtifactInput, budget: &Budget) -> (String, Vec<(String, Str
     let stored: u64 = archive.entries.iter().map(|e| e.compressed).sum();
     let declared: u64 = archive.entries.iter().map(|e| e.size).sum();
     add("Entries", &files.to_string());
-    add("Size", &format!("{} (expands to {})", size(stored), size(declared)));
+    add(
+        "Size",
+        &format!("{} (expands to {})", size(stored), size(declared)),
+    );
     (kind.into(), summary)
 }
 
