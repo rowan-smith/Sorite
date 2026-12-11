@@ -32,8 +32,7 @@ The egui app now edits through the native editor view (NF-003), so it has severa
 - With several carets, the core's typing rules apply at every caret, with the two differences from the WebView editor listed above. Line operations, folding, column selection, bracket matching, snippets and templates, and find highlighting of every match work as in the WebView ([editing guide](../guides/editor.md)).
 - Change marks in the gutter have no preview with Revert, and **Alt+F5** does not move between changes. There is no annotations (blame) gutter. These come with the version control views (NF-019).
 - Code lenses are drawn at the end of their line, not above it (JetBrains' *right of the declaration* placement). The WebView draws them above the line.
-- With rust-analyzer, inlay hints and code lenses appear only after the first edit once the server has indexed the project: the core does not yet act on the server's refresh requests (both workbenches; NF-R14 with the Phase 3 owner).
-- The editor context menu lists the commands the registry marks for it. Hierarchy, refactor and source actions are reached from the palette and the menus until the registry marks them too (NF-R15).
+- rust-analyzer sends no code lenses to Sorite (its *implementations*, *references* and *Run* lenses): the language client does not yet declare the rust-analyzer commands it can carry out. Lenses are verified with the test server only; the Phase 3 owner is looking at what rust-analyzer needs.
 - Diagnostics are not marked in the gutter (neither workbench marks them); the text is underlined and the Problems view lists them.
 - Inline AI suggestions: the first line is drawn in the text, further lines in a box below it.
 - No soft wrap toggle.
