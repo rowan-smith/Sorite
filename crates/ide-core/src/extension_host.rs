@@ -21,6 +21,19 @@ use crate::invalidations::{Invalidation, RegistryKind};
 const MAX_LISTED: usize = 512;
 
 impl Ide {
+    /// The Extensions view for `query` (EM-004): rows, chip counts and the
+    /// parsed query, built now from the registry and never kept, so
+    /// nothing is computed while no view is open. Frontends refetch on
+    /// `Invalidation::Extensions` and render it as is.
+    pub fn extensions_view(&self, query: &str) -> ide_extensions::ExtensionsView {
+        ide_extensions::ExtensionsView::build(&self.extensions, query)
+    }
+
+    /// One extension's details (EM-004), or `None` for an unknown id.
+    pub fn extension_details(&self, id: &str) -> Option<ide_extensions::ExtensionDetails> {
+        ide_extensions::ExtensionDetails::build(&self.extensions, id)
+    }
+
     /// The key grants are stored under for the open workspace: its saved
     /// definition, else its first folder; empty with no folder.
     pub(crate) fn extension_workspace_key(&self) -> String {

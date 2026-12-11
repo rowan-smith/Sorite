@@ -91,7 +91,7 @@ An inspector can offer a document that an external tool makes (`DocumentEntry.to
 
 1. The folder must allow `WorkspaceExecution`. Otherwise the document fails with the reason, and nothing runs.
 2. The tool is resolved by id through the shared toolchain service (probes, overrides and selection, `Role::Service`), with the environment its toolchain needs. When it is not found, the document shows the provider's install hint, followed by the resolver's explanation.
-3. The artifact and its companions are copied to a new private temporary folder. The tool runs there through `ide_process::Supervisor`, never on the workspace file. It gets the minimal environment plus `DOTNET_` and `JAVA_` variables, its standard output is captured up to the document limit (cut at a line end and marked truncated), and its standard error keeps a short tail.
+3. The artifact and its companions are copied to a new private temporary folder. The tool runs there through `ide_process::Supervisor`, never on the workspace file. It gets the minimal environment plus `DOTNET_` and `JAVA_` variables, its standard output is captured up to the document limit (cut at a line end and marked truncated), and its standard error keeps a short tail. The temporary folder keeps the workspace file untouched; it is not security containment. The tool runs with the user's rights, which is why it needs `WorkspaceExecution` trust.
 4. The time limit is 30 s, or the inspection limit if that is longer, because the tool starts a runtime first. Cancelling kills the process tree. Running past the deadline is a time-out, and a failure shows the tool's first error line.
 
 The document has the provenance the inspector gave it (decompiled) and no line mappings: the tool does not say where each line came from.
@@ -150,7 +150,7 @@ sequenceDiagram
 ```
 
 - **Explicit and trusted.** Making a listing runs the compiler, so it needs the folder's `WorkspaceExecution` trust, like a task. The compiler is found by the toolchain service (`rustc`, then `clang` or `gcc`). When several fit equally well, none is picked until the person selects one (for example with a tool override).
-- **Nothing else is written.** The compiler reads the source where it is and writes only the listing, to its standard output. It works in a private temporary folder and runs supervised, within 60 s, the document size limit and the cancel token. Nothing compiled is run.
+- **Nothing else is written.** The compiler reads the source where it is and writes only the listing, to its standard output. It works in a private temporary folder and runs supervised, within 60 s, the document size limit and the cancel token. Nothing compiled is run. Neither the temporary folder nor standard-output-only output is security containment: the compiler runs with the user's rights, so a listing needs `WorkspaceExecution` trust (ADR 0075).
 - **Rust** files are compiled alone with `rustc` (one codegen unit). The edition comes from the nearest `Cargo.toml` (otherwise 2021), and the file is a binary crate when it has `fn main(`, otherwise a library. **C and C++** use `clang`, or `gcc` for assembly. GCC writes no LLVM IR, and only Rust has MIR.
 - **Source lines** come from the compiler's own markers: `.file` and `.loc` directives in assembly (DWARF), `.cv_file` and `.cv_loc` for MSVC targets (CodeView), and `!dbg` locations in LLVM IR. MIR has none.
 - **Debug against release.** `Ide::compare_listings(before, after)` lists the functions whose instruction counts differ, and the ones present in only one listing (inlined or removed).
@@ -159,7 +159,7 @@ sequenceDiagram
 
 `ide-lang-python` contributes the listing provider `sorite.python/bytecode` for `.py`, `.pyw` and `.pyc` files. The selected interpreter lists its own bytecode, so the opcodes are right for its version and implementation:
 
-- It runs as `python -I -S -B -c <script> <file>`: isolated (no environment variables, user site or script folder on the path), without `site`, and writing no `.pyc`. Its working folder is private and temporary.
+- It runs as `python -I -S -B -c <script> <file>`: in Python's isolated mode (no environment variables, user site or script folder on the path; this is not a security boundary), without `site`, and writing no `.pyc`. Its working folder is private and temporary.
 - The script **compiles** the source with `compile()`. Nothing is imported and no module code runs; a test proves it with a module that imports a missing module and writes a sentinel file at import time.
 - A **`.pyc`** is read with `marshal` only when its magic number is the interpreter's own. Another version's file is refused with both versions named, and Python older than 3.8 is refused.
 - The listing has every code object (module, classes, functions, nested functions) with its flags, arguments, locals, stack size, constants, names and variables, and every instruction with its offset, operation, resolved argument and jump-target mark. Instructions map to their source lines and back.

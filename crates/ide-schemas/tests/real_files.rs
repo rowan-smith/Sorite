@@ -91,10 +91,13 @@ fn repository_files_validate_cleanly() {
     for entry in std::fs::read_dir(repo().join("extensions")).unwrap() {
         manifests.push(entry.unwrap().path().join("extension.toml"));
     }
-    for entry in std::fs::read_dir(repo().join("crates/ide-extensions/tests/corpus")).unwrap() {
-        manifests.push(entry.unwrap().path());
+    for corpus in ["corpus", "corpus4"] {
+        let dir = repo().join("crates/ide-extensions/tests").join(corpus);
+        for entry in std::fs::read_dir(dir).unwrap() {
+            manifests.push(entry.unwrap().path());
+        }
     }
-    assert!(manifests.len() >= 17);
+    assert!(manifests.len() >= 26);
     for path in manifests {
         let text = std::fs::read_to_string(&path).unwrap();
         assert_eq!(
@@ -147,6 +150,95 @@ fn broken_files_get_real_problems() {
     assert!(!problems("sorite-extension", Format::Toml, &path).is_empty());
     let command = adapter.replace("args = [", "command = \"sh -c gopls\"\nargs = [");
     assert!(!problems("sorite-extension", Format::Toml, &command).is_empty());
+    // Format 5 metadata: accepted in format 5 only, links https only.
+    let v5 = v4.replace("manifest_version = 4", "manifest_version = 5").replace(
+        "permissions = [",
+        "tags = [\"go\"]\nlicense = \"MIT\"\nhomepage = \"https://go.example\"\npermissions = [",
+    );
+    let v5 = v5.replace("\"shell\"", "\"vcs.read\"");
+    assert_eq!(
+        problems("sorite-extension", Format::Toml, &v5),
+        Vec::<String>::new()
+    );
+    let in_v4 = v5.replace("manifest_version = 5", "manifest_version = 4");
+    assert!(!problems("sorite-extension", Format::Toml, &in_v4).is_empty());
+    let javascript = v5.replace("https://go.example", "javascript:alert(1)");
+    assert!(!problems("sorite-extension", Format::Toml, &javascript).is_empty());
+    let upper = v5.replace("[\"go\"]", "[\"Go\"]");
+    assert!(!problems("sorite-extension", Format::Toml, &upper).is_empty());
+}
+
+#[test]
+fn format_5_settings_validate_in_format_5_only() {
+    // EM-004A: groups, order, visible_when, scopes, step and slider,
+    // reorderable lists, colours and colour sequences.
+    let settings = r##"
+[[contributes.setting_groups]]
+id = "guides"
+title = "Guides"
+order = 1
+
+[[contributes.settings]]
+id = "style"
+title = "Style"
+group = "guides"
+order = 1
+scopes = ["workspace", "language"]
+value = { enum = { default = "line", values = ["line", "band"] } }
+
+[[contributes.settings]]
+id = "opacity"
+title = "Opacity"
+group = "guides"
+visible_when = { setting = "style", equals = "band" }
+value = { integer = { default = 40, min = 10, max = 100, step = 10, slider = true } }
+
+[[contributes.settings]]
+id = "palette"
+title = "Palette"
+value = { colour_sequence = { default = ["#ff0000", "#00ff00"] } }
+
+[[contributes.settings]]
+id = "words"
+title = "Words"
+value = { list = { max_items = 4, max_length = 8, reorderable = true } }
+"##;
+    let header = |v: u32| {
+        format!(
+            "manifest_version = {v}\nid = \"acme.guides\"\nname = \"Guides\"\nversion = \"1.0.0\"\n[host]\napi = \"^0.1\"\n"
+        )
+    };
+    let v5 = format!("{}{settings}", header(5));
+    assert_eq!(
+        problems("sorite-extension", Format::Toml, &v5),
+        Vec::<String>::new()
+    );
+    let v4 = format!("{}{settings}", header(4));
+    assert!(!problems("sorite-extension", Format::Toml, &v4).is_empty());
+    // One colour too few, a bad colour, and a safety role.
+    for bad in [
+        "value = { colour_sequence = { default = [\"#ff0000\"] } }",
+        "value = { colour_sequence = { default = [\"red\", \"#00ff00\"] } }",
+        "value = { colour = { role = \"safety.trust\" } }",
+    ] {
+        let text = v5.replace(
+            "value = { colour_sequence = { default = [\"#ff0000\", \"#00ff00\"] } }",
+            bad,
+        );
+        assert!(
+            !problems("sorite-extension", Format::Toml, &text).is_empty(),
+            "{bad}"
+        );
+    }
+    // Format 4 settings stay valid in format 4.
+    let plain = format!(
+        "{}[[contributes.settings]]\nid = \"n\"\ntitle = \"N\"\nscope = \"workspace\"\nvalue = {{ integer = {{ default = 1, min = 0, max = 3 }} }}\n",
+        header(4)
+    );
+    assert_eq!(
+        problems("sorite-extension", Format::Toml, &plain),
+        Vec::<String>::new()
+    );
 }
 
 #[test]

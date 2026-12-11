@@ -295,9 +295,9 @@ pub const CONTRACTS: &[ContractSpec] = &[
     },
     ContractSpec {
         id: "sorite.decorations",
-        version: 1,
-        title: "Pattern decorations",
-        owner: "ide-core decorations",
+        version: ide_contracts::decorations::DECORATIONS_VERSION,
+        title: "Pattern and computed editor decorations",
+        owner: "ide-core decorations (version 1 patterns from the manifest; version 2 compiled-in scan providers)",
         consumers: &["editor"],
         status: ContractStatus::Implemented,
     },

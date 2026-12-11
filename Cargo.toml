@@ -23,6 +23,7 @@ members = [
     "crates/ide-vcs",
     "crates/ide-artifacts",
     "crates/ide-artifacts-native",
+    "crates/ide-editor-decorations",
     "crates/ide-schemas",
     "crates/ide-toolchains",
     "crates/ide-core",
@@ -51,6 +52,7 @@ default-members = [
     "crates/ide-vcs",
     "crates/ide-artifacts",
     "crates/ide-artifacts-native",
+    "crates/ide-editor-decorations",
     "crates/ide-schemas",
     "crates/ide-toolchains",
     "crates/ide-core",
@@ -91,6 +93,7 @@ ide-debug = { path = "crates/ide-debug" }
 ide-vcs = { path = "crates/ide-vcs" }
 ide-artifacts = { path = "crates/ide-artifacts" }
 ide-artifacts-native = { path = "crates/ide-artifacts-native" }
+ide-editor-decorations = { path = "crates/ide-editor-decorations" }
 ide-schemas = { path = "crates/ide-schemas" }
 ide-toolchains = { path = "crates/ide-toolchains" }
 
@@ -139,6 +142,7 @@ env_logger = { version = "0.11", default-features = false, features = ["auto-col
 dirs = "7.0"
 ureq = "3.5"
 sha2 = "0.10"
+spdx = { version = "0.13", default-features = false }
 flate2 = "1.1"
 # Native binaries (Phase 3 024): object files and executables, DWARF line
 # tables, x86 and AArch64 disassembly, symbol demangling. Pure Rust.

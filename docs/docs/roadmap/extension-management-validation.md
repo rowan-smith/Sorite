@@ -1,0 +1,294 @@
+---
+title: Extension management validation
+sidebar_label: Extension management validation
+---
+
+# Extension management validation
+
+:::info[Stage A in progress]
+
+Evidence for the [extension management queue](./extension-management.md) (`/next-impl/extension-management/`). Stage A was cleared to start by the owner on 2026-12-12, after the Phase 3 025 checkpoint, and stops at EM-006 for review. A package is marked done only with the evidence in its section. Performance figures are advisory and never a CI, merge or release gate.
+
+:::
+
+| Package | Scope | Status |
+|---|---|---|
+| EM-001 | Reconcile the plan with the repository; baseline | Done |
+| EM-002 | Manifest format 5 and trusted classification | Done |
+| EM-003 | Categories and the extension query | Done |
+| EM-004 | Extensions view model | Done (WebView not changed; see below) |
+| EM-004A | Extension settings model | Pending |
+| EM-005 | Native Extensions view (with NF-022) | Pending |
+| EM-005A | Decoration provider contract v2 | Pending |
+| EM-005B | Rainbow Brackets and Rainbow Indents | Pending |
+| EM-005C | Provider-neutral VCS change markers | Pending |
+| EM-006 | Checkpoint A | Pending |
+
+## EM-001 — Reconciliation and baseline
+
+**Result:** done. The audit was re-checked at `2ca4ba4` on `claude/project-thread-yyz7ay` and the plan was corrected where it was out of date. The baseline below is what Stage A and later stages are compared with.
+
+### Inventory corrections
+
+The participation and bypass tables in the [plan](./extension-management.md#3-what-bypasses-the-registry) now say:
+
+- **Keymaps participate.** `contributes.keymaps` (format 4) and the bundled `sorite.keymap-intellij` landed on 2026-12-11, at the owner's request, ahead of EM-010. EM-002 carries the contribution into format 5 unchanged.
+- **Artifact inspectors and listing providers bypass enablement.** Phase 3 021 to 025 register `sorite.csharp/assembly`, `sorite.java/bytecode`, `sorite.javascript/generated` and `sorite.python/bytecode` from the bundled language modules when the session starts. They stay registered when their language extension is disabled. This is recorded as a gap for EM-008 and EM-011. The `sorite.artifacts/*` providers (archive, native, compiler) are core built-ins.
+- **Appearance classification participates.** The language modules' `classify` rules (NF-R13) are read from the language registry, which only holds active languages. The built-in appearance packs are core, as ADR 0065 requires.
+
+### Toolchain probes of a disabled language
+
+The question from the plan was whether a disabled language extension still lets its ecosystem's probes run. It was checked with a throwaway test (not committed) on a folder with `Cargo.toml` and `pyproject.toml`:
+
+| Rust extension | Projects found | Ecosystems probed |
+|---|---|---|
+| enabled | python, rust | native-debug, python, rust |
+| disabled | python | python |
+
+Discovery only finds projects of active languages, so a disabled language's probes do not run from discovery. Two gaps remain, for EM-008 and EM-011:
+
+- Opening the toolchain list (`Ide::toolchains_activate_all`, used by the WebView Development Environment view) probes every compiled-in ecosystem, including the disabled ones.
+- An ecosystem activated before a disable stays active until the session ends.
+
+### Baseline
+
+Environment: Linux x86_64 VM (kernel 6.18, 4 vCPUs, 15 GiB), Xvfb with software rendering, Rust 1.97.0, release builds of `2ca4ba4` plus the new measurement mode. These are CI-class virtual machine numbers, not hardware. macOS and Windows were not measured; they are pending verification and do not block.
+
+Commands:
+
+```sh
+cargo build --release -p axiom-perf -p axiom-desktop
+target/release/axiom-perf --extension-baseline --iterations 20
+AXIOM_CONFIG_DIR=$(mktemp -d) xvfb-run -a target/release/axiom --perf-startup FILE
+AXIOM_CONFIG_DIR=$(mktemp -d) xvfb-run -a target/release/axiom --perf-idle-memory 10 FILE
+```
+
+`--extension-baseline` is a new mode of `axiom-perf` (`tools/perf/src/extension_baseline.rs`). It builds a corpus with one project per bundled language plus a Git repository, and drives the core as a frontend does. The app numbers come from the egui fallback, which runs the same core. The native workbench is on the native frontend branch and is measured there (NF-018).
+
+**Core (owner thread), two runs, median and p95 in ms:**
+
+| Measurement | Run 1 | Run 2 |
+|---|---|---|
+| New session and open the corpus | 4.8 / 9.5 | 4.7 / 6.3 |
+| First file of each language, until its extension is active | 0.46 to 0.65 / up to 0.79 | 0.40 to 0.60 / up to 1.44 |
+| First version control action until the repository is known | 1.8 (one sample) | 1.6 (one sample) |
+| Disable `sorite.python` | 1.6 / 2.1 | 1.3 / 1.8 |
+| Enable `sorite.python` | 1.3 / 1.8 | 1.4 / 2.3 |
+| 100 enable and disable cycles (total) | 345 | 314 |
+| Switch to a small folder / back to the corpus (owner-thread part) | 0.03 / 0.05 | 0.04 / 0.07 |
+| Extension list data (the registry's records) | under 0.001 | under 0.001 |
+
+- Filtering cannot be measured: no extension query exists yet (EM-003).
+- Git cannot be disabled today; it is constructed in the session (EM-009).
+- The bundled languages activate at start-up (`onStartup`), so their first-use time is only the file open. EM-007 moves them to lazy activation.
+- Workspace switching hands discovery to background workers, so only the owner-thread part is timed here.
+
+**Memory (whole process tree, the measurement process only):** 47.7 MiB RSS / 46.1 MiB PSS with the corpus and one file per language open. That was unchanged after 100 enable and disable cycles (47.8 / 46.1) and after the workspace switches. A second run gave 47.3 / 45.7 both before and after the cycles.
+
+**Idle CPU:** 0.02 s over 10 s with a 100 ms poll loop (clock-tick resolution 0.01 s).
+
+**App (egui fallback with one Rust file open):**
+
+| Measurement | Result |
+|---|---|
+| Cold start (page cache dropped before each run), first frame | 244 ms and 221 ms; PSS 111 MiB |
+| Warm start, first frame, 4 runs | 131 to 150 ms; PSS 117 to 118 MiB |
+| First start after the build (binary not yet cached) | 2,603 ms |
+| Idle process-tree memory after 10 s, 2 runs | PSS 117.6 and 117.8 MiB (RSS 142 MiB), one process |
+
+### Tests
+
+None beyond the existing suites, as the package specifies. `cargo clippy -p axiom-perf -- -D warnings` and `cargo fmt --check` pass; the docs build passes.
+
+## EM-002 — Manifest format 5 and trusted classification
+
+**Result:** done. Manifest format 5 adds discovery metadata, trust is derived by the host, and every bundled manifest is format 5. Reference: [Extensions, discovery metadata and trust](../architecture/extensions.md#discovery-metadata-and-trust-format-5).
+
+### What was built
+
+- `ide_extensions::metadata`: `authors`, `categories`, `tags`, `license`, `repository`, `homepage` and `[compatibility] platforms`, with the bounds of the specification. A format 5 field in formats 1 to 4 is the existing "needs a newer format" error (`NeedsFormat5`). Formats 4 and 5 share the `[host]` rule.
+- `ide_extensions::categories`: the closed vocabulary (18 ids, `editor` included). EM-003 adds derivation and the query.
+- **Licence check.** Three options were evaluated: a bespoke parser, display-only text, and the maintained `spdx` crate. The crate was chosen ([dependencies](../development/dependencies.md)): default features off, no licence texts, one small dependency. A bespoke parser would have to copy and maintain the SPDX lists, and display-only text could not refuse invalid values.
+- **Platform compatibility:** a mismatch makes the record Incompatible with a reason that names the supported platforms and this one.
+- **Trust:** `Trust` (Bundled, Official, ThirdParty) and `ExtensionRecord::trust()`, derived from `Provenance` only. A manifest whose content cannot be read is classified by where it was found. Official is reserved for a future trust anchor, and bundled counts as official. `Trust::is_verified` is always false until signing exists. The manifest has no field that can claim any of these, so a `trust` or `verified` key is an unknown-field error.
+- **Install times:** `InstallRecord` gains `first_seen` and `last_changed` (Unix seconds, serde default). Records written before this package load with neither time.
+- **Bundled manifests** are format 5, with categories, tags, licence (`AGPL-3.0-or-later`; Solarized `AGPL-3.0-or-later AND MIT` for its palette), repository, home page and Sorite as an organisation author. Their format 4 versions are kept as fixtures in `crates/ide-extensions/tests/corpus4`.
+- **IntelliJ keymap:** `sorite.keymap-intellij` is format 5 with category `keymaps`. Its `contributes.keymaps` is unchanged, which the fixture comparison checks.
+- **JSON schema** `sorite-extension`: formats 1 to 5, the new fields, and a rule that refuses them in formats 1 to 4.
+- **Not consolidated:** `ExtensionSource` (where the host found the manifest) and `Provenance` (the identity it recorded) overlap. Merging them is not a trivial change, so `trust()` reads both and the overlap stays documented here.
+
+### Tests
+
+- `ide-extensions` `tests/metadata.rs` (10 tests):
+  - each format 5 field in each of formats 1 to 5;
+  - reading every field, with duplicates dropped;
+  - `[host]` still required and `engine` refused;
+  - 22 hostile or malformed values, including `javascript:`, `http:`, user-info and spaced links, bad and unknown SPDX, upper-case and empty tags, too many categories, empty or unknown platforms, e-mail and control characters in author names, and self-declared `trust` or `verified`;
+  - oversized tag and author lists;
+  - SPDX special values;
+  - unknown categories as warnings;
+  - platform mismatch;
+  - trust from provenance, including a `sorite.*` id in a user folder that names Sorite as its author;
+  - install times, including old records;
+  - the format 4 fixtures load with the same ids, version, publisher, permissions, activation and contributions as the bundled format 5 manifests.
+- The fuzz dictionary gains format 5 tokens, and the format 4 fixtures are fuzz seeds. `ide-schemas` `real_files` validates the new fixtures and format 5 against the schema.
+- Commands, with these results:
+  - `cargo test -p ide-extensions`: lib 35, metadata 10, registry 12 and fuzz 1 (one ignored) pass.
+  - `cargo test -p ide-schemas --test real_files` passes.
+  - The `ide-core` tests extensions, session, languages, foundations, contracts, declared_adapters, capabilities, commands and subsystems pass.
+  - `cargo clippy -p ide-extensions -p ide-schemas -p ide-core --all-targets -D warnings` passes, as do `cargo fmt --check`, `selection.py check-tiers`, the `tools/ci` unit tests and the docs build.
+- The WebView workspaces (`session-host`, `src-tauri`) were not built locally: their lock files were refreshed and push CI builds them.
+
+## EM-003 — Categories and the extension query
+
+**Result:** done. Pure functions in `ide-extensions`, with no new dependency and no core state. Specification: [Finding extensions](../architecture/platform/extension-management.md#finding-extensions).
+
+### What was built
+
+- `categories::effective` lists the declared categories, or else derives them from contributions. The derivation rules:
+  - languages give `languages`;
+  - `sorite.vcs.*` bindings give `version-control`;
+  - themes give `themes`;
+  - a debug role or a declared debug adapter gives `debuggers`;
+  - `sorite.testing.*` gives `testing`;
+  - `sorite.files.format` gives `formatters`;
+  - `sorite.ai.*` gives `ai`;
+  - keymaps give `keymaps`;
+  - decorations give `editor`;
+  - anything else is `other`.
+- `ExtensionRecord::status()` is the display status, derived from `ExtensionState` and `Lifecycle` as the specification's table says. Activating and deactivating show as Active, marked transient. This mapping is the one EM-007 builds on.
+- `ExtensionQuery`:
+  - `parse` never fails. It reports problems and bounds the input to 256 bytes and 16 terms.
+  - `matches` and `run` filter and sort the records.
+  - `to_text` writes the canonical text back.
+  - Every term in the specification is supported, including quoted values and the resource sorts, which are reported as unavailable.
+
+### Tests
+
+- `ide-extensions` `tests/query.rs` (7 tests). The records are the nine bundled extensions, five user extensions in every status (inactive, disabled, incompatible, awaiting permissions, failed) and a format 3 extension:
+  - golden queries: `@bundled @tag:languages`, `@author:Sorite`, a quoted author, `@category:languages @category:themes`, every trust and status filter, OR within a key and AND across keys, free words, and `@tag:` matching categories;
+  - every sort, including the unavailable resource sorts;
+  - reported problems, case, bounds and text round trips;
+  - derived categories: for each format 4 fixture they are a subset of what its format 5 successor declares;
+  - a 20,000-input no-panic and bound check.
+- A query over 256 records took 0.36 to 0.42 ms in three runs of a debug build on the Linux VM. This is advisory and never asserted.
+- Commands, with these results: `cargo test -p ide-extensions --test query` passes; `cargo clippy -p ide-extensions --all-targets -D warnings`, `cargo fmt --check` and `selection.py check-tiers` pass, as does the docs build.
+
+## EM-004 — Extensions view model
+
+**Result:** done in the core. Design: [Extension management, frontends](../architecture/platform/extension-management.md#frontends).
+
+### What was built
+
+- `ide_extensions::view`:
+  - `ExtensionsView::build` gives rows, chip counts (`Facets`), the parsed query, problems and whether the sort is measured, plus the generation it was built from.
+  - `ExtensionDetails::build` gives every section the package lists.
+  - `ListState` and `ExtensionsView::restore` bring back the query, selection and scroll anchor after an extension's settings.
+- `Grants::granted_everywhere` lists grants per workspace, and `ExtensionRegistry::installations` reads the install times.
+- `Ide::extensions_view(query)` and `Ide::extension_details(id)` are thin forwards. They add no `Ide` field and no subsystem, because no state is held: the view is built on request and dropped by the caller, so nothing runs while it is closed. The existing `Invalidation::Extensions` covers every change (enable, disable, consent, grants, adapters), so no new invalidation was needed.
+- `has_settings` is true when the extension declares at least one setting, whatever its status. EM-004A refines it for settings hidden by `visible_when`.
+
+### Decision recorded: the WebView list
+
+The package asked for the WebView list to send the query through the bridge. The WebView workbench has been feature-frozen since 013E, and the owner confirmed the freeze at NF-018 ("frozen and buildable"), so the bridge was not changed. Its list does no filtering or sorting of its own, so owner amendment 7 (no separate lifecycle or filtering in a frontend) still holds. No bridge contract test was added, because nothing in the bridge changed. This is stated for the owner's review at EM-006; it is not a silent deferral.
+
+### Tests
+
+- `ide-extensions` `tests/view.rs` (4 tests):
+  - rows, chip counts, filters and sorts through the view, and an unavailable sort;
+  - every details section, including dependencies (satisfied, then unsatisfied after disabling), reverse dependents, grants in two workspaces with the open one first, folder origin with digest and times, the built-in origin, and activation events;
+  - list-state restore, including a selection that is no longer listed;
+  - an advisory build over 256 records: 1.3 ms in a debug build on the Linux VM.
+- `ide-core` `tests/extensions.rs`: `the_extensions_view_is_built_on_request_and_follows_changes` covers bundled trust, a user extension's derived categories, the `Extensions` invalidation on disable, the disabled filter and details through `Ide`.
+- Commands, with these results:
+  - `cargo test -p ide-extensions` passes in full: lib 35, metadata 10, query 7, registry 12, view 4, fuzz 1.
+  - `cargo test -p ide-core --test extensions` passes.
+  - `cargo clippy -p ide-extensions -p ide-core --all-targets -D warnings`, `cargo fmt --check` and `selection.py check-tiers` pass, as does the docs build.
+
+## EM-004A — Extension settings model
+
+**Result:** done in the shared model and the host; the frontends draw it from EM-005. Design: [Extension management, extension settings](../architecture/platform/extension-management.md#extension-settings) and [ADR 0074](../adr/0074-declarative-extension-settings.md).
+
+### What was built
+
+- **Format 5 declarations** (`ide-extensions` manifest): setting groups with order, `group`, `order`, `visible_when` (one equality with a setting of the same extension that is always shown), `scopes`, integer `step` and `slider`, reorderable lists, `colour` and `colour_sequence`. Formats 1 to 4 refuse every one of them. The extension schema has the same additions and gates.
+- **Role ownership in the host.** `ide_contracts::colour_roles` lists the role sequences and their owners (`editor.bracketNesting` for `sorite.rainbow-brackets`, `editor.indentNesting` for `sorite.rainbow-indents`, six roles each, dark and light fallbacks). Bound colour settings take their length from the sequence, are user scope only, and cannot name `safety.*`.
+- **Credential refusal.** Text and list settings whose id or title names a password, passphrase, secret, token, API key, access key, private key or credential are refused, with a message pointing to the credential store.
+- **Values and resolution** (`ide_extensions::settings`): `ExtensionSettingValues` (user, per language, per workspace identity, per workspace and language; bounded at 256 values per layer, 64 workspaces or languages, 512 extensions), `validate` with typed `SettingError` messages, `effective` with the source layer, and `ExtensionSettingsView` with groups in order, search, visibility, writable and stored layers, notes and colour previews.
+- **Host** (`ide-core/src/extension_settings.rs`, methods on `Ide`, no field and no state): the view, the provider read API, set, reset one and reset all. Writes save a changed copy atomically before replacing the running settings. `[extensions."<id>"]` and `[appearance.overrides.colours]` are new tables in `settings.toml`, and the settings schema covers both.
+- **Invalidation** `ExtensionSettings { extension, keys }` (vocabulary 1.6) names only the changed setting ids (an empty list past 32 keys means all). Role-bound writes also mark `Appearance { slot: None }`.
+- **Aliases.** Values stored under an old extension id are read for the new id and moved to it on the next write.
+- **The cog.** `has_settings` stays "declares at least one setting". Because a `visible_when` target must itself be unconditional, an extension with settings always has a visible one.
+
+### Not covered here, and where it is
+
+- No provider reads extension settings yet, so "a provider re-reads only the changed keys" is shown only by the invalidation carrying those keys. The rainbow providers in EM-005B are the first readers and get that test.
+- Themes do not define the nesting roles yet (EM-005A), so bound colours use the fallbacks. The resolution takes theme colours from the context, so EM-005A only has to supply them.
+- The role-bound write is tested through the host with test manifests named after the rainbow extensions (`IdeOptions::extra_extensions`). The real bundled extensions arrive in EM-005B.
+
+### Tests
+
+- `ide-extensions` `tests/settings.rs` (9 tests): format 4 against 5 gates; 15 bad declarations with their messages; ownership and user scope of bound colours; typed value errors; scope precedence (workspace language, workspace, language, user, default) and undeclared scopes; upgrades (out-of-range and retyped values ignored with a note, removed settings listed and kept); group and field order, search over titles, descriptions and ids, `visible_when` following the effective value; bound colours from overrides, theme and fallbacks for a disabled extension; store bounds and a TOML round trip.
+- `ide-contracts` `colour_roles` unit test. `ide-schemas` `real_files`: `format_5_settings_validate_in_format_5_only`. The fuzz dictionary has the new value types.
+- `ide-core` `tests/extension_settings.rs` (9 tests): a disabled extension read, written and reset with no activation and no `Extensions` invalidation; refused writes leave the file and the marks unchanged; a failed save (the settings path is a directory) changes neither the file nor the running state; a written value survives a restart (a crash after the write); two sessions writing leave one complete file; bound colours write and reset only appearance overrides, user scope only; reset all removes only that extension's values and roles; `safety.*` and unknown roles are refused in `set_appearance`; old-id values are read and moved; an out-of-range stored value is ignored with a note and the file is left alone.
+- Commands, with these results:
+  - `cargo test -p ide-extensions` and `cargo test -p ide-contracts` pass in full.
+  - `cargo test -p ide-schemas --test real_files` passes.
+  - `cargo test -p ide-core` for `extension_settings`, `appearance`, `supporting_files`, `extensions`, `contracts`, `session`, `languages`, `subsystems` and `capabilities` passes.
+  - `cargo check --workspace --all-targets`, `cargo clippy` with `-D warnings` on the four changed crates, `cargo fmt --check`, `selection.py check-tiers`, the `tools/ci` unit tests and the docs build pass.
+  - The WebView workspaces were not built locally. They use no new type, and push CI builds them.
+
+## EM-005A — Decoration contract version 2 and nesting roles
+
+**Result:** done in the shared contracts and the core. The two rainbow providers and their extensions are EM-005B. Design: [themes and decorations, computed decorations](../architecture/theming.md#computed-decorations-and-nesting-roles) and [ADR 0073](../adr/0073-editor-decoration-providers-and-nesting-colour-roles.md) (implementation notes).
+
+### What was built
+
+- **Contract** `ide_contracts::decorations` (`sorite.decorations` version 2):
+  - `ScanProvider` is a pure line scanner: an initial state, then one line at a time.
+  - `ComputedKind` is `Foreground(RoleRef)`, `Error` (the theme's error colour, for unmatched brackets) or `Guide { column, level, role, active, style, opacity }`.
+  - `ScanState` holds at most 256 bytes. `Unresolved` means "omit from here".
+  - `ScanContext` gives the language, the tab size and the extension's effective settings through the EM-004A read API.
+  - The contract table entry is now version 2. Version 1 pattern rules are unchanged.
+- **Binding.** `contributes.capabilities` with `contract = "sorite.decorations"`, `version = 2` and `provider = "<own extension>/<name>"`. A binding to another extension's provider, or to an unknown one, is reported as unsupported with the reason.
+- **Crate** `ide-editor-decorations`:
+  - It depends only on `ide-contracts`, and `providers()` is empty until EM-005B.
+  - It is compiled into the core by the `editor-decorations` feature, on by default.
+  - `IdeOptions::decoration_providers` lets tests supply their own providers.
+- **Subsystem** `Decorations` (`ide-core/src/decorations.rs`). It replaces the `decorators` field, and the field allow-list was updated.
+  - It holds the pattern providers, the bound computed providers and their caches.
+  - Checkpoints are taken every 256 lines. A request scans at most one gap plus the visible lines, and an edit keeps only the checkpoints before it.
+  - Lines far from a checkpoint are omitted. Checkpoints are then filled 8 192 lines per owner turn, followed by `Invalidation::Decorations { doc }` (vocabulary 1.7).
+  - Bounds: 128 caches (least recently used dropped) and 4 096 checkpoints each.
+  - Settings that change scan state drop that provider's caches; other settings do not.
+  - Disabling the extension unbinds the provider, drops its caches and marks `Decorations { doc: None }` once.
+- **Roles.**
+  - The built-in light and dark themes and both Solarized themes define all twelve nesting roles. Contributed themes may set them as `bracketNesting.N` and `indentNesting.N`.
+  - `Ide::colour_role` resolves the user override, then the theme, then the fallback.
+  - The EM-004A settings view now uses the theme's role colours as defaults.
+- **Reports.** `Ide::decoration_providers()` lists the bound providers and `Ide::decoration_caches()` lists the cached checkpoints, for EM-015 resource attribution.
+
+### Decisions for the owner at EM-006
+
+- **Text, not syntax spans.** Providers scan text with their own lexical rules, because syntax highlighting is windowed and asynchronous, so checkpoints built on it would not be a pure function of the text. ADR 0073 decision 5 named syntax spans as an input. This is recorded in the ADR's implementation notes.
+- **The owner thread, in bounded steps.** Filling runs on the owner thread in bounded steps (8 192 lines a turn) rather than on a worker. That keeps one copy of the state and needs no cross-thread generation handling. The step size can be revisited after the EM-005B measurements.
+- **High contrast.** No high-contrast colour theme is bundled, so the "high-contrast themes define the roles" clause has nothing to apply to yet.
+
+### Tests
+
+- `ide-contracts`: `colour_roles` and `decorations` unit tests (role cycling, state bound).
+- `ide-editor-decorations`: provider ids are unique and qualified.
+- `ide-core` `tests/decorations.rs` (6 tests), using a synthetic provider that counts bracket depth across multi-line comments:
+  - Binding only while the extension is active, with nothing cached while disabled. A provider of another extension and an unknown provider are refused. Disabling drops the provider and its caches, with one mark.
+  - A window 30 000 lines into a 40 000-line document is omitted at first, filled over several turns and then exact against a full scan. Rapid scrolling over the whole document gives either exact results or nothing.
+  - An edit before the viewport keeps only the earlier checkpoints. Near the edit the result is exact; far from it, nothing is drawn until refilled, and then the result is exact.
+  - A state setting drops the caches; an output-only setting does not.
+  - Too-deep nesting ends the decorations at the unresolved line.
+  - Every bundled theme defines the twelve roles, and an override beats the theme. `safety.*` and unknown roles resolve to nothing.
+- `ide-extensions` `tests/metadata.rs`: the format 4 copies of the bundled manifests still match, apart from the nesting roles EM-005A added to the themes, which the test now names.
+- Commands, with these results:
+  - `cargo test` for `ide-contracts`, `ide-extensions` and `ide-editor-decorations` passes.
+  - `cargo test -p ide-core` passes; the full local run is recorded in the commit message.
+  - `cargo clippy -D warnings` passes on the changed crates, and on `ide-core` with `--no-default-features`.
+  - `cargo fmt --check`, `selection.py check-tiers`, the `tools/ci` unit tests and the docs build pass.
+- Advisory, not measured here: visible-range time on a 900 KB file. EM-005B measures it with the real providers, with neither, either and both rainbow extensions enabled (ADR 0073 clarification 7).

@@ -1,14 +1,24 @@
 # Example declarative extension bundled with the IDE. It uses only the public
 # manifest format; the core gives it no special treatment.
-manifest_version = 4
+manifest_version = 5
 id = "sorite.todo-highlights"
 name = "TODO Highlights"
 version = "0.1.0"
 publisher = "sorite"
 description = "Highlights TODO, FIXME and HACK markers and adds a command to insert one."
+categories = ["editor", "productivity"]
+tags = ["todo", "fixme", "markers"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
 
 # Built in: active from start-up, as before format 4. Data only.
 activation = ["onStartup"]
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
 
 [host]
 api = "^0.1"

@@ -62,14 +62,14 @@ fn every_existing_manifest_still_loads() {
 }
 
 #[test]
-fn bundled_manifests_are_format_4_and_clean() {
+fn bundled_manifests_are_format_5_and_clean() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../extensions");
     for entry in fs::read_dir(&root).unwrap() {
         let path = entry.unwrap().path().join(MANIFEST_FILE);
         let text = fs::read_to_string(&path).unwrap();
         assert_eq!(ide_extensions::validate(&text), [], "{}", path.display());
         let manifest = Manifest::parse(&text).unwrap();
-        assert_eq!(manifest.manifest_version, 4, "{}", path.display());
+        assert_eq!(manifest.manifest_version, 5, "{}", path.display());
         assert!(manifest.id.starts_with("sorite."), "{}", path.display());
     }
 }

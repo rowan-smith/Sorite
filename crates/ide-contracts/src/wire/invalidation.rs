@@ -4,8 +4,12 @@ use super::{ContractVersion, DocumentId, ExecutionTarget, RootId};
 
 /// Version of the invalidation vocabulary. 1.1 added `Toolchains`,
 /// `Output` and `RegistryKind::OutputChannels` (PF-011); 1.2 added
-/// `Notifications` (NF-R8); 1.3 added `RunConfigurations` (Phase 3 018); 1.4 added `Appearance` (NF-R13); 1.5 added `Artifacts` (Phase 3 021).
-pub const INVALIDATION_VERSION: ContractVersion = ContractVersion::new(1, 5);
+/// `Notifications` (NF-R8); 1.3 added `RunConfigurations` (Phase 3 018); 1.4 added `Appearance` (NF-R13); 1.5 added `Artifacts` (Phase 3 021); 1.6 added `ExtensionSettings` (EM-004A); 1.7 added `Decorations` (EM-005A).
+pub const INVALIDATION_VERSION: ContractVersion = ContractVersion::new(1, 7);
+
+/// Most setting ids one `ExtensionSettings` value names; more is sent as
+/// an empty list, meaning every setting of the extension.
+pub const MAX_SETTING_KEYS: usize = 32;
 
 /// Longest output channel id an `Output` value carries.
 pub const MAX_CHANNEL_ID: usize = 128;
@@ -88,6 +92,19 @@ pub enum Invalidation {
     /// Open artifacts, their inspections or virtual documents changed, or
     /// one became stale (since 1.5).
     Artifacts,
+    /// Values of one extension's settings changed (since 1.6). `keys` are
+    /// the changed setting ids, never values, at most
+    /// [`MAX_SETTING_KEYS`]; empty means every setting of the extension.
+    /// Providers re-read only these keys.
+    ExtensionSettings {
+        extension: String,
+        keys: Vec<String>,
+    },
+    /// Computed decorations of one document can now be drawn where they
+    /// were left out, or every document's changed (`None`) (since 1.7).
+    Decorations {
+        doc: Option<DocumentId>,
+    },
 }
 
 /// Which registry changed.

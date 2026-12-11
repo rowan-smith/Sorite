@@ -652,6 +652,10 @@ pub struct Settings {
     /// Icon packs, colour theme, icon size, high contrast and overrides
     /// (`[appearance]`, ADR 0065).
     pub appearance: crate::appearance::AppearanceSettings,
+    /// Extension setting values (`[extensions."<id>"]`, EM-004A), by
+    /// extension id; see [`crate::extension_settings`].
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub extensions: BTreeMap<String, ide_extensions::ExtensionSettingValues>,
 }
 
 /// `[native]` settings, read by the native app before its first window.
@@ -888,6 +892,7 @@ impl Default for Settings {
             toolchains: ToolchainsSettings::default(),
             native: NativeSettings::default(),
             appearance: Default::default(),
+            extensions: BTreeMap::new(),
         }
     }
 }

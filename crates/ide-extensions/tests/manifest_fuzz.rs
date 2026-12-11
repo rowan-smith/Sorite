@@ -19,8 +19,17 @@ use std::time::{Duration, Instant};
 use ide_extensions::{Manifest, Severity, check, validate};
 
 const DICTIONARY: &[&str] = &[
+    "manifest_version = 5\n",
     "manifest_version = 4\n",
     "manifest_version = 3\n",
+    "license = \"(MIT OR Apache-2.0) AND\"\n",
+    "license = \"LicenseRef-x WITH Classpath-exception-2.0\"\n",
+    "homepage = \"javascript:alert(1)\"\n",
+    "repository = \"https://u@h/%00\"\n",
+    "tags = [\"a\", \"B\", \"-\", \"a\"]\n",
+    "categories = [\"languages\", \"nope\"]\n",
+    "[[authors]]\nname = \"x@y\"\nkind = \"organisation\"\n",
+    "[compatibility]\nplatforms = [\"linux\", \"beos\"]\n",
     "[host]\napi = \"^0.1\"\n",
     "runs_on = \"workspace\"\n",
     "engine = \"^0.1\"\n",
@@ -34,6 +43,16 @@ const DICTIONARY: &[&str] = &[
     "value = { enum = { default = \"a\", values = [\"a\"] } }\n",
     "value = { list = { max_items = 18446744073709551615, max_length = 1 } }\n",
     "[[contributes.capabilities]]\n",
+    "[[contributes.setting_groups]]\nid = \"g\"\ntitle = \"G\"\norder = -2147483648\n",
+    "group = \"g\"\norder = 2147483647\n",
+    "scopes = [\"workspace\", \"language\", \"workspace\"]\n",
+    "visible_when = { setting = \"x\", equals = [1] }\n",
+    "value = { integer = { default = 0, min = -9223372036854775808, max = 9223372036854775807, step = 9223372036854775807, slider = true } }\n",
+    "value = { colour = { role = \"safety.trust\" } }\n",
+    "value = { colour = { default = \"#GGGGGG\" } }\n",
+    "value = { colour_sequence = { role = \"editor.bracketNesting\", default = [\"#000000\"] } }\n",
+    "value = { colour_sequence = { default = [\"#000000\", \"#ffffff\", \"#ffffff\", \"#ffffff\", \"#ffffff\", \"#ffffff\", \"#ffffff\", \"#ffffff\", \"#ffffff\", \"#ffffff\", \"#ffffff\", \"#ffffff\", \"#ffffff\"] } }\n",
+    "value = { list = { max_items = 2, max_length = 2, reorderable = true } }\n",
     "\"axiom.rust/cargo\"",
     "\"sorite.\"",
     "[[[[",
@@ -74,7 +93,11 @@ impl Rng {
 fn seeds() -> Vec<Vec<u8>> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut out = Vec::new();
-    for dir in [root.join("tests/corpus"), root.join("../../extensions")] {
+    for dir in [
+        root.join("tests/corpus"),
+        root.join("tests/corpus4"),
+        root.join("../../extensions"),
+    ] {
         for entry in fs::read_dir(&dir).unwrap() {
             let path = entry.unwrap().path();
             let file = if path.is_dir() {

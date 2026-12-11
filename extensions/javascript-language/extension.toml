@@ -2,15 +2,25 @@
 # named here are compiled into the IDE; Node.js, the package managers,
 # TypeScript and typescript-language-server are programs the user
 # installs.
-manifest_version = 4
+manifest_version = 5
 id = "sorite.javascript"
 name = "JavaScript and TypeScript"
 version = "0.1.0"
 publisher = "sorite"
 description = "JavaScript, JSX, TypeScript and TSX files, Tree-sitter highlighting, npm, pnpm and Yarn workspaces, Node.js selection, script, TypeScript, Vitest and Jest tasks, typescript-language-server, Node.js debugging through js-debug, and debugger prediction."
+categories = ["languages", "debuggers", "build-tools", "testing"]
+tags = ["javascript", "typescript", "node", "npm", "vitest", "jest"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
 
 # Built in: active from start-up, as before format 4. Data only.
 activation = ["onStartup"]
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
 
 [host]
 api = "^0.1"

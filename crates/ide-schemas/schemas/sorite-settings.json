@@ -29,13 +29,28 @@
             "extensions": {"type": "object", "description": "By extension, without the dot.", "additionalProperties": {"$ref": "#/definitions/appearanceAsset"}},
             "folders": {"type": "object", "description": "By folder name.", "additionalProperties": {"$ref": "#/definitions/appearanceAsset"}},
             "map": {"type": "object", "description": "By registry key, such as `role.test`.", "additionalProperties": {"$ref": "#/definitions/appearanceAsset"}},
-            "overlays": {"type": "object", "description": "Overlays by role or modifier key.", "additionalProperties": {"$ref": "#/definitions/appearanceAsset"}}
+            "overlays": {"type": "object", "description": "Overlays by role or modifier key.", "additionalProperties": {"$ref": "#/definitions/appearanceAsset"}},
+            "colours": {"type": "object", "description": "Colour role overrides, such as `editor.bracketNesting.1` (roles an extension owns; never `safety.*`). Edited through the owning extension's colour settings.", "propertyNames": {"not": {"pattern": "^safety\\."}}, "additionalProperties": {"type": "string", "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"}}
           }
         }
       }
     },
     "font_size": {"type": "number", "minimum": 6, "maximum": 72, "description": "Editor font size in points.", "default": 14},
     "disabled_extensions": {"type": "array", "items": {"type": "string"}, "uniqueItems": true, "description": "Ids of extensions that are turned off."},
+    "extensions": {
+      "type": "object",
+      "description": "Values of extension settings (`[extensions.\"<id>\"]`), by extension id. Workspace and language values are kept here too, keyed by workspace identity and language id; nothing is read from workspace files.",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "settings": {"$ref": "#/definitions/extensionValues"},
+          "language": {"type": "object", "description": "By language id.", "additionalProperties": {"$ref": "#/definitions/extensionValues"}},
+          "workspace": {"type": "object", "description": "By workspace identity.", "additionalProperties": {"$ref": "#/definitions/extensionValues"}},
+          "workspace_language": {"type": "object", "description": "By workspace identity, then language id.", "additionalProperties": {"type": "object", "additionalProperties": {"$ref": "#/definitions/extensionValues"}}}
+        }
+      }
+    },
     "ai": {"type": "object", "description": "AI providers, routes and sharing (`[ai]`). AI is off unless `enabled` is true."},
     "editor": {
       "type": "object",
@@ -151,6 +166,7 @@
   },
   "definitions": {
     "level": {"enum": ["error", "warning", "info", "hint", "off"]},
+    "extensionValues": {"type": "object", "description": "Setting id to value; the extension's declaration validates it.", "additionalProperties": {"type": ["boolean", "integer", "string", "array"], "items": {"type": "string"}}},
     "appearanceAsset": {
       "type": "object",
       "additionalProperties": false,

@@ -87,7 +87,7 @@ Since the Phase 3 013E checkpoint (2026-12-10) every ADR listed here is accepted
 | [0072](./0072-extension-deactivation-enablement-and-resource-attribution.md) | Genuine deactivation, enablement scopes and honest resource attribution | Accepted 2026-12-11 with amendments |
 | [0073](./0073-editor-decoration-providers-and-nesting-colour-roles.md) | Editor decoration providers (contract version 2) and nesting colour roles | Accepted 2026-12-11 with clarifications |
 | [0074](./0074-declarative-extension-settings.md) | Declarative extension settings: values, groups, richer controls and navigation | Accepted 2026-12-11 with clarifications |
-| [0075](./0075-listing-providers.md) | Listing providers for tool-made views of source files | Proposed |
+| [0075](./0075-listing-providers.md) | Listing providers for tool-made views of source files | Accepted |
 
 ## Template
 

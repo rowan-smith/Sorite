@@ -1,0 +1,41 @@
+# Bundled Java support. Data only: the providers named here are compiled
+# into the IDE; the JDK, Maven, Gradle and JDT LS are programs the user
+# installs.
+manifest_version = 4
+id = "sorite.java"
+name = "Java"
+version = "0.1.0"
+publisher = "sorite"
+description = "Java files, Tree-sitter highlighting, Maven, Gradle and standalone project discovery, JDK selection, build, run and test tasks with JUnit results, Eclipse JDT Language Server, and debugging through its java-debug plugin, debugger prediction."
+
+# Built in: active from start-up, as before format 4. Data only.
+activation = ["onStartup"]
+
+[host]
+api = "^0.1"
+
+[[contributes.languages]]
+id = "java"
+name = "Java"
+icon = { badge = "J", tone = "red" }
+classify = [
+  { name = "pom.xml", role = "build-manifest" },
+  { name = "build.gradle", role = "build-manifest" },
+  { name = "build.gradle.kts", role = "build-manifest" },
+  { name = "settings.gradle", role = "build-manifest" },
+  { name = "settings.gradle.kts", role = "build-manifest" },
+  { name = "gradle.lockfile", role = "lockfile" },
+  { suffix = "Test.java", role = "test" },
+  { suffix = "Tests.java", role = "test" },
+]
+extensions = ["java"]
+grammar = "java"
+provider_contract = 3
+
+[contributes.languages.providers]
+project = "sorite.java/project"
+toolchain = "sorite.java/toolchain"
+semantic = "sorite.java/jdtls"
+tasks = "sorite.java/tasks"
+debug = "sorite.java/debug"
+prediction = "sorite.java/predict"
