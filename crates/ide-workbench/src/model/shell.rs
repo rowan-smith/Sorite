@@ -35,6 +35,7 @@ pub const SHELL_COMMANDS: &[(&str, &str, &str, &[CommandContext])] = {
         ("view.splitEditor", "Split Editor", "View", &[Editor]),
         ("editor.moveLineUp", "Move Line Up", "Edit", &[Editor]),
         ("editor.moveLineDown", "Move Line Down", "Edit", &[Editor]),
+        ("schema.download", "Download Schema", "Language", &[Editor]),
         ("edit.cut", "Cut", "Edit", &[Editor]),
         ("edit.copy", "Copy", "Edit", &[Editor]),
         ("edit.paste", "Paste", "Edit", &[Editor]),
@@ -116,6 +117,7 @@ pub const SHELL_COMMANDS: &[(&str, &str, &str, &[CommandContext])] = {
         ),
         ("view.showOutput", "Show Output", "View", &[]),
         ("view.showExplorer", "Show Project", "View", &[Workspace]),
+        ("view.outline", "Show Structure", "View", &[Editor]),
         // One command per tool window (U4), so each can have a key
         // (UI-005 key map). The core's own toggles cover Problems, Run
         // (`view.toggleTasks`), Debug and the AI assistant.
@@ -435,10 +437,11 @@ impl Shell {
             "view.toggleReferences" => return view(self, "locations"),
             "view.toggleOutput" => return view(self, "output"),
             "view.toggleNotifications" => return view(self, "notifications"),
-            "view.showOutput" | "view.showExplorer" | ids::FIND_IN_FILES => {
+            "view.showOutput" | "view.showExplorer" | "view.outline" | ids::FIND_IN_FILES => {
                 let target = match id {
                     "view.showOutput" => "output",
                     "view.showExplorer" => "explorer",
+                    "view.outline" => "outline",
                     _ => "search",
                 };
                 if !available(target) {
@@ -515,6 +518,12 @@ mod tests {
         assert_eq!(s.focus.current(), Region::Dock(Dock::Left));
         s.move_view("search", Dock::Right);
         assert_eq!(dock_of(s.layout(), "search"), Dock::Right);
+        assert_eq!(
+            s.run("view.outline", &all, &none),
+            ShellRun::FocusView("outline")
+        );
+        assert_eq!(dock_of(s.layout(), "outline"), Dock::Right);
+        assert_eq!(s.focus.current(), Region::Dock(Dock::Right));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

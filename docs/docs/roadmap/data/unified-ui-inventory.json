@@ -667,11 +667,11 @@
    "note": "Stops a core run session, else the selected target's run"
   },
   "schema.download": {
-   "native": "missing",
-   "native_entry": "none",
+   "native": "working",
+   "native_entry": "palette, status bar (Schema: download)",
    "place": "Editor: notice action; Search Everywhere actions",
    "package": "NF-014",
-   "note": ""
+   "note": "Confirmed in a first-party dialog (Cancel default) before any request"
   },
   "search.everywhere": {
    "native": "working",
@@ -842,11 +842,11 @@
    "note": ""
   },
   "view.outline": {
-   "native": "missing",
-   "native_entry": "none",
+   "native": "working",
+   "native_entry": "palette, right bar",
    "place": "Right bar, contextual: Structure; breadcrumbs",
    "package": "NF-014",
-   "note": ""
+   "note": "Shows and focuses the Structure tool window"
   },
   "view.reopenClosedEditor": {
    "native": "working",
@@ -1131,11 +1131,11 @@
    "note": ""
   },
   "outline": {
-   "native": "missing",
-   "native_entry": "none",
+   "native": "working",
+   "native_entry": "right bar (Structure)",
    "place": "Right bar, contextual: Structure; breadcrumbs",
    "package": "NF-014",
-   "note": ""
+   "note": "Filter, fold, follow caret, keyboard tree"
   },
   "toolchains": {
    "native": "missing",
@@ -1301,10 +1301,10 @@
    "native_entry": ""
   },
   "Outline": {
-   "native": "missing",
+   "native": "working",
    "place": "Right bar, contextual: Structure; breadcrumbs",
    "package": "NF-014",
-   "note": "",
+   "note": "Structure tool window: model::structure, structure_ui.rs",
    "native_entry": ""
   },
   "Problems": {

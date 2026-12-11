@@ -109,6 +109,12 @@ enum Dialog {
         copy: bool,
         input: String,
     },
+    /// Download the document's remote schema (and those it references)
+    /// after the person agrees: a network request (NF-014).
+    ConfirmSchemaDownload {
+        doc: DocumentId,
+        url: String,
+    },
     ConfirmDelete {
         path: PathBuf,
         unsaved: bool,
@@ -763,6 +769,17 @@ impl AxiomApp {
                     "Could not read the clipboard: {err}"
                 ))),
                 (None, Ok(_)) => {}
+            }
+            ctx.request_repaint();
+            return;
+        }
+        if id == "schema.download" {
+            match self
+                .active()
+                .and_then(|doc| Some((doc, self.ide.schema_status(doc)?.downloadable?)))
+            {
+                Some((doc, url)) => self.dialog = Some(Dialog::ConfirmSchemaDownload { doc, url }),
+                None => self.notify(Notice::Info("This file has no schema to download".into())),
             }
             ctx.request_repaint();
             return;
@@ -2923,6 +2940,35 @@ impl AxiomApp {
                 }
                 if !done && keep_open && !escape {
                     next = Some(Dialog::Transfer { key, copy, input });
+                }
+            }
+            Dialog::ConfirmSchemaDownload { doc, url } => {
+                let mut download = false;
+                modal.show(ctx, |ui| {
+                    ui.heading("Download Schema");
+                    ui.label(format!(
+                        "Sorite will download the schema at {url} and the schemas it references, \
+                         and keep them in its cache. Nothing from your files is sent."
+                    ));
+                    ui.horizontal(|ui| {
+                        // Cancel first: the default (focused) choice.
+                        let cancel = ui.button("Cancel");
+                        if ui.memory(|m| m.focused().is_none()) {
+                            cancel.request_focus();
+                        }
+                        if cancel.clicked() {
+                            keep_open = false;
+                        }
+                        download = ui.button("Download").clicked();
+                    });
+                });
+                if download {
+                    match self.ide.download_schema(doc, true) {
+                        Ok(url) => self.notify(Notice::Info(format!("Downloading schema {url}…"))),
+                        Err(err) => self.notify(Notice::Warning(format!("Download Schema: {err}"))),
+                    }
+                } else if keep_open && !escape {
+                    next = Some(Dialog::ConfirmSchemaDownload { doc, url });
                 }
             }
             Dialog::ConfirmDelete { path, unsaved } => {
