@@ -29,6 +29,7 @@ use ide_editor_view::{
 use ide_workbench::doc::{self, CoreSource, DecoCache};
 use ide_workbench::model::changes::{ChangeKind, ChangeMark, Changes};
 use ide_workbench::model::folding::{self, FoldCommand, Folding};
+use ide_workbench::model::semantics::{self, Semantic};
 use ide_workbench::model::snippets::{self, Snippet};
 
 use crate::present::{self, Presenter, Target};
@@ -198,6 +199,9 @@ pub struct ViewState {
     snippet_seen: Option<u64>,
     /// Version control change marks of the document.
     changes: Changes,
+    /// Language results drawn in the text: semantic colours, inlay hints,
+    /// occurrences, code lenses; and the outline.
+    semantic: Semantic,
     /// Caret affinity the core does not keep.
     affinity: doc::Affinity,
     /// Bracket matches at the carets, for the revision and carets they
@@ -234,6 +238,37 @@ impl ViewState {
         self.changes.invalidate();
     }
 
+    /// The core's language results for the document changed.
+    pub fn semantics_changed(&mut self) {
+        self.semantic.invalidate();
+    }
+
+    /// The language results held for the document.
+    pub fn semantic(&self) -> &Semantic {
+        &self.semantic
+    }
+
+    /// What the editor draws on `line` (all of it), as the view asks for
+    /// it: for tests of what reaches the text.
+    #[cfg(test)]
+    pub fn line_deco(&self, ide: &Ide, id: DocumentId, line: usize) -> LineDeco {
+        let extras = Extras::read(ide, id);
+        let src = AppSource {
+            core: CoreSource {
+                ide,
+                id,
+                cache: &self.cache,
+            },
+            extras: &extras,
+            folding: &self.folding,
+            semantic: &self.semantic,
+            tab: 4,
+        };
+        let mut out = LineDeco::default();
+        src.decorate(line, 0..src.line_len(line), &mut out);
+        out
+    }
+
     /// Read syntax colours again: the core published new highlights.
     pub fn forget_colours(&self) {
         self.cache.borrow_mut().invalidate();
@@ -262,6 +297,8 @@ impl ViewState {
 #[derive(Debug, Default)]
 pub struct EditorOutput {
     pub goto_definition: bool,
+    /// The code lenses at the end of this line were clicked.
+    pub lens_line: Option<usize>,
     pub notice: Option<Notice>,
     /// The user typed text this frame (starts the inline debounce).
     pub typed: bool,
@@ -410,6 +447,7 @@ struct AppSource<'a> {
     core: CoreSource<'a>,
     extras: &'a Extras,
     folding: &'a Folding,
+    semantic: &'a Semantic,
     tab: usize,
 }
 
@@ -453,6 +491,83 @@ impl AppSource<'_> {
     }
 }
 
+impl AppSource<'_> {
+    /// The language server's results on `line`: semantic colours over
+    /// the syntax colours, occurrences, inlay hints in pills and the code
+    /// lenses at the end of the line (as the code vision of IDEs that put
+    /// it right of the declaration).
+    fn semantic_decorations(&self, line: usize, range: &Range<usize>, out: &mut LineDeco) {
+        let Some(doc) = self.core.ide.document(self.core.id) else {
+            return;
+        };
+        let sem = self.semantic.line(&doc.text, line);
+        if sem.is_empty() {
+            return;
+        }
+        let theme = &self.extras.theme;
+        let overlaps = |r: &Range<usize>| r.start < range.end && r.end > range.start;
+        if !sem.tokens.is_empty() {
+            let cache = self.core.cache.borrow();
+            for (r, style) in sem.tokens.iter().filter(|(r, _)| overlaps(r)) {
+                if let Some(class) = style.class {
+                    let color = cache
+                        .palette
+                        .as_ref()
+                        .and_then(|p| p.get(&class).copied())
+                        .unwrap_or_else(|| doc::color_of(class));
+                    out.spans.push((r.clone(), color));
+                }
+                if style.deprecated {
+                    out.strikes.push((r.clone(), rgba(theme.gutter_foreground)));
+                }
+            }
+        }
+        for (r, write) in sem.occurrences.iter().filter(|(r, _)| overlaps(r)) {
+            // Writes stronger than reads, as the WebView's marks.
+            let share = if *write { 0.45 } else { 0.25 }; // not a size: a tint
+            out.backgrounds
+                .push((r.clone(), tint(rgba(theme.highlight), share)));
+        }
+        let weak = rgba(theme.gutter_foreground);
+        let pill = tint(rgba(theme.gutter_foreground), 0.18); // not a size: a tint
+        for (at, hint) in sem
+            .hints
+            .iter()
+            .filter(|(at, _)| *at >= range.start && *at <= range.end)
+        {
+            let mut text = String::new();
+            if hint.pad_left {
+                text.push(' ');
+            }
+            text.push_str(&hint.label);
+            if hint.pad_right {
+                text.push(' ');
+            }
+            out.inlays.push(Inlay {
+                at: *at,
+                text,
+                color: weak,
+                caret_before: false,
+                underline: false,
+                background: Some(pill),
+            });
+        }
+        let len = self.core.line_len(line);
+        if !sem.lenses.is_empty() && range.end == len {
+            let titles: Vec<&str> = sem.lenses.iter().map(|l| l.title.as_str()).collect();
+            let runnable = sem.lenses.iter().any(|l| l.runnable);
+            out.inlays.push(Inlay {
+                at: len,
+                text: format!("    {}", titles.join(" | ")),
+                color: if runnable { rgba(theme.info) } else { weak },
+                caret_before: true,
+                underline: false,
+                background: None,
+            });
+        }
+    }
+}
+
 impl Source for AppSource<'_> {
     fn revision(&self) -> u64 {
         self.core.revision()
@@ -476,6 +591,7 @@ impl Source for AppSource<'_> {
     fn decorate(&self, line: usize, range: Range<usize>, out: &mut LineDeco) {
         self.core.decorate(line, range.clone(), out);
         let theme = &self.extras.theme;
+        self.semantic_decorations(line, &range, out);
         let decos = self.line_decorations(line);
         let until = decos.partition_point(|(r, _)| r.start < range.end.max(range.start + 1));
         for (bytes, kind) in &decos[..until] {
@@ -593,8 +709,11 @@ impl Source for AppSource<'_> {
                 color: rgba(color),
                 caret_before: true,
                 underline: false,
+                background: None,
             });
         }
+        // Hints, lenses and notes in the order of their places.
+        out.inlays.sort_by_key(|i| i.at);
     }
 
     fn marks(&self, line: usize, out: &mut LineMarks) {
@@ -809,6 +928,15 @@ pub fn show(
         if let Some(at) = state.folding.next_update() {
             ctx.request_repaint_after(at.saturating_duration_since(now));
         }
+        // Colours, hints, lenses, occurrences and the outline for what this
+        // pane shows, after a pause (the WebView's delays).
+        let frame = semantic_frame(ide, id, &view);
+        if let Some(at) = state
+            .semantic
+            .update(ide, id, now, semantics::Wants::ALL, &frame)
+        {
+            ctx.request_repaint_after(at.saturating_duration_since(now));
+        }
     }
     // Folds follow the text: carried from the revision they were recorded
     // at, then recorded again.
@@ -836,6 +964,7 @@ pub fn show(
                 core: CoreSource { ide, id, cache },
                 extras: &extras,
                 folding: &state.folding,
+                semantic: &state.semantic,
                 tab,
             }
         };
@@ -1004,8 +1133,14 @@ pub fn show(
         let (x, y) = to_view(p);
         if pressed && response.contains_pointer() {
             response.request_focus();
+            let lens_line = (x >= view.gutter_width())
+                .then(|| lens_line_at(ide, id, &state.semantic, &mut view, shared, &src!(), x, y))
+                .flatten();
             if x < view.gutter_width() {
                 gutter_click = view.line_at(y).map(|line| (line, x));
+            } else if let Some(line) = lens_line {
+                // A code lens at the end of the line: run it (or choose).
+                output.lens_line = Some(line);
             } else {
                 let pv = &mut state.panes[pane];
                 let clicks = match pv.last_press {
@@ -2003,4 +2138,42 @@ fn popups(
             output.notice = Some(Notice::Warning(err));
         }
     }
+}
+
+/// What a pane shows, for the language results: its lines, and the main
+/// caret when nothing is selected.
+fn semantic_frame(ide: &Ide, id: DocumentId, view: &View) -> semantics::Frame {
+    let caret = view
+        .selections()
+        .first()
+        .filter(|s| s.is_empty() && view.selections().len() == 1)
+        .and_then(|s| ide.document(id).map(|d| doc::pos_to_char(&d.text, s.head)));
+    semantics::Frame {
+        visible: view.visible_lines(),
+        caret,
+    }
+}
+
+/// The line whose code lenses are under the pointer (view pixels): the
+/// lenses are drawn after the end of their line's text.
+#[allow(clippy::too_many_arguments)]
+fn lens_line_at(
+    ide: &Ide,
+    id: DocumentId,
+    semantic: &Semantic,
+    view: &mut View,
+    shared: &mut Shared,
+    src: &dyn Source,
+    x: f32,
+    y: f32,
+) -> Option<usize> {
+    let line = view.line_at(y)?;
+    let text = &ide.document(id)?.text;
+    if semantic.line(text, line).lenses.is_empty() {
+        return None;
+    }
+    let end = ide_editor_view::Pos::new(line, src.line_len(line));
+    let (ex, _, _) = view.point_of(shared, src, end)?;
+    // The lenses start four columns after the text.
+    (x >= ex + 3.0 * shared.char_w).then_some(line) // not a size: a column count
 }

@@ -652,7 +652,7 @@ impl Shared {
         let mut text =
             String::with_capacity(doc.len() + ctx.prefix.len() + 2 * ctx.before.len() + 16);
         let mut ins: Vec<Ins> = Vec::new();
-        let mut colored: Vec<(Range<usize>, Rgba, bool)> = Vec::new();
+        let mut colored: Vec<(Range<usize>, Rgba, bool, Option<Rgba>)> = Vec::new();
         text.push_str(&ctx.prefix);
         // Tabs in the context only shape as white space; their width is
         // never shown.
@@ -683,7 +683,12 @@ impl Shared {
                         caret_before: i.caret_before,
                         pad: false,
                     });
-                    colored.push((text.len()..text.len() + i.text.len(), i.color, i.underline));
+                    colored.push((
+                        text.len()..text.len() + i.text.len(),
+                        i.color,
+                        i.underline,
+                        i.background,
+                    ));
                     text.push_str(&i.text);
                     col += i.text.chars().count();
                 }
@@ -761,7 +766,7 @@ impl Shared {
                 }
             }
         }
-        for (r, color, _) in &colored {
+        for (r, color, _, _) in &colored {
             b.push(StyleProperty::Brush(*color), r.clone());
         }
         b.build_into(&mut laid.layout, &laid.text);
@@ -910,8 +915,20 @@ impl Shared {
                 });
             }
         }
+        // Inlay pills: inside the row by a twelfth of its height.
+        let inset = (row_h / 12.0).round();
+        for (r, _, _, background) in &colored {
+            if let Some(fill) = background
+                && r.start >= laid.own.start
+                && r.end <= laid.own.end
+            {
+                laid.disp_rects(r.start, r.end, &mut |x, y, w, h| {
+                    back.push((x, y + inset, w, h - 2.0 * inset, *fill));
+                });
+            }
+        }
         laid.back = back;
-        for (r, color, underline) in &colored {
+        for (r, color, underline, _) in &colored {
             if *underline && r.start >= laid.own.start && r.end <= laid.own.end {
                 laid.disp_rects(r.start, r.end, &mut |x, y, w, _| {
                     under.push((x, y + row_h - thick - 1.0, w, *color));
