@@ -15,6 +15,9 @@ serde_json.workspace = true
 tree-sitter.workspace = true
 roxmltree.workspace = true
 tree-sitter-c-sharp.workspace = true
+ide-artifacts.workspace = true
+# Embedded portable PDBs are deflate-compressed (pure-Rust backend).
+flate2.workspace = true
 
 [dev-dependencies]
 ide-language-api = { workspace = true, features = ["tree-sitter", "testing"] }

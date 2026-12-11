@@ -2019,3 +2019,38 @@ Local runs: `ide-artifacts` (12), `ide-core` `artifacts` (10), `access`, `capabi
 - Staleness is noticed from size and modification time once a second; a rewrite with both unchanged is caught when a document is next opened.
 - Compiling or evaluating project code is not part of inspection, so no trust prompt exists yet; an inspector that needs to run a tool must come with supervision and consent.
 - **Unified UI:** viewers open as read-only tabs in the editor workspace (U8) with the shared read-only indicator, progress in the notification service and commands from the Explorer context menu and Search Everywhere. The native view is built after NF-018; the WebView workbench is not extended.
+
+**Extended CI** [48808864403](https://github.com/rowan-smith/sorite/actions/runs/48808864403) on `54edde8` failed in **Plan**, before any build. The selection test `test_transitive_dependants` did not yet list the new crate `ide-artifacts` among the dependants of `ide-contracts`. The test was updated in the 022 commit, which also adds an `ide-artifacts` dependants case. The extended run on 022 covers 021.
+
+## 022 — .NET IL viewer and C# decompiler
+
+**Result:** done in the core and the .NET module, through the 021 artifact contract. The native viewer comes with the native workbench after NF-018. Design: [Artifact inspection, .NET assemblies](../architecture/artifact-inspection.md#net-assemblies).
+
+### What was built
+
+- **Contract additions** (`sorite.artifact.provider` 1.0, additive): companion files (`ArtifactProvider::companions`, `ArtifactInput.companions`), documents made by an external tool (`DocumentEntry.tool`, `ToolRequest`, `ToolArg`), source anchors (`Inspection.anchors`, bounded like mappings) and `Budget::remaining`.
+- **`ide-lang-dotnet::assembly`**: a safe, bounded ECMA-335 reader (PE/CLI headers, metadata streams and tables, portable PDB tables, coded indexes, signatures, method bodies with exception clauses, CIL opcodes), the portable PDB reader (separate or embedded; matched by the CodeView id) and the `AssemblyProvider`. It provides the metadata tree, symbols, IL per type with offsets, resolved tokens, locals and exception regions, IL-to-source mappings, source anchors and a decompiled C# document entry. Registered as `sorite.csharp/assembly` through `ide_languages::provider::bundled_artifact_providers`.
+- **Core** (`artifacts.rs`): companions read beside the artifact under the same rules, and counted in its content identity; external tool documents (`WorkspaceExecution` trust, resolution through the toolchain service, a private temporary copy, `ide_process::Supervisor` with bounded output, a 30 s deadline and kill on cancel); recorded source paths matched by their trailing parts; `Ide::artifact_lines_for_source` (source to IL) and `Ide::find_artifact_symbol` (go to a definition in a compiled dependency). A document that was refused no longer stays in the loading state.
+- **Toolchains:** tool kind `decompiler`; the .NET probes know `ilspycmd` (`~/.dotnet/tools`, `PATH`).
+- **Tool evaluation:** Sorite's own reader instead of `dotscope` (which includes emulation and deobfuscation that an IDE does not need, and is harder to bound). ILSpy's `ilspycmd` (MIT) for C#, optional and installed by the person; not bundled or downloaded. No decompiler is implemented in Sorite, and no assembly is loaded or run.
+
+### Tests
+
+| Requirement | Evidence |
+|---|---|
+| Representative fixture with methods, exceptions, metadata and PDB | `ide-lang-dotnet/tests/fixtures/assembly`: `Lib.cs` built with the .NET 10 SDK (deterministic, `PathMap`), portable and embedded PDB variants; `assembly.rs` `metadata_tree_symbols_and_references`, the IL test (opcodes, operands, offsets, tokens, signatures, locals, try/catch/finally) |
+| Real IL and navigation | `assembly.rs` IL-to-source and source-to-IL tests; core `a_dotnet_assembly_reads_its_pdb_and_navigates_both_ways` (the `.pdb` read as a companion, IL `add` to `Lib.cs:14` in the workspace, back from line 14, nearest-line fallback, a same-named file elsewhere not matched, `find_artifact_symbol` to the IL document) |
+| Decompile a dependency | `dotnet_real` `ilspycmd_decompiles_an_inspected_assembly` (opt-in, real-toolchains job installs `ilspycmd` 11.2.0.10050): untrusted folder refused, decompiled `Calculator` with only that type, provenance decompiled, the file unchanged. Passed locally with ilspycmd 11.2.0.10050 on .NET 10.0.15 |
+| No execution | the reader never loads the assembly; the tool runs only on a copy in a trusted folder; `a_tool_document_needs_trust_and_the_tool` |
+| Malformed assembly and cancellation | `assembly.rs` 1,500 random byte changes and truncations of the DLL and PDB without a panic, cancellation through the budget; the 021 core cancel and deadline tests apply unchanged |
+| Missing symbols and tool | missing PDB (IL unmapped with the reason), PDB of another build refused (`assembly.rs` and core `a_dotnet_assembly_without_or_with_a_foreign_pdb_still_shows_il`); a missing tool shows its install hint and the resolver's reason (`a_tool_document_needs_trust_and_the_tool`, and the real test fails with that message when `ilspycmd` is absent) |
+
+Local runs: `ide-lang-dotnet` (`assembly` 7, unit tests), `ide-artifacts`, `ide-toolchains`, `ide-languages`, and `ide-core` `artifacts` (13), `capabilities`, `commands`, `subsystems`, `access`, `tool_discovery`, `toolchains`, `managed_toolchains`, `project_requirements` and `session` all pass. Clippy `-D warnings` on the workspace and `cargo fmt` are clean, `selection.py check-tiers` and the `tools/ci` tests pass, and the documentation build passes.
+
+### Limits
+
+- Only portable PDBs are read. Windows PDBs are not used, with a warning. Assemblies with uncompressed metadata (`#-`, edit and continue) are refused.
+- Decompiled C# has no line mappings (ilspycmd does not report them), needs a trusted folder, and needs `ilspycmd` installed.
+- A rewritten `.pdb` alone does not mark the artifact stale; inspecting it again reads it.
+- Search in decompiled and IL documents is the shared `artifact_document_search`.
+- **Unified UI:** IL and C# open as read-only tabs in the editor workspace (U8) with the shared read-only indicator and the provenance label. The entry points are the registered `artifact.inspect` command (Explorer context menu, Search Everywhere) and go-to-definition. Decompiling reports progress in the notification service and can be cancelled. The native view is built after NF-018; the WebView workbench is not extended.

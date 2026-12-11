@@ -250,6 +250,7 @@ impl Walk<'_> {
                     key: key.clone(),
                     title: key.clone(),
                     provenance: Provenance::Original,
+                    tool: None,
                 });
             }
             self.out.nodes.push(MetaNode {

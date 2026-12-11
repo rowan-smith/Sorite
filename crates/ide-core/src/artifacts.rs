@@ -34,7 +34,7 @@ use std::time::{Duration, Instant, SystemTime};
 pub use ide_artifacts::{
     ArtifactError, ArtifactInput, ArtifactProvider, ArtifactSymbol, Budget, Comparison,
     DocumentEntry, Hit, INSPECT_ACCESS, Inspection, Limits, Mapping, MappingTarget, MetaNode,
-    Probe, Provenance, Registration, Registry, VirtualDocument,
+    Probe, Provenance, Registration, Registry, SourceAnchor, ToolArg, ToolRequest, VirtualDocument,
 };
 
 use crate::Ide;
@@ -61,6 +61,9 @@ pub const MAX_DIFFERENCES: usize = 2_000;
 const MAX_CONTEXT_BYTES: usize = 256 * 1024;
 /// How long a worker may overrun its deadline before it is abandoned.
 const GRACE: Duration = Duration::from_secs(2);
+/// Time allowed to an external tool (for example a decompiler, which
+/// starts a runtime first), when longer than the inspection limit.
+const TOOL_TIME: Duration = Duration::from_secs(30);
 /// How often open artifacts are checked for changes on disk.
 const STALE_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -153,6 +156,26 @@ enum Work {
         key: String,
         content: (u64, u64),
     },
+    /// A document made by an external tool the host runs.
+    Tool {
+        provider: QualifiedId,
+        key: String,
+        content: (u64, u64),
+        title: String,
+        provenance: Provenance,
+        request: ToolRequest,
+        program: PathBuf,
+        env: Vec<(String, String)>,
+    },
+}
+
+impl Work {
+    fn document_key(&self) -> Option<&str> {
+        match self {
+            Work::Inspect => None,
+            Work::Document { key, .. } | Work::Tool { key, .. } => Some(key),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -196,6 +219,8 @@ pub(crate) struct ArtifactState {
     last_stale_check: Option<Instant>,
     /// Provider calls made (for tests: a cached result makes none).
     calls: Arc<AtomicUsize>,
+    /// External tools (decompilers) run here.
+    supervisor: ide_process::Supervisor,
 }
 
 impl std::fmt::Debug for ArtifactState {
@@ -209,10 +234,22 @@ impl std::fmt::Debug for ArtifactState {
 
 impl ArtifactState {
     pub(crate) fn new() -> Self {
+        let mut registrations = vec![Registration::built_in(Arc::new(
+            ide_artifacts::ArchiveProvider::new(),
+        ))];
+        // Inspectors of the bundled language modules, registered under
+        // the module that contributes them.
+        for (module, provider) in ide_languages::provider::bundled_artifact_providers() {
+            match crate::contracts::ExtensionId::parse(module) {
+                Ok(id) => registrations.push(Registration {
+                    provider,
+                    origin: crate::contracts::Origin::Extension { id },
+                }),
+                Err(e) => log::warn!("artifact inspector of {module}: {e}"),
+            }
+        }
         Self {
-            registry: Registry::new(vec![Registration::built_in(Arc::new(
-                ide_artifacts::ArchiveProvider::new(),
-            ))]),
+            registry: Registry::new(registrations),
             limits: Limits::default(),
             entries: Vec::new(),
             queue: VecDeque::new(),
@@ -222,6 +259,7 @@ impl ArtifactState {
             next: 0,
             last_stale_check: None,
             calls: Arc::new(AtomicUsize::new(0)),
+            supervisor: ide_process::Supervisor::new(),
         }
     }
 
@@ -308,14 +346,20 @@ impl ArtifactState {
         Ok(())
     }
 
-    fn open_document(&mut self, cx: &mut Cx<'_>, id: ArtifactId, key: &str) -> Result<(), String> {
+    fn open_document(
+        &mut self,
+        cx: &mut Cx<'_>,
+        id: ArtifactId,
+        key: &str,
+        tool: Option<(PathBuf, Vec<(String, String)>)>,
+    ) -> Result<(), String> {
         let entry = self.entry(id).ok_or("no such artifact")?;
         let ArtifactView::Ready(inspection) = &entry.view else {
             return Err("the artifact has not been inspected".into());
         };
-        if !inspection.documents.iter().any(|d| d.key == key) {
+        let Some(listed) = inspection.documents.iter().find(|d| d.key == key).cloned() else {
             return Err("the artifact has no such document".into());
-        }
+        };
         if matches!(
             entry.document(key),
             Some(DocumentView::Loading | DocumentView::Ready(_))
@@ -324,6 +368,26 @@ impl ArtifactState {
         }
         let (Some(provider), Some(content)) = (entry.provider_id.clone(), entry.content) else {
             return Err("the artifact has not been inspected".into());
+        };
+        let work = match (listed.tool, tool) {
+            (Some(request), Some((program, env))) => Work::Tool {
+                provider,
+                key: key.to_owned(),
+                content,
+                title: listed.title,
+                provenance: listed.provenance,
+                request,
+                program,
+                env,
+            },
+            (Some(_), None) => {
+                return Err("the tool that makes this document is not resolved".into());
+            }
+            (None, _) => Work::Document {
+                provider,
+                key: key.to_owned(),
+                content,
+            },
         };
         self.admit()?;
         let entry = self.entry_mut(id).expect("checked");
@@ -344,17 +408,37 @@ impl ArtifactState {
         entry
             .documents
             .push_back((key.to_owned(), DocumentView::Loading));
-        self.queue.push_back(Request {
-            artifact: id,
-            work: Work::Document {
-                provider,
-                key: key.to_owned(),
-                content,
-            },
-        });
+        self.queue.push_back(Request { artifact: id, work });
         cx.mark(Invalidation::Artifacts);
         self.start(cx);
         Ok(())
+    }
+
+    /// The tool that makes document `key`, when an external one does.
+    fn listed_tool(&self, id: ArtifactId, key: &str) -> Option<ToolRequest> {
+        let entry = self.entry(id)?;
+        let ArtifactView::Ready(inspection) = &entry.view else {
+            return None;
+        };
+        inspection
+            .documents
+            .iter()
+            .find(|d| d.key == key)
+            .and_then(|d| d.tool.clone())
+    }
+
+    /// Show why document `key` cannot be made (for example a missing tool).
+    fn fail_document(&mut self, cx: &mut Cx<'_>, id: ArtifactId, key: &str, why: String) {
+        if let Some(entry) = self.entry_mut(id) {
+            entry.documents.retain(|(k, _)| k != key);
+            entry
+                .documents
+                .push_back((key.to_owned(), DocumentView::Failed(why)));
+            while entry.documents.len() > MAX_DOCUMENTS {
+                entry.documents.pop_front();
+            }
+            cx.mark(Invalidation::Artifacts);
+        }
     }
 
     fn cancel(&mut self, cx: &mut Cx<'_>, id: ArtifactId) -> bool {
@@ -407,16 +491,22 @@ impl ArtifactState {
             }
             let cancel = CancelToken::new();
             let (sender, results) = mpsc::sync_channel(1);
+            // An external tool starts a runtime before it reads anything.
+            let mut limits = self.limits;
+            if matches!(request.work, Work::Tool { .. }) {
+                limits.time = limits.time.max(TOOL_TIME);
+            }
             let spec = Spec {
                 root: entry.root.clone(),
                 path: entry.path.clone(),
                 name: entry.name.clone(),
                 registry: self.registry.clone(),
-                limits: self.limits,
+                limits,
                 cancel: cancel.clone(),
                 work: request.work.clone(),
                 cache: Arc::clone(&self.cache),
                 calls: Arc::clone(&self.calls),
+                supervisor: self.supervisor.clone(),
             };
             let waker = Arc::clone(cx.waker);
             let live = Arc::clone(&self.live);
@@ -432,7 +522,7 @@ impl ArtifactState {
                 Ok(_) => self.running.push(Job {
                     request,
                     cancel,
-                    deadline: cx.now + self.limits.time + GRACE,
+                    deadline: cx.now + limits.time + GRACE,
                     results,
                 }),
                 Err(err) => {
@@ -476,7 +566,8 @@ impl ArtifactState {
             (Work::Inspect, Ok(_)) => {
                 entry.view = ArtifactView::Failed("the inspector answered something else".into());
             }
-            (Work::Document { key, .. }, outcome) => {
+            (work, outcome) => {
+                let key = work.document_key().unwrap_or_default().to_owned();
                 let view = match outcome {
                     Ok(Done::Document(document)) => DocumentView::Ready(document),
                     Ok(Done::Changed) => {
@@ -620,6 +711,7 @@ impl Subsystem for ArtifactState {
             job.cancel.cancel();
         }
         self.running.clear();
+        self.supervisor.shutdown(Duration::from_millis(500));
     }
 }
 
@@ -634,27 +726,22 @@ struct Spec {
     work: Work,
     cache: Arc<Mutex<Cache>>,
     calls: Arc<AtomicUsize>,
+    supervisor: ide_process::Supervisor,
 }
 
 /// Read the artifact and run the provider. Runs on a worker thread.
 fn work(spec: Spec) -> Result<Done, ArtifactError> {
     let started = Instant::now();
     let budget = Budget::new(spec.limits, spec.cancel.clone(), started);
-    let (bytes, metadata) = read(&spec)?;
+    let (bytes, metadata) = read(&spec, &spec.path)?;
     budget.check()?;
-    let content = (
-        bytes.len() as u64,
-        crate::debug::content_hash(bytes.as_ref()),
-    );
-    let input = ArtifactInput {
-        name: spec.name.clone(),
-        bytes,
-    };
-    match spec.work {
+    // Which provider: chosen by the start of the file, or the one that
+    // inspected it.
+    let (id, provider) = match &spec.work {
         Work::Inspect => {
-            let head = &input.bytes[..input.bytes.len().min(Probe::HEAD)];
+            let head = &bytes[..bytes.len().min(Probe::HEAD)];
             let probe = Probe {
-                name: &input.name,
+                name: &spec.name,
                 head,
             };
             let picked = guarded("choosing an inspector", || {
@@ -663,11 +750,37 @@ fn work(spec: Spec) -> Result<Done, ArtifactError> {
                     .pick(&probe)
                     .map(|(h, p)| (h.id.clone(), Arc::clone(p))))
             })?;
-            let Some((id, provider)) = picked else {
-                return Err(ArtifactError::Unsupported(
-                    "no installed inspector reads this kind of file".into(),
-                ));
-            };
+            picked.ok_or_else(|| {
+                ArtifactError::Unsupported("no installed inspector reads this kind of file".into())
+            })?
+        }
+        Work::Document { provider, .. } | Work::Tool { provider, .. } => {
+            let found = spec.registry.get(provider).cloned().ok_or_else(|| {
+                ArtifactError::Unsupported(
+                    "the inspector that read this artifact is no longer installed".into(),
+                )
+            })?;
+            (provider.clone(), found)
+        }
+    };
+    let companions = companions(&spec, provider.as_ref(), &budget)?;
+    // The content is the artifact and its companions together: a rebuilt
+    // `.pdb` beside the same `.dll` is new content.
+    let content = {
+        let mut size = bytes.len() as u64;
+        let mut hash = crate::debug::content_hash(bytes.as_ref());
+        for (name, companion) in &companions {
+            size += companion.len() as u64;
+            hash = hash.rotate_left(17).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                ^ crate::debug::content_hash(name.as_bytes())
+                ^ crate::debug::content_hash(companion.as_ref()).rotate_left(29);
+        }
+        (size, hash)
+    };
+    let mut input = ArtifactInput::new(spec.name.clone(), bytes);
+    input.companions = companions;
+    match spec.work {
+        Work::Inspect => {
             let key = (id.clone(), content);
             let cached = lock(&spec.cache)
                 .iter()
@@ -702,18 +815,13 @@ fn work(spec: Spec) -> Result<Done, ArtifactError> {
             })
         }
         Work::Document {
-            provider,
             key,
             content: expected,
+            ..
         } => {
             if content != expected {
                 return Ok(Done::Changed);
             }
-            let Some(provider) = spec.registry.get(&provider).cloned() else {
-                return Err(ArtifactError::Unsupported(
-                    "the inspector that read this artifact is no longer installed".into(),
-                ));
-            };
             spec.calls.fetch_add(1, Ordering::AcqRel);
             let document = guarded(provider.label(), || {
                 provider.document(&input, &key, &budget)
@@ -730,13 +838,265 @@ fn work(spec: Spec) -> Result<Done, ArtifactError> {
                 .map_err(|e| provider_error(provider.label(), e))?;
             Ok(Done::Document(Arc::new(document)))
         }
+        Work::Tool {
+            key,
+            content: expected,
+            title,
+            provenance,
+            request,
+            program,
+            env,
+            ..
+        } => {
+            if content != expected {
+                return Ok(Done::Changed);
+            }
+            let tool = ToolRun {
+                supervisor: &spec.supervisor,
+                root: &spec.root,
+                limits: &spec.limits,
+                budget: &budget,
+                cancel: &spec.cancel,
+            };
+            let (text, truncated) = tool.run(&input, &request, &program, &env)?;
+            let document = VirtualDocument {
+                key,
+                title,
+                language: request.language.clone(),
+                text,
+                provenance,
+                mappings: Vec::new(),
+                unmapped: Some(format!(
+                    "{} does not say which source line each line came from",
+                    request.tool
+                )),
+                truncated,
+            };
+            document
+                .check(&spec.limits)
+                .map_err(|e| provider_error(&request.tool, e))?;
+            Ok(Done::Document(Arc::new(document)))
+        }
+    }
+}
+
+/// A line of an artifact's virtual document made from a source line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArtifactLine {
+    pub artifact: ArtifactId,
+    pub document: String,
+    pub line: u32,
+    /// False when it is the nearest earlier source line instead.
+    pub exact: bool,
+}
+
+/// At most this many trailing parts of a recorded path are tried.
+const MAX_SUFFIX_PARTS: usize = 8;
+
+/// Where a recorded source path may be inside an open folder, best first:
+/// the path itself when absolute, then its trailing parts (longest first,
+/// so `src/Lib.cs` beats `Lib.cs`) under each conventional source folder.
+/// Build machines record their own absolute paths (`/src/app/Lib.cs`,
+/// `C:\\build\\app\\Lib.cs`), which only a suffix can match.
+fn source_candidates(path: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    if path.is_absolute() {
+        out.push(path.to_path_buf());
+    }
+    let text = path.to_string_lossy();
+    let parts: Vec<&str> = text
+        .split(['/', '\\'])
+        .filter(|p| !p.is_empty() && *p != "." && !p.ends_with(':'))
+        .collect();
+    if parts.contains(&"..") {
+        return out;
+    }
+    let longest = parts.len().min(MAX_SUFFIX_PARTS);
+    for take in (1..=longest).rev() {
+        let suffix: PathBuf = parts[parts.len() - take..].iter().collect();
+        for folder in SOURCE_FOLDERS {
+            let candidate = Path::new(folder).join(&suffix);
+            if !out.contains(&candidate) {
+                out.push(candidate);
+            }
+        }
+    }
+    out
+}
+
+/// At most this many companion files are read beside an artifact.
+const MAX_COMPANIONS: usize = 4;
+
+/// Read the files beside the artifact that the provider asks for, when
+/// they exist, under the same rules and limits as the artifact itself.
+#[allow(clippy::type_complexity)]
+fn companions(
+    spec: &Spec,
+    provider: &dyn ArtifactProvider,
+    budget: &Budget,
+) -> Result<Vec<(String, Arc<[u8]>)>, ArtifactError> {
+    let names = guarded(provider.label(), || Ok(provider.companions(&spec.name)))?;
+    let Some(folder) = spec.path.parent() else {
+        return Ok(Vec::new());
+    };
+    let mut found = Vec::new();
+    for name in names.into_iter().take(MAX_COMPANIONS) {
+        // A bare file name beside the artifact, nothing else.
+        if name.is_empty()
+            || name.contains(['/', '\\'])
+            || name == "."
+            || name == ".."
+            || name.eq_ignore_ascii_case(&spec.name)
+        {
+            continue;
+        }
+        budget.check()?;
+        match read(spec, &folder.join(&name)) {
+            Ok((bytes, _)) => found.push((name, bytes)),
+            Err(ArtifactError::NotFound(_)) => {}
+            Err(ArtifactError::Cancelled) => return Err(ArtifactError::Cancelled),
+            // A companion that cannot be read is treated as missing; the
+            // provider says what that costs (for example no source lines).
+            Err(_) => {}
+        }
+    }
+    Ok(found)
+}
+
+/// An external tool run on a private copy of the artifact.
+struct ToolRun<'a> {
+    supervisor: &'a ide_process::Supervisor,
+    root: &'a Path,
+    limits: &'a Limits,
+    budget: &'a Budget,
+    cancel: &'a CancelToken,
+}
+
+impl ToolRun<'_> {
+    fn run(
+        &self,
+        input: &ArtifactInput,
+        request: &ToolRequest,
+        program: &Path,
+        env: &[(String, String)],
+    ) -> Result<(String, bool), ArtifactError> {
+        let failed = |what: &str, e: std::io::Error| {
+            ArtifactError::Provider(format!("{}: {what}: {e}", request.tool))
+        };
+        // The tool sees a copy in a private folder, never the workspace.
+        let dir = tempfile::Builder::new()
+            .prefix("sorite-artifact-")
+            .tempdir()
+            .map_err(|e| failed("could not make a temporary folder", e))?;
+        let name = safe_file_name(&input.name);
+        let copy = dir.path().join(&name);
+        std::fs::write(&copy, &input.bytes)
+            .map_err(|e| failed("could not copy the artifact", e))?;
+        for (companion, bytes) in &input.companions {
+            let path = dir.path().join(safe_file_name(companion));
+            std::fs::write(&path, bytes).map_err(|e| failed("could not copy a companion", e))?;
+        }
+        let args = request.args.iter().map(|a| match a {
+            ToolArg::Text(t) => std::ffi::OsString::from(t),
+            ToolArg::Input => copy.clone().into_os_string(),
+        });
+        let mut process = ide_process::ProcessSpec::new(
+            program,
+            dir.path(),
+            ide_process::Owner {
+                workspace: self.root.to_path_buf(),
+                provider: format!("artifacts.{}", request.tool),
+                operation: 0,
+            },
+        )
+        .args(args);
+        process.env_policy = ide_process::EnvPolicy::Minimal;
+        process.inherit_prefixes = vec!["DOTNET_".into()];
+        process.env = env.iter().map(|(k, v)| (k.into(), v.into())).collect();
+        let limit = self.limits.max_document_bytes;
+        process.stdout = ide_process::OutputMode::Capture { limit };
+        process.stderr_lines = 12;
+        let left = self.budget.remaining();
+        process.deadline = Some(left);
+        let handle = self
+            .supervisor
+            .spawn(process, None)
+            .map_err(|e| ArtifactError::Provider(format!("could not run {}: {e}", request.tool)))?;
+        let report = loop {
+            if let Some(report) = handle.wait_timeout(Duration::from_millis(50)) {
+                break report;
+            }
+            if self.cancel.is_cancelled() {
+                handle.kill();
+                return Err(ArtifactError::Cancelled);
+            }
+        };
+        match report.reason {
+            ide_process::ExitReason::DeadlineExceeded => return Err(ArtifactError::TimedOut),
+            ide_process::ExitReason::Killed => return Err(ArtifactError::Cancelled),
+            ide_process::ExitReason::Exited => {}
+        }
+        if !report.success {
+            let detail = report
+                .stderr_tail
+                .iter()
+                .map(|l| l.trim())
+                .find(|l| !l.is_empty())
+                .unwrap_or(&report.status)
+                .to_owned();
+            return Err(ArtifactError::Provider(format!(
+                "{} failed ({}): {detail}",
+                request.tool, report.status
+            )));
+        }
+        let mut text = String::from_utf8_lossy(&report.stdout).into_owned();
+        let mut truncated = report.stdout_truncated;
+        if text.len() > limit {
+            let mut cut = limit;
+            while !text.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            text.truncate(cut);
+            truncated = true;
+        }
+        if truncated {
+            // Never end inside a line.
+            if let Some(end) = text.rfind('\n') {
+                text.truncate(end + 1);
+            }
+        }
+        Ok((text, truncated))
+    }
+}
+
+/// A file name safe to create in a private folder (no separators, no
+/// leading dot tricks), keeping the extension the tool may look at.
+fn safe_file_name(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let cleaned = cleaned.trim_start_matches('.');
+    if cleaned.is_empty() {
+        "artifact".into()
+    } else {
+        cleaned.chars().take(128).collect()
     }
 }
 
 /// Read the file inside its folder: no link is followed anywhere on the
 /// path, special files are refused, the size is bounded.
 #[allow(clippy::type_complexity)]
-fn read(spec: &Spec) -> Result<(Arc<[u8]>, Option<(u64, Option<SystemTime>)>), ArtifactError> {
+fn read(
+    spec: &Spec,
+    path: &Path,
+) -> Result<(Arc<[u8]>, Option<(u64, Option<SystemTime>)>), ArtifactError> {
     use crate::workspace_fs::{AccessError, WorkspaceFs};
     let limit = usize::try_from(spec.limits.max_input_bytes).unwrap_or(usize::MAX);
     let failed = |e: AccessError| match e {
@@ -749,7 +1109,7 @@ fn read(spec: &Spec) -> Result<(Arc<[u8]>, Option<(u64, Option<SystemTime>)>), A
         other => ArtifactError::Unsupported(format!("the file cannot be read: {other}")),
     };
     let files = WorkspaceFs::open(&spec.root).map_err(failed)?;
-    let rel = files.relative(&spec.path).map_err(failed)?;
+    let rel = files.relative(path).map_err(failed)?;
     let cancel = spec.cancel.clone();
     let bytes = files
         .read(&rel, limit, &move || cancel.is_cancelled())
@@ -925,9 +1285,47 @@ impl Ide {
             crate::access::Request::new(INSPECT_ACCESS).at(&path),
         )
         .map_err(|e| crate::access::reason(&e))?;
+        // A document made by an external tool: the tool runs only where
+        // programs may run, and only once the toolchain service finds it.
+        let request = self.artifacts.listed_tool(id, key);
+        let tool = match request {
+            None => None,
+            Some(request) => match self.artifact_tool(&path, &request) {
+                Ok(tool) => Some(tool),
+                Err(why) => {
+                    let parts = self.parts(Instant::now());
+                    let (mut cx, artifacts) = (parts.cx, parts.artifacts);
+                    artifacts.fail_document(&mut cx, id, key, why);
+                    return Ok(());
+                }
+            },
+        };
         let parts = self.parts(Instant::now());
         let (mut cx, artifacts) = (parts.cx, parts.artifacts);
-        artifacts.open_document(&mut cx, id, key)
+        artifacts.open_document(&mut cx, id, key, tool)
+    }
+
+    /// The program and environment for `request`, or why it cannot run.
+    fn artifact_tool(
+        &self,
+        path: &Path,
+        request: &ToolRequest,
+    ) -> Result<(PathBuf, Vec<(String, String)>), String> {
+        self.authorize_in(crate::trust::Permission::WorkspaceExecution, path)
+            .map_err(|why| {
+                format!(
+                    "{} runs a program, which this workspace may not do yet: {why}",
+                    request.tool
+                )
+            })?;
+        let (installation, env) = self
+            .resolve_service_tool(
+                &request.tool,
+                ide_toolchains::requirements::Constraint::Any,
+                "artifact inspection",
+            )
+            .map_err(|why| format!("{}\n\n{why}", request.missing))?;
+        Ok((installation.executable, env))
     }
 
     /// Where line `line` (1-based) of document `key` leads.
@@ -994,15 +1392,7 @@ impl Ide {
             let Ok(files) = crate::workspace_fs::WorkspaceFs::open(root.root()) else {
                 continue;
             };
-            let candidates: Vec<PathBuf> = if path.is_absolute() {
-                vec![path.to_path_buf()]
-            } else {
-                SOURCE_FOLDERS
-                    .iter()
-                    .map(|folder| Path::new(folder).join(path))
-                    .collect()
-            };
-            for candidate in candidates {
+            for candidate in source_candidates(path) {
                 let Ok(rel) = files.relative(&candidate) else {
                     continue;
                 };
@@ -1024,6 +1414,107 @@ impl Ide {
             "the source {} is not in the open folders",
             path.display()
         ))
+    }
+
+    /// Lines of open-able artifact documents made from line `line`
+    /// (1-based) of the source file `source`: going from source to the
+    /// compiled code. Exact lines first; otherwise the nearest earlier
+    /// line of the same file. Bounded.
+    pub fn artifact_lines_for_source(&self, source: &Path, line: u32) -> Vec<ArtifactLine> {
+        let Some(file_name) = source.file_name().and_then(|n| n.to_str()) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for entry in &self.artifacts.entries {
+            let Some(inspection) = entry.inspection() else {
+                continue;
+            };
+            // Recorded paths are few (one per source file): resolve each
+            // once, and only those with the same file name.
+            let mut same: Vec<&str> = Vec::new();
+            let mut other: Vec<&str> = Vec::new();
+            let mut best: Vec<&SourceAnchor> = Vec::new();
+            let mut nearest: Option<&SourceAnchor> = None;
+            for anchor in &inspection.anchors {
+                let recorded = anchor.path.as_str();
+                let matches = if same.contains(&recorded) {
+                    true
+                } else if other.contains(&recorded) {
+                    false
+                } else {
+                    let named = recorded
+                        .rsplit(['/', '\\'])
+                        .next()
+                        .is_some_and(|n| n.eq_ignore_ascii_case(file_name));
+                    let resolved = named
+                        && matches!(
+                            self.resolve_mapping(&MappingTarget::Source {
+                                path: recorded.to_owned(),
+                                line: anchor.line,
+                            }),
+                            ArtifactTarget::Source { ref path, .. } if path == source
+                        );
+                    if resolved {
+                        same.push(recorded);
+                    } else if other.len() < MAX_HITS {
+                        other.push(recorded);
+                    }
+                    resolved
+                };
+                if !matches {
+                    continue;
+                }
+                if anchor.line == line {
+                    best.push(anchor);
+                } else if anchor.line < line && nearest.is_none_or(|n| n.line < anchor.line) {
+                    nearest = Some(anchor);
+                }
+            }
+            if best.is_empty() {
+                best.extend(nearest);
+            }
+            for anchor in best {
+                if out.len() >= MAX_HITS {
+                    return out;
+                }
+                out.push(ArtifactLine {
+                    artifact: entry.id,
+                    document: anchor.document.clone(),
+                    line: anchor.document_line,
+                    exact: anchor.line == line,
+                });
+            }
+        }
+        out
+    }
+
+    /// Symbols of every inspected artifact whose name is `name`, or ends
+    /// with `.name` / `::name` / `/name` (go to a definition inside a
+    /// compiled dependency). Bounded.
+    pub fn find_artifact_symbol(&self, name: &str) -> Vec<(ArtifactId, usize)> {
+        if name.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for entry in &self.artifacts.entries {
+            let Some(inspection) = entry.inspection() else {
+                continue;
+            };
+            for (index, symbol) in inspection.symbols.iter().enumerate() {
+                let full = symbol.name.as_str();
+                let hit = full == name
+                    || full.strip_suffix(name).is_some_and(|head| {
+                        head.ends_with('.') || head.ends_with("::") || head.ends_with('/')
+                    });
+                if hit {
+                    out.push((entry.id, index));
+                    if out.len() >= MAX_HITS {
+                        return out;
+                    }
+                }
+            }
+        }
+        out
     }
 
     /// Symbols, then tree nodes, whose name contains `query`.

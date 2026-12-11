@@ -1014,3 +1014,88 @@ public class CalcTests
         Some(f.root.join("Calc.Tests/CalcTests.cs").as_path())
     );
 }
+
+/// Phase 3 022: decompiled C# of an inspected assembly, made by ILSpy's
+/// `ilspycmd` (MIT; `dotnet tool install --global ilspycmd`) found
+/// through the toolchain service and run on a private copy.
+#[test]
+#[ignore = "requires the .NET runtime and ilspycmd (a dotnet global tool)"]
+fn ilspycmd_decompiles_an_inspected_assembly() {
+    use ide_core::artifacts::{ArtifactView, DocumentView, Provenance};
+    let f = fixture(true);
+    let assembly = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../ide-lang-dotnet/tests/fixtures/assembly/portable/Fix.dll");
+    let dll = f.root.join("lib/Fix.dll");
+    fs::create_dir_all(dll.parent().unwrap()).unwrap();
+    fs::copy(&assembly, &dll).unwrap();
+    let before = fs::read(&dll).unwrap();
+
+    // Untrusted: nothing runs.
+    let mut untrusted = ide(&f, false);
+    let id = untrusted.inspect_artifact(&dll).unwrap();
+    wait(
+        &mut untrusted,
+        "inspection",
+        Duration::from_secs(20),
+        |ide| {
+            matches!(
+                ide.artifact(id).map(|e| &e.view),
+                Some(ArtifactView::Ready(_))
+            )
+        },
+    );
+    untrusted
+        .open_artifact_document(id, "cs/Acme.Tools.Calculator")
+        .unwrap();
+    match untrusted
+        .artifact(id)
+        .and_then(|e| e.document("cs/Acme.Tools.Calculator"))
+    {
+        Some(DocumentView::Failed(why)) => assert!(why.contains("runs a program"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+    drop(untrusted);
+
+    let mut ide = ide(&f, true);
+    let id = ide.inspect_artifact(&dll).unwrap();
+    wait(&mut ide, "inspection", Duration::from_secs(20), |ide| {
+        matches!(
+            ide.artifact(id).map(|e| &e.view),
+            Some(ArtifactView::Ready(_))
+        )
+    });
+    let key = "cs/Acme.Tools.Calculator";
+    ide.open_artifact_document(id, key).unwrap();
+    wait(&mut ide, "the decompiler", Duration::from_secs(60), |ide| {
+        !matches!(
+            ide.artifact(id).and_then(|e| e.document(key)),
+            Some(DocumentView::Loading)
+        )
+    });
+    let document = match ide.artifact(id).and_then(|e| e.document(key)) {
+        Some(DocumentView::Ready(d)) => std::sync::Arc::clone(d),
+        other => panic!("ilspycmd did not decompile: {other:?}"),
+    };
+    assert_eq!(document.provenance, Provenance::Decompiled);
+    assert_eq!(document.language.as_deref(), Some("csharp"));
+    for expected in [
+        "class Calculator",
+        "public int Add(int a, int b)",
+        "DivideByZeroException",
+        "class Nested",
+    ] {
+        assert!(
+            document.text.contains(expected),
+            "{expected} not in\n{}",
+            document.text
+        );
+    }
+    // Only the requested type.
+    assert!(
+        !document.text.contains("interface IShape"),
+        "{}",
+        document.text
+    );
+    // The artifact itself is never written.
+    assert_eq!(fs::read(&dll).unwrap(), before);
+}
