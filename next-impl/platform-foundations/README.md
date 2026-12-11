@@ -67,7 +67,6 @@ The Phase 3 invariants in /docs/docs/roadmap/phase-3.md still hold. In addition,
 
 - **Checkpoint passed 2026-12-10:** Stage A (PF-001 to PF-003) approved at the Phase 3 013E checkpoint, with ADR 0042, ADRs 0055 to 0057 and the owner's pass over ADR statuses.
 - **Checkpoint after PF-010 (reached): stop for owner review.** Stage B (004 to 010): events, access, ownership, commands, proposals, capabilities and presentation, with budgets B-1 to B-8 compared with the baseline. Phase 3 014 and the native frontend packages that consume these (NF-007, NF-008) proceed on the reviewed shapes.
-- PF-013: Manifest format 4: permissions, activation, version ranges, ids and settings schema (`013-manifest-format-4.md`; depends: PF-005, PF-007, PF-010, PF-011; ADR 0055 formally accepted; PF-003 read; size L; R-10, R-23, R-26, R-27)
 - PF-014: Declared protocol adapters for user-installed language servers and debug adapters (`014-declared-protocol-adapters.md`; depends: PF-011, PF-013; Phase 3 013E; size M; R-11)
 - PF-015: AI platform registries and the interoperability seam (`015-ai-platform-registries-interop-seam.md`; depends: PF-004, PF-009, PF-012; ADR 0056 formally accepted; size L; R-20, R-21, R-30, R-31)
 - PF-016: Phase 3A checkpoint (`016-checkpoint.md`; depends: all; size S; all)
