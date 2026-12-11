@@ -1,19 +1,19 @@
 # Unsafe limitations review (December 2026)
 
-**Status: proposal for the owner's review, with [ADR 0064](../adr/0064-unsafe-rust-exception-policy.md). Nothing here is implemented.** Written from `claude/project-thread-yyz7ay` at `6f35b83` (Phase 3 018) on the pinned toolchain, Rust 1.97.0.
+**Status: reviewed by the owner on 2026-12-11 with [ADR 0064](../adr/0064-unsafe-rust-exception-policy.md) (accepted in principle, with amendments). Decisions are in the summary; nothing here is implemented yet.** Written from `claude/project-thread-yyz7ay` at `6f35b83` (Phase 3 018) on the pinned toolchain, Rust 1.97.0.
 
 This page revisits the six places where the ban on `unsafe` left a documented limitation, and recommends whether each deserves an exception under ADR 0064. The outcome feeds the [exception register](../development/unsafe-exceptions.md) and tickets UP-001 to UP-008 in `/next-impl/unsafe-policy/`.
 
 ## Summary
 
-| # | Limitation | Recommendation | Register |
+| # | Limitation | Recommendation | Owner decision 2026-12-11 |
 |---|---|---|---|
-| 1 | Windows process creation and job assignment race | **Exception justified**, small: suspended start, then resume | E-02, Candidate |
-| 2 | Windows saves are path-based (lost update, no identity check) | **Safe mitigations first**, then a conditional exception for handle-based rename | E-03, Candidate (conditional) |
-| 3 | Windows workspace reads: directory-swap race | **No exception.** Safe parent pinning with share modes closes it, pending a spike | None (falls back to E-03's module only if the spike fails) |
-| 4 | Unix session ownership (`setsid`) | **No exception now.** Safe helper or wait for `std` | E-04, Candidate (not recommended) |
-| 5 | Linux allocator tuning (`mallopt`, `malloc_trim`) | **No exception now.** No evidence on the native workbench; safe routes first, in P4H-006 | E-05, Candidate (not recommended) |
-| 6 | `ide-private-file` (Windows access lists) | **Keep, temporary**, bring under the policy and fix three gaps | E-01, Approved |
+| 1 | Windows process creation and job assignment race | Exception justified, small: suspended start, then resume | **E-02 approved in principle**, subject to implementation and independent soundness review (UP-004) |
+| 2 | Windows saves are path-based (lost update, no identity check) | Safe mitigations first, then a conditional exception for handle-based rename | **E-03 conditional, unapproved** until UP-005 shows the need |
+| 3 | Windows workspace reads: directory-swap race | No exception; safe parent pinning may close it, to be demonstrated | **UP-005**, alongside Phase 3 hardening; fail closed; nothing claimed until shown |
+| 4 | Unix session ownership (`setsid`) | No exception; safe helper or wait for `std` | **E-04 unapproved**; UP-007 investigative |
+| 5 | Linux allocator tuning (`mallopt`, `malloc_trim`) | No exception now; safe routes first, in P4H-006 | **E-05 unapproved**; Phase 4H evaluation with reproducible evidence (UP-008) |
+| 6 | `ide-private-file` (Windows access lists) | Keep, temporary; fix the gaps | **E-01 kept**; handle-based operations approved; retire at 036 with no silent weaker fallback (UP-003) |
 
 Facts checked for this review on the pinned toolchain (by compiling probes for `x86_64-unknown-linux-gnu` and `x86_64-pc-windows-gnu`):
 
@@ -46,6 +46,7 @@ Facts checked for this review on the pinned toolchain (by compiling probes for `
 - Dependencies: none new (`windows-sys` 0.61 is in the tree). `win32job` stays; replacing it with own calls would remove one small crate but add more `unsafe`, so it is not recommended.
 - Costs: one thread snapshot per spawn. Measure on a loaded machine (advisory); spawns are not on the typing path.
 - Not covered: the terminal (`portable-pty` creates the process itself). The race stays for anything the shell's startup scripts launch; record it as a follow-up to raise with `portable-pty` upstream (a creation-flags hook would let the same suspended start apply).
+- The owner's conditions (UP-004) add validation of: thread identity (exactly one thread, owned by the child), preservation of the caller's creation flags (`CREATE_NO_WINDOW` and any others), suspension counts (`ResumeThread` returns 1, so the thread was suspended exactly once and now runs), nested job objects (Sorite itself running inside a job, such as under Windows Terminal or CI), cleanup on every failure, and the parent dying during creation (the suspended child must not survive as a stray process; a kill-on-close job is only created after spawn, so this window needs its own test and, if it is real, a documented mitigation).
 - Confirm that the job does not set `JOB_OBJECT_LIMIT_BREAKAWAY_OK`, so children cannot leave it with `CREATE_BREAKAWAY_FROM_JOB`; the doc line about "breaking away" then shrinks to processes that use silent breakaway settings we never set.
 
 **Recommendation: justified.** Correctness and resource-cleanup benefit, no safe route without a permanent extra process, small and well-understood surface.
@@ -56,13 +57,13 @@ Facts checked for this review on the pinned toolchain (by compiling probes for `
 
 **Safe mitigations available now (no exception).**
 
-- **Pin the parent folder.** Open it with `custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)` and `share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)`, without `FILE_SHARE_DELETE`, and check through the handle that it is a directory and not a reparse point. While it is open, nobody can rename, delete or replace that folder, so path operations under it cannot be redirected. Same for its ancestors up to a point the user controls.
+- **Pin the parent folder.** Open it with `custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)` and `share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)`, without `FILE_SHARE_DELETE`, and check through the handle that it is a directory and not a reparse point. While it is open, the folder should not be renamable or removable, so path operations under it should not be redirected; whether an in-place change to a reparse point is also prevented is an open question for UP-005 (see section 3). Same for its ancestors up to a point the user controls. None of this is claimed until UP-005 demonstrates it.
 - **Compare identity** with `winapi-util::file::information` (file index and volume serial), already in the tree.
 - **Hold off in-place writers** during the check: open the target with `share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)` while verifying its content, so no program can open it for writing in the window, and treat a sharing violation as "busy, try again". `std::fs::rename` can still replace it because the share mode allows delete and `std` uses POSIX rename semantics on supported systems.
 
 **What safe Rust still cannot close.** Another program that saves by renaming its own temporary file over ours (most editors do) needs only delete access, which our share mode must allow for our own rename to work. So a rename-over racer can still slip in between our check and our rename.
 
-**Proposed exception (E-03, conditional).** Handle-based rename, which makes Windows match the Unix protocol: open the target with delete access and no delete or write sharing, verify its content through that handle, rename it by handle to a backup name inside the pinned folder (`SetFileInformationByHandle` with `FileRenameInfoEx`), publish the temporary file to the target name without replacing, and remove the backup only after an identity check; on any conflict, put the backup back by handle. Readers see the name missing for an instant, which Linux exchange avoids; the content is never lost.
+**Proposed exception (E-03, conditional).** Handle-based rename, which makes Windows match the Unix protocol: open the target with delete access and no delete or write sharing, verify its content through that handle, rename it by handle to a backup name inside the pinned folder (`SetFileInformationByHandle` with `FileRenameInfoEx`), publish the temporary file to the target name without replacing, and remove the backup only after an identity check; on any conflict, put the backup back by handle. Readers see the name missing for an instant, which Linux exchange avoids. This is **data preservation, not atomic publication**: every version stays recoverable, but the switch is not a single atomic step. The owner's conditions (UP-006) add crash recovery (a backup left by a crash is found and offered on the next start), interruption between any two steps, metadata preservation (attributes, timestamps and, as today, documented limits on ACLs and alternate streams), protection against concurrent writers, and recovery of retained backup files.
 
 - A handful of calls (`SetFileInformationByHandle`, a `FILE_RENAME_INFO` buffer with a variable-length name) in `ide-sys`, Windows only. Public API takes `&File` and `&OsStr`.
 - Needs NTFS or ReFS; FAT, exFAT and SMB shares keep the current path-based protocol (fail closed to today's behaviour, never worse).
@@ -74,13 +75,13 @@ Facts checked for this review on the pinned toolchain (by compiling probes for `
 
 **Today.** `ide-core` `workspace_fs.rs` opens every component relative to its parent on Unix. On Windows each component is checked for links and junctions before the open and after the read; a swap undone between the two checks is not detected ([security](../architecture/security.md#workspace-anchored-reads)). Shared content (AI context, agent tools, Find in Files) could then come from outside the workspace.
 
-**Safe alternative: pin the path while reading.** Walk from the workspace root, opening each folder with the flags and share mode from section 2 (no `FILE_SHARE_DELETE`, `FILE_FLAG_OPEN_REPARSE_POINT`), checking each handle is a real directory. While the chain of handles is open, no folder in it can be renamed, removed or replaced by a junction, so the final open by path reaches the folder that was checked. The final file is opened with `FILE_FLAG_OPEN_REPARSE_POINT` and checked through its handle, as today. Traversal keeps the handle stack it already walks, so the cost is about one extra open per folder, not per file.
+**Safe candidate: pin the path while reading.** Walk from the workspace root, opening each folder with the flags and share mode from section 2 (no `FILE_SHARE_DELETE`, `FILE_FLAG_OPEN_REPARSE_POINT`), checking each handle is a real directory. While the chain of handles is open, the folders in it should not be renamable or removable. **Not yet shown:** whether a held handle also prevents an *in-place* change, where another program turns an existing folder into a junction or mount point (`FSCTL_SET_REPARSE_POINT`) without renaming it. Windows only allows that on an empty folder, and every folder in the chain except possibly the last contains the next pinned entry, but that reasoning must be demonstrated, including for the last folder and with and without `FILE_SHARE_WRITE` in the share mode. Until UP-005 demonstrates it on real Windows, the race is not described as closed, and security-sensitive reads (content shared with AI, agents or extensions) fail closed whenever pinning or the handle checks cannot be completed. The final file is opened with `FILE_FLAG_OPEN_REPARSE_POINT` and checked through its handle, as today. Traversal keeps the handle stack it already walks, so the cost is about one extra open per folder, not per file.
 
-Open questions for the spike: behaviour on SMB shares (share modes are enforced by the server), Dev Drive and ReFS; whether antivirus filters change sharing; how other programs react to a folder they cannot rename while Sorite reads it (the window is one read, bounded by the read limit). A program that already holds a folder open with delete access makes our open fail: that is fail closed, with a retry.
+Other open questions for the spike: behaviour on SMB shares (share modes are enforced by the server), Dev Drive and ReFS; whether antivirus filters change sharing; how other programs react to a folder they cannot rename while Sorite reads it (the window is one read, bounded by the read limit). A program that already holds a folder open with delete access makes our open fail: that is fail closed, with a retry.
 
 **Native alternative (not recommended now).** `NtCreateFile` with a `RootDirectory` handle, as `std` itself uses internally for `remove_dir_all`. It needs `OBJECT_ATTRIBUTES` and `UNICODE_STRING` set-up and NT status mapping: more `unsafe` than section 2, for a guarantee the safe pinning should already give.
 
-**Recommendation: no exception.** Implement safe pinning (UP-005). Only if the spike shows a hole that pinning cannot close does `NtCreateFile` become a candidate, as an extension of E-03's module under a new owner decision.
+**Recommendation: no exception.** Implement and test safe pinning (UP-005). Only if the spike shows a hole that pinning cannot close does `NtCreateFile` become a candidate, as an extension of E-03's module under a new owner decision.
 
 ## 4. Unix process session ownership
 
@@ -100,11 +101,13 @@ Open questions for the spike: behaviour on SMB shares (share modes are enforced 
 
 ## 5. Linux allocator tuning
 
-**Evidence.** Phase 2.5 004K measured the **WebView host**: after large documents glibc kept about 60–70 MiB of freed arena memory; one arena brought the host from about 200 MiB to 100–112 MiB; `malloc_trim(0)` returned about 52 MiB; fewer arenas raised the 10 MB open-and-close median from 104 to 122–125 ms. [ADR 0028](../adr/0028-rendering-runtime-independence.md) kept the default allocator and ruled out allocator configuration on that benchmark alone; P4H-006 plans a controlled evaluation.
+**Evidence.** Phase 2.5 004K measured the **WebView host** on Linux (PSS): after large documents glibc kept about 60–70 MiB of freed arena memory; one arena brought the host from about 200 MiB to 100–112 MiB; `malloc_trim(0)` returned about 52 MiB; fewer arenas raised the 10 MB open-and-close median from 104 to 122–125 ms. [ADR 0028](../adr/0028-rendering-runtime-independence.md) kept the default allocator and ruled out allocator configuration on that benchmark alone; P4H-006 plans a controlled evaluation.
 
 Since then the target frontend changed to the native workbench (ADR 0044). No measurement exists for its process, under concurrent indexing and typing.
 
 **Options, in the order ADR 0064 requires.**
+
+Memory is compared with each platform's own metric (ADR 0064 section 8): PSS on Linux, private bytes and peak working set on Windows, physical footprint on macOS.
 
 1. **Do nothing or allocate less**: large-document paths may simply allocate less.
 2. **`GLIBC_TUNABLES`** (`glibc.malloc.arena_max`, `trim_threshold`, `mmap_threshold`) set by the launcher (desktop file, AppImage run script, Flatpak manifest). No code and no `unsafe`; affects only glibc Linux; must not leak into child processes (remove it from supervised environments, which already use an allowlist).
@@ -130,7 +133,9 @@ Checked for this review: `cargo clippy --target x86_64-pc-windows-gnu -p ide-pri
 
 **Sunset.** ADR 0063 says the crate goes when the credential store arrives in Phase 3 036. The 036 amendment keeps the private file as a fallback "where no store is available". On Windows, Credential Manager is always present, so the Windows branch of the fallback should be dropped when 036 lands; then the exception can retire and Unix keeps its safe `0600` path.
 
-**Recommendation: keep as Approved (temporary)**, fix gaps 1, 2 and 4 in UP-003, gap 3 if the owner agrees, and confirm the sunset rule for 036.
+**Recommendation: keep as Approved (temporary)**, fix the gaps in UP-003.
+
+**Owner decision 2026-12-11:** the temporary approval stands; handle-based access-list operations, with verification through the same handle where appropriate, are approved (gap 3). The exception retires when Phase 3 036 replaces the Windows secrets file, and Sorite must not fall back silently to weaker secret storage: if the Windows credential store cannot be used, secrets are refused with a visible error. The 036 package is amended accordingly in UP-001.
 
 ## Dependency reductions
 
