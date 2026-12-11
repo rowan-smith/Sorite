@@ -7,7 +7,33 @@
   "additionalProperties": false,
   "properties": {
     "profile": {"type": "string", "description": "Active profile id, such as `generic` or `rust`.", "default": "generic"},
-    "theme": {"type": "string", "description": "Theme id; unset uses the profile's default theme."},
+    "theme": {"type": "string", "deprecated": true, "description": "Legacy colour theme id, read and moved to `appearance.color_theme` on the next save."},
+    "appearance": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Icon packs, colour theme, icon size and per-entry icon overrides (`[appearance]`, user settings only).",
+      "properties": {
+        "file_icons": {"type": "string", "description": "File icon pack id."},
+        "project_icons": {"type": "string", "description": "Project icon pack id."},
+        "workbench_icons": {"type": "string", "description": "Workbench icon pack id."},
+        "symbol_icons": {"type": "string", "description": "Symbol icon pack id."},
+        "color_theme": {"type": "string", "description": "Colour theme id; unset uses the profile's default theme."},
+        "icon_size": {"enum": ["small", "medium", "large"], "description": "Icon size, scaled with the interface scale.", "default": "medium"},
+        "high_contrast": {"type": "boolean", "description": "Draw tones in the text colour and coloured assets as built-ins.", "default": false},
+        "overrides": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Per-entry icons that win over the selected pack.",
+          "properties": {
+            "names": {"type": "object", "description": "By file or folder name.", "additionalProperties": {"$ref": "#/definitions/appearanceAsset"}},
+            "extensions": {"type": "object", "description": "By extension, without the dot.", "additionalProperties": {"$ref": "#/definitions/appearanceAsset"}},
+            "folders": {"type": "object", "description": "By folder name.", "additionalProperties": {"$ref": "#/definitions/appearanceAsset"}},
+            "map": {"type": "object", "description": "By registry key, such as `role.test`.", "additionalProperties": {"$ref": "#/definitions/appearanceAsset"}},
+            "overlays": {"type": "object", "description": "Overlays by role or modifier key.", "additionalProperties": {"$ref": "#/definitions/appearanceAsset"}}
+          }
+        }
+      }
+    },
     "font_size": {"type": "number", "minimum": 6, "maximum": 72, "description": "Editor font size in points.", "default": 14},
     "disabled_extensions": {"type": "array", "items": {"type": "string"}, "uniqueItems": true, "description": "Ids of extensions that are turned off."},
     "ai": {"type": "object", "description": "AI providers, routes and sharing (`[ai]`). AI is off unless `enabled` is true."},
@@ -123,6 +149,16 @@
     }
   },
   "definitions": {
-    "level": {"enum": ["error", "warning", "info", "hint", "off"]}
+    "level": {"enum": ["error", "warning", "info", "hint", "off"]},
+    "appearanceAsset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["glyph"],
+      "properties": {
+        "glyph": {"type": "string", "description": "Built-in glyph name."},
+        "badge": {"type": "string", "description": "Short badge drawn on the glyph."},
+        "tint": {"type": "string", "description": "`text` (default), `original`, or a tone such as `green` or `blue`."}
+      }
+    }
   }
 }

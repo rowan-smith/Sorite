@@ -186,6 +186,12 @@ pub enum ManagerEvent {
     },
     /// `window/showMessage` from the server.
     Message { key: ServiceKey, message: String },
+    /// The server asked for results of `kind` to be fetched again for
+    /// every document it serves (`workspace/*/refresh`).
+    Refresh {
+        key: ServiceKey,
+        kind: super::client::RefreshKind,
+    },
     /// A line for the server's output log: `window/logMessage`, or a
     /// (redacted) line the server wrote to stderr.
     Log {
@@ -1366,6 +1372,12 @@ impl LanguageServiceManager {
                     uri: super::uri::normalize_uri(params.uri),
                     version: params.version,
                     diagnostics: params.diagnostics,
+                });
+            }
+            TransportEvent::Refresh(kind) => {
+                events.push(ManagerEvent::Refresh {
+                    key: key.clone(),
+                    kind,
                 });
             }
             TransportEvent::Notification(notification) => {

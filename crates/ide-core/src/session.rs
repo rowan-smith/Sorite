@@ -2708,6 +2708,10 @@ impl Ide {
                         key.server_id
                     ))));
                 }
+                ManagerEvent::Refresh { key, kind } => {
+                    self.semantic_refresh(&key, kind);
+                    events.push(IdeEvent::Changed);
+                }
             }
         }
         events

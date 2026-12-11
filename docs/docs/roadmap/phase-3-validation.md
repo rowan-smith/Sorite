@@ -1917,6 +1917,14 @@ ADR 0065's first step (the plan calls it NF-R11; that number was taken by the `r
 - **Tests.** `ide-contracts` lib 18 (7 new), `ide-extensions` manifest (1 new), `ide-vcs` git 8 (1 new), `ide-core` appearance 7 (new) and lib 138 (3 new), `subsystems` 4, `session` 26, `languages` 8, `extensions` 4. Clippy clean on Linux and, for `ide-core` and `ide-vcs`, on `x86_64-pc-windows-gnu`.
 - **Not done here, by design.** Third-party packs, `selected` and `extends` layers (the walk must then interleave layers per tier), colour theme and typography contributions, contrast validation and asset caches are P4-035; project, framework and build-system identifiers are bound once P4-007 and P4-020 to P4-022 register them. "No allocation per lookup" holds by construction and is not measured: a counting allocator needs `unsafe`, which the policy forbids in tests too.
 
+## NF-R14 and NF-R15 — Server refreshes and editor menu
+
+Requests from the native frontend thread after NF-014.
+
+- **NF-R14 (defect, both frontends).** A server that is still indexing (rust-analyzer) answers inlay hints, code lenses and semantic tokens with nothing, then sends `workspace/{inlayHint,codeLens,semanticTokens}/refresh`. The client acknowledged and dropped those requests, and the core kept the empty answers for the revision, so nothing appeared until the next edit. The client now reports each refresh (`RefreshKind`, `ManagerEvent::Refresh`); the core drops what it holds or has in flight of that kind for the server's documents, counts it (`Ide::semantic_refreshes(id)`, for frontends that remember what they asked) and marks `Semantics { doc }`. `workspace/diagnostic/refresh` needs nothing: diagnostics are pushed. Regression test: `semantics::server_refresh_requests_drop_held_results_so_they_are_asked_again`, with the fake server's new `--indexing` mode.
+- **NF-R15.** Ten more language commands appear in the editor context menu (outgoing calls, supertypes, subtypes, refactor, extract, move, organise imports, remove unused imports, fix all, format selection); `commands.txt` updated.
+- **Tests.** `ide-core` `semantics` 19 (1 new), `commands` 6; `ide-languages` lib 102 (1 new).
+
 ## Final acceptance
 
 Record per-language and supporting-file capability matrix, native platform results, functional/build/security checks, approved distribution decisions, advisory performance assessment relative to Phase 2.5H, and independent review. No hard performance gates.
