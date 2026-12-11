@@ -221,6 +221,43 @@ fn environment_overrides_apply_and_secrets_stay_out_of_debug_and_snapshots() {
 }
 
 #[test]
+fn short_secrets_and_secrets_cut_by_the_line_limit_are_masked() {
+    // A 4-byte line limit keeps "AXIOM_TOKEN=s3cr3t-value" in parts, so
+    // a part may end inside the value; a two-byte secret is masked too
+    // (ADR 0063 amendment 1).
+    let f = fixture(&[]);
+    let limits = TaskLimits {
+        max_line_bytes: 4,
+        ..TaskLimits::default()
+    };
+    let mut ide = ide(&f, limits, Vec::new(), Vec::new());
+    ide.set_workspace_trust(true).unwrap();
+    let id = custom(&mut ide, "env", &["getenv", "AXIOM_TOKEN", "AXIOM_PIN"]);
+    let mut config = ide.task_config(&id).unwrap().clone();
+    config.env = vec![
+        EnvOverride {
+            name: "AXIOM_TOKEN".into(),
+            value: "s3cr3t-value".into(),
+            secret: true,
+        },
+        EnvOverride {
+            name: "AXIOM_PIN".into(),
+            value: "42".into(),
+            secret: true,
+        },
+    ];
+    ide.update_task(config).unwrap();
+    let run = ide.run_task(&id).unwrap();
+    wait_finished(&mut ide, run);
+    let out = stdout(&ide, run);
+    assert!(out.contains("AXIOM_TOKEN=******"), "{out}");
+    assert!(out.contains("AXIOM_PIN=******"), "{out}");
+    for part in ["s3cr", "3t-value", "42"] {
+        assert!(!out.contains(part), "{part} in {out}");
+    }
+}
+
+#[test]
 fn restricted_folders_refuse_and_revoking_trust_kills_running_trees() {
     let f = fixture(&[]);
     let mut ide = ide(&f, TaskLimits::default(), Vec::new(), Vec::new());

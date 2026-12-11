@@ -146,11 +146,13 @@ fn configure(ide: &mut Ide, fail: bool) {
             configuration: "api".into(),
             after: Vec::new(),
             ready: Readiness::Output("Now listening".into()),
+            timeout: None,
         },
         Component {
             configuration: "web".into(),
             after: vec!["api".into()],
             ready: Readiness::Output("frontend ready".into()),
+            timeout: None,
         },
     ];
     ide.set_run_secret("shop-api-key", Some(SECRET.into()))

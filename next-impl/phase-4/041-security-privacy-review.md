@@ -86,3 +86,7 @@ Approved by the owner on 2026-12-10 (Phase 3A; /docs/docs/roadmap/phase-3a.md; s
 ## Amendment 2026-12-11: unified UI integration
 
 Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. The review covers the unified-UI surfaces added in Phase 4: notification actions, contributed tool windows and settings pages, database credentials entry, Search Everywhere over indexes.
+
+## Amendment 2026-12-11: run configuration secrets (ADR 0063)
+
+Approved by the owner with ADR 0063. The review verifies, before production acceptance: secret storage permissions on Linux, Windows and macOS (credential store from Phase 3 036, private-file fallback); that secret values never appear in logs, previews, diagnostics, notifications or shared configuration files, at any length; and that a compound's Stop ends only processes its session owns.

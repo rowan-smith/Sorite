@@ -456,11 +456,13 @@ fn a_compound_starts_in_order_waits_for_readiness_and_stops_only_its_own_runs() 
             configuration: "api".into(),
             after: Vec::new(),
             ready: Readiness::Output("Now listening".into()),
+            timeout: None,
         },
         Component {
             configuration: "web".into(),
             after: vec!["api".into()],
             ready: Readiness::Started,
+            timeout: None,
         },
     ];
     for c in [api, web, both] {
@@ -520,16 +522,19 @@ fn a_failing_component_shows_partial_failure_and_cancels_what_waits_for_it() {
             configuration: "migrate".into(),
             after: Vec::new(),
             ready: Readiness::Exited,
+            timeout: None,
         },
         Component {
             configuration: "api".into(),
             after: vec!["migrate".into()],
             ready: Readiness::Started,
+            timeout: None,
         },
         Component {
             configuration: "docs".into(),
             after: Vec::new(),
             ready: Readiness::Started,
+            timeout: None,
         },
     ];
     for c in [
@@ -652,4 +657,142 @@ fn toolbar_commands_match_the_methods_and_agents_cannot_run_them() {
         assert!(ide.execute_command_as(&agent, id, None).is_err(), "{id}");
     }
     assert_eq!(ide.run_sessions().len(), 2, "nothing started");
+}
+
+#[test]
+fn a_custom_command_runs_in_its_own_folder_of_a_multi_root_workspace() {
+    let f = fixture(None);
+    let mut ide = trusted(&f);
+    // A second folder, trusted, with its own shared file.
+    let second = f.root.parent().unwrap().join("tools");
+    fs::create_dir_all(second.join(".sorite")).unwrap();
+    // A shared program is a name on PATH or a path inside its folder.
+    let exe = format!("bin/fake{}", std::env::consts::EXE_SUFFIX);
+    fs::create_dir_all(second.join("bin")).unwrap();
+    fs::copy(fake_proc(), second.join(&exe)).unwrap();
+    let program = toml::Value::String(exe);
+    fs::write(
+        second.join(".sorite/run.toml"),
+        format!(
+            "version = 1\n[[configuration]]\nid = \"lint\"\nname = \"Lint\"\ntype = \"custom\"\nprogram = {program}\nargs = [\"args\"]\n"
+        ),
+    )
+    .unwrap();
+    ide.add_roots(vec![second.clone()]).unwrap();
+    wait_until(&mut ide, "the second folder", |ide| {
+        !ide.roots_pending() && ide.run_configuration("lint").is_some()
+    });
+    let id = ide
+        .roots()
+        .iter()
+        .find(|r| r.root() == second)
+        .unwrap()
+        .id();
+    ide.set_root_permission(id, ide_core::trust::Permission::WorkspaceExecution, true)
+        .unwrap();
+    // Its own file's folder, and the folder a private one names by label.
+    let label = ide
+        .roots()
+        .iter()
+        .find(|r| r.root() == second)
+        .unwrap()
+        .label()
+        .to_owned();
+    let mut named = fake("named", &["args"]);
+    named.root = Some(label);
+    ide.save_run_configuration(named, Scope::Private, None)
+        .unwrap();
+    for config in ["lint", "named"] {
+        let session = ide.start_run_configuration(config, RunMode::Run).unwrap();
+        wait_until(&mut ide, "the run", |ide| {
+            ide.run_session(&session).unwrap().is_finished()
+        });
+        let run = ide.run_session(&session).unwrap().components[0].runs[0];
+        let out = ide
+            .task_output(run, ide_core::languages::provider::OutputStream::Stdout)
+            .unwrap();
+        assert!(
+            out.lines().next() == Some(&format!("cwd:{}", second.display())),
+            "{config}: {out}"
+        );
+    }
+}
+
+#[test]
+fn a_component_that_never_becomes_ready_fails_after_its_timeout_and_is_stopped() {
+    let f = fixture(None);
+    let mut ide = trusted(&f);
+    let mut both = RunConfiguration::new("both", "Both", RunKind::Compound);
+    both.components = vec![
+        Component {
+            configuration: "api".into(),
+            after: Vec::new(),
+            ready: Readiness::Output("Now listening".into()),
+            timeout: Some(1),
+        },
+        Component {
+            configuration: "web".into(),
+            after: vec!["api".into()],
+            ready: Readiness::Started,
+            timeout: None,
+        },
+    ];
+    for c in [fake("api", &["sleep"]), fake("web", &["sleep"]), both] {
+        ide.save_run_configuration(c, Scope::Private, None).unwrap();
+    }
+    let preview = ide.run_configuration_preview("both", RunMode::Run).unwrap();
+    assert_eq!(
+        preview.components[0].ready_within,
+        Some(Duration::from_secs(1))
+    );
+    assert_eq!(
+        preview.components[1].ready_within, None,
+        "started needs no wait"
+    );
+    let session = ide.start_run_configuration("both", RunMode::Run).unwrap();
+    wait_until(&mut ide, "the timeout", |ide| {
+        ide.run_session(&session).unwrap().is_finished()
+    });
+    let states = states(&ide, &session);
+    assert!(
+        matches!(&states[0], ComponentState::Failed(why) if why.contains("not ready within 1 s")),
+        "{states:?}"
+    );
+    assert_eq!(states[1], ComponentState::Cancelled);
+    let run = ide.run_session(&session).unwrap().components[0].runs[0];
+    wait_until(&mut ide, "the API to be stopped", |ide| {
+        ide.task_run(run).is_some_and(|v| v.state.is_finished())
+    });
+
+    // Out-of-range timeouts are refused at the edit boundary.
+    let mut bad = ide.run_configuration("both").unwrap().config.clone();
+    bad.components[0].timeout = Some(0);
+    assert!(
+        ide.save_run_configuration(bad, Scope::Private, Some("both"))
+            .is_err()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn the_secrets_file_is_private_and_is_made_private_again_when_it_was_not() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture(None);
+    let mut ide = open(&f);
+    ide.set_run_secret("db", Some("hunter22".into())).unwrap();
+    let path = ConfigPaths::at(&f.config).run_secrets();
+    let mode = |p: &std::path::Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&path), 0o600);
+    drop(ide);
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+    let ide = open(&f);
+    assert_eq!(mode(&path), 0o600, "made private on load");
+    let issues = ide.run_configuration_file_issues();
+    assert!(
+        issues
+            .iter()
+            .any(|(p, i)| *p == path && i.severity == Severity::Warning),
+        "{issues:?}"
+    );
+    assert_eq!(ide.run_secret_names(), ["db"]);
 }

@@ -232,6 +232,29 @@ pub struct Component {
     pub after: Vec<String>,
     #[serde(default)]
     pub ready: Readiness,
+    /// Seconds it may take to become ready by an `output` or `exited`
+    /// rule before it fails and is stopped (default
+    /// [`DEFAULT_READY_TIMEOUT_SECS`], at most [`MAX_READY_TIMEOUT_SECS`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout: Option<u64>,
+}
+
+/// How long a component may take to become ready by default.
+pub const DEFAULT_READY_TIMEOUT_SECS: u64 = 300;
+/// The longest readiness timeout a component may set.
+pub const MAX_READY_TIMEOUT_SECS: u64 = 3600;
+
+impl Component {
+    /// The time it may take to become ready; `None` for rules that cannot
+    /// wait (started, delay).
+    pub fn ready_within(&self) -> Option<std::time::Duration> {
+        match self.ready {
+            Readiness::Output(_) | Readiness::Exited => Some(std::time::Duration::from_secs(
+                self.timeout.unwrap_or(DEFAULT_READY_TIMEOUT_SECS),
+            )),
+            Readiness::Started | Readiness::Delay(_) => None,
+        }
+    }
 }
 
 /// One configuration as written in a file.
@@ -1069,6 +1092,14 @@ pub fn check(config: &RunConfiguration, scope: Scope) -> Vec<Issue> {
                 ));
             }
             for c in &config.components {
+                if c.timeout
+                    .is_some_and(|t| t == 0 || t > MAX_READY_TIMEOUT_SECS)
+                {
+                    issues.push(Issue::error(
+                        Some(id),
+                        format!("a readiness timeout is 1 to {MAX_READY_TIMEOUT_SECS} seconds"),
+                    ));
+                }
                 if let Readiness::Delay(ms) = c.ready
                     && ms > 60_000
                 {
@@ -1362,12 +1393,14 @@ toolchain = "/usr/bin/dotnet"
             configuration: "missing".into(),
             after: Vec::new(),
             ready: Readiness::Started,
+            timeout: None,
         });
         let mut nested = RunConfiguration::new("outer", "Outer", RunKind::Compound);
         nested.components.push(Component {
             configuration: "both".into(),
             after: Vec::new(),
             ready: Readiness::Exited,
+            timeout: None,
         });
         file.configurations.push(nested);
         let entries = combine(

@@ -80,3 +80,7 @@ Resource monitor; lifecycle owners; ide-process session trees.
 ## Amendment 2026-12-10: platform foundations
 
 Approved by the owner on 2026-12-10 (Phase 3A; /docs/docs/roadmap/phase-3a.md; specification /docs/docs/architecture/platform/). Uses the supervised-service policy (PF-011) and the per-origin accounting of the registries. Language-service memory and background resource coordination are investigated here and in the neighbouring packages on their own evidence; Phase 3A set no targets for them.
+
+## Amendment 2026-12-11: task limit (ADR 0063, amendment 5)
+
+Approved by the owner with ADR 0063. Phase 3 018 raised the number of tasks that run at once from 2 to 4 so a compound backend and frontend can run beside a build. The owner keeps 4 provisionally: review it here with the process-tree accounting, as a governed budget rather than a permanent architectural constant.

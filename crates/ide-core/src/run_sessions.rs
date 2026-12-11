@@ -70,6 +70,8 @@ pub struct PreviewComponent {
     /// Components it waits for, and when it counts as ready.
     pub after: Vec<String>,
     pub ready: Readiness,
+    /// How long it may take to become ready before it fails and is stopped.
+    pub ready_within: Option<Duration>,
     /// Things the preview could not settle (shown, not refused).
     pub notes: Vec<String>,
 }
@@ -123,6 +125,8 @@ pub struct ComponentRun {
     pub debugger: bool,
     pub after: Vec<String>,
     pub ready: Readiness,
+    /// How long it may take to become ready (output and exited rules).
+    pub ready_within: Option<Duration>,
     /// Task runs it owns, oldest first (steps before, build, the program).
     pub runs: Vec<RunId>,
     /// The debug session it owns.
@@ -172,6 +176,26 @@ impl RunSession {
 /// Mask for secret values in previews.
 const MASK: &str = "••••••";
 
+/// The readiness rule in words, for a failure message.
+fn ready_rule(ready: &Readiness) -> String {
+    match ready {
+        Readiness::Started => "started".into(),
+        Readiness::Exited => "waiting for it to exit".into(),
+        Readiness::Output(text) => format!("waiting for output `{text}`"),
+        Readiness::Delay(ms) => format!("{ms} ms after it started"),
+    }
+}
+
+/// One component as planned: the configuration (platform applied), what
+/// it waits for, when it is ready and whether it is debugged.
+struct Planned {
+    config: RunConfiguration,
+    after: Vec<String>,
+    ready: Readiness,
+    ready_within: Option<Duration>,
+    debugger: bool,
+}
+
 impl Ide {
     // ---- preview --------------------------------------------------------------
 
@@ -180,7 +204,14 @@ impl Ide {
     pub fn run_configuration_preview(&self, id: &str, mode: RunMode) -> Result<RunPreview, String> {
         let components = self.plan_components(id, mode)?;
         let mut out = Vec::new();
-        for (config, after, ready, debugger) in components {
+        for Planned {
+            config,
+            after,
+            ready,
+            ready_within,
+            debugger,
+        } in components
+        {
             let mut notes = Vec::new();
             let toolchain = match &config.toolchain {
                 Some(req) => match self.run_toolchain(req) {
@@ -227,6 +258,7 @@ impl Ide {
                 toolchain,
                 after,
                 ready,
+                ready_within,
                 notes,
             });
         }
@@ -291,17 +323,18 @@ impl Ide {
             mode,
             components: components
                 .into_iter()
-                .map(|(config, after, ready, debugger)| ComponentRun {
-                    configuration: config.id.clone(),
-                    name: config.name.clone(),
+                .map(|p| ComponentRun {
+                    configuration: p.config.id.clone(),
+                    name: p.config.name.clone(),
                     state: ComponentState::Waiting,
-                    debugger,
-                    after,
-                    ready,
+                    debugger: p.debugger,
+                    after: p.after,
+                    ready: p.ready,
+                    ready_within: p.ready_within,
                     runs: Vec::new(),
                     debug: None,
                     started: None,
-                    config,
+                    config: p.config,
                 })
                 .collect(),
             stopping: false,
@@ -409,8 +442,9 @@ impl Ide {
             .iter()
             .flat_map(|s| &s.components)
             .filter(|c| c.state == ComponentState::Started)
-            .filter_map(|c| match c.ready {
-                Readiness::Delay(ms) => c.started.map(|t| t + Duration::from_millis(ms)),
+            .filter_map(|c| match (&c.ready, c.ready_within) {
+                (Readiness::Delay(ms), _) => c.started.map(|t| t + Duration::from_millis(*ms)),
+                (_, Some(within)) => c.started.map(|t| t + within),
                 _ => None,
             })
             .min()
@@ -451,11 +485,7 @@ impl Ide {
     /// The components to start for `id` in `mode`, in start order, each
     /// with what it waits for, its readiness and whether it is debugged.
     #[allow(clippy::type_complexity)]
-    fn plan_components(
-        &self,
-        id: &str,
-        mode: RunMode,
-    ) -> Result<Vec<(RunConfiguration, Vec<String>, Readiness, bool)>, String> {
+    fn plan_components(&self, id: &str, mode: RunMode) -> Result<Vec<Planned>, String> {
         let entry = self
             .run_configuration(id)
             .ok_or_else(|| format!("no configuration `{id}`"))?;
@@ -482,12 +512,13 @@ impl Ide {
         };
         if config.kind != RunKind::Compound {
             usable(&config)?;
-            return Ok(vec![(
+            return Ok(vec![Planned {
                 config,
-                Vec::new(),
-                Readiness::Started,
-                mode == RunMode::Debug,
-            )]);
+                after: Vec::new(),
+                ready: Readiness::Started,
+                ready_within: None,
+                debugger: mode == RunMode::Debug,
+            }]);
         }
         let order = crate::runconfig::component_order(&config)
             .ok_or("the components wait for each other in a loop")?;
@@ -508,21 +539,22 @@ impl Ide {
             if !debugger && !child.kind.runnable() {
                 return Err(format!("{} can only be debugged", child.name));
             }
-            out.push((
-                child,
-                component.after.clone(),
-                component.ready.clone(),
+            out.push(Planned {
+                ready_within: component.ready_within(),
+                config: child,
+                after: component.after.clone(),
+                ready: component.ready.clone(),
                 debugger,
-            ));
+            });
         }
-        let lasting = out.iter().filter(|c| c.2 != Readiness::Exited).count();
+        let lasting = out.iter().filter(|c| c.ready != Readiness::Exited).count();
         if lasting > self.max_running_tasks() {
             return Err(format!(
                 "{lasting} components keep running, but only {} tasks run at once",
                 self.max_running_tasks()
             ));
         }
-        let debugged = out.iter().filter(|c| c.3).count();
+        let debugged = out.iter().filter(|c| c.debugger).count();
         if debugged > 1 {
             return Err(format!(
                 "{debugged} components would be debugged at once; one debug session at a time until 019"
@@ -594,18 +626,15 @@ impl Ide {
             }
         }
         // Relative to the folder the task runs in: the project's folder
-        // for a project's task, the first folder for a custom command.
+        // for a project's task, the configuration's folder for a custom command.
         let cwd = config.cwd.clone().map(PathBuf::from);
         let label = format!("{} ({})", config.name, config.id);
         let id = TaskId(format!("run:{}", config.id));
         if config.kind == RunKind::Custom {
+            // Runs in `folder` (the configuration's own folder, or the one
+            // its `root` names): see `run_task_config_in`.
+            let _ = folder;
             let program = config.program.clone().ok_or("no program")?;
-            if self.workspace().is_some_and(|w| w.root() != folder) {
-                return Err(format!(
-                    "{}: a custom command runs in the first folder; move it to that folder's file",
-                    config.name
-                ));
-            }
             return Ok(TaskConfig {
                 id,
                 label,
@@ -674,9 +703,9 @@ impl Ide {
 
     /// A step before a component: a task id from the task list, or a
     /// configuration id run as a task.
-    fn before_task(&self, step: &str) -> Result<TaskConfig, String> {
+    fn before_task(&self, step: &str) -> Result<(TaskConfig, Option<PathBuf>), String> {
         if let Some(task) = self.task_configs().iter().find(|t| t.id.0 == step) {
-            return Ok(task.clone());
+            return Ok((task.clone(), None));
         }
         let entry = self
             .run_configuration(step)
@@ -688,7 +717,7 @@ impl Ide {
             return Err(format!("`{step}` cannot run as a step before"));
         }
         let folder = self.configuration_folder(&config)?;
-        self.task_for(&config, &folder)
+        Ok((self.task_for(&config, &folder)?, Some(folder)))
     }
 
     // ---- the state machine -----------------------------------------------------
@@ -736,7 +765,7 @@ impl Ide {
     fn start_before(&mut self, c: &mut ComponentRun, step: usize) {
         let result = self
             .before_task(&c.config.before[step])
-            .and_then(|task| self.run_task_config(task));
+            .and_then(|(task, folder)| self.run_task_config_in(task, folder.as_deref()));
         match result {
             Ok(run) => {
                 c.runs.push(run);
@@ -751,7 +780,7 @@ impl Ide {
             let folder = self.configuration_folder(&c.config)?;
             if !c.debugger {
                 let task = self.task_for(&c.config, &folder)?;
-                c.runs.push(self.run_task_config(task)?);
+                c.runs.push(self.run_task_config_in(task, Some(&folder))?);
                 c.state = ComponentState::Started;
                 c.started = Some(Instant::now());
                 return Ok(());
@@ -885,6 +914,16 @@ impl Ide {
                         };
                         if ready {
                             c.state = ComponentState::Ready;
+                        } else if let (Some(within), Some(started)) = (c.ready_within, c.started)
+                            && started.elapsed() >= within
+                        {
+                            // Bounded: stop what it started and say why.
+                            self.cancel_task(run);
+                            c.state = ComponentState::Failed(format!(
+                                "not ready within {} s ({})",
+                                within.as_secs(),
+                                ready_rule(&c.ready)
+                            ));
                         }
                     }
                     _ => {}
@@ -951,7 +990,7 @@ impl Ide {
                 Err(e) => Some(e),
                 Ok(components) => components
                     .iter()
-                    .find_map(|(config, ..)| self.check_component_start(config).err()),
+                    .find_map(|p| self.check_component_start(&p.config).err()),
             }
         };
         Some(crate::run_configs::RunSelection {
