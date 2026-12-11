@@ -128,13 +128,13 @@ pub fn frames(h: &mut Harness<'static, AxiomApp>, n: usize) {
 }
 
 pub fn active_file(app: &AxiomApp) -> Option<PathBuf> {
-    app.active
+    app.active()
         .and_then(|d| app.ide.document(d))
         .map(|d| d.path.clone())
 }
 
 pub fn active_text(app: &AxiomApp) -> String {
-    app.active
+    app.active()
         .and_then(|d| app.ide.document(d))
         .map(|d| d.text.text())
         .unwrap_or_default()
@@ -345,7 +345,7 @@ mod tests {
         drag(&mut h, from, to, 4, Modifiers::NONE);
         frames(&mut h, 2);
         let app = h.state();
-        let sel = app.ide.document(app.active.unwrap()).unwrap().selection;
+        let sel = app.ide.document(app.active().unwrap()).unwrap().selection;
         assert_eq!((sel.anchor.min(sel.head), sel.anchor.max(sel.head)), (0, 3));
     }
 

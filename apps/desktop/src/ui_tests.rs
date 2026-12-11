@@ -72,14 +72,14 @@ fn frames(h: &mut Harness<'static, AxiomApp>, n: usize) {
 }
 
 fn active_text(app: &AxiomApp) -> String {
-    app.active
+    app.active()
         .and_then(|d| app.ide.document(d))
         .map(|d| d.text.text())
         .unwrap_or_default()
 }
 
 fn active_path(app: &AxiomApp) -> Option<PathBuf> {
-    app.active
+    app.active()
         .and_then(|d| app.ide.document(d))
         .map(|d| d.path.clone())
 }
@@ -153,7 +153,7 @@ fn editing_workflows_through_the_real_ui() {
     frames(&mut h, 2);
     {
         let app = h.state();
-        let doc = app.ide.document(app.active.unwrap()).unwrap();
+        let doc = app.ide.document(app.active().unwrap()).unwrap();
         assert_eq!(doc.text.slice_to_string(doc.selection.range()), "old");
     }
     h.key_press_modifiers(Modifiers::COMMAND, Key::H);
@@ -186,7 +186,7 @@ fn editing_workflows_through_the_real_ui() {
     frames(&mut h, 2);
     {
         let app = h.state();
-        let doc = app.ide.document(app.active.unwrap()).unwrap();
+        let doc = app.ide.document(app.active().unwrap()).unwrap();
         assert_eq!(doc.text.char_to_position(doc.selection.head).line, 2);
     }
 
@@ -342,7 +342,7 @@ fn fake_server() -> PathBuf {
 }
 
 fn caret(app: &AxiomApp) -> (usize, usize) {
-    let doc = app.ide.document(app.active.unwrap()).unwrap();
+    let doc = app.ide.document(app.active().unwrap()).unwrap();
     let p = doc.text.char_to_position(doc.selection.head);
     (p.line, p.column)
 }
@@ -382,7 +382,7 @@ fn semantic_features_through_the_real_ui() {
     open_from_explorer(&mut h, &f, "src/main.rs");
     wait_until(&mut h, "the language server", |app| {
         matches!(
-            app.ide.language_status(app.active.unwrap()).semantic,
+            app.ide.language_status(app.active().unwrap()).semantic,
             ide_core::SemanticStatus::Service {
                 state: ide_core::languages::lsp::ServiceState::Running,
                 ..
@@ -490,7 +490,7 @@ fn semantic_features_through_the_real_ui() {
     assert!(
         h.state()
             .ide
-            .document(h.state().active.unwrap())
+            .document(h.state().active().unwrap())
             .unwrap()
             .is_dirty()
     );
@@ -625,7 +625,7 @@ fn debugging_through_the_debug_panel_and_gutter() {
     let mut h = launch(&f);
     h.state_mut().ide.set_workspace_trust(true).unwrap();
     h.state_mut().open_path(&program);
-    wait_until(&mut h, "the file", |app| app.active.is_some());
+    wait_until(&mut h, "the file", |app| app.active().is_some());
     // F9 sets a breakpoint on the caret's line (line 1).
     h.key_press(Key::F9);
     frames(&mut h, 2);
@@ -725,7 +725,7 @@ fn a_prediction_is_shown_while_paused_and_hidden_on_resume() {
     let mut h = launch(&f);
     h.state_mut().ide.set_workspace_trust(true).unwrap();
     h.state_mut().open_path(&program);
-    wait_until(&mut h, "the file", |app| app.active.is_some());
+    wait_until(&mut h, "the file", |app| app.active().is_some());
     h.state_mut().ide.toggle_breakpoint(&program, 2).unwrap();
     // The fake adapter reports one local, `line`, as debugpy would.
     let plan = LaunchPlan {
@@ -926,11 +926,12 @@ fn the_terminal_runs_the_shell_in_the_folder() {
     h.key_press_modifiers(Modifiers::COMMAND, Key::P);
     frames(&mut h, 2);
     assert!(h.state().dialog.is_none());
+    assert!(h.state().shell.palette.is_none(), "no quick open");
     // Ctrl+1 returns to the editor (none open: focus just leaves).
     h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::U);
     frames(&mut h, 2);
     assert!(
-        h.state().tasks.open,
+        h.state().shell_view_shown("tasks"),
         "shortcuts with Shift still reach the app"
     );
     // Revoking trust closes it.
@@ -1170,7 +1171,7 @@ fn chat_previews_exactly_streams_cancels_retries_and_links_only_real_files() {
         app.ide.workspace().is_some()
     });
     open_from_explorer(&mut h, &f, "src/main.rs");
-    let doc = h.state().active.unwrap();
+    let doc = h.state().active().unwrap();
     h.state_mut().ide.select_all(doc);
     command(&mut h, ids::AI_CHAT);
     frames(&mut h, 2);
@@ -1326,7 +1327,7 @@ fn ai_edit_proposals_are_reviewed_partially_or_fully_and_undone_together() {
         app.ide.workspace().is_some()
     });
     open_from_explorer(&mut h, &f, "src/main.rs");
-    let doc = h.state().active.unwrap();
+    let doc = h.state().active().unwrap();
     let original = active_text(h.state());
 
     // Accept only the new file: the main.rs edit is left out.
@@ -1464,10 +1465,10 @@ fn ghost_text_needs_the_opt_in_yields_to_completion_and_is_invalidated() {
     });
     h.state_mut().ide.set_workspace_trust(true).unwrap();
     open_from_explorer(&mut h, &f, "src/main.rs");
-    let doc = h.state().active.unwrap();
+    let doc = h.state().active().unwrap();
     wait_until(&mut h, "the language server", |app| {
         matches!(
-            app.ide.language_status(app.active.unwrap()).semantic,
+            app.ide.language_status(app.active().unwrap()).semantic,
             ide_core::SemanticStatus::Service {
                 state: ide_core::languages::lsp::ServiceState::Running,
                 ..
@@ -1837,7 +1838,7 @@ fn keyboard_hover_is_not_replaced_by_a_resting_pointer() {
     open_from_explorer(&mut h, &f, "src/main.rs");
     wait_until(&mut h, "the language server", |app| {
         matches!(
-            app.ide.language_status(app.active.unwrap()).semantic,
+            app.ide.language_status(app.active().unwrap()).semantic,
             ide_core::SemanticStatus::Service {
                 state: ide_core::languages::lsp::ServiceState::Running,
                 ..
@@ -1853,7 +1854,7 @@ fn keyboard_hover_is_not_replaced_by_a_resting_pointer() {
         app.ide.hover().is_some_and(|x| x.text.contains("fn other"))
     });
     // The caret on `helper` (line 4), then Show Hover from the keyboard.
-    let doc = h.state().active.unwrap();
+    let doc = h.state().active().unwrap();
     let at = active_text(h.state()).find("helper(1)").unwrap() + 2;
     h.state_mut()
         .ide

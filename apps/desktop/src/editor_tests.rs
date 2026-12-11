@@ -50,7 +50,7 @@ fn editor_in(
 }
 
 fn doc_id(h: &Harness<'static, AxiomApp>) -> ide_core::documents::DocumentId {
-    h.state().active.unwrap()
+    h.state().active().unwrap()
 }
 
 fn caret(h: &mut Harness<'static, AxiomApp>, at: usize) {
@@ -238,9 +238,32 @@ fn several_carets_type_as_one_undo_step() {
 #[test]
 fn split_panes_show_one_document_and_keep_their_own_carets() {
     let (_dir, mut h) = editor_with("one\ntwo\nthree\n", "");
-    h.get_by_label("Split").click();
+    // Split Editor opens the document in a second editor group.
+    h.state_mut().run_shell_command("view.splitEditor");
     frames(&mut h, 2);
     assert_eq!(h.get_all_by_role(Role::MultilineTextInput).count(), 2);
+    assert_eq!(h.state().shell.groups.groups.len(), 2);
+    assert_eq!(h.state().shell.groups.active, 1, "the new group has focus");
+    // A click in the first pane makes its group the active one.
+    let b = h
+        .get_all_by_role(Role::MultilineTextInput)
+        .next()
+        .unwrap()
+        .accesskit_node()
+        .bounding_box()
+        .unwrap();
+    let at = egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
+    h.event(egui::Event::PointerMoved(at));
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+    }
+    frames(&mut h, 2);
+    assert_eq!(h.state().shell.groups.active, 0);
     let paints = h.state().editor.paints;
     frames(&mut h, 1);
     assert_eq!(
@@ -276,9 +299,16 @@ fn split_panes_show_one_document_and_keep_their_own_carets() {
             "zz\n"
         );
     }
-    // Back to one pane: one scene a frame.
-    h.get_by_label("Split").click();
+    // Closing the tab in the first group leaves one pane: one scene a
+    // frame.
+    assert_eq!(h.state().shell.groups.active, 0);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::W);
     frames(&mut h, 2);
+    assert_eq!(h.state().shell.groups.groups.len(), 1);
+    assert!(
+        h.state().ide.document(id).is_some(),
+        "still open in the first"
+    );
     let paints = h.state().editor.paints;
     frames(&mut h, 1);
     assert_eq!(h.state().editor.paints - paints, 1);
@@ -678,12 +708,12 @@ fn shortcuts_follow_the_focused_widget() {
     // The palette opens from a text field.
     h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::P);
     frames(&mut h, 2);
-    assert!(matches!(h.state().dialog, Some(super::Dialog::Palette(_))));
+    assert!(h.state().shell.palette.is_some(), "the palette is open");
     // A dialog owns the keyboard: Save does nothing while it is open.
     let saves = h.state().ide.document(doc_id(&h)).unwrap().text.text();
     h.key_press_modifiers(Modifiers::COMMAND, Key::S);
     frames(&mut h, 2);
-    assert!(matches!(h.state().dialog, Some(super::Dialog::Palette(_))));
+    assert!(h.state().shell.palette.is_some(), "the palette is open");
     assert_eq!(
         h.state().ide.document(doc_id(&h)).unwrap().text.text(),
         saves

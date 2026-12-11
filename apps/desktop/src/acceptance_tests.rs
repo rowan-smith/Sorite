@@ -200,7 +200,7 @@ fn undo_to(h: &mut H, original: &str) {
 
 fn save(h: &mut H) {
     h.key_press_modifiers(Modifiers::COMMAND, Key::S);
-    let doc = h.state().active.unwrap();
+    let doc = h.state().active().unwrap();
     wait_for(h, "the save", STEP, |app| {
         !app.ide.document(doc).unwrap().is_dirty()
     });
@@ -208,7 +208,7 @@ fn save(h: &mut H) {
 
 fn service_running(app: &AxiomApp) -> bool {
     use ide_core::languages::lsp::ServiceState;
-    let status = app.ide.language_status(app.active.unwrap()).semantic;
+    let status = app.ide.language_status(app.active().unwrap()).semantic;
     if let ide_core::SemanticStatus::Service {
         state: ServiceState::Failed { message },
         ..
@@ -626,7 +626,7 @@ fn language_acceptance(lang: &'static Lang) {
     // ---- Diagnostics: a type error, listed and navigable ----------------
     type_after(&mut h, lang.error_after, lang.error_text);
     let error_line = lang.error_after; // zero-based index of the new line
-    let doc = h.state().active.unwrap();
+    let doc = h.state().active().unwrap();
     // Saved, as rust-analyzer reports compiler errors from `cargo check`
     // on save.
     save(&mut h);
@@ -1315,15 +1315,15 @@ fn the_mixed_workspace_through_the_desktop_app() {
     open(&mut h, &rust_lib);
     wait_for(&mut h, "rust-analyzer", SLOW, service_running);
     assert_eq!(h.state().ide.services_spawned(), 1);
-    let rust_doc = h.state().active.unwrap();
+    let rust_doc = h.state().active().unwrap();
     open(&mut h, &py_lib);
     wait_for(&mut h, "Pyright", SLOW, service_running);
     assert_eq!(h.state().ide.services_spawned(), 2);
-    let py_doc = h.state().active.unwrap();
+    let py_doc = h.state().active().unwrap();
     open(&mut h, &cs_lib);
     wait_for(&mut h, "csharp-ls", SLOW, service_running);
     assert_eq!(h.state().ide.services_spawned(), 3);
-    let cs_doc = h.state().active.unwrap();
+    let cs_doc = h.state().active().unwrap();
     // Text and configuration have no server.
     open(&mut h, &f.root.join("docs/notes.md"));
     open(&mut h, &f.root.join("settings.json"));
@@ -1477,7 +1477,7 @@ fn the_mixed_workspace_through_the_desktop_app() {
     assert_eq!(h.state().ide.services_spawned(), spawned + 1);
 
     // ---- The agent works across languages, within its limits -----------
-    if h.state().tasks.open {
+    if h.state().shell_view_shown("tasks") {
         command(&mut h, ids::TOGGLE_TASKS);
     }
     command(&mut h, ids::AI_AGENT);
@@ -1559,7 +1559,7 @@ fn the_mixed_workspace_through_the_desktop_app() {
 
     // ---- An AI outage leaves editing and language features alone --------
     open(&mut h, &py_lib);
-    let doc = h.state().active.unwrap();
+    let doc = h.state().active().unwrap();
     caret_on(&mut h, PYTHON.classify - 1, "classify");
     command(&mut h, ids::AI_EXPLAIN_SYMBOL);
     send_preview(&mut h);

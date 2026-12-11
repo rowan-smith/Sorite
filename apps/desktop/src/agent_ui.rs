@@ -217,6 +217,9 @@ fn panel(
 impl AxiomApp {
     pub(super) fn toggle_agent(&mut self) {
         self.agent.open = !self.agent.open;
+        if self.agent.open {
+            self.show_view("ai");
+        }
     }
 
     pub(super) fn agent_panel(&mut self, ui: &mut egui::Ui) {

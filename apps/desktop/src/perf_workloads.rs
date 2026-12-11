@@ -542,7 +542,7 @@ impl AxiomApp {
     }
 
     fn diagnostics_of_active(&self) -> usize {
-        self.active
+        self.active()
             .and_then(|d| self.ide.document(d))
             .map_or(0, |d| d.diagnostics.len())
     }
@@ -585,7 +585,7 @@ impl AxiomApp {
             w.finished = true;
             return;
         };
-        let active_before = self.active;
+        let active_before = self.active();
         let diagnostics_before = self.diagnostics_of_active();
         let mut error = None;
         match &op.action {
@@ -609,9 +609,11 @@ impl AxiomApp {
                 Some(full) => self.open_file(&full),
                 None => error = Some("no workspace".to_owned()),
             },
-            Action::NextTab => self.cycle_tab(true),
+            Action::NextTab => {
+                self.run_shell_command(ide_core::commands::ids::NEXT_TAB);
+            }
             Action::CaretDown(lines) => {
-                if let Some(id) = self.active
+                if let Some(id) = self.active()
                     && let Some(doc) = self.ide.document(id)
                 {
                     let line = doc.text.char_to_line(doc.selection.head) + lines;
@@ -622,7 +624,7 @@ impl AxiomApp {
                 }
             }
             Action::CaretToEnd => {
-                if let Some(id) = self.active
+                if let Some(id) = self.active()
                     && let Some(doc) = self.ide.document(id)
                 {
                     let end = doc.text.len_chars();
@@ -631,16 +633,14 @@ impl AxiomApp {
                 }
             }
             Action::Type(text) => {
-                if let Some(id) = self.active {
+                if let Some(id) = self.active() {
                     self.ide.edit(id, EditCommand::Type((*text).into()));
                     self.views.entry(id).or_default().scroll_to_caret = true;
                 }
             }
             Action::NewTerminal => self.new_terminal(),
             Action::ShowChat => {
-                if !self.chat.open {
-                    self.toggle_chat();
-                }
+                self.show_view("ai");
             }
             Action::TerminalWrite(text) => {
                 match self.terminal.active.and_then(|id| self.ide.terminal(id)) {
@@ -653,7 +653,7 @@ impl AxiomApp {
                 }
             }
             Action::ExplainLine2 => {
-                if let Some(id) = self.active
+                if let Some(id) = self.active()
                     && let Some(doc) = self.ide.document(id)
                 {
                     let from = doc.text.line_to_char(1);
@@ -662,10 +662,12 @@ impl AxiomApp {
                 }
                 self.ai_command(AiCommand::ExplainSelection);
             }
-            Action::ActivateTab(i) => match self.tabs.get(*i) {
-                Some(id) => self.show_document(*id),
-                None => error = Some(format!("no tab {i}")),
-            },
+            Action::ActivateTab(i) => {
+                match self.shell.groups.active_group().tabs.get(*i).copied() {
+                    Some(id) => self.show_document(id),
+                    None => error = Some(format!("no tab {i}")),
+                }
+            }
             Action::SwitchFolder(name) => {
                 match self
                     .ide
@@ -677,15 +679,15 @@ impl AxiomApp {
                 }
             }
             Action::CloseActive => {
-                if let Some(id) = self.active {
+                if let Some(id) = self.active() {
                     self.close_document(id, true);
                 }
             }
             Action::Split => {
-                self.split = true;
+                self.run_shell_command("view.splitEditor");
             }
             Action::Carets(lines) => {
-                if let Some(id) = self.active
+                if let Some(id) = self.active()
                     && let Some(doc) = self.ide.document(id)
                 {
                     let last = doc.text.len_lines().saturating_sub(1);
@@ -704,7 +706,7 @@ impl AxiomApp {
                 }
             }
             Action::ViewType(text) => {
-                if let Some(id) = self.active {
+                if let Some(id) = self.active() {
                     let v = self.views.entry(id).or_default();
                     v.scripted
                         .push(ide_editor_view::Action::Text((*text).into()));
@@ -736,15 +738,15 @@ impl AxiomApp {
             Until::Elapsed(d) => running.applied.elapsed() >= *d,
             Until::Active(path) => {
                 let want = self.relative(path);
-                self.active
+                self.active()
                     .and_then(|d| self.ide.document(d))
                     .is_some_and(|d| Some(&d.path) == want.as_ref())
             }
-            Until::OtherTab => self.active != running.active_before,
+            Until::OtherTab => self.active() != running.active_before,
             Until::NotActive(path) => {
                 let gone = self.relative(path);
                 !self
-                    .active
+                    .active()
                     .and_then(|d| self.ide.document(d))
                     .is_some_and(|d| Some(&d.path) == gone.as_ref())
             }
@@ -761,7 +763,7 @@ impl AxiomApp {
             Until::AnswerShows(text) => self.ai.chat.turns.iter().any(|t| t.text.contains(text)),
             Until::PreviewOpen => matches!(self.dialog, Some(Dialog::AiPreview { .. })),
             Until::MoreDiagnostics(n) => {
-                self.active.is_some()
+                self.active().is_some()
                     && self.diagnostics_of_active() >= running.diagnostics_before + n
             }
         }
