@@ -111,7 +111,7 @@ pub fn tool_window_header<R>(
         egui::vec2(ui.available_width(), height),
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
-            ui.strong(title.to_uppercase());
+            ui.strong(title);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), toolbar)
                 .inner
         },

@@ -164,7 +164,7 @@ fn page() -> String {
         s,
         "\n## Spacing, type, shape and motion\n\n| Token | Value |\n|---|---|\n\
          | spacing `xs` / `s` / `m` / `l` / `xl` | {} / {} / {} / {} / {} |\n\
-         | type `ui` (interface text) | {} |\n| type `small` | {} |\n| type `heading` | {} |\n\
+         | type `ui` (interface text) | {} |\n| type `small` | {} |\n| type `heading` | {} |\n| type `brand` (the wordmark) | {} |\n\
          | type `line_height` (multiple of the size) | {} |\n\
          | shape `border` | {} |\n| shape `radius` (buttons, inputs, tabs) | {} |\n\
          | shape `radius_large` (menus, dialogs) | {} |\n| shape `focus_ring` | {} |\n\
@@ -181,6 +181,7 @@ fn page() -> String {
         ty.ui,
         ty.small,
         ty.heading,
+        ty.brand,
         ty.line_height,
         sh.border,
         sh.radius,

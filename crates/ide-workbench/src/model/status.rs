@@ -4,6 +4,7 @@
 //! status bar, `languageStatus.ts` and `repositorySummary`; the host only
 //! draws the entries and runs their command when clicked.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use ide_core::contracts::wire::ExecutionTarget;
@@ -56,6 +57,88 @@ pub fn entries(ide: &Ide, active: Option<DocumentId>) -> Vec<Entry> {
         .collect();
     entries.extend(file_format(ide, active));
     entries
+}
+
+/// Items off the bar until the person shows them: the Git item repeats
+/// the toolbar's branch selector (UI-008 owner decision).
+pub const HIDDEN_BY_DEFAULT: &[&str] = &["sorite.status.vcs"];
+
+/// Items that are always shown: trust is never hidden by layout (U21,
+/// ADR 0062 rule 5 and the tokens' rule for trust chrome).
+pub const ALWAYS_SHOWN: &[&str] = &["sorite.status.trust"];
+
+/// Layout option key (`WorkbenchLayout::options`, per workspace) holding
+/// `shown` or `hidden` for an item the person changed.
+pub fn option_key(id: &str) -> String {
+    format!("status.{id}")
+}
+
+/// Whether the bar shows `id` with these layout options.
+pub fn visible(id: &str, options: &BTreeMap<String, String>) -> bool {
+    if ALWAYS_SHOWN.contains(&id) {
+        return true;
+    }
+    match options.get(&option_key(id)).map(String::as_str) {
+        Some("shown") => true,
+        Some("hidden") => false,
+        _ => !HIDDEN_BY_DEFAULT.contains(&id),
+    }
+}
+
+/// Show or hide `id`: back to no option when that is the default, so
+/// the layout keeps only what the person changed.
+pub fn set_visible(id: &str, shown: bool, options: &mut BTreeMap<String, String>) {
+    if ALWAYS_SHOWN.contains(&id) {
+        return;
+    }
+    let key = option_key(id);
+    if shown == !HIDDEN_BY_DEFAULT.contains(&id) {
+        options.remove(&key);
+    } else {
+        options.insert(key, if shown { "shown" } else { "hidden" }.into());
+    }
+}
+
+/// The items a person can show or hide, with their names, in the
+/// registry's order: the built-in items the bar knows how to draw,
+/// except the ones that are always shown.
+pub fn choices(ide: &Ide) -> Vec<(String, &'static str)> {
+    let mut items: Vec<_> = ide.presentation().status_items().iter().collect();
+    items.sort_by(|a, b| (a.side, a.priority, &a.id).cmp(&(b.side, b.priority, &b.id)));
+    items
+        .into_iter()
+        .filter(|i| i.text == StatusText::BuiltIn && !ALWAYS_SHOWN.contains(&i.id.as_str()))
+        .filter_map(|i| title(&i.id).map(|t| (i.id.clone(), t)))
+        .collect()
+}
+
+/// The name of a built-in item in the bar's menu.
+pub fn title(id: &str) -> Option<&'static str> {
+    Some(match id {
+        "sorite.status.trust" => "Workspace Trust",
+        "sorite.status.sharing" => "AI Sharing",
+        "sorite.status.profile" => "Profile",
+        "sorite.status.vcs" => "Version Control Status",
+        "sorite.status.caret" => "Cursor Position",
+        "sorite.status.language" => "Language",
+        "sorite.status.language_service" => "Language Server",
+        "sorite.status.generated" => "Generated File",
+        "sorite.status.editing" => "Indentation",
+        "sorite.status.schema" => "Schema",
+        "sorite.status.sync" => "Remote Sync",
+        _ => return None,
+    })
+}
+
+/// [`entries`] without the items the layout hides.
+pub fn shown_entries(
+    ide: &Ide,
+    active: Option<DocumentId>,
+    options: &BTreeMap<String, String>,
+) -> Vec<Entry> {
+    let mut e = entries(ide, active);
+    e.retain(|e| visible(&e.id, options));
+    e
 }
 
 /// Encoding and line endings of the active file (U17), last on the right.
@@ -486,6 +569,31 @@ mod tests {
 
     fn ids(entries: &[Entry]) -> Vec<&str> {
         entries.iter().map(|e| e.id.as_str()).collect()
+    }
+
+    #[test]
+    fn the_git_item_is_off_by_default_and_trust_is_always_on() {
+        let mut options = BTreeMap::new();
+        assert!(!visible("sorite.status.vcs", &options));
+        assert!(visible("sorite.status.caret", &options));
+        set_visible("sorite.status.vcs", true, &mut options);
+        assert!(visible("sorite.status.vcs", &options));
+        set_visible("sorite.status.caret", false, &mut options);
+        assert!(!visible("sorite.status.caret", &options));
+        // Back to the defaults leaves no option behind.
+        set_visible("sorite.status.vcs", false, &mut options);
+        set_visible("sorite.status.caret", true, &mut options);
+        assert!(options.is_empty(), "{options:?}");
+        // Trust cannot be hidden, by the menu or by a hand-edited layout.
+        set_visible("sorite.status.trust", false, &mut options);
+        assert!(options.is_empty());
+        options.insert(option_key("sorite.status.trust"), "hidden".into());
+        assert!(visible("sorite.status.trust", &options));
+        let (ide, dir) = ide("choices");
+        let ids: Vec<_> = choices(&ide).into_iter().map(|(id, _)| id).collect();
+        assert!(ids.contains(&"sorite.status.vcs".to_string()));
+        assert!(!ids.contains(&"sorite.status.trust".to_string()));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -1087,8 +1087,14 @@ fn the_branch_selector_follows_the_repository() {
         assert!(Instant::now() < deadline, "the selector shows {shown:?}");
         std::thread::sleep(Duration::from_millis(20));
     }
-    // The status bar reads the same repository view.
-    h.get_by_label_contains("feature");
+    // The status bar's Git item is off by default (the toolbar shows the
+    // branch); shown from the bar's menu, it reads the same repository view.
+    assert!(h.query_by_label_contains("Git feature").is_none());
+    h.state_mut().shell.change_layout(|l| {
+        ide_workbench::model::status::set_visible("sorite.status.vcs", true, &mut l.options)
+    });
+    frames(&mut h, 2);
+    h.get_by_label_contains("Git feature");
 
     command(&mut h, "vcs.branches");
     frames(&mut h, 2);

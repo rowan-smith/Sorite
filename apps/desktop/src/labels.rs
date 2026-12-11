@@ -21,6 +21,10 @@ pub struct Labels {
     atlas: present::Atlas,
     /// Labels laid out since start (a hidden shell lays out none).
     pub laid: u64,
+    /// Text at the `small` type size (breadcrumbs), with its own cache and
+    /// atlas; made the first time it is asked for.
+    small: Option<Box<Labels>>,
+    is_small: bool,
 }
 
 impl std::fmt::Debug for Labels {
@@ -36,8 +40,16 @@ impl Labels {
     /// Start of a frame: follow the interface text size and scale, and age
     /// the layout cache.
     pub fn begin_frame(&mut self, ctx: &egui::Context) {
+        if let Some(small) = self.small.as_mut() {
+            small.begin_frame(ctx);
+        }
         let ppp = ctx.pixels_per_point();
-        let points = ctx.global_style().text_styles[&egui::TextStyle::Button].size;
+        let mut points = ctx.global_style().text_styles[&egui::TextStyle::Button].size;
+        if self.is_small {
+            // The interface size scaled as the tokens scale `ui` to `small`.
+            let t = crate::style::tokens(ctx).text;
+            points *= t.small / t.ui;
+        }
         let px = (points * ppp).round().max(1.0);
         let style = Style {
             family: FAMILY.into(),
@@ -68,6 +80,19 @@ impl Labels {
         self.laid += 1;
         let ppp = ctx.pixels_per_point();
         shared.label(text, color.to_srgba_unmultiplied(), max_width * ppp)
+    }
+
+    /// The labels at the `small` type size: lay out and paint a small
+    /// label through this, not through `self`.
+    pub fn small(&mut self, ctx: &egui::Context) -> &mut Labels {
+        self.small.get_or_insert_with(|| {
+            let mut small = Box::new(Labels {
+                is_small: true,
+                ..Labels::default()
+            });
+            small.begin_frame(ctx);
+            small
+        })
     }
 
     /// Size of a laid-out label in points.
