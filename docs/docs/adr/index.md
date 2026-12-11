@@ -75,6 +75,9 @@ Since the Phase 3 013E checkpoint (2026-12-10) every ADR listed here is accepted
 | [0061](./0061-managed-tool-installations.md) | Managed tool installations: catalogue, verification, consent | Accepted 2026-12-10 |
 | [0063](./0063-run-configurations.md) | Run configurations owned by the core, stored shared, private and secret | Accepted 2026-12-11 with amendments |
 | [0066](./0066-debug-adapter-transports-and-child-sessions.md) | Debug adapters as loopback servers, through language servers, and their child sessions | Accepted 2026-12-11 with amendments |
+| [0067](./0067-services-contribution-contracts.md) | Services contribution contracts: lazy resource trees, actions, details, streams, metrics | Accepted 2026-12-11 with amendments |
+| [0068](./0068-service-connections-and-privileged-service-permissions.md) | Service connections and effect-based service permissions (Inspect, Operate, Destroy, Execute) | Accepted 2026-12-11 with amendments |
+| [0069](./0069-hosting-first-party-executable-providers.md) | Interim hosting of a first-party executable provider before a runtime exists | Accepted 2026-12-11 with amendments (interim; no runtime selected) |
 
 ## Template
 
