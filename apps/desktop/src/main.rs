@@ -18,6 +18,7 @@ mod macos_menu;
 mod prediction_ui;
 mod present;
 mod renderer;
+mod structure_ui;
 mod style;
 mod tasks_ui;
 mod workflows;

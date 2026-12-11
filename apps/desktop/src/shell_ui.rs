@@ -48,6 +48,7 @@ pub(super) const NATIVE_VIEWS: &[&str] = &[
     "terminal",
     "output",
     "notifications",
+    "outline",
 ];
 
 /// A tab being dragged: its group and document.
@@ -537,6 +538,7 @@ impl AxiomApp {
             "output" => self.output_view(ui),
             "history" => self.history_view(ui),
             "notifications" => self.notifications_view(ui),
+            "outline" => self.structure_view(ui),
             _ => {
                 ui.weak("This view is not available in the native workbench yet.");
             }
@@ -719,6 +721,42 @@ impl AxiomApp {
         {
             let dir = first.root().to_path_buf();
             self.ask_name(kind, dir);
+        }
+    }
+
+    /// The Structure tool window: the active editor's outline, the symbol
+    /// at the caret selected while "Follow caret" is on.
+    fn structure_view(&mut self, ui: &mut egui::Ui) {
+        use ide_workbench::model::structure::Go;
+        let doc = self.active();
+        let caret = doc
+            .and_then(|d| self.ide.document(d))
+            .map(|d| d.selection.head);
+        let outline = doc.and_then(|d| {
+            self.views
+                .get(&d)
+                .and_then(|v| v.semantic().outline(&self.ide, d))
+        });
+        let go = crate::structure_ui::show(
+            ui,
+            &mut self.structure,
+            &mut self.labels,
+            outline.as_ref(),
+            caret,
+        );
+        if let (Some(doc), Some(Go::Reveal { range, focus })) = (doc, go) {
+            self.ide.set_selection(
+                doc,
+                ide_core::text::Selection {
+                    anchor: range.start,
+                    head: range.end,
+                },
+            );
+            let view = self.views.entry(doc).or_default();
+            view.scroll_to_caret = true;
+            if focus {
+                view.request_focus = true;
+            }
         }
     }
 

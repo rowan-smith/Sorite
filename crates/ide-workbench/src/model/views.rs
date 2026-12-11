@@ -72,10 +72,10 @@ pub const VIEWS: &[ViewDef] = &[
     view("explorer", "Project", Dock::Left, true),
     view("search", "Search", Dock::Left, true),
     view("history", "Local History", Dock::Left, false),
-    view("outline", "Outline", Dock::Left, false),
     view("toolchains", "Development Environment", Dock::Left, false),
     view("ai", "AI Assistant", Dock::Right, true),
     view("notifications", "Notifications", Dock::Right, true),
+    view("outline", "Structure", Dock::Right, true),
     view("preview", "Markdown Preview", Dock::Right, false),
     view("problems", "Problems", Dock::Bottom, true),
     view("debug", "Debug", Dock::Bottom, true),
@@ -469,11 +469,11 @@ mod tests {
         let l = base();
         assert_eq!(
             ids(views_in(&l, Dock::Left, &all)),
-            ["explorer", "search", "history", "outline", "toolchains"]
+            ["explorer", "search", "history", "toolchains"]
         );
         assert_eq!(
             ids(views_in(&l, Dock::Right, &all)),
-            ["ai", "notifications", "preview"]
+            ["ai", "notifications", "outline", "preview"]
         );
         assert_eq!(
             ids(views_in(&l, Dock::Bottom, &|id| id != "terminal")),
@@ -533,7 +533,7 @@ mod tests {
         assert!(reorder_view(&mut l, "search", -1, &all));
         assert_eq!(
             ids(views_in(&l, Dock::Left, &all)),
-            ["search", "explorer", "history", "outline", "toolchains"]
+            ["search", "explorer", "history", "toolchains"]
         );
         assert!(reorder_view(&mut l, "output", -1, &all));
         assert_eq!(
@@ -623,11 +623,11 @@ mod tests {
         let b = activity_bars(&l, &all);
         assert_eq!(ids(b.left), ["explorer", "search"]);
         assert_eq!(ids(b.bottom), ["problems", "debug", "tasks", "terminal"]);
-        assert_eq!(ids(b.right), ["ai", "notifications"]);
+        assert_eq!(ids(b.right), ["ai", "notifications", "outline"]);
         // Views not built natively yet are absent, not disabled.
         let b = activity_bars(&l, &|id| id != "debug" && id != "ai");
         assert_eq!(ids(b.bottom), ["problems", "tasks", "terminal"]);
-        assert_eq!(ids(b.right), ["notifications"]);
+        assert_eq!(ids(b.right), ["notifications", "outline"]);
     }
 
     #[test]
