@@ -129,6 +129,11 @@ fn the_rails_are_reachable_from_the_keyboard() {
             .is_selected(),
         Some(true)
     );
+    // Opening Search puts the keyboard in its field (NF-015).
+    assert_eq!(focused_label(&h).as_deref(), Some("Search in files"));
+    // Enter on the rail button again collapses the side bar.
+    h.get_by_role_and_label(Role::Tab, "Search").focus();
+    frames(&mut h, 2);
     press(&mut h, Modifiers::NONE, Key::Enter);
     frames(&mut h, 2);
     assert!(!h.state().shell.layout().sidebar_visible, "collapsed");

@@ -505,8 +505,19 @@ impl AxiomApp {
 
     fn view_action(&mut self, action: ViewAction, avail: &dyn Fn(&str) -> bool) {
         match action {
-            ViewAction::Toggle(id) => self.shell.toggle_view(id, avail),
-            ViewAction::Show(id) => self.shell.show_view(id),
+            ViewAction::Toggle(id) => {
+                self.shell.toggle_view(id, avail);
+                // Opening Search puts the keyboard in its field.
+                if id == "search" && self.shell_view_shown(id) {
+                    self.search.focus = true;
+                }
+            }
+            ViewAction::Show(id) => {
+                self.shell.show_view(id);
+                if id == "search" {
+                    self.search.focus = true;
+                }
+            }
             ViewAction::Move(id, dock) => self.shell.move_view(id, dock),
             ViewAction::Reorder(id, delta) => self.shell.reorder_view(id, delta, avail),
             ViewAction::Hide(id) => self.hide_view(id),

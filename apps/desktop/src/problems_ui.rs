@@ -277,6 +277,9 @@ pub fn show(
                 }
             }
         });
+    if click.is_some() {
+        ui.ctx().request_repaint();
+    }
     if let Some(row) = click {
         match row {
             Row::Problem { .. } => {
