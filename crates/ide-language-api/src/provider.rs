@@ -31,6 +31,14 @@ use crate::task::{TaskAction, TaskPlan};
 /// version 3 added prediction ([`LanguageProvider::predict`]).
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
+/// The contract a language provider registration names in its
+/// [`ide_contracts::ProviderHeader`] (PF-011).
+pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
+
+/// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
+pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 0);
+
 /// Stable, qualified provider name: `publisher.extension/local-name`, e.g.
 /// `axiom.rust/project`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -129,6 +137,9 @@ pub enum ProviderError {
     Invalid(String),
     #[error("{0}")]
     Failed(String),
+    /// A registration the host's contract version refuses.
+    #[error("{0}")]
+    Contract(ide_contracts::ContractError),
 }
 
 impl ProviderError {
@@ -417,6 +428,11 @@ pub struct LaunchPlan {
 /// it lists in [`LanguageProvider::roles`].
 pub trait LanguageProvider: Send + Sync + fmt::Debug {
     fn id(&self) -> &ProviderId;
+
+    /// The provider contract version this provider was written for.
+    fn contract(&self) -> ide_contracts::ContractVersion {
+        PROVIDER_CONTRACT
+    }
 
     fn roles(&self) -> &[ProviderRole];
 

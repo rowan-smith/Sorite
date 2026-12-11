@@ -391,3 +391,75 @@ fn cancel_tokens_share_one_flag_with_the_platform_token() {
     let back: ide_contracts::CancelToken = CancelToken::new().into();
     assert!(!back.is_cancelled());
 }
+
+#[derive(Debug)]
+struct Newer {
+    id: ProviderId,
+    contract: ide_contracts::ContractVersion,
+}
+
+impl LanguageProvider for Newer {
+    fn id(&self) -> &ProviderId {
+        &self.id
+    }
+    fn roles(&self) -> &[ProviderRole] {
+        &[ProviderRole::Project]
+    }
+    fn contract(&self) -> ide_contracts::ContractVersion {
+        self.contract
+    }
+}
+
+/// PF-011: every registration carries a header; one written for a
+/// contract version this build does not implement is refused with a typed
+/// error.
+#[test]
+fn registrations_carry_headers_and_unsupported_versions_are_refused() {
+    let mut registry = registry();
+    let headers = registry.headers();
+    assert_eq!(headers.len(), registry.iter().count());
+    assert!(headers.iter().all(|h| {
+        h.contract.to_string() == PROVIDER_CONTRACT_ID
+            && h.version == PROVIDER_CONTRACT
+            && h.origin == ide_contracts::Origin::BuiltIn
+            && h.target == ide_contracts::ExecutionTarget::Local
+    }));
+    assert!(
+        headers
+            .iter()
+            .any(|h| h.id.to_string() == "axiom.rust/project")
+    );
+    for (minor_or_major, contract) in [
+        (
+            "newer minor",
+            ide_contracts::ContractVersion::new(PROVIDER_CONTRACT.major, 1),
+        ),
+        (
+            "newer major",
+            ide_contracts::ContractVersion::new(PROVIDER_CONTRACT.major + 1, 0),
+        ),
+    ] {
+        let refused = registry.register(Arc::new(Newer {
+            id: ProviderId::parse("acme.lang/project").unwrap(),
+            contract,
+        }));
+        assert!(
+            matches!(&refused, Err(ProviderError::Contract(ide_contracts::ContractError::Version { offered, .. })) if *offered == contract),
+            "{minor_or_major}: {refused:?}"
+        );
+    }
+    assert!(
+        registry
+            .headers()
+            .iter()
+            .all(|h| h.id.to_string() != "acme.lang/project")
+    );
+    // An older provider is accepted.
+    registry
+        .register(Arc::new(Newer {
+            id: ProviderId::parse("acme.lang/project").unwrap(),
+            contract: ide_contracts::ContractVersion::new(PROVIDER_CONTRACT.major - 1, 0),
+        }))
+        .unwrap();
+    assert_eq!(registry.headers().len(), headers.len() + 1);
+}

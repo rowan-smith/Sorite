@@ -216,6 +216,16 @@ fn a_newer_contract_is_refused_and_a_provider_can_be_turned_off() {
     assert_eq!(registry.refused().len(), 1);
     assert_eq!(registry.refused()[0].provider, "synthetic");
     assert!(registry.refused()[0].reason.contains("contract version"));
+    assert!(matches!(
+        registry.refused()[0].error,
+        Some(ide_contracts::ContractError::Version { .. })
+    ));
+    assert!(
+        registry
+            .headers()
+            .iter()
+            .all(|h| h.id.local() != "synthetic")
+    );
     assert!(registry.provider("synthetic").is_none());
     let found = registry.discover(
         std::slice::from_ref(&depot),

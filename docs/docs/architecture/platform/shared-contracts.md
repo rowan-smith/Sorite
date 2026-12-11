@@ -36,6 +36,8 @@ Each entry records its **origin**: built in, a named extension, or an external a
 
 There is no universal provider trait ([ADR 0033](../../adr/0033-capability-and-command-contracts.md)). Each domain keeps its own trait (`LanguageProvider`, `VcsProvider`, and later test, package, profiler, database, debug-visualiser and integration providers). What they share is a small header: id, contract id and version, capabilities offered, origin, execution target.
 
+**As built (PF-011).** Every provider registry carries an `ide_contracts::ProviderHeader` (id, contract id, version, origin, target): language providers (`sorite.language.provider`), version control providers (`sorite.vcs.provider`) and toolchain probe sets (`sorite.toolchain.probes`, one per ecosystem, named `sorite.toolchains/<ecosystem>`). Each registry admits a registration through `ProviderHeader::admit`: the same contract at a version no newer than the host implements, else the typed `ContractError::Version`. `Ide::provider_headers` returns the merged list for diagnostics.
+
 A provider contract must follow the **shape rules** so it can be served from outside the process later:
 
 1. Inputs and outputs are owned, serialisable data.
@@ -83,6 +85,8 @@ The vocabulary is `ide_contracts::wire::Invalidation`. Since PF-004 the core mar
 :::info Rule for new subsystems
 A new subsystem marks invalidations where it changes observable state. It never adds a fingerprint or a version counter that a frontend compares after every job.
 :::
+
+PF-011 raised the vocabulary to version 1.1 (`INVALIDATION_VERSION`): `Toolchains` (discovery, managed installs and choices), `Output { channel }` (new lines in an output channel) and `Registry { OutputChannels }` (a channel appeared or went away).
 
 The set holds at most 256 distinct values. Identical values merge, `Document` keeps the latest revision, `VcsDiff` merges its document lists, and an overflow collapses the whole set into one `Resync` for the local target until it is drained. A consumer that pulls everything on `Resync` ends in the same state as one that saw every value (tested).
 
@@ -215,6 +219,7 @@ Accepted with ADR 0058, which has the full rules. In short: such a proposal is *
 
 - One error enum for contract calls: cancelled, timed out, denied (with the reason and what would allow it), stale, unsupported, over limit, unavailable, failed. Providers map their own errors into it; details stay in the message.
 - Errors are values (Existing rule). A contribution that fails affects only its own result. Repeated failures trip the supervision policy.
+- **Output channels** (PF-011, `ide_core::output`): bounded logs a frontend pulls by sequence number with `Ide::output_channels` and `Ide::output_since`. `notices` holds every core notice; `language/<server id>` holds a server's `window/logMessage` lines and its redacted stderr. Each channel keeps at most 2,000 entries and 512 KiB, an entry at most 2,000 bytes; at most 64 channels exist. A reader whose position was evicted is told so.
 - **Observability** is bounded and local: per origin, counts of calls, failures, time-outs, cancellations, time spent and peak memory where measurable; current activation state and why. It feeds the extension diagnostics view (P4-035), the resource monitor (Phase 3 030) and the AI audit log (Existing). No content is recorded and nothing is uploaded.
 
 ## What is deliberately absent
