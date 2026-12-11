@@ -65,18 +65,7 @@ impl LanguageIcon {
     /// An icon with `badge` (1 to [`MAX_ICON_BADGE_CHARS`] printable
     /// characters, no whitespace or control characters).
     pub fn new(badge: &str, tone: IconTone) -> Result<Self, String> {
-        let chars = badge.chars().count();
-        if chars == 0 || chars > MAX_ICON_BADGE_CHARS || badge.len() > MAX_ICON_BADGE_BYTES {
-            return Err(format!(
-                "an icon badge is 1 to {MAX_ICON_BADGE_CHARS} characters"
-            ));
-        }
-        if badge
-            .chars()
-            .any(|c| c.is_whitespace() || c.is_control() || is_invisible(c))
-        {
-            return Err("an icon badge has no spaces, control or invisible characters".into());
-        }
+        check_badge(badge)?;
         Ok(Self {
             badge: badge.to_owned(),
             tone,
@@ -90,6 +79,24 @@ impl LanguageIcon {
     pub fn tone(&self) -> IconTone {
         self.tone
     }
+}
+
+/// Check a badge: 1 to [`MAX_ICON_BADGE_CHARS`] printable characters, no
+/// whitespace, control or invisible characters.
+pub(crate) fn check_badge(badge: &str) -> Result<(), String> {
+    let chars = badge.chars().count();
+    if chars == 0 || chars > MAX_ICON_BADGE_CHARS || badge.len() > MAX_ICON_BADGE_BYTES {
+        return Err(format!(
+            "an icon badge is 1 to {MAX_ICON_BADGE_CHARS} characters"
+        ));
+    }
+    if badge
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control() || is_invisible(c))
+    {
+        return Err("an icon badge has no spaces, control or invisible characters".into());
+    }
+    Ok(())
 }
 
 /// Format characters that draw nothing or reorder text (zero-width,

@@ -559,3 +559,71 @@ fn a_lazy_provider_looks_for_git_on_first_use_only() {
     assert_eq!(calls.load(Ordering::SeqCst), 1, "looked for once");
     assert!(provider.git_resolved());
 }
+
+/// `linguist-generated` answers match `git check-attr`: deeper files win,
+/// the last matching line wins, `info/attributes` wins over all, and unset
+/// or false values say "not generated".
+#[test]
+fn generated_attributes_match_git_check_attr() {
+    let (_t, base) = temp();
+    let ws = base.join("ws");
+    repo(&ws);
+    write(
+        &ws.join(".gitattributes"),
+        "# generated code\n*.g.cs linguist-generated\ndist/** linguist-generated=true\n\
+         dist/keep.js -linguist-generated\n*.pb.go text linguist-generated eol=lf\n\
+         [attr]macro linguist-generated\n\"quoted.txt\" linguist-generated\n",
+    );
+    write(
+        &ws.join("sub/.gitattributes"),
+        "*.g.cs linguist-generated=false\nlocal.txt linguist-generated\n",
+    );
+    write(
+        &ws.join(".git/info/attributes"),
+        "forced.g.cs -linguist-generated\n",
+    );
+    let paths = [
+        "a.g.cs",
+        "sub/b.g.cs",
+        "dist/app.js",
+        "dist/keep.js",
+        "dist/deep/x.js",
+        "api.pb.go",
+        "sub/local.txt",
+        "local.txt",
+        "forced.g.cs",
+        "plain.rs",
+    ];
+    for p in paths {
+        write(&ws.join(p), "x\n");
+    }
+    let rules = provider().ignore_rules().unwrap();
+    for p in paths {
+        let out = std::process::Command::new("git")
+            .current_dir(&ws)
+            .args(["check-attr", "linguist-generated", "--", p])
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("HOME", &base)
+            .env("XDG_CONFIG_HOME", base.join(".xdg"))
+            .output()
+            .unwrap();
+        // `<path>: linguist-generated: <set|unset|unspecified|true|false>`.
+        let line = String::from_utf8_lossy(&out.stdout).trim_end().to_owned();
+        let value = line.rsplit(": ").next().unwrap();
+        let git = match value {
+            "set" | "true" => Some(true),
+            "unset" | "false" => Some(false),
+            "unspecified" => None,
+            other => panic!("{p}: {other}"),
+        };
+        assert_eq!(rules.generated(&ws.join(p)), git, "{p}: git says {line}");
+    }
+    // Editing an attributes file is seen after the change is reported.
+    write(&ws.join(".gitattributes"), "*.rs linguist-generated\n");
+    assert!(rules.file_changed(&ws.join(".gitattributes")));
+    assert_eq!(rules.generated(&ws.join("plain.rs")), Some(true));
+    // Outside any repository there is no answer.
+    let loose = base.join("loose.g.cs");
+    write(&loose, "x\n");
+    assert_eq!(rules.generated(&loose), None);
+}

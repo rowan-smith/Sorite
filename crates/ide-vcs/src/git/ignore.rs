@@ -8,6 +8,12 @@
 //! index stays tracked even when a pattern matches it. Patterns are matched
 //! by the `ignore` crate's gitignore matcher; rule files are read here,
 //! bounded, without following links. No process is started.
+//!
+//! The same matcher answers one attribute, `linguist-generated`, from
+//! `.gitattributes` files (deeper files win, the last matching line of a
+//! file wins) and `info/attributes` (which wins over them all), for
+//! appearance classification. Attribute macros and quoted patterns are
+//! not read.
 
 use std::collections::HashMap;
 use std::fs;
@@ -57,6 +63,8 @@ struct Repo {
     root: PathBuf,
     /// `info/exclude` (from the common directory for worktrees).
     info_exclude: Option<Arc<Rules>>,
+    /// `linguist-generated` lines of `info/attributes`.
+    info_generated: Option<Arc<Gitignore>>,
     /// Tracked paths, `/`-separated and relative to `root`; `None` when
     /// the index could not be read.
     index: Option<Arc<TrackedIndex>>,
@@ -94,6 +102,9 @@ struct State {
     gitignores: HashMap<PathBuf, Option<Arc<Rules>>>,
     /// Whether a folder is ignored by Git rules (before tracked status).
     dir_ignored: HashMap<PathBuf, Decision>,
+    /// `linguist-generated` lines of a folder's `.gitattributes` (`None`:
+    /// it has none).
+    generated: HashMap<PathBuf, Option<Arc<Gitignore>>>,
 }
 
 impl GitIgnore {
@@ -220,6 +231,27 @@ impl GitIgnore {
             state.gitignores.clear();
         }
         state.gitignores.insert(dir.to_path_buf(), rules.clone());
+        rules
+    }
+
+    fn generated_rules(
+        &self,
+        state: &mut State,
+        repo: &Repo,
+        dir: &Path,
+    ) -> Option<Arc<Gitignore>> {
+        if let Some(known) = state.generated.get(dir) {
+            return known.clone();
+        }
+        let real = canonicalize(dir).is_ok_and(|c| c == dir);
+        let rules = real
+            .then(|| read_generated(dir, &dir.join(".gitattributes"), repo.case_insensitive))
+            .flatten()
+            .map(Arc::new);
+        if state.generated.len() >= MAX_CACHED_DIRS {
+            state.generated.clear();
+        }
+        state.generated.insert(dir.to_path_buf(), rules.clone());
         rules
     }
 
@@ -360,11 +392,45 @@ impl IgnoreRules for GitIgnore {
         })
     }
 
+    fn generated(&self, path: &Path) -> Option<bool> {
+        let mut state = self.lock();
+        let repo = self.repo_for(&mut state, path, false)?;
+        if path == repo.root {
+            return None;
+        }
+        let answer = |m: &Gitignore| match m.matched(path, false) {
+            Match::Ignore(_) => Some(true),
+            Match::Whitelist(_) => Some(false),
+            Match::None => None,
+        };
+        if let Some(answer) = repo.info_generated.as_deref().and_then(answer) {
+            return Some(answer);
+        }
+        let mut folder = path.parent();
+        while let Some(dir) = folder {
+            if !dir.starts_with(&repo.root) {
+                break;
+            }
+            if let Some(rules) = self.generated_rules(&mut state, &repo, dir)
+                && let Some(answer) = answer(&rules)
+            {
+                return Some(answer);
+            }
+            if dir == repo.root {
+                break;
+            }
+            folder = dir.parent();
+        }
+        None
+    }
+
     fn file_changed(&self, path: &Path) -> bool {
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
         let in_git_dir = path.components().any(|c| c.as_os_str() == ".git");
         let relevant = name == ".gitignore"
-            || (in_git_dir && matches!(name, "index" | "exclude" | "config" | "HEAD"))
+            || name == ".gitattributes"
+            || (in_git_dir
+                && matches!(name, "index" | "exclude" | "attributes" | "config" | "HEAD"))
             || name == ".git";
         if relevant {
             self.invalidate();
@@ -402,12 +468,19 @@ fn open_repo(root: &Path, dot_git: &Path) -> Option<Repo> {
     };
     let info_exclude =
         read_rules(root, &common.join("info").join("exclude"), case_insensitive).map(Arc::new);
+    let info_generated = read_generated(
+        root,
+        &common.join("info").join("attributes"),
+        case_insensitive,
+    )
+    .map(Arc::new);
     let index = read_bounded(&git_dir.join("index"), MAX_INDEX_BYTES)
         .and_then(|bytes| TrackedIndex::parse(&bytes, hash_len, case_insensitive).ok())
         .map(Arc::new);
     Some(Repo {
         root: root.to_path_buf(),
         info_exclude,
+        info_generated,
         index,
         case_insensitive,
     })
@@ -430,6 +503,55 @@ fn read_rules(root: &Path, file: &Path, case_insensitive: bool) -> Option<Rules>
         file: file.to_path_buf(),
         lines,
     })
+}
+
+/// The `linguist-generated` lines of an attributes file rooted at `root`,
+/// as a matcher whose `Ignore` means generated and `Whitelist` means not
+/// (`-linguist-generated`, `linguist-generated=false` or `!` unset).
+/// `None` when the file is missing, unreadable or has no such line.
+fn read_generated(root: &Path, file: &Path, case_insensitive: bool) -> Option<Gitignore> {
+    let bytes = read_bounded(file, MAX_RULE_FILE_BYTES)?;
+    let text = String::from_utf8_lossy(&bytes);
+    let mut builder = GitignoreBuilder::new(root);
+    builder.case_insensitive(case_insensitive).ok()?;
+    let mut any = false;
+    for line in text.lines() {
+        let line = line.trim();
+        // Comments, macros, quoted patterns and negative patterns (which
+        // Git forbids in attributes files) are skipped.
+        if line.is_empty() || line.starts_with(['#', '[', '"', '!']) {
+            continue;
+        }
+        let mut parts = line.split_ascii_whitespace();
+        let Some(pattern) = parts.next() else {
+            continue;
+        };
+        let mut value = None;
+        for attr in parts {
+            value = match attr {
+                "linguist-generated" | "linguist-generated=true" => Some(true),
+                "-linguist-generated" | "!linguist-generated" | "linguist-generated=false" => {
+                    Some(false)
+                }
+                _ => value,
+            };
+        }
+        let Some(generated) = value else {
+            continue;
+        };
+        let rule = if generated {
+            pattern.to_owned()
+        } else {
+            format!("!{pattern}")
+        };
+        if builder.add_line(Some(file.to_path_buf()), &rule).is_ok() {
+            any = true;
+        }
+    }
+    if !any {
+        return None;
+    }
+    builder.build().ok()
 }
 
 /// Trailing spaces are dropped unless escaped with a backslash (as the

@@ -4,8 +4,8 @@ use super::{ContractVersion, DocumentId, ExecutionTarget, RootId};
 
 /// Version of the invalidation vocabulary. 1.1 added `Toolchains`,
 /// `Output` and `RegistryKind::OutputChannels` (PF-011); 1.2 added
-/// `Notifications` (NF-R8); 1.3 added `RunConfigurations` (Phase 3 018).
-pub const INVALIDATION_VERSION: ContractVersion = ContractVersion::new(1, 3);
+/// `Notifications` (NF-R8); 1.3 added `RunConfigurations` (Phase 3 018); 1.4 added `Appearance` (NF-R13).
+pub const INVALIDATION_VERSION: ContractVersion = ContractVersion::new(1, 4);
 
 /// Longest output channel id an `Output` value carries.
 pub const MAX_CHANNEL_ID: usize = 128;
@@ -79,6 +79,12 @@ pub enum Invalidation {
     /// Run and debug configurations, the selection or the toolbar state
     /// changed (since 1.3).
     RunConfigurations,
+    /// The appearance of one slot changed (a selection, a setting or the
+    /// built-in tables), or of every slot when `slot` is `None`: redraw
+    /// icons and colours (since 1.4).
+    Appearance {
+        slot: Option<crate::appearance::Slot>,
+    },
 }
 
 /// Which registry changed.

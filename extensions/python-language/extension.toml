@@ -17,6 +17,17 @@ api = "^0.1"
 id = "python"
 name = "Python"
 icon = { badge = "PY", tone = "blue" }
+classify = [
+  { name = "pyproject.toml", role = "build-manifest" },
+  { name = "setup.py", role = "build-manifest" },
+  { name = "poetry.lock", role = "lockfile" },
+  { name = "uv.lock", role = "lockfile" },
+  { name = "requirements.txt", role = "config" },
+  { name = "conftest.py", role = "test-fixture" },
+  { suffix = "_test.py", role = "test" },
+  { folder = "tests", role = "test" },
+  { folder = "migrations", role = "migration" },
+]
 extensions = ["py", "pyi", "pyw"]
 grammar = "python"
 provider_contract = 3
