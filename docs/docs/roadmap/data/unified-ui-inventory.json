@@ -190,6 +190,34 @@
    "package": "UI-005",
    "note": ""
   },
+  "artifact.cancel": {
+   "native": "missing",
+   "native_entry": "",
+   "place": "Editor tab (artifact view); palette",
+   "package": "Phase 3 024",
+   "note": "Phase 3 021/022: the frontend picks the artifact; the native view arrives with Phase 3 024"
+  },
+  "artifact.compare": {
+   "native": "missing",
+   "native_entry": "",
+   "place": "Editor tab (artifact view); palette",
+   "package": "Phase 3 024",
+   "note": "Phase 3 021/022: the frontend picks the artifact; the native view arrives with Phase 3 024"
+  },
+  "artifact.inspect": {
+   "native": "missing",
+   "native_entry": "",
+   "place": "Editor tab (artifact view); palette",
+   "package": "Phase 3 024",
+   "note": "Phase 3 021/022: the frontend picks the artifact; the native view arrives with Phase 3 024"
+  },
+  "artifact.showListing": {
+   "native": "missing",
+   "native_entry": "",
+   "place": "Editor tab (listing view); editor context menu",
+   "package": "Phase 3 024",
+   "note": "Phase 3 024/025: the core generates listings (`Ide::listing_kinds`, `generate_listing`); the native view comes after checkpoint B"
+  },
   "debug.pause": {
    "native": "working",
    "native_entry": "palette, application menu, key",

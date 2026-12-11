@@ -773,3 +773,75 @@ fn brackets_match_around_the_caret_and_skip_strings() {
     assert_eq!(m(9), None);
     assert_eq!(m(0), None);
 }
+
+/// NF-018 regression: bracket matching and rainbow brackets read only the
+/// syntax they need. A caret next to no bracket asks the core for none, and
+/// a rainbow block far down a file asks for its own lines and
+/// `RAINBOW_SYNTAX_LINES` before them, not its whole 20,000-character
+/// lookback (which re-highlighted hundreds of lines on every edit and
+/// doubled multi-caret typing time).
+#[test]
+fn bracket_and_rainbow_syntax_requests_stay_near_the_view() {
+    use ide_workbench::model::brackets::at_caret;
+    let line = "let s = \"(\"; // (\n";
+    let text = line.repeat(40_000);
+    let wait = |rig: &mut Rig| {
+        let until = std::time::Instant::now() + std::time::Duration::from_millis(600);
+        while std::time::Instant::now() < until {
+            rig.ide.poll(std::time::Instant::now());
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+    // A caret on `l` of line 30,000: no bracket beside it.
+    let mut rig = rig_file("bracket-syntax", "lib.rs", &text, "");
+    let caret = 30_000 * line.chars().count();
+    for _ in 0..5 {
+        assert_eq!(at_caret(&rig.ide, rig.id, caret), None);
+        wait(&mut rig);
+    }
+    assert!(
+        rig.ide.syntax_spans(rig.id, 30_000..30_001).is_empty(),
+        "a caret beside no bracket asked for the syntax around it"
+    );
+    // A rainbow block at line 30,000: its syntax request ends well after
+    // the lookback's first line (about 1,100 lines back here).
+    let mut rig = rig_file("rainbow-syntax", "lib.rs", &text, "");
+    let colours = [[0, 0, 0, 0]; doc::RAINBOW_COLOURS];
+    for _ in 0..5 {
+        let _ = doc::rainbow_spans(&rig.ide, rig.id, 30_000..30_064, &colours);
+        wait(&mut rig);
+    }
+    assert!(
+        !rig.ide.syntax_spans(rig.id, 30_000..30_001).is_empty(),
+        "the block's own lines were highlighted"
+    );
+    assert!(
+        rig.ide.syntax_spans(rig.id, 29_300..29_301).is_empty(),
+        "the whole lookback was highlighted"
+    );
+}
+
+/// NF-018 regression: a very long line is passed over by rainbow brackets
+/// (neither coloured nor counted), so an edit does not read it whole again.
+#[test]
+fn rainbow_brackets_pass_over_a_very_long_line() {
+    let long = "(".repeat(doc::RAINBOW_MAX_LINE + 1);
+    let text = format!("{{\n{long}\n  f()\n}}\n");
+    let rig = rig_file("rainbow-long", "lib.rs", &text, "");
+    let colours = [
+        [0, 0, 0, 0],
+        [1, 0, 0, 0],
+        [2, 0, 0, 0],
+        [3, 0, 0, 0],
+        [4, 0, 0, 0],
+        [5, 0, 0, 0],
+    ];
+    let spans = doc::rainbow_spans(&rig.ide, rig.id, 0..4, &colours);
+    assert!(
+        spans.iter().all(|(line, _, _)| *line != 1),
+        "the long line was coloured"
+    );
+    // `f(` on line 2 is one level in: the long line's brackets did not count.
+    let paren = spans.iter().find(|(l, r, _)| *l == 2 && r.start == 3);
+    assert_eq!(paren.map(|(_, _, c)| c[0]), Some(1));
+}
