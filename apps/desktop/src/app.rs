@@ -18,7 +18,6 @@ use ide_core::{CommandOutcome, Ide, IdeEvent, IdeOptions, Notice, OpenRequest};
 
 use crate::debug_ui::{self, DebugAction, DebugPanel, DebugTarget};
 use crate::editor_host::{self, ViewState};
-use crate::explorer::{ExplorerAction, ExplorerState};
 use crate::tasks_ui::{
     self, DraftAction, TaskDraft, TasksAction, TasksPanel, TerminalAction, TerminalPanel,
 };
@@ -72,6 +71,12 @@ enum Dialog {
     },
     ConfirmReload(DocumentId),
     ConfirmTrust,
+    /// Grant trust or sharing to one folder of a multi-root workspace.
+    ConfirmRootPermission {
+        root: ide_core::workspace::RootId,
+        folder: PathBuf,
+        permission: ide_core::trust::Permission,
+    },
     Compare {
         id: DocumentId,
         disk: String,
@@ -167,7 +172,7 @@ pub struct AxiomApp {
     views: HashMap<DocumentId, ViewState>,
     /// Fonts, layout cache and glyph atlas of the editor views.
     editor: editor_host::Host,
-    explorer: ExplorerState,
+    explorer: ide_workbench::model::explorer::Explorer,
     notices: Vec<(Notice, Instant)>,
     dialog: Option<Dialog>,
     chat: ai_ui::ChatPanel,
@@ -230,7 +235,7 @@ impl AxiomApp {
                 args.presenter.unwrap_or_default(),
                 args.caret.unwrap_or_default(),
             ),
-            explorer: ExplorerState::default(),
+            explorer: Default::default(),
             notices: Vec::new(),
             dialog: None,
             chat: ai_ui::ChatPanel::default(),
@@ -314,7 +319,7 @@ impl AxiomApp {
                 self.shell.groups = Default::default();
                 self.shell.closed.clear();
                 self.views.clear();
-                self.explorer = ExplorerState::default();
+                self.explorer = Default::default();
                 if let Some(file) = file {
                     self.open_file(&file);
                 }
@@ -1838,6 +1843,67 @@ impl AxiomApp {
                 });
                 if keep_open && !escape {
                     next = Some(Dialog::ConfirmTrust);
+                }
+            }
+            Dialog::ConfirmRootPermission {
+                root,
+                folder,
+                permission,
+            } => {
+                use ide_core::trust::Permission;
+                let shown = folder.display().to_string();
+                let (title, message, accept) = match permission {
+                    Permission::WorkspaceExecution => (
+                        "Trust this folder?",
+                        format!(
+                            "Trusting {shown} lets Sorite start its language servers, build tools, \
+                             tasks and debuggers. They run code from this folder with your permissions.\n\n\
+                             Only trust folders whose contents you trust."
+                        ),
+                        "Trust Folder",
+                    ),
+                    Permission::ExternalSharing => (
+                        "Allow sharing with external services?",
+                        format!(
+                            "AI features may then send content from {shown} to the AI providers you \
+                             configured. Each request is still shown to you first, and files excluded \
+                             in the [ai] settings are never sent."
+                        ),
+                        "Allow Sharing",
+                    ),
+                };
+                modal.show(ctx, |ui| {
+                    ui.heading(title);
+                    self.labels.show(ui, &message, ui.visuals().text_color());
+                    ui.horizontal(|ui| {
+                        // Cancel first: the default.
+                        let cancel = ui.button("Cancel");
+                        if cancel.clicked() {
+                            keep_open = false;
+                        }
+                        if ui.button(accept).clicked() {
+                            keep_open = false;
+                            // The folders may have changed while asking.
+                            if self.ide.root(root).map(|w| w.root()) == Some(folder.as_path()) {
+                                if let Err(err) =
+                                    self.ide.set_root_permission(root, permission, true)
+                                {
+                                    self.notify(Notice::Error(err));
+                                }
+                            } else {
+                                self.notify(Notice::Warning(
+                                    "The folders changed meanwhile.".into(),
+                                ));
+                            }
+                        }
+                    });
+                });
+                if keep_open && !escape {
+                    next = Some(Dialog::ConfirmRootPermission {
+                        root,
+                        folder,
+                        permission,
+                    });
                 }
             }
             Dialog::ConfirmReload(id) => {

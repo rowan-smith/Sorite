@@ -21,11 +21,12 @@ use ide_workbench::model::shell::{ShellRun, offered};
 use ide_workbench::model::status;
 use ide_workbench::model::views::{self, Dock, VIEWS};
 
-use super::{AxiomApp, ExplorerAction, NameKind};
-use crate::explorer;
+use super::{AxiomApp, NameKind};
+use crate::explorer::{self, ExplorerAction};
 use crate::labels::Labels;
 use crate::style;
 use ide_editor_view::Label;
+use ide_workbench::model::explorer::Key as TreeKey;
 
 /// Views the native workbench draws so far; the others arrive with their
 /// packages (history NF-012, outline NF-014, development environment
@@ -393,58 +394,131 @@ impl AxiomApp {
     }
 
     fn explorer_view(&mut self, ui: &mut egui::Ui) {
-        let active_path = self
-            .active()
-            .and_then(|id| self.ide.document(id))
-            .map(|d| d.path.clone());
-        let dirty: HashSet<PathBuf> = self
-            .ide
-            .documents()
-            .filter(|d| d.is_dirty())
-            .map(|d| d.path.clone())
-            .collect();
-        let Some(workspace) = self.ide.workspace_mut() else {
+        if self.ide.roots().is_empty() {
             ui.weak("Open a folder to see its files.");
             return;
-        };
-        let root = workspace.root().to_path_buf();
+        }
+        self.explorer.retain_roots(&self.ide);
+        for (root, node) in self.explorer.refresh(&self.ide) {
+            if let Err(err) = self.ide.expand_root_directory(root, node) {
+                log::debug!("directory listing deferred: {err}");
+            }
+        }
+        let roots = ide_workbench::model::explorer::root_rows(&self.ide);
+        let title = ide_workbench::model::roots::workspace_title(&roots, None);
+        let first = TreeKey::new(roots[0].id, "");
         let mut header_action = None;
         ui.horizontal(|ui| {
-            ui.strong(workspace.name().to_owned());
-            if ui.small_button("+").on_hover_text("New File…").clicked() {
+            let color = ui.visuals().strong_text_color();
+            self.labels.show(ui, &title, color);
+            let file = ui.small_button("+").on_hover_text("New File…");
+            file.widget_info(|| WidgetInfo::labeled(Role::Button, true, "New File…"));
+            if file.clicked() {
                 header_action = Some(NameKind::NewFile);
             }
-            if ui
-                .small_button("+ Folder")
-                .on_hover_text("New Folder…")
-                .clicked()
-            {
+            let folder = ui.small_button("+ Folder").on_hover_text("New Folder…");
+            folder.widget_info(|| WidgetInfo::labeled(Role::Button, true, "New Folder…"));
+            if folder.clicked() {
                 header_action = Some(NameKind::NewFolder);
             }
         });
+        let theme = self.ide.theme().clone();
+        let vcs_color = move |change: &str| match change {
+            "added" | "untracked" => style::color(theme.editor.info),
+            "deleted" | "conflicted" => style::color(theme.app.error),
+            "ignored" => style::color(theme.app.text_muted),
+            _ => style::color(theme.editor.warning),
+        };
+        let active = self.active();
         let actions = explorer::show(
             ui,
-            &workspace.tree,
+            &self.ide,
             &mut self.explorer,
-            active_path.as_deref(),
-            &dirty,
+            &mut self.labels,
+            active,
+            &vcs_color,
         );
-        if let Some(kind) = header_action {
-            self.ask_name(kind, root);
+        if let Some(kind) = header_action
+            && let Some(dir) = first.to_local(&self.ide)
+        {
+            self.ask_name(kind, dir);
         }
         for action in actions {
+            let local = |k: &TreeKey| k.to_local(&self.ide);
             match action {
-                ExplorerAction::Open(path) => self.open_file(&path),
-                ExplorerAction::Load(node) => {
-                    if let Err(err) = self.ide.expand_directory(node) {
-                        log::debug!("directory listing deferred: {err}");
+                ExplorerAction::Open(key) => {
+                    if let Some(path) = local(&key) {
+                        self.open_file(&path);
                     }
                 }
-                ExplorerAction::NewFile(dir) => self.ask_name(NameKind::NewFile, dir),
-                ExplorerAction::NewFolder(dir) => self.ask_name(NameKind::NewFolder, dir),
-                ExplorerAction::Rename(path) => self.ask_name(NameKind::Rename, path),
-                ExplorerAction::Delete(path) => self.ask_delete(path),
+                ExplorerAction::NewFile(dir) => {
+                    if let Some(p) = local(&dir) {
+                        self.ask_name(NameKind::NewFile, p);
+                    }
+                }
+                ExplorerAction::NewFolder(dir) => {
+                    if let Some(p) = local(&dir) {
+                        self.ask_name(NameKind::NewFolder, p);
+                    }
+                }
+                ExplorerAction::Rename(key) => {
+                    if let Some(p) = local(&key) {
+                        self.ask_name(NameKind::Rename, p);
+                    }
+                }
+                ExplorerAction::Delete(key) => {
+                    if let Some(p) = local(&key) {
+                        self.ask_delete(p);
+                    }
+                }
+                ExplorerAction::Root(action) => self.root_action(action),
             }
+        }
+    }
+
+    /// A workspace folder's own menu item (multi-root). Grants are
+    /// confirmed first; revocations, order and removal apply at once.
+    fn root_action(
+        &mut self,
+        action: ide_workbench::model::roots::RootAction<ide_core::workspace::RootId>,
+    ) {
+        use ide_core::trust::Permission;
+        use ide_workbench::model::roots::RootAction;
+        let result = match action {
+            RootAction::SetTrust(root, true) | RootAction::SetSharing(root, true) => {
+                let permission = if matches!(action, RootAction::SetTrust(..)) {
+                    Permission::WorkspaceExecution
+                } else {
+                    Permission::ExternalSharing
+                };
+                if let Some(reason) = self.ide.trust_unavailable_reason() {
+                    Err(reason.to_owned())
+                } else if let Some(folder) = self.ide.root(root).map(|w| w.root().to_path_buf()) {
+                    self.dialog = Some(super::Dialog::ConfirmRootPermission {
+                        root,
+                        folder,
+                        permission,
+                    });
+                    Ok(())
+                } else {
+                    Ok(())
+                }
+            }
+            RootAction::SetTrust(root, false) => {
+                self.ide
+                    .set_root_permission(root, Permission::WorkspaceExecution, false)
+            }
+            RootAction::SetSharing(root, false) => {
+                self.ide
+                    .set_root_permission(root, Permission::ExternalSharing, false)
+            }
+            RootAction::Move(root, index) => {
+                self.ide.move_root(root, index).map_err(|e| e.to_string())
+            }
+            RootAction::Remove(root) => self.ide.remove_root(root).map_err(|e| e.to_string()),
+        };
+        if let Err(err) = result {
+            self.notify(Notice::Error(err));
         }
     }
 
