@@ -22,7 +22,7 @@ Evidence for the [extension management queue](./extension-management.md) (`/next
 | EM-005A | Decoration provider contract v2 | Done |
 | EM-005B | Rainbow Brackets and Rainbow Indents | Done (native drawing: native frontend thread) |
 | EM-005C | Provider-neutral VCS change markers | Done |
-| EM-006 | Checkpoint A | Pending |
+| EM-006 | Checkpoint A | Stopped for the owner's review |
 
 ## EM-001 — Reconciliation and baseline
 
@@ -357,3 +357,63 @@ The jump is spread over owner turns of at most about 2 ms each. A first run with
 - The existing `tests/vcs_diff.rs` (Git and the synthetic provider side by side) still passes.
 - `ide-ai` tests and the `workflows.txt` fixture use the new name.
 - Commands: `cargo test -p ide-ai -p ide-vcs`, `cargo test -p ide-core --test ai --test vcs_diff --test vcs_markers --test capabilities`, `cargo check --workspace --all-targets`, `cargo clippy -D warnings` on `ide-vcs`, `ide-ai` and `ide-core`, `selection.py check-tiers` and the docs build.
+
+## EM-006 — Checkpoint A
+
+**Result:** Stage A is complete in the core and stopped for the owner's review. Phase 3 026 does not start until then.
+
+| Package | Commit | Notes |
+|---|---|---|
+| EM-001 | `2b2a2ab` | plan corrections and baseline |
+| EM-002 | `e7c5292` | manifest format 5, derived trust |
+| EM-003 | `9006b64` | categories, status, query |
+| EM-004 | `a349872` | Extensions view model; WebView not changed |
+| EM-004A | `758fb87` | extension settings model |
+| EM-005 | native frontend thread | native Extensions view, in progress there |
+| EM-005A | `a2c77f6` | decoration contract version 2 |
+| EM-005B | `7d442a1` | Rainbow Brackets and Rainbow Indents; native drawing by the native frontend thread |
+| EM-005C | `93fccd4` | provider-neutral VCS change markers |
+| EM-006 | `fe3ecf2` and this section | session-host fix, baseline additions |
+
+### Measurements against the EM-001 baseline
+
+Same machine class as EM-001 (Linux x86_64 VM, 4 vCPUs, kernel 6.18, Xvfb with software rendering), release builds of `93fccd4` plus the baseline additions. Advisory. macOS and Windows were not measured.
+
+| Measurement | EM-001 | Now |
+|---|---|---|
+| New session and open the corpus, median / p95 ms | 4.8 / 9.5 and 4.7 / 6.3 | 4.9 / 8.7 and 4.7 / 4.9 |
+| First file of each language until active, median ms | 0.40 to 0.65 | 0.37 to 0.70 |
+| First version control action, ms | 1.8 and 1.6 | 1.7 and 1.6 |
+| Disable / enable `sorite.python`, median ms | 1.3 to 1.6 / 1.3 to 1.4 | 1.3 to 1.5 / 1.3 to 1.4 |
+| 100 enable and disable cycles, total ms | 345 and 314 | 251, 246 and 263 |
+| Extensions view open / filter, median ms | not available | 0.015 / 0.007 |
+| Core memory, corpus and a file per language, PSS MiB | 46.1 and 45.7 | 46.8, 47.4 and 46.2 |
+| Core memory after 100 cycles | unchanged | unchanged |
+| Idle CPU over 10 s | 0.02 s | 0.01 s |
+| App cold start, first frame (page cache dropped) | 244 and 221 ms | 174 and 191 ms |
+| App warm start, first frame, 4 runs | 131 to 150 ms | 100 to 125 ms |
+| App idle PSS after 10 s | 117.6 and 117.8 MiB | 112.8 and 112.9 MiB |
+| App idle PSS with both rainbow extensions on | not available | 113.1 and 113.0 MiB |
+
+- The app is the egui fallback, as at EM-001. Its start and memory improved between the two measurements, but Stage A is not the cause that was measured: the branch also took native frontend merges in between. No improvement is claimed for Stage A.
+- Core memory moved within run-to-run variation (about 1 MiB). The bundled extension count went from 9 to 11.
+- Enabling both rainbow extensions adds no measurable idle memory. The decoration costs are in the EM-005B section.
+- Deactivation latency, first-use activation and workspace switching stay as at EM-001, because Stage A changed none of those paths. They change in Stage B (EM-007 to EM-012).
+
+### For the owner
+
+1. **The WebView's Extensions view was not changed** (EM-004). The WebView is frozen, so its Extensions dialog keeps reading the registry records directly. The native Extensions view (EM-005) uses the core view model.
+2. **Gaps carried to Stage B.** Disabled language extensions' artifact and listing providers stay registered (EM-008, EM-011). `Ide::toolchains_activate_all` probes every ecosystem, including disabled ones, and an ecosystem activated before a disable stays active (EM-008, EM-011). There is no per-provider VCS disable before EM-008 and EM-009.
+3. **Text, not syntax spans** (EM-005A). Decoration providers scan text with their own lexical rules, because syntax highlighting is windowed and asynchronous. This departs from ADR 0073 decision 5 as written. Known lexical limits: JavaScript regular expression literals and C++ raw strings are read as code.
+4. **Owner thread, bounded** (EM-005A, EM-005B). Checkpoint filling runs on the owner thread, at most 8 192 lines and about 2 ms a turn. There is no worker thread.
+5. **High contrast.** No high-contrast colour theme is bundled, so the "high-contrast themes define the nesting roles" clause has nothing to apply to yet.
+6. **Active scope is off by default** (EM-005B), as the specification says. A blank line shows the guides of the line above it.
+7. **WebView transitional exception** (EM-005B). The WebView's TypeScript rainbow brackets stay, gated by the extension's enablement through the deprecated `editor.rainbow_brackets` alias. They are not maintained, and are removed at NF-028. The session host does not send computed decorations.
+8. **Native work outstanding** (native frontend thread): the EM-005 Extensions view, drawing of the computed decoration kinds with `rainbow_spans` retired, and the NF-023 appearance page.
+9. **Push CI was red** on `a2c77f6` to `93fccd4`. The WebView session host is outside the Cargo workspace and did not compile after `DecorationKind::Computed` was added. Fixed in `fe3ecf2`. Lesson: check `apps/desktop-web/session-host` whenever a public core enum changes.
+
+### CI {#em-006-ci}
+
+Extended CI with dev builds on `fe3ecf2`, [run 48884143696](https://github.com/rowan-smith/Sorite/actions/runs/48884143696): **all jobs passed**. That covers Rust on Linux, macOS and Windows; the WebView candidate on Linux, macOS and Windows; real toolchains; .NET SDK 10 and 11; the unsafe boundary check; licences and advisories; and the documentation build. The manual "Real tools" matrix was skipped, as it always is on dispatch. The push run on the same commit ([48884144235](https://github.com/rowan-smith/Sorite/actions/runs/48884144235)) also passed. This is CI-runner evidence, not physical hardware.
+
+Dev builds (run artifacts, not releases): `sorite-web-experimental-x86_64-unknown-linux-gnu`, `-x86_64-apple-darwin`, `-aarch64-apple-darwin` and `-x86_64-pc-windows-msvc`, on the run page above.
