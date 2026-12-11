@@ -378,3 +378,33 @@ fn a_source_program_is_debugged_with_its_arguments_and_attach_waits_for_the_debu
         .unwrap_err();
     assert!(err.contains("not supported"), "{err}");
 }
+
+#[test]
+fn two_variants_of_one_target_keep_their_own_arguments() {
+    let mut f = fixture();
+    let project = project_of(&f.ide, "apia");
+    for (id, port) in [("dev", "5000"), ("staging", "6000")] {
+        let mut config = RunConfiguration::new(id, id, RunKind::Launch);
+        config.project = Some(project.clone());
+        config.target = Some("app".into());
+        config.args = vec!["--port".into(), port.into()];
+        f.ide
+            .save_run_configuration(config, Scope::Private, None)
+            .unwrap();
+    }
+    for (id, port) in [("staging", "6000"), ("dev", "5000")] {
+        f.ide.select_run_configuration(id).unwrap();
+        let session = f.ide.start_run_configuration(id, RunMode::Run).unwrap();
+        wait(&mut f.ide, "the run", |ide| {
+            ide.run_session(&session).unwrap().is_finished()
+        });
+        let out = stdout(&f.ide, &session);
+        assert!(out.contains(&format!("arg:--port\narg:{port}")), "{out}");
+        assert_eq!(
+            f.ide
+                .selected_run_configuration()
+                .map(|e| e.config.id.as_str()),
+            Some(id)
+        );
+    }
+}

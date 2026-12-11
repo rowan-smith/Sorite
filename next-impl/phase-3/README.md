@@ -38,7 +38,6 @@ For every package from 013D on: shared vocabulary comes from `ide-contracts` onc
 - 002 — Multi-root workspace ownership and trust (depends 001)
 - 003 — Shared filesystem monitoring, exclusions and incremental search (depends 002)
 - 004 — Local history and extended document transactions (depends 002, 003)
-- 018 — Persistent run/debug profiles and global execution toolbar (depends 005, 011, 014, 015, 016, 017)
 - 019 — Advanced shared debugger (depends 005, 014, 015, 016, 017, 018)
 - 020 — Predictive debugging across six ecosystems (depends 017, 019)
 - 021 — Shared compiled artifact inspection and virtual documents (depends 005, 012, 014, 015, 016, 017)
