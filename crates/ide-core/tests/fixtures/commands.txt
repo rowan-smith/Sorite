@@ -69,6 +69,9 @@ run.stop | Stop | Run | Some("stop") | Some("Ctrl+F2") | [Workspace] | [Palette,
 run.rerun | Rerun | Run | Some("refresh") | Some("Ctrl+Shift+F5") | [Workspace, Trusted] | [Palette, MainMenu, Toolbar] | Trusted | ["sorite.language.tasks"] | refused(no workspace is open) | refused(ws is restricted; trust it to run its tools)
 run.editConfigurations | Edit Run Configurations… | Run | Some("settings") | None | [Workspace] | [Palette, MainMenu, Toolbar] | None | [] | frontend | frontend
 run.selectConfiguration | Select Run Configuration… | Run | None | None | [Workspace] | [Palette, MainMenu, Toolbar] | None | [] | frontend | frontend
+artifact.inspect | Inspect Artifact | View | None | None | [Workspace] | [Palette, MainMenu, ExplorerContext] | None | [] | frontend | frontend
+artifact.compare | Compare Artifacts… | View | None | None | [Workspace] | [Palette, MainMenu] | None | [] | frontend | frontend
+artifact.cancel | Cancel Artifact Inspection | View | None | None | [] | [Palette, MainMenu] | None | [] | refused(nothing is being inspected) | refused(nothing is being inspected)
 view.focusEditor | Focus Editor | View | None | Some("Ctrl+1") | [] | [Palette, MainMenu] | None | [] | frontend | frontend
 ai.explainSelection | AI: Explain Selection | AI | Some("sparkle") | None | [Editor, Selection] | [Palette, MainMenu, EditorContext] | None | [] | frontend | frontend
 ai.toggleChat | AI: Toggle Chat | AI | Some("sparkle") | Some("Ctrl+Shift+I") | [] | [Palette, MainMenu] | None | [] | frontend | frontend

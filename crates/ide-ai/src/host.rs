@@ -47,6 +47,13 @@ pub enum ContextRequest {
     /// test targets) and the tasks the providers offer. Names only; no
     /// file contents.
     Projects,
+    /// An inspected compiled artifact (Phase 3 021): its summary, or one
+    /// of its read-only virtual documents labelled with how the text came
+    /// to be (original, decompiled, disassembled, generated).
+    Artifact {
+        artifact: u64,
+        document: Option<String>,
+    },
 }
 
 /// Context returned by the host, as data.
@@ -75,7 +82,7 @@ pub struct ContextSourceInfo {
 /// Ids of the context sources this crate can ask for, with the priority a
 /// host without a registry uses (attachments, then nearby code, then
 /// related information, then search results).
-pub const STANDARD_CONTEXT_SOURCES: [ContextSourceInfo; 11] = [
+pub const STANDARD_CONTEXT_SOURCES: [ContextSourceInfo; 12] = [
     ContextSourceInfo {
         id: std::borrow::Cow::Borrowed("sorite.context.file"),
         priority: 0,
@@ -117,6 +124,10 @@ pub const STANDARD_CONTEXT_SOURCES: [ContextSourceInfo; 11] = [
         priority: 2,
     },
     ContextSourceInfo {
+        id: std::borrow::Cow::Borrowed("sorite.context.artifact"),
+        priority: 2,
+    },
+    ContextSourceInfo {
         id: std::borrow::Cow::Borrowed("sorite.context.search"),
         priority: 3,
     },
@@ -137,6 +148,7 @@ impl ContextRequest {
             ContextRequest::GitChanges => "sorite.context.vcs_changes",
             ContextRequest::TaskResult { .. } => "sorite.context.task_result",
             ContextRequest::Projects => "sorite.context.projects",
+            ContextRequest::Artifact { .. } => "sorite.context.artifact",
         }
     }
 
@@ -167,6 +179,10 @@ impl ContextRequest {
             ContextRequest::GitChanges => "uncommitted changes".into(),
             ContextRequest::TaskResult { run } => format!("task run {run}"),
             ContextRequest::Projects => "the project graph".into(),
+            ContextRequest::Artifact { artifact, document } => match document {
+                Some(key) => format!("artifact {artifact} document {key}"),
+                None => format!("artifact {artifact}"),
+            },
         }
     }
 }

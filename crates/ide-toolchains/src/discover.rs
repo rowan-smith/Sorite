@@ -942,6 +942,7 @@ pub const KINDS: &[ToolKind] = &[
     ToolKind::FormatterOrLinter,
     ToolKind::Profiler,
     ToolKind::VcsClient,
+    ToolKind::Decompiler,
 ];
 
 #[cfg(test)]

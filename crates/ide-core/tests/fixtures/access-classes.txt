@@ -19,6 +19,9 @@ command ai.toggleAgent Command
 command ai.toggleChat Command
 command app.nextTab Command
 command app.previousTab Command
+command artifact.cancel Command
+command artifact.compare Command
+command artifact.inspect Command
 command debug.pause Command
 command debug.removeAllBreakpoints Command
 command debug.startOrContinue Command
@@ -91,6 +94,7 @@ command workspace.allowSharing Command
 command workspace.denySharing Command
 command workspace.restrict Command
 command workspace.trust Command
+context sorite.context.artifact Query(Content)
 context sorite.context.caret Query(Content)
 context sorite.context.debugger Query(Debugger)
 context sorite.context.diagnostics Query(Content)

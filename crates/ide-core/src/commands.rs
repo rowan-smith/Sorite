@@ -125,6 +125,13 @@ pub mod ids {
     pub const EDIT_CONFIGURATIONS: &str = "run.editConfigurations";
     /// Pick the selected configuration (a frontend picker).
     pub const SELECT_CONFIGURATION: &str = "run.selectConfiguration";
+    /// Inspect the chosen compiled artifact (a frontend picks the file;
+    /// Phase 3 021).
+    pub const INSPECT_ARTIFACT: &str = "artifact.inspect";
+    /// Compare two inspected artifacts (a frontend picks them).
+    pub const COMPARE_ARTIFACTS: &str = "artifact.compare";
+    /// Cancel every running artifact inspection.
+    pub const CANCEL_ARTIFACTS: &str = "artifact.cancel";
 }
 
 /// Who registered a command.
@@ -399,6 +406,7 @@ fn builtin_category(id: &str) -> &'static str {
         "ai" => "AI",
         "workspace" => "Workspace",
         "extensions" => "Extensions",
+        "artifact" => "View",
         _ => "Other",
     }
 }
@@ -468,6 +476,8 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::SELECT_CONFIGURATION,
         ids::RUN_STOP,
         ids::REMOVE_ALL_BREAKPOINTS,
+        ids::INSPECT_ARTIFACT,
+        ids::COMPARE_ARTIFACTS,
         // Servers only run in trusted folders; restarting elsewhere is a
         // harmless no-op, so it needs no trust of its own.
         ids::RESTART_SERVERS,
@@ -529,7 +539,14 @@ fn builtin_meta(id: &str) -> CommandMeta {
     if [ids::SAVE, ids::CLOSE].contains(&id) {
         meta.menus.push(M::TabContext);
     }
-    if [ids::NEW_FILE, ids::RENAME_FILE, ids::DELETE_FILE].contains(&id) {
+    if [
+        ids::NEW_FILE,
+        ids::RENAME_FILE,
+        ids::DELETE_FILE,
+        ids::INSPECT_ARTIFACT,
+    ]
+    .contains(&id)
+    {
         meta.menus.push(M::ExplorerContext);
     }
     if [
@@ -685,6 +702,9 @@ impl CommandRegistry {
             (ids::RUN_RERUN, "Rerun"),
             (ids::EDIT_CONFIGURATIONS, "Edit Run Configurations…"),
             (ids::SELECT_CONFIGURATION, "Select Run Configuration…"),
+            (ids::INSPECT_ARTIFACT, "Inspect Artifact"),
+            (ids::COMPARE_ARTIFACTS, "Compare Artifacts…"),
+            (ids::CANCEL_ARTIFACTS, "Cancel Artifact Inspection"),
             (ids::FOCUS_EDITOR, "Focus Editor"),
             (ids::EXPLAIN_SELECTION, "AI: Explain Selection"),
             (ids::AI_CHAT, "AI: Toggle Chat"),

@@ -560,7 +560,7 @@ fn context_comes_from_registered_sources_only() {
     assert!(f.ide.ai_context(&request).is_ok());
     assert_eq!(f.ide.estimate_context(&request), Some(13));
     let sources = f.ide.context_sources();
-    assert_eq!(sources.len(), 11);
+    assert_eq!(sources.len(), 12);
     assert!(sources.iter().any(|s| s.id == "sorite.context.document"));
     f.ide.unregister_capability("sorite.context.document");
     assert!(

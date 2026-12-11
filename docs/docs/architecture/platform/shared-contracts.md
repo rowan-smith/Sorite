@@ -86,7 +86,7 @@ The vocabulary is `ide_contracts::wire::Invalidation`. Since PF-004 the core mar
 A new subsystem marks invalidations where it changes observable state. It never adds a fingerprint or a version counter that a frontend compares after every job.
 :::
 
-PF-011 raised the vocabulary to version 1.1 (`INVALIDATION_VERSION`): `Toolchains` (discovery, managed installs and choices), `Output { channel }` (new lines in an output channel) and `Registry { OutputChannels }` (a channel appeared or went away). Later versions added `Notifications` (1.2), `RunConfigurations` (1.3) and `Appearance { slot }` (1.4, [appearance packs](../appearance-packs.md)).
+PF-011 raised the vocabulary to version 1.1 (`INVALIDATION_VERSION`): `Toolchains` (discovery, managed installs and choices), `Output { channel }` (new lines in an output channel) and `Registry { OutputChannels }` (a channel appeared or went away). Later versions added `Notifications` (1.2), `RunConfigurations` (1.3) `Appearance { slot }` (1.4, [appearance packs](../appearance-packs.md)) and `Artifacts` (1.5, [artifact inspection](../artifact-inspection.md)).
 
 The set holds at most 256 distinct values. Identical values merge, `Document` keeps the latest revision, `VcsDiff` merges its document lists, and an overflow collapses the whole set into one `Resync` for the local target until it is drained. A consumer that pulls everything on `Resync` ends in the same state as one that saw every value (tested).
 

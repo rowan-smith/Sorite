@@ -10,6 +10,7 @@ use std::sync::Arc;
 use ide_language_api::prelude::{LanguageProvider, ServerConfig};
 use ide_language_api::support::ServerProvider;
 
+pub mod assembly;
 mod predict;
 mod providers;
 mod requirements;
@@ -26,6 +27,12 @@ pub fn csharp_ls() -> ServerConfig {
     ServerConfig::new("csharp-ls", "csharp-ls", &[])
         .inheriting(&["DOTNET_", "NUGET_"])
         .needing(&["dotnet-runtime"])
+}
+
+/// The .NET artifact inspectors (Phase 3 022), registered by the core
+/// under the C# module.
+pub fn artifact_providers() -> Vec<Arc<dyn ide_artifacts::ArtifactProvider>> {
+    vec![Arc::new(assembly::AssemblyProvider::new())]
 }
 
 /// The .NET providers.
