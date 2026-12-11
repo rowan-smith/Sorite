@@ -86,6 +86,11 @@ impl Workspace {
         self.launch_sized(self.root.clone(), size)
     }
 
+    /// Open the sub-folder `rel` of the workspace in a `size` window.
+    pub fn open_folder_sized(&self, rel: &str, size: egui::Vec2) -> Harness<'static, AxiomApp> {
+        self.launch_sized(self.path(rel), size)
+    }
+
     fn launch(&self, path: PathBuf) -> Harness<'static, AxiomApp> {
         self.launch_sized(path, egui::vec2(1280.0, 800.0))
     }

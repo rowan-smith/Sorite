@@ -94,7 +94,20 @@ impl Labels {
     /// A label widget: `text` laid out and drawn, named `text` for
     /// assistive technology.
     pub fn show(&mut self, ui: &mut egui::Ui, text: &str, color: Color32) -> egui::Response {
-        let label = self.lay(ui.ctx(), text, color, ui.available_width().max(1.0));
+        let room = ui.available_width();
+        self.show_within(ui, text, color, room)
+    }
+
+    /// [`Self::show`], at most `max_width` points wide (an ellipsis ends
+    /// what does not fit): for a label that shares its row with buttons.
+    pub fn show_within(
+        &mut self,
+        ui: &mut egui::Ui,
+        text: &str,
+        color: Color32,
+        max_width: f32,
+    ) -> egui::Response {
+        let label = self.lay(ui.ctx(), text, color, max_width.max(1.0));
         let size = Self::size(ui.ctx(), &label);
         let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
         if ui.is_rect_visible(rect) {
