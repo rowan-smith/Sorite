@@ -1,8 +1,8 @@
 //! The JavaScript and TypeScript ecosystem (ADR 0042): npm, pnpm and Yarn
 //! workspaces and lone packages, Node.js selection, script, install,
 //! TypeScript, Vitest and Jest tasks with structured results, the
-//! TypeScript language server, source maps, and Node and browser debug
-//! launch plans.
+//! TypeScript language server, source maps, Node and browser debug
+//! launch plans, and Node debugging through js-debug.
 //!
 //! Everything here implements `ide-language-api`; the registry in
 //! `ide-languages` composes it when its `javascript` feature is on.
@@ -52,6 +52,7 @@ pub fn providers() -> Vec<Arc<dyn LanguageProvider>> {
         Arc::new(providers::NodeToolchain::new()),
         Arc::new(providers::TsSemantic::new()),
         Arc::new(tasks::JsTasks::new()),
+        Arc::new(debug::NodeDebug::new()),
     ]
 }
 
