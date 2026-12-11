@@ -34,7 +34,9 @@ All shared types live in `ide-contracts` unless a comment says otherwise. They a
 | `TargetStatus`, `TargetState`, `Ide::target_status`, `Ide::targets`, `Ide::target_of` (`ide_core::targets`) | Existing (PF-006A) | `TargetState` is `Connected`, `Disconnected` or `Resynchronising` (from reconnection until the frontend takes the coalesced `Resync`). Only `Local` exists in products; `ide_core::testing::TestTarget` (feature `testing`) attaches a synthetic one. |
 | `Cx`, `Subsystem` (`ide_core::subsystem`) | Existing (PF-006, PF-006A) | The four lifecycle steps of ADR 0054 plus `resync(cx, target)`, a default method that marks `Resync { target }`. |
 | `RequestCx`, `Authorisation`, `InstallId`, `Provenance`, `Events` | Proposed | Added by the packages that need them (PF-004, PF-005, PF-013). |
-| Everything in `ide-core` and `ide-ai` below | Proposed | |
+| AI registries and run table (`ide_ai::providers`, `workflows`, `agents`, `run`), `Ide::ai`, `Ide::with_ai`, `Ide::take_ai_outputs` | Existing (PF-015) | Provider kinds are `ModelProviderEntry` values in `ModelProviders`, keyed by `ProviderKindId`; `ProviderConfig.kind` names one. Workflows are `Workflow` data; `AiCommand` is a typed handle for the built-in ones. |
+| Interoperability seam (`ide_ai::interop`: `ExternalToolSource`, `ExternalAgent`, `AgentRequest`, `AgentReply`; `AiSession::register_tool_source`, `register_external_agent`, `register_model_provider`) | Existing (PF-015) | Data-only; the host builds identity. Proven with synthetic adapters in tests; no protocol chosen. |
+| Everything else in `ide-core` and `ide-ai` below | Proposed | |
 
 ## Identity and versions
 
@@ -471,39 +473,45 @@ impl Access {
 
 ## AI (in `ide-ai` and the core)
 
+Existing since PF-015; simplified here.
+
 ```rust
-pub struct ModelProviderDescriptor {
-    pub id: QualifiedId,
-    pub wire: String,
-    pub capabilities: ModelCapabilities,
-    pub origin: Origin,
+/// A registered model-provider kind (`openai`, `anthropic`, `openai-compatible`, `local` built in).
+pub trait ModelProviderEntry: Send + Sync {
+    fn kind(&self) -> ProviderKindId;
+    fn origin(&self) -> Origin; // External for an adapter's entry
+    fn validate(&self, config: &ProviderConfig) -> Result<(), AiError>;
+    fn body(&self, model: &str, caps: &ModelCapabilities, request: &ModelRequest) -> Result<String, AiError>;
+    fn create(&self, config: &ProviderConfig, model: &ModelId, secret: Option<Secret>) -> Result<Arc<dyn AiProvider>, AiError>;
 }
 
-pub struct AgentDescriptor {
-    pub id: QualifiedId,
-    pub title: String,
-    pub driver: AgentDriver,
-    pub origin: Origin,
+pub struct AgentDescriptor { pub id, pub title, pub driver: AgentDriver, pub origin: Origin, pub limits: AgentLimits }
+pub enum AgentDriver { BuiltIn, External { adapter: String } }
+
+pub struct Workflow {
+    pub id, pub title, pub instruction,
+    pub context: Cow<'static, [ContextNeed]>, // the recipe
+    pub answer: AnswerKind,                   // Prose or Proposal
+    pub tools: Cow<'static, [&'static str]>,  // allow-list
+    pub task: Option<TaskKind>, pub origin: Origin,
 }
 
-pub enum AgentDriver {
-    /// Sorite's own loop over a model provider.
-    BuiltIn,
-    /// An external agent reached through an interoperability adapter.
-    External { adapter: QualifiedId },
-}
+pub enum RunState { Queued, Running, AwaitingApproval, AwaitingTool, Cancelled, Failed, Completed }
 
-pub struct WorkflowDescriptor {
-    pub id: QualifiedId,
-    pub title: String,
-    pub when: Vec<Condition>,
-    /// Context sources to gather, with budget shares.
-    pub context: Vec<ContextRecipe>,
-    pub instruction: String,
-    pub answer: AnswerKind,
-    /// Tools the run may use.
-    pub tools: Vec<QualifiedId>,
-    pub origin: Origin,
+/// The seam: data in, data out; never a handle to the core.
+pub trait ExternalToolSource: Send {
+    fn info(&self) -> AdapterInfo;
+    fn tools(&mut self) -> Vec<ExternalTool>;
+    fn start(&mut self, call: u64, tool: &str, args: &Value) -> Result<(), String>;
+    fn poll(&mut self) -> Vec<ExternalResult>;
+    fn cancel(&mut self, call: u64);
+}
+pub trait ExternalAgent: Send {
+    fn info(&self) -> AdapterInfo;
+    fn start(&mut self, objective: &str) -> Result<(), String>;
+    fn next_request(&mut self) -> Option<AgentRequest>; // ToolCall, Propose, Message, Finish
+    fn reply(&mut self, reply: AgentReply);
+    fn cancel(&mut self);
 }
 ```
 

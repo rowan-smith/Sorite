@@ -549,3 +549,19 @@ fn a_cancelled_external_tool_call_is_stopped_and_its_late_result_dropped() {
     );
     assert_eq!(log.lock().unwrap().started.len(), 1);
 }
+
+#[test]
+fn an_unused_ai_session_costs_no_polling() {
+    let mut f = fixture(true);
+    assert!(f.ide.ai().idle());
+    assert!(f.ide.ai().next_deadline(Instant::now()).is_none());
+    assert_eq!(f.ide.ai().runs().iter().count(), 0);
+    let before = f.ide.ai().version();
+    for _ in 0..10 {
+        f.ide.poll(Instant::now());
+    }
+    assert_eq!(f.ide.ai().version(), before, "nothing ran");
+    // Registering adapters starts nothing either.
+    let _log = source(&mut f);
+    assert!(f.ide.ai().idle());
+}

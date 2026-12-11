@@ -1,5 +1,5 @@
 ---
-title: AI platform (proposed)
+title: AI platform
 sidebar_label: AI platform
 ---
 
@@ -7,7 +7,7 @@ sidebar_label: AI platform
 
 :::info[Status]
 
-Proposed in [ADR 0056](../../adr/0056-ai-platform-and-interoperability.md). The provider trait, grants, sealed previews, the agent loop and its limits, and review of AI edits are **Existing** ([AI boundary](../ai.md), ADRs 0008 and 0024 to 0026). No external agent or tool protocol is selected.
+[ADR 0056](../../adr/0056-ai-platform-and-interoperability.md). **Existing** since PF-015: the registries (model providers, agents, tools and context, workflows), one run state machine owned by the core, and the interoperability seam with synthetic adapters in tests. The provider trait, grants, sealed previews, the agent loop and its limits, and review of AI edits are older ([AI boundary](../ai.md), ADRs 0008 and 0024 to 0026). **No external agent or tool protocol is selected and no real adapter ships.**
 
 :::
 
@@ -176,7 +176,11 @@ Constraints on any adapter:
 
 :::info[Built so far]
 
-Tools and context sources are registered capabilities since PF-009: the agent's tool list and the sources context collection asks come from the core's registry, and the same entries answer queries from other callers. Model providers, agents and workflows as registries are PF-015.
+- Tools and context sources are registered capabilities (PF-009).
+- PF-015: model providers are entries keyed by kind (`ide_ai::providers`); the eleven commands are workflow entries (`ide_ai::workflows`); Sorite's loop is the built-in agent entry (`ide_ai::agents`); every AI run is in one run table (`ide_ai::run`) in the AI session that `Ide` owns and polls.
+- The seam (`ide_ai::interop`): an **external tool source** and an **external agent** are data-only traits; a model provider adapter is a provider entry with origin External. The AI session drives external agent runs on the owner thread: the host builds the run's `Caller::Agent`, each tool call is a capability call, each change is a proposal for review, at most 16 requests a turn, run limits and cancellation from the run table. Calling an external tool needs the folder's sharing permission and its output is framed as data.
+- Proven with synthetic adapters only (`ide-core/tests/ai_interop.rs`, `ide-ai/tests/providers.rs`): no role reads without sharing, writes outside a reviewed proposal, runs a process, approves its own request, acts after cancellation or floods the owner thread; a prompt-injection corpus changes no grant or approval.
+- Not built: consent prompts for registering an adapter (no adapter is shipped, and registration is a host API), workflow `when` triggers, outward exposure of the registry to an external agent over a protocol.
 
 :::
 
@@ -185,8 +189,8 @@ Tools and context sources are registered capabilities since PF-009: the agent's 
 | Today (Existing) | Becomes |
 |---|---|
 | `ToolInput` and `ContextRequest` enums in `ide-ai`; a `match` in `ide-core` | Registered descriptors with native handlers; the same eleven of each, same behaviour |
-| `AiCommand` enum and eleven command ids | Built-in workflow descriptors |
-| `ProviderKind` and `default_factory` | Provider registry keyed by id |
-| `AiSession` held and polled by each frontend | Owned and polled by the core session |
+| `AiCommand` enum and eleven command ids | Built-in workflow descriptors (done; the enum remains a typed handle for the wire and menus) |
+| `ProviderKind` and `default_factory` | Provider registry keyed by id (done) |
+| `AiSession` held and polled by each frontend | Owned and polled by the core session (done, PF-015) |
 | `ToolAccess`, `Operation` | The shared access classes |
 | Tool ids `axiom.*` | `sorite.*` with aliases |
