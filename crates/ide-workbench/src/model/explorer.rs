@@ -426,7 +426,7 @@ pub struct Explorer {
     items: Vec<Item>,
     stamp: Option<Vec<u64>>,
     /// What the focused or open-files rows were built from.
-    sources: Option<(ProjectsState, Vec<OpenDoc>)>,
+    sources: Option<(u64, Vec<OpenDoc>)>,
     expansion: u64,
     view: View,
     /// Follow Active File: the tree selects the active editor's file.
@@ -576,8 +576,8 @@ impl Explorer {
         stamp.extend(ide.roots().iter().map(|r| r.tree.version()));
         let sources = match self.view {
             View::Files => None,
-            View::Project => Some((ide.projects().clone(), Vec::new())),
-            View::Open => Some((ide.projects().clone(), open_documents(ide, tabs))),
+            View::Project => Some((projects_fingerprint(ide), Vec::new())),
+            View::Open => Some((projects_fingerprint(ide), open_documents(ide, tabs))),
         };
         if self.stamp.as_ref() == Some(&stamp) && self.sources == sources {
             return Vec::new();
@@ -1390,6 +1390,30 @@ impl Explorer {
             self.focus_requested = true;
         }
     }
+}
+
+/// What the focused and open-files views read of the projects, hashed:
+/// their state, ids, folders and targets (not the tasks), so a frame
+/// compares a number instead of copying the discovery report.
+fn projects_fingerprint(ide: &Ide) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    match ide.projects() {
+        ProjectsState::NotRequested => 0u8.hash(&mut h),
+        ProjectsState::Discovering => 1u8.hash(&mut h),
+        ProjectsState::Failed(why) => (2u8, why).hash(&mut h),
+        ProjectsState::Ready(r) => {
+            (3u8, r.truncated, r.projects.len()).hash(&mut h);
+            for p in &r.projects {
+                (&p.id, &p.root, p.language.as_str(), p.provider.to_string()).hash(&mut h);
+                for t in &p.targets {
+                    (&t.name, target_kind(t.kind), &t.package, &t.frameworks).hash(&mut h);
+                    (&t.references, &t.unresolved).hash(&mut h);
+                }
+            }
+        }
+    }
+    h.finish()
 }
 
 /// The open documents in tab order, each once, with whether it is pinned
