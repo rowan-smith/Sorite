@@ -178,12 +178,31 @@ struct GrantEntry {
     install: String,
     workspace: String,
     permissions: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    adapters: Vec<AdapterApproval>,
+}
+
+/// The program the user approved for one declared adapter (PF-014), kept
+/// with the grant it belongs to: withdrawing the grant withdraws it. A
+/// start compares all of it; any difference asks the user again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdapterApproval {
+    /// The adapter's local id.
+    pub adapter: String,
+    /// The program the tool resolved to.
+    pub path: PathBuf,
+    /// Identity text of the program: `sha256:<hex>` or
+    /// `stamp:<size>:<modified ns>`.
+    pub identity: String,
+    /// [`crate::adapters::AdapterContribution::launch_digest`].
+    pub launch: String,
 }
 
 /// Permissions the user granted, per installation and workspace.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Grants {
     entries: BTreeMap<(String, String), BTreeSet<String>>,
+    approvals: BTreeMap<(String, String), Vec<AdapterApproval>>,
     /// Insertion order, for the bound.
     order: Vec<(String, String)>,
     changed: bool,
@@ -202,6 +221,11 @@ impl Grants {
         for entry in file.grants {
             let key = (entry.install, entry.workspace);
             grants.order.push(key.clone());
+            if !entry.adapters.is_empty() {
+                let mut adapters = entry.adapters;
+                adapters.truncate(crate::adapters::MAX_ADAPTERS);
+                grants.approvals.insert(key.clone(), adapters);
+            }
             grants.entries.insert(key, entry.permissions);
         }
         (grants, error)
@@ -220,6 +244,7 @@ impl Grants {
                         install: key.0.clone(),
                         workspace: key.1.clone(),
                         permissions: permissions.clone(),
+                        adapters: self.approvals.get(key).cloned().unwrap_or_default(),
                     })
                 })
                 .collect(),
@@ -245,6 +270,7 @@ impl Grants {
         while self.order.len() > MAX_GRANTS {
             let oldest = self.order.remove(0);
             self.entries.remove(&oldest);
+            self.approvals.remove(&oldest);
         }
         self.changed = true;
     }
@@ -263,10 +289,34 @@ impl Grants {
     /// Withdraw every grant of `install` in `workspace`.
     pub fn revoke(&mut self, install: &str, workspace: &str) {
         let key = (install.to_owned(), workspace.to_owned());
+        self.approvals.remove(&key);
         if self.entries.remove(&key).is_some() {
             self.order.retain(|k| *k != key);
             self.changed = true;
         }
+    }
+
+    /// The programs approved for `install`'s adapters in `workspace`.
+    pub fn approvals(&self, install: &str, workspace: &str) -> &[AdapterApproval] {
+        self.approvals
+            .get(&(install.to_owned(), workspace.to_owned()))
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// Record the programs the user approved with a grant (replacing
+    /// earlier ones). Without a grant there is nothing to attach them to.
+    pub fn approve(&mut self, install: &str, workspace: &str, mut approvals: Vec<AdapterApproval>) {
+        let key = (install.to_owned(), workspace.to_owned());
+        if !self.entries.contains_key(&key) {
+            return;
+        }
+        approvals.truncate(crate::adapters::MAX_ADAPTERS);
+        if approvals.is_empty() {
+            self.approvals.remove(&key);
+        } else {
+            self.approvals.insert(key, approvals);
+        }
+        self.changed = true;
     }
 }
 

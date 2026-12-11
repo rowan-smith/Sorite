@@ -576,3 +576,134 @@ fn a_file_on_disk_cannot_claim_a_built_in() {
     assert_eq!(r.set_enabled("axiom.rust", false), Ok(true));
     assert_eq!(state(&r, "sorite.rust"), ExtensionState::Disabled);
 }
+
+/// A format 4 manifest with a `zz` language and one adapter table body.
+fn with_adapter(permissions: &str, adapter: &str) -> String {
+    format!(
+        "{}\n[[contributes.languages]]\nid = \"zz\"\nname = \"ZZ\"\nextensions = [\"zz\"]\n\n[[contributes.adapters]]\n{adapter}\n",
+        v4("acme.zz", "1.0.0", permissions)
+    )
+}
+
+const LS: &str = "permissions = [{ name = \"process.languageServer\", reason = \"Runs zz-ls\" }]";
+const DA: &str = "permissions = [{ name = \"process.debugAdapter\", reason = \"Runs zz-dap\" }]";
+
+#[test]
+fn declared_adapters_are_data_and_refuse_anything_else() {
+    // Accepted: a tool name, literal arguments, options as data.
+    let good = with_adapter(
+        LS,
+        "id = \"ls\"\nkind = \"language-server\"\nlanguages = [\"zz\"]\ntool = \"zz-ls\"\nargs = [\"--stdio\", \"$(rm -rf ~); {root}\"]\ninitialization_options = { strict = true }",
+    );
+    let manifest = Manifest::parse(&good).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(manifest.contributes.adapters[0].tool, "zz-ls");
+    let debug = with_adapter(
+        DA,
+        "id = \"dbg\"\nkind = \"debug-adapter\"\nlanguages = [\"zz\"]\ntool = \"zz-dap\"\nadapter_type = \"zz\"\nlaunch = { program = \"{program}\", cwd = \"{cwd}\" }",
+    );
+    Manifest::parse(&debug).unwrap_or_else(|e| panic!("{e}"));
+
+    let big = "x".repeat(ide_extensions::adapters::MAX_OPTIONS_BYTES);
+    let cases: Vec<(String, &str)> = vec![
+        (
+            with_adapter(
+                LS,
+                "id = \"ls\"\nkind = \"language-server\"\nlanguages = [\"zz\"]\ntool = \"/usr/bin/zz-ls\"",
+            ),
+            "is a path",
+        ),
+        (
+            with_adapter(
+                LS,
+                "id = \"ls\"\nkind = \"language-server\"\nlanguages = [\"zz\"]\ntool = \"./bin/zz-ls\"",
+            ),
+            "is a path",
+        ),
+        (
+            with_adapter(
+                "",
+                "id = \"ls\"\nkind = \"language-server\"\nlanguages = [\"zz\"]\ntool = \"zz-ls\"",
+            ),
+            "needs the `process.languageServer` permission",
+        ),
+        (
+            with_adapter(
+                DA,
+                "id = \"ls\"\nkind = \"language-server\"\nlanguages = [\"zz\"]\ntool = \"zz-ls\"",
+            ),
+            "needs the `process.languageServer` permission",
+        ),
+        (
+            with_adapter(
+                LS,
+                &format!(
+                    "id = \"ls\"\nkind = \"language-server\"\nlanguages = [\"zz\"]\ntool = \"zz-ls\"\ninitialization_options = {{ blob = \"{big}\" }}"
+                ),
+            ),
+            "larger than",
+        ),
+        (
+            with_adapter(
+                LS,
+                "id = \"ls\"\nkind = \"language-server\"\nlanguages = [\"zz\"]\ntool = \"zz-ls\"\nargs = [\"--home={home}\"]",
+            ),
+            "unknown variable `{home}`",
+        ),
+        (
+            with_adapter(
+                LS,
+                "id = \"ls\"\nkind = \"language-server\"\nlanguages = [\"rust\"]\ntool = \"zz-ls\"",
+            ),
+            "not a language this extension contributes",
+        ),
+        (
+            with_adapter(
+                LS,
+                "id = \"ls\"\nkind = \"language-server\"\nlanguages = [\"zz\"]\ntool = \"zz-ls\"\nargs = [\"a\\u0000b\"]",
+            ),
+            "without NUL",
+        ),
+        (
+            with_adapter(
+                DA,
+                "id = \"dbg\"\nkind = \"debug-adapter\"\nlanguages = [\"zz\"]\ntool = \"zz-dap\"",
+            ),
+            "debug adapters need one",
+        ),
+        (
+            with_adapter(
+                DA,
+                "id = \"dbg\"\nkind = \"debug-adapter\"\nlanguages = [\"zz\"]\ntool = \"zz-dap\"\nadapter_type = \"zz\"\nlaunch = { env = \"{secret}\" }",
+            ),
+            "unknown variable `{secret}`",
+        ),
+        (
+            with_adapter(
+                LS,
+                "id = \"ls\"\nkind = \"language-server\"\nlanguages = [\"zz\"]\ntool = \"zz-ls\"\ncommand = \"sh -c zz-ls\"",
+            ),
+            "unknown field",
+        ),
+    ];
+    for (text, why) in &cases {
+        let found = ide_extensions::validate(text);
+        assert!(
+            found.iter().any(|d| d.message.contains(why)),
+            "{why}: {found:#?}"
+        );
+        assert!(Manifest::parse(text).is_err(), "{why}");
+    }
+
+    // Older formats cannot declare adapters.
+    let old = good
+        .replace("manifest_version = 4", "manifest_version = 3")
+        .replace("[host]\napi = \"^0.1\"", "engine = \"^0.1\"")
+        .replace(LS, "");
+    let found = ide_extensions::validate(&old);
+    assert!(
+        found.iter().any(|d| d
+            .message
+            .contains("`contributes.adapters` needs manifest_version 4")),
+        "{found:#?}"
+    );
+}

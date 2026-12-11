@@ -99,6 +99,8 @@ impl Fixture {
             inherit_env: Vec::new(),
             runtimes: Vec::new(),
             env: Vec::new(),
+            initialization_options: None,
+            approved: None,
         };
         options.server_overrides = vec![
             (

@@ -202,10 +202,20 @@ fn activation_events_register_behaviour_and_disabling_removes_everything() {
     assert!(ide.decorations(doc, 0..1).is_empty());
     assert!(!ide.extensions().active_contributions().mentions("acme.zz"));
 
-    // Re-enabled: listed, and its own command wakes it.
+    // Re-enabled while a `zz` document is open: that document wakes it,
+    // as opening it would.
+    ide.set_extension_enabled("acme.zz", true).unwrap();
+    assert_eq!(zz(&ide), Lifecycle::Active);
+
+    // Re-enabled with no `zz` document open: listed, and its own command
+    // wakes it.
+    ide.set_extension_enabled("acme.zz", false).unwrap();
+    ide.close_document(doc, true).unwrap();
+    fs::write(f.work.join("notes.txt"), "text\n").unwrap();
+    let other = ide.open_file(&f.work.join("notes.txt")).unwrap();
     ide.set_extension_enabled("acme.zz", true).unwrap();
     assert_eq!(zz(&ide), Lifecycle::Inactive);
-    ide.execute_command("acme.zz/stamp", Some(doc)).unwrap();
+    ide.execute_command("acme.zz/stamp", Some(other)).unwrap();
     assert!(ide.extensions().get("acme.zz").unwrap().is_active());
 }
 

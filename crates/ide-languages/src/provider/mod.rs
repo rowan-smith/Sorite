@@ -5,6 +5,7 @@
 //! defined in `ide-language-api` and re-exported here.
 
 mod bundled;
+pub mod declared;
 pub mod requirements;
 pub mod toolchains;
 
@@ -39,7 +40,7 @@ pub fn provider_header(
         id: ide_contracts::QualifiedId::parse(provider.id().as_str())?,
         contract: ide_contracts::ContractId::parse(PROVIDER_CONTRACT_ID)?,
         version: provider.contract(),
-        origin: ide_contracts::Origin::BuiltIn,
+        origin: provider.origin(),
         target: ide_contracts::ExecutionTarget::Local,
     })
 }
@@ -73,6 +74,29 @@ impl ProviderRegistry {
         self.headers.insert(id.clone(), header);
         self.providers.insert(id, provider);
         Ok(())
+    }
+
+    /// Remove every provider an extension declared (PF-014), before the
+    /// active extensions' declarations are registered again. Compiled-in
+    /// providers stay.
+    pub fn remove_declared(&mut self) {
+        let declared: Vec<ProviderId> = self
+            .headers
+            .iter()
+            .filter(|(_, h)| h.origin != ide_contracts::Origin::BuiltIn)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in declared {
+            self.headers.remove(&id);
+            self.providers.remove(&id);
+        }
+    }
+
+    /// Whether `id` was declared by an extension rather than compiled in.
+    pub fn is_declared(&self, id: &ProviderId) -> bool {
+        self.headers
+            .get(id)
+            .is_some_and(|h| h.origin != ide_contracts::Origin::BuiltIn)
     }
 
     /// The header of every registered provider, in id order.

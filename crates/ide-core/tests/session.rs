@@ -67,6 +67,8 @@ fn ide(fixture: &Fixture) -> Ide {
             inherit_env: Vec::new(),
             runtimes: Vec::new(),
             env: Vec::new(),
+            initialization_options: None,
+            approved: None,
         }),
     )];
     // TypeScript's own server is turned off: these tests use it as a
@@ -313,6 +315,8 @@ fn missing_language_server_degrades_gracefully() {
             inherit_env: Vec::new(),
             runtimes: Vec::new(),
             env: Vec::new(),
+            initialization_options: None,
+            approved: None,
         }),
     )];
     let mut ide = Ide::new(options);

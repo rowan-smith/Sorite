@@ -434,6 +434,12 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
         PROVIDER_CONTRACT
     }
 
+    /// Who supplies it: compiled in, or declared by an extension's
+    /// manifest (PF-014), which the host treats as untrusted data.
+    fn origin(&self) -> ide_contracts::Origin {
+        ide_contracts::Origin::BuiltIn
+    }
+
     fn roles(&self) -> &[ProviderRole];
 
     /// Files that mark a project root, for locating a root without a

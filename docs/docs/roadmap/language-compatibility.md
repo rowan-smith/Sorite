@@ -158,6 +158,16 @@ Delivered by package 016.
 
 <!-- language-matrix:end -->
 
+## Languages served by declared adapters
+
+An extension may declare a language server or debug adapter the user installed ([declared adapters](../architecture/extensions.md#declared-adapters)). Sorite tests the mechanism with fake servers, not any particular third-party program, so every such language has one row type, whatever the extension claims:
+
+| Dimension | Status |
+|---|---|
+| Syntax and grammar | Only what the extension's language entry gives (a bundled grammar by name, else plain text) |
+| Semantic capabilities, debugging | **Unverified by Sorite**: whatever the user's program provides through the protocols Sorite implements, labelled third-party |
+| Everything else in the tables above | Unsupported unless a compiled-in provider serves the language |
+
 ## Depth notes by language
 
 These notes say what the later packages must establish. They are requirements for the matrices, not claims.

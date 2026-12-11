@@ -1038,19 +1038,34 @@ impl LanguageServiceManager {
             Arc::clone(&self.inbound),
             Arc::clone(&self.waker),
         );
-        let spawned = LspClient::spawn(
-            config,
-            &key.root,
-            &key.target,
-            &self.supervisor,
-            generation,
-            self.policy.transport,
-            Arc::clone(&inbox),
-        );
+        // A program a manifest declared starts only while it is the one
+        // the user approved; this covers automatic restarts too (PF-014).
+        let changed = config
+            .approved
+            .as_deref()
+            .filter(|approved| !ide_process::identity::still_approved(&config.command, approved))
+            .map(|_| {
+                format!(
+                    "`{}` changed since it was approved; approve the extension again to start it",
+                    config.command.display()
+                )
+            });
+        let spawned = match changed {
+            Some(message) => Err(message),
+            None => LspClient::spawn(
+                config,
+                &key.root,
+                &key.target,
+                &self.supervisor,
+                generation,
+                self.policy.transport,
+                Arc::clone(&inbox),
+            )
+            .map_err(|e| e.to_string()),
+        };
         let mut client = match spawned {
             Ok(client) => client,
-            Err(err) => {
-                let message = err.to_string();
+            Err(message) => {
                 // Remember the failure so we do not retry on every open.
                 self.services.insert(
                     key.clone(),
@@ -1082,7 +1097,7 @@ impl LanguageServiceManager {
         );
         client.request(
             "initialize",
-            initialize_params(&key.root),
+            initialize_params(&key.root, config.initialization_options.clone()),
             PendingKind::Initialize,
         )?;
         Ok(Service {
@@ -1542,7 +1557,7 @@ fn lsp_position(position: Utf16Position) -> Position {
 }
 
 #[allow(deprecated)] // root_uri is deprecated but still read by many servers.
-fn initialize_params(root: &std::path::Path) -> InitializeParams {
+fn initialize_params(root: &std::path::Path, options: Option<Value>) -> InitializeParams {
     let root_uri = path_to_uri(root);
     InitializeParams {
         process_id: Some(std::process::id()),
@@ -1588,6 +1603,7 @@ fn initialize_params(root: &std::path::Path) -> InitializeParams {
             name: "axiom".into(),
             version: Some(env!("CARGO_PKG_VERSION").into()),
         }),
+        initialization_options: options,
         ..Default::default()
     }
 }

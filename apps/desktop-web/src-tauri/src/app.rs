@@ -3192,12 +3192,14 @@ async fn set_extension_enabled(
         .owner
         .call(&generation, move |o| Ok(o.extension_consent_prompt(&asked)))
         .await?;
-    if let Some((title, message)) = prompt {
-        if !confirm(&host, &title, message, "Allow").await? {
+    if let Some(prompt) = prompt {
+        let title = prompt.title.clone();
+        if !confirm(&host, &title, prompt.message, "Allow").await? {
             return Err(BridgeError::Refused(format!("{title}: not allowed")));
         }
+        let shown = prompt.key;
         host.owner
-            .call(&generation, move |o| o.grant_extension(&id))
+            .call(&generation, move |o| o.grant_extension(&id, &shown))
             .await?;
     }
     Ok(())

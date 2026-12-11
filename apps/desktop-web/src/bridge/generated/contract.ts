@@ -627,7 +627,12 @@ generated: WireGenerated | null,
 /**
  * Indentation and save behaviour (EditorConfig or settings).
  */
-editing: WireEditing, };
+editing: WireEditing, 
+/**
+ * The language server was declared by an extension (PF-014):
+ * "third-party, from <extension>".
+ */
+thirdParty: string | null, };
 
 export type WireSchemaStatus = { 
 /**
@@ -2240,4 +2245,4 @@ export interface Commands {
   quit: { args: QuitArgs; reply: QuitReply };
 }
 
-export const CONTRACT_DIGEST = "0c0077ee2fbd90c8";
+export const CONTRACT_DIGEST = "9838598d0e285b73";

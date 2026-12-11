@@ -53,6 +53,8 @@ impl LanguageProvider for FakeSemantic {
                 inherit_env: Vec::new(),
                 runtimes: Vec::new(),
                 env: Vec::new(),
+                initialization_options: None,
+                approved: None,
             },
             capabilities: CapabilitySet::empty(),
         })
@@ -133,6 +135,8 @@ fn ide_with(f: &Fixture, extra: Vec<String>, providers: Vec<Arc<dyn LanguageProv
             inherit_env: Vec::new(),
             runtimes: Vec::new(),
             env: Vec::new(),
+            initialization_options: None,
+            approved: None,
         }),
     )];
     options.extra_extensions = extra;

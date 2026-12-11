@@ -27,6 +27,8 @@ fn fake_server(args: &[&str]) -> ServerConfig {
         inherit_env: Vec::new(),
         runtimes: Vec::new(),
         env: Vec::new(),
+        initialization_options: None,
+        approved: None,
     }
 }
 

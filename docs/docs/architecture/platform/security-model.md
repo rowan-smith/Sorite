@@ -46,7 +46,7 @@ flowchart TB
 | First-party providers | Trusted, statically linked | Their subsystem context and the registries. Not other subsystems' state. | Rust visibility after the ownership change; the metadata test for crate rules |
 | Frontends | Untrusted for decisions | Validated commands and queries; they cannot assert workspace, trust or editor context | Existing: the core recomputes context; size, queue and schema limits; contract digest |
 | Declarative extensions | Untrusted data | Nothing; the host interprets their data | Existing: strict manifests, limits, linear-time patterns |
-| Declared adapters | A user-installed program | Whatever the user's account can. Started only in a trusted root, after per-tool consent | Trust, consent, supervision |
+| Declared adapters | A user-installed program | Whatever the user's account can. Started only in a trusted root, after consent that names the resolved program; a changed program, path or launch asks again (PF-014) | Trust, consent, program identity, supervision |
 | Executable extensions | Untrusted code | Only registry calls their permissions allow | Access check in the core; containment depends on the runtime |
 | Custom views | Untrusted content | A message channel to their own extension | Isolation of the surface; content policy |
 | AI agents and model output | Untrusted text | Only tools and queries the run's grant allows | Access check; approvals; proposals |

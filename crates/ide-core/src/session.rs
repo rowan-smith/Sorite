@@ -94,6 +94,8 @@ pub mod templates;
 #[path = "supporting.rs"]
 pub(crate) mod supporting;
 
+#[path = "declared_adapters.rs"]
+pub(crate) mod declared_adapters;
 #[path = "extension_host.rs"]
 pub(crate) mod extension_host;
 
@@ -229,6 +231,9 @@ pub struct LanguageStatus {
     /// A lockfile: the tool that writes it and the command that
     /// regenerates it (shown, never run by Sorite).
     pub generated: Option<ide_languages::formats::Lockfile>,
+    /// The language server was declared by an extension (PF-014):
+    /// "third-party, from <extension name>".
+    pub third_party: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -2303,6 +2308,7 @@ impl Ide {
                 syntax_too_large: false,
                 semantic: SemanticStatus::NoServer,
                 generated: None,
+                third_party: None,
             };
         };
         let definition = self.languages.get(&doc.language);
@@ -2355,6 +2361,9 @@ impl Ide {
             syntax_too_large,
             semantic,
             generated: ide_languages::formats::classify(&doc.path).and_then(|c| c.lockfile),
+            third_party: definition
+                .and_then(|d| d.server.as_ref())
+                .and_then(|server| self.third_party_label(&server.id)),
         }
     }
 
@@ -2470,11 +2479,21 @@ impl Ide {
                 }
             }
         };
-        let server = self.server_config_for(&server, &language, &root);
         let key = ServiceKey {
             target: self.target_of(&root),
-            root,
+            root: root.clone(),
             server_id: server.id.clone(),
+        };
+        let server = match self.launch_config(&server, &language, &root) {
+            Ok(server) => server,
+            Err(reason) => {
+                if self.reported_failures.insert(key) {
+                    self.notices.push(Notice::Warning(format!(
+                        "{reason}. Syntax highlighting still works; semantic features are unavailable."
+                    )));
+                }
+                return;
+            }
         };
         // The server runs at its root and can reach everything below it.
         if let Err(reason) = self.authorize_scope(Permission::WorkspaceExecution, &key.root) {
@@ -3006,6 +3025,8 @@ impl Ide {
             return false;
         };
         let inspections = crate::inspections::Inspections::new(&self.settings.inspections);
+        // A server an extension declared is labelled as third-party (PF-014).
+        let third_party = self.third_party_label(&key.server_id);
         let relative = match self.owner_root(&path) {
             Some(w) => path.strip_prefix(w.root()).unwrap_or(&path).to_path_buf(),
             None => path,
@@ -3047,7 +3068,13 @@ impl Ide {
                         range: start..end,
                         severity,
                         message: d.message,
-                        source: d.source,
+                        source: match &third_party {
+                            Some(label) => Some(format!(
+                                "{} ({label})",
+                                d.source.as_deref().unwrap_or(&key.server_id)
+                            )),
+                            None => d.source,
+                        },
                         code,
                     }),
                     _ => {
@@ -3541,6 +3568,7 @@ impl Ide {
     /// languages and stop language work no active language owns.
     fn rebuild_contributions(&mut self) {
         let contributions = self.extensions.active_contributions();
+        let declared = self.register_declared_adapters(&contributions);
 
         let mut languages = self.base_languages.clone();
         for contributed in &contributions.languages {
@@ -3609,6 +3637,13 @@ impl Ide {
                     ),
                 );
                 continue;
+            }
+            // Adapters this extension declares for this language (PF-014);
+            // a binding to a compiled-in provider wins.
+            for ((extension, language, role), id) in &declared {
+                if *extension == contributed.extension_id && *language == item.id {
+                    references.entry(*role).or_insert_with(|| id.to_string());
+                }
             }
             let providers = match self.providers.resolve(&references) {
                 Ok(providers) => providers,

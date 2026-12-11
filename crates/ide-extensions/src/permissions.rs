@@ -35,6 +35,10 @@ pub enum Permission {
     TasksRead,
     /// Starting one tool, resolved by the toolchain service.
     ProcessLaunch(String),
+    /// Starting the language servers the manifest declares (PF-014).
+    ProcessLanguageServer,
+    /// Starting the debug adapters the manifest declares (PF-014).
+    ProcessDebugAdapter,
     /// Requests to one host through the single outbound client.
     Network(String),
     /// One named secret from the operating system's store.
@@ -81,6 +85,8 @@ impl Permission {
             "ai.workflows" => Self::AiWorkflows,
             "ai.model" => Self::AiModel,
             "ui.customView" => Self::UiCustomView,
+            "process.languageServer" => Self::ProcessLanguageServer,
+            "process.debugAdapter" => Self::ProcessDebugAdapter,
             "process.launch" | "network" | "secrets" => {
                 return Err(format!("`{name}` needs a target, as in `{name}:<name>`"));
             }
@@ -100,6 +106,8 @@ impl Permission {
             Self::TerminalRead => "terminal.read".into(),
             Self::TasksRead => "tasks.read".into(),
             Self::ProcessLaunch(tool) => format!("process.launch:{tool}"),
+            Self::ProcessLanguageServer => "process.languageServer".into(),
+            Self::ProcessDebugAdapter => "process.debugAdapter".into(),
             Self::Network(host) => format!("network:{host}"),
             Self::Secret(name) => format!("secrets:{name}"),
             Self::AiTools => "ai.tools".into(),
@@ -121,7 +129,9 @@ impl Permission {
             Self::VcsRead => AccessClass::Query(Sensitivity::History),
             Self::DebugRead => AccessClass::Query(Sensitivity::Debugger),
             Self::TerminalRead | Self::TasksRead => AccessClass::Query(Sensitivity::Runtime),
-            Self::ProcessLaunch(_) => AccessClass::Privileged(Privilege::Process),
+            Self::ProcessLaunch(_) | Self::ProcessLanguageServer | Self::ProcessDebugAdapter => {
+                AccessClass::Privileged(Privilege::Process)
+            }
             Self::Network(_) | Self::AiModel => AccessClass::Privileged(Privilege::Network),
             Self::Secret(_) => AccessClass::Privileged(Privilege::Secret),
             Self::AiTools | Self::AiContext | Self::AiWorkflows | Self::UiCustomView => {
@@ -132,7 +142,10 @@ impl Permission {
 
     /// Starts a program (consent must name it; a change asks again).
     pub fn is_executable(&self) -> bool {
-        matches!(self, Self::ProcessLaunch(_))
+        matches!(
+            self,
+            Self::ProcessLaunch(_) | Self::ProcessLanguageServer | Self::ProcessDebugAdapter
+        )
     }
 
     /// What the permission allows, for the consent prompt.
@@ -149,6 +162,8 @@ impl Permission {
             Self::ProcessLaunch(tool) => format!(
                 "Start `{tool}`, found by Sorite's toolchain service; it runs with your full privileges and is not sandboxed"
             ),
+            Self::ProcessLanguageServer => "Start the language servers it declares, found by Sorite's toolchain service; they run with your full privileges and are not sandboxed".into(),
+            Self::ProcessDebugAdapter => "Start the debug adapters it declares, found by Sorite's toolchain service; they run with your full privileges and are not sandboxed".into(),
             Self::Network(host) => format!("Connect to {host}"),
             Self::Secret(name) => format!("Read the secret `{name}`"),
             Self::AiTools => "Add tools for AI agents".into(),
