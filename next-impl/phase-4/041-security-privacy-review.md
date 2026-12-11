@@ -90,3 +90,7 @@ Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundati
 ## Amendment 2026-12-11: run configuration secrets (ADR 0063)
 
 Approved by the owner with ADR 0063. The review verifies, before production acceptance: secret storage permissions on Linux, Windows and macOS (credential store from Phase 3 036, private-file fallback); that secret values never appear in logs, previews, diagnostics, notifications or shared configuration files, at any length; and that a compound's Stop ends only processes its session owns.
+
+## Amendment 2026-12-11: appearance and icon packs (proposed)
+
+Requested by the owner on 2026-12-11; applies once the owner accepts ADR 0065 (/docs/docs/adr/0065-appearance-packs-and-semantic-icons.md). Specification /docs/docs/architecture/appearance-packs.md; plan /docs/docs/roadmap/appearance-packs.md. Include the appearance asset validator, the hostile-pack corpus, the reserved safety keys and colour roles, and the rule that workspaces cannot set appearance.

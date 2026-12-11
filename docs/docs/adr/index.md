@@ -74,6 +74,7 @@ Since the Phase 3 013E checkpoint (2026-12-10) every ADR listed here is accepted
 | [0060](./0060-requirement-roles-and-resolution.md) | Requirement roles and pure resolution | Accepted 2026-12-10 |
 | [0061](./0061-managed-tool-installations.md) | Managed tool installations: catalogue, verification, consent | Accepted 2026-12-10 |
 | [0063](./0063-run-configurations.md) | Run configurations owned by the core, stored shared, private and secret | Accepted 2026-12-11 with amendments |
+| [0065](./0065-appearance-packs-and-semantic-icons.md) | Declarative appearance packs with semantic icon classification | Proposed 2026-12-11 |
 
 ## Template
 
