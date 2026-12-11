@@ -345,3 +345,85 @@ fn every_handler_kind_dispatches_and_keeps_the_callers_restrictions() {
     assert!(builtin.denials >= kinds.len() as u64 - 2);
     assert_eq!(builtin.failures, 1);
 }
+
+// ---- key bindings (NF-R6) -----------------------------------------------------
+
+fn chord(text: &str) -> String {
+    ide_core::keybindings::KeyChord::parse(text)
+        .unwrap()
+        .to_string()
+}
+
+fn key_of(ide: &Ide, command: &str) -> Option<String> {
+    ide.keymap().chord_for(command).map(ToString::to_string)
+}
+
+#[test]
+fn frontend_defaults_give_way_to_built_ins_and_the_persons_keys_persist() {
+    let (dir, mut ide, _doc) = opened();
+    let refused = ide.register_commands([
+        CommandDescriptor::frontend("native", "native.run", "Run", "Run", &[])
+            .with_default_shortcut("Ctrl+F5"),
+        // Clashes with the built-in Save: the built-in keeps it.
+        CommandDescriptor::frontend("native", "native.clash", "Clash", "View", &[])
+            .with_default_shortcut("Ctrl+S"),
+    ]);
+    assert!(refused.is_empty(), "{refused:?}");
+    assert_eq!(key_of(&ide, "native.run"), Some(chord("Ctrl+F5")));
+    assert_eq!(
+        ide.commands().get("native.run").unwrap().shortcut,
+        Some(chord("Ctrl+F5")),
+        "the palette shows the effective key"
+    );
+    assert_eq!(key_of(&ide, "native.clash"), None);
+    assert_eq!(key_of(&ide, ids::SAVE), Some(chord("Ctrl+S")));
+
+    // The person's key: validated, saved, marked.
+    ide.take_invalidations();
+    assert!(
+        ide.set_keybinding("native.run", Some("Ctrl+Nope+"))
+            .is_err()
+    );
+    assert!(
+        ide.set_keybinding("no.such.command", Some("Alt+1"))
+            .is_err()
+    );
+    assert!(
+        ide.set_keybinding("native.run", Some(&"x".repeat(100)))
+            .is_err()
+    );
+    ide.set_keybinding("native.run", Some("alt+1")).unwrap();
+    assert!(commands_marked(&mut ide));
+    assert_eq!(key_of(&ide, "native.run"), Some(chord("Alt+1")));
+    // Taking a built-in's chord moves it; an empty key removes a default.
+    ide.set_keybinding("native.clash", Some("Ctrl+S")).unwrap();
+    assert_eq!(key_of(&ide, "native.clash"), Some(chord("Ctrl+S")));
+    assert_eq!(key_of(&ide, ids::SAVE), None);
+    ide.set_keybinding(ids::SAVE, Some("")).unwrap();
+    assert_eq!(key_of(&ide, ids::SAVE), None);
+
+    // Saved in the settings: a new session reads them back.
+    let config = ide_core::workspace::canonicalize(dir.path())
+        .unwrap()
+        .join("config");
+    let mut again = Ide::new(IdeOptions::new(ConfigPaths::at(&config)));
+    again.register_commands([
+        CommandDescriptor::frontend("native", "native.run", "Run", "Run", &[])
+            .with_default_shortcut("Ctrl+F5"),
+        CommandDescriptor::frontend("native", "native.clash", "Clash", "View", &[]),
+    ]);
+    assert_eq!(key_of(&again, "native.run"), Some(chord("Alt+1")));
+    assert_eq!(key_of(&again, "native.clash"), Some(chord("Ctrl+S")));
+
+    // Dropping the overrides brings the defaults back.
+    ide.set_keybinding("native.clash", None).unwrap();
+    ide.set_keybinding(ids::SAVE, None).unwrap();
+    ide.set_keybinding("native.run", None).unwrap();
+    assert_eq!(key_of(&ide, ids::SAVE), Some(chord("Ctrl+S")));
+    assert_eq!(key_of(&ide, "native.run"), Some(chord("Ctrl+F5")));
+    assert_eq!(key_of(&ide, "native.clash"), None);
+    // Nothing to drop: no change.
+    ide.take_invalidations();
+    ide.set_keybinding("native.run", None).unwrap();
+    assert!(!commands_marked(&mut ide));
+}
