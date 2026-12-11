@@ -265,7 +265,8 @@ pub fn owning_repository<'a>(
         .max_by_key(|r| r.root.components().count())
 }
 
-/// Text and hover of a repository (`repositorySummary`).
+/// Text and hover of a repository (`repositorySummary`; the provider name
+/// stands in for its branch glyph, which the shell's font may lack).
 pub fn repository_summary(repo: &VcsRepositoryView) -> (String, String) {
     let name = repo
         .root
@@ -282,7 +283,7 @@ pub fn repository_summary(repo: &VcsRepositoryView) -> (String, String) {
     let place = format!("{} repository {name}{kinds}", repo.provider_label);
     match &repo.status {
         RepoStatus::Loading => (
-            format!("⎇ {revision} …"),
+            format!("{} {revision} …", repo.provider_label),
             format!("{place}: reading status"),
         ),
         RepoStatus::Ready(report) => {
@@ -304,15 +305,18 @@ pub fn repository_summary(repo: &VcsRepositoryView) -> (String, String) {
                 format!("; {}", details.join(", "))
             };
             (
-                format!("⎇ {revision}{shown}{refreshing}"),
+                format!("{} {revision}{shown}{refreshing}", repo.provider_label),
                 format!("{place}: {changes}{details}. Click to refresh."),
             )
         }
         RepoStatus::Failed(message) => (
-            format!("⎇ {revision} ⚠"),
+            format!("{} {revision} (failed)", repo.provider_label),
             format!("{place}: {message}. Click to try again."),
         ),
-        RepoStatus::Unavailable(reason) => (format!("⎇ {revision}"), format!("{place}: {reason}")),
+        RepoStatus::Unavailable(reason) => (
+            format!("{} {revision}", repo.provider_label),
+            format!("{place}: {reason}"),
+        ),
     }
 }
 
@@ -450,6 +454,27 @@ mod tests {
                 && e.iter().skip(3).all(|e| e.side == Side::Right)
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn trust_label_distinguishes_inherited_and_explicit() {
+        use ide_core::trust::Decision;
+        let inherited = Resolved {
+            decision: Decision::Granted,
+            source: DecisionSource::Inherited("/work".into()),
+        };
+        let (label, detail) = trust_label(Some(inherited));
+        assert_eq!(label, "Trusted");
+        assert!(detail.contains("inherited from /work"), "{detail}");
+        let explicit = Resolved {
+            decision: Decision::Denied,
+            source: DecisionSource::Explicit,
+        };
+        assert_eq!(
+            trust_label(Some(explicit)),
+            ("Restricted", "Restricted: set for this folder".to_owned())
+        );
+        assert_eq!(trust_label(None).0, "Restricted");
     }
 
     #[test]

@@ -28,7 +28,6 @@ pub enum TaskTab {
 
 #[derive(Debug, Default)]
 pub struct TasksPanel {
-    pub open: bool,
     /// The task the Run button starts.
     pub selected: Option<TaskId>,
     /// The run whose results are shown.
@@ -619,7 +618,6 @@ pub fn task_editor(ui: &mut egui::Ui, draft: &mut TaskDraft) -> DraftAction {
 
 #[derive(Debug, Default)]
 pub struct TerminalPanel {
-    pub open: bool,
     pub active: Option<TerminalId>,
     /// The terminal had keyboard focus last frame (app shortcuts that are
     /// plain Ctrl+letter then go to the terminal).

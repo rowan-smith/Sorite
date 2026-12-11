@@ -176,9 +176,11 @@ impl ViewState {
         self.panes.get_mut(pane).map(|p| &mut p.view)
     }
 
-    /// Forget the second pane's view (the split was closed).
-    pub fn unsplit(&mut self) {
-        self.panes.truncate(1);
+    /// Give the keyboard to the editor of `pane` (an editor group) on
+    /// the next frame.
+    pub fn focus_pane(&mut self, pane: usize) {
+        self.focused_pane = pane;
+        self.request_focus = true;
     }
 }
 
@@ -534,7 +536,9 @@ pub fn show(
         }
     }
     let has_focus = ctx.memory(|m| m.has_focus(widget_id));
-    if has_focus {
+    // A request for another pane (a new editor group) wins over the pane
+    // that still has the keyboard until the request holds.
+    if has_focus && !(state.request_focus && state.focused_pane != pane) {
         state.focused_pane = pane;
         host.focused_widget = Some(widget_id);
     }

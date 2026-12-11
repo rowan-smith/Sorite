@@ -1,6 +1,6 @@
 //! Application shell: layout, menus, tabs, dialogs and status bar.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -12,16 +12,13 @@ use ide_core::config::ConfigPaths;
 use ide_core::documents::{DiskState, DocumentId, ExternalVersion, SaveError, Severity};
 use ide_core::extensions::ExtensionState;
 use ide_core::keybindings::KeyChord;
-use ide_core::languages::Capability;
-use ide_core::languages::lsp::ServiceState;
 use ide_core::metrics::{ProcessTreeMemory, process_tree_memory};
 use ide_core::search::SearchLimits;
-use ide_core::trust::{DecisionSource, Permission, Resolved};
-use ide_core::{CommandOutcome, Ide, IdeEvent, IdeOptions, Notice, OpenRequest, SemanticStatus};
+use ide_core::{CommandOutcome, Ide, IdeEvent, IdeOptions, Notice, OpenRequest};
 
 use crate::debug_ui::{self, DebugAction, DebugPanel, DebugTarget};
 use crate::editor_host::{self, ViewState};
-use crate::explorer::{self, ExplorerAction, ExplorerState};
+use crate::explorer::{ExplorerAction, ExplorerState};
 use crate::tasks_ui::{
     self, DraftAction, TaskDraft, TasksAction, TasksPanel, TerminalAction, TerminalPanel,
 };
@@ -29,40 +26,22 @@ use crate::workflows::{
     self, FindAction, FindBar, Picked, Picker, Review, ReviewAction, SearchAction, SearchPanel,
 };
 use crate::{Args, style};
+use ide_workbench::model::layouts::Layouts;
+use ide_workbench::model::palette::Palette;
+use ide_workbench::model::shell::Shell;
+use ide_workbench::model::views::{self, Dock};
 
 /// Files opened from one drop on the window.
 const MAX_DROPPED_FILES: usize = 32;
+/// Lines the Output view keeps (the WebView workbench's bound).
+const MAX_OUTPUT: usize = 200;
 const NOTICE_TTL: Duration = Duration::from_secs(8);
-const MEMORY_REFRESH: Duration = Duration::from_secs(2);
 
 enum ConflictAction {
     Overwrite(ExternalVersion),
     Compare,
     Reload,
     SaveAs,
-}
-
-/// Status-bar label and hover detail for execution trust.
-fn trust_label(resolved: Option<Resolved>) -> (&'static str, String) {
-    let Some(resolved) = resolved else {
-        return ("restricted", String::new());
-    };
-    let label = if resolved.is_granted() {
-        "trusted"
-    } else {
-        "restricted"
-    };
-    let detail = match resolved.source {
-        DecisionSource::Explicit => format!("{label}: set for this folder"),
-        DecisionSource::Inherited(from) => {
-            format!("{label}: inherited from {}", from.display())
-        }
-        DecisionSource::Default => "restricted: folders are restricted until you trust them".into(),
-        DecisionSource::Unavailable => {
-            "restricted: trust settings could not be read, so everything is restricted".into()
-        }
-    };
-    (label, detail)
 }
 
 /// One line describing how the disk version differs from the buffer.
@@ -105,8 +84,6 @@ enum Dialog {
         id: DocumentId,
         input: String,
     },
-    Palette(Picker),
-    QuickOpen(Picker),
     GoToLine {
         input: String,
     },
@@ -184,13 +161,12 @@ struct Perf {
 
 pub struct AxiomApp {
     ide: Ide,
-    tabs: Vec<DocumentId>,
-    active: Option<DocumentId>,
+    /// Docks, layout, editor groups, focus and pickers (NF-011): the
+    /// shell draws this model and keeps none of it.
+    shell: Shell,
     views: HashMap<DocumentId, ViewState>,
     /// Fonts, layout cache and glyph atlas of the editor views.
     editor: editor_host::Host,
-    /// The editor shows the active document in two panes.
-    split: bool,
     explorer: ExplorerState,
     notices: Vec<(Notice, Instant)>,
     dialog: Option<Dialog>,
@@ -200,7 +176,12 @@ pub struct AxiomApp {
     /// built on first use from the global settings; no provider is
     /// contacted until the user sends a previewed request).
     ai: AiSession,
-    show_problems: bool,
+    /// The Output view: notices of this session, oldest first (bounded
+    /// by [`MAX_OUTPUT`]).
+    output: std::collections::VecDeque<(Notice, std::time::SystemTime)>,
+    /// The reference list last seen (title, length): a new one shows the
+    /// References view.
+    locations_seen: Option<(String, usize)>,
     tasks: TasksPanel,
     debug: DebugPanel,
     terminal: TerminalPanel,
@@ -215,7 +196,6 @@ pub struct AxiomApp {
     search: SearchPanel,
     applied_theme: String,
     was_focused: bool,
-    memory: Option<(Instant, Option<ProcessTreeMemory>)>,
     allow_close: bool,
     perf: Perf,
 }
@@ -227,6 +207,7 @@ impl AxiomApp {
             .config
             .clone()
             .map_or_else(ConfigPaths::discover, ConfigPaths::at);
+        let config_layouts = config.workbench_state();
         let mut options = IdeOptions::new(config);
         options.profile = args.profile.clone();
         options.waker = Box::new(move || ctx.request_repaint());
@@ -234,25 +215,28 @@ impl AxiomApp {
         {
             options.server_overrides = args.language_servers.clone();
         }
-        let ide = Ide::new(options);
+        let layouts = Layouts::load(&config_layouts, None);
+        let mut ide = Ide::new(options);
+        for err in ide_workbench::model::shell::register_commands(&mut ide) {
+            log::error!("shell command not registered: {err}");
+        }
         let repaint = cc.egui_ctx.clone();
         let mut app = Self {
             ide,
-            tabs: Vec::new(),
-            active: None,
+            shell: Shell::new(layouts),
             views: HashMap::new(),
             editor: editor_host::Host::with(
                 args.presenter.unwrap_or_default(),
                 args.caret.unwrap_or_default(),
             ),
-            split: false,
             explorer: ExplorerState::default(),
             notices: Vec::new(),
             dialog: None,
             chat: ai_ui::ChatPanel::default(),
             agent: agent_ui::AgentPanel::default(),
             ai: AiSession::new(std::sync::Arc::new(move || repaint.request_repaint())),
-            show_problems: false,
+            output: std::collections::VecDeque::new(),
+            locations_seen: None,
             tasks: TasksPanel::default(),
             debug: DebugPanel::default(),
             terminal: TerminalPanel::default(),
@@ -261,7 +245,6 @@ impl AxiomApp {
             search: SearchPanel::default(),
             applied_theme: String::new(),
             was_focused: true,
-            memory: None,
             allow_close: false,
             perf: Perf {
                 process_start,
@@ -293,6 +276,14 @@ impl AxiomApp {
             Notice::Warning(t) => log::warn!("{t}"),
             Notice::Info(t) => log::info!("{t}"),
         }
+        self.output
+            .push_back((notice.clone(), std::time::SystemTime::now()));
+        while self.output.len() > MAX_OUTPUT {
+            self.output.pop_front();
+        }
+        if self.shell_view_shown("output") {
+            self.shell.views.invalidate("output");
+        }
         self.notices.push((notice, Instant::now()));
         if self.notices.len() > 6 {
             self.notices.remove(0);
@@ -308,8 +299,14 @@ impl AxiomApp {
         };
         match self.ide.open_workspace(&folder) {
             Ok(()) => {
-                self.tabs.clear();
-                self.active = None;
+                let root = self.ide.workspace().map(|w| w.root().to_path_buf());
+                if let Err(err) = self.shell.layouts.switch(root.as_deref()) {
+                    self.notify(Notice::Warning(format!(
+                        "The layout could not be saved: {err}"
+                    )));
+                }
+                self.shell.groups = Default::default();
+                self.shell.closed.clear();
                 self.views.clear();
                 self.explorer = ExplorerState::default();
                 if let Some(file) = file {
@@ -380,27 +377,54 @@ impl AxiomApp {
         }
     }
 
+    /// The document of the active editor group's active tab.
+    pub(crate) fn active(&self) -> Option<DocumentId> {
+        self.shell.active()
+    }
+
     fn show_document(&mut self, id: DocumentId) {
-        if !self.tabs.contains(&id) {
-            self.tabs.push(id);
-        }
-        self.active = Some(id);
+        self.shell.open(id);
         self.views.entry(id).or_default().scroll_to_caret = true;
     }
 
+    /// Close the active group's tab of `id`; the document closes in the
+    /// core when no other group shows it.
     fn close_document(&mut self, id: DocumentId, force: bool) {
+        let group = self.shell.groups.active;
+        let group = if self.shell.groups.groups[group].tabs.contains(&id) {
+            group
+        } else {
+            self.shell
+                .groups
+                .groups
+                .iter()
+                .position(|g| g.tabs.contains(&id))
+                .unwrap_or(group)
+        };
+        self.close_tab(group, id, force);
+    }
+
+    fn close_tab(&mut self, group: usize, id: DocumentId, force: bool) {
+        let elsewhere = self
+            .shell
+            .groups
+            .groups
+            .iter()
+            .enumerate()
+            .any(|(i, g)| i != group && g.tabs.contains(&id));
+        if elsewhere {
+            self.shell.close_tab(group, id, None);
+            return;
+        }
+        let path = self
+            .ide
+            .document(id)
+            .filter(|d| !d.untitled)
+            .map(|d| d.path.clone());
         match self.ide.close_document(id, force) {
             Ok(()) => {
-                let index = self.tabs.iter().position(|t| *t == id);
-                self.tabs.retain(|t| *t != id);
+                self.shell.close_tab(group, id, path);
                 self.views.remove(&id);
-                if self.active == Some(id) {
-                    self.active = index.and_then(|i| {
-                        self.tabs
-                            .get(i.min(self.tabs.len().saturating_sub(1)))
-                            .copied()
-                    });
-                }
             }
             Err(_) => self.dialog = Some(Dialog::ConfirmClose(id)),
         }
@@ -498,7 +522,7 @@ impl AxiomApp {
     }
 
     fn find_action(&mut self, action: FindAction) {
-        let Some(doc) = self.active else { return };
+        let Some(doc) = self.active() else { return };
         let query = self.find.fields.query();
         let replacement = self.find.fields.replacement.clone();
         let result = match action {
@@ -512,7 +536,7 @@ impl AxiomApp {
             FindAction::Close => {
                 self.find.open = false;
                 // Back to the editor, as the WebView find bar does.
-                if let Some(active) = self.active {
+                if let Some(active) = self.active() {
                     self.views.entry(active).or_default().request_focus = true;
                 }
                 Ok(())
@@ -561,12 +585,16 @@ impl AxiomApp {
             }
             SearchAction::Close => {
                 self.ide.cancel_search();
-                self.search.open = false;
+                self.hide_view("search");
             }
         }
     }
 
     fn run_command(&mut self, id: &str, ctx: &egui::Context) {
+        if self.run_shell_command(id) {
+            ctx.request_repaint();
+            return;
+        }
         match id {
             ids::OPEN_FOLDER => {
                 let input = self
@@ -577,28 +605,28 @@ impl AxiomApp {
                 self.dialog = Some(Dialog::OpenFolder { input });
             }
             ids::SAVE => {
-                if let Some(doc) = self.active {
+                if let Some(doc) = self.active() {
                     self.save_in_background(doc);
                 }
             }
             ids::SAVE_AS => {
-                if let Some(doc) = self.active {
+                if let Some(doc) = self.active() {
                     self.open_save_as(doc);
                 }
             }
             ids::CLOSE => {
-                if let Some(doc) = self.active {
+                if let Some(doc) = self.active() {
                     self.close_document(doc, false);
                 }
             }
-            ids::COMMAND_PALETTE => self.dialog = Some(Dialog::Palette(Picker::default())),
+            ids::COMMAND_PALETTE => self.open_palette(Palette::commands()),
             ids::NEW_FILE => {
                 let id = self.ide.new_untitled();
                 self.show_document(id);
             }
             ids::RENAME_FILE | ids::DELETE_FILE => {
                 let Some(path) = self
-                    .active
+                    .active()
                     .and_then(|d| self.ide.document(d))
                     .filter(|d| !d.untitled)
                     .map(|d| d.path.clone())
@@ -622,33 +650,20 @@ impl AxiomApp {
                 }
             }
             ids::FIND | ids::REPLACE => {
-                if self.active.is_some() {
+                if self.active().is_some() {
                     self.find.open = true;
                     self.find.replace = id == ids::REPLACE;
                     self.find.focus = true;
-                    if let Some(text) = self.active.and_then(|d| self.ide.selected_text(d))
+                    if let Some(text) = self.active().and_then(|d| self.ide.selected_text(d))
                         && !text.contains('\n')
                     {
                         self.find.fields.pattern = text;
                     }
                 }
             }
-            ids::FIND_IN_FILES => {
-                if self.ide.workspace().is_some() {
-                    self.search.open = true;
-                    self.search.focus = true;
-                }
-            }
-            ids::QUICK_OPEN => {
-                if self.ide.workspace().is_some() {
-                    if let Err(err) = self.ide.request_file_list() {
-                        self.notify(Notice::Error(err.to_string()));
-                    }
-                    self.dialog = Some(Dialog::QuickOpen(Picker::default()));
-                }
-            }
+            ids::QUICK_OPEN => self.open_quick_open(""),
             ids::GO_TO_LINE => {
-                if self.active.is_some() {
+                if self.active().is_some() {
                     self.dialog = Some(Dialog::GoToLine {
                         input: String::new(),
                     });
@@ -673,18 +688,10 @@ impl AxiomApp {
                 },
                 None => self.notify(Notice::Info("No multi-file change to undo".into())),
             },
-            ids::NEXT_TAB | ids::PREVIOUS_TAB => self.cycle_tab(id == ids::NEXT_TAB),
-            ids::TOGGLE_PROBLEMS => self.show_problems = !self.show_problems,
-            ids::TOGGLE_TASKS => {
-                self.tasks.open = !self.tasks.open;
-                if self.tasks.open {
-                    self.discover_tasks();
-                }
-            }
             ids::RUN_TASK => {
                 self.discover_tasks();
                 if self.ide.task_configs().is_empty() {
-                    self.tasks.open = true;
+                    self.show_view("tasks");
                     self.notify(Notice::Info(
                         "No tasks yet; add a command in the Tasks panel".into(),
                     ));
@@ -700,7 +707,7 @@ impl AxiomApp {
                     ide_core::languages::provider::TaskAction::Test
                 };
                 let file = self
-                    .active
+                    .active()
                     .and_then(|d| self.ide.document(d))
                     .map(|d| d.path.clone());
                 match self.ide.run_task_action_for(action, file.as_deref()) {
@@ -710,7 +717,7 @@ impl AxiomApp {
             }
             ids::CONFIGURE_TASKS => {
                 self.discover_tasks();
-                self.tasks.open = true;
+                self.show_view("tasks");
                 let draft = self
                     .tasks
                     .selected
@@ -720,12 +727,6 @@ impl AxiomApp {
                 self.dialog = Some(Dialog::TaskEditor(Box::new(draft)));
             }
             ids::NEW_TERMINAL => self.new_terminal(),
-            ids::TOGGLE_DEBUG => {
-                self.debug.open = !self.debug.open;
-                if self.debug.open {
-                    self.discover_tasks();
-                }
-            }
             ids::DEBUG_START => {
                 let live = self
                     .ide
@@ -734,7 +735,7 @@ impl AxiomApp {
                 if live {
                     self.debug_action(DebugAction::Continue);
                 } else {
-                    self.debug.open = true;
+                    self.show_view("debug");
                     self.discover_tasks();
                     let targets = self.debug_targets();
                     let target = self
@@ -757,7 +758,7 @@ impl AxiomApp {
             ids::DEBUG_STEP_INTO => self.debug_action(DebugAction::StepIn),
             ids::DEBUG_STEP_OUT => self.debug_action(DebugAction::StepOut),
             ids::TOGGLE_BREAKPOINT => {
-                if let Some(doc) = self.active
+                if let Some(doc) = self.active()
                     && let Some((line, _)) = self.ide.caret_display(doc)
                     && let Some(path) = self.ide.document(doc).map(|d| d.path.clone())
                     && let Err(err) = self.ide.toggle_breakpoint(&path, line as u32)
@@ -766,7 +767,7 @@ impl AxiomApp {
                 }
             }
             ids::FOCUS_EDITOR => {
-                if let Some(doc) = self.active {
+                if let Some(doc) = self.active() {
                     self.views.entry(doc).or_default().request_focus = true;
                 }
             }
@@ -789,7 +790,6 @@ impl AxiomApp {
             ids::AI_ALLOW_DEBUGGER => self.offer_debugger_sharing(None),
             ids::AI_STOP_DEBUGGER => self.stop_debugger_sharing(),
             ids::AI_AGENT => self.toggle_agent(),
-            ids::AI_CHAT => self.toggle_chat(),
             ids::AI_EDIT_SELECTION => {
                 self.dialog = Some(Dialog::AiInstruction {
                     input: String::new(),
@@ -811,9 +811,9 @@ impl AxiomApp {
             }
             ids::AI_STOP_INLINE => self.stop_inline(),
             ids::MANAGE_EXTENSIONS => self.dialog = Some(Dialog::Extensions),
-            _ => match self.ide.execute_command(id, self.active) {
+            _ => match self.ide.execute_command(id, self.active()) {
                 Ok(CommandOutcome::Done) => {
-                    if let Some(doc) = self.active {
+                    if let Some(doc) = self.active() {
                         self.views.entry(doc).or_default().scroll_to_caret = true;
                     }
                 }
@@ -832,7 +832,7 @@ impl AxiomApp {
         use ide_workbench::keys::{self, Focus, Mods, Platform, Press};
         // The when-context: who has the keyboard (as drawn last frame).
         let focused = ctx.memory(|m| m.focused());
-        let focus = if self.dialog.is_some() {
+        let focus = if self.dialog.is_some() || self.shell.palette.is_some() {
             Focus::Dialog
         } else if self.terminal.focused {
             Focus::Terminal
@@ -890,20 +890,6 @@ impl AxiomApp {
         }
     }
 
-    fn cycle_tab(&mut self, forward: bool) {
-        let Some(active) = self.active else { return };
-        let Some(index) = self.tabs.iter().position(|t| *t == active) else {
-            return;
-        };
-        let len = self.tabs.len();
-        let next = if forward {
-            (index + 1) % len
-        } else {
-            (index + len - 1) % len
-        };
-        self.active = Some(self.tabs[next]);
-    }
-
     fn process_events(&mut self, ctx: &egui::Context) {
         let events = self.ide.poll(Instant::now());
         if !events.is_empty() {
@@ -954,24 +940,9 @@ impl AxiomApp {
 
     // ---- panels -----------------------------------------------------------------
 
-    /// The open flag of a core view this frontend draws as a panel, or
-    /// `None` for views it does not draw (the explorer is always shown,
-    /// references follow the location list; contributed views and the
-    /// WebView-only views are not drawn here).
-    fn view_open(&mut self, id: &str) -> Option<&mut bool> {
-        match id {
-            "problems" => Some(&mut self.show_problems),
-            "tasks" => Some(&mut self.tasks.open),
-            "debug" => Some(&mut self.debug.open),
-            "terminal" => Some(&mut self.terminal.open),
-            "search" if self.ide.workspace().is_some() => Some(&mut self.search.open),
-            "ai" if self.ide.settings().ai.is_some() => Some(&mut self.chat.open),
-            _ => None,
-        }
-    }
-
     fn menu_bar(&mut self, ui: &mut egui::Ui) {
         let mut command: Option<String> = None;
+        let mut view_toggle: Option<&'static str> = None;
         // Titles and effective shortcuts come from the command registry,
         // so remapped keys show up here.
         let labels: HashMap<String, String> = self
@@ -1021,6 +992,7 @@ impl AxiomApp {
             });
             ui.menu_button("Go", |ui| {
                 item(ui, ids::QUICK_OPEN, "");
+                item(ui, "go.workspaceSymbol", "");
                 item(ui, ids::GO_TO_LINE, "");
                 item(ui, ids::GOTO_DEFINITION, "");
                 item(ui, ids::FIND_REFERENCES, "");
@@ -1029,24 +1001,31 @@ impl AxiomApp {
             });
             ui.menu_button("View", |ui| {
                 item(ui, ids::COMMAND_PALETTE, "");
-                // The views come from the core's list (PF-010); this
-                // fallback frontend offers those it draws.
-                let views: Vec<(String, String)> = self
-                    .ide
-                    .presentation()
-                    .views()
-                    .iter()
-                    .map(|v| (v.id.clone(), v.title.clone()))
-                    .collect();
-                for (id, title) in views {
-                    if let Some(open) = self.view_open(&id) {
-                        let mut shown = *open;
-                        if ui.checkbox(&mut shown, title).changed() {
-                            *open = shown;
+                ui.separator();
+                // The views come from the core's list (PF-010), those this
+                // window can show, in their docks' order.
+                let available = self.available_views();
+                let layout = self.shell.layout().clone();
+                for dock in [Dock::Left, Dock::Right, Dock::Bottom] {
+                    for v in views::views_in(&layout, dock, &|id| available.contains(id)) {
+                        let mut shown =
+                            views::is_shown(&layout, v.id, &|id| available.contains(id));
+                        if ui.checkbox(&mut shown, v.title).changed() {
+                            view_toggle = Some(v.id);
                             ui.close();
                         }
                     }
                 }
+                ui.separator();
+                item(ui, "view.toggleLeftSideBar", "");
+                item(ui, "view.toggleRightSideBar", "");
+                item(ui, "view.togglePanel", "");
+                item(ui, "view.distractionFree", "");
+                item(ui, "view.resetLayout", "");
+                ui.separator();
+                item(ui, "view.splitEditor", "");
+                item(ui, "view.togglePinEditor", "");
+                item(ui, "view.reopenClosedEditor", "");
                 ui.separator();
                 item(ui, ids::TOGGLE_THEME, "");
                 ui.menu_button("Theme", |ui| {
@@ -1149,128 +1128,26 @@ impl AxiomApp {
                 item(ui, ids::AI_AGENT, "");
             });
         });
+        if let Some(id) = view_toggle {
+            let available = self.available_views();
+            self.shell.toggle_view(id, &|v| available.contains(v));
+        }
         if let Some(id) = command {
             self.run_command(&id, &ui.ctx().clone());
         }
     }
 
-    fn status_bar(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            match self.ide.workspace() {
-                Some(ws) => {
-                    let name = ws.name().to_owned();
-                    let (label, detail) = trust_label(
-                        self.ide
-                            .workspace_permission(Permission::WorkspaceExecution),
-                    );
-                    let sharing_off = self
-                        .ide
-                        .workspace_permission(Permission::ExternalSharing)
-                        .is_some_and(|r| !r.is_granted());
-                    let sharing = if sharing_off { ", AI sharing off" } else { "" };
-                    ui.label(format!("{name} ({label}{sharing})"))
-                        .on_hover_text(detail);
-                }
-                None => {
-                    ui.label("No folder open");
-                }
-            }
-            ui.separator();
-            ui.label(format!("Profile: {}", self.ide.profile().name));
-            if let Some(id) = self.active
-                && let Some(doc) = self.ide.document(id)
-            {
-                ui.separator();
-                if let Some((line, column)) = self.ide.caret_display(id) {
-                    ui.label(format!("Ln {line}, Col {column}"));
-                }
-                ui.separator();
-                let status = self.ide.language_status(id);
-                ui.label(&status.language);
-                ui.separator();
-                // Syntax and semantic providers are shown separately.
-                let syntax = match status.grammar {
-                    Some(grammar) => format!("Syntax: Tree-sitter ({})", grammar.name()),
-                    None if status.syntax_too_large => "Syntax: off (file over 1 MiB)".into(),
-                    None => "Syntax: none".into(),
-                };
-                ui.label(syntax);
-                ui.separator();
-                let mut details = String::from(
-                    "Semantic features come from a language server and need a trusted folder.",
-                );
-                let semantic = match &status.semantic {
-                    SemanticStatus::NoServer => "Semantic: none".to_owned(),
-                    SemanticStatus::DisabledByProfile { server } => {
-                        format!("Semantic: {server} off (profile)")
-                    }
-                    SemanticStatus::RestrictedWorkspace { server } => {
-                        format!("Semantic: {server} off (restricted)")
-                    }
-                    SemanticStatus::OutsideWorkspace => "Semantic: off (outside folder)".to_owned(),
-                    SemanticStatus::Service {
-                        server,
-                        state,
-                        capabilities,
-                    } => {
-                        let caps: Vec<_> = capabilities.iter().map(Capability::label).collect();
-                        if !caps.is_empty() {
-                            details = format!("{server} provides: {}", caps.join(", "));
-                        }
-                        if let ServiceState::Crashed { message }
-                        | ServiceState::Failed { message } = state
-                        {
-                            details = message.clone();
-                        }
-                        format!("Semantic: {server} {}", state.label())
-                    }
-                };
-                ui.label(semantic).on_hover_text(details);
-                ui.separator();
-                let errors = doc
-                    .diagnostics
-                    .iter()
-                    .filter(|d| d.severity == Severity::Error)
-                    .count();
-                let warnings = doc.diagnostics.len() - errors;
-                if ui
-                    .link(format!("{errors} errors, {warnings} warnings"))
-                    .on_hover_text("Diagnostics from the language server (Ctrl+Shift+M)")
-                    .clicked()
-                {
-                    self.show_problems = !self.show_problems;
-                }
-                ui.separator();
-                let encoding = if doc.text.encoding().bom {
-                    "UTF-8 BOM"
-                } else {
-                    "UTF-8"
-                };
-                ui.label(format!("{encoding} · {}", doc.text.line_ending().label()));
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let stale = self
-                    .memory
-                    .as_ref()
-                    .is_none_or(|(at, _)| at.elapsed() > MEMORY_REFRESH);
-                if stale {
-                    self.memory = Some((Instant::now(), process_tree_memory(std::process::id())));
-                }
-                if let Some((_, Some(tree))) = &self.memory {
-                    let mib = |kib: u64| kib as f64 / 1024.0;
-                    let (label, total) = match tree.total_pss_kib() {
-                        Some(pss) => ("PSS", pss),
-                        None => ("RSS", tree.total_rss_kib()),
-                    };
-                    ui.label(format!(
-                        "{label} {:.0} MiB · {} proc",
-                        mib(total),
-                        tree.processes.len()
-                    ))
-                    .on_hover_text("Memory of the IDE and all child processes (language servers)");
-                }
-            });
-        });
+    /// A new reference list shows the References view.
+    fn follow_locations(&mut self) {
+        let now = self
+            .ide
+            .locations()
+            .filter(|l| l.references)
+            .map(|l| (l.title.clone(), l.items.len()));
+        if now.is_some() && now != self.locations_seen {
+            self.show_view("locations");
+        }
+        self.locations_seen = now;
     }
 
     fn problems_panel(&mut self, ui: &mut egui::Ui) {
@@ -1297,8 +1174,8 @@ impl AxiomApp {
                     self.ide.problems_dropped()
                 ));
             }
-            if ui.small_button("×").clicked() {
-                self.show_problems = false;
+            if ui.small_button("×").on_hover_text("Close").clicked() {
+                self.hide_view("problems");
             }
         });
         let root = self.ide.workspace().map(|w| w.root().to_path_buf());
@@ -1354,7 +1231,7 @@ impl AxiomApp {
     }
 
     fn show_run(&mut self, run: ide_core::tasks::RunId) {
-        self.tasks.open = true;
+        self.show_view("tasks");
         self.tasks.run = Some(run);
         self.tasks.tab = tasks_ui::TaskTab::Output;
     }
@@ -1394,14 +1271,14 @@ impl AxiomApp {
                     }
                     self.tasks.refresh_toolchain();
                 }
-                TasksAction::Close => self.tasks.open = false,
+                TasksAction::Close => self.hide_view("tasks"),
             }
         }
     }
 
     fn debug_targets(&self) -> Vec<DebugTarget> {
         let active = self
-            .active
+            .active()
             .and_then(|d| self.ide.document(d))
             .map(|d| d.path.clone());
         debug_ui::targets(&self.ide, active)
@@ -1460,7 +1337,7 @@ impl AxiomApp {
                 Ok(())
             }
             DebugAction::Close => {
-                self.debug.open = false;
+                self.hide_view("debug");
                 Ok(())
             }
         };
@@ -1470,7 +1347,7 @@ impl AxiomApp {
     }
 
     fn new_terminal(&mut self) {
-        self.terminal.open = true;
+        self.show_view("terminal");
         match self.ide.open_terminal(24, 80) {
             Ok(id) => {
                 self.terminal.active = Some(id);
@@ -1488,7 +1365,7 @@ impl AxiomApp {
             match action {
                 TerminalAction::New => self.new_terminal(),
                 TerminalAction::Close(id) => self.ide.close_terminal(id),
-                TerminalAction::Hide => self.terminal.open = false,
+                TerminalAction::Hide => self.hide_view("terminal"),
             }
         }
     }
@@ -1503,9 +1380,10 @@ impl AxiomApp {
                     // WebView workbench's reveal does: editor shortcuts
                     // such as undo then apply there.
                     self.show_document(doc);
+                    let group = self.shell.groups.active;
                     let view = self.views.entry(doc).or_default();
                     view.scroll_to_caret = true;
-                    view.request_focus = true;
+                    view.focus_pane(group);
                 }
                 IdeEvent::Review(proposal) => self.review(*proposal),
                 _ => {}
@@ -1516,13 +1394,15 @@ impl AxiomApp {
     /// Definitions and references from the language server.
     fn references_panel(&mut self, ui: &mut egui::Ui) {
         let Some(list) = self.ide.locations().filter(|l| l.references).cloned() else {
+            ui.weak("No references. Use Find References on a symbol.");
             return;
         };
         let mut open = None;
         ui.horizontal(|ui| {
             ui.strong(&list.title);
-            if ui.small_button("×").clicked() {
+            if ui.small_button("×").on_hover_text("Close").clicked() {
                 self.ide.close_locations();
+                self.hide_view("locations");
             }
         });
         let root = self.ide.workspace().map(|w| w.root().to_path_buf());
@@ -1595,62 +1475,17 @@ impl AxiomApp {
             }
         }
 
-        // Tab bar.
-        let mut activate = None;
-        let mut close = None;
-        egui::ScrollArea::horizontal()
-            .id_salt("tabs")
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    for id in &self.tabs {
-                        let Some(doc) = self.ide.document(*id) else {
-                            continue;
-                        };
-                        let dirty = if doc.is_dirty() { " •" } else { "" };
-                        let label = format!("{}{dirty}", doc.file_name());
-                        let selected = self.active == Some(*id);
-                        let response = ui
-                            .selectable_label(selected, label)
-                            .on_hover_text(doc.path.display().to_string());
-                        if response.clicked() {
-                            activate = Some(*id);
-                        }
-                        if response.middle_clicked()
-                            || ui.small_button("×").on_hover_text("Close").clicked()
-                        {
-                            close = Some(*id);
-                        }
-                        ui.separator();
-                    }
-                    if !self.tabs.is_empty()
-                        && ui
-                            .selectable_label(self.split, "Split")
-                            .on_hover_text("Show the document in two panes side by side")
-                            .clicked()
-                    {
-                        self.split = !self.split;
-                        if let Some(active) = self.active {
-                            self.views.entry(active).or_default().request_focus = true;
-                        }
-                        if !self.split {
-                            for v in self.views.values_mut() {
-                                v.unsplit();
-                            }
-                        }
-                    }
-                });
-            });
-        if let Some(id) = activate {
-            self.active = Some(id);
-        }
-        if let Some(id) = close {
-            self.close_document(id, false);
-        }
-        ui.separator();
-
-        let Some(active) = self.active else {
+        let Some(active) = self.active() else {
             ui.centered_and_justified(|ui| {
-                ui.weak("Select a file in the explorer.");
+                let palette = self
+                    .ide
+                    .commands()
+                    .iter()
+                    .find(|c| c.id == ids::COMMAND_PALETTE)
+                    .and_then(|c| c.shortcut.clone())
+                    .map(|s| format!(" Press {s} for the command palette."))
+                    .unwrap_or_default();
+                ui.weak(format!("Open a file from the Explorer.{palette}"));
             });
             return;
         };
@@ -1724,35 +1559,41 @@ impl AxiomApp {
         }
         let font_size = self.ide.settings().font_size;
         let ghost = self.ghost_view();
-        // One pane, or two side by side showing the same document, each
-        // with its own view (scroll position and carets).
-        let panes = if self.split { 2 } else { 1 };
+        // Editor groups side by side; each shows its active document with
+        // its own view (scroll position and carets) of that document.
         let area = ui.available_rect_before_wrap();
-        let width = area.width() / panes as f32;
+        let panes = self.tab_strips(ui);
         let mut output = editor_host::EditorOutput::default();
-        for pane in 0..panes {
-            let rect = egui::Rect::from_min_size(
-                egui::pos2(area.min.x + width * pane as f32, area.min.y),
-                egui::vec2(
-                    width - if pane + 1 < panes { 2.0 } else { 0.0 },
-                    area.height(),
-                ),
-            );
+        for (pane, rect) in panes {
+            let Some(doc) = self.shell.groups.groups.get(pane).and_then(|g| g.active) else {
+                continue;
+            };
             let mut pane_ui = ui.new_child(
                 egui::UiBuilder::new()
                     .max_rect(rect)
                     .id_salt(("pane", pane)),
             );
+            let focused_before = self.editor.focused_widget;
             let out = editor_host::show(
                 &mut pane_ui,
                 &mut self.ide,
-                active,
+                doc,
                 &mut self.editor,
-                self.views.entry(active).or_default(),
+                self.views.entry(doc).or_default(),
                 pane,
                 font_size,
-                ghost.as_ref(),
+                if doc == active { ghost.as_ref() } else { None },
             );
+            // Typing or clicking in a group makes it the active one.
+            if self.editor.focused_widget != focused_before
+                && pane_ui.ctx().memory(|m| m.focused()) == self.editor.focused_widget
+                && self.shell.groups.active != pane
+            {
+                self.shell.groups.focus_group(pane);
+                self.shell
+                    .focus
+                    .focus(ide_workbench::model::focus::Region::Editors(pane));
+            }
             output.goto_definition |= out.goto_definition;
             output.typed |= out.typed;
             output.ghost_accept |= out.ghost_accept;
@@ -2073,71 +1914,6 @@ impl AxiomApp {
                     next = Some(Dialog::SaveAs { id, input });
                 }
             }
-            Dialog::Palette(mut picker) => {
-                let commands: Vec<(String, String)> = self
-                    .ide
-                    .commands()
-                    .search(&picker.query)
-                    .into_iter()
-                    .map(|c| {
-                        let shortcut = c
-                            .shortcut
-                            .as_ref()
-                            .map(|s| format!("   {s}"))
-                            .unwrap_or_default();
-                        let source = match &c.source {
-                            ide_core::commands::CommandSource::Extension(ext) => {
-                                format!("   [{ext}]")
-                            }
-                            ide_core::commands::CommandSource::BuiltIn
-                            | ide_core::commands::CommandSource::Frontend(_) => String::new(),
-                        };
-                        (c.id.clone(), format!("{}{shortcut}{source}", c.title))
-                    })
-                    .collect();
-                let labels: Vec<String> = commands.iter().map(|(_, l)| l.clone()).collect();
-                let mut picked = Picked::Nothing;
-                modal.show(ctx, |ui| {
-                    ui.set_width(520.0);
-                    picked = workflows::picker(ui, &mut picker, "Type a command", &labels);
-                });
-                match picked {
-                    Picked::Chosen(i) => self.run_command(&commands[i].0, ctx),
-                    Picked::Cancelled => {}
-                    Picked::Nothing => next = Some(Dialog::Palette(picker)),
-                }
-            }
-            Dialog::QuickOpen(mut picker) => {
-                let root = self.ide.workspace().map(|w| w.root().to_path_buf());
-                let files = self.ide.quick_open(&picker.query, 200);
-                let labels: Vec<String> = files
-                    .iter()
-                    .map(|p| {
-                        root.as_ref()
-                            .and_then(|r| p.strip_prefix(r).ok())
-                            .unwrap_or(p)
-                            .display()
-                            .to_string()
-                    })
-                    .collect();
-                let mut picked = Picked::Nothing;
-                modal.show(ctx, |ui| {
-                    ui.set_width(560.0);
-                    picked = workflows::picker(ui, &mut picker, "Go to file", &labels);
-                    if labels.is_empty() {
-                        ui.weak(if picker.query.is_empty() {
-                            "Listing files…"
-                        } else {
-                            "No matching files"
-                        });
-                    }
-                });
-                match picked {
-                    Picked::Chosen(i) => self.open_file(&files[i]),
-                    Picked::Cancelled => {}
-                    Picked::Nothing => next = Some(Dialog::QuickOpen(picker)),
-                }
-            }
             Dialog::RenameSymbol { mut input } => {
                 let mut submit = false;
                 modal.show(ctx, |ui| {
@@ -2312,7 +2088,7 @@ impl AxiomApp {
             Dialog::GoToLine { mut input } => {
                 let mut submit = false;
                 let lines = self
-                    .active
+                    .active()
                     .and_then(|d| self.ide.document(d))
                     .map_or(0, |d| d.text.len_lines());
                 modal.show(ctx, |ui| {
@@ -2323,7 +2099,7 @@ impl AxiomApp {
                     response.request_focus();
                     submit = ui.input(|i| i.key_pressed(Key::Enter));
                 });
-                match (submit, workflows::parse_line_column(&input), self.active) {
+                match (submit, workflows::parse_line_column(&input), self.active()) {
                     (true, Some((line, column)), Some(doc)) => {
                         self.ide.go_to_line(doc, line, column);
                         self.views.entry(doc).or_default().scroll_to_caret = true;
@@ -2804,7 +2580,7 @@ impl AxiomApp {
         self.perf.frame_started = Some(Instant::now());
         self.perf.synthetic_input = false;
         self.workload_before_frame();
-        if let (Some(remaining), Some(doc)) = (self.perf.typing, self.active)
+        if let (Some(remaining), Some(doc)) = (self.perf.typing, self.active())
             && remaining > 0
             && self.perf.frames >= 3
         {
@@ -2826,7 +2602,7 @@ impl AxiomApp {
             return;
         }
         if let Some(remaining) = self.perf.typing {
-            if self.active.is_none() {
+            if self.active().is_none() {
                 // Files are opened in the background; give a large file
                 // time to arrive before reporting that none was opened.
                 if self.perf.process_start.elapsed() < Duration::from_secs(30) {
@@ -2850,7 +2626,7 @@ impl AxiomApp {
                 // Parsing runs on the syntax worker; this is its latest
                 // parse, not time spent in this frame.
                 let parse_ms = self
-                    .active
+                    .active()
                     .and_then(|d| self.ide.syntax_parse_time(d))
                     .map_or(0.0, |d| d.as_secs_f64() * 1000.0);
                 self.perf
@@ -2886,7 +2662,7 @@ impl AxiomApp {
                 )
             };
             let lines = self
-                .active
+                .active()
                 .and_then(|d| self.ide.document(d))
                 .map_or(0, |d| d.text.len_lines());
             println!(
@@ -3017,121 +2793,8 @@ impl eframe::App for AxiomApp {
         self.handle_shortcuts(&ctx);
         self.semantic_dialogs();
 
-        egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui));
-        egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
-        if self.show_problems {
-            egui::Panel::bottom("problems")
-                .resizable(true)
-                .default_size(160.0)
-                .show(ui, |ui| self.problems_panel(ui));
-        }
-        if self.tasks.open {
-            egui::Panel::bottom("tasks")
-                .resizable(true)
-                .default_size(220.0)
-                .show(ui, |ui| self.tasks_panel(ui));
-        }
-        if self.debug.open {
-            egui::Panel::bottom("debug")
-                .resizable(true)
-                .default_size(300.0)
-                .show(ui, |ui| self.debug_panel(ui));
-        }
-        if self.terminal.open {
-            egui::Panel::bottom("terminal")
-                .resizable(true)
-                .default_size(260.0)
-                .show(ui, |ui| self.terminal_panel(ui));
-        } else {
-            self.terminal.focused = false;
-        }
-        if self.ide.locations().is_some_and(|l| l.references) {
-            egui::Panel::bottom("references")
-                .resizable(true)
-                .default_size(160.0)
-                .show(ui, |ui| self.references_panel(ui));
-        }
-        if self.agent.open {
-            egui::Panel::right("agent")
-                .resizable(true)
-                .default_size(380.0)
-                .show(ui, |ui| self.agent_panel(ui));
-        }
-        if self.chat.open {
-            egui::Panel::right("ai")
-                .resizable(true)
-                .default_size(360.0)
-                .show(ui, |ui| self.ai_panel(ui));
-        }
-        if self.search.open && self.ide.workspace().is_some() {
-            egui::Panel::left("search")
-                .resizable(true)
-                .default_size(320.0)
-                .show(ui, |ui| self.search_panel(ui));
-        }
-        if self.ide.workspace().is_some() {
-            egui::Panel::left("explorer")
-                .resizable(true)
-                .default_size(240.0)
-                .show(ui, |ui| {
-                    let active_path = self
-                        .active
-                        .and_then(|id| self.ide.document(id))
-                        .map(|d| d.path.clone());
-                    let dirty: HashSet<PathBuf> = self
-                        .ide
-                        .documents()
-                        .filter(|d| d.is_dirty())
-                        .map(|d| d.path.clone())
-                        .collect();
-                    let Some(workspace) = self.ide.workspace_mut() else {
-                        return;
-                    };
-                    let root = workspace.root().to_path_buf();
-                    let mut header_action = None;
-                    ui.horizontal(|ui| {
-                        ui.strong(workspace.name().to_owned());
-                        if ui.small_button("+").on_hover_text("New File…").clicked() {
-                            header_action = Some(NameKind::NewFile);
-                        }
-                        if ui
-                            .small_button("+ Folder")
-                            .on_hover_text("New Folder…")
-                            .clicked()
-                        {
-                            header_action = Some(NameKind::NewFolder);
-                        }
-                    });
-                    ui.separator();
-                    let actions = explorer::show(
-                        ui,
-                        &workspace.tree,
-                        &mut self.explorer,
-                        active_path.as_deref(),
-                        &dirty,
-                    );
-                    if let Some(kind) = header_action {
-                        self.ask_name(kind, root);
-                    }
-                    for action in actions {
-                        match action {
-                            ExplorerAction::Open(path) => self.open_file(&path),
-                            ExplorerAction::Load(node) => {
-                                if let Err(err) = self.ide.expand_directory(node) {
-                                    log::debug!("directory listing deferred: {err}");
-                                }
-                            }
-                            ExplorerAction::NewFile(dir) => self.ask_name(NameKind::NewFile, dir),
-                            ExplorerAction::NewFolder(dir) => {
-                                self.ask_name(NameKind::NewFolder, dir)
-                            }
-                            ExplorerAction::Rename(path) => self.ask_name(NameKind::Rename, path),
-                            ExplorerAction::Delete(path) => self.ask_delete(path),
-                        }
-                    }
-                });
-        }
-        egui::CentralPanel::default().show(ui, |ui| self.editor_area(ui));
+        self.follow_locations();
+        self.shell_frame(ui);
 
         self.dialogs(&ctx);
         self.notices_overlay(&ctx);
@@ -3147,28 +2810,7 @@ impl eframe::App for AxiomApp {
 
 #[cfg(test)]
 mod tests {
-    use super::{DecisionSource, Resolved, compare_summary, trust_label};
-    use ide_core::trust::Decision;
-
-    #[test]
-    fn trust_label_distinguishes_inherited_and_explicit() {
-        let inherited = Resolved {
-            decision: Decision::Granted,
-            source: DecisionSource::Inherited("/work".into()),
-        };
-        let (label, detail) = trust_label(Some(inherited));
-        assert_eq!(label, "trusted");
-        assert!(detail.contains("inherited from /work"), "{detail}");
-        let explicit = Resolved {
-            decision: Decision::Denied,
-            source: DecisionSource::Explicit,
-        };
-        assert_eq!(
-            trust_label(Some(explicit)),
-            ("restricted", "restricted: set for this folder".to_owned())
-        );
-        assert_eq!(trust_label(None).0, "restricted");
-    }
+    use super::compare_summary;
 
     #[test]
     fn compare_summary_reports_the_first_differing_line() {
@@ -3192,6 +2834,9 @@ mod ai_ui;
 
 #[path = "agent_ui.rs"]
 mod agent_ui;
+
+#[path = "shell_ui.rs"]
+mod shell_ui;
 
 #[path = "perf_workloads.rs"]
 mod perf_workloads;

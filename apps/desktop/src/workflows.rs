@@ -164,7 +164,6 @@ pub fn find_bar(
 
 #[derive(Debug, Default)]
 pub struct SearchPanel {
-    pub open: bool,
     pub fields: QueryFields,
     pub focus: bool,
 }

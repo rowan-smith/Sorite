@@ -37,7 +37,6 @@ impl DebugTarget {
 
 #[derive(Debug, Default)]
 pub struct DebugPanel {
-    pub open: bool,
     pub target: Option<DebugTarget>,
     watch_input: String,
     /// Variable references the user opened, for this stop.
