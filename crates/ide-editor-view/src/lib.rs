@@ -88,6 +88,8 @@ pub struct Inlay {
     /// after it (hints).
     pub caret_before: bool,
     pub underline: bool,
+    /// A pill behind the text (inlay hints), slightly inside the row.
+    pub background: Option<Rgba>,
 }
 
 /// Styling of one line, in byte offsets of that line.

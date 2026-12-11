@@ -370,6 +370,142 @@ fn caret(app: &AxiomApp) -> (usize, usize) {
     (p.line, p.column)
 }
 
+/// The app with the fake language server (semantic mode) for Rust.
+fn launch_with_server(f: &Fixture) -> Harness<'static, AxiomApp> {
+    let args = Args {
+        path: Some(f.root.clone()),
+        config: Some(f.config.clone()),
+        language_servers: vec![(
+            ide_core::languages::LanguageId::new("rust"),
+            Some(ide_core::languages::lsp::ServerConfig {
+                id: "fake-lsp".into(),
+                command: fake_server(),
+                args: vec!["--semantic".into()],
+                settings: None,
+                inherit_env: Vec::new(),
+                runtimes: Vec::new(),
+                env: Vec::new(),
+                initialization_options: None,
+                approved: None,
+            }),
+        )],
+        ..Args::default()
+    };
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_eframe(move |cc| AxiomApp::new(cc, args, Instant::now()));
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    h.state_mut().ide.set_workspace_trust(true).unwrap();
+    h
+}
+
+#[test]
+fn language_results_are_drawn_in_the_text() {
+    let f = fixture();
+    fs::write(
+        f.root.join("src/main.rs"),
+        "fn helper(a: i32) -> i32 {\n    a\n}\nfn main() {\n    let x = helper(1);\n    let y = x;\n}\n",
+    )
+    .unwrap();
+    let mut h = launch_with_server(&f);
+    open_from_explorer(&mut h, &f, "src/main.rs");
+    // The caret on `x` in `let y = x;`: its occurrences are asked for.
+    h.get_by_label("Editor: main.rs").click();
+    h.step();
+    {
+        let app = h.state_mut();
+        let id = app.active().unwrap();
+        let at = app
+            .ide
+            .document(id)
+            .unwrap()
+            .text
+            .text()
+            .find("= x;")
+            .unwrap()
+            + 2;
+        app.ide
+            .set_selection(id, ide_core::text::Selection::caret(at));
+    }
+    let deco = |app: &AxiomApp, line| {
+        let id = app.active().unwrap();
+        app.views[&id].line_deco(&app.ide, id, line)
+    };
+    wait_until(&mut h, "colours, hints, lenses and occurrences", |app| {
+        let l0 = deco(app, 0);
+        let l4 = deco(app, 4);
+        l0.inlays.iter().any(|i| i.text.contains("1 references"))
+            && l4.inlays.iter().any(|i| i.text == ": i32")
+            && !l4.backgrounds.is_empty()
+            && l0.spans.iter().any(|(r, _)| *r == (3..9))
+    });
+    let app = h.state();
+    let theme = ide_workbench::model::tokens::editor_theme(app.ide.theme());
+    let l0 = deco(app, 0);
+    // `helper` in the function colour, over the syntax colour (last wins).
+    let function = theme
+        .syntax
+        .get(&ide_core::languages::HighlightClass::Function)
+        .map(|c| c.0)
+        .unwrap();
+    let last = l0.spans.iter().rev().find(|(r, _)| *r == (3..9)).unwrap();
+    assert_eq!(last.1, function);
+    // The lens at the end of the line, the hint in a pill after `x`.
+    let len = "fn helper(a: i32) -> i32 {".len();
+    assert!(
+        l0.inlays
+            .iter()
+            .any(|i| i.at == len && i.text.trim() == "1 references")
+    );
+    let l4 = deco(app, 4);
+    let hint = l4.inlays.iter().find(|i| i.text == ": i32").unwrap();
+    assert_eq!(hint.at, "    let x".len());
+    assert!(hint.background.is_some());
+    // `x` written on line 4 and read on line 5: two occurrence marks.
+    assert!(l4.backgrounds.iter().any(|(r, _)| *r == (8..9)));
+    assert!(deco(app, 5).backgrounds.iter().any(|(r, _)| *r == (12..13)));
+}
+
+#[test]
+fn code_lens_actions_run_a_lens_the_client_allows() {
+    let f = fixture();
+    fs::write(
+        f.root.join("src/main.rs"),
+        "fn helper() {}\nfn main() {\n    helper();\n}\n",
+    )
+    .unwrap();
+    let mut h = launch_with_server(&f);
+    open_from_explorer(&mut h, &f, "src/main.rs");
+    h.get_by_label("Editor: main.rs").click();
+    h.step();
+    wait_until(&mut h, "the lens of `fn helper` to resolve", |app| {
+        let id = app.active().unwrap();
+        let text = &app.ide.document(id).unwrap().text;
+        app.views[&id]
+            .semantic()
+            .line(text, 0)
+            .lenses
+            .iter()
+            .any(|l| l.title == "1 references" && l.runnable)
+    });
+    // The caret on line 0: the command lists that line's lenses.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Home);
+    h.step();
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command("editor.codeLensActions", &ctx);
+    h.step();
+    h.step();
+    h.get_by_label("Filter code lenses").type_text("refer");
+    h.step();
+    h.step();
+    h.key_press(Key::Enter);
+    wait_until(&mut h, "the references list", |app| {
+        app.ide.locations().is_some_and(|l| l.items.len() == 1)
+    });
+}
+
 #[test]
 fn semantic_features_through_the_real_ui() {
     let f = fixture();

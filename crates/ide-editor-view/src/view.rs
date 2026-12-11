@@ -1039,6 +1039,7 @@ impl View {
                     color: sh.colors.fg,
                     caret_before: false,
                     underline: true,
+                    background: None,
                 });
             }
         }
@@ -1054,6 +1055,7 @@ impl View {
                 color: sh.colors.hint,
                 caret_before: true,
                 underline: false,
+                background: None,
             });
         }
         if b == len && self.folds.iter().any(|r| r.start == line + 1) {
@@ -1063,6 +1065,7 @@ impl View {
                 color: sh.colors.hint,
                 caret_before: true,
                 underline: false,
+                background: None,
             });
         }
         self.deco.inlays.sort_by_key(|i| i.at);

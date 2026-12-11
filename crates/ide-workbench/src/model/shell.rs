@@ -45,6 +45,12 @@ pub const SHELL_COMMANDS: &[(&str, &str, &str, &[CommandContext])] = {
             &[Editor],
         ),
         (
+            "editor.codeLensActions",
+            "Code Lens Actions…",
+            "Edit",
+            &[Editor],
+        ),
+        (
             "view.toggleStickyScroll",
             "Toggle Sticky Scroll",
             "View",

@@ -302,6 +302,13 @@
    "package": "UI-005",
    "note": ""
   },
+  "editor.codeLensActions": {
+   "native": "working",
+   "native_entry": "palette, click on a lens",
+   "place": "Editor: code lenses at the end of the line",
+   "package": "NF-014",
+   "note": "Runs a lens the client allows; lenses a server only shows are not offered"
+  },
   "editor.copyLineUp": {
    "native": "working",
    "native_entry": "palette, application menu, key",

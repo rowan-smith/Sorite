@@ -122,6 +122,12 @@ enum Dialog {
     CodeActions(Picker),
     /// Surround With: the surround templates of the document's language.
     Surround(DocumentId, Picker),
+    /// Code Lens Actions: the runnable lenses of a line.
+    Lenses(
+        DocumentId,
+        Vec<ide_workbench::model::semantics::Lens>,
+        Picker,
+    ),
     Definitions(Picker),
     /// The core's open preview, approved by its id.
     AiPreview {
@@ -738,6 +744,16 @@ impl AxiomApp {
             ctx.request_repaint();
             return;
         }
+        if id == "editor.codeLensActions" {
+            if let Some(doc) = self.active()
+                && let Some(d) = self.ide.document(doc)
+            {
+                let line = d.text.char_to_position(d.selection.head).line;
+                self.code_lenses(doc, line, false);
+            }
+            ctx.request_repaint();
+            return;
+        }
         if id == "view.toggleStickyScroll" {
             self.editor.sticky = !self.editor.sticky;
             ctx.request_repaint();
@@ -1245,6 +1261,14 @@ impl AxiomApp {
         );
         if fx.notifications {
             self.pull_notifications();
+        }
+        for (doc, view) in &mut self.views {
+            if fx
+                .semantics
+                .contains(&ide_core::invalidations::document(*doc))
+            {
+                view.semantics_changed();
+            }
         }
         if !fx.closed.is_empty() {
             let gone: Vec<DocumentId> = self
@@ -1965,6 +1989,7 @@ impl AxiomApp {
         let area = ui.available_rect_before_wrap();
         let panes = self.tab_strips(ui);
         let mut output = editor_host::EditorOutput::default();
+        let mut lens_click = None;
         for (pane, rect) in panes {
             let Some(doc) = self.shell.groups.groups.get(pane).and_then(|g| g.active) else {
                 continue;
@@ -1996,6 +2021,9 @@ impl AxiomApp {
                     .focus(ide_workbench::model::focus::Region::Editors(pane));
             }
             output.goto_definition |= out.goto_definition;
+            if let Some(line) = out.lens_line {
+                lens_click = Some((doc, line));
+            }
             output.typed |= out.typed;
             output.ghost_accept |= out.ghost_accept;
             output.ghost_dismiss |= out.ghost_dismiss;
@@ -2008,6 +2036,38 @@ impl AxiomApp {
         }
         if output.goto_definition {
             self.run_command(ids::GOTO_DEFINITION, &ui.ctx().clone());
+        }
+        if let Some((doc, line)) = lens_click {
+            self.code_lenses(doc, line, true);
+        }
+    }
+
+    /// The code lenses of `line` that do something: run the only one
+    /// (`direct`, a click) or choose one (Code Lens Actions…). Lenses a
+    /// server shows only are not offered.
+    fn code_lenses(&mut self, doc: DocumentId, line: usize, direct: bool) {
+        let Some(text) = self.ide.document(doc).map(|d| &d.text) else {
+            return;
+        };
+        let lenses: Vec<ide_workbench::model::semantics::Lens> = self
+            .views
+            .get(&doc)
+            .map(|v| v.semantic().line(text, line).lenses.clone())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|l| l.runnable)
+            .collect();
+        match lenses.as_slice() {
+            [] => self.notify(Notice::Info(
+                "No code lens on this line runs anything in Sorite".into(),
+            )),
+            [only] if direct => {
+                let index = only.index;
+                if let Err(err) = self.ide.run_code_lens(doc, index) {
+                    self.notify(Notice::Warning(err));
+                }
+            }
+            _ => self.dialog = Some(Dialog::Lenses(doc, lenses, Picker::default())),
         }
     }
 
@@ -2463,6 +2523,34 @@ impl AxiomApp {
                         self.views.entry(doc).or_default().request_focus = true;
                     }
                     Picked::Nothing => next = Some(Dialog::Surround(doc, picker)),
+                }
+            }
+            Dialog::Lenses(doc, lenses, mut picker) => {
+                let labels: Vec<String> = lenses.iter().map(|l| l.title.clone()).collect();
+                let filtered: Vec<usize> = (0..labels.len())
+                    .filter(|i| {
+                        picker.query.is_empty()
+                            || ide_core::search::fuzzy_score(&picker.query, &labels[*i]).is_some()
+                    })
+                    .collect();
+                let shown: Vec<String> = filtered.iter().map(|&i| labels[i].clone()).collect();
+                let mut picked = Picked::Nothing;
+                modal.show(ctx, |ui| {
+                    ui.set_width(crate::style::sizes(ui.ctx()).dialog);
+                    ui.strong("Code Lens Actions");
+                    picked = workflows::picker(ui, &mut picker, "Filter code lenses", &shown);
+                });
+                match picked {
+                    Picked::Chosen(i) => {
+                        if let Err(err) = self.ide.run_code_lens(doc, lenses[filtered[i]].index) {
+                            self.notify(Notice::Warning(err));
+                        }
+                        self.views.entry(doc).or_default().request_focus = true;
+                    }
+                    Picked::Cancelled => {
+                        self.views.entry(doc).or_default().request_focus = true;
+                    }
+                    Picked::Nothing => next = Some(Dialog::Lenses(doc, lenses, picker)),
                 }
             }
             Dialog::CodeActions(mut picker) => {

@@ -23,6 +23,7 @@ fn main() {
         color: [0x86, 0x8a, 0x91, 0xff],
         caret_before: false,
         underline: false,
+        background: None,
     });
     src.deco.push((1, d));
     let mut sh = Shared::new(Style::new(15.0), Colors::default());

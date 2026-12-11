@@ -69,6 +69,9 @@ pub struct Effects {
     pub documents: Vec<(DocumentId, u64)>,
     /// Documents the core closed: drop their tabs.
     pub closed: Vec<DocumentId>,
+    /// Documents whose language results changed: their editors take them
+    /// on the next frame.
+    pub semantics: Vec<DocumentId>,
 }
 
 /// Route one drained batch. Bounded by the batch, which the core bounds.
@@ -101,6 +104,7 @@ pub fn route(batch: impl IntoIterator<Item = Invalidation>, views: &mut ViewSet)
             Invalidation::Notifications => fx.notifications = true,
             Invalidation::Document { doc, revision } => fx.documents.push((doc, revision)),
             Invalidation::DocumentClosed { doc } => fx.closed.push(doc),
+            Invalidation::Semantics { doc } => fx.semantics.push(doc),
             _ => {}
         }
     }
