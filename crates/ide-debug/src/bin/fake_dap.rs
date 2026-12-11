@@ -155,7 +155,9 @@ impl Adapter {
                 .append(true)
                 .open(path)
                 .expect("record file");
-            let _ = writeln!(file, "{text}");
+            // One write per line: connections of a server record at the
+            // same time, and separate writes could splice their lines.
+            let _ = file.write_all(format!("{text}\n").as_bytes());
         }
     }
 
@@ -388,7 +390,8 @@ fn serve(args: &[String], input: Box<dyn io::Read + Send>, out: Box<dyn Write + 
                 .append(true)
                 .open(path)
                 .expect("record file");
-            let _ = writeln!(file, "{}", String::from_utf8_lossy(&bytes));
+            let line = format!("{}\n", String::from_utf8_lossy(&bytes));
+            let _ = file.write_all(line.as_bytes());
         }
         let (seq, command, arguments) = match message {
             Message::Request {
