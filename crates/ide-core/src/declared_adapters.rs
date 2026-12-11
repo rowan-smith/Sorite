@@ -276,12 +276,7 @@ impl Ide {
                 });
         let found = match overridden {
             Some(path) => Some(path),
-            None => ide_toolchains::path_search::find_on_path(
-                &adapter.tool,
-                std::env::join_paths(&self.launch_environment().path)
-                    .ok()
-                    .as_deref(),
-            ),
+            None => self.launch_environment().find(&adapter.tool),
         };
         let path = found.filter(|p| p.is_file()).ok_or_else(not_found)?;
         let program = crate::workspace::canonicalize(&path).map_err(|_| not_found())?;
