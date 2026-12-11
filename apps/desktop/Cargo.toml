@@ -35,6 +35,9 @@ arboard = { version = "3.7", default-features = false }
 
 [dev-dependencies]
 egui_kittest.workspace = true
+# The synthetic execution target (PF-006A) for the shell's slow and
+# disconnected workspace tests (NF-011).
+ide-core = { workspace = true, features = ["testing"] }
 serde_json.workspace = true
 tempfile.workspace = true
 

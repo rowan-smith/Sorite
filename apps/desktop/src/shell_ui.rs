@@ -569,7 +569,6 @@ impl AxiomApp {
     fn tab_strip(&mut self, ui: &mut egui::Ui, group: usize) -> Vec<TabAction> {
         let mut actions = Vec::new();
         let g = self.shell.groups.groups[group].clone();
-        let focused_group = self.shell.groups.active == group;
         ui.horizontal(|ui| {
             egui::ScrollArea::horizontal()
                 .id_salt(("tabs", group))
@@ -590,25 +589,14 @@ impl AxiomApp {
                                 if pinned { " (pinned)" } else { "" },
                                 if dirty { " •" } else { "" }
                             );
-                            let response = ui
-                                .add(
-                                    egui::Button::selectable(selected, label)
-                                        .sense(Sense::click_and_drag()),
-                                )
-                                .on_hover_text(&path);
                             let a11y = format!(
                                 "{name}{}{}",
                                 if dirty { ", modified" } else { "" },
                                 if pinned { ", pinned" } else { "" }
                             );
-                            response.widget_info(|| {
-                                WidgetInfo::selected(
-                                    Role::Tab,
-                                    true,
-                                    selected && focused_group,
-                                    &a11y,
-                                )
-                            });
+                            let response =
+                                tab_widget(ui, &label, &a11y, selected, Sense::click_and_drag())
+                                    .on_hover_text(&path);
                             if response.drag_started() {
                                 response.dnd_set_drag_payload(TabDrag { group, doc: *doc });
                             }
@@ -893,6 +881,49 @@ impl AxiomApp {
     }
 }
 
+/// A tab: its text on a selectable background, named for assistive
+/// technology with `selected` (egui's selectable button reports a toggle).
+fn tab_widget(
+    ui: &mut egui::Ui,
+    text: &str,
+    name: &str,
+    selected: bool,
+    sense: Sense,
+) -> egui::Response {
+    let galley = egui::WidgetText::from(text).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Extend),
+        f32::INFINITY,
+        egui::TextStyle::Button,
+    );
+    let padding = ui.spacing().button_padding;
+    let size = galley.size() + 2.0 * padding;
+    let (rect, response) = ui.allocate_exact_size(size, sense);
+    let visuals = ui.style().interact_selectable(&response, selected);
+    if selected || response.hovered() || response.has_focus() {
+        ui.painter().rect_filled(rect, 2.0, visuals.weak_bg_fill);
+    }
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            rect,
+            2.0,
+            ui.visuals().selection.stroke,
+            egui::StrokeKind::Inside,
+        );
+    }
+    ui.painter()
+        .galley(rect.min + padding, galley, visuals.text_color());
+    response.widget_info(|| WidgetInfo::labeled(Role::Tab, true, name));
+    mark_selected(ui, &response, selected);
+    response
+}
+
+/// AccessKit `selected` for a tab (egui reports `selected` as toggled).
+fn mark_selected(ui: &egui::Ui, response: &egui::Response, selected: bool) {
+    ui.ctx()
+        .accesskit_node_builder(response.id, |b| b.set_selected(selected));
+}
+
 /// egui keeps a panel's size in its memory; the model's layout is the
 /// one of record, so a size that differs (another workspace's layout,
 /// a reset) is dropped and the panel starts from the layout's size.
@@ -918,7 +949,8 @@ fn rail_button(
 ) -> Option<ViewAction> {
     let size = egui::vec2(RAIL - 8.0, RAIL - 8.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    response.widget_info(|| WidgetInfo::selected(Role::Tab, true, shown, title));
+    response.widget_info(|| WidgetInfo::labeled(Role::Tab, true, title));
+    mark_selected(ui, &response, shown);
     let visuals = ui.style().interact_selectable(&response, shown);
     if shown || response.hovered() || response.has_focus() {
         ui.painter().rect_filled(rect, 4.0, visuals.weak_bg_fill);
@@ -1012,8 +1044,7 @@ fn panel_tabs(
     ui.horizontal(|ui| {
         for v in listed {
             let selected = v.id == shown;
-            let r = ui.add(egui::Button::selectable(selected, v.title));
-            r.widget_info(|| WidgetInfo::selected(Role::Tab, true, selected, v.title));
+            let r = tab_widget(ui, v.title, v.title, selected, Sense::click());
             if r.clicked() {
                 action = Some(ViewAction::Show(v.id));
             }

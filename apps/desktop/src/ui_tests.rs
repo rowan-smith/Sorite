@@ -1888,6 +1888,9 @@ mod editor;
 #[path = "ui_kit.rs"]
 pub(crate) mod kit;
 
+#[path = "shell_tests.rs"]
+mod shell;
+
 /// NF-008: the application's views reach files, processes and paths only
 /// through the core and the workbench model's resources.
 #[test]
