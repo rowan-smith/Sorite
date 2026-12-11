@@ -59,6 +59,9 @@ ai
 presentation
 # Subsystem: output channels, notices and language-server logs (PF-011).
 output
+# Store: notifications with actions, targets and operation progress (NF-R8,
+# unified UI U13). Data only, no worker; operations are synced by the root.
+notifications
 waker
 syntax
 supporting

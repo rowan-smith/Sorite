@@ -3,8 +3,9 @@ use serde::{Deserialize, Serialize};
 use super::{ContractVersion, DocumentId, ExecutionTarget, RootId};
 
 /// Version of the invalidation vocabulary. 1.1 added `Toolchains`,
-/// `Output` and `RegistryKind::OutputChannels` (PF-011).
-pub const INVALIDATION_VERSION: ContractVersion = ContractVersion::new(1, 1);
+/// `Output` and `RegistryKind::OutputChannels` (PF-011); 1.2 added
+/// `Notifications` (NF-R8).
+pub const INVALIDATION_VERSION: ContractVersion = ContractVersion::new(1, 2);
 
 /// Longest output channel id an `Output` value carries.
 pub const MAX_CHANNEL_ID: usize = 128;
@@ -73,6 +74,8 @@ pub enum Invalidation {
     Output {
         channel: String,
     },
+    /// Notifications were added, changed or removed (since 1.2).
+    Notifications,
 }
 
 /// Which registry changed.
