@@ -10,7 +10,9 @@ mod manager;
 pub mod semantic;
 mod uri;
 
-pub use client::{ClientError, LspClient, PendingKind, TransportEvent, TransportLimits};
+pub use client::{
+    ClientError, LspClient, PendingKind, RefreshKind, TransportEvent, TransportLimits,
+};
 pub use inbox::{InboundBudget, Terminal};
 pub use manager::{
     LanguageServiceManager, LogLevel, ManagerEvent, ResourcePolicy, ServiceError, ServiceKey,

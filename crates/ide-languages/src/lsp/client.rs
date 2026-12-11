@@ -105,6 +105,32 @@ pub enum TransportEvent {
     /// `textDocument/publishDiagnostics`, already decoded.
     Diagnostics(PublishDiagnosticsParams),
     Notification(Notification),
+    /// The server asked the client to refresh results of one kind
+    /// (`workspace/*/refresh`); it has already been answered.
+    Refresh(RefreshKind),
+}
+
+/// What a server's `workspace/*/refresh` request asks to fetch again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RefreshKind {
+    SemanticTokens,
+    InlayHints,
+    CodeLenses,
+    /// Pulled diagnostics (`workspace/diagnostic/refresh`).
+    Diagnostics,
+}
+
+impl RefreshKind {
+    /// The kind a server request method asks to refresh.
+    pub fn of_method(method: &str) -> Option<RefreshKind> {
+        match method {
+            "workspace/semanticTokens/refresh" => Some(RefreshKind::SemanticTokens),
+            "workspace/inlayHint/refresh" => Some(RefreshKind::InlayHints),
+            "workspace/codeLens/refresh" => Some(RefreshKind::CodeLenses),
+            "workspace/diagnostic/refresh" => Some(RefreshKind::Diagnostics),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -679,7 +705,7 @@ fn read_loop(
                 ))) {
                     return Some(format!("could not answer a server request: {err}"));
                 }
-                None
+                RefreshKind::of_method(&request.method).map(TransportEvent::Refresh)
             }
         };
         // Events not published release their reservation here.
@@ -752,6 +778,25 @@ pub(crate) fn answer_server_request(request: &Request, settings: Option<&Value>)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refresh_requests_are_answered_and_named() {
+        for (method, kind) in [
+            (
+                "workspace/semanticTokens/refresh",
+                RefreshKind::SemanticTokens,
+            ),
+            ("workspace/inlayHint/refresh", RefreshKind::InlayHints),
+            ("workspace/codeLens/refresh", RefreshKind::CodeLenses),
+            ("workspace/diagnostic/refresh", RefreshKind::Diagnostics),
+        ] {
+            assert_eq!(RefreshKind::of_method(method), Some(kind));
+            let request = Request::new(RequestId::from(1), method.into(), Value::Null);
+            let answer = answer_server_request(&request, None);
+            assert!(answer.response_result.is_ok(), "{method}");
+        }
+        assert_eq!(RefreshKind::of_method("workspace/configuration"), None);
+    }
 
     #[test]
     fn messages_carry_the_json_rpc_version() {
