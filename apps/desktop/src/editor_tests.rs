@@ -1317,3 +1317,82 @@ fn change_marks_show_beside_lines_changed_since_the_index() {
         .collect();
     assert!(lines.contains(&(2..3)), "{lines:?}");
 }
+
+/// What showing, hiding and resizing tool windows must not change.
+fn editor_state(h: &Harness<'static, AxiomApp>) -> (String, (usize, usize), usize, u64, bool) {
+    let id = doc_id(h);
+    let view = &h.state().views[&id];
+    let focused = h
+        .state()
+        .editor
+        .focused_widget
+        .is_some_and(|w| h.ctx.memory(|m| m.has_focus(w)));
+    (
+        active_text(h.state()),
+        core_selection(h),
+        view.view(0).unwrap().top_line(),
+        view.serial.0,
+        focused,
+    )
+}
+
+#[test]
+fn tool_windows_shown_hidden_and_resized_keep_the_editor_state() {
+    let text: String = (0..300).map(|i| format!("line {i}\n")).collect();
+    let (_dir, mut h) = editor_with(&text, "");
+    // An edit to undo, a selection, and a scrolled view.
+    caret(&mut h, 0);
+    h.event(egui::Event::Text("x".into()));
+    frames(&mut h, 2);
+    let id = doc_id(&h);
+    h.state_mut().ide.set_selection(
+        id,
+        Selection {
+            anchor: 2000,
+            head: 2010,
+        },
+    );
+    frames(&mut h, 2);
+    h.state_mut()
+        .views
+        .get_mut(&id)
+        .unwrap()
+        .view_mut(0)
+        .unwrap()
+        .scroll_to_line(120);
+    frames(&mut h, 2);
+    let before = editor_state(&h);
+    assert!(before.4, "the editor has the keyboard");
+    assert!(before.2 > 0, "scrolled");
+    let mut views: Vec<&str> = h.state().available_views().into_iter().collect();
+    views.sort_unstable();
+    assert!(views.len() > 5, "{views:?}");
+    for v in &views {
+        let shown = h.state().shell_view_shown(v);
+        h.state_mut().show_view(v);
+        frames(&mut h, 2);
+        assert_eq!(editor_state(&h), before, "showing {v}");
+        h.state_mut().hide_view(v);
+        frames(&mut h, 2);
+        assert_eq!(editor_state(&h), before, "hiding {v}");
+        if shown {
+            h.state_mut().show_view(v);
+            frames(&mut h, 2);
+        }
+    }
+    // Every dock resized, wider then narrower.
+    for (left, right, bottom) in [(420, 480, 400), (180, 200, 120)] {
+        h.state_mut().show_view("explorer");
+        h.state_mut().shell.change_layout(|l| {
+            l.sidebar_width = left;
+            l.right_width = right;
+            l.panel_height = bottom;
+        });
+        frames(&mut h, 2);
+        assert_eq!(editor_state(&h), before, "docks at {left}/{right}/{bottom}");
+    }
+    // Undo still undoes the edit made before.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    frames(&mut h, 2);
+    assert_eq!(active_text(h.state()), text);
+}
