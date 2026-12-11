@@ -57,6 +57,9 @@ Button "Trust this folder"
 Tab "main.rs"
 Button "Close main.rs"
 Button "Open editors"
+Link "<root>"
+Link "src"
+Link "main.rs"
 MultilineTextInput "Editor: main.rs"
   TextRun "fn main() {\n"
   TextRun "    helper();\n"
@@ -73,3 +76,4 @@ MultilineTextInput "Editor: main.rs"
 300 552 944 228 #1c2027ff
 300 44 944 504 #171a20ff
 308 52 792 40 #3a3732ff
+308 96 928 36 #1c2027ff

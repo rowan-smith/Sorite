@@ -64,6 +64,8 @@ pub struct Sizes {
     pub left_panel: f32,
     pub right_panel: f32,
     pub editor_tabs: f32,
+    /// The breadcrumb row under the editor tabs.
+    pub breadcrumbs: f32,
     pub bottom_dock: f32,
     pub status_bar: f32,
     /// A tool-window header.
@@ -197,6 +199,7 @@ const SIZES: Sizes = Sizes {
     left_panel: 260.0,
     right_panel: 305.0,
     editor_tabs: 36.0,
+    breadcrumbs: 28.0,
     bottom_dock: 230.0,
     status_bar: 24.0,
     panel_header: 38.0,

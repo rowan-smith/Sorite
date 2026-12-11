@@ -9,6 +9,7 @@
 //! for a core contract not built yet are marked "adapter" with the
 //! package that replaces them; the ledger lists them.
 
+pub mod breadcrumbs;
 pub mod commands;
 pub mod components;
 pub mod events;

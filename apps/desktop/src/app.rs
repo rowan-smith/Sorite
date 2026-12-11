@@ -1777,7 +1777,9 @@ impl AxiomApp {
                     .label("search.everywhere", Platform::current())
                     .map(|s| format!(" Press {s} to search files, symbols and actions."))
                     .unwrap_or_default();
-                ui.weak(format!("Open a file from the Explorer.{palette}"));
+                ui.weak(format!(
+                    "Open a file from the Project tool window.{palette}"
+                ));
             });
             return;
         };

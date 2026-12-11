@@ -29,6 +29,9 @@ Button "Trust this folder"
 Tab "main.rs"
 Button "Close main.rs"
 Button "Open editors"
+Link "<root>"
+Link "src"
+Link "main.rs"
 MultilineTextInput "Editor: main.rs"
   TextRun "fn main() {\n"
   TextRun "    helper();\n"
@@ -42,3 +45,4 @@ MultilineTextInput "Editor: main.rs"
 1232 44 48 736 #e8edf3ff
 40 44 1204 736 #f8f9fbff
 48 52 792 40 #dfdad0ff
+48 96 1188 36 #eef1f5ff
