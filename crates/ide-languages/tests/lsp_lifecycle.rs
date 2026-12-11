@@ -651,6 +651,21 @@ fn unknown_responses_are_ignored_and_server_requests_refused() {
         policy(60_000),
         &doc,
     );
+    // The client says it handles server refresh requests; servers send
+    // none without it.
+    let initialize = std::fs::read_to_string(&record)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+        .find(|m| m["method"] == "initialize")
+        .expect("initialize recorded");
+    let workspace = &initialize["params"]["capabilities"]["workspace"];
+    for kind in ["inlayHint", "codeLens", "semanticTokens"] {
+        assert_eq!(
+            workspace[kind]["refreshSupport"], true,
+            "{kind}: {workspace}"
+        );
+    }
     // The client answers workspace/applyEdit with MethodNotFound.
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {

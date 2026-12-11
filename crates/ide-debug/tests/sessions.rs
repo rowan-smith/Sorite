@@ -374,6 +374,7 @@ fn broken_adapters_fail_the_session_with_a_reason() {
     for (flag, expected) in [
         ("--malformed-after-init", "output is invalid"),
         ("--oversized-after-init", "output is invalid"),
+        ("--truncate-after-init", "stream ended inside a message"),
         ("--fail-launch", "could not be started: no such program"),
     ] {
         let f = fixture(PROGRAM);
@@ -387,6 +388,15 @@ fn broken_adapters_fail_the_session_with_a_reason() {
         }
         assert!(events.iter().any(|e| matches!(e, SessionEvent::Failed(_))));
     }
+
+    // Output cut off partway through a message after the program exited
+    // (lldb-dap does this while tearing down): the session ended.
+    let f = fixture(PROGRAM);
+    let mut session = f
+        .start(&["--truncate-at-exit"], Limits::default(), &[])
+        .unwrap();
+    pump(&mut session, "the end", |s| !s.state().is_live());
+    assert_eq!(*session.state(), SessionState::Ended);
 
     // A crash while running.
     let f = fixture(PROGRAM);

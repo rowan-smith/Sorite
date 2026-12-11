@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use ide_process::framing::FrameLimits;
+use ide_process::framing::{FrameError, FrameLimits};
 use ide_process::{Decision, ExecutionTarget, Owner, ServicePolicy, Stop, Supervision, Supervisor};
 use serde_json::{Value, json};
 
@@ -1962,6 +1962,7 @@ impl Session {
                     }
                 }
                 Incoming::Closed(reason) => self.closed(reason),
+                Incoming::Truncated => self.truncated(),
             }
         }
         self.timeouts(now);
@@ -2036,6 +2037,17 @@ impl Session {
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// The adapter's output stopped partway through a message. After the
+    /// program exited or a stop was asked for, the adapter is tearing down
+    /// and the session ends normally; before that it is broken output.
+    fn truncated(&mut self) {
+        if self.stop_requested || self.exit_code.is_some() {
+            self.closed(None);
+        } else {
+            self.closed(Some(FrameError::Truncated.to_string()));
         }
     }
 
