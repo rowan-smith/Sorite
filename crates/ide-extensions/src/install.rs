@@ -271,6 +271,16 @@ impl Grants {
         Ok(())
     }
 
+    /// Every workspace where `install` holds a grant, with what it holds
+    /// there (bounded by [`MAX_GRANTS`]).
+    pub fn granted_everywhere(&self, install: &str) -> Vec<(&str, &BTreeSet<String>)> {
+        self.entries
+            .iter()
+            .filter(|((key, _), _)| key == install)
+            .map(|((_, workspace), permissions)| (workspace.as_str(), permissions))
+            .collect()
+    }
+
     /// What `install` holds in `workspace`.
     pub fn granted(&self, install: &str, workspace: &str) -> Option<&BTreeSet<String>> {
         self.entries

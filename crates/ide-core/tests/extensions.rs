@@ -272,3 +272,39 @@ fn a_folder_cannot_claim_a_built_in() {
     assert!(matches!(fake[0].state, ExtensionState::Invalid(_)));
     assert!(ide.extensions().get("sorite.rust").unwrap().is_built_in());
 }
+
+/// EM-004: the Extensions view comes from the core, on request, and
+/// follows enablement changes through `Invalidation::Extensions`.
+#[test]
+fn the_extensions_view_is_built_on_request_and_follows_changes() {
+    use ide_core::extensions::{Status, Trust};
+    use ide_core::invalidations::Invalidation;
+    let f = fixture();
+    install(&f.config, "zz", &zz("acme.zz", "publisher = \"acme\""));
+    let mut ide = ide(&f);
+    ide.open_workspace(&f.work).unwrap();
+    let view = ide.extensions_view("@bundled");
+    assert_eq!(view.rows.len(), 9);
+    assert!(view.rows.iter().all(|r| r.trust == Trust::Bundled));
+    let all = ide.extensions_view("");
+    assert!(
+        all.rows
+            .iter()
+            .any(|r| r.id == "acme.zz" && r.trust == Trust::ThirdParty)
+    );
+    // Derived categories for the format 4 user extension.
+    let zz = all.rows.iter().find(|r| r.id == "acme.zz").unwrap();
+    assert!(zz.categories.contains(&"languages"), "{:?}", zz.categories);
+    ide.take_invalidations();
+    ide.set_extension_enabled("sorite.solarized", false)
+        .unwrap();
+    assert!(ide.take_invalidations().contains(&Invalidation::Extensions));
+    let disabled = ide.extensions_view("@disabled");
+    assert_eq!(disabled.rows.len(), 1);
+    assert_eq!(disabled.rows[0].id, "sorite.solarized");
+    assert_eq!(disabled.rows[0].status.status, Status::Disabled);
+    let details = ide.extension_details("sorite.rust").unwrap();
+    assert_eq!(details.license.as_deref(), Some("AGPL-3.0-or-later"));
+    assert!(details.contributions.iter().any(|(k, _)| *k == "languages"));
+    assert!(ide.extension_details("acme.none").is_none());
+}
