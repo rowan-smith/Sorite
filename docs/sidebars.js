@@ -46,6 +46,7 @@ module.exports = {
         'architecture/run-configurations',
         'architecture/debugging',
         'architecture/prediction',
+        'architecture/artifact-inspection',
         'architecture/lazy-loading',
         'architecture/profiles',
         'architecture/extensions',

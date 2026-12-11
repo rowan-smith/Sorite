@@ -1983,4 +1983,39 @@ Local runs: `ide-lang-java`, `ide-lang-javascript`, `ide-lang-cpp`, `ide-languag
 - Build flags are not read: C and C++ `-fwrapv` and `-ftrapv`, Rust `overflow-checks` and C# `CheckForOverflowUnderflow` leave overflow unknown. C++20's defined shifts of negative values are still treated as unknown.
 - JavaScript in browsers (`pwa-chrome`) is not read yet: browser debugging is provisional (P4-026).
 - Integers, booleans and `null` only: strings, floats, objects, collections and `char` stay opaque in every language.
+- **Extended CI** 48802829871 on `6354081`: Rust on Linux, macOS and Windows green, and the real-toolchain prediction tests passed. Two failures were fixed in `7dfbb92`: `js_debug_predictions_match_the_run` waited for a scope named "Locals" while js-debug calls it "Local: classify" (a test defect; the predictor was right), and the WebView jobs failed because the desktop-web lock files lacked the new grammar crates.
 - **Unified UI:** the prediction section of the native Debugger workspace and the inline editor notes come with the Debugger workspace after NF-018 (U8, U14); observed, predicted and AI-hypothesis values stay distinct through tokens. The WebView keeps its existing display and is not extended.
+
+## 021 — Shared compiled artifact inspection and virtual documents
+
+**Result:** done in the core with the archive inspector as the first provider; the native viewer comes with the native workbench after NF-018, as the unified-UI amendment says. Design: [Artifact inspection](../architecture/artifact-inspection.md).
+
+**Commits:** `247a38f` (the `ide-artifacts` crate), `7dfbb92` (formatting), `1d278bc` (the core subsystem), then the close-out (this change).
+
+### What was built
+
+- **`ide-artifacts`.** Contract `sorite.artifact.provider` 1.0 (`sniff`, `inspect`, `document`; access class `Query(Content)`), a registry admitted through `ProviderHeader::admit`, `Limits` and `Budget` (cancel and deadline), result validation (`Inspection::check`, `VirtualDocument::check`), a bounded ZIP reader (entry count read from the end record before parsing, per-entry, ratio and total expansion limits, safe member paths, nesting limit), the archive inspector (JAR/WAR manifest, NuGet nuspec, wheel METADATA, VSIX, plain ZIP; class to bundled source mapping), search and compare.
+- **The `artifacts` subsystem** (`ide-core/src/artifacts.rs`, ADR 0054). It reads the file inside its folder without following links, runs at most two jobs on worker threads with cancel tokens and deadlines, catches provider panics, caches inspections by provider and content, marks artifacts stale from metadata, refuses document text from other bytes, resolves source mappings inside the open folders, and closes artifacts when access or folders change. `Invalidation::Artifacts` (vocabulary 1.5). Inspections are reported in the notification service and cancel through it (`Operation::Artifact`).
+- **Entry points.** Commands `artifact.inspect` (Explorer context menu), `artifact.compare` (frontend) and `artifact.cancel` (native handler). AI context source `sorite.context.artifact` (`ContextRequest::Artifact`), behind the sharing permission and labelled with the document's provenance.
+
+### Tests
+
+| Requirement | Evidence |
+|---|---|
+| Malformed binary and archive | `ide-artifacts` `archive.rs`: damaged archives, 2,000 random corruptions without a panic; core `damaged_unknown_oversized_and_outside_files_are_refused` |
+| Zip traversal and bombs | `archive.rs` traversal, ratio bomb, entry-count bomb (refused before the directory is read), nesting limit; core: a 1000:1 member is listed and never expanded, `..` and paths outside the folders refused, a link inside the folder not followed |
+| Oversized output and cancellation | `archive.rs` cancel and oversized cases; core `a_panicking_or_flooding_provider_fails_alone` (flooded result and an oversized document refused), `slow_inspections_are_cancelled_and_overruns_time_out` (cancel through the notification; a provider that ignores its budget is abandoned at the deadline) |
+| Read-only virtual documents, stale invalidation | `a_jar_is_inspected_read_only_with_documents_search_and_navigation` (file bytes and mtime unchanged), `a_changed_artifact_becomes_stale_and_shows_no_text_from_other_bytes`, `the_same_bytes_are_inspected_once` |
+| Mapped and unmapped navigation | `mapped_and_unmapped_lines_navigate_through_the_workspace` (source under `src/main/java`, another document, missing source, unmapped line), symbol mapping in the JAR test |
+| Provider failure, second registrant | synthetic provider registered as `acme.tools/synthetic` through `Ide::register_artifact_provider`; panics and out-of-bounds results fail alone; duplicate id refused; `registry.rs` contract version and origin refusals |
+| AI hook and access | `ai_context_needs_sharing_and_labels_decompiled_text`, `restricting_the_folder_closes_its_artifacts`; access and command fixtures updated |
+
+Local runs: `ide-artifacts` (12), `ide-core` `artifacts` (10), `access`, `capabilities`, `commands`, `subsystems`, `notifications`, `ai`, `prediction`, `ide-ai` and `ide-contracts` tests pass; clippy `-D warnings` on the workspace and `cargo fmt` clean; `selection.py check-tiers` passes; the documentation build passes.
+
+### Limits
+
+- The vertical slice is the archive inspector. Class files, IL and native code are listed, not decoded; 022 adds the .NET IL viewer and decompiler through the same contract. Native machine-code decompilation is excluded.
+- A provider that never checks its budget keeps its thread until it returns; only compiled-in inspectors exist, and no executable extension runtime is approved.
+- Staleness is noticed from size and modification time once a second; a rewrite with both unchanged is caught when a document is next opened.
+- Compiling or evaluating project code is not part of inspection, so no trust prompt exists yet; an inspector that needs to run a tool must come with supervision and consent.
+- **Unified UI:** viewers open as read-only tabs in the editor workspace (U8) with the shared read-only indicator, progress in the notification service and commands from the Explorer context menu and Search Everywhere. The native view is built after NF-018; the WebView workbench is not extended.

@@ -18,6 +18,7 @@ Twelve library crates in the root workspace, three applications and one benchmar
 | `ide-schemas` | Bundled JSON schemas, schema associations and the schema download cache ([supporting files](./supporting-files.md)). | Fetch without the core's consent, depend on the UI. |
 | `ide-debug` | Debug Adapter Protocol client: bounded framing and validation, one session's state machine, suspend generations, observed values ([debugging](./debugging.md)). | Know about languages, decide trust, depend on the UI. |
 | `ide-terminal` | Terminal emulation (vt100) over a supervised shell. | Decide trust, depend on the UI. |
+| `ide-artifacts` | Compiled artifact inspection contract (`sorite.artifact.provider` 1.0), bounded archive reader, the built-in archive inspector, search and compare ([artifact inspection](./artifact-inspection.md)). | Read files, run anything it inspects, depend on the core or the UI. |
 | `ide-vcs` | Version control: the provider contract and capability negotiation, the repository registry and path ownership across providers, the common status model, ignore rules, and the Git provider ([version control](./version-control.md)). | Decide trust, cache or schedule (the core does), depend on the UI, run repository code on a read. |
 | `ide-extensions` | Manifest parsing and validation, discovery, compatibility, enablement, the contract table. | Execute extension code (manifests are declarative). |
 | `ide-ai` | AI request/context model, providers, cancellation, and the host trait the core implements. | Read files or documents (it receives explicit context), depend on the core. |
@@ -46,6 +47,7 @@ flowchart LR
   core --> ai
   core --> debug[ide-debug]
   core --> terminal[ide-terminal]
+  core --> artifacts[ide-artifacts]
   core --> vcs[ide-vcs]
   core --> toolchains[ide-toolchains]
   schemas --> languages
