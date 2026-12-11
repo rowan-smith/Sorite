@@ -1877,6 +1877,17 @@ The first package after checkpoint B, by owner decision 1: the core's run and de
 
 **Inventory.** These are now working: `run.selectConfiguration`, `run.editConfigurations`, `run.debug` and `sorite.status.run`. The planned "Run configuration selector" entry is removed. Totals: 173 working, 18 partial, 25 missing, of 216.
 
+## After checkpoint B: native Extensions view (EM-005) {#native-extensions-view}
+
+The Extensions tool window, its settings frame and the native consent prompt, over the core's extension view and settings models. Evidence and tests: [EM-005 in the extension management ledger](extension-management-validation.md#em-005--native-extensions-view).
+
+- New shared component: frame replacement with a breadcrumb header (`model::frames`, `components::frame_header`), used by the Extensions view and tested with a second tool window.
+- New workbench effect: `Effects::extensions` (from `Extensions`, `ExtensionSettings`, `Permissions`, `Roots` and resync); `extensions` is a window view and a left-dock view in `model::views`.
+- New icon `Up` (Move Up in reorderable lists).
+- The token lint (`views_use_tokens_only`) now also covers `extensions_ui.rs` and `run_configs_ui.rs`; the latter had four unmarked width ratios, now marked.
+- Scene snapshots `apps/desktop/snapshots/extensions-{dark,light}-{list,settings}.scene`.
+- Not yet: the Settings dialog link (NF-023) and native drawing of the computed decorations (next package).
+
 ## Test inventory
 
 The WebView frontend's tests at the NF-001 commit, by group, with the package that ports each one. Counts are generated (see the full list at the end of the [parity list](#parity-list)). Rule 10 of the specification applies: a test is ported, replaced by a native test of the same behaviour, or its removal is justified here.
@@ -1895,7 +1906,7 @@ The WebView frontend's tests at the NF-001 commit, by group, with the package th
 | Version control | `vcs`, `vcsHistory`, `vcsOps`, `diff`, `merge`; `src-tauri/tests/vcs.rs` | NF-019 |
 | AI | `ai`; `src-tauri/tests/ai.rs` | NF-020 |
 | Markdown preview, sandbox | `markdownPreviewModel`; `src-tauri/src/sandbox.rs`, `src-tauri/tests/capabilities.rs`; script `sandbox_check.py` | NF-021 (preview host), NF-025 (review) |
-| Extensions | `src-tauri/tests/extensions.rs` | NF-022 |
+| Extensions | `src-tauri/tests/extensions.rs` | **EM-005** (list, details, settings and native consent: `tests/extensions_view.rs` and the desktop flow test; see [native Extensions view](#native-extensions-view)), NF-022 (the rest) |
 | Appearance, toolchains | `appearance`, `toolchains`; `src-tauri/tests/appearance.rs`, `toolchains.rs` | NF-023 |
 | Dialogs, owner failure, recovery | `src-tauri/tests/owner.rs`, `src-tauri/src/app.rs`; script `dialog_check.py` | NF-024 |
 | Polyglot acceptance | `src-tauri/tests/acceptance.rs` (real tools, opt-in) | NF-018 (daily editing), NF-026 (parity) |

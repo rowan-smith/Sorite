@@ -1492,6 +1492,192 @@ fn a_prediction_is_shown_while_paused_and_hidden_on_resume() {
     frames(&mut h, 2);
 }
 
+/// The Extensions tool window (EM-005): Manage Extensions shows it; the
+/// query field, chips and keyboard drive the list; the settings cog
+/// replaces the frame (breadcrumb `Extensions > Name > Settings`) without
+/// widening the tool window; settings are written and reset through the
+/// core, reset all asks first; the breadcrumb returns to the list as it
+/// was; permissions are granted only through the native prompt. Every
+/// control is named, also in a narrow tool window.
+#[test]
+fn the_extensions_view_filters_configures_and_grants_natively() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::{NodeT, by};
+    use ide_core::commands::ids;
+    use ide_core::extensions::settings::SettingData;
+    let f = fixture();
+    let blame = f.config.join("extensions/blame");
+    fs::create_dir_all(&blame).unwrap();
+    fs::write(
+        blame.join("extension.toml"),
+        r#"manifest_version = 5
+id = "acme.blame"
+name = "Blame Lens"
+version = "1.2.0"
+publisher = "Acme"
+categories = ["version-control"]
+permissions = [{ name = "vcs.read", reason = "Shows who changed each line" }]
+
+[host]
+api = "^0.1"
+"#,
+    )
+    .unwrap();
+    let mut h = launch(&f);
+    frames(&mut h, 2);
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(ids::MANAGE_EXTENSIONS, &ctx);
+    frames(&mut h, 3);
+    let width = h.state().shell.layout().sidebar_width;
+    let panel_right = |h: &Harness<'static, AxiomApp>| {
+        h.get(by().label("Search extensions").role(Role::SearchInput))
+            .rect()
+            .right()
+    };
+    let list_right = panel_right(&h);
+    h.get(by().label("Search extensions").role(Role::SearchInput))
+        .click();
+    frames(&mut h, 1);
+    h.event(egui::Event::Text("rainbow".into()));
+    frames(&mut h, 3);
+    assert_eq!(h.state().extensions.list.query, "rainbow");
+    assert!(h.query_by_label_contains("C and C++").is_none());
+    let brackets = "Rainbow Brackets 0.1.0, Bundled, Disabled";
+    let indents = "Rainbow Indents 0.1.0, Bundled, Disabled";
+    h.get(by().label(brackets).role(Role::TreeItem));
+
+    // A chip writes the query; clearing filters keeps the words.
+    h.get_by_label_contains("Filter: Editor,").click();
+    frames(&mut h, 2);
+    assert_eq!(h.state().extensions.list.query, "@category:editor rainbow");
+    h.get_by_label("Clear filters").click();
+    frames(&mut h, 2);
+    assert_eq!(h.state().extensions.list.query, "rainbow");
+
+    // The keyboard moves the selection and keeps focus on it.
+    h.get(by().label(indents).role(Role::TreeItem)).click();
+    frames(&mut h, 2);
+    h.key_press(Key::ArrowUp);
+    frames(&mut h, 3);
+    assert_eq!(
+        h.state().extensions.list.selected.as_deref(),
+        Some("sorite.rainbow-brackets")
+    );
+    assert!(
+        h.get(by().label(brackets).role(Role::TreeItem))
+            .is_focused()
+    );
+    kit::assert_every_control_named(h.root().accesskit_node());
+
+    // The cog replaces the frame with the extension's settings.
+    h.get_by_label("Settings of Rainbow Brackets").click();
+    frames(&mut h, 3);
+    h.get(by().label("Back to Extensions").role(Role::Link));
+    h.get(by().label("Back to Rainbow Brackets").role(Role::Link));
+    h.get_by_label("Preview of the sample with these settings");
+    h.get_by_label("Parentheses ( ) is set in: Default");
+    frames(&mut h, 3);
+    assert_eq!(
+        h.state().shell.layout().sidebar_width,
+        width,
+        "the tool window keeps its width"
+    );
+    // Search narrows the page.
+    h.get(by().label("Search settings").role(Role::SearchInput))
+        .click();
+    frames(&mut h, 1);
+    h.event(egui::Event::Text("parenth".into()));
+    frames(&mut h, 3);
+    h.get_by_label("1 of 5 settings match.");
+    h.get(by().label("Parentheses ( )").role(Role::CheckBox))
+        .click();
+    frames(&mut h, 3);
+    let round = |app: &AxiomApp| {
+        app.ide
+            .extension_setting("sorite.rainbow-brackets", "round", None)
+            .unwrap()
+            .value
+    };
+    assert_eq!(round(h.state()), SettingData::Bool(false));
+    h.get_by_label("Parentheses ( ) is set in: User");
+    h.get_by_label("Reset Parentheses ( )").scroll_to_me();
+    frames(&mut h, 20);
+    h.get_by_label("Reset Parentheses ( )").click();
+    frames(&mut h, 3);
+    assert_eq!(round(h.state()), SettingData::Bool(true));
+    h.get(by().label("Search settings").role(Role::SearchInput))
+        .click();
+    frames(&mut h, 1);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.key_press(Key::Backspace);
+    frames(&mut h, 3);
+    // Colour sequences reorder from the keyboard-reachable buttons.
+    h.get_by_label("Move Nesting colours colour 1 down")
+        .scroll_to_me();
+    frames(&mut h, 20);
+    h.get_by_label("Move Nesting colours colour 1 down").click();
+    frames(&mut h, 3);
+    h.get_by_label_contains("Nesting colours colour 1: #da70d6");
+    kit::assert_every_control_named(h.root().accesskit_node());
+    // Reset all asks first.
+    h.get_by_label("Reset all settings of Rainbow Brackets")
+        .scroll_to_me();
+    frames(&mut h, 20);
+    h.get_by_label("Reset all settings of Rainbow Brackets")
+        .click();
+    frames(&mut h, 4);
+    h.get_by_label("Reset every setting of Rainbow Brackets?");
+    h.get_by_label("Reset All").click();
+    frames(&mut h, 3);
+    h.get_by_label_contains("Nesting colours colour 1: #ffd700");
+
+    // The breadcrumb returns to the list as it was.
+    h.get_by_label("Back to Extensions").click();
+    frames(&mut h, 3);
+    assert_eq!(h.state().extensions.list.query, "rainbow");
+    assert_eq!(panel_right(&h), list_right, "and its layout");
+    assert!(
+        h.get(by().label(brackets).role(Role::TreeItem))
+            .accesskit_node()
+            .is_selected()
+            == Some(true)
+    );
+
+    // Permissions: only the native prompt grants them.
+    let field = h.get(by().label("Search extensions").role(Role::SearchInput));
+    field.click();
+    frames(&mut h, 1);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.event(egui::Event::Text("blame".into()));
+    frames(&mut h, 3);
+    h.get(
+        by().label("Blame Lens 1.2.0, Third party, Awaiting permissions")
+            .role(Role::TreeItem),
+    )
+    .click();
+    frames(&mut h, 2);
+    h.get_by_label("Review Permissions…").click();
+    frames(&mut h, 4);
+    h.get_by_label("Allow Blame Lens?");
+    h.get_by_label("vcs.read");
+    h.get_by_label("Allow").click();
+    frames(&mut h, 3);
+    assert!(h.state().ide.extension_consent("acme.blame").is_none());
+    assert!(
+        h.state()
+            .ide
+            .extensions()
+            .get("acme.blame")
+            .unwrap()
+            .is_enabled()
+    );
+
+    // A narrow tool window: everything still named.
+    h.state_mut().shell.change_layout(|l| l.sidebar_width = 200);
+    frames(&mut h, 3);
+    kit::assert_every_control_named(h.root().accesskit_node());
+}
+
 /// Native run configurations (U15, after NF-018): the editor creates
 /// one through the core, the toolbar selector and status item show it,
 /// Run starts it as a core session whose output is in the Run tool
@@ -2951,9 +3137,11 @@ fn views_use_tokens_only() {
         "debug_ui.rs",
         "editor_host.rs",
         "explorer.rs",
+        "extensions_ui.rs",
         "gallery.rs",
         "history_ui.rs",
         "labels.rs",
+        "run_configs_ui.rs",
         "shell_ui.rs",
         "tasks_ui.rs",
         "workflows.rs",

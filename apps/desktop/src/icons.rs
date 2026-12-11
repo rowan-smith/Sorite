@@ -186,6 +186,7 @@ pub fn of_view(id: &str) -> Icon {
         "locations" => Icon::Target,
         "tasks" => Icon::Tasks,
         "terminal" => Icon::Terminal,
+        "extensions" => Icon::Extensions,
         "output" => Icon::Output,
         _ => Icon::Layers,
     }
