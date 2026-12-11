@@ -43,6 +43,7 @@ pub struct Colors {
     pub muted: Color32,
     pub strong: Color32,
     pub accent: Color32,
+    pub on_accent: Color32,
     pub selection: Color32,
     pub success: Color32,
     pub warning: Color32,
@@ -51,6 +52,7 @@ pub struct Colors {
     pub pressed: Color32,
     pub focus: Color32,
     pub disabled: Color32,
+    pub badge: Color32,
     pub input: Color32,
 }
 
@@ -67,6 +69,7 @@ pub fn colors(ctx: &egui::Context) -> Colors {
         muted: color(p.text_muted),
         strong: color(p.text_strong),
         accent: color(p.accent),
+        on_accent: color(p.on_accent),
         selection: color(p.selection),
         success: color(p.success),
         warning: color(p.warning),
@@ -75,6 +78,7 @@ pub fn colors(ctx: &egui::Context) -> Colors {
         pressed: color(p.pressed),
         focus: color(p.focus_ring),
         disabled: color(p.disabled),
+        badge: color(p.badge),
         input: color(p.input),
     }
 }
@@ -165,7 +169,9 @@ pub fn apply(ctx: &egui::Context, theme: &Theme) {
     }
     w.noninteractive.bg_stroke = border;
     w.inactive.bg_stroke = Stroke::NONE;
-    w.inactive.weak_bg_fill = Color32::TRANSPARENT;
+    // Buttons show their extent at rest (a quiet fill); menus and toolbar
+    // buttons drop their frame where egui asks for that.
+    w.inactive.weak_bg_fill = c.badge;
     w.inactive.bg_fill = c.input;
     w.hovered.bg_stroke = border;
     w.active.bg_stroke = Stroke::new(t.shape.border, c.focus);

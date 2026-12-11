@@ -7,9 +7,11 @@
 mod app;
 mod caret;
 mod clipboard;
+mod components;
 mod debug_ui;
 mod editor_host;
 mod explorer;
+mod gallery;
 mod icons;
 mod labels;
 mod prediction_ui;
@@ -44,6 +46,8 @@ pub struct Args {
     pub renderer: Option<renderer::Choice>,
     pub presenter: Option<present::Kind>,
     pub caret: Option<caret::Mode>,
+    /// Show the component gallery instead of the workbench (debug builds).
+    pub gallery: bool,
     /// Initial inner window size in points.
     pub window_size: Option<[f32; 2]>,
     /// What was chosen before the window, and why (diagnostics).
@@ -72,6 +76,7 @@ Options:
   --caret <C>               Caret: blink (10 s after input, then steady) or steady; by default
                             steady with software rendering, blink otherwise
   --window-size <W>x<H>     Initial window size in points (default 1280x800)
+  --gallery                 Show the component gallery (debug builds only)
   -h, --help                Show this help
   -V, --version             Show the version
 
@@ -122,6 +127,8 @@ fn parse_args() -> Result<Args, String> {
                 let value = iter.next().ok_or("--caret needs a value")?;
                 args.caret = Some(value.to_string_lossy().parse()?);
             }
+            #[cfg(debug_assertions)]
+            Some("--gallery") => args.gallery = true,
             Some("--perf-startup") => args.perf_startup = true,
             Some("--perf-idle-memory") => {
                 let value = iter.next().ok_or("--perf-idle-memory needs a value")?;

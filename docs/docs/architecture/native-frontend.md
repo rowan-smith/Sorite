@@ -191,6 +191,28 @@ User text in the shell (tab titles, the path in a tab's tooltip, status bar text
 Accessibility: every control has a role and a name. Editor and panel tabs report `selected`, rail buttons and status items are buttons, the picker is a combo box with list-box options, and tabs have a named close button. `apps/desktop/src/shell_tests.rs` walks the tree, drives the shell from the keyboard and pointer, and keeps a scene snapshot (the tree and the large filled areas) in a dark and a light theme.
 
 
+## Shared components and interaction rules
+
+Views are assembled from shared components (UI-003) instead of drawing their own controls. Behaviour that needs no window is in `ide_workbench::model::components`; `apps/desktop/src/components.rs` draws it from the [design tokens](../development/design-tokens.md). Components hold no service logic: a control returns what the person did, and the view runs the command through the registry.
+
+| Component | Model | Keyboard and accessibility |
+|---|---|---|
+| Tool window header with a compact toolbar | | Title, then icon buttons with names and tooltips |
+| Activity-bar button, with selected state and count badge | `badge` (`99+`) | Tab role, `selected`, the count in its name; Shift+F10 opens its menu |
+| Icon button, icon toggle, text toggle (`Aa`, `W`, `.*`) | | Toggle state reported to screen readers; Space or Enter flips it |
+| Toolbar that overflows by priority | `overflow` | Items that do not fit move into a *More* menu; nothing overlaps |
+| Search input with option toggles | | A search field role, named; the toggles named in full |
+| Loading, empty, error and unavailable states | `ViewState` | Announced with their kind (*Error: …* as an alert); offer a command as a way forward |
+| Progress, determinate or not, cancellable | `Progress` | Progress role with its percentage |
+| Notification item | | Level icon, message as status or alert, actions, a named dismiss button |
+| Modal dialog with header, body and footer | | Focus stays inside; Escape closes; `DialogFocus` gives focus back where it was |
+| Settings controls: switch, choice, number, text, path, list, key binding | `binding` | Each named by its label; a key binding captures the next key, Delete clears, Escape keeps it |
+| Splitter | `Splitter`, `SPLIT_STEP` | Arrows move 16 points, Shift+arrows 64, Home and End to the limits; a dock's handle is egui's own, named after its tool |
+| Virtualised list, tree and grid | `visible`, `GridWindow` | Only what is in view is built, at most 512 rows or columns a frame, at any size (tested at a million rows); the grid's current cell moves with the arrows |
+| Context menu | | Secondary click at the pointer; Shift+F10 and the menu key below the focused control |
+
+The interaction rules are listed at the top of `components.rs` and in the [keyboard reference](../guides/keyboard.md#moving-around-the-native-workbench). A developer build shows every component in both themes with `axiom --gallery`; the gallery's snapshots (both themes, 100 and 200 per cent) and component tests are in `apps/desktop/src/components_tests.rs`.
+
 ## Explorer, file operations and local history
 
 The Explorer, file operations and Local History (NF-012) follow the same split: state and behaviour in `ide_workbench::model::{explorer, files, history}`, drawing in `apps/desktop/src/{explorer.rs, history_ui.rs}`.

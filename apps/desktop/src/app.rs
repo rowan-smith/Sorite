@@ -199,6 +199,10 @@ pub struct AxiomApp {
     output: ide_workbench::model::output::OutputView,
     /// The Local History view's waiting read and Clear confirmation.
     history: ide_workbench::model::history::HistoryView,
+    /// Gives focus back where it was when a dialog closes (UI-003).
+    dialog_focus: crate::components::DialogFocus,
+    /// The component gallery, when asked for (`--gallery`).
+    gallery: Option<crate::gallery::Gallery>,
     /// The reference list last seen (title, length): a new one shows the
     /// References view.
     locations_seen: Option<(String, usize)>,
@@ -259,6 +263,8 @@ impl AxiomApp {
             ai: AiSession::new(std::sync::Arc::new(move || repaint.request_repaint())),
             output: Default::default(),
             history: Default::default(),
+            dialog_focus: Default::default(),
+            gallery: args.gallery.then(Default::default),
             locations_seen: None,
             tasks: TasksPanel::default(),
             debug: DebugPanel::default(),
@@ -3062,9 +3068,20 @@ impl eframe::App for AxiomApp {
         self.handle_shortcuts(&ctx);
         self.semantic_dialogs();
 
+        if let Some(gallery) = &mut self.gallery {
+            egui::CentralPanel::default().show(ui, |ui| {
+                if ui.button("Toggle Light/Dark Theme").clicked() {
+                    self.ide.toggle_theme();
+                }
+                crate::gallery::show(ui, gallery);
+            });
+            return;
+        }
         self.follow_locations();
         self.shell_frame(ui);
 
+        // Before the dialog draws: it may move focus into itself.
+        self.dialog_focus.track(&ctx, self.dialog.is_some());
         self.dialogs(&ctx);
         self.notices_overlay(&ctx);
         self.perf_hooks(&ctx, frame);

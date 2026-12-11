@@ -1,0 +1,304 @@
+//! UI-003: the shared components through the gallery, driven by keys and
+//! the accessibility tree: every control named, toggles, the overflowing
+//! toolbar, splitters, context menus from the keyboard, dialogs that trap
+//! and give back focus, key-binding capture, view states, the virtualised
+//! grid; plus scene snapshots of the gallery in both themes at 100 and
+//! 200 per cent.
+
+use std::path::Path;
+
+use eframe::egui::accesskit::Role;
+use eframe::egui::{self, Key, Modifiers};
+use egui_kittest::Harness;
+use egui_kittest::kittest::{NodeT, Queryable};
+use ide_core::theme;
+
+use super::kit::{assert_every_control_named, compare_scenes, outline};
+use crate::components::DialogFocus;
+use crate::gallery::{self, Gallery};
+
+struct State {
+    gallery: Gallery,
+    focus: DialogFocus,
+    dark: bool,
+    applied: Option<bool>,
+}
+
+fn harness(width: f32, ppp: f32, dark: bool) -> Harness<'static, State> {
+    Harness::builder()
+        .with_size(egui::vec2(width, 1800.0))
+        .with_pixels_per_point(ppp)
+        .build_ui_state(
+            |ui, s: &mut State| {
+                if s.applied != Some(s.dark) {
+                    let t = if s.dark {
+                        theme::builtin_dark()
+                    } else {
+                        theme::builtin_light()
+                    };
+                    crate::style::apply(ui.ctx(), &t);
+                    s.applied = Some(s.dark);
+                }
+                s.focus.track(ui.ctx(), s.gallery.dialog_open);
+                egui::Frame::central_panel(ui.style())
+                    .fill(ui.visuals().panel_fill)
+                    .show(ui, |ui| gallery::show(ui, &mut s.gallery));
+            },
+            State {
+                gallery: Gallery::default(),
+                focus: DialogFocus::default(),
+                dark,
+                applied: None,
+            },
+        )
+}
+
+fn steps(h: &mut Harness<'static, State>, n: usize) {
+    for _ in 0..n {
+        h.step();
+    }
+}
+
+#[test]
+fn every_component_is_named_for_assistive_technology() {
+    let mut h = harness(1280.0, 1.0, true);
+    steps(&mut h, 3);
+    assert_every_control_named(h.root().accesskit_node());
+    // Kinds a screen reader tells apart.
+    let alert = h.get_by_label("Error: The search could not run: the pattern is not valid.");
+    assert_eq!(alert.accesskit_node().role(), Role::Alert);
+    let status = h.get_by_label("Unavailable: Open a folder to search it.");
+    assert_eq!(status.accesskit_node().role(), Role::Status);
+    let progress = h.get_by_label("Indexing: 42%");
+    assert_eq!(progress.accesskit_node().role(), Role::ProgressIndicator);
+    assert_eq!(
+        h.get_by_label("Search text").accesskit_node().role(),
+        Role::SearchInput
+    );
+    assert_eq!(
+        h.get_by_label("Problems (12)").accesskit_node().role(),
+        Role::Tab
+    );
+}
+
+#[test]
+fn toggles_work_from_the_keyboard_and_report_their_state() {
+    let mut h = harness(1280.0, 1.0, true);
+    steps(&mut h, 2);
+    h.get_by_label("Match case").focus();
+    steps(&mut h, 2);
+    h.key_press(Key::Space);
+    steps(&mut h, 2);
+    assert!(h.state().gallery.options.case);
+    assert_eq!(
+        h.get_by_label("Match case").accesskit_node().toggled(),
+        Some(egui::accesskit::Toggled::True)
+    );
+    h.get_by_label("Pin tool window").focus();
+    steps(&mut h, 2);
+    h.key_press(Key::Enter);
+    steps(&mut h, 2);
+    assert!(h.state().gallery.pinned);
+}
+
+#[test]
+fn a_narrow_toolbar_moves_low_priority_items_into_a_menu() {
+    let mut h = harness(1280.0, 1.0, true);
+    steps(&mut h, 2);
+    assert!(h.query_by_label("More gallery actions").is_none());
+    assert!(h.query_by_label("Build").is_some());
+    let mut h = harness(120.0, 1.0, true);
+    steps(&mut h, 2);
+    assert!(
+        h.query_by_label("Run (Shift+F10)").is_some(),
+        "the highest priority stays"
+    );
+    assert!(h.query_by_label("Build").is_none());
+    h.get_by_label("More gallery actions").click();
+    steps(&mut h, 2);
+    h.get_by_label("Build").click();
+    steps(&mut h, 2);
+    assert_eq!(h.state().gallery.last, "build");
+}
+
+#[test]
+fn a_splitter_moves_with_the_keyboard() {
+    let mut h = harness(1280.0, 1.0, true);
+    steps(&mut h, 2);
+    let node = h.get_by_label("Resize gallery panel");
+    assert_eq!(node.accesskit_node().role(), Role::Splitter);
+    node.focus();
+    steps(&mut h, 2);
+    h.key_press(Key::ArrowRight);
+    steps(&mut h, 1);
+    assert_eq!(h.state().gallery.split, 276.0);
+    h.key_press_modifiers(Modifiers::SHIFT, Key::ArrowLeft);
+    steps(&mut h, 1);
+    assert_eq!(h.state().gallery.split, 212.0);
+    h.key_press(Key::Home);
+    steps(&mut h, 1);
+    let sizes = ide_workbench::model::tokens::sorite_dark().sizes;
+    assert_eq!(h.state().gallery.split, sizes.side_min);
+    h.key_press(Key::End);
+    steps(&mut h, 1);
+    assert_eq!(h.state().gallery.split, sizes.side_max);
+}
+
+#[test]
+fn shift_f10_and_the_menu_key_open_a_context_menu() {
+    for (modifiers, key) in [(Modifiers::SHIFT, Key::F10), (Modifiers::NONE, Key::Menu)] {
+        let mut h = harness(1280.0, 1.0, true);
+        steps(&mut h, 2);
+        assert!(h.query_by_label("Hide").is_none());
+        h.get_by_label("Search").focus();
+        steps(&mut h, 2);
+        h.key_press_modifiers(modifiers, key);
+        steps(&mut h, 2);
+        h.get_by_label("Hide").click();
+        steps(&mut h, 2);
+        assert_eq!(h.state().gallery.last, "hide Search", "{key:?}");
+    }
+}
+
+#[test]
+fn a_dialog_keeps_focus_inside_and_gives_it_back() {
+    let mut h = harness(1280.0, 1.0, true);
+    steps(&mut h, 2);
+    let opener = h.get_by_label("Open Dialog…");
+    opener.focus();
+    steps(&mut h, 2);
+    h.key_press(Key::Enter);
+    steps(&mut h, 3);
+    assert!(h.state().gallery.dialog_open);
+    let inside = ["New name:", "Cancel", "Rename"];
+    for _ in 0..6 {
+        h.key_press(Key::Tab);
+        steps(&mut h, 1);
+        let focused = h
+            .root()
+            .query_all_by(|n| n.is_focused())
+            .map(|n| n.accesskit_node().label().unwrap_or_default().to_owned())
+            .collect::<Vec<_>>();
+        assert!(
+            focused
+                .iter()
+                .all(|f| inside.contains(&f.as_str()) || f.is_empty()),
+            "focus left the dialog: {focused:?}"
+        );
+    }
+    h.key_press(Key::Escape);
+    steps(&mut h, 3);
+    assert!(!h.state().gallery.dialog_open, "Escape closes the dialog");
+    assert!(
+        h.get_by_label("Open Dialog…").is_focused(),
+        "focus goes back to the opener"
+    );
+}
+
+#[test]
+fn a_key_binding_is_captured_cleared_and_kept_on_escape() {
+    let mut h = harness(1280.0, 1.0, true);
+    steps(&mut h, 2);
+    h.get_by_label("Run: Ctrl+Shift+F5").focus();
+    steps(&mut h, 2);
+    h.key_press_modifiers(Modifiers::CTRL, Key::F6);
+    steps(&mut h, 2);
+    assert_eq!(h.state().gallery.binding.as_deref(), Some("Ctrl+F6"));
+    h.key_press(Key::Escape);
+    steps(&mut h, 2);
+    assert_eq!(h.state().gallery.binding.as_deref(), Some("Ctrl+F6"));
+    h.get_by_label("Run: Ctrl+F6").focus();
+    steps(&mut h, 2);
+    h.key_press(Key::Delete);
+    steps(&mut h, 2);
+    assert_eq!(h.state().gallery.binding, None);
+    assert!(h.query_by_label("Run: not set").is_some());
+}
+
+#[test]
+fn a_grid_of_a_million_rows_builds_only_what_is_in_view() {
+    let mut h = harness(1280.0, 1.0, true);
+    steps(&mut h, 2);
+    let grid_name = format!("Results: {} rows, 3 columns", gallery::GRID_ROWS);
+    let grid = h.get_by_label(&grid_name);
+    assert_eq!(grid.accesskit_node().role(), Role::Grid);
+    let cells = h
+        .root()
+        .query_all(
+            egui_kittest::kittest::by()
+                .role(Role::Label)
+                .label_contains("item "),
+        )
+        .count();
+    assert!(cells > 0 && cells < 64, "{cells} rows built");
+    grid.focus();
+    // egui keeps arrow keys on a control from its second focused frame.
+    steps(&mut h, 2);
+    h.key_press(Key::ArrowDown);
+    h.key_press(Key::ArrowRight);
+    steps(&mut h, 2);
+    assert_eq!(h.state().gallery.cell, (1, 1));
+}
+
+/// The gallery as a scene summary (the accessibility tree and the large
+/// fills), in both themes at 100 and 200 per cent. After an intended
+/// change: `UPDATE_SNAPSHOTS=1 cargo test -p axiom-desktop components::the_gallery`.
+#[test]
+fn the_gallery_scene_in_both_themes_and_two_scales() {
+    for (dark, name) in [(true, "dark"), (false, "light")] {
+        for ppp in [1.0, 2.0] {
+            let mut h = harness(1280.0, ppp, dark);
+            steps(&mut h, 3);
+            let mut scene = String::from("# tree\n");
+            for line in outline(h.root().accesskit_node()) {
+                scene.push_str(&line);
+                scene.push('\n');
+            }
+            scene.push_str("# fills\n");
+            let snap = |v: f32| (v / 4.0).round() as i32 * 4;
+            fn rects(shape: &egui::Shape, out: &mut Vec<(egui::Rect, egui::Color32)>) {
+                match shape {
+                    egui::Shape::Rect(r) if r.fill.a() > 0 => out.push((r.rect, r.fill)),
+                    egui::Shape::Vec(v) => v.iter().for_each(|s| rects(s, out)),
+                    _ => {}
+                }
+            }
+            let mut fills = Vec::new();
+            for clipped in &h.output().shapes {
+                rects(&clipped.shape, &mut fills);
+            }
+            for (r, c) in fills {
+                if r.width() * r.height() < 2000.0 {
+                    continue;
+                }
+                scene.push_str(&format!(
+                    "{} {} {} {} #{:02x}{:02x}{:02x}{:02x}\n",
+                    snap(r.min.x),
+                    snap(r.min.y),
+                    snap(r.width()),
+                    snap(r.height()),
+                    c.r(),
+                    c.g(),
+                    c.b(),
+                    c.a()
+                ));
+            }
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("snapshots")
+                .join(format!("gallery-{name}-{}x.scene", ppp as u32));
+            if std::env::var_os("UPDATE_SNAPSHOTS").is_some() {
+                std::fs::write(&path, &scene).unwrap();
+                continue;
+            }
+            let expected = std::fs::read_to_string(&path).unwrap_or_else(|e| {
+                panic!("{}: {e}; write it with UPDATE_SNAPSHOTS=1", path.display())
+            });
+            if let Err(diff) = compare_scenes(&expected, &scene) {
+                panic!(
+                    "the {name} gallery at {ppp}x differs from {}:\n{diff}",
+                    path.display()
+                );
+            }
+        }
+    }
+}

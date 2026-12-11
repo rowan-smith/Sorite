@@ -15,6 +15,7 @@ use ide_core::commands::{MenuLocation, ids};
 use ide_core::documents::DocumentId;
 use ide_core::presentation::Side;
 use ide_workbench::model::commands::{self as wb_commands, Scene};
+use ide_workbench::model::components::Splitter;
 use ide_workbench::model::focus::Region;
 use ide_workbench::model::palette::{self, Mode, Outcome, Palette};
 use ide_workbench::model::shell::{ShellRun, offered};
@@ -22,6 +23,7 @@ use ide_workbench::model::status;
 use ide_workbench::model::views::{self, Dock, VIEWS};
 
 use super::{AxiomApp, NameKind};
+use crate::components;
 use crate::explorer::{self, ExplorerAction};
 use crate::icons;
 use crate::labels::Labels;
@@ -272,10 +274,29 @@ impl AxiomApp {
                     ui.separator();
                     self.render_view(s.id, ui);
                 });
-            let got = match dock {
+            let mut got = match dock {
                 Dock::Bottom => response.response.rect.height(),
                 _ => response.response.rect.width(),
             };
+            // The panel's resize handle takes the keyboard too (U21): Tab
+            // to it, then arrows, Shift+arrows, Home and End.
+            let title = views::view_def(s.id).map_or(s.id, |v| v.title);
+            let grows = match dock {
+                Dock::Left => components::Grows::Right,
+                Dock::Right => components::Grows::Left,
+                Dock::Bottom => components::Grows::Up,
+            };
+            let split = Splitter {
+                size: got,
+                min: range.0,
+                max: range.1,
+            };
+            let panel_id = ui.scope_id().with_salt(egui::IdSalt::new(salt));
+            if let Some(size) =
+                components::panel_splitter(ui, panel_id, &format!("Resize {title}"), grows, split)
+            {
+                got = size;
+            }
             if (got - want).abs() >= 1.0 {
                 let got = got.round().max(0.0) as u32;
                 self.shell.change_layout(|l| match dock {
@@ -737,7 +758,7 @@ impl AxiomApp {
                             if response.middle_clicked() {
                                 actions.push(TabAction::Close(group, *doc));
                             }
-                            response.context_menu(|ui| {
+                            components::context_menu(ui, &response, |ui| {
                                 if ui.button(if pinned { "Unpin" } else { "Pin" }).clicked() {
                                     actions.push(TabAction::Pin(group, *doc, !pinned));
                                     ui.close();
@@ -751,10 +772,7 @@ impl AxiomApp {
                                     ui.close();
                                 }
                             });
-                            let close = ui.small_button("×").on_hover_text(format!("Close {name}"));
-                            close.widget_info(|| {
-                                WidgetInfo::labeled(Role::Button, true, format!("Close {name}"))
-                            });
+                            let close = icons::button(ui, Icon::Close, &format!("Close {name}"));
                             if close.clicked() {
                                 actions.push(TabAction::Close(group, *doc));
                             }
@@ -1061,7 +1079,7 @@ fn tab_widget(
         (Text::User(_), None) => unreachable!("laid out by labels"),
     }
     response.widget_info(|| WidgetInfo::labeled(Role::Tab, true, name));
-    mark_selected(ui, &response, selected);
+    components::mark_selected(ui, &response, selected);
     response
 }
 
@@ -1102,11 +1120,6 @@ fn label_button(
 }
 
 /// AccessKit `selected` for a tab (egui reports `selected` as toggled).
-fn mark_selected(ui: &egui::Ui, response: &egui::Response, selected: bool) {
-    ui.ctx()
-        .accesskit_node_builder(response.id, |b| b.set_selected(selected));
-}
-
 /// egui keeps a panel's size in its memory; the model's layout is the
 /// one of record, so a size that differs (another workspace's layout,
 /// a reset) is dropped and the panel starts from the layout's size.
@@ -1130,38 +1143,12 @@ fn rail_button(
     title: &str,
     shown: bool,
 ) -> Option<ViewAction> {
-    let t = style::tokens(ui.ctx());
-    let side = t.sizes.activity_bar - t.spacing.m;
-    let size = egui::vec2(side, side);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(Role::Tab, true, title));
-    mark_selected(ui, &response, shown);
-    let visuals = ui.style().interact_selectable(&response, shown);
-    if shown || response.hovered() || response.has_focus() {
-        ui.painter()
-            .rect_filled(rect, style::radius(t.shape.radius), visuals.weak_bg_fill);
-    }
-    if response.has_focus() {
-        ui.painter().rect_stroke(
-            rect,
-            style::radius(t.shape.radius),
-            ui.visuals().selection.stroke,
-            egui::StrokeKind::Inside,
-        );
-    }
-    let icon = t.sizes.icon;
-    icons::paint(
-        ui.painter(),
-        egui::Rect::from_center_size(rect.center(), egui::vec2(icon, icon)),
-        icons::of_view(id),
-        visuals.fg_stroke.color,
-    );
-    let response = response.on_hover_text(title);
+    let response = components::activity_button(ui, icons::of_view(id), title, shown, None);
     let mut action = None;
     if response.clicked() {
         action = Some(ViewAction::Toggle(id));
     }
-    response.context_menu(|ui| {
+    components::context_menu(ui, &response, |ui| {
         if let Some(a) = view_menu(ui, id) {
             action = Some(a);
         }
@@ -1200,18 +1187,15 @@ fn view_menu(ui: &mut egui::Ui, id: &'static str) -> Option<ViewAction> {
 fn view_header(ui: &mut egui::Ui, id: &'static str, dock: Dock) -> Option<ViewAction> {
     let title = views::view_def(id).map_or(id, |v| v.title);
     let mut action = None;
-    ui.horizontal(|ui| {
-        ui.strong(title.to_uppercase());
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if icons::button(ui, Icon::Close, "Close side bar").clicked() {
-                action = Some(ViewAction::CloseDock(dock));
+    components::tool_window_header(ui, title, |ui| {
+        if icons::button(ui, Icon::Close, "Close side bar").clicked() {
+            action = Some(ViewAction::CloseDock(dock));
+        }
+        let more = icons::button(ui, Icon::More, &format!("{title} view actions"));
+        egui::Popup::menu(&more).show(|ui| {
+            if let Some(a) = view_menu(ui, id) {
+                action = Some(a);
             }
-            let more = icons::button(ui, Icon::More, &format!("{title} view actions"));
-            egui::Popup::menu(&more).show(|ui| {
-                if let Some(a) = view_menu(ui, id) {
-                    action = Some(a);
-                }
-            });
         });
     });
     action
@@ -1230,7 +1214,7 @@ fn panel_tabs(
             if r.clicked() {
                 action = Some(ViewAction::Show(v.id));
             }
-            r.context_menu(|ui| {
+            components::context_menu(ui, &r, |ui| {
                 if let Some(a) = view_menu(ui, v.id) {
                     action = Some(a);
                 }

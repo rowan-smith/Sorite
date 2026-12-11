@@ -1907,6 +1907,9 @@ mod explorer;
 #[path = "shell_tests.rs"]
 mod shell;
 
+#[path = "components_tests.rs"]
+mod components;
+
 /// NF-008: the application's views reach files, processes and paths only
 /// through the core and the workbench model's resources.
 #[test]
@@ -1944,6 +1947,7 @@ fn views_reach_files_only_through_the_core() {
         "acceptance_tests.rs",
         "shell_tests.rs",
         "explorer_tests.rs",
+        "components_tests.rs",
         "ui_kit.rs",
     ];
     let problems = check(&src, &skip, ALLOWED);
@@ -1959,9 +1963,11 @@ fn views_use_tokens_only() {
         "agent_ui.rs",
         "ai_ui.rs",
         "app.rs",
+        "components.rs",
         "debug_ui.rs",
         "editor_host.rs",
         "explorer.rs",
+        "gallery.rs",
         "history_ui.rs",
         "labels.rs",
         "prediction_ui.rs",

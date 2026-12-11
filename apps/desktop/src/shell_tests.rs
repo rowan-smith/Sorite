@@ -536,3 +536,51 @@ fn a_theme_switch_restyles_the_chrome_at_once() {
         "the editor takes the token surface"
     );
 }
+
+/// UI-003 (closes the NF-011 gap): a dock's resize handle is named after
+/// its tool and moves with the keyboard; the layout keeps the size.
+#[test]
+fn a_dock_resizes_from_the_keyboard() {
+    let ws = workspace();
+    let mut h = opened(&ws);
+    frames(&mut h, 2);
+    let before = h.state().shell.layout().sidebar_width;
+    let handle = h.get_by_label("Resize Explorer");
+    assert_eq!(handle.accesskit_node().role(), Role::Splitter);
+    handle.focus();
+    // egui keeps arrow keys on a control from its second focused frame.
+    frames(&mut h, 2);
+    h.key_press(Key::ArrowRight);
+    frames(&mut h, 3);
+    assert_eq!(h.state().shell.layout().sidebar_width, before + 16);
+    h.key_press_modifiers(Modifiers::SHIFT, Key::ArrowLeft);
+    frames(&mut h, 3);
+    assert_eq!(h.state().shell.layout().sidebar_width, before + 16 - 64);
+    h.key_press(Key::Home);
+    frames(&mut h, 3);
+    // Home reaches the narrowest the panel goes (the range is the
+    // panel's content; the layout records its outer width).
+    let narrowest = h.state().shell.layout().sidebar_width;
+    let min = ide_workbench::model::tokens::sorite_dark().sizes.side_min as u32;
+    assert!((min..min + 16).contains(&narrowest), "{narrowest}");
+    h.key_press(Key::ArrowLeft);
+    frames(&mut h, 3);
+    assert_eq!(h.state().shell.layout().sidebar_width, narrowest);
+    assert!(h.get_by_label("Resize Explorer").is_focused(), "focus stays on the handle");
+}
+
+/// UI-003 (closes the NF-011 gap): Shift+F10 opens a focused tab's
+/// context menu, below the tab.
+#[test]
+fn a_focused_tab_opens_its_menu_from_the_keyboard() {
+    let ws = workspace();
+    let mut h = opened(&ws);
+    open(&mut h, &ws, "src/main.rs");
+    frames(&mut h, 2);
+    assert!(h.query_by_label("Split Right").is_none());
+    h.get_by_label("main.rs").focus();
+    frames(&mut h, 2);
+    h.key_press_modifiers(Modifiers::SHIFT, Key::F10);
+    frames(&mut h, 2);
+    assert!(h.query_by_label("Split Right").is_some(), "the tab's menu is open");
+}
