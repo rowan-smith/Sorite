@@ -534,6 +534,7 @@ fn every_semantic_and_server_diagnostic_change_is_marked() {
                 env: Vec::new(),
                 initialization_options: None,
                 approved: None,
+                client_commands: Vec::new(),
             }),
         )],
         ..Default::default()
