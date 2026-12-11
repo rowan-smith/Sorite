@@ -1678,7 +1678,8 @@ The run and debug configuration dialog (U15) and the toolbar controls (U5) are b
 - Attach, and more than one debug session at a time, wait for 019; attach is refused with a clear message.
 - Debug adapters do not receive the configuration's environment variables yet (019, amendment 2).
 - Import reads only Sorite's format; no other editor's launch files.
-- Secrets are kept in a private file, not the operating system's credential store (036); on Windows the file relies on the user profile's inherited access list.
+- Secrets are kept in a private file, not the operating system's credential store (036). The Windows access list needs `unsafe` Win32 calls in `ide-private-file`, an owner-approved exception that 036 removes.
+- Windows access-list tests run only in Windows CI (no Windows machine or Wine here); this container checks that the crate compiles and passes Clippy for `x86_64-pc-windows-gnu`.
 - No dialog or toolbar yet in any frontend (native work after UI-008); real tools checked on Linux only.
 
 ### Owner decisions 2026-12-11 (ADR 0063)
@@ -1687,13 +1688,15 @@ The owner approved ADR 0062 (renumbered 0063: the native frontend queue's UI-001
 
 | # | Amendment | Owner | Evidence or plan |
 |---|---|---|---|
-| 1 | Secrets private on every OS; never logged, previewed or shared; no minimum masking length; credential store planned | 018 follow-up; 036; P4-041 | `the_secrets_file_is_private_and_is_made_private_again_when_it_was_not` (Unix), `short_secrets_and_secrets_cut_by_the_line_limit_are_masked`, `masking_tests` (lib); Windows: refused outside the profile (compiled for `x86_64-pc-windows-gnu`, runs in Windows CI). Amendments in 036 and P4-041 |
+| 1 | Secrets private on every OS; never logged, previewed or shared; no minimum masking length; credential store planned | 018 follow-up; 036; P4-041 | `the_secrets_file_is_private_and_is_made_private_again_when_it_was_not` (Unix), `short_secrets_and_secrets_cut_by_the_line_limit_are_masked`, `masking_tests` (lib); `ide-private-file` `owner_only` (9 on every OS, plus 4 Unix and 6 Windows: one entry for the user shown by `icacls`, every widening by `icacls` seen and repaired, folder grants for Everyone not inherited, rename and move keep the list); the core test is no longer Unix-only. Amendments in 036 and P4-041 |
 | 2 | Run and Debug consistent; unsupported options reported | 019 | Amendment in 019 |
 | 3 | Custom commands in their own folder | 018 follow-up | `a_custom_command_runs_in_its_own_folder_of_a_multi_root_workspace` (shared file in the second folder, and a private configuration naming it by label) |
 | 4 | Bounded readiness, cancellation, cycles, clear failures | 018 follow-up | `a_component_that_never_becomes_ready_fails_after_its_timeout_and_is_stopped`; cycles `compounds_need_existing_acyclic_non_compound_components` |
 | 5 | Four-task limit provisional | P4H-010 | Amendment in P4H-010 |
 | 6 | Importers and richer fields stay possible | Constraint | ADR 0063 |
 | 7 | Native UI only | Native frontend queue | Unchanged plan (UI-008, NF-018) |
+
+**Variation on 018: Windows access list (owner decision 2026-12-11).** 018 as first delivered refused to store secrets outside the user profile on Windows, because an explicit access list needs `unsafe` Win32 calls and the workspace forbids `unsafe`. The owner then approved `unsafe` for this as a temporary exception, to be tested thoroughly and replaced by the credential store in 036. New crate `ide-private-file` (`restrict_to_owner`, `is_owner_only`): Unix mode `0600`; Windows a protected access list with one full-access entry for the current user (`SetEntriesInAclW`, `SetNamedSecurityInfoW` with `PROTECTED_DACL_SECURITY_INFORMATION`; checked with `GetNamedSecurityInfoW`, `SE_DACL_PROTECTED`, one ACE, `EqualSid`). `unsafe` is denied in the crate except its Windows module; every block has a safety comment (`clippy::undocumented_unsafe_blocks` denied); no workspace dependencies; dependency `windows-sys` 0.61 (already in the lock through other crates). The profile check is gone: the core makes the temporary file private before writing it, and checks the file on every load. 036 removes the secrets file, the crate and the exception.
 
 **CI fixes in the same change:** the WebView task test expected a secret in kept output; it now checks that the program receives the value (`received`) and that the output masks it. ide-process `outbound` test server reads the request body before answering (`ed814e3`; Windows reset the connection, os error 10054, in extended run 48729425111).
 

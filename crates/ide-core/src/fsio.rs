@@ -874,48 +874,25 @@ pub(crate) fn replace_owned_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
 
 /// Replace a file only the person may read (run secrets): like
 /// [`replace_owned_file`], with the new file made private before anything
-/// is written to it.
+/// is written to it ([`ide_private_file::restrict_to_owner`]):
 ///
 /// - Unix (Linux, macOS): mode `0600`.
-/// - Windows: the file must be inside the user's profile, whose access
-///   list gives only the user, SYSTEM and administrators access, and the
-///   file inherits it. Anywhere else the write is refused, since an
-///   inherited list there may let other users read it. (Setting an
-///   explicit list needs Win32 calls the workspace does not make without
-///   `unsafe`; the operating-system credential store replaces this file
-///   before production acceptance.)
+/// - Windows: a protected access list with one entry, full access for the
+///   current user; nothing is inherited from the folder.
+///
+/// When the file cannot be made private nothing is written. The operating
+/// system credential store replaces this file in Phase 3 036.
 pub(crate) fn replace_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let parent = match path.parent() {
         Some(p) if !p.as_os_str().is_empty() => p,
         _ => Path::new("."),
     };
     fs::create_dir_all(parent)?;
-    #[cfg(windows)]
-    {
-        let inside = dirs::home_dir().is_some_and(|home| {
-            let home = crate::workspace::canonicalize(&home).unwrap_or(home);
-            crate::workspace::canonicalize(parent).is_ok_and(|p| p.starts_with(&home))
-        });
-        if !inside {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                format!(
-                    "{} is outside your user profile; secrets are only kept inside it, where other users cannot read them",
-                    parent.display()
-                ),
-            ));
-        }
-    }
     let mut temp = tempfile::Builder::new()
         .prefix(".axiom-")
         .suffix(".tmp")
         .tempfile_in(parent)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        temp.as_file()
-            .set_permissions(fs::Permissions::from_mode(0o600))?;
-    }
+    ide_private_file::restrict_to_owner(temp.path())?;
     temp.as_file_mut().write_all(bytes)?;
     temp.as_file().sync_all()?;
     temp.persist(path).map_err(|err| err.error)?;
@@ -924,21 +901,15 @@ pub(crate) fn replace_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> 
 }
 
 /// Make an existing private file private again when other users could
-/// read it. `Ok(true)` when it had to be changed. Always `Ok(false)` off
-/// Unix (see [`replace_private_file`]).
+/// read it. `Ok(true)` when it had to be changed. A link or folder is
+/// left alone (`Ok(false)`): the secrets store only reads regular files.
 pub(crate) fn make_private(path: &Path) -> io::Result<bool> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let meta = fs::symlink_metadata(path)?;
-        if meta.is_file() && meta.permissions().mode() & 0o077 != 0 {
-            fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
-            return Ok(true);
-        }
+    let meta = fs::symlink_metadata(path)?;
+    if !meta.is_file() || ide_private_file::is_owner_only(path)? {
+        return Ok(false);
     }
-    #[cfg(not(unix))]
-    let _ = path;
-    Ok(false)
+    ide_private_file::restrict_to_owner(path)?;
+    Ok(true)
 }
 
 fn check_parent(path: &Path) -> Result<&Path, WriteError> {
