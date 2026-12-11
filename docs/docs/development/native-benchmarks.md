@@ -36,7 +36,7 @@ Figures with different boundaries are never compared with each other. Each row i
 | Workload matrix (`apps/desktop-web/scripts/workloads.py`) | Steps inside the app; memory and CPU of the process tree | Linux, X11 |
 | `xready`, `xlatency` | Outside the process: spawn to a stable editor picture; key handed to the X server to changed pixels | X11 only |
 
-The native app runs every workload of the WebView matrix it has (`open50`, `typing`, `files`, `terminal`, `ai`, `language`), plus `split`, `multiselect` (10 carets) and `idle` (a 10 s window after 5 s of settling). Workloads only the WebView app has (`lifecycle`, `ipc`) are skipped for the native app.
+The native app runs every workload of the WebView matrix it has (`open50`, `typing`, `files`, `terminal`, `ai`, `language`), plus `split`, `multiselect` (10 carets), `idle` (a 10 s window after 5 s of settling), and two native-only workloads added for the unified UI (UI-001): `panels` (show eight tool windows in turn, ten rounds: step `show_view`) and `search` (a workspace text search to its last result: step `search`). The WebView app has no equivalent of the last two, so its figures are recorded as missing. Workloads only the WebView app has (`lifecycle`, `ipc`) are skipped for the native app.
 
 :::warning External measurement on Windows, macOS and Wayland
 There is no equivalent of `xready` and `xlatency` there yet. On those systems the kit records the app's own start-up and typing figures only, which have a different boundary. The [pending verification table](../roadmap/native-frontend-validation.md#pending-verification) tracks this.
