@@ -5,7 +5,7 @@ title: Extension management
 # Extension management
 
 :::info[Status]
-**Accepted direction, not implemented.** The owner accepted ADRs [0070](../../adr/0070-extension-metadata-classification-and-discovery.md), [0071](../../adr/0071-first-party-functionality-as-bundled-extensions.md) and [0072](../../adr/0072-extension-deactivation-enablement-and-resource-attribution.md) on 2026-12-11 with amendments, which this page includes. [ADR 0073](../../adr/0073-editor-decoration-providers-and-nesting-colour-roles.md) (decoration providers) was accepted the same day with clarifications; [ADR 0074](../../adr/0074-declarative-extension-settings.md) (extension settings) is proposed. Plan, audit and placement: [Extension management and modularity](../../roadmap/extension-management.md).
+**Accepted direction, not implemented.** The owner accepted ADRs [0070](../../adr/0070-extension-metadata-classification-and-discovery.md), [0071](../../adr/0071-first-party-functionality-as-bundled-extensions.md) and [0072](../../adr/0072-extension-deactivation-enablement-and-resource-attribution.md) on 2026-12-11 with amendments, which this page includes. [ADR 0073](../../adr/0073-editor-decoration-providers-and-nesting-colour-roles.md) (decoration providers) was accepted the same day with clarifications; [ADR 0074](../../adr/0074-declarative-extension-settings.md) (extension settings) was accepted the same day with clarifications. Plan, audit and placement: [Extension management and modularity](../../roadmap/extension-management.md).
 :::
 
 Sorite is the platform; languages, version control systems, services, themes and other specialised capabilities are extensions to it, including Sorite's own. This page defines what an extension tells the manager about itself, what the manager derives from trusted data, how the user finds and filters extensions, what "disabled" guarantees and what the manager can honestly measure.
@@ -240,8 +240,8 @@ Markdown preview is a bundled extension enabled by default; future spell checkin
 
 ## Extension settings
 
-:::note[Proposed]
-This section follows [ADR 0074](../../adr/0074-declarative-extension-settings.md), proposed on 2026-12-11.
+:::note[Accepted]
+This section follows [ADR 0074](../../adr/0074-declarative-extension-settings.md), accepted on 2026-12-11 with clarifications (included here). Out of scope: custom extension UI, an executable runtime, a replacement settings framework.
 :::
 
 Extension settings extend the existing `SettingContribution`, `SettingValue`, `SettingControl` and generated view. The host validates, stores, resolves and renders them; no extension ships frontend code for ordinary settings.
@@ -249,13 +249,18 @@ Extension settings extend the existing `SettingContribution`, `SettingValue`, `S
 | Topic | Rule |
 |---|---|
 | Storage | `[extensions."<id>".settings]` in user settings; workspace and language values in user-owned tables keyed by workspace identity and language id; never from workspace files |
-| Effective value | language, then workspace, then user, then default, within the setting's declared scope |
+| Effective value | most specific first: workspace-specific language value, workspace value, language value, user value, default; only the declared scopes are offered; the view shows the effective value and its source layer |
 | Disabled extensions | declarations of every resolved extension are shown; editing stores values and activates nothing |
 | Groups | `[[contributes.setting_groups]]` with order; `group` and `order` on settings |
 | Visibility | `visible_when = { setting, equals }`, one equality within the same extension |
-| New controls | slider and step on bounded integers; reorderable lists; `colour`; `colour_sequence` (2 to 12) |
-| Appearance | a colour setting with `role = "<prefix>"` edits the ADR 0065 user override of a role the extension contributes; default = theme; reset = remove override; user scope only |
+| New controls | slider and step on bounded integers; reorderable lists; `colour`; `colour_sequence` (generic, bounded 2 to 12; when role-bound, one entry per contributed role: six for the rainbow extensions) |
+| Appearance | a colour setting with `role = "<prefix>"` edits the ADR 0065 user override of a role the extension contributes; default = theme; reset removes the override (never stores a copy of the theme colour); user scope only; no second colour store |
 | Validation | typed error per field on write; removed settings' stored values kept but ignored; invalid stored values fall back to default with a visible note |
+| Reset | removes the selected scope's override, restoring the inherited value; reset all affects only that extension's settings and owned appearance roles |
+| Persistence | existing safe (atomic) configuration writes; runtime applies a change only after it is persisted; a refused or failed write changes neither file nor runtime |
+| Sensitive values | ordinary settings never hold passwords, keys, tokens or credentials; such declarations are refused; the credential store is used instead; sensitive values never reach diagnostics, logs or the search index |
+| Disabled extensions | readable and editable without activation, providers or background work; host previews work without activation; the cog depends on visible settings, not enablement |
+| Accessibility | keyboard navigation throughout, accessible colour controls (names, text entry, contrast information), keyboard reordering of colours |
 | Changes | one `Settings { extension, keys }` invalidation; providers re-read only their keys; no restart |
 | Permissions | settings never change grants, trust or access |
 

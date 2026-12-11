@@ -60,6 +60,6 @@ Accepted by the owner on 2026-12-11 with packages EM-005A, EM-005B and EM-005C, 
 
 The agreed scheduling and checkpoints stand (Stage A, owner stop at EM-006). No executable runtime is in scope.
 
-## Proposed addition (2026-12-11, with ADR 0074)
+## Addition (2026-12-11, with ADR 0074): accepted
 
-To support the guide appearance settings the owner asked for, `Guide` gains `style` (`line` or `band`) and `opacity` (10 to 100 percent), both rendered by the frontends. Rainbow colour sequences are edited as settings bound to the nesting roles (ADR 0074 decision 6), so the colours stay theme-defined by default and user overrides stay in the ADR 0065 appearance layer. Proposed; part of the ADR 0074 review.
+To support the guide appearance settings the owner asked for, `Guide` gains `style` (`line` or `band`) and `opacity` (10 to 100 percent), both rendered by the frontends. Rainbow colour sequences are edited as settings bound to the nesting roles (ADR 0074 decision 6), so the colours stay theme-defined by default and user overrides stay in the ADR 0065 appearance layer. Accepted by the owner on 2026-12-11 with ADR 0074.

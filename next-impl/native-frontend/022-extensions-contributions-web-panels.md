@@ -112,6 +112,10 @@ Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundati
 
 Approved by the owner on 2026-12-11 (/docs/docs/roadmap/extension-management.md; ADRs 0070 to 0072; package EM-005). The Extensions view is built here, as agreed, from the core `ExtensionsView` contract (EM-004): compact toolbar with the query field, filter chips (trust, status, categories, tags), author and publisher pickers, sort menu and clear filters; list with trust badge and status; details with dependencies, dependents, permissions, provenance and enable/disable for the global and the workspace preference; consent given natively. The frontend renders only: lifecycle, enablement, filtering and sorting come from the core, as they do for the WebView list. Diagnostics columns arrive with EM-014 and EM-015.
 
-## Amendment 2026-12-11: extension-specific settings (ADR 0074, proposed)
+## Amendment 2026-12-11: extension-specific settings (ADR 0074, accepted 2026-12-11)
 
 Per EM-005 as amended: settings cog beside Enable/Disable only for extensions with visible settings; selecting it replaces the Extensions tool window's frame with that extension's settings, breadcrumb *Extensions > [name] > Settings* in the frame header, return restores query, filters, sort, selection and scroll; size and layout unchanged; independent scrolling; immediate apply; disabled extensions configurable without activation. Frame replacement and breadcrumb are a shared workbench navigation component; no modal; anchored popovers only for quick settings. The settings component and model (EM-004A) are shared with NF-023.
+
+## Amendment 2026-12-11: owner clarifications (ADR 0074 accepted)
+
+ADR 0074 accepted with clarifications: EM-004A is the prerequisite for the settings view; scope precedence with source shown and only declared scopes offered; reset removes overrides (theme-bound colours: the appearance override); no credentials in ordinary settings and none in search or diagnostics; disabled extensions configurable and previewable without activation; keyboard navigation, accessible colour controls and keyboard colour reordering; return to the Extensions list restores query, filters, sort, selection and scroll; frame replacement and breadcrumb stay a reusable component. No custom extension UI, runtime or replacement settings framework.

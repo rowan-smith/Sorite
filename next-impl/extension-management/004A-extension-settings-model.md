@@ -8,11 +8,11 @@ Give extension settings values, scopes, validation and one view model, so the Ex
 
 ## Relevant architectural context
 
-Plan and audit: /docs/docs/roadmap/extension-management.md (approved 2026-12-11 with amendments; section "Owner decision"). Specification: /docs/docs/architecture/platform/extension-management.md. ADRs 0070, 0071, 0072 (accepted with amendments, which bind this package) 0073 (accepted with clarifications) and 0074 (proposed; this package needs its acceptance). Builds on ADRs 0005, 0033, 0051, 0054, 0055; coordinate with ADRs 0065 to 0069.
+Plan and audit: /docs/docs/roadmap/extension-management.md (approved 2026-12-11 with amendments; section "Owner decision"). Specification: /docs/docs/architecture/platform/extension-management.md. ADRs 0070, 0071, 0072 (accepted with amendments, which bind this package) 0073 (accepted with clarifications) and 0074 (accepted with clarifications). Builds on ADRs 0005, 0033, 0051, 0054, 0055; coordinate with ADRs 0065 to 0069.
 
 ## Dependencies and prerequisites
 
-- EM-004; owner acceptance of ADR 0074.
+- EM-004. EM-002 (format 5) and the ADR 0065 schema work, coordinated into one format 5 schema.
 
 ## Existing implementation to inspect or reuse
 
@@ -82,3 +82,13 @@ Plan and audit: /docs/docs/roadmap/extension-management.md (approved 2026-12-11 
 - Append a section for this package to /docs/docs/roadmap/extension-management-validation.md (created by EM-001).
 - Commit as `em(004A): …` and delete this file and its README line in the same commit. A blocked package keeps its file with a blocker note.
 
+
+## Amendment 2026-12-11: owner clarifications (ADR 0074 accepted)
+
+- Colour sequences: generic bounded variable-length type kept; role-bound sequences have one entry per contributed role (six for the rainbow extensions, fixed length, editable colours and order); values are ADR 0065 overrides only.
+- Scope precedence: workspace-specific language value, workspace value, language value, user value, default; only declared scopes offered; effective value and source layer shown.
+- Sensitive configuration: refuse declarations that would store passwords, API keys, tokens or credentials; point future extensions to the credential store; sensitive values never in diagnostics, logs or the search index.
+- Reset removes the selected scope's override; theme-bound reset removes the appearance override (never copies the theme colour); reset all touches only that extension's settings and owned roles.
+- Persistence through the existing safe atomic configuration writes; runtime applies after persistence; a refused or failed write leaves file and runtime unchanged. Tests: injected write failure, concurrent write, crash between write and apply.
+- Disabled extensions: no activation, no providers, no background work to read, edit or preview settings; `has_settings` independent of enablement.
+- Format 5: agree one schema with EM-002 and the ADR 0065 work before writing it; formats 1 to 4 stay compatible (matrix test).
