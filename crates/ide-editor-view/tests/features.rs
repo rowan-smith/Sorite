@@ -595,3 +595,62 @@ fn sticky_scroll_pins_the_enclosing_headers_and_goes_to_them() {
     view.paint(&mut sh, &src, &mut scene);
     assert!(view.sticky_lines().is_empty());
 }
+
+#[test]
+fn alt_drag_selects_a_column_on_every_line() {
+    let (src, mut sh, mut view) = setup("abcdef\nab\nabcdefgh\nabcd");
+    view.set_size(800.0, 400.0);
+    let mut scene = Scene::default();
+    view.paint(&mut sh, &src, &mut scene);
+    let at = |view: &mut View, sh: &mut Shared, line: usize, byte: usize| {
+        let (x, y, h) = view.point_of(sh, &src, Pos::new(line, byte)).unwrap();
+        (x + 1.0, y + h * 0.5)
+    };
+    let (x0, y0) = at(&mut view, &mut sh, 0, 1);
+    let (x1, y1) = at(&mut view, &mut sh, 3, 4);
+    view.act(
+        &mut sh,
+        &src,
+        Action::Press {
+            x: x0,
+            y: y0,
+            extend: false,
+            add: true,
+            clicks: 1,
+        },
+    );
+    view.act(&mut sh, &src, Action::Drag { x: x1, y: y1 });
+    view.act(&mut sh, &src, Action::Release { copy: false });
+    let mut sels: Vec<_> = view
+        .selections()
+        .iter()
+        .map(|s| (s.start(), s.end()))
+        .collect();
+    sels.sort();
+    assert_eq!(
+        sels,
+        vec![
+            (Pos::new(0, 1), Pos::new(0, 4)),
+            // A short line: from the column to its end.
+            (Pos::new(1, 1), Pos::new(1, 2)),
+            (Pos::new(2, 1), Pos::new(2, 4)),
+            (Pos::new(3, 1), Pos::new(3, 4)),
+        ]
+    );
+    // The primary selection is where the pointer is.
+    assert_eq!(view.selections()[0].head, Pos::new(3, 4));
+    // A plain drag afterwards is an ordinary selection again.
+    view.act(
+        &mut sh,
+        &src,
+        Action::Press {
+            x: x0,
+            y: y0,
+            extend: false,
+            add: false,
+            clicks: 1,
+        },
+    );
+    view.act(&mut sh, &src, Action::Drag { x: x1, y: y1 });
+    assert_eq!(view.selections().len(), 1);
+}
