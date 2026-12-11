@@ -21,9 +21,7 @@ use ide_workbench::model::toolbar::{self, Slot};
 
 use crate::debug_ui::{self, DebugAction, DebugPanel, DebugTarget};
 use crate::editor_host::{self, ViewState};
-use crate::tasks_ui::{
-    self, DraftAction, TaskDraft, TasksAction, TasksPanel, TerminalAction, TerminalPanel,
-};
+use crate::tasks_ui::{self, DraftAction, TaskDraft, TasksAction, TasksPanel};
 use crate::workflows::{self, FindAction, FindBar, Picked, Picker, Review, ReviewAction};
 use crate::{Args, style};
 use ide_workbench::model::layouts::Layouts;
@@ -245,7 +243,7 @@ pub struct AxiomApp {
     locations_seen: Option<(String, usize)>,
     tasks: TasksPanel,
     debug: DebugPanel,
-    terminal: TerminalPanel,
+    terminal: crate::terminal_ui::TerminalUi,
     find: FindBar,
     /// The find bar's matches (char ranges, at most the core's
     /// `MAX_DOCUMENT_MATCHES`), recomputed only when they can change.
@@ -327,7 +325,7 @@ impl AxiomApp {
             locations_seen: None,
             tasks: TasksPanel::default(),
             debug: DebugPanel::default(),
-            terminal: TerminalPanel::default(),
+            terminal: crate::terminal_ui::TerminalUi::default(),
             find: FindBar::default(),
             find_count: None,
             search: Default::default(),
@@ -1741,22 +1739,59 @@ impl AxiomApp {
         self.show_view("terminal");
         match self.ide.open_terminal(24, 80) {
             Ok(id) => {
-                self.terminal.active = Some(id);
-                self.terminal.error = None;
+                self.terminal.model.active = Some(id);
+                self.terminal.model.error = None;
             }
             Err(err) => {
-                self.terminal.error = Some(err.clone());
+                self.terminal.model.error = Some(err.clone());
                 self.notify(Notice::Warning(err));
             }
         }
     }
 
     fn terminal_panel(&mut self, ui: &mut egui::Ui) {
-        for action in tasks_ui::terminal_panel(ui, &self.ide, &mut self.terminal) {
+        use crate::terminal_ui::Action;
+        let font_size = self.ide.settings().font_size;
+        let actions = crate::terminal_ui::show(
+            ui,
+            &self.ide,
+            &mut self.editor,
+            &mut self.terminal,
+            font_size,
+        );
+        for action in actions {
             match action {
-                TerminalAction::New => self.new_terminal(),
-                TerminalAction::Close(id) => self.ide.close_terminal(id),
-                TerminalAction::Hide => self.hide_view("terminal"),
+                Action::New => self.new_terminal(),
+                Action::Close(id) => self.ide.close_terminal(id),
+                Action::Open(id, target) => self.open_terminal_link(id, target),
+            }
+        }
+    }
+
+    /// Ctrl+click on a terminal's file link: the file at its line.
+    fn open_terminal_link(
+        &mut self,
+        id: ide_workbench::term::TerminalId,
+        target: ide_workbench::model::terminal::LinkTarget,
+    ) {
+        use ide_workbench::model::terminal::LinkTarget;
+        match target {
+            LinkTarget::Url(_) => {}
+            LinkTarget::File { path, line, column } => {
+                let path =
+                    ide_workbench::model::terminal::link_path(self.ide.terminal_root(id), &path);
+                match self.ide.open_file(&path) {
+                    Ok(doc) => {
+                        self.show_document(doc);
+                        if let Some(line) = line {
+                            self.ide
+                                .go_to_line(doc, line as usize, column.map(|c| c as usize));
+                        }
+                        let view = self.views.entry(doc).or_default();
+                        view.scroll_to_caret = true;
+                    }
+                    Err(err) => self.notify(Notice::Error(err.to_string())),
+                }
             }
         }
     }

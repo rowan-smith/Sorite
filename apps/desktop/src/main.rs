@@ -23,6 +23,7 @@ mod search_ui;
 mod structure_ui;
 mod style;
 mod tasks_ui;
+mod terminal_ui;
 mod workflows;
 
 use std::path::PathBuf;

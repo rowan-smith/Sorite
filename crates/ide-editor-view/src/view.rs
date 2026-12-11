@@ -353,6 +353,10 @@ pub struct View {
     gutter: f32,
     /// Columns at the left of the gutter for marks (breakpoints).
     mark_cols: u8,
+    /// Line numbers in the gutter (off for a terminal screen).
+    numbers: bool,
+    /// Tint the caret's line (off for a terminal screen).
+    current_line: bool,
     buf: String,
     deco: LineDeco,
     marks: LineMarks,
@@ -398,10 +402,27 @@ impl View {
             anchor: None,
             gutter: 0.0,
             mark_cols: 0,
+            numbers: true,
+            current_line: true,
             buf: String::new(),
             deco: LineDeco::default(),
             marks: LineMarks::default(),
             stats: PaintStats::default(),
+        }
+    }
+
+    /// Tint the line of a single caret (on by default; a terminal's
+    /// cursor row is not tinted).
+    pub fn set_current_line(&mut self, on: bool) {
+        self.current_line = on;
+    }
+
+    /// Show line numbers in the gutter (on by default). A terminal
+    /// screen has none, and then no gutter unless it has mark columns.
+    pub fn set_line_numbers(&mut self, on: bool) {
+        if on != self.numbers {
+            self.numbers = on;
+            self.forget();
         }
     }
 
@@ -682,8 +703,12 @@ impl View {
             self.forget();
         }
         let lines = src.len_lines().max(1);
-        let digits = lines.to_string().len().max(3) as f32;
-        let gutter = ((digits + 2.0 + f32::from(self.mark_cols)) * sh.char_w).round();
+        let digits = if self.numbers {
+            lines.to_string().len().max(3) as f32 + 2.0
+        } else {
+            0.0
+        };
+        let gutter = ((digits + f32::from(self.mark_cols)) * sh.char_w).round();
         if gutter != self.gutter {
             self.gutter = gutter;
             self.forget();
@@ -2081,7 +2106,7 @@ impl View {
             };
             self.slots.push(Slot { line, y, h });
             stats.lines += 1;
-            if single_caret && self.sels[0].head.line == line {
+            if self.current_line && single_caret && self.sels[0].head.line == line {
                 scene.below.push(Rect {
                     x: 0.0,
                     y,
@@ -2234,7 +2259,11 @@ impl View {
                 }
             }
             // Line number, right-aligned in the gutter.
-            let number = (line + 1).to_string();
+            let number = if self.numbers {
+                (line + 1).to_string()
+            } else {
+                String::new()
+            };
             self.deco.clear();
             let number_color = if self.sels[0].head.line == line {
                 colors.fg
