@@ -539,6 +539,20 @@ impl Shared {
         best
     }
 
+    /// [`Self::label`] at `style` instead of this cache's own style: one
+    /// font collection, layout cache and glyph atlas serve text at several
+    /// sizes (the shell's labels). Layouts and glyphs are keyed by size, so
+    /// nothing is cleared; [`Self::char_w`] stays the own style's.
+    pub fn label_in(&mut self, style: &Style, text: &str, color: Rgba, max_width: f32) -> Label {
+        if *style == self.style {
+            return self.label(text, color, max_width);
+        }
+        let own = std::mem::replace(&mut self.style, style.clone());
+        let label = self.label(text, color, max_width);
+        self.style = own;
+        label
+    }
+
     fn label_of(&mut self, text: &str, color: Rgba) -> Label {
         let mut deco = LineDeco::default();
         deco.spans.push((0..text.len(), color));
@@ -597,6 +611,7 @@ impl Shared {
             self.style.font_px.to_bits(),
             self.style.row_h.to_bits(),
             &self.style.family,
+            self.style.tab_width,
         )
             .hash(&mut h);
         for (kind, list) in [

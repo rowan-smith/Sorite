@@ -1772,6 +1772,39 @@ The extended run with development builds on the checkpoint commit is in progress
 - The remaining per-frame cost against UI-001 (measurements above) is measured with software rendering only.
 - All figures come from one virtual machine. Nothing here is a hardware claim.
 
+## After checkpoint B: label atlas (owner decision 2)
+
+The label atlas change that checkpoint B's owner decision 2 approved before NF-019.
+
+**Change.** All type sizes of the shell's labels (interface, `small`, icon badges) now share one editor-view `Shared` (font collection, layout cache, glyph atlas) and one GL texture.
+
+- **Option chosen.** The owner asked for sharing to be evaluated first. It needed no smaller atlas, because layouts are already keyed by font size, row height and family (tab width is now in the key too) and glyphs by size.
+- **How it works.** `Shared::label_in(style, …)` lays a label out at another style without clearing the cache. `labels.rs` holds one `Rc<RefCell<…>>` for every tier.
+- **Cache bound.** The layout cache's bound (600 pieces, entries used in the last two frames always kept) now covers all sizes together, where each size had its own.
+- **Tests:**
+  - `one_cache_lays_labels_at_several_sizes_without_clearing` (`ide-editor-view/tests/labels.rs`): the same geometry as a cache of that size alone; the own style and its entries are kept; cache hits for both sizes.
+  - `every_label_size_shares_one_cache_and_texture` (`labels.rs`): one shared state across tiers and frames.
+  - The desktop suite (scene snapshots in both themes) and `ide-editor-view` pass unchanged.
+
+**Measurements.** Same virtual machine and session, release builds alternated: before (the checkpoint's code), after, before, after. Command: `kit.py run --runs 3 --workloads tabs,panels,idle,open50 --only self,workloads,external`. Heap with Valgrind massif, `--perf-idle-memory 12 small.rs`. Raw file: `data/native-frontend-label-atlas.json`. Advisory.
+
+| Measurement | Before (runs 1, 2) | After (runs 1, 2) |
+|---|---|---|
+| Idle PSS after 12 s, whole tree | 134.3, 133.4 MiB | 127.9, 127.8 MiB |
+| Heap peak (massif) | 60.0 MiB | 55.1 MiB |
+| PSS peak: idle / panels / tabs / `open50` workloads | 137.5 / 137.9 / 161.2 / 159.6 MiB (run 1) | 130.8 / 131.4 / 153.0 / 151.3 MiB (run 1) |
+| Typing, app's own `ui_pass`, 100 KB sample, 4 alternating pairs | 1.47 to 1.57 ms | 1.43 to 1.59 ms |
+| `tabs` switch p50 | 11.0, 13.3 ms | 11.5, 11.5 ms |
+| `panels` show p50 | 8.8, 9.1 ms | 9.7, 10.1 ms |
+| Key to pixels p50 (X11) | 13.7, 14.3 ms | 13.9, 14.0 ms |
+| Start-up to first frame | 178 to 267 ms | 152 to 190 ms |
+
+**Reading the figures.**
+
+- **Memory.** Idle memory is 5.6 to 6.4 MiB lower, and the heap peak 4.9 MiB lower. This is measured, against the estimate of about 4.5 MiB.
+- **Timings.** They are within this session's run-to-run spread. The session was slower overall than checkpoint B's, so the figures here are compared only with each other. `panels` is about 1 ms higher in both pairs, inside the spread of earlier sessions (7.5 to 9.7 ms). It is tracked, not claimed as a change.
+- **Text, scaling and themes.** Real-window screenshots of the same workspace with the before and after builds are pixel-identical in Sorite Dark and Sorite Light, at scales 1 and 2 (Linux, Xvfb).
+
 ## Test inventory
 
 The WebView frontend's tests at the NF-001 commit, by group, with the package that ports each one. Counts are generated (see the full list at the end of the [parity list](#parity-list)). Rule 10 of the specification applies: a test is ported, replaced by a native test of the same behaviour, or its removal is justified here.

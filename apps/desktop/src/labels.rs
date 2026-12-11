@@ -4,7 +4,13 @@
 //!
 //! One [`Labels`] per window: its own fonts, layout cache (bounded by
 //! [`ide_editor_view::Shared::capacity`]) and glyph atlas, with the
-//! interface font family at the interface text size.
+//! interface font family at the interface text size. The other type sizes
+//! ([`Labels::small`], [`Labels::at`]) share them: layouts and glyphs are
+//! keyed by size, so one font collection, cache and texture serve every
+//! size (NF-018 owner decision; before, each size had its own).
+
+use std::cell::RefCell;
+use std::rc::Rc;
 
 use eframe::egui::{self, Color32, Pos2, Role, Sense, Vec2, WidgetInfo};
 use ide_editor_view::{Colors, Label, Scene, Shared, Style};
@@ -15,15 +21,23 @@ use crate::present;
 /// the text fonts, as in the editor's list.
 pub const FAMILY: &str = "system-ui, Segoe UI, Helvetica Neue, Ubuntu, DejaVu Sans, Liberation Sans, sans-serif, emoji, Segoe UI Emoji, Apple Color Emoji";
 
+/// What every size of a window's labels shares.
+struct Text {
+    shared: Shared,
+    atlas: present::Atlas,
+}
+
 #[derive(Default)]
 pub struct Labels {
-    shared: Option<Shared>,
-    atlas: present::Atlas,
+    text: Option<Rc<RefCell<Text>>>,
+    /// This size's style, followed at the start of each frame.
+    style: Option<Style>,
     /// Labels laid out since start (a hidden shell lays out none).
     pub laid: u64,
     /// Text at other type sizes (breadcrumbs at `small`, file badges at
-    /// `badge`), each with its own cache and atlas; made the first time it
-    /// is asked for. Keyed by the size's bits (sizes are tokens, exact).
+    /// `badge`), sharing this one's fonts, cache and atlas; made the first
+    /// time it is asked for. Keyed by the size's bits (sizes are tokens,
+    /// exact).
     tiers: Vec<(u32, Box<Labels>)>,
     /// This tier's size in points at the token scale, `None` for the
     /// interface size.
@@ -33,7 +47,10 @@ pub struct Labels {
 impl std::fmt::Debug for Labels {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Labels")
-            .field("cached", &self.shared.as_ref().map(Shared::cached))
+            .field(
+                "cached",
+                &self.text.as_ref().map(|t| t.borrow().shared.cached()),
+            )
             .field("laid", &self.laid)
             .finish()
     }
@@ -41,11 +58,21 @@ impl std::fmt::Debug for Labels {
 
 impl Labels {
     /// Start of a frame: follow the interface text size and scale, and age
-    /// the layout cache.
+    /// the layout cache (once, for every size).
     pub fn begin_frame(&mut self, ctx: &egui::Context) {
-        for (_, tier) in &mut self.tiers {
-            tier.begin_frame(ctx);
+        self.follow(ctx);
+        if let Some(text) = &self.text {
+            text.borrow_mut().shared.begin_frame();
         }
+        let text = self.text.clone();
+        for (_, tier) in &mut self.tiers {
+            tier.text = text.clone();
+            tier.follow(ctx);
+        }
+    }
+
+    /// This size's style from the current tokens and scale.
+    fn follow(&mut self, ctx: &egui::Context) {
         let ppp = ctx.pixels_per_point();
         let mut points = ctx.global_style().text_styles[&egui::TextStyle::Button].size;
         if let Some(size) = self.size {
@@ -58,11 +85,18 @@ impl Labels {
             row_h: (px * crate::style::tokens(ctx).text.line_height).round(),
             ..Style::new(px)
         };
-        let shared = self
-            .shared
-            .get_or_insert_with(|| Shared::new(style.clone(), Colors::default()));
-        shared.set_style(style);
-        shared.begin_frame();
+        if self.size.is_none() {
+            let text = self.text.get_or_insert_with(|| {
+                Rc::new(RefCell::new(Text {
+                    shared: Shared::new(style.clone(), Colors::default()),
+                    atlas: present::Atlas::default(),
+                }))
+            });
+            // The interface size is the cache's own style; the others are
+            // laid out at theirs without clearing it.
+            text.borrow_mut().shared.set_style(style.clone());
+        }
+        self.style = Some(style);
     }
 
     /// Lay out `text` in `color`, at most `max_width` points wide (an
@@ -75,13 +109,20 @@ impl Labels {
         color: Color32,
         max_width: f32,
     ) -> Label {
-        if self.shared.is_none() {
-            self.begin_frame(ctx);
+        if self.text.is_none() || self.style.is_none() {
+            self.follow(ctx);
         }
-        let shared = self.shared.as_mut().expect("created above");
+        let (Some(shared), Some(style)) = (&self.text, &self.style) else {
+            return Label::default();
+        };
         self.laid += 1;
         let ppp = ctx.pixels_per_point();
-        shared.label(text, color.to_srgba_unmultiplied(), max_width * ppp)
+        shared.borrow_mut().shared.label_in(
+            style,
+            text,
+            color.to_srgba_unmultiplied(),
+            max_width * ppp,
+        )
     }
 
     /// The labels at the `small` type size: lay out and paint a small
@@ -94,15 +135,19 @@ impl Labels {
     /// The labels at `size` points (a type token): lay out and paint
     /// through this, not through `self`.
     pub fn at(&mut self, ctx: &egui::Context, size: f32) -> &mut Labels {
+        if self.text.is_none() {
+            self.follow(ctx);
+        }
         let key = size.to_bits();
         let i = match self.tiers.iter().position(|(k, _)| *k == key) {
             Some(i) => i,
             None => {
                 let mut tier = Box::new(Labels {
                     size: Some(size),
+                    text: self.text.clone(),
                     ..Labels::default()
                 });
-                tier.begin_frame(ctx);
+                tier.follow(ctx);
                 self.tiers.push((key, tier));
                 self.tiers.len() - 1
             }
@@ -119,7 +164,7 @@ impl Labels {
     /// Draw `label` with its top-left corner at `at` (points), snapped to
     /// the pixel grid.
     pub fn paint(&mut self, painter: &egui::Painter, at: Pos2, label: &Label) {
-        let Some(shared) = self.shared.as_mut() else {
+        let Some(text) = &self.text else {
             return;
         };
         let ppp = painter.ctx().pixels_per_point();
@@ -128,7 +173,16 @@ impl Labels {
             glyphs: label.glyphs.clone(),
             ..Scene::default()
         };
-        present::present(painter, &mut self.atlas, shared, &scene, origin, ppp, false);
+        let text = &mut *text.borrow_mut();
+        present::present(
+            painter,
+            &mut text.atlas,
+            &mut text.shared,
+            &scene,
+            origin,
+            ppp,
+            false,
+        );
     }
 
     /// A label widget: `text` laid out and drawn, named `text` for
@@ -155,5 +209,40 @@ impl Labels {
         }
         response.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
         response
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_label_size_shares_one_cache_and_texture() {
+        let ctx = egui::Context::default();
+        let mut labels = Labels::default();
+        labels.begin_frame(&ctx);
+        let body = labels.lay(&ctx, "main.rs", Color32::WHITE, f32::INFINITY);
+        let small = labels
+            .small(&ctx)
+            .lay(&ctx, "main.rs", Color32::WHITE, f32::INFINITY);
+        let badge = labels
+            .at(&ctx, 7.0)
+            .lay(&ctx, "RS", Color32::WHITE, f32::INFINITY);
+        assert!(small.height < body.height && small.width < body.width);
+        assert!(badge.height < small.height);
+        let root = labels.text.clone().unwrap();
+        assert_eq!(labels.tiers.len(), 2);
+        for (_, tier) in &labels.tiers {
+            assert!(Rc::ptr_eq(tier.text.as_ref().unwrap(), &root));
+        }
+        // A frame later (the size follows the tokens and scale): still one.
+        labels.begin_frame(&ctx);
+        for (_, tier) in &labels.tiers {
+            assert!(Rc::ptr_eq(tier.text.as_ref().unwrap(), &root));
+        }
+        assert_eq!(
+            labels.lay(&ctx, "main.rs", Color32::WHITE, f32::INFINITY),
+            body
+        );
     }
 }

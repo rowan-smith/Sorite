@@ -72,3 +72,41 @@ fn long_labels_are_bounded() {
     sh.label("main.rs", FG, f32::INFINITY);
     assert!(sh.hits > hits);
 }
+
+#[test]
+fn one_cache_lays_labels_at_several_sizes_without_clearing() {
+    // NF-018 owner decision: the shell's label sizes share one font
+    // collection, cache and atlas.
+    let mut sh = shared();
+    let body = sh.label("main.rs › src", FG, f32::INFINITY);
+    let cached = sh.cached();
+    let small = Style::new(11.0);
+    let in_shared = sh.label_in(&small, "main.rs › src", FG, f32::INFINITY);
+    let mut alone = Shared::new(small.clone(), Colors::default());
+    let own = alone.label("main.rs › src", FG, f32::INFINITY);
+    // The same text as a cache of that size alone (atlas places differ).
+    assert_eq!(in_shared.width, own.width);
+    assert_eq!(in_shared.height, own.height);
+    assert_eq!(in_shared.height, small.row_h);
+    let geometry = |l: &ide_editor_view::Label| {
+        l.glyphs
+            .iter()
+            .map(|g| (g.x, g.y, g.w, g.h))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(geometry(&in_shared), geometry(&own));
+    assert!(in_shared.width < body.width);
+    // The own size is kept: still cached, laid out again from the cache.
+    assert_eq!(sh.style, Style::new(15.0));
+    assert!(sh.cached() > cached, "the small layout joined the cache");
+    let hits = sh.hits;
+    assert_eq!(sh.label("main.rs › src", FG, f32::INFINITY), body);
+    assert!(sh.hits > hits);
+    // And the small one too.
+    let hits = sh.hits;
+    assert_eq!(
+        sh.label_in(&small, "main.rs › src", FG, f32::INFINITY),
+        in_shared
+    );
+    assert!(sh.hits > hits);
+}
