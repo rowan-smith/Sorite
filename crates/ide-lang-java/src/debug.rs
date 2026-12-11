@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 use ide_language_api::prelude::{
     AdapterTransport, DebugConfig, DebugRequest, Invocation, LanguageProvider, LaunchPlan,
-    ProviderError, ProviderId, ProviderRole, ServerCommand, ServerResolve,
+    ProviderError, ProviderId, ProviderRole, ServerCommand, ServerHandshake, ServerResolve,
 };
 use serde_json::json;
 
@@ -266,6 +266,13 @@ impl LanguageProvider for JavaDebug {
                     command: "vscode.java.startDebugSession".into(),
                     arguments: Vec::new(),
                 },
+                // Releases after 0.53.1 answer `{host, port, authToken}`
+                // and accept only a client that sends the token first.
+                handshake: Some(ServerHandshake {
+                    token: "/authToken".into(),
+                    prefix: "JavaDebug-Auth: ".into(),
+                    suffix: "\r\n\r\n".into(),
+                }),
             },
         })
     }

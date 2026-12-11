@@ -33,7 +33,8 @@ pub use ide_debug::{
 };
 use ide_languages::lsp::{ServerConfig, ServiceKey, ServiceState};
 use ide_languages::provider::{
-    AdapterTransport, DebugRequest, LaunchPlan, ProviderRole, ServerCommand, ServerResolve,
+    AdapterTransport, DebugRequest, LaunchPlan, ProviderRole, ServerCommand, ServerHandshake,
+    ServerResolve,
 };
 use ide_process::{Owner, Supervisor};
 
@@ -148,6 +149,7 @@ pub(crate) struct Preparing {
     key: ServiceKey,
     resolve: VecDeque<ServerResolve>,
     start: ServerCommand,
+    handshake: Option<ServerHandshake>,
     /// The command sent and what to do with its answer.
     waiting: Option<(u64, Option<Copies>)>,
     deadline: Instant,
@@ -157,6 +159,9 @@ pub(crate) struct Preparing {
 #[derive(Debug)]
 pub(crate) struct DebugState {
     supervisor: Supervisor,
+    /// The process the person picked, for the attach being started now
+    /// ([`Ide::debug_attach_to`]).
+    attach_expected: Option<crate::attach::AttachTarget>,
     limits: DebugLimits,
     /// Oldest first; live ones and up to [`MAX_ENDED_SESSIONS`] ended.
     pub(crate) sessions: Vec<Active>,
@@ -170,6 +175,7 @@ impl DebugState {
     pub(crate) fn new(limits: DebugLimits) -> Self {
         Self {
             supervisor: Supervisor::new(),
+            attach_expected: None,
             limits,
             sessions: Vec::new(),
             focused: None,
@@ -584,7 +590,12 @@ impl Ide {
         }
         let built = match &plan.request {
             DebugRequest::Attach { process_id } => {
-                check_attach_scope(*process_id)?;
+                match self.debug.attach_expected.take() {
+                    Some(expected) if expected.pid == *process_id => {
+                        crate::attach::inspect_again(&expected, &self.debug.supervisor)?
+                    }
+                    _ => crate::attach::inspect(*process_id, &self.debug.supervisor)?,
+                };
                 None
             }
             DebugRequest::Launch { program, .. } => {
@@ -620,6 +631,7 @@ impl Ide {
                 language,
                 resolve,
                 start,
+                handshake,
             } => {
                 let folder = match &plan.request {
                     DebugRequest::Launch { program, .. } => program.clone(),
@@ -635,6 +647,7 @@ impl Ide {
                         key,
                         resolve: resolve.iter().cloned().collect(),
                         start: start.clone(),
+                        handshake: handshake.clone(),
                         waiting: None,
                         deadline: Instant::now() + PREPARE_TIMEOUT,
                     },
@@ -933,15 +946,10 @@ impl Ide {
             }
             // The start command: its answer is the adapter's port.
             None => {
-                active.preparing = None;
-                let port = value
-                    .as_u64()
-                    .and_then(|p| u16::try_from(p).ok())
-                    .filter(|&p| p != 0)
-                    .ok_or_else(|| {
-                        "the language server did not give the debugger's port".to_owned()
-                    });
-                active.session.connect(port);
+                let handshake = active.preparing.take().and_then(|p| p.handshake);
+                active
+                    .session
+                    .connect(started_endpoint(&value, handshake.as_ref()));
             }
         }
     }
@@ -959,8 +967,30 @@ impl Ide {
         self.start_debugging(plan, &label)
     }
 
+    /// A process as an attach picker shows it, checked against the
+    /// attach policy ([`crate::attach`]); pass it back to
+    /// [`Ide::debug_attach_to`].
+    pub fn debug_attach_target(&self, process: u32) -> Result<crate::attach::AttachTarget, String> {
+        crate::attach::inspect(process, &self.debug.supervisor)
+    }
+
+    /// Attach to the process the person picked, refused if it is no longer
+    /// that process (its number was reused).
+    pub fn debug_attach_to(
+        &mut self,
+        project: &str,
+        target: &crate::attach::AttachTarget,
+    ) -> Result<u64, String> {
+        self.debug.attach_expected = Some(target.clone());
+        let result = self.debug_attach(project, target.pid);
+        self.debug.attach_expected = None;
+        result
+    }
+
     /// Attach the debugger to a running process with a project's debug
-    /// provider.
+    /// provider. Only the person's own action calls this (the attach
+    /// policy in [`crate::attach`] applies); detaching leaves the process
+    /// running.
     pub fn debug_attach(&mut self, project: &str, process: u32) -> Result<u64, String> {
         let mut plan = self.debug_attach_plan(project, process)?;
         if let Some(provider) = self.debug_provider_of(project) {
@@ -1623,27 +1653,55 @@ impl Ide {
     }
 }
 
-/// Attach only to a running process this user may debug, never to Sorite
-/// itself. The adapter and the operating system check again.
-fn check_attach_scope(process: u32) -> Result<(), String> {
-    if process == 0 || process == std::process::id() {
-        return Err("cannot attach to that process".into());
+/// Where a language server says its debug adapter listens: a port, or
+/// `{port, host?, <token>?}`. A host must be loopback; a token the
+/// provider declared becomes the bytes sent before the protocol.
+fn started_endpoint(
+    answer: &serde_json::Value,
+    handshake: Option<&ServerHandshake>,
+) -> Result<ide_debug::Endpoint, String> {
+    let port_of = |v: &serde_json::Value| {
+        v.as_u64()
+            .and_then(|p| u16::try_from(p).ok())
+            .filter(|&p| p != 0)
+    };
+    let missing = || "the language server did not give the debugger's port".to_owned();
+    if let Some(port) = port_of(answer) {
+        return Ok(ide_debug::Endpoint::port(port));
     }
-    #[cfg(target_os = "linux")]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let ours = std::fs::metadata("/proc/self")
-            .map_err(|e| format!("cannot read this process's owner: {e}"))?
-            .uid();
-        match std::fs::metadata(format!("/proc/{process}")) {
-            Ok(meta) if meta.uid() == ours => {}
-            Ok(_) => {
-                return Err(format!(
-                    "process {process} belongs to another user; Sorite attaches only to your own processes"
-                ));
-            }
-            Err(_) => return Err(format!("no process {process} is running")),
+    let port = answer.get("port").and_then(port_of).ok_or_else(missing)?;
+    if let Some(host) = answer.get("host") {
+        let loopback = host.as_str().is_some_and(|h| {
+            h == "localhost"
+                || h.trim_matches(['[', ']'])
+                    .parse::<std::net::IpAddr>()
+                    .is_ok_and(|ip| ip.is_loopback())
+        });
+        if !loopback {
+            return Err(
+                "the language server's debugger is not on this computer's loopback interface"
+                    .into(),
+            );
         }
     }
-    Ok(())
+    let mut endpoint = ide_debug::Endpoint::port(port);
+    if let Some(handshake) = handshake
+        && let Some(token) = answer.pointer(&handshake.token)
+    {
+        let token = token
+            .as_str()
+            .filter(|t| {
+                !t.is_empty()
+                    && t.len() <= 512
+                    && t.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            })
+            .ok_or("the language server's debugger token is not usable")?;
+        if handshake.prefix.len() + handshake.suffix.len() > 256 {
+            return Err("the debugger's handshake is too long".into());
+        }
+        endpoint.handshake =
+            Some(format!("{}{token}{}", handshake.prefix, handshake.suffix).into_bytes());
+    }
+    Ok(endpoint)
 }

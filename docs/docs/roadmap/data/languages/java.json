@@ -83,7 +83,7 @@
     },
     "debugging-testing": {
       "status": "partial",
-      "summary": "JUnit results with locations; debugging through java-debug in JDT LS (launch only); JVM launch and attach plans on loopback.",
+      "summary": "JUnit results with locations; java-debug in JDT LS wired, but 0.53.1 listens on all interfaces and is refused; JVM plans on loopback.",
       "evidence": [
         "test:crates/ide-core/tests/java_real.rs::a_maven_reactor_builds_tests_and_reports_problems",
         "test:crates/ide-lang-java/src/tasks/tests.rs::fresh_junit_reports_become_results_with_project_locations",

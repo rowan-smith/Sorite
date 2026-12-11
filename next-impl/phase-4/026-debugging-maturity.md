@@ -88,3 +88,14 @@ Approved by the owner on 2026-12-10 (Phase 3A; /docs/docs/roadmap/phase-3a.md; s
 ## Amendment 2026-12-11: unified UI integration
 
 Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. User-interface parts are built natively on the unified shell. **Place: the Debugger workspace of the bottom dock (U14),** keeping one state across gutter, inline values, toolbar and dock; multi-process sessions use the session chooser of the run controls.
+
+## Amendment 2026-12-11: 019 checkpoint (ADR 0066)
+
+Approved by the owner at the Phase 3 019 checkpoint. These were left out of 019 on purpose; they stay on the roadmap, are not counted as implemented, and are delivered here:
+
+- **Hot reload and hot swap (approved P2 deferral).** .NET Hot Reload, JVM HotSwap (class redefinition) and JavaScript live editing, each as an optional, capability-negotiated feature of that language's debug provider, never as an invented universal DAP request. A runtime or adapter that cannot do it says so plainly; nothing pretends to apply a change it did not.
+- **Java attach** (to a JVM listening for JDWP on loopback) and **Node.js attach** (to a process's inspector), under the same attach policy as the other languages (`ide_core::attach`: the person's own, not elevated, still the process they picked).
+- **Browser debugging** through js-debug (`pwa-chrome`/`pwa-msedge`), with the existing loopback, temporary-profile launch plan.
+- **Python module launch** (`python -m <module>`) for debug and run configurations.
+- **java-debug's token handshake** (releases after 0.53.1): the host already sends the token from `{host, port, authToken}`; verify it against the first release that has it, and confirm Java debugging works again (0.53.1 listens on every interface and is refused).
+- **Platform verification** of the 019 security checks on Windows and macOS hardware: loopback-only listeners, the attach policy (`tasklist` owner on Windows, `ps` user ids on macOS) and that detaching (or ending an adapter that is attached) never ends the attached process, including Windows native debugging, where a debugger's exit can end its debuggee.

@@ -21,7 +21,7 @@
 //! connected to.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream, UdpSocket};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -61,6 +61,35 @@ pub enum Transport {
     /// server that starts the adapter): [`Connection::connect_deferred`].
     /// Requests wait, bounded, until then.
     Deferred,
+}
+
+/// Where a [`Transport::Deferred`] connection goes: a loopback port and,
+/// for adapters that want one, the bytes that prove the client is the one
+/// that started it (java-debug's single-use token, sent before any
+/// protocol message).
+#[derive(Clone, PartialEq, Eq)]
+pub struct Endpoint {
+    pub port: u16,
+    pub handshake: Option<Vec<u8>>,
+}
+
+impl Endpoint {
+    pub fn port(port: u16) -> Self {
+        Self {
+            port,
+            handshake: None,
+        }
+    }
+}
+
+// The handshake is a credential: never printed.
+impl std::fmt::Debug for Endpoint {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Endpoint")
+            .field("port", &self.port)
+            .field("handshake", &self.handshake.as_ref().map(|_| "…"))
+            .finish()
+    }
 }
 
 /// Lines of output searched for the port a server listens on.
@@ -113,7 +142,7 @@ pub struct Connection {
     /// The socket, so ending the connection closes it.
     socket: Arc<Mutex<Option<TcpStream>>>,
     /// Where a [`Transport::Deferred`] connection learns its port.
-    deferred: Mutex<Option<Sender<Result<u16, String>>>>,
+    deferred: Mutex<Option<Sender<Result<Endpoint, String>>>>,
     outgoing: Sender<Vec<u8>>,
     pub(crate) incoming: Receiver<Incoming>,
     /// Shared with the reader, which numbers its replies to reverse
@@ -187,7 +216,7 @@ impl Connection {
         let seq = Arc::new(AtomicI64::new(1));
         let port = Arc::new(OnceLock::new());
         let socket = Arc::new(Mutex::new(None::<TcpStream>));
-        let (deferred_tx, deferred_rx) = bounded::<Result<u16, String>>(1);
+        let (deferred_tx, deferred_rx) = bounded::<Result<Endpoint, String>>(1);
 
         let writer_closed = incoming_tx.clone();
         let writer_waker = waker.clone();
@@ -335,7 +364,7 @@ impl Connection {
     /// Give a [`Transport::Deferred`] connection its port, or the reason
     /// there is none (the session then fails with it). Only the first call
     /// counts.
-    pub fn connect_deferred(&self, port: Result<u16, String>) {
+    pub fn connect_deferred(&self, port: Result<Endpoint, String>) {
         if let Some(tx) = self.deferred.lock().ok().and_then(|mut d| d.take()) {
             let _ = tx.send(port);
         }
@@ -404,10 +433,11 @@ fn open(
     transport: Transport,
     stdin: Option<Writer>,
     stdout: Option<Reader>,
-    deferred: &Receiver<Result<u16, String>>,
+    deferred: &Receiver<Result<Endpoint, String>>,
     port: &OnceLock<u16>,
     socket: &Mutex<Option<TcpStream>>,
 ) -> Result<(Reader, Writer), String> {
+    let mut handshake = None;
     let port = match transport {
         Transport::Stdio => {
             return match (stdout, stdin) {
@@ -417,12 +447,14 @@ fn open(
         }
         Transport::Connect { port } => port,
         Transport::Deferred => {
-            let p = match deferred.recv() {
+            let endpoint = match deferred.recv() {
                 Ok(result) => result?,
                 Err(_) => return Err("the debug session ended before its adapter started".into()),
             };
-            let _ = port.set(p);
-            p
+            refuse_exposed(endpoint.port)?;
+            handshake = endpoint.handshake;
+            let _ = port.set(endpoint.port);
+            endpoint.port
         }
         Transport::Server => {
             let mut stdout = BufReader::new(stdout.ok_or("the debug adapter has no output")?);
@@ -452,6 +484,7 @@ fn open(
                     let _ = std::io::copy(&mut stdout, &mut std::io::sink());
                 })
                 .map_err(|e| e.to_string())?;
+            refuse_exposed(p)?;
             let _ = port.set(p);
             p
         }
@@ -460,6 +493,11 @@ fn open(
     let stream = TcpStream::connect_timeout(&address, Duration::from_secs(10))
         .map_err(|e| format!("could not connect to the debug adapter on port {port}: {e}"))?;
     let _ = stream.set_nodelay(true);
+    if let Some(bytes) = handshake {
+        (&stream)
+            .write_all(&bytes)
+            .map_err(|e| format!("could not reach the debug adapter on port {port}: {e}"))?;
+    }
     let reader = stream.try_clone().map_err(|e| e.to_string())?;
     let writer = stream.try_clone().map_err(|e| e.to_string())?;
     if let Ok(mut slot) = socket.lock() {
@@ -468,9 +506,171 @@ fn open(
     Ok((Box::new(reader), Box::new(writer)))
 }
 
+/// A server adapter must listen on loopback only. The host connecting
+/// through loopback proves nothing about where else it listens, so the
+/// listening sockets themselves are checked: on Linux every listener on
+/// `port` in the kernel's tables; everywhere, a connection to `port` on
+/// this computer's own outward addresses (none of its packets leave the
+/// machine). Loopback is still not an authentication boundary: any local
+/// process can connect, so adapters stay trusted-folder only and
+/// short-lived.
+fn refuse_exposed(port: u16) -> Result<(), String> {
+    match exposure(port) {
+        Some(address) => Err(format!(
+            "the debug adapter listens on {address}, not only on loopback, so other computers could control it; Sorite will not use it"
+        )),
+        None => Ok(()),
+    }
+}
+
+/// A non-loopback address where something listens on `port`, if any.
+pub fn exposure(port: u16) -> Option<String> {
+    #[cfg(target_os = "linux")]
+    if let Some(address) = linux_listeners(port)
+        .into_iter()
+        .find(|ip| !ip.is_loopback())
+    {
+        return Some(SocketAddr::new(address, port).to_string());
+    }
+    outward_addresses()
+        .into_iter()
+        .map(|ip| SocketAddr::new(ip, port))
+        .find(|address| TcpStream::connect_timeout(address, Duration::from_millis(300)).is_ok())
+        .map(|address| address.to_string())
+}
+
+/// The addresses this computer uses towards other hosts, one per address
+/// family (a UDP socket is pointed at a documentation address; nothing
+/// is sent).
+fn outward_addresses() -> Vec<IpAddr> {
+    let probes: [(SocketAddr, SocketAddr); 2] = [
+        (
+            (Ipv4Addr::UNSPECIFIED, 0).into(),
+            (Ipv4Addr::new(192, 0, 2, 1), 9).into(),
+        ),
+        (
+            (Ipv6Addr::UNSPECIFIED, 0).into(),
+            (Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1), 9).into(),
+        ),
+    ];
+    probes
+        .iter()
+        .filter_map(|(local, remote)| {
+            let socket = UdpSocket::bind(local).ok()?;
+            socket.connect(remote).ok()?;
+            let ip = socket.local_addr().ok()?.ip();
+            (!ip.is_loopback() && !ip.is_unspecified()).then_some(ip)
+        })
+        .collect()
+}
+
+/// Local addresses of listening TCP sockets on `port` (`/proc/net/tcp`
+/// and `tcp6`). A wildcard listener shows as the unspecified address.
+#[cfg(target_os = "linux")]
+fn linux_listeners(port: u16) -> Vec<IpAddr> {
+    let mut found = Vec::new();
+    for table in ["/proc/net/tcp", "/proc/net/tcp6"] {
+        let Ok(text) = std::fs::read_to_string(table) else {
+            continue;
+        };
+        found.extend(
+            text.lines()
+                .skip(1)
+                .filter_map(|line| parse_listener(line, port)),
+        );
+    }
+    found
+}
+
+/// One `/proc/net/tcp{,6}` row: its local address when it is a listener
+/// (state `0A`) on `port`.
+#[cfg(any(target_os = "linux", test))]
+fn parse_listener(line: &str, port: u16) -> Option<IpAddr> {
+    let mut fields = line.split_whitespace();
+    let local = fields.nth(1)?;
+    let state = fields.nth(1)?;
+    if state != "0A" {
+        return None;
+    }
+    let (address, hex_port) = local.split_once(':')?;
+    if u16::from_str_radix(hex_port, 16).ok()? != port {
+        return None;
+    }
+    // The kernel prints each 32-bit word in host (little-endian on every
+    // platform Sorite supports) byte order.
+    let words: Vec<[u8; 4]> = (0..address.len() / 8)
+        .map(|i| {
+            u32::from_str_radix(address.get(i * 8..i * 8 + 8)?, 16)
+                .ok()
+                .map(u32::to_le_bytes)
+        })
+        .collect::<Option<_>>()?;
+    match words.as_slice() {
+        [a] => Some(IpAddr::V4(Ipv4Addr::from(*a))),
+        [a, b, c, d] => {
+            let mut bytes = [0u8; 16];
+            for (i, w) in [a, b, c, d].iter().enumerate() {
+                bytes[i * 4..i * 4 + 4].copy_from_slice(*w);
+            }
+            let v6 = Ipv6Addr::from(bytes);
+            Some(match v6.to_ipv4_mapped() {
+                Some(v4) => IpAddr::V4(v4),
+                None => IpAddr::V6(v6),
+            })
+        }
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::announced_port;
+    use super::{announced_port, exposure, parse_listener};
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener};
+
+    #[test]
+    fn listeners_are_read_from_the_kernel_tables() {
+        let v4 = "   1: 0100007F:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 1 1 0000000000000000 100 0 0 10 0";
+        assert_eq!(
+            parse_listener(v4, 8080),
+            Some(IpAddr::V4(Ipv4Addr::LOCALHOST))
+        );
+        assert_eq!(parse_listener(v4, 8081), None);
+        let any = "   2: 00000000:1F90 00000000:0000 0A 0";
+        assert_eq!(
+            parse_listener(any, 8080),
+            Some(IpAddr::V4(Ipv4Addr::UNSPECIFIED))
+        );
+        let established = "   3: 0100007F:1F90 0100007F:9C40 01 0";
+        assert_eq!(parse_listener(established, 8080), None);
+        let v6_loopback = "   0: 00000000000000000000000001000000:1F90 00000000000000000000000000000000:0000 0A 0";
+        assert_eq!(
+            parse_listener(v6_loopback, 8080),
+            Some(IpAddr::V6(Ipv6Addr::LOCALHOST))
+        );
+        let v6_any = "   0: 00000000000000000000000000000000:1F90 00000000000000000000000000000000:0000 0A 0";
+        assert_eq!(
+            parse_listener(v6_any, 8080),
+            Some(IpAddr::V6(Ipv6Addr::UNSPECIFIED))
+        );
+        let mapped = "   0: 0000000000000000FFFF00000100007F:1F90 00000000000000000000000000000000:0000 0A 0";
+        assert_eq!(
+            parse_listener(mapped, 8080),
+            Some(IpAddr::V4(Ipv4Addr::LOCALHOST))
+        );
+    }
+
+    #[test]
+    fn a_loopback_listener_is_private_and_a_wildcard_one_is_exposed() {
+        let private = TcpListener::bind("127.0.0.1:0").unwrap();
+        assert_eq!(exposure(private.local_addr().unwrap().port()), None);
+        let open = TcpListener::bind("0.0.0.0:0").unwrap();
+        let port = open.local_addr().unwrap().port();
+        // Seen in the kernel's tables on Linux; elsewhere only when this
+        // computer has an outward address to try.
+        if cfg!(target_os = "linux") || !super::outward_addresses().is_empty() {
+            assert!(exposure(port).is_some(), "a wildcard listener on {port}");
+        }
+    }
 
     #[test]
     fn only_a_loopback_port_is_taken_from_what_a_server_prints() {

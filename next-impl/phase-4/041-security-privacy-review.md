@@ -90,3 +90,7 @@ Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundati
 ## Amendment 2026-12-11: run configuration secrets (ADR 0063)
 
 Approved by the owner with ADR 0063. The review verifies, before production acceptance: secret storage permissions on Linux, Windows and macOS (credential store from Phase 3 036, private-file fallback); that secret values never appear in logs, previews, diagnostics, notifications or shared configuration files, at any length; and that a compound's Stop ends only processes its session owns.
+
+## Amendment 2026-12-11: debugger transports and attach (ADR 0066)
+
+Approved by the owner at the Phase 3 019 checkpoint. The review checks, on every platform: debug adapters that are servers listen on loopback only (and are refused otherwise); loopback is treated as reachable by every local process, so adapters run only for trusted folders, for the session's life, and with the adapter's own token where it has one; child sessions never widen what the parent was allowed to run; `runInTerminal` stays refused until an authorised, supervised implementation exists; and the attach policy (`ide_core::attach`) refuses other users', elevated and reused processes.

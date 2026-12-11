@@ -7,9 +7,11 @@
 # proposals: the change journal. recovery: crash copies and recovering
 # them. resources: file operations of a reviewed proposal or the user.
 # run_configs: the person's run configuration edits (shared run.toml,
-# private files). search: the user's replace. transaction: the commit function's text
+# private files). breakpoints: the person's breakpoints
+# (<config>/breakpoints.toml). search: the user's replace. transaction: the commit function's text
 # step. trust: the trust store. vcs_merge: the user's merge choices.
 # workspace: workspace definition files.
+breakpoints.rs disk
 config.rs disk
 fileops.rs disk
 fsio.rs disk

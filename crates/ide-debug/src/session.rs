@@ -136,6 +136,76 @@ pub struct ChildRequest {
     pub configuration: Value,
 }
 
+/// A child session may only join a target its adapter already started
+/// for the parent: its configuration names the debugger `type` (the
+/// parent's), a display `name`, the `request`, and the adapter's own
+/// correlation keys (`__` names, such as js-debug's `__pendingTargetId`,
+/// short scalar values). Anything that would choose a target or how it
+/// runs (a program, a process id, a port, a host, arguments, variables, a
+/// folder) is refused: a child never widens what the person started, and
+/// attaching to another process goes through the person's attach, never
+/// an adapter's request.
+pub fn check_child_configuration(
+    parent: &Value,
+    request: RequestKind,
+    configuration: &Value,
+) -> Result<(), String> {
+    let object = configuration
+        .as_object()
+        .ok_or("`configuration` must be an object")?;
+    let mut correlated = false;
+    for (key, value) in object {
+        match key.as_str() {
+            "type" => {
+                let kind = value.as_str().ok_or("`type` must be text")?;
+                if let Some(parent) = parent.get("type").and_then(Value::as_str)
+                    && parent != kind
+                {
+                    return Err(format!(
+                        "a child of a `{parent}` session cannot be a `{kind}` session"
+                    ));
+                }
+            }
+            "name" => {
+                if value.as_str().is_none_or(|n| n.len() > 1024) {
+                    return Err("`name` must be short text".into());
+                }
+            }
+            "request" => {
+                let wanted = match request {
+                    RequestKind::Launch => "launch",
+                    RequestKind::Attach => "attach",
+                };
+                if value.as_str() != Some(wanted) {
+                    return Err("the configuration's `request` differs from the request".into());
+                }
+            }
+            private if private.starts_with("__") => {
+                let short = match value {
+                    Value::String(text) => text.len() <= 256,
+                    Value::Number(_) | Value::Bool(_) => true,
+                    _ => false,
+                };
+                if !short {
+                    return Err(format!("`{private}` must be a short value"));
+                }
+                correlated = true;
+            }
+            other => {
+                return Err(format!(
+                    "the adapter asked for a child session with its own `{other}`; a child may only join a target the adapter already started"
+                ));
+            }
+        }
+    }
+    if !correlated {
+        return Err(
+            "the adapter asked for a child session without naming a target it started".into(),
+        );
+    }
+    Ok(())
+}
+
 /// Child requests waiting for the owner, at most; more are refused.
 const MAX_CHILD_REQUESTS: usize = 4;
 /// Size of a child's configuration, at most.
@@ -732,7 +802,8 @@ impl Session {
             "supportsVariableType": true,
             "supportsVariablePaging": false,
             "supportsRunInTerminalRequest": false,
-            "supportsStartDebuggingRequest": false,
+            // Child sessions join server adapters only.
+            "supportsStartDebuggingRequest": spec.transport != Transport::Stdio,
             "supportsMemoryReferences": false,
             "supportsProgressReporting": false,
             "supportsInvalidatedEvent": false,
@@ -1649,6 +1720,7 @@ impl Session {
         if configuration.to_string().len() > MAX_CHILD_CONFIGURATION {
             return Err("the child session's configuration is too large".into());
         }
+        check_child_configuration(&self.arguments, request, configuration)?;
         Ok(ChildRequest {
             seq,
             request,
@@ -1680,7 +1752,7 @@ impl Session {
 
     /// Connect a session started with [`Transport::Deferred`] to the
     /// adapter's loopback port, or fail it with the reason there is none.
-    pub fn connect(&mut self, port: Result<u16, String>) {
+    pub fn connect(&mut self, port: Result<crate::connection::Endpoint, String>) {
         if !self.waiting_for_port {
             return;
         }
@@ -1880,7 +1952,12 @@ impl Session {
                             events.push(SessionEvent::ChildRequested);
                         }
                         Err(reason) => {
+                            self.push_console(
+                                "important",
+                                format!("A child session was not started: {reason}"),
+                            );
                             let _ = self.connection.respond(seq, "startDebugging", Err(reason));
+                            events.push(SessionEvent::Changed);
                         }
                     }
                 }

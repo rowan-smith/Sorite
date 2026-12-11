@@ -1797,9 +1797,9 @@ Reproduction here: Ubuntu's `dotnet-sdk-10.0` package (10.0.115, `/usr/lib/dotne
 
 ## 019 — Advanced shared debugger
 
-**Result:** done in the core (limits and deferrals listed); the debugger view waits for the native workbench, as the unified-UI amendment says. The shared debugger now has breakpoint conditions, hit counts, logpoints, function, data and exception breakpoints kept per workspace; several sessions at once with attach; Run and Debug taking the same options; threads, async stacks, an explicit console and adapter-served sources; registers, read-only memory, disassembly and instruction steps; and adapters that are loopback servers or are started by a language server, with their child sessions. Java and Node.js/TypeScript debugging are new, so all six ecosystems debug. Design: [Debugging](../architecture/debugging.md), [ADR 0066](../adr/0066-debug-adapter-transports-and-child-sessions.md) (proposed).
+**Result:** done in the core (limits and deferrals listed); the debugger view waits for the native workbench, as the unified-UI amendment says. The shared debugger now has breakpoint conditions, hit counts, logpoints, function, data and exception breakpoints kept per workspace; several sessions at once with attach; Run and Debug taking the same options; threads, async stacks, an explicit console and adapter-served sources; registers, read-only memory, disassembly and instruction steps; and adapters that are loopback servers or are started by a language server, with their child sessions. Java and Node.js/TypeScript debugging are new. The owner accepted the checkpoint on 2026-12-11 with amendments (below): server adapters are now checked to listen on loopback only, child sessions cannot widen their parent's scope, and attach follows a cross-platform policy. java-debug 0.53.1, the latest release, listens on every interface and is therefore refused until a release with its token protocol. Design: [Debugging](../architecture/debugging.md), [ADR 0066](../adr/0066-debug-adapter-transports-and-child-sessions.md) (accepted with amendments).
 
-**Commits:** `5b250c2` (Run/Debug parity, several sessions, attach), `f0de72b` and `1da5a88` (console masking), `26223ed` (breakpoints), `ed977cd` (threads, console, sources), `a037dcd` (native inspection), `17a3845` (server adapters, child sessions), `36f4840` (Java), `6232132` (Node.js and TypeScript), then this close-out. Also in this period: `6f35b83` (018 Windows access list exception), `0ab581d` (NF-R10) and the native frontend's `run.stop` key (NF-R11, in `26223ed`).
+**Commits:** `5b250c2` (Run/Debug parity, several sessions, attach), `f0de72b` and `1da5a88` (console masking), `26223ed` (breakpoints), `ed977cd` (threads, console, sources), `a037dcd` (native inspection), `17a3845` (server adapters, child sessions), `36f4840` (Java), `6232132` (Node.js and TypeScript), then the close-out `6d834fe` and the owner's amendments (this change). Also in this period: `6f35b83` (018 Windows access list exception), `0ab581d` (NF-R10) and the native frontend's `run.stop` key (NF-R11, in `26223ed`).
 
 ### What was built
 
@@ -1828,8 +1828,11 @@ The debugger view is built once, natively, in the Debugger workspace of the bott
 | Registers, bounded read-only memory and read errors, disassembly/mixed view | `registers_memory_and_disassembly_are_read_only_bounded_and_of_one_stop` (an over-long answer is refused), `memory_disassembly_and_instruction_steps_of_native_code` |
 | Late events after resume and stop | `duplicate_and_late_answers_are_ignored_and_slow_ones_time_out`, `console_expressions_are_explicit_and_late_answers_lose_their_children` |
 | Server adapters, child sessions, language-server adapters | `an_adapter_server_is_reached_on_loopback_and_child_sessions_join_it`, `a_refused_child_is_reported_and_a_silent_server_fails_the_session`, `a_deferred_session_waits_for_its_port_and_gets_its_arguments_first`, `an_adapter_servers_child_session_is_debugged_and_stopped_with_its_parent`, `a_language_server_starts_the_adapter_and_resolves_launch_arguments_first`; unit `only_a_loopback_port_is_taken_from_what_a_server_prints` |
-| Real sessions in six ecosystems | Rust `lldb_dap_stops_inspects_steps_and_ends`, C++ `lldb_dap_debugs_a_cmake_built_cpp_program`, Python `debugpy_stops_inspects_steps_and_ends` (all three run here); Java `java_debug_stops_inspects_and_passes_arguments_through_jdt_ls` (run here); C# `netcoredbg_stops_inspects_steps_and_ends` and Node.js `node_debug_stops_in_a_child_session_and_passes_arguments_through_js_debug` (CI real-toolchains job only) |
+| Real sessions in six ecosystems | Rust `lldb_dap_stops_inspects_steps_and_ends`, C++ `lldb_dap_debugs_a_cmake_built_cpp_program`, Python `debugpy_stops_inspects_steps_and_ends` (run here and in CI); C# `netcoredbg_stops_inspects_steps_and_ends` (CI 48757703553: pass); Node.js `node_debug_stops_in_a_child_session_and_passes_arguments_through_js_debug` (CI only: not run in 48757703553 because the adapter download step before it hit HTTP 429; see below); Java `java_debug_stops_inspects_and_passes_arguments_through_jdt_ls` now checks that 0.53.1 is refused (run here: pass), and debugs fully with a newer plugin |
 | Platform foundations (amendment 2026-12-10) | Debug providers register through the provider registry (synthetic second registrants: the fake providers in `run_configs_providers`, `debug_inspection`, `debugger`, including a contract 3.0 one); `BreakpointStore` subsystem in `ide-fields.txt`; `Debug` invalidation; commands with handlers and access classes in `commands.txt`, `access-classes.txt`; AI cannot control the debugger (agents get the snapshot only) |
+| Loopback-only listeners, endpoint tokens (amendment 2) | `an_adapter_listening_beyond_loopback_is_refused_and_tokens_are_sent_first`, unit `listeners_are_read_from_the_kernel_tables`, `a_loopback_listener_is_private_and_a_wildcard_one_is_exposed`; core `a_language_server_starts_the_adapter_and_resolves_launch_arguments_first` (token from `{host, port, authToken}`, a non-loopback host refused); real Java 0.53.1 refused |
+| Child sessions in scope; malformed and unauthorised children; parent termination; trust revocation (amendment 2) | `child_sessions_only_join_targets_the_adapter_started` (allow-list and a real exchange), core `a_child_that_names_its_own_target_is_refused_and_nothing_starts`, `an_adapter_servers_child_session_is_debugged_and_stopped_with_its_parent` (parent stop and trust revocation end children) |
+| Attach policy (amendment 3) | lib `attach` tests (`linux_ownership_privileges_and_start_time`, `windows_owner_from_tasklist` on Windows, `an_own_process_is_read_and_a_reused_number_is_noticed`, `this_process_and_process_0_are_never_attached`); core `attach_joins_a_running_process_and_detaching_leaves_it_running` (picker target, reused number refused, detach leaves the process running) |
 
 ### Commands run (Linux x86_64 VM; Rust 1.97.0, LLVM 18 lldb-dap, GDB 15, Python 3 with debugpy, Java 25 with JDT LS 1.64 and java-debug 0.53.1, Node.js 22)
 
@@ -1837,16 +1840,34 @@ The debugger view is built once, natively, in the Debugger workspace of the bott
 - Real: `debug_real -- --ignored` without netcoredbg: lldb-dap Rust, C++ and predictions, and debugpy, 5 pass (run without the shared `CARGO_TARGET_DIR`: with it the fixture's build lands outside the project and source evidence stays unknown). `java_real java_debug_…`: pass in 11.8 s.
 - Not run here: netcoredbg (not installed) and js-debug (running the downloaded adapter was not permitted in this environment). Both run in the real-toolchains CI job; CI installs js-debug-dap 1.105.0 and java-debug 0.53.1 with pinned SHA-256 checksums.
 - Clippy `-D warnings` on the workspace, `cargo fmt`, Windows (`x86_64-pc-windows-gnu`) checks of ide-core, ide-debug, ide-lang-java, ide-lang-javascript and ide-languages tests, `tools/ci/selection.py check-tiers`, `tools/docs/language_matrix.py --write`: clean.
-- Extended CI 48742070590 on `6f35b83` (018 exception): green. Extended CI on this close-out: see below.
+- Extended CI 48742070590 on `6f35b83` (018 exception): green.
+- Extended CI 48757703553 on the close-out `6d834fe`: real C# (netcoredbg) debugging passed; Rust, C++, Python and the .NET + TypeScript compound passed. Failures, all fixed in this change: `breakpoints.rs` missing from the writers list (`writers.txt`, PF-008), the extension schema lacking NF-R10's `icon`, a Windows-only race in `run_and_debug_pass_the_same_arguments_variables_and_folder_with_secrets_masked` (the folder was removed while the adapter still ran in it), and Maven Central answering the java-debug download with HTTP 429, which skipped the js-debug install and failed the Java and Node.js debug tests (adapter downloads are now cached and retried). Maven and Gradle tests in `java_real` also met 429s. The rerun is recorded below.
+- Amendments: `ide-debug` unit 13 and `sessions` 16, `ide-core` lib `attach` 3, `debug_inspection` 5, `debugger` 4, `run_configs_providers` 10, `run_configs` 15, `breakpoints` 9, `proposals` 10, `ide-schemas` pass; `java_real java_debug_…` against the real 0.53.1: pass (refused as expected). Clippy on the workspace, Windows checks of ide-debug, ide-core and ide-lang-java: clean.
 
 ### Limits and deferrals
 
-- **Hot reload and hot swap: proposed P2 deferral.** DAP has no standard request; each runtime's mechanism (JDWP redefine, .NET hot reload, Node live edit) would be adapter-specific. Needs the owner's approval.
-- Java and Node.js attach are refused with a clear message; browser debugging stays a launch plan, not wired to js-debug.
+- **Hot reload and hot swap: approved P2 deferral** to P4-026, as optional, capability-negotiated provider features (.NET Hot Reload, JVM HotSwap, JavaScript live editing); unsupported runtimes say so.
+- **Java debugging is refused with java-debug 0.53.1** (it listens on every interface). The token protocol of later releases is implemented and tested with the fake adapter, not yet with a release (P4-026).
+- Java and Node.js attach, browser debugging and Python module launch: provisional limits, assigned to P4-026.
+- The attach policy and loopback check on Windows and macOS are checked in CI only; hardware verification, and whether ending an attached native adapter on Windows can end its debuggee, are in P4-026 and P4-041.
 - Child sessions are joined only on server adapters; a stdio adapter's `startDebugging` is refused.
-- At most four live sessions (`MAX_LIVE_SESSIONS`); proposed for review beside the four-task limit in P4H-010.
+- At most four live sessions (`MAX_LIVE_SESSIONS`), provisional; reviewed in P4H-010 with task concurrency, language services and resource governance.
 - Real Java and Node.js debugging checked on Linux only (CI runs real toolchains on Linux).
 - No debugger view in any frontend yet beyond the earlier WebView and egui panels (native work after NF-018).
+
+### Owner decisions 2026-12-11 (ADR 0066)
+
+The owner approved the checkpoint subject to green extended CI, accepted ADR 0066 and asked for:
+
+| # | Amendment | Where | Status |
+|---|---|---|---|
+| 1 | Accept the transports, lifecycles, negotiation, child sessions and core ownership; keep providers; no extra debugger protocols in the core | ADR 0066 | Accepted |
+| 2 | Loopback-only listening checked; endpoint trust documented (loopback is not authentication); children never widen scope; child launch and attach reviewed; bounds, cancellation, cleanup; `runInTerminal` refused; regression tests | This change | Done (tests above). Found: java-debug 0.53.1 listens on every interface, so Java debugging is refused until a newer release |
+| 3 | Cross-platform attach policy: ownership, elevated processes, process id reuse, explicit intent; detaching never ends the process | This change (`ide_core::attach`) | Done; Windows and macOS in CI only |
+| 4 | Hot reload and hot swap deferred to P2, as optional negotiated provider features | P4-026 | Approved, recorded |
+| 5 | Java and Node.js attach, browser debugging, Python module launch kept on the roadmap | P4-026 | Recorded |
+| 6 | Four live sessions provisional | P4H-010 | Recorded |
+| 7 | Real C# and Node.js results in extended CI; platform verification kept; native Debugger workspace at the agreed point; observed, evaluated and predicted values distinct; no implicit AI control | This ledger, P4-026, P4-041, NF | C# passed in 48757703553; Node.js in the rerun below |
 
 ## Final acceptance
 
