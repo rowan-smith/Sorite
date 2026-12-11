@@ -2087,3 +2087,35 @@ Local runs: `ide-lang-java` (all non-ignored tests, `bytecode` 7, `bytecode_real
 - Decompiled Java has no line mappings, and needs a trusted folder and a `vineflower` command. `--only` matches by prefix, so a sibling class whose name starts the same is printed too.
 - Generic signatures are shown for the class, not applied to member types. Classes of nested archives stay listed, not decoded. `.ear` and `.aar` are left to the archive inspector.
 - **Unified UI:** bytecode and Java open as read-only tabs in the editor workspace (U8) with the shared read-only indicator and the provenance label. The entry points are the registered `artifact.inspect` command (Explorer context menu, Search Everywhere) and go-to-definition. Decompiling reports progress through the notification service and can be cancelled. The native view is built after NF-018; the WebView workbench is not extended.
+
+## 024 — Rust and C/C++ assembly, disassembly and IR
+
+**Result:** done in the core and a new crate, `ide-artifacts-native`, through the 021 artifact contract. The native viewer comes with the native workbench after NF-018. Design: [Artifact inspection, native binaries](../architecture/artifact-inspection.md#native-binaries) and [compiler listings](../architecture/artifact-inspection.md#compiler-listings).
+
+### What was built
+
+- **`ide-artifacts-native`**: the built-in native inspector (`sorite.artifacts/native`) for ELF, PE/COFF and Mach-O executables, libraries and objects, and static libraries. It lists metadata, sections and functions (demangled Rust and C++ names; whole sections when stripped), and builds one assembly document per function: x86 and x86-64 (`iced-x86`, Intel syntax) and AArch64 (`yaxpeax-arm`), other architectures as `.byte` lines. DWARF line tables map instructions to source lines in linked images, with source anchors back.
+- **Contract additions** (`sorite.artifact.provider` 1.0, additive): `Inspection.ranges` (address ranges and the document that shows them) and `VirtualDocument.addresses` (line and address pairs), both checked against the limits.
+- **Debugger integration point:** `Ide::artifact_address(id, address)` gives the document and line of an instruction address, so a debugger's current instruction can be shown in the artifact view.
+- **Compiler listings:** `Ide::generate_listing` compiles a Rust, C or C++ file with `rustc`, `clang` or `gcc` to assembly, LLVM IR or MIR, debug or release, as an explicit request that needs `WorkspaceExecution` trust. The compiler writes only to its standard output, from a private working folder, under the subsystem's deadline (60 s), output limit and cancel token. `Ide::compare_listings` compares two listings by function. `Ide::listing_kinds` says what a file can produce, and refreshing a listing compiles it again. New command `artifact.showListing` (editor context menu, trusted).
+- **.NET sniff fix:** the .NET inspector now needs a CLI header, so native PE files reach the native inspector.
+- **Dependencies** (all MIT or Apache-2.0 except `yaxpeax-*`, 0BSD; default features off): `object`, `gimli`, `addr2line`, `iced-x86`, `yaxpeax-arch`, `yaxpeax-arm`, `rustc-demangle`, `cpp_demangle`. Recorded in [dependencies](../development/dependencies.md).
+
+### Tests
+
+| Requirement | Evidence |
+|---|---|
+| Real Rust/C/C++ debug and release artifacts | `ide-artifacts-native/tests/fixtures`: `shapes.cpp` built by clang 18 as freestanding static executables (x86-64 debug and release, AArch64 debug, stripped release, RISC-V object), and `lib.rs` built by rustc as COFF and Mach-O objects; `native.rs` (8 tests) |
+| Source mappings and symbols | `native.rs` x86-64 debug test (`imul` of `area` maps to `shapes.cpp:11`, anchors back); core `a_native_executable_navigates_assembly_source_and_debugger_addresses` (through the workspace, symbol search, `artifact_address`) |
+| Instructions correct | `native_real` `x86_64_instructions_match_llvm_objdump`, `aarch64_instructions_match_llvm_objdump`: every instruction inside the functions shown has the same address and mnemonic as `llvm-objdump` (passed locally with LLVM 18; CI real-toolchains job) |
+| Assembly and IR listings, comparisons | core `a_rust_listing_compiles_with_trust_and_maps_to_its_source` (refused untrusted; assembly maps line 9 both ways; debug against release differ; MIR; stale after an edit, compiled again on refresh; nothing written beside the source); `a_failing_compile_shows_the_compiler_error`; `native_real` `compiler_listings_name_functions_and_map_lines` (clang and GCC assembly, clang LLVM IR, `-O0` against `-O2`); listing parser unit tests |
+| Stripped, malformed, unsupported architecture | `native.rs`: stripped release lists sections with the note; RISC-V shows `.byte` lines with the reason; damaged and truncated inputs never panic |
+| Cancel and no execution | `native.rs` cancelled and expired budgets stop inspection; listings use the 021 cancel and deadline paths and the supervised process of 022; inspected files are never run, and listings run only the resolved compiler |
+
+Local runs: `ide-artifacts-native` (unit 7, `native` 8, `native_real` 3 with `--ignored`), `ide-artifacts`, `ide-lang-dotnet` `assembly`, and `ide-core` `artifacts` (18), `commands`, `access`, `capabilities` and `subsystems` pass. Clippy `-D warnings` and `cargo fmt` are clean, the `tools/ci` tests and `check-tiers` pass, and the documentation build passes.
+
+### Limits
+
+- Native: DWARF only (MSVC PDB lines are not read); compressed debug sections are refused with a warning; relocatable objects have no line mappings; only x86, x86-64 and AArch64 are disassembled; machine code is never decompiled. The load bias for `artifact_address` comes from the debugger, and the native Debugger workspace does not show the artifact view yet.
+- Listings: a Rust file is compiled alone, not with its Cargo package and dependencies. When several compilers fit equally, the person must select one. Only Rust, C and C++.
+- **Unified UI:** assembly and listings open as read-only tabs in the editor workspace (U8) with the shared read-only indicator and the provenance label. The entry points are the registered `artifact.inspect` and `artifact.showListing` commands. Compiling reports progress through the notification service and can be cancelled. The native view is built after NF-018; the WebView workbench is not extended.

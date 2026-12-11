@@ -132,6 +132,9 @@ pub mod ids {
     pub const COMPARE_ARTIFACTS: &str = "artifact.compare";
     /// Cancel every running artifact inspection.
     pub const CANCEL_ARTIFACTS: &str = "artifact.cancel";
+    /// Compile the current Rust, C or C++ file to a listing (assembly,
+    /// LLVM IR or MIR; a frontend picks the kind and profile; Phase 3 024).
+    pub const SHOW_LISTING: &str = "artifact.showListing";
 }
 
 /// Who registered a command.
@@ -491,8 +494,10 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::RUN_SELECTED,
         ids::DEBUG_SELECTED,
         ids::RUN_RERUN,
+        // Runs the compiler.
+        ids::SHOW_LISTING,
     ];
-    if editor.contains(&id) {
+    if editor.contains(&id) || id == ids::SHOW_LISTING {
         meta.when.push(C::Editor);
     }
     if workspace.contains(&id) || trusted.contains(&id) {
@@ -531,6 +536,7 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::FORMAT_SELECTION,
         ids::EXPLAIN_SELECTION,
         ids::AI_EDIT_SELECTION,
+        ids::SHOW_LISTING,
     ]
     .contains(&id)
     {
@@ -705,6 +711,7 @@ impl CommandRegistry {
             (ids::INSPECT_ARTIFACT, "Inspect Artifact"),
             (ids::COMPARE_ARTIFACTS, "Compare Artifacts…"),
             (ids::CANCEL_ARTIFACTS, "Cancel Artifact Inspection"),
+            (ids::SHOW_LISTING, "Show Compiler Listing…"),
             (ids::FOCUS_EDITOR, "Focus Editor"),
             (ids::EXPLAIN_SELECTION, "AI: Explain Selection"),
             (ids::AI_CHAT, "AI: Toggle Chat"),

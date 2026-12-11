@@ -37,8 +37,12 @@ pub use ide_artifacts::{
     Probe, Provenance, Registration, Registry, SourceAnchor, ToolArg, ToolRequest, VirtualDocument,
 };
 
+pub use crate::artifact_listings::{BuildProfile, ListingRequest};
+pub use ide_artifacts_native::ListingKind;
+
 use crate::Ide;
 use crate::access::CancelToken;
+use crate::artifact_listings::{Compile, LISTING_PROVIDER};
 use crate::contracts::QualifiedId;
 use crate::invalidations::Invalidation;
 use crate::subsystem::{Cx, Subsystem};
@@ -64,6 +68,8 @@ const GRACE: Duration = Duration::from_secs(2);
 /// Time allowed to an external tool (for example a decompiler, which
 /// starts a runtime first), when longer than the inspection limit.
 const TOOL_TIME: Duration = Duration::from_secs(30);
+/// Time allowed to a compiler writing a listing.
+const COMPILE_TIME: Duration = Duration::from_secs(60);
 /// How often open artifacts are checked for changes on disk.
 const STALE_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -121,6 +127,9 @@ pub struct ArtifactEntry {
     /// Length and modification time seen after reading.
     metadata: Option<(u64, Option<SystemTime>)>,
     documents: VecDeque<(String, DocumentView)>,
+    /// A compiler listing of the source file `path` (Phase 3 024), not an
+    /// inspected artifact.
+    pub listing: Option<ListingRequest>,
 }
 
 impl ArtifactEntry {
@@ -156,6 +165,8 @@ enum Work {
         key: String,
         content: (u64, u64),
     },
+    /// A compiler listing of the source file: the compiler runs on it.
+    Compile(Compile),
     /// A document made by an external tool the host runs.
     Tool {
         provider: QualifiedId,
@@ -172,7 +183,7 @@ enum Work {
 impl Work {
     fn document_key(&self) -> Option<&str> {
         match self {
-            Work::Inspect => None,
+            Work::Inspect | Work::Compile(_) => None,
             Work::Document { key, .. } | Work::Tool { key, .. } => Some(key),
         }
     }
@@ -193,6 +204,12 @@ enum Done {
         inspection: Arc<Inspection>,
     },
     Document(Arc<VirtualDocument>),
+    /// A compiler listing and its one document.
+    Compiled {
+        metadata: Option<(u64, Option<SystemTime>)>,
+        inspection: Arc<Inspection>,
+        document: Arc<VirtualDocument>,
+    },
     /// The bytes on disk are no longer the ones inspected.
     Changed,
 }
@@ -251,6 +268,9 @@ impl ArtifactState {
         registrations.push(Registration::built_in(Arc::new(
             ide_artifacts::ArchiveProvider::new(),
         )));
+        registrations.push(Registration::built_in(Arc::new(
+            ide_artifacts_native::NativeProvider::new(),
+        )));
         Self {
             registry: Registry::new(registrations),
             limits: Limits::default(),
@@ -270,7 +290,7 @@ impl ArtifactState {
         self.entries.iter_mut().find(|e| e.id == id)
     }
 
-    fn entry(&self, id: ArtifactId) -> Option<&ArtifactEntry> {
+    pub(crate) fn entry(&self, id: ArtifactId) -> Option<&ArtifactEntry> {
         self.entries.iter().find(|e| e.id == id)
     }
 
@@ -281,7 +301,11 @@ impl ArtifactState {
         root: PathBuf,
         path: PathBuf,
     ) -> Result<ArtifactId, String> {
-        if let Some(entry) = self.entries.iter_mut().find(|e| e.path == path) {
+        if let Some(entry) = self
+            .entries
+            .iter_mut()
+            .find(|e| e.path == path && e.listing.is_none())
+        {
             let id = entry.id;
             if !entry.busy() && (entry.stale || !matches!(entry.view, ArtifactView::Ready(_))) {
                 self.reinspect(cx, id)?;
@@ -314,10 +338,81 @@ impl ArtifactState {
             content: None,
             metadata: None,
             documents: VecDeque::new(),
+            listing: None,
         });
         self.queue.push_back(Request {
             artifact: id,
             work: Work::Inspect,
+        });
+        cx.mark(Invalidation::Artifacts);
+        self.start(cx);
+        Ok(id)
+    }
+
+    /// Compile a listing of the source `path` (already checked by the
+    /// caller): again when one of the same kind is open and idle.
+    pub(crate) fn open_listing(
+        &mut self,
+        cx: &mut Cx<'_>,
+        root: PathBuf,
+        path: PathBuf,
+        compile: Compile,
+    ) -> Result<ArtifactId, String> {
+        let request = compile.request;
+        if let Some(entry) = self
+            .entries
+            .iter_mut()
+            .find(|e| e.path == path && e.listing == Some(request))
+        {
+            let id = entry.id;
+            if entry.busy() {
+                return Ok(id);
+            }
+            if self.queue.len() >= MAX_QUEUED {
+                return Err("too many inspections are waiting; try again shortly".into());
+            }
+            let entry = self.entry_mut(id).expect("found");
+            entry.view = ArtifactView::Queued;
+            entry.stale = false;
+            entry.documents.clear();
+            self.queue.push_back(Request {
+                artifact: id,
+                work: Work::Compile(compile),
+            });
+            cx.mark(Invalidation::Artifacts);
+            self.start(cx);
+            return Ok(id);
+        }
+        if self.entries.len() >= MAX_ARTIFACTS {
+            let Some(pos) = self.entries.iter().position(|e| !e.busy()) else {
+                return Err(format!("at most {MAX_ARTIFACTS} artifacts can be open"));
+            };
+            let closed = self.entries.remove(pos);
+            self.queue.retain(|r| r.artifact != closed.id);
+        }
+        self.admit()?;
+        self.next += 1;
+        let id = ArtifactId(self.next);
+        let file = path
+            .file_name()
+            .map_or_else(|| "source".into(), |n| n.to_string_lossy().into_owned());
+        self.entries.push(ArtifactEntry {
+            id,
+            path,
+            name: format!("{file} ({})", request.label()),
+            view: ArtifactView::Queued,
+            provider: None,
+            stale: false,
+            root,
+            provider_id: None,
+            content: None,
+            metadata: None,
+            documents: VecDeque::new(),
+            listing: Some(request),
+        });
+        self.queue.push_back(Request {
+            artifact: id,
+            work: Work::Compile(compile),
         });
         cx.mark(Invalidation::Artifacts);
         self.start(cx);
@@ -334,6 +429,9 @@ impl ArtifactState {
     fn reinspect(&mut self, cx: &mut Cx<'_>, id: ArtifactId) -> Result<(), String> {
         self.admit()?;
         let entry = self.entry_mut(id).ok_or("no such artifact")?;
+        if entry.listing.is_some() {
+            return Err("a listing is made by compiling its source again".into());
+        }
         if entry.busy() {
             return Ok(());
         }
@@ -489,7 +587,7 @@ impl ArtifactState {
             let Some(entry) = self.entries.iter_mut().find(|e| e.id == request.artifact) else {
                 continue;
             };
-            if matches!(request.work, Work::Inspect) {
+            if matches!(request.work, Work::Inspect | Work::Compile(_)) {
                 entry.view = ArtifactView::Inspecting;
             }
             let cancel = CancelToken::new();
@@ -498,6 +596,9 @@ impl ArtifactState {
             let mut limits = self.limits;
             if matches!(request.work, Work::Tool { .. }) {
                 limits.time = limits.time.max(TOOL_TIME);
+            }
+            if matches!(request.work, Work::Compile(_)) {
+                limits.time = limits.time.max(COMPILE_TIME);
             }
             let spec = Spec {
                 root: entry.root.clone(),
@@ -564,9 +665,32 @@ impl ArtifactState {
                 entry.documents.clear();
                 entry.view = ArtifactView::Ready(inspection);
             }
-            (Work::Inspect, Err(ArtifactError::Cancelled)) => entry.view = ArtifactView::Cancelled,
-            (Work::Inspect, Err(err)) => entry.view = ArtifactView::Failed(err.to_string()),
-            (Work::Inspect, Ok(_)) => {
+            (
+                Work::Compile(compile),
+                Ok(Done::Compiled {
+                    metadata,
+                    inspection,
+                    document,
+                }),
+            ) => {
+                entry.provider = Some((LISTING_PROVIDER.into(), compile.tool));
+                entry.provider_id = None;
+                entry.content = None;
+                entry.metadata = metadata;
+                entry.stale = false;
+                entry.documents.clear();
+                entry
+                    .documents
+                    .push_back((document.key.clone(), DocumentView::Ready(document)));
+                entry.view = ArtifactView::Ready(inspection);
+            }
+            (Work::Inspect | Work::Compile(_), Err(ArtifactError::Cancelled)) => {
+                entry.view = ArtifactView::Cancelled;
+            }
+            (Work::Inspect | Work::Compile(_), Err(err)) => {
+                entry.view = ArtifactView::Failed(err.to_string());
+            }
+            (Work::Inspect | Work::Compile(_), Ok(_)) => {
                 entry.view = ArtifactView::Failed("the inspector answered something else".into());
             }
             (work, outcome) => {
@@ -579,7 +703,7 @@ impl ArtifactState {
                             "the artifact changed after it was inspected; inspect it again".into(),
                         )
                     }
-                    Ok(Done::Inspected { .. }) => {
+                    Ok(Done::Inspected { .. } | Done::Compiled { .. }) => {
                         DocumentView::Failed("the inspector answered something else".into())
                     }
                     Err(ArtifactError::Cancelled) => {
@@ -736,6 +860,9 @@ struct Spec {
 fn work(spec: Spec) -> Result<Done, ArtifactError> {
     let started = Instant::now();
     let budget = Budget::new(spec.limits, spec.cancel.clone(), started);
+    if let Work::Compile(compile) = &spec.work {
+        return compile_listing(&spec, compile, &budget);
+    }
     let (bytes, metadata) = read(&spec, &spec.path)?;
     budget.check()?;
     // Which provider: chosen by the start of the file, or the one that
@@ -757,6 +884,7 @@ fn work(spec: Spec) -> Result<Done, ArtifactError> {
                 ArtifactError::Unsupported("no installed inspector reads this kind of file".into())
             })?
         }
+        Work::Compile(_) => unreachable!("compiled above"),
         Work::Document { provider, .. } | Work::Tool { provider, .. } => {
             let found = spec.registry.get(provider).cloned().ok_or_else(|| {
                 ArtifactError::Unsupported(
@@ -783,6 +911,7 @@ fn work(spec: Spec) -> Result<Done, ArtifactError> {
     let mut input = ArtifactInput::new(spec.name.clone(), bytes);
     input.companions = companions;
     match spec.work {
+        Work::Compile(_) => unreachable!("compiled above"),
         Work::Inspect => {
             let key = (id.clone(), content);
             let cached = lock(&spec.cache)
@@ -874,6 +1003,7 @@ fn work(spec: Spec) -> Result<Done, ArtifactError> {
                     request.tool
                 )),
                 truncated,
+                addresses: Vec::new(),
             };
             document
                 .check(&spec.limits)
@@ -881,6 +1011,56 @@ fn work(spec: Spec) -> Result<Done, ArtifactError> {
             Ok(Done::Document(Arc::new(document)))
         }
     }
+}
+
+/// Compile the listing on a worker thread: the compiler reads the
+/// source where it is and writes the listing to its standard output, in
+/// a private working folder.
+fn compile_listing(spec: &Spec, compile: &Compile, budget: &Budget) -> Result<Done, ArtifactError> {
+    let metadata = std::fs::symlink_metadata(&spec.path)
+        .ok()
+        .filter(std::fs::Metadata::is_file)
+        .map(|m| (m.len(), m.modified().ok()))
+        .ok_or_else(|| ArtifactError::NotFound(spec.path.display().to_string()))?;
+    let dir = tempfile::Builder::new()
+        .prefix("sorite-listing-")
+        .tempdir()
+        .map_err(|e| ArtifactError::Provider(format!("could not make a temporary folder: {e}")))?;
+    let tool = ToolRun {
+        supervisor: &spec.supervisor,
+        root: &spec.root,
+        limits: &spec.limits,
+        budget,
+        cancel: &spec.cancel,
+    };
+    let (text, truncated) = tool.capture(
+        &compile.tool,
+        &compile.program,
+        compile.args.clone(),
+        dir.path(),
+        &compile.env,
+        compile.prefixes,
+    )?;
+    budget.check()?;
+    let (inspection, document) = ide_artifacts_native::listing::inspection(
+        compile.request.kind,
+        text,
+        truncated,
+        compile.title.clone(),
+        compile.facts.clone(),
+        &spec.limits,
+    );
+    inspection
+        .check(&spec.limits)
+        .map_err(|e| provider_error(&compile.tool, e))?;
+    document
+        .check(&spec.limits)
+        .map_err(|e| provider_error(&compile.tool, e))?;
+    Ok(Done::Compiled {
+        metadata: Some(metadata),
+        inspection: Arc::new(inspection),
+        document: Arc::new(document),
+    })
 }
 
 /// A line of an artifact's virtual document made from a source line.
@@ -999,22 +1179,47 @@ impl ToolRun<'_> {
             let path = dir.path().join(safe_file_name(companion));
             std::fs::write(&path, bytes).map_err(|e| failed("could not copy a companion", e))?;
         }
-        let args = request.args.iter().map(|a| match a {
-            ToolArg::Text(t) => std::ffi::OsString::from(t),
-            ToolArg::Input => copy.clone().into_os_string(),
-        });
+        let args = request
+            .args
+            .iter()
+            .map(|a| match a {
+                ToolArg::Text(t) => std::ffi::OsString::from(t),
+                ToolArg::Input => copy.clone().into_os_string(),
+            })
+            .collect();
+        self.capture(
+            &request.tool,
+            program,
+            args,
+            dir.path(),
+            env,
+            &["DOTNET_", "JAVA_"],
+        )
+    }
+
+    /// Run `program` in `cwd` and capture its standard output, bounded by
+    /// the document limit, the budget's time and the cancel token.
+    fn capture(
+        &self,
+        tool: &str,
+        program: &Path,
+        args: Vec<std::ffi::OsString>,
+        cwd: &Path,
+        env: &[(String, String)],
+        prefixes: &[&str],
+    ) -> Result<(String, bool), ArtifactError> {
         let mut process = ide_process::ProcessSpec::new(
             program,
-            dir.path(),
+            cwd,
             ide_process::Owner {
                 workspace: self.root.to_path_buf(),
-                provider: format!("artifacts.{}", request.tool),
+                provider: format!("artifacts.{tool}"),
                 operation: 0,
             },
         )
         .args(args);
         process.env_policy = ide_process::EnvPolicy::Minimal;
-        process.inherit_prefixes = vec!["DOTNET_".into(), "JAVA_".into()];
+        process.inherit_prefixes = prefixes.iter().map(|p| (*p).to_owned()).collect();
         process.env = env.iter().map(|(k, v)| (k.into(), v.into())).collect();
         let limit = self.limits.max_document_bytes;
         process.stdout = ide_process::OutputMode::Capture { limit };
@@ -1024,7 +1229,7 @@ impl ToolRun<'_> {
         let handle = self
             .supervisor
             .spawn(process, None)
-            .map_err(|e| ArtifactError::Provider(format!("could not run {}: {e}", request.tool)))?;
+            .map_err(|e| ArtifactError::Provider(format!("could not run {tool}: {e}")))?;
         let report = loop {
             if let Some(report) = handle.wait_timeout(Duration::from_millis(50)) {
                 break report;
@@ -1048,8 +1253,8 @@ impl ToolRun<'_> {
                 .unwrap_or(&report.status)
                 .to_owned();
             return Err(ArtifactError::Provider(format!(
-                "{} failed ({}): {detail}",
-                request.tool, report.status
+                "{tool} failed ({}): {detail}",
+                report.status
             )));
         }
         let mut text = String::from_utf8_lossy(&report.stdout).into_owned();
@@ -1198,14 +1403,18 @@ impl Ide {
         Ok(id)
     }
 
-    fn notify_artifact(&mut self, id: ArtifactId) {
+    pub(crate) fn notify_artifact(&mut self, id: ArtifactId) {
         let Some(entry) = self.artifacts.entry(id) else {
             return;
         };
         let mut spec = crate::notifications::NotificationSpec::new(
             crate::notifications::NotificationLevel::Info,
             crate::notifications::NotificationSource::Subsystem("artifacts"),
-            format!("Inspecting {}", entry.name),
+            if entry.listing.is_some() {
+                format!("Compiling {}", entry.name)
+            } else {
+                format!("Inspecting {}", entry.name)
+            },
             "Running",
         );
         spec.progress = Some(crate::notifications::NotificationProgress {
@@ -1218,12 +1427,16 @@ impl Ide {
     }
 
     /// Inspect an open artifact again (after it changed or failed).
+    /// A listing is compiled again.
     pub fn refresh_artifact(&mut self, id: ArtifactId) -> Result<(), String> {
-        let path = self
+        let (path, listing) = self
             .artifacts
             .entry(id)
-            .map(|e| e.path.clone())
+            .map(|e| (e.path.clone(), e.listing))
             .ok_or("no such artifact")?;
+        if let Some(request) = listing {
+            return self.generate_listing(&path, request).map(|_| ());
+        }
         self.check(
             &crate::access::user(),
             crate::access::Request::new(INSPECT_ACCESS).at(&path),
@@ -1417,6 +1630,28 @@ impl Ide {
             "the source {} is not in the open folders",
             path.display()
         ))
+    }
+
+    /// The document and line that show machine-code `address` of
+    /// artifact `id`: the debugger's current instruction (its address
+    /// minus the module's load bias). The line is `None` until the
+    /// document is open; open it and ask again. `None` when no range of
+    /// the inspection holds the address.
+    pub fn artifact_address(&self, id: ArtifactId, address: u64) -> Option<(String, Option<u32>)> {
+        let entry = self.artifacts.entry(id)?;
+        let inspection = entry.inspection()?;
+        let range = inspection
+            .ranges
+            .iter()
+            .find(|r| r.start <= address && address < r.end)?;
+        let line = match entry.document(&range.document) {
+            Some(DocumentView::Ready(document)) => {
+                let i = document.addresses.partition_point(|(_, a)| *a <= address);
+                i.checked_sub(1).map(|i| document.addresses[i].0)
+            }
+            _ => None,
+        };
+        Some((range.document.clone(), line))
     }
 
     /// Lines of open-able artifact documents made from line `line`

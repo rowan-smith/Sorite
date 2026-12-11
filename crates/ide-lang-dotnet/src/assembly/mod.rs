@@ -94,6 +94,35 @@ fn pdb_name(name: &str) -> String {
     }
 }
 
+/// Whether the PE header in `head` names a CLI (.NET) header: `None` when
+/// the header is not within `head`, so the full read decides. A native
+/// DLL (no CLI header) is left to the native inspector.
+fn has_cli_header(head: &[u8]) -> Option<bool> {
+    let u16_at = |at: usize| {
+        head.get(at..at + 2)
+            .map(|b| u16::from_le_bytes([b[0], b[1]]))
+    };
+    let u32_at = |at: usize| {
+        head.get(at..at + 4)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    let pe = u32_at(0x3c)? as usize;
+    if head.get(pe..pe + 4)? != b"PE\0\0" {
+        return Some(false);
+    }
+    let optional = pe + 24;
+    let directories = match u16_at(optional)? {
+        0x10b => optional + 96,
+        0x20b => optional + 112,
+        _ => return Some(false),
+    };
+    let count = u32_at(directories - 4)?;
+    if count <= 14 {
+        return Some(false);
+    }
+    Some(u32_at(directories + 14 * 8)? != 0)
+}
+
 fn check_of(budget: &Budget) -> impl Fn() -> bool + '_ {
     move || budget.check().is_ok()
 }
@@ -110,6 +139,7 @@ impl ArtifactProvider for AssemblyProvider {
     fn sniff(&self, probe: &Probe<'_>) -> bool {
         probe.head.starts_with(b"MZ")
             && matches!(probe.extension().as_deref(), Some("dll" | "exe" | "winmd"))
+            && has_cli_header(probe.head) != Some(false)
     }
 
     fn companions(&self, name: &str) -> Vec<String> {
@@ -358,6 +388,7 @@ impl ArtifactProvider for AssemblyProvider {
             mappings,
             unmapped,
             truncated,
+            addresses: Vec::new(),
         })
     }
 }

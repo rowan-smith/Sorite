@@ -1,0 +1,23 @@
+[package]
+name = "ide-artifacts-native"
+description = "Native binary inspection (Phase 3 024): ELF, Mach-O, PE/COFF objects, executables and static libraries; sections, symbols, demangling, x86 and AArch64 disassembly and DWARF source lines, as an artifact provider. Never runs or loads what it inspects."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+ide-artifacts.workspace = true
+object.workspace = true
+gimli.workspace = true
+addr2line.workspace = true
+iced-x86.workspace = true
+yaxpeax-arch.workspace = true
+yaxpeax-arm.workspace = true
+rustc-demangle.workspace = true
+cpp_demangle.workspace = true
+
+[lints]
+workspace = true
