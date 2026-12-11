@@ -1,0 +1,146 @@
+---
+title: Extension management and modularity
+---
+
+# Extension management and platform modularity: assessment and plan
+
+Status: **proposed, awaiting the owner's review. Planning only: nothing here is implemented, and no package starts before the owner approves the assessment, the decisions below and ADRs 0070 to 0072.** Requested by the owner on 2026-12-11 ("Sorite: Extension Management and Platform Modularity"), which asked for an audit of the current extension implementation, the features that bypass the registry, a gap assessment, the required changes, reconciliation with P4-035, P4-036, the Docker services plan and the existing ADRs, a staged queue, and ADRs where a significant decision is needed. Immediately achievable work (metadata, filtering) is kept apart from work that needs an executable runtime.
+
+Deliverables:
+
+| Deliverable | Where |
+|---|---|
+| Audit, gap assessment, reconciliation, placement, owner decisions | this page |
+| Specification (metadata, classification, categories, query language, status model, disable contract, diagnostics) | [Extension management](../architecture/platform/extension-management.md) |
+| ADR 0070: extension metadata, trusted classification and discovery (manifest format 5) | [0070](../adr/0070-extension-metadata-classification-and-discovery.md) (proposed) |
+| ADR 0071: first-party functionality as bundled extensions | [0071](../adr/0071-first-party-functionality-as-bundled-extensions.md) (proposed) |
+| ADR 0072: extension deactivation, enablement scopes and resource attribution | [0072](../adr/0072-extension-deactivation-enablement-and-resource-attribution.md) (proposed) |
+| Queue EM-001 to EM-018 | `/next-impl/extension-management/` |
+
+Repository state audited: `claude/project-thread-yyz7ay` at 0739726 (Phase 3, after 019), and `claude/project-thread-i1tcbp` at be11049 (native frontend, NF-013) for the native views. Names below marked *existing* were read in the code; everything else is a proposal.
+
+The owner's sections are referred to as R1 (metadata) to R9 (planning and delivery).
+
+## 1. What exists today
+
+The extension platform is further along than the proposal assumes. The parts to build on:
+
+| Area | Existing implementation |
+|---|---|
+| Manifest | `crates/ide-extensions/src/manifest.rs`: formats 1 to 4 read into one model (`Manifest`), `deny_unknown_fields`, bounded (256 KiB, 64 contributions per kind, depth 16), every problem reported with its key path. Fields: `id`, `name`, `version` (semver), `description`, `publisher`, `[host] api` and `runs_on`, `requires` with ranges, `conflicts`, `permissions` with reasons, `activation`, `[limits]`, `contributes` (themes, languages, decorations, commands, settings, capabilities, adapters), `renamed`. |
+| Identity and provenance | `install.rs`: `Provenance::BuiltIn` or `Folder { location, digest, signer: None }`; `Installations` (host-assigned installation keys, content digest, permissions asked); `Grants` per installation and workspace, stored in user configuration, never the workspace. `sorite.*` ids reserved for built-ins (`BUILT_IN_PUBLISHER`). Aliases for renamed ids (`aliases.rs`). |
+| Resolution and lifecycle | `lib.rs` `ExtensionRegistry`: `ExtensionState` (Enabled, Disabled, MissingDependency, Incompatible, Invalid, NeedsConsent, Conflict) and `lifecycle.rs` `Lifecycle` (Installed, Resolved, Inactive, Activating, Active, Deactivating, Failed, Disabled) with typed transitions. Dependencies acyclic, depth 8. |
+| Activation | `activation.rs`: `onStartup`, `onLanguage`, `onCommand`, `onView`, `onWorkspaceContains`; format 4 activates only on declared and implicit events. `ide-core/src/extension_host.rs` activates on document open, root change, command or view request, never on the typing path. |
+| Enable and disable | `Ide::set_extension_enabled` (`ide-core/src/session.rs`) writes `settings.disabled_extensions` (global, user configuration), rebuilds contributions and stops language work no active language owns. Profiles (`profile.rs`) carry extension defaults. |
+| Capability contracts | `contracts.rs`: versioned `sorite.<area>.<name>` contracts (language project, toolchain, semantic, tasks, debug, prediction, AI context and tools, semantic advanced/inspections/refactor, templates, execution suggestions, testing coverage, files format/embedded/schema, VCS provider/diff/operations/history/conflicts). A manifest binds a contract to a provider compiled into the IDE. |
+| First-party languages | Bundled manifests `extensions/{rust,csharp,python,java,javascript,cpp}-language/extension.toml` (format 4, `sorite.*`), included by `BUNDLED_EXTENSIONS` in `session.rs`; their providers live in `ide-lang-*` crates compiled in by Cargo features (`ide-languages/src/provider/bundled.rs`, ADR 0042) and are only bound when the extension is active. |
+| Tier 1 adapters | `adapters.rs` (PF-014): user language servers and debug adapters by tool name, consent and per-program approval. |
+| Process ownership | `ide-process` `Owner { workspace, provider, operation }` on every supervised process; `LaunchStats` / `ProviderCounts`. `ide-core/src/metrics.rs` measures process-tree RSS/PSS on Linux only. |
+| Frontends | Native: an `Extensions` dialog in `apps/desktop/src/app.rs` (a checkbox list with state text; consent must be given in the WebView frontend). WebView: `apps/desktop-web/src/workbench/Extensions.tsx` and `session-host/src/extensions.rs`. NF-022 plans the native Extensions view. |
+
+## 2. What participates in the extension lifecycle
+
+| Functionality | Participates? | Notes |
+|---|---|---|
+| Rust, C#, Python, Java, JavaScript/TypeScript, C++ language support | **Yes** | Bundled format 4 manifests; disabling removes the language, its providers, servers, tasks, debug launch plans and prediction. Grammars stay linked (they are in `ide-languages`), providers stay compiled in. |
+| Solarized themes, TODO highlights | **Yes** | Bundled Tier 0 data. |
+| User extensions (Tier 0) and declared adapters (Tier 1) | **Yes** | Folder installs with provenance, consent and grants. |
+| Capability bindings (format 3/4) | **Yes** | Through `contributes.capabilities`. |
+
+## 3. What bypasses the registry
+
+| Functionality | How it is wired today | Consequence |
+|---|---|---|
+| **Git** | `GitProvider` constructed directly in `Ide::new` (`session.rs`); the VCS registry (`ide-vcs/src/registry.rs`) admits it under the fixed header `sorite.vcs/git`. No manifest. | Cannot be disabled or listed; contradicts "Git = first provider" being one provider among several. |
+| **AI model providers** | `ide-ai` `ModelProviders::built_in()` registers four kinds (OpenAI, Anthropic, OpenAI-compatible, local) unconditionally. | Not listed in Extensions; cannot be turned off individually (only by configuration). |
+| **Built-in agent and workflows** | `BUILT_IN_AGENT`, `built_in_workflows()` in `ide-ai`. | Same. |
+| **Built-in colour themes** | `theme.rs` `builtin_light` / `builtin_dark`; unified UI themes on the native branch. | Correctly core as the fallback; the additional first-party themes are not separately manageable. |
+| **Keymap** | One `Keymap` with user overrides (`keybindings.rs`); no contribution point for alternative keymaps. | No keymap extensions possible. |
+| **Supporting-file languages** (JSON, TOML, YAML, Markdown, ...) | `LanguageRegistry::with_builtins()` (ADR 0043). | Intentionally core: plain-text and supporting-file editing is the fallback. Stays core. |
+| **Toolchain probes** | `tool_discovery.rs` runs the probes of the ecosystems that project discovery needs. | To verify in EM-001: whether a disabled language extension still lets its ecosystem's probes run (they are selected by detected languages, not by extension state). |
+| **Debug adapter catalogue, test and coverage providers** | Through language extensions' provider roles and `sorite.testing.coverage`. | Participate indirectly; no separate identity per adapter or framework. |
+| **Built-in commands, views, run-configuration importers** | Core registries with native handlers (ADR 0051). | Core features; correct, not extension candidates. |
+
+Planned, not built: icon packs and appearance bundles (ADR 0065, Tier 0 packs), `sorite.docker` (DS-007, ADR 0069), database drivers (P4-028, gated), remote development (P4-039, gated).
+
+## 4. Gap assessment
+
+| Requirement | Today | Gap | Package |
+|---|---|---|---|
+| R1 authors, categories, tags, licence, repository, homepage | `publisher`, `description`, `version` only | New fields; `deny_unknown_fields` means a new format (5) | EM-002 |
+| R1 dependencies and compatibility | `requires`, `conflicts`, `host.api` | Platform compatibility; reverse dependencies in the view model | EM-002, EM-004 |
+| R1 installation origin and provenance | `Provenance`, `InstallRecord` | Shown nowhere; no install time; `ExtensionSource` and `Provenance` overlap | EM-002, EM-004 |
+| R1 bundled / official / verified from trusted metadata | `Provenance::BuiltIn`; `signer` always `None` | A derived `Trust` classification; "verified" has no anchor until signing exists | EM-002 (ADR 0070) |
+| R1 schema versioning and migration | Formats 1-4 upgraded in memory | Format 5, upgrade of 1-4 with derived categories | EM-002 |
+| R2 standard categories, multiple, plus tags | None (command `category` is a different thing) | Closed vocabulary, derived categories from contributions | EM-003 |
+| R3 search, filters, `@` expressions, sorting, details | Checkbox list (native), list (WebView) | Query model in the core; native view with chips and toolbar | EM-003 to EM-005 |
+| R4 first-party features as extensions | Languages only | Git, AI providers, themes, keymaps, icon packs (with ADR 0065), Docker (DS-007) | EM-009 to EM-011 |
+| R5 core ownership | Largely aligned (ADR 0054) | Record the rule; move nothing out of the core | ADR 0071 |
+| R6 status model | `ExtensionState` × `Lifecycle` | One derived display status, no new stored state | EM-007 |
+| R6 lazy activation (workspace, file types, commands, project detection, actions) | `onStartup`, `onLanguage`, `onCommand`, `onView`, `onWorkspaceContains` | `onProject` (project model kind), `onServiceKind`; bundled languages still use `onStartup` | EM-007 |
+| R6 disabling genuinely disables | Contributions removed, language servers stopped | No uniform teardown for non-declarative resources (tasks, watchers, caches, debug sessions, outbound calls); no "disabled is dead" test | EM-008 |
+| R6 dependents, unsaved work | MissingDependency after the fact | Disable plan listing dependents and active operations before acting | EM-008 |
+| R6 global and workspace enablement | Global only | Workspace overrides in user configuration | EM-012 |
+| R7 diagnostics and resources | Validation diagnostics, `ProviderCounts`, Linux tree memory | Activation records, attribution by `Owner.provider`, honest "shared / unavailable" | EM-014, EM-015 |
+| R8 no premature runtime | Respected (ADR 0055) | Unloading code needs a runtime: Stage D only | EM-017 |
+
+## 5. Required changes, by layer
+
+- **Manifest** (`ide-extensions`): format 5 adds `authors`, `categories`, `tags`, `license`, `repository`, `homepage`, `[compatibility] platforms`; formats 1 to 4 load unchanged with categories derived from contributions. No field duplicates an existing one.
+- **Registry** (`ide-extensions`): derived `Trust` (bundled, official, third party; verified reserved), derived display `Status`, reverse dependency index, a pure bounded `ExtensionQuery` (parse, match, sort).
+- **Contracts and provider registration**: VCS providers and AI model provider kinds bound through capability contracts (`sorite.vcs.provider` exists; `sorite.ai.models` is new) so the registry decides what is enabled; `bundled.rs` stays the list of what is compiled in.
+- **Lifecycle** (`ide-core`): a `Deactivation` step that every subsystem holding extension-owned state implements (ADR 0072), a disable plan, `onProject` activation.
+- **Settings**: `disabled_extensions` stays; workspace overrides keyed by the workspace identity in user configuration; preserved configuration of disabled extensions.
+- **UI**: one core view model (`ExtensionsView`) consumed by the native view (NF-022) and, minimally, by the WebView list.
+
+## 6. Reconciliation
+
+| Item | Reconciliation |
+|---|---|
+| **P4-035** (extension API maturity) | Keeps local package install and removal, package format and integrity, authoring guide and validation command. Its "enable and disable per workspace or globally" moves to EM-012 and its "diagnostics view" to EM-004/EM-014; P4-035 builds on format 5 (EM-002) rather than adding its own metadata. Amendment text in [owner decisions](#7-owner-decisions). |
+| **P4-036** (runtime evaluation) | Gains evaluation criteria from ADR 0072: per-extension memory and CPU accounting, real unload, cancellation and lifecycle hooks. EM-017 is conditional on its outcome. |
+| **Docker services** (ADRs 0067-0069, DS-001..023) | `sorite.docker` is a bundled extension (DS-007) and uses category `services`; it gets the same disable contract (EM-008): cancel Sorite's own operations and streams, end owned CLI processes, drop sensitive caches, never touch the user's containers. Services stays a core subsystem; P4-028 database drivers will be bundled extensions under `databases`. No second manager. |
+| **ADR 0005, 0033, 0051, 0055** | Unchanged: Tier 0/1 only, data contributions, no runtime. Format 5 is metadata only and runs nothing. |
+| **ADR 0042** (ecosystem crates) | Three levels stay distinct: compiled in (Cargo feature), enabled (registry), active (activated). Disabling never claims to unload code. |
+| **ADR 0043** (supporting files) | Stays core: plain-text and supporting-file editing is the fallback. |
+| **ADR 0053, 0058** (access, proposals) | Grants, trust and access checks unchanged; disabling revokes nothing and loses no configuration. |
+| **ADR 0054** (subsystem ownership) | Each subsystem implements deactivation for what it owns. |
+| **ADR 0056** (AI) | Model provider kinds become bundled extensions; credentials stay in the credential store and survive disable. |
+| **ADR 0057, P4-039** (remote) | `remote-development` is a category only; nothing remote is built. |
+| **ADR 0064** (unsafe) | No `unsafe` needed. Per-process CPU on Windows and macOS uses existing safe crates or stays "unavailable" (EM-015). |
+| **ADR 0065** (appearance packs) | Colour themes and icon packs are Tier 0 packs; first-party ones become individual bundled extensions; the minimal core theme and the procedural icon family stay as the fallback and cannot be disabled. |
+| **Unified UI** (ADR 0062, UI-001..008) | The view is built natively with shared tokens and components (chips, toolbar, list, details pane); the Settings "Extensions" page links to it. |
+| **NF-022** | The native Extensions view is built there, from the EM-004 view model; EM-005 is the amendment it implements. |
+
+## 7. Owner decisions
+
+| # | Decision | Recommendation |
+|---|---|---|
+| D1 | New fields as manifest format 5 or as optional format 4 fields | **Format 5.** Format 4 rejects unknown fields, so an older Sorite would refuse a format 4 file with new fields anyway; format 5 states the requirement. |
+| D2 | Meaning of bundled, official, verified | **Bundled** = compiled into this build. **Official** = bundled, or published by Sorite through a trust anchor (none exists, so today official = bundled). **Verified** = reserved for signing; never shown until signing is approved. None is self-declared. |
+| D3 | Which first-party features become bundled extensions in this plan | Git, each AI model provider kind, first-party colour theme families, icon packs (with ADR 0065), keymaps (new contribution point), plus Docker (DS-007) when it lands. Supporting languages, plain text, the minimal theme, terminal, tasks, search, indexing and Services/VCS/database infrastructure stay core. |
+| D4 | Workspace-specific enablement | Allowed, stored in user configuration keyed by workspace, never read from the workspace. A workspace may disable anything and may enable only what is installed and permitted globally; dependencies and trust apply. |
+| D5 | Disabling compiled-in code | Disabled means no registrations, no runtime state and no work; the code stays in the binary. Physical removal is a build option (Cargo features). Unloading is only possible with a runtime (Stage D). |
+| D6 | Resource attribution | Show only what is measured: activation time and reason, owned subprocesses with OS memory/CPU, owned tasks and operations, errors, grants. In-process memory and CPU are "shared" unless a bounded cache reports its size. Linux first; other platforms "unavailable" until measured. |
+| D7 | Categories | Closed, versioned vocabulary of 16 (R2) plus `other`; tags free, bounded, lower-case. |
+| D8 | Placement | Stage A after the current Phase 3 checkpoint, by the Phase 3 queue owner (who owns `ide-extensions`/`ide-core`), with EM-005 folded into NF-022. Stage B and C in Phase 4 before P4-035. Stage D after the P4-036 decision. |
+| D9 | P4-035 and P4-036 amendments | Apply the reconciliation above to both files on approval. |
+
+## 8. Stages and placement
+
+| Stage | Packages | Needs a runtime decision? | Placement (D8) |
+|---|---|---|---|
+| A: metadata, classification, discovery | EM-001 to EM-006 (checkpoint) | No | After the Phase 3 checkpoint in progress; native view in NF-022 |
+| B: first-party modularity and disable contract | EM-007 to EM-013 (checkpoint) | No | Phase 4, before P4-035 |
+| C: diagnostics and resources | EM-014 to EM-016 (checkpoint) | No | Phase 4, with P4-035 |
+| D: runtime-hosted extensions | EM-017, EM-018 (checkpoint) | **Yes** (P4-036) | After the owner's runtime decision |
+
+Each checkpoint stops for owner review. The queue never interrupts Phase 3 or the native frontend queue; shared-file changes (ADR index, sidebar, queue READMEs, P4-035/036 amendments) are applied on approval, coordinated with the Phase 3 thread.
+
+## 9. Performance
+
+- No new start-up work: format 5 fields are parsed with the manifest that is already read; the query index is built when the view opens and dropped when it closes.
+- Bundled language extensions move from `onStartup` to `onLanguage`/`onWorkspaceContains`/`onProject` (EM-007), which removes start-up registration work.
+- Disabled extensions: zero activations, processes, watchers, timers, tasks and cache entries, asserted by a test per subsystem (EM-008).
+- Diagnostics sample resources only while the view is open, at a bounded interval; nothing polls otherwise.
+- Advisory targets, recorded with environment: manager open with 256 extensions < 16 ms on the owner thread, query < 2 ms, disable of a language extension completes teardown < 250 ms (excluding a subprocess's own exit grace).
