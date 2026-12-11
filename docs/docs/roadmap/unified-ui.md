@@ -302,7 +302,13 @@ While UI-008 waits for the owner, NF-013 may proceed up to the point where it ne
 6. **Experiments page.** Settings ends with an Experiments page for experimental and not-yet-implemented features (U16).
 7. **Open Files view.** Kept: the project tool window has a third view listing the open documents, grouped by project where possible (UI-007).
 
-Still open, put to the owner at the [UI-008 checkpoint](./unified-ui-validation.md#ui-008-checkpoint-the-unified-frame) with recommendations: approval of the frame, acceptance of ADR 0062 and the `muda` dependency for the native macOS menu bar (an NF-011 gap).
+## Owner decisions, UI-008 checkpoint (2026-12-11)
+
+8. **Frame approved**, with the seven polish deviations of the checkpoint fixed before NF-013 continues: the Sorite wordmark beside the mark; title-case tool window headings; a green Run and a red Debug icon with disabled and active states; file-type icons registered through language modules with generic fallbacks; editor tab separators and file-type icons; smaller, muted breadcrumbs; no Git branch item on the default status bar. Through shared tokens, components and registries, not view-specific styling.
+9. **ADR 0062 accepted** as written. Later views are built on the unified native workbench; Phase 5 stays final polish, consistency and verification.
+10. **`muda` approved, macOS only**, as a target-specific dependency of the native application layer: the menu is built from the command registry and key map, keeps dynamic availability, workspace trust and permissions, adds no second handler, shortcut path or state, and records licence, transitive dependencies, binary size and verification. Not in the shared core or on other platforms.
+11. **Performance.** The ~5 MiB idle memory increase is accepted provisionally and attributed at NF-018, objectives unchanged; the notification-load benchmark is added at NF-018; review whether the project-discovery fingerprint can give way to an existing revision counter or typed invalidation, without a new abstraction.
+12. **Carried.** All pending hardware, accessibility, input-method, security and correctness verification stays; the bidi wrapping defect is fixed before NF-026; run configurations stay after NF-018.
 
 ## Evidence
 

@@ -1,6 +1,6 @@
 # 0062: Unified UI reference, built progressively on the native workbench
 
-- Status: **Proposed** (UI-001, 2026-12-11). For the owner's review at the UI-008 checkpoint. The plan it records was adopted by the owner on 2026-12-11; this record makes the architectural part of it explicit.
+- Status: **Accepted** as written by the owner at the UI-008 checkpoint (2026-12-11). Proposed at UI-001. The plan it records was adopted by the owner on 2026-12-11; this record makes the architectural part of it explicit.
 - Date: 2026-12-11
 - Builds on [0044](./0044-native-workbench-and-editor.md) (native workbench, egui first, state in `ide-workbench`), [0040](./0040-docked-views-and-workspace-layout.md) (docked views and layouts) and the Phase 3A presentation registry (PF-010) and command registry (PF-007)
 - Evidence: [unified UI plan](../roadmap/unified-ui.md), [feature inventory](../roadmap/unified-ui-inventory.md), [validation ledger](../roadmap/unified-ui-validation.md)
@@ -31,3 +31,7 @@ By then the native workbench had a shell (NF-011), an Explorer and Local History
 - Packages of every queue that add a view carry an amendment naming their place in the shell (already written into their task files).
 - Phase 5 packages start from what was delivered and close with evidence where their area is complete.
 - Open: the native macOS menu bar needs a new dependency (`muda`), which needs the owner's approval.
+
+## Acceptance (UI-008, 2026-12-11)
+
+The owner accepted this record as written. Later views are built on the unified native workbench; Phase 5 stays the phase of final polish, consistency and verification, not a wholesale rebuild of the interface. Seven polish deviations found at the checkpoint are fixed before NF-013 continues, through shared tokens, components and registries. The native macOS menu bar may use `muda`, macOS only, in the native application layer, on the command registry and key map ([ledger](../roadmap/unified-ui-validation.md#ui-008-owner-decisions)).

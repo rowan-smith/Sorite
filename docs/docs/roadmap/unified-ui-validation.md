@@ -8,7 +8,7 @@ Evidence for the [unified UI integration](./unified-ui.md) queue (`next-impl/uni
 
 :::info[Status]
 
-UI-001 to UI-008 are done. The queue is stopped at the UI-008 checkpoint for the owner's review: view packages other than NF-013 wait for it.
+UI-001 to UI-008 are done. The owner approved the UI-008 checkpoint on 2026-12-11 ([decisions](#ui-008-owner-decisions)); the seven polish fixes come next, then NF-013.
 
 :::
 
@@ -651,3 +651,14 @@ The four native archives above are built from the checkpoint's code; `ui(008)` a
 
 - UV-1 to UV-5 stay open (rows above): no real-window walk-through on Windows or macOS was possible here; CI's accessibility-tree check does start the application in a real window on all three systems, which is evidence that it opens and its editor is reachable, not of the shell's behaviour.
 - All figures are from one virtual machine with software rendering; they are not hardware results.
+
+### Owner decisions {#ui-008-owner-decisions}
+
+On 2026-12-11 the owner approved the checkpoint:
+
+- **A, the frame: approved**, with the seven polish deviations fixed before NF-013 continues (wordmark; title-case tool window headings; green Run and red Debug with disabled and active states; file-type icons registered through language modules with generic fallbacks; tab separators and file-type icons; smaller, muted breadcrumbs; no Git branch item on the default status bar), through shared tokens, components and registries.
+- **B, ADR 0062: accepted** as written. Phase 5 stays final polish, consistency and verification.
+- **D, `muda`: approved for macOS only**, a target-specific dependency of the native application, on the command registry and key map, with availability, trust and permissions kept, no duplicate handlers, shortcut paths or state, and a licence, transitive-dependency, size and verification record.
+- **Performance:** the ~5 MiB idle increase is accepted provisionally; NF-018 attributes it (objectives unchanged) and adds the notification-load benchmark. Review whether the project fingerprint can use an existing revision counter or typed invalidation instead, without a new abstraction.
+- **Carried:** pending hardware, accessibility, input-method, security and correctness verification; the bidi wrapping defect before NF-026; run configurations after NF-018.
+
