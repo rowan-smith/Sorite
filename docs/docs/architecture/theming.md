@@ -54,7 +54,7 @@ The core's decorations subsystem keeps the scan state every 256 lines per docume
 Providers scan the text with their own lexical rules. Syntax highlighting is computed for a window around the view and arrives asynchronously, so checkpoints built on it would not be a pure function of the text.
 :::
 
-**Bundled providers.** `ide-editor-decorations` has two, each bound by its own bundled extension, both off by default ([guide](../guides/editor.md)):
+**Bundled providers.** `ide-editor-decorations` has two, each bound by its own bundled extension, both off by default ([guide](../guides/editor-appearance.md)):
 
 | Provider | State per checkpoint | Unresolved when |
 |---|---|---|
