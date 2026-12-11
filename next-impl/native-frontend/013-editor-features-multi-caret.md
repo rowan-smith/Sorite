@@ -94,3 +94,7 @@ These touch code owned outside this queue. Follow the ownership table of the spe
 - Run the checks the queue README lists for every affected crate, plus the docs build. Report exact commands, tool versions, operating systems and real outcomes; disclose anything not run.
 - Append a section for NF-013 to the ledger /docs/docs/roadmap/native-frontend-validation.md: changed files, decisions, requirement-to-evidence trace, measurements with their conditions, parity lines closed, pending verification rows added or cleared, limitations and unverified behaviour.
 - Commit as `nf(013): …` and delete this file in the same commit. A blocked package keeps its file with a blocker note; stop dependent work.
+
+## Amendment 2026-12-11: unified UI integration
+
+Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. Depends additionally on UI-003. **Place: editor workspace (U8).** Tab strip, split groups, find and replace widget, folding, guides, sticky scroll, snippets and multi-caret use the tokens and shared components; the editor chrome delivered by UI-007 is extended, not redrawn. Add a test that showing, hiding and resizing every tool window keeps document state, caret, selection, scroll, undo and focus.
