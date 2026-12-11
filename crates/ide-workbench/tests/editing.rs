@@ -475,3 +475,48 @@ fn surround_templates_wrap_the_selection() {
     assert!(s.is_none());
     assert_eq!(rig.chars(&view), vec![(15, 15)]);
 }
+
+#[test]
+fn caret_affinity_survives_undo_redo_and_edits_made_elsewhere() {
+    let mut rig = rig("affinity", "abcdef\nghij\n", "");
+    let mut view = View::new();
+    let mut affinity = doc::Affinity::default();
+    // An upstream caret (the end of a wrapped row) after "abc".
+    let up = |at: Pos| Sel {
+        anchor: at,
+        head: at,
+        upstream: true,
+    };
+    view.set_selections(vec![up(Pos::new(0, 3))]);
+    doc::push_selections(&mut rig.ide, rig.id, &view);
+    affinity.note(&rig.ide, rig.id, &view);
+    // Typing moves the caret on (no affinity), undo brings the caret
+    // back to where it was, with its affinity.
+    rig.act(&mut view, Action::Text("X".into()), &mut []);
+    assert!(!view.selections()[0].upstream);
+    affinity.note(&rig.ide, rig.id, &view);
+    let before = doc::affinity_of(&view);
+    rig.act(&mut view, Action::Undo, &mut []);
+    affinity.restore(&rig.ide, rig.id, &mut view, &before, false);
+    assert_eq!(view.selections()[0].head, Pos::new(0, 3));
+    assert!(view.selections()[0].upstream, "affinity back after undo");
+    let before = doc::affinity_of(&view);
+    rig.act(&mut view, Action::Redo, &mut []);
+    affinity.restore(&rig.ide, rig.id, &mut view, &before, false);
+    assert!(!view.selections()[0].upstream);
+    let before = doc::affinity_of(&view);
+    rig.act(&mut view, Action::Undo, &mut []);
+    affinity.restore(&rig.ide, rig.id, &mut view, &before, false);
+    assert!(view.selections()[0].upstream, "and after undo again");
+
+    // An edit through another view, above the caret: the caret is carried
+    // along with its affinity.
+    let mut other = View::new();
+    other.set_selections(vec![Sel::caret(Pos::new(0, 0))]);
+    let base = rig.ide.document(rig.id).unwrap().revision().0;
+    let offsets = doc::sel_offsets(&rig.ide, rig.id, &view);
+    rig.act(&mut other, Action::Text("new\n".into()), &mut []);
+    doc::rebase_selections(&mut rig.ide, rig.id, base, offsets, &mut view);
+    assert_eq!(view.selections()[0].head, Pos::new(1, 3));
+    assert!(view.selections()[0].upstream, "carried with the edit");
+}

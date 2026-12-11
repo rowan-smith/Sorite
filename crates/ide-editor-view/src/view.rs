@@ -460,6 +460,14 @@ impl View {
         self.goal_x = None;
     }
 
+    /// Set each selection's caret affinity ([`Sel::upstream`]), in order,
+    /// without moving anything (the core keeps positions, not affinity).
+    pub fn set_affinity(&mut self, upstream: &[bool]) {
+        for (s, &u) in self.sels.iter_mut().zip(upstream) {
+            s.upstream = u;
+        }
+    }
+
     pub fn set_folds(&mut self, mut folds: Vec<Range<usize>>) {
         folds.retain(|r| r.start > 0 && r.start < r.end);
         folds.sort_by_key(|r| r.start);

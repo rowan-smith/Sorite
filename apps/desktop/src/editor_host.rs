@@ -191,6 +191,8 @@ pub struct ViewState {
     snippet_seen: Option<u64>,
     /// Version control change marks of the document.
     changes: Changes,
+    /// Caret affinity the core does not keep.
+    affinity: doc::Affinity,
     /// The find bar's matches (char ranges, sorted) and the revision they
     /// were found at; set by the app while the bar is open.
     pub find_matches: Option<(u64, Rc<Vec<Range<usize>>>)>,
@@ -806,10 +808,18 @@ pub fn show(
     let record = doc::selection_state(ide, id);
     if record != state.agreed {
         // The pane the user works in takes them; another pane keeps its own.
-        if main {
-            doc::pull_selections(ide, id, &mut view);
-        } else if let Some(p) = state.panes.get_mut(state.focused_pane) {
-            doc::pull_selections(ide, id, &mut p.view);
+        // Caret affinity survives: a set seen before gets its own back;
+        // carets the core carried through an edit keep theirs.
+        let carried = record.as_ref().map(|r| r.0) != state.agreed.as_ref().map(|a| a.0);
+        let target = if main {
+            Some(&mut view)
+        } else {
+            state.panes.get_mut(state.focused_pane).map(|p| &mut p.view)
+        };
+        if let Some(target) = target {
+            let before = doc::affinity_of(target);
+            doc::pull_selections(ide, id, target);
+            state.affinity.restore(ide, id, target, &before, carried);
         }
         state.scroll_to_caret = true;
         state.agreed = record;
@@ -1189,7 +1199,10 @@ pub fn show(
                     .filter(|(i, _)| *i != pane)
                     .map(|(_, p)| &mut p.view)
                     .collect();
+                let before = doc::affinity_of(&view);
                 doc::apply_shared(ide, id, &mut view, intent, &mut others);
+                // Undo and redo bring back a selection set seen before.
+                state.affinity.restore(ide, id, &mut view, &before, false);
             }
             None => doc::push_selections(ide, id, &view),
         }
@@ -1267,6 +1280,7 @@ pub fn show(
     if has_focus && let Some(next) = next_phase {
         ctx.request_repaint_after(next);
     }
+    state.affinity.note(ide, id, &view);
     extras.snippet = state
         .snippet
         .as_ref()
