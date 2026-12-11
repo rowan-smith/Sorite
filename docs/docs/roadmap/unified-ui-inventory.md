@@ -10,7 +10,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 **Native state:** *working* means the native application reaches it from the model or the core; *partial* means it is reached but drawn by the egui application's own older view or only part of it is there; *missing* means the native application has no entry point yet. Every registered command is also reached from the command palette, which becomes Search Everywhere's actions (UI-005).
 
-Totals: 148 working, 27 partial, 30 missing.
+Totals: 149 working, 27 partial, 29 missing.
 
 ## Commands
 
@@ -215,7 +215,7 @@ Totals: 148 working, 27 partial, 30 missing.
 | Toggle References | `view.toggleReferences` | palette | none (native shell only) | working | Bottom dock tab: References | UI-004 |
 | Toggle Right Side Bar | `view.toggleRightSideBar` | palette, application menu | page command (palette) | working | Activity bar: selected tool collapses its window | UI-004 |
 | Toggle Search | `view.toggleSearch` | palette | none (native shell only) | working | Left bar: Search | UI-004 |
-| Toggle Sticky Scroll | `view.toggleStickyScroll` | none | page command (palette) | missing | Editor: keys; Settings: Editor | NF-014 |
+| Toggle Sticky Scroll | `view.toggleStickyScroll` | palette, application menu | page command (palette) | working | Editor: keys; Settings: Editor | NF-013 |
 | Toggle Tasks Panel | `view.toggleTasks` | palette, application menu, key | palette, main menu, key | working | Left bar, bottom: Run (opens the dock) | UI-004 |
 | Toggle Terminal | `view.toggleTerminal` | palette | none (native shell only) | working | Left bar, bottom: Terminal (opens the dock) | UI-004 |
 | Toggle Light/Dark Theme | `view.toggleTheme` | palette, application menu | palette, main menu | working | Settings: Appearance | NF-023 |
