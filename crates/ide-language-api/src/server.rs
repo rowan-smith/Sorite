@@ -41,6 +41,12 @@ pub struct ServerConfig {
     /// manifest declared. The host refuses to start or restart the server
     /// when the program no longer matches. `None` for compiled-in servers.
     pub approved: Option<String>,
+    /// Server-specific commands the editor carries out itself (code lens
+    /// commands such as `rust-analyzer.showReferences`), announced in
+    /// `initialize` as `experimental.commands.commands`. Some servers
+    /// leave out lenses whose command the client does not list. Filled by
+    /// the host from the provider; never a generic "run any command".
+    pub client_commands: Vec<String>,
 }
 
 impl ServerConfig {
@@ -58,6 +64,7 @@ impl ServerConfig {
             env: Vec::new(),
             initialization_options: None,
             approved: None,
+            client_commands: Vec::new(),
         }
     }
 

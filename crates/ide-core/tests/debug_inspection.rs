@@ -305,6 +305,7 @@ fn fixture_with_server(program: &str) -> Fixture {
             env: Vec::new(),
             initialization_options: None,
             approved: None,
+            client_commands: Vec::new(),
         }),
     )];
     let mut ide = Ide::new(options);

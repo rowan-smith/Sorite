@@ -719,6 +719,7 @@ fn semantic_features_through_the_real_ui() {
                 env: Vec::new(),
                 initialization_options: None,
                 approved: None,
+                client_commands: Vec::new(),
             }),
         )],
         ..Args::default()
@@ -1817,6 +1818,7 @@ fn ghost_text_needs_the_opt_in_yields_to_completion_and_is_invalidated() {
                 env: Vec::new(),
                 initialization_options: None,
                 approved: None,
+                client_commands: Vec::new(),
             }),
         )],
         ..Args::default()
