@@ -432,6 +432,12 @@ pub struct Explorer {
     stamp: Option<Vec<u64>>,
     /// What the focused or open-files rows were built from.
     sources: Option<(u64, Vec<OpenDoc>)>,
+    /// The projects' fingerprint, read again only after the core marked
+    /// them changed ([`Explorer::projects_changed`]): a frame does not
+    /// scan the discovery report.
+    projects: Option<u64>,
+    /// Fingerprints computed (the scan the invalidation gate saves).
+    pub project_scans: u64,
     expansion: u64,
     view: View,
     /// Follow Active File: the tree selects the active editor's file.
@@ -574,6 +580,20 @@ impl Explorer {
         self.refresh_with(ide, &Groups::default())
     }
 
+    /// The core marked the projects changed (it marks `Tasks` whenever
+    /// discovery starts, finishes or is forgotten; a resync too): the
+    /// focused and open-files views read them again on the next refresh.
+    pub fn projects_changed(&mut self) {
+        self.projects = None;
+    }
+
+    fn projects_fingerprint(&mut self, ide: &Ide) -> u64 {
+        *self.projects.get_or_insert_with(|| {
+            self.project_scans += 1;
+            projects_fingerprint(ide)
+        })
+    }
+
     /// [`Explorer::refresh`] with the editor groups the open-files view
     /// lists.
     pub fn refresh_with(&mut self, ide: &Ide, tabs: &Groups<DocumentId>) -> Vec<(RootId, NodeId)> {
@@ -581,8 +601,8 @@ impl Explorer {
         stamp.extend(ide.roots().iter().map(|r| r.tree.version()));
         let sources = match self.view {
             View::Files => None,
-            View::Project => Some((projects_fingerprint(ide), Vec::new())),
-            View::Open => Some((projects_fingerprint(ide), open_documents(ide, tabs))),
+            View::Project => Some((self.projects_fingerprint(ide), Vec::new())),
+            View::Open => Some((self.projects_fingerprint(ide), open_documents(ide, tabs))),
         };
         if self.stamp.as_ref() == Some(&stamp) && self.sources == sources {
             return Vec::new();

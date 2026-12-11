@@ -1295,6 +1295,9 @@ impl AxiomApp {
         if fx.notifications {
             self.pull_notifications();
         }
+        if fx.projects {
+            self.explorer.projects_changed();
+        }
         for (doc, view) in &mut self.views {
             if fx
                 .semantics

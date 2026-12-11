@@ -72,6 +72,10 @@ pub struct Effects {
     /// Documents whose language results changed: their editors take them
     /// on the next frame.
     pub semantics: Vec<DocumentId>,
+    /// The projects may have changed (the core marks `Tasks` when project
+    /// discovery starts, finishes or is forgotten): the Explorer's project
+    /// views read them again.
+    pub projects: bool,
 }
 
 /// Route one drained batch. Bounded by the batch, which the core bounds.
@@ -89,6 +93,7 @@ pub fn route(batch: impl IntoIterator<Item = Invalidation>, views: &mut ViewSet)
                 fx.presentation = true;
                 fx.status = true;
                 fx.notifications = true;
+                fx.projects = true;
                 views.invalidate_all();
             }
             Invalidation::Registry {
@@ -102,6 +107,7 @@ pub fn route(batch: impl IntoIterator<Item = Invalidation>, views: &mut ViewSet)
             | Invalidation::Target { .. }
             | Invalidation::Extensions => fx.status = true,
             Invalidation::Notifications => fx.notifications = true,
+            Invalidation::Tasks => fx.projects = true,
             Invalidation::Document { doc, revision } => fx.documents.push((doc, revision)),
             Invalidation::DocumentClosed { doc } => fx.closed.push(doc),
             Invalidation::Semantics { doc } => fx.semantics.push(doc),

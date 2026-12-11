@@ -42,6 +42,14 @@ fn settle(ide: &mut Ide, e: &mut Explorer, tabs: &Groups<ide_core::documents::Do
     loop {
         // Changing the folders forgets the projects: ask again.
         ide.request_projects().unwrap();
+        // As the host does: a `Tasks` mark means the projects may have
+        // changed.
+        if ide
+            .take_invalidations()
+            .contains(&ide_core::contracts::Invalidation::Tasks)
+        {
+            e.projects_changed();
+        }
         let load = e.refresh_with(ide, tabs);
         let discovering = !matches!(
             ide.projects(),
@@ -451,4 +459,26 @@ fn follow_in_the_focused_view_opens_the_project_and_the_folders_inside_it() {
         rows(&ide, &e)
     );
     let _ = std::fs::remove_dir_all(&d);
+}
+
+/// NF-018 review of the projects fingerprint: a frame does not scan the
+/// discovery report; only the core's `Tasks` mark makes the view read the
+/// projects again.
+#[test]
+fn the_projects_are_read_again_only_after_the_core_marks_them() {
+    let d = dir("gate");
+    let ws = d.join("app");
+    write(&ws.join("pyproject.toml"), "[project]\nname = \"app\"\n");
+    write(&ws.join("main.py"), "print(1)\n");
+    let mut ide = open(&d, &[&ws]);
+    let mut e = Explorer::new(View::Project);
+    settle(&mut ide, &mut e, &Groups::default());
+    let scans = e.project_scans;
+    for _ in 0..100 {
+        e.refresh_with(&ide, &Groups::default());
+    }
+    assert_eq!(e.project_scans, scans, "frames do not scan the projects");
+    e.projects_changed();
+    e.refresh_with(&ide, &Groups::default());
+    assert_eq!(e.project_scans, scans + 1);
 }
