@@ -86,3 +86,7 @@ ide-core roots.rs and project ownership; provider project discovery in ide-langu
 ## Amendment 2026-12-11: unified UI integration
 
 Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. User-interface parts are built natively on the unified shell. **Place: the focused project view of the project tool window (U7).** The logical model replaces the interim provider-based source of UI-007 without changing the view: logical projects, modules, packages, dependencies and sources by default, All Files as the toggle.
+
+## Amendment 2026-12-11: appearance and icon packs
+
+Requested by the owner on 2026-12-11; ADR 0065 accepted with conditions the same day (/docs/docs/adr/0065-appearance-packs-and-semantic-icons.md). Specification /docs/docs/architecture/appearance-packs.md; order of work /docs/docs/roadmap/appearance-packs.md#4-order-of-work-in-the-queues. Publish classification keys through the NF-R11 contract for what the model knows: source sets (`folder-role.source`, `.test`, `.generated`, `.resources`), file membership (`role.test`, `role.generated`), project groups and projects (`project.group.*`, `project.*`, `build-system.*`). Data only; no new scanning.
