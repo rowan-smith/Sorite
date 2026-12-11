@@ -1,0 +1,64 @@
+manifest_version = 4
+id = "sorite.solarized"
+name = "Solarized Editor Themes"
+version = "0.1.0"
+publisher = "sorite"
+description = "Solarized light and dark editor colours (palette by Ethan Schoonover, MIT)."
+
+# Built in: active from start-up, as before format 4. Data only.
+activation = ["onStartup"]
+
+[host]
+api = "^0.1"
+
+[[contributes.themes]]
+id = "light"
+label = "Solarized Light"
+kind = "light"
+
+[contributes.themes.editor]
+background = "#fdf6e3"
+foreground = "#657b83"
+gutter_background = "#eee8d5"
+gutter_foreground = "#93a1a1"
+line_highlight = "#eee8d5"
+selection = "#268bd240"
+caret = "#586e75"
+
+[contributes.themes.syntax]
+keyword = "#859900"
+function = "#268bd2"
+type = "#b58900"
+string = "#2aa198"
+number = "#d33682"
+constant = "#cb4b16"
+comment = "#93a1a1"
+property = "#268bd2"
+macro = "#6c71c4"
+attribute = "#6c71c4"
+
+[[contributes.themes]]
+id = "dark"
+label = "Solarized Dark"
+kind = "dark"
+
+[contributes.themes.editor]
+background = "#002b36"
+foreground = "#839496"
+gutter_background = "#073642"
+gutter_foreground = "#586e75"
+line_highlight = "#073642"
+selection = "#268bd255"
+caret = "#93a1a1"
+
+[contributes.themes.syntax]
+keyword = "#859900"
+function = "#268bd2"
+type = "#b58900"
+string = "#2aa198"
+number = "#d33682"
+constant = "#cb4b16"
+comment = "#586e75"
+property = "#268bd2"
+macro = "#6c71c4"
+attribute = "#6c71c4"

@@ -124,6 +124,7 @@ env_logger = { version = "0.11", default-features = false, features = ["auto-col
 dirs = "7.0"
 ureq = "3.5"
 sha2 = "0.10"
+spdx = { version = "0.13", default-features = false }
 flate2 = "1.1"
 # Native binaries (Phase 3 024): object files and executables, DWARF line
 # tables, x86 and AArch64 disassembly, symbol demangling. Pure Rust.

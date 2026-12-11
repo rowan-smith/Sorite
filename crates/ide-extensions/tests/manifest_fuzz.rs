@@ -19,8 +19,17 @@ use std::time::{Duration, Instant};
 use ide_extensions::{Manifest, Severity, check, validate};
 
 const DICTIONARY: &[&str] = &[
+    "manifest_version = 5\n",
     "manifest_version = 4\n",
     "manifest_version = 3\n",
+    "license = \"(MIT OR Apache-2.0) AND\"\n",
+    "license = \"LicenseRef-x WITH Classpath-exception-2.0\"\n",
+    "homepage = \"javascript:alert(1)\"\n",
+    "repository = \"https://u@h/%00\"\n",
+    "tags = [\"a\", \"B\", \"-\", \"a\"]\n",
+    "categories = [\"languages\", \"nope\"]\n",
+    "[[authors]]\nname = \"x@y\"\nkind = \"organisation\"\n",
+    "[compatibility]\nplatforms = [\"linux\", \"beos\"]\n",
     "[host]\napi = \"^0.1\"\n",
     "runs_on = \"workspace\"\n",
     "engine = \"^0.1\"\n",
@@ -74,7 +83,11 @@ impl Rng {
 fn seeds() -> Vec<Vec<u8>> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut out = Vec::new();
-    for dir in [root.join("tests/corpus"), root.join("../../extensions")] {
+    for dir in [
+        root.join("tests/corpus"),
+        root.join("tests/corpus4"),
+        root.join("../../extensions"),
+    ] {
         for entry in fs::read_dir(&dir).unwrap() {
             let path = entry.unwrap().path();
             let file = if path.is_dir() {

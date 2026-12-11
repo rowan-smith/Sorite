@@ -31,7 +31,6 @@
 
 ## Order
 
-- 002 — Manifest format 5 metadata and trusted classification (`002-manifest-format-5.md`)
 - 003 — Category vocabulary and the extension query (`003-categories-query.md`)
 - 004 — Extensions view model in the core (`004-extensions-view-model.md`)
 - 004A — Extension settings model (`004A-extension-settings-model.md`)

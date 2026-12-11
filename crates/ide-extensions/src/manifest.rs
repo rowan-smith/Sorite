@@ -38,7 +38,7 @@ use crate::permissions::{MAX_PERMISSION_REASON, MAX_PERMISSIONS, Permission};
 pub const EXTENSION_API_VERSION: Version = Version::new(0, 1, 0);
 
 /// The newest manifest format understood by this build.
-pub const MANIFEST_FORMAT: u32 = 4;
+pub const MANIFEST_FORMAT: u32 = 5;
 /// The oldest manifest format still accepted.
 pub const MIN_MANIFEST_FORMAT: u32 = 1;
 /// Upper bound on `requires` entries.
@@ -75,6 +75,10 @@ pub enum ManifestError {
     NeedsFormat3(&'static str),
     #[error("`{0}` needs manifest_version 4")]
     NeedsFormat4(&'static str),
+    #[error("`{0}` needs manifest_version 5")]
+    NeedsFormat5(&'static str),
+    #[error("{0}")]
+    InvalidMetadata(String),
     #[error("{0}")]
     Replaced(&'static str),
     #[error("{0}")]
@@ -214,6 +218,8 @@ pub struct Manifest {
     pub contributes: Contributes,
     /// Old ids that were rewritten (see [`aliases`]), as `(old, new)`.
     pub renamed: Vec<(String, String)>,
+    /// Discovery metadata (format 5; empty for older formats).
+    pub metadata: crate::metadata::Metadata,
 }
 
 #[derive(Debug, Deserialize)]
@@ -243,6 +249,21 @@ struct RawManifest {
     limits: Option<Limits>,
     #[serde(default)]
     contributes: Contributes,
+    // Format 5 discovery metadata.
+    #[serde(default)]
+    authors: Vec<crate::metadata::RawAuthor>,
+    #[serde(default)]
+    categories: Vec<String>,
+    #[serde(default)]
+    tags: Vec<String>,
+    #[serde(default)]
+    license: Option<String>,
+    #[serde(default)]
+    repository: Option<String>,
+    #[serde(default)]
+    homepage: Option<String>,
+    #[serde(default)]
+    compatibility: Option<crate::metadata::RawCompatibility>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -672,10 +693,10 @@ pub struct Problem {
 }
 
 #[derive(Default)]
-struct Problems(Vec<Problem>);
+pub(crate) struct Problems(Vec<Problem>);
 
 impl Problems {
-    fn error(&mut self, path: impl Into<String>, error: ManifestError) {
+    pub(crate) fn error(&mut self, path: impl Into<String>, error: ManifestError) {
         self.0.push(Problem {
             path: path.into(),
             error,
@@ -684,7 +705,7 @@ impl Problems {
         });
     }
 
-    fn warn(&mut self, path: impl Into<String>, error: ManifestError) {
+    pub(crate) fn warn(&mut self, path: impl Into<String>, error: ManifestError) {
         self.0.push(Problem {
             path: path.into(),
             error,
@@ -884,16 +905,32 @@ impl RawManifest {
             }
         }
 
+        let metadata = crate::metadata::RawMetadata {
+            authors: self.authors,
+            categories: self.categories,
+            tags: self.tags,
+            license: self.license,
+            repository: self.repository,
+            homepage: self.homepage,
+            compatibility: self.compatibility,
+        };
+        if format < 5 {
+            for field in metadata.used() {
+                p.error(field, ManifestError::NeedsFormat5(field));
+            }
+        }
+        let metadata = metadata.validate(p);
+
         let host = match (format, self.host, self.engine) {
-            (4, Some(host), None) => host,
-            (4, _, Some(_)) => {
+            (4.., Some(host), None) => host,
+            (4.., _, Some(_)) => {
                 p.error(
                     "engine",
-                    ManifestError::Replaced("`engine` is `host.api` in manifest format 4"),
+                    ManifestError::Replaced("`engine` is `host.api` from manifest format 4"),
                 );
                 return None;
             }
-            (4, None, None) => {
+            (4.., None, None) => {
                 p.error("host", ManifestError::Missing("[host] with `api`"));
                 return None;
             }
@@ -1009,6 +1046,7 @@ impl RawManifest {
             limits: self.limits.unwrap_or_default(),
             contributes,
             renamed,
+            metadata,
         })
     }
 }
@@ -1034,7 +1072,7 @@ impl Manifest {
     pub fn is_compatible(&self) -> Result<(), String> {
         let requirement = VersionReq::parse(&self.host.api).map_err(|e| e.to_string())?;
         if requirement.matches(&EXTENSION_API_VERSION) {
-            Ok(())
+            self.metadata.platform_supported()
         } else {
             Err(format!(
                 "requires extension API {}, this build provides {EXTENSION_API_VERSION}",

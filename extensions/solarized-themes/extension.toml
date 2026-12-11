@@ -1,12 +1,22 @@
-manifest_version = 4
+manifest_version = 5
 id = "sorite.solarized"
 name = "Solarized Editor Themes"
 version = "0.1.0"
 publisher = "sorite"
 description = "Solarized light and dark editor colours (palette by Ethan Schoonover, MIT)."
+categories = ["themes"]
+tags = ["solarized", "colour-theme"]
+license = "AGPL-3.0-or-later AND MIT"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
 
 # Built in: active from start-up, as before format 4. Data only.
 activation = ["onStartup"]
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
 
 [host]
 api = "^0.1"

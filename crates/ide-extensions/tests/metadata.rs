@@ -1,0 +1,364 @@
+//! Manifest format 5 (EM-002, ADR 0070): discovery metadata, its format
+//! gate and bounds, hostile values, platform compatibility, and trust that
+//! only the host derives.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::Path;
+
+use ide_extensions::metadata::{AuthorKind, Platform};
+use ide_extensions::{
+    ExtensionRegistry, ExtensionSource, ExtensionState, Installations, Manifest, ManifestError,
+    Trust, check,
+};
+
+const HEAD5: &str = "manifest_version = 5\nid = \"acme.go\"\nname = \"Go\"\nversion = \"1.0.0\"\n";
+const HOST: &str = "\n[host]\napi = \"^0.1\"\n";
+
+/// A format 5 manifest; `top` goes before the first table, `tables` after
+/// `[host]`.
+fn v5(top: &str, tables: &str) -> String {
+    format!("{HEAD5}{top}\n{HOST}{tables}")
+}
+
+fn errors(text: &str) -> Vec<ManifestError> {
+    check(text)
+        .1
+        .into_iter()
+        .filter(|p| !p.warning)
+        .map(|p| p.error)
+        .collect()
+}
+
+fn none() -> BTreeSet<String> {
+    BTreeSet::new()
+}
+
+const FIELDS: &[(&str, &str, &str)] = &[
+    ("authors", "", "[[authors]]\nname = \"Ada\"\n"),
+    ("categories", "categories = [\"languages\"]", ""),
+    ("tags", "tags = [\"go\"]", ""),
+    ("license", "license = \"MIT\"", ""),
+    ("repository", "repository = \"https://example.org/go\"", ""),
+    ("homepage", "homepage = \"https://example.org\"", ""),
+    (
+        "compatibility",
+        "",
+        "[compatibility]\nplatforms = [\"linux\"]\n",
+    ),
+];
+
+#[test]
+fn every_format_5_field_needs_format_5() {
+    for (field, top, table) in FIELDS {
+        for format in 1..=5u32 {
+            // Formats 1 to 3 name the API with top-level `engine`; 4 and 5
+            // with `[host]`, after the top-level keys.
+            let head = format!(
+                "manifest_version = {format}\nid = \"acme.go\"\nname = \"Go\"\nversion = \"1.0.0\"\n"
+            );
+            let text = if format >= 4 {
+                format!("{head}{top}\n{HOST}{table}")
+            } else {
+                format!("{head}engine = \"^0.1\"\n{top}\n{table}")
+            };
+            let errors = errors(&text);
+            if format == 5 {
+                assert_eq!(errors, [], "{field} in format 5");
+            } else {
+                assert!(
+                    errors.contains(&ManifestError::NeedsFormat5(field)),
+                    "{field} in format {format}: {errors:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn format_5_reads_every_field() {
+    let text = v5(
+        "categories = [\"languages\", \"debuggers\", \"languages\"]\ntags = [\"go\", \"gopls\", \"go\"]\nlicense = \"MIT OR Apache-2.0\"\nrepository = \"https://example.org/go\"\nhomepage = \"https://example.org\"",
+        "[[authors]]\nname = \"Ada\"\n\n[[authors]]\nname = \"Acme Ltd\"\nkind = \"organisation\"\nurl = \"https://acme.example\"\n\n[compatibility]\nplatforms = [\"linux\", \"windows\", \"linux\"]\n",
+    );
+    let manifest = Manifest::parse(&text).unwrap();
+    let m = &manifest.metadata;
+    assert_eq!(manifest.manifest_version, 5);
+    assert_eq!(m.categories, ["languages", "debuggers"]);
+    assert_eq!(m.tags, ["go", "gopls"]);
+    assert_eq!(m.license.as_deref(), Some("MIT OR Apache-2.0"));
+    assert_eq!(m.repository.as_deref(), Some("https://example.org/go"));
+    assert_eq!(m.homepage.as_deref(), Some("https://example.org"));
+    assert_eq!(m.authors.len(), 2);
+    assert_eq!(m.authors[0].kind, AuthorKind::Person);
+    assert_eq!(m.authors[1].kind, AuthorKind::Organisation);
+    assert_eq!(m.authors[1].url.as_deref(), Some("https://acme.example"));
+    assert_eq!(
+        m.platforms,
+        Some(BTreeSet::from([Platform::Linux, Platform::Windows]))
+    );
+    // Existing fields keep their meaning.
+    assert_eq!(manifest.publisher, "");
+    assert_eq!(manifest.version, "1.0.0");
+}
+
+#[test]
+fn format_5_still_needs_host_and_refuses_engine() {
+    let text = format!("{HEAD5}engine = \"^0.1\"\n");
+    assert!(!errors(&text).is_empty());
+    assert!(!errors(HEAD5).is_empty());
+}
+
+#[test]
+fn hostile_and_malformed_metadata_is_refused() {
+    let cases: &[(&str, &str, &str)] = &[
+        ("javascript url", "homepage = \"javascript:alert(1)\"", ""),
+        ("http url", "repository = \"http://example.org\"", ""),
+        (
+            "user info",
+            "homepage = \"https://user:pw@example.org\"",
+            "",
+        ),
+        ("no host", "homepage = \"https:///path\"", ""),
+        ("space in url", "homepage = \"https://example.org/a b\"", ""),
+        ("long url", "", ""),
+        ("bad spdx", "license = \"MIT AND\"", ""),
+        ("unknown spdx", "license = \"Not-A-Licence\"", ""),
+        ("long license", "", ""),
+        ("upper-case tag", "tags = [\"Go\"]", ""),
+        ("tag with space", "tags = [\"go lang\"]", ""),
+        ("empty tag", "tags = [\"\"]", ""),
+        (
+            "too many categories",
+            "categories = [\"languages\", \"debuggers\", \"testing\", \"themes\", \"ai\"]",
+            "",
+        ),
+        ("empty platforms", "", "[compatibility]\nplatforms = []\n"),
+        (
+            "unknown platform",
+            "",
+            "[compatibility]\nplatforms = [\"beos\"]\n",
+        ),
+        (
+            "email author",
+            "",
+            "[[authors]]\nname = \"ada@example.org\"\n",
+        ),
+        ("empty author", "", "[[authors]]\nname = \"  \"\n"),
+        (
+            "control in author",
+            "",
+            "[[authors]]\nname = \"a\\u0007b\"\n",
+        ),
+        (
+            "author url",
+            "",
+            "[[authors]]\nname = \"Ada\"\nurl = \"ftp://x\"\n",
+        ),
+        (
+            "unknown author key",
+            "",
+            "[[authors]]\nname = \"Ada\"\nemail = \"a@b\"\n",
+        ),
+        ("self-declared trust", "trust = \"bundled\"", ""),
+        ("self-declared verified", "verified = true", ""),
+    ];
+    for (name, top, table) in cases {
+        let top = match *name {
+            "long url" => format!("homepage = \"https://example.org/{}\"", "a".repeat(600)),
+            "long license" => format!("license = \"{}\"", "MIT AND ".repeat(30) + "MIT"),
+            _ => (*top).to_owned(),
+        };
+        let text = v5(&top, table);
+        let (manifest, problems) = check(&text);
+        assert!(
+            manifest.is_none() && problems.iter().any(|p| !p.warning),
+            "{name} was accepted: {problems:?}"
+        );
+    }
+    // Lists beyond their bound.
+    let tags: Vec<String> = (0..40).map(|i| format!("\"t{i}\"")).collect();
+    assert!(!errors(&v5(&format!("tags = [{}]", tags.join(", ")), "")).is_empty());
+    let authors = "[[authors]]\nname = \"A\"\n".repeat(20);
+    assert!(!errors(&v5("", &authors)).is_empty());
+}
+
+#[test]
+fn spdx_special_values_are_accepted() {
+    for license in [
+        "NOASSERTION",
+        "LicenseRef-Acme-Proprietary",
+        "AGPL-3.0-or-later",
+        "Apache-2.0 WITH LLVM-exception",
+        "(MIT OR Apache-2.0) AND BSD-3-Clause",
+    ] {
+        let text = v5(&format!("license = \"{license}\""), "");
+        assert_eq!(errors(&text), [], "{license}");
+    }
+}
+
+#[test]
+fn unknown_categories_warn_and_are_ignored() {
+    let text = v5("categories = [\"languages\", \"games\"]", "");
+    let (manifest, problems) = check(&text);
+    let manifest = manifest.expect("a warning only");
+    assert_eq!(manifest.metadata.categories, ["languages"]);
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.warning && p.path == "categories.1"),
+        "{problems:?}"
+    );
+}
+
+#[test]
+fn a_platform_mismatch_is_incompatible_with_the_reason() {
+    let current = Platform::current().expect("tests run on linux, macos or windows");
+    let others: Vec<&str> = [Platform::Linux, Platform::Macos, Platform::Windows]
+        .into_iter()
+        .filter(|p| *p != current)
+        .map(Platform::name)
+        .collect();
+    let elsewhere = v5(
+        "",
+        &format!(
+            "[compatibility]\nplatforms = [\"{}\"]\n",
+            others.join("\", \"")
+        ),
+    );
+    let here = v5(
+        "",
+        &format!("[compatibility]\nplatforms = [\"{}\"]\n", current.name()),
+    );
+    let mut registry = ExtensionRegistry::new();
+    let state = registry
+        .add(
+            ExtensionSource::Bundled,
+            &elsewhere.replace("acme.go", "sorite.go"),
+            &none(),
+        )
+        .state
+        .clone();
+    match state {
+        ExtensionState::Incompatible(reason) => {
+            assert!(reason.contains(current.name()), "{reason}");
+        }
+        other => panic!("{other:?}"),
+    }
+    let mut registry = ExtensionRegistry::new();
+    let state = registry
+        .add(
+            ExtensionSource::Bundled,
+            &here.replace("acme.go", "sorite.go"),
+            &none(),
+        )
+        .state
+        .clone();
+    assert_eq!(state, ExtensionState::Enabled);
+}
+
+#[test]
+fn trust_comes_from_provenance_never_the_manifest() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut registry = ExtensionRegistry::new();
+    let bundled = v5("", "").replace("acme.go", "sorite.go");
+    assert_eq!(
+        registry
+            .add(ExtensionSource::Bundled, &bundled, &none())
+            .trust(),
+        Trust::Bundled
+    );
+    // Claiming to be Sorite in a user folder: refused, and third party.
+    let folder = dir.path().join("fake");
+    fs::create_dir_all(&folder).unwrap();
+    let record = registry.add(
+        ExtensionSource::User(folder),
+        &v5(
+            "publisher = \"sorite\"\nlicense = \"AGPL-3.0-or-later\"",
+            "[[authors]]\nname = \"Sorite\"\nkind = \"organisation\"\n",
+        )
+        .replace("acme.go", "sorite.fake"),
+        &none(),
+    );
+    assert!(
+        matches!(record.state, ExtensionState::Invalid(_)),
+        "{:?}",
+        record.state
+    );
+    assert_eq!(record.trust(), Trust::ThirdParty);
+    assert!(!record.trust().is_official());
+    // An ordinary user extension, even one naming Sorite as its author.
+    let folder = dir.path().join("go");
+    fs::create_dir_all(&folder).unwrap();
+    let record = registry.add(
+        ExtensionSource::User(folder),
+        &v5(
+            "",
+            "[[authors]]\nname = \"Sorite\"\nkind = \"organisation\"\n",
+        ),
+        &none(),
+    );
+    assert_eq!(record.trust(), Trust::ThirdParty);
+    // A manifest that cannot be read is classified by where it was found.
+    let folder = dir.path().join("broken");
+    fs::create_dir_all(&folder).unwrap();
+    let record = registry.add(ExtensionSource::User(folder), "not = [toml", &none());
+    assert_eq!(record.trust(), Trust::ThirdParty);
+    assert!(!Trust::Bundled.is_verified());
+    assert!(Trust::Bundled.is_official());
+}
+
+#[test]
+fn installations_record_when_they_were_seen_and_changed() {
+    let mut installs = Installations::default();
+    let location = Path::new("/ext/go");
+    let first = installs.identify(location, "acme.go", "sha256:1", &none());
+    let record = installs.get(&first.key).unwrap().clone();
+    assert!(record.first_seen.is_some());
+    assert_eq!(record.first_seen, record.last_changed);
+    // Unchanged content changes nothing.
+    installs.identify(location, "acme.go", "sha256:1", &none());
+    assert_eq!(installs.get(&first.key).unwrap(), &record);
+    // Records written before EM-002 load without the times.
+    let old: Installations =
+        toml::from_str("next = 1\n[[install]]\nkey = \"local-1\"\nextension = \"acme.go\"\nlocation = \"/ext/go\"\ndigest = \"sha256:1\"\n").unwrap();
+    let old_record = old.get("local-1").unwrap();
+    assert_eq!(old_record.first_seen, None);
+    assert_eq!(old_record.last_changed, None);
+}
+
+/// The format 4 copies of the bundled manifests (as they were before
+/// EM-002) load with the same ids, settings and contributions as the
+/// format 5 manifests now bundled.
+#[test]
+fn format_4_bundled_manifests_load_like_their_format_5_successors() {
+    let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut seen = 0;
+    for entry in fs::read_dir(crate_dir.join("tests/corpus4")).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+        let old = Manifest::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+        let new = Manifest::parse(
+            &fs::read_to_string(
+                crate_dir
+                    .join("../../extensions")
+                    .join(&name)
+                    .join("extension.toml"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(old.manifest_version, 4);
+        assert_eq!(new.manifest_version, 5);
+        assert_eq!(old.id, new.id, "{name}");
+        assert_eq!(old.version, new.version, "{name}");
+        assert_eq!(old.publisher, new.publisher, "{name}");
+        assert_eq!(old.permissions, new.permissions, "{name}");
+        assert_eq!(old.activation, new.activation, "{name}");
+        assert_eq!(old.contributes, new.contributes, "{name}");
+        assert_eq!(old.metadata, Default::default());
+        assert!(!new.metadata.categories.is_empty(), "{name}");
+        seen += 1;
+    }
+    assert!(seen >= 9);
+}

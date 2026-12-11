@@ -1,15 +1,25 @@
 # Bundled C and C++ support. Data only: the providers named here are
 # compiled into the IDE; compilers, CMake, Meson, Make, clangd and the
 # debuggers are programs the user installs.
-manifest_version = 4
+manifest_version = 5
 id = "sorite.cpp"
 name = "C and C++"
 version = "0.1.0"
 publisher = "sorite"
 description = "C and C++ files, Tree-sitter highlighting, CMake, Meson, Make, compile database and standalone project discovery, GCC/Clang/MSVC selection, configure, build, test and run tasks with compiler, sanitizer and test results, clangd, LLDB or GDB debugging, and debugger prediction."
+categories = ["languages", "debuggers", "build-tools", "testing"]
+tags = ["c", "cpp", "cmake", "clangd", "lldb", "gdb"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
 
 # Built in: active from start-up, as before format 4. Data only.
 activation = ["onStartup"]
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
 
 [host]
 api = "^0.1"

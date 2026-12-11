@@ -1,0 +1,77 @@
+# Bundled JavaScript and TypeScript support. Data only: the providers
+# named here are compiled into the IDE; Node.js, the package managers,
+# TypeScript and typescript-language-server are programs the user
+# installs.
+manifest_version = 4
+id = "sorite.javascript"
+name = "JavaScript and TypeScript"
+version = "0.1.0"
+publisher = "sorite"
+description = "JavaScript, JSX, TypeScript and TSX files, Tree-sitter highlighting, npm, pnpm and Yarn workspaces, Node.js selection, script, TypeScript, Vitest and Jest tasks, typescript-language-server, Node.js debugging through js-debug, and debugger prediction."
+
+# Built in: active from start-up, as before format 4. Data only.
+activation = ["onStartup"]
+
+[host]
+api = "^0.1"
+
+[[contributes.languages]]
+id = "typescript"
+name = "TypeScript"
+icon = { badge = "TS", tone = "blue" }
+extensions = ["ts", "mts", "cts"]
+grammar = "typescript"
+provider_contract = 3
+
+[contributes.languages.providers]
+project = "sorite.javascript/project"
+toolchain = "sorite.javascript/toolchain"
+semantic = "sorite.javascript/typescript-language-server"
+tasks = "sorite.javascript/tasks"
+debug = "sorite.javascript/debug"
+prediction = "sorite.javascript/predict"
+
+[[contributes.languages]]
+id = "typescriptreact"
+name = "TypeScript JSX"
+icon = { badge = "TSX", tone = "teal" }
+extensions = ["tsx"]
+grammar = "tsx"
+provider_contract = 3
+
+[contributes.languages.providers]
+project = "sorite.javascript/project"
+toolchain = "sorite.javascript/toolchain"
+semantic = "sorite.javascript/typescript-language-server"
+tasks = "sorite.javascript/tasks"
+debug = "sorite.javascript/debug"
+prediction = "sorite.javascript/predict"
+
+[[contributes.languages]]
+id = "javascript"
+name = "JavaScript"
+icon = { badge = "JS", tone = "yellow" }
+classify = [
+  { name = "package.json", role = "build-manifest" },
+  { name = "package-lock.json", role = "lockfile" },
+  { name = "pnpm-lock.yaml", role = "lockfile" },
+  { name = "yarn.lock", role = "lockfile" },
+  { name = "tsconfig.json", role = "config" },
+  { suffix = ".test.ts", role = "test" },
+  { suffix = ".spec.ts", role = "test" },
+  { suffix = ".test.tsx", role = "test" },
+  { suffix = ".test.js", role = "test" },
+  { suffix = ".spec.js", role = "test" },
+  { folder = "__tests__", role = "test" },
+]
+extensions = ["js", "mjs", "cjs", "jsx"]
+grammar = "javascript"
+provider_contract = 3
+
+[contributes.languages.providers]
+project = "sorite.javascript/project"
+toolchain = "sorite.javascript/toolchain"
+semantic = "sorite.javascript/typescript-language-server"
+tasks = "sorite.javascript/tasks"
+debug = "sorite.javascript/debug"
+prediction = "sorite.javascript/predict"
