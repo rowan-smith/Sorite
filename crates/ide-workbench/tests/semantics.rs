@@ -42,6 +42,10 @@ struct Rig {
 }
 
 fn rig() -> Rig {
+    rig_with(&[])
+}
+
+fn rig_with(extra: &[&str]) -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
     let root = base.join("ws");
@@ -54,7 +58,10 @@ fn rig() -> Rig {
         Some(ServerConfig {
             id: "fake-lsp".into(),
             command: fake_server(),
-            args: vec!["--semantic".into()],
+            args: std::iter::once("--semantic")
+                .chain(extra.iter().copied())
+                .map(String::from)
+                .collect(),
             settings: None,
             inherit_env: Vec::new(),
             runtimes: Vec::new(),
@@ -220,4 +227,72 @@ fn nothing_is_asked_for_what_is_not_shown() {
         sem.update(&mut rig.ide, rig.id, now, Wants::default(), &frame);
     }
     assert_eq!(sem.sent(), Default::default());
+}
+
+#[test]
+fn a_slow_server_never_holds_the_editor_and_old_results_stay_marked() {
+    // Every answer the editor asks for takes 1.5 s.
+    let slow: Vec<String> = [
+        "textDocument/semanticTokens/full",
+        "textDocument/documentSymbol",
+        "textDocument/inlayHint",
+        "textDocument/codeLens",
+    ]
+    .iter()
+    .map(|m| format!("{m}=1500"))
+    .collect();
+    let args: Vec<&str> = slow.iter().flat_map(|d| ["--delay", d.as_str()]).collect();
+    let mut rig = rig_with(&args);
+    let id = rig.id;
+    let mut sem = Semantic::default();
+    let frame = Frame {
+        visible: 0..8,
+        caret: Some(0),
+    };
+    // Pending: asked, nothing yet; every update returns at once.
+    let started = Instant::now();
+    let mut slowest = Duration::ZERO;
+    while started.elapsed() < Duration::from_millis(600) {
+        rig.ide.poll(Instant::now());
+        let t = Instant::now();
+        sem.update(
+            &mut rig.ide,
+            id,
+            Instant::now() + Duration::from_secs(60),
+            Wants::ALL,
+            &frame,
+        );
+        slowest = slowest.max(t.elapsed());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(sem.outline(&rig.ide, id).is_none(), "nothing shown yet");
+    assert!(
+        line(&sem, &rig.ide, id, 0).tokens.is_empty(),
+        "no colours yet"
+    );
+    assert!(
+        slowest < Duration::from_millis(100),
+        "an update waited {slowest:?}"
+    );
+    // The answers come; typing then keeps them, marked as not current,
+    // until the next slow answer.
+    settle(
+        &mut rig,
+        &mut sem,
+        &frame,
+        "the slow answers",
+        |sem, ide| {
+            sem.outline(ide, id).is_some_and(|o| o.current)
+                && !line(sem, ide, id, 0).tokens.is_empty()
+        },
+    );
+    rig.ide.set_selection(id, Selection::caret(0));
+    rig.ide.edit(id, EditCommand::Type("\n".into()));
+    sem.update(&mut rig.ide, id, Instant::now(), Wants::ALL, &frame);
+    let outline = sem.outline(&rig.ide, id).unwrap();
+    assert!(!outline.current, "stale while the server works");
+    assert_eq!(line(&sem, &rig.ide, id, 1).tokens.len(), 2, "carried down");
+    settle(&mut rig, &mut sem, &frame, "the next answer", |sem, ide| {
+        sem.outline(ide, id).is_some_and(|o| o.current)
+    });
 }
