@@ -1,0 +1,580 @@
+{
+ "package": "NF-016",
+ "what": "terminal flood (workloads.py 'terminal': seq 1 200000 in the integrated terminal, to the marker line), native vs WebView, release builds, same machine",
+ "advisory": true,
+ "conditions": {
+  "machine": "virtual (cloud VM)",
+  "os": "Linux-6.18.44-fc-v1523-x86_64-with-glibc2.39",
+  "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+  "cpus": "4",
+  "display": "Xvfb :99 1600x1000x24, no GPU (software rendering)",
+  "scale": 1.0,
+  "refresh": "Xvfb (no vsync)",
+  "renderer_native": "default (glow on Linux, software GL)",
+  "commit": "a0ba247",
+  "native": "target/perf/release/axiom (cargo build --release -p axiom-desktop)",
+  "web": "sorite-web (npm run build; src-tauri cargo build --release)"
+ },
+ "native": [
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "terminal",
+   "ok": true,
+   "error": null,
+   "total_ms": 1483,
+   "steps": {
+    "flood": {
+     "median_ms": 290.279,
+     "p95_ms": 290.279,
+     "p99_ms": null,
+     "max_ms": 290.279,
+     "samples": 1
+    }
+   },
+   "frame_interval": {
+    "median_ms": 16.528,
+    "p95_ms": 34.679,
+    "p99_ms": null,
+    "max_ms": 35.627,
+    "samples": 17
+   },
+   "marks": {
+    "start": {
+     "pss_mib": 128.1,
+     "cpu_s": 0.24,
+     "processes": [
+      "axiom",
+      "bash"
+     ],
+     "at": 19796.246177468
+    },
+    "end": {
+     "pss_mib": 145.6,
+     "cpu_s": 0.85,
+     "processes": [
+      "axiom",
+      "bash"
+     ],
+     "at": 19797.069207446
+    }
+   },
+   "pss_mib_peak": 145.7,
+   "cpu_s": 0.61,
+   "pss_mib_end": 145.6,
+   "pss_mib_start": 128.1,
+   "run": 0,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "terminal",
+   "ok": true,
+   "error": null,
+   "total_ms": 1499,
+   "steps": {
+    "flood": {
+     "median_ms": 301.533,
+     "p95_ms": 301.533,
+     "p99_ms": null,
+     "max_ms": 301.533,
+     "samples": 1
+    }
+   },
+   "frame_interval": {
+    "median_ms": 16.233,
+    "p95_ms": 31.012,
+    "p99_ms": null,
+    "max_ms": 42.314,
+    "samples": 17
+   },
+   "marks": {
+    "start": {
+     "pss_mib": 127.9,
+     "cpu_s": 0.26,
+     "processes": [
+      "axiom",
+      "bash"
+     ],
+     "at": 19797.87005516
+    },
+    "end": {
+     "pss_mib": 145.4,
+     "cpu_s": 0.85,
+     "processes": [
+      "axiom",
+      "bash"
+     ],
+     "at": 19798.694899267
+    }
+   },
+   "pss_mib_peak": 145.7,
+   "cpu_s": 0.59,
+   "pss_mib_end": 145.4,
+   "pss_mib_start": 127.9,
+   "run": 1,
+   "app": "egui"
+  },
+  {
+   "metric": "workload",
+   "frontend": "egui",
+   "name": "terminal",
+   "ok": true,
+   "error": null,
+   "total_ms": 1464,
+   "steps": {
+    "flood": {
+     "median_ms": 274.032,
+     "p95_ms": 274.032,
+     "p99_ms": null,
+     "max_ms": 274.032,
+     "samples": 1
+    }
+   },
+   "frame_interval": {
+    "median_ms": 19.189,
+    "p95_ms": 31.338,
+    "p99_ms": null,
+    "max_ms": 33.304,
+    "samples": 14
+   },
+   "marks": {
+    "start": {
+     "pss_mib": 127.5,
+     "cpu_s": 0.24,
+     "processes": [
+      "axiom",
+      "bash"
+     ],
+     "at": 19799.492548562
+    },
+    "end": {
+     "pss_mib": 144.8,
+     "cpu_s": 0.79,
+     "processes": [
+      "axiom",
+      "bash"
+     ],
+     "at": 19800.288966454
+    }
+   },
+   "pss_mib_peak": 144.8,
+   "cpu_s": 0.55,
+   "pss_mib_end": 144.8,
+   "pss_mib_start": 127.5,
+   "run": 2,
+   "app": "egui"
+  }
+ ],
+ "web": [
+  {
+   "error": null,
+   "frame_interval": {
+    "max_ms": 17,
+    "median_ms": 7,
+    "p95_ms": 16,
+    "p99_ms": null,
+    "samples": 45
+   },
+   "frontend": "web",
+   "ipc": {
+    "arg_kib": 3,
+    "by_command": {
+     "ai_state": 2,
+     "debug_state": 1,
+     "list_folder": 2,
+     "open_terminal": 1,
+     "perf_mark": 2,
+     "save_layout": 1,
+     "selftest_report": 1,
+     "terminal_input": 2,
+     "terminal_list": 4,
+     "terminal_resize": 3,
+     "terminal_screen": 38,
+     "toolchain_managed": 3,
+     "toolchain_requirements": 3,
+     "vcs_state": 2
+    },
+    "by_event": {
+     "aiChanged": 1,
+     "changed": 4,
+     "explorerChanged": 2,
+     "tasksChanged": 2,
+     "terminalChanged": 55,
+     "terminalsChanged": 1,
+     "toolchainsChanged": 4,
+     "vcsChanged": 2
+    },
+    "calls": 64,
+    "event_kib": 2,
+    "events": 71,
+    "ms_by_command": {
+     "ai_state": 39,
+     "debug_state": 29,
+     "list_folder": 44,
+     "open_terminal": 31,
+     "perf_mark": 8,
+     "save_layout": 3,
+     "terminal_input": 24,
+     "terminal_list": 69,
+     "terminal_resize": 15,
+     "terminal_screen": 328,
+     "toolchain_managed": 50,
+     "toolchain_requirements": 51,
+     "vcs_state": 41
+    },
+    "reply_kib": 15
+   },
+   "metric": "workload",
+   "name": "terminal",
+   "ok": true,
+   "render_ms": 88,
+   "renders": {
+    "App": 43,
+    "Explorer": 43,
+    "TerminalPanel": 53
+   },
+   "steps": {
+    "flood": {
+     "max_ms": 383,
+     "median_ms": 383,
+     "p95_ms": 383,
+     "p99_ms": null,
+     "samples": 1
+    }
+   },
+   "total_ms": 1475,
+   "marks": {
+    "bundle_start": {
+     "pss_mib": 224.1,
+     "cpu_s": 0.51,
+     "processes": [
+      "sorite-web",
+      "bwrap",
+      "bwrap",
+      "WebKitWebProces",
+      "WebKitNetworkPr"
+     ],
+     "at": 20352.477547907
+    },
+    "script": {
+     "pss_mib": 232.4,
+     "cpu_s": 0.54,
+     "processes": [
+      "sorite-web",
+      "bwrap",
+      "bwrap",
+      "WebKitWebProces",
+      "WebKitNetworkPr"
+     ],
+     "at": 20352.526871168
+    },
+    "start": {
+     "pss_mib": 256.7,
+     "cpu_s": 0.82,
+     "processes": [
+      "sorite-web",
+      "bash",
+      "bwrap",
+      "bwrap",
+      "WebKitWebProces",
+      "WebKitNetworkPr"
+     ],
+     "at": 20352.777307624
+    },
+    "end": {
+     "pss_mib": 295.6,
+     "cpu_s": 1.63,
+     "processes": [
+      "sorite-web",
+      "bash",
+      "bwrap",
+      "bwrap",
+      "WebKitWebProces",
+      "WebKitNetworkPr"
+     ],
+     "at": 20353.668841255
+    }
+   },
+   "pss_mib_peak": 292.0,
+   "cpu_s": 0.81,
+   "pss_mib_end": 295.6,
+   "pss_mib_start": 256.7,
+   "run": 0,
+   "app": "web"
+  },
+  {
+   "error": null,
+   "frame_interval": {
+    "max_ms": 17,
+    "median_ms": 8,
+    "p95_ms": 17,
+    "p99_ms": null,
+    "samples": 30
+   },
+   "frontend": "web",
+   "ipc": {
+    "arg_kib": 2,
+    "by_command": {
+     "ai_state": 2,
+     "debug_state": 1,
+     "list_folder": 2,
+     "open_terminal": 1,
+     "perf_mark": 2,
+     "save_layout": 1,
+     "selftest_report": 1,
+     "terminal_input": 2,
+     "terminal_list": 4,
+     "terminal_resize": 2,
+     "terminal_screen": 18,
+     "toolchain_managed": 3,
+     "toolchain_requirements": 3,
+     "vcs_state": 3
+    },
+    "by_event": {
+     "aiChanged": 1,
+     "changed": 4,
+     "explorerChanged": 2,
+     "tasksChanged": 1,
+     "terminalChanged": 25,
+     "terminalsChanged": 1,
+     "toolchainsChanged": 4,
+     "vcsChanged": 2
+    },
+    "calls": 44,
+    "event_kib": 1,
+    "events": 40,
+    "ms_by_command": {
+     "ai_state": 35,
+     "debug_state": 29,
+     "list_folder": 37,
+     "open_terminal": 30,
+     "perf_mark": 6,
+     "save_layout": 4,
+     "terminal_input": 20,
+     "terminal_list": 62,
+     "terminal_resize": 11,
+     "terminal_screen": 236,
+     "toolchain_managed": 44,
+     "toolchain_requirements": 43,
+     "vcs_state": 52
+    },
+    "reply_kib": 12
+   },
+   "metric": "workload",
+   "name": "terminal",
+   "ok": true,
+   "render_ms": 70,
+   "renders": {
+    "App": 26,
+    "Explorer": 26,
+    "TerminalPanel": 28
+   },
+   "steps": {
+    "flood": {
+     "max_ms": 296,
+     "median_ms": 296,
+     "p95_ms": 296,
+     "p99_ms": null,
+     "samples": 1
+    }
+   },
+   "total_ms": 1409,
+   "marks": {
+    "bundle_start": {
+     "pss_mib": 234.1,
+     "cpu_s": 0.38,
+     "processes": [
+      "sorite-web",
+      "bwrap",
+      "bwrap",
+      "WebKitWebProces",
+      "WebKitNetworkPr"
+     ],
+     "at": 20354.566802928
+    },
+    "script": {
+     "pss_mib": 235.9,
+     "cpu_s": 0.41,
+     "processes": [
+      "sorite-web",
+      "bwrap",
+      "bwrap",
+      "WebKitWebProces",
+      "WebKitNetworkPr"
+     ],
+     "at": 20354.581809313
+    },
+    "start": {
+     "pss_mib": 265.1,
+     "cpu_s": 0.67,
+     "processes": [
+      "sorite-web",
+      "bash",
+      "bwrap",
+      "bwrap",
+      "WebKitWebProces",
+      "WebKitNetworkPr"
+     ],
+     "at": 20354.75794012
+    },
+    "end": {
+     "pss_mib": 285.8,
+     "cpu_s": 1.17,
+     "processes": [
+      "sorite-web",
+      "bash",
+      "bwrap",
+      "bwrap",
+      "WebKitWebProces",
+      "WebKitNetworkPr"
+     ],
+     "at": 20355.564282284
+    }
+   },
+   "pss_mib_peak": 285.8,
+   "cpu_s": 0.5,
+   "pss_mib_end": 285.8,
+   "pss_mib_start": 265.1,
+   "run": 1,
+   "app": "web"
+  },
+  {
+   "error": null,
+   "frame_interval": {
+    "max_ms": 18,
+    "median_ms": 8,
+    "p95_ms": 16,
+    "p99_ms": null,
+    "samples": 35
+   },
+   "frontend": "web",
+   "ipc": {
+    "arg_kib": 3,
+    "by_command": {
+     "ai_state": 2,
+     "debug_state": 1,
+     "list_folder": 2,
+     "open_terminal": 1,
+     "perf_mark": 2,
+     "save_layout": 1,
+     "selftest_report": 1,
+     "terminal_input": 2,
+     "terminal_list": 3,
+     "terminal_resize": 3,
+     "terminal_screen": 31,
+     "toolchain_managed": 3,
+     "toolchain_requirements": 3,
+     "vcs_state": 2
+    },
+    "by_event": {
+     "aiChanged": 1,
+     "changed": 4,
+     "explorerChanged": 1,
+     "tasksChanged": 2,
+     "terminalChanged": 37,
+     "terminalsChanged": 1,
+     "toolchainsChanged": 4,
+     "vcsChanged": 1
+    },
+    "calls": 56,
+    "event_kib": 2,
+    "events": 51,
+    "ms_by_command": {
+     "ai_state": 46,
+     "debug_state": 18,
+     "list_folder": 36,
+     "open_terminal": 21,
+     "perf_mark": 2,
+     "save_layout": 6,
+     "terminal_input": 15,
+     "terminal_list": 47,
+     "terminal_resize": 23,
+     "terminal_screen": 302,
+     "toolchain_managed": 56,
+     "toolchain_requirements": 41,
+     "vcs_state": 47
+    },
+    "reply_kib": 14
+   },
+   "metric": "workload",
+   "name": "terminal",
+   "ok": true,
+   "render_ms": 76,
+   "renders": {
+    "App": 35,
+    "Explorer": 35,
+    "TerminalPanel": 42
+   },
+   "steps": {
+    "flood": {
+     "max_ms": 326,
+     "median_ms": 326,
+     "p95_ms": 326,
+     "p99_ms": null,
+     "samples": 1
+    }
+   },
+   "total_ms": 1431,
+   "marks": {
+    "bundle_start": {
+     "pss_mib": 232.5,
+     "cpu_s": 0.41,
+     "processes": [
+      "sorite-web",
+      "bwrap",
+      "bwrap",
+      "WebKitWebProces",
+      "WebKitNetworkPr"
+     ],
+     "at": 20356.492735294
+    },
+    "script": {
+     "pss_mib": 235.6,
+     "cpu_s": 0.44,
+     "processes": [
+      "sorite-web",
+      "bwrap",
+      "bwrap",
+      "WebKitWebProces",
+      "WebKitNetworkPr"
+     ],
+     "at": 20356.512380066
+    },
+    "start": {
+     "pss_mib": 264.6,
+     "cpu_s": 0.7,
+     "processes": [
+      "sorite-web",
+      "bash",
+      "bwrap",
+      "bwrap",
+      "WebKitWebProces",
+      "WebKitNetworkPr"
+     ],
+     "at": 20356.674210973
+    },
+    "end": {
+     "pss_mib": 293.0,
+     "cpu_s": 1.35,
+     "processes": [
+      "sorite-web",
+      "bash",
+      "bwrap",
+      "bwrap",
+      "WebKitWebProces",
+      "WebKitNetworkPr"
+     ],
+     "at": 20357.50060383
+    }
+   },
+   "pss_mib_peak": 290.6,
+   "cpu_s": 0.65,
+   "pss_mib_end": 293.0,
+   "pss_mib_start": 264.6,
+   "run": 2,
+   "app": "web"
+  }
+ ]
+}

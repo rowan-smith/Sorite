@@ -15,7 +15,8 @@ Tasks run the project's own tools (Cargo, `dotnet`, Python) in a [trusted folder
 | Run the toolbar's selected task (native workbench) | **Ctrl+F5**, or **Run** on the [toolbar](./toolbar.md) (pick the task in its run configuration selector) |
 | Pick any task | **Run Task…** in the command palette (**Ctrl+Shift+P**; Search Everywhere's Actions in the native workbench) |
 | See tasks, output and results | **Ctrl+Shift+U** (Tasks panel; the Run tool window in the native workbench) |
-| Stop a run | **Cancel** in the Tasks panel, or **Ctrl+F2** in the native workbench (the whole process tree stops) |
+| Stop a run | **Cancel** in the Tasks panel (**Stop Task** in the native Run window), or **Ctrl+F2** in the native workbench (the whole process tree stops) |
+| Run the shown run's task again (native workbench) | **Run Task Again** in the Run window |
 
 In a folder with several projects, Build and Test pick the task of the innermost project that contains the active file; with no file open they use the first one listed.
 
@@ -27,6 +28,8 @@ The Tasks panel shows each run with four tabs: **Output**, **Errors**, **Problem
 - **Tests** lists each test as PASS, FAIL or SKIP with its message. Click a failure to open the test.
 - Results come only from what the tool printed. Anything Sorite could not read is listed as unreadable, never guessed.
 
+In the native workbench the output is drawn like the editor: select text with the mouse, copy with **Ctrl+C**, and **Ctrl+click** a `path:line` to open it (relative paths are under the open folder) or a web address to open it in the browser. The view follows new output until you scroll up, and follows again once you scroll back to the end. A run's start and outcome appear in [notifications](./notifications.md).
+
 ## Choose a Python interpreter
 
 Select a Python task in the Tasks panel, then pick an interpreter in **Use:**. Sorite offers `.venv`, `venv` and `env` folders in and above the project, and `python3` on `PATH`. It does not create environments or install packages: make the environment yourself (`python3 -m venv .venv`) and install pytest and debugpy into it.
@@ -35,4 +38,4 @@ The .NET SDK follows the project's `global.json`. Rust uses the toolchain `rustu
 
 ## Your own commands
 
-**+ Command…** in the Tasks panel adds a program with arguments (one per line, no shell), a folder and environment variables. See [tasks and terminal](../architecture/tasks.md) for the safety rules and limits.
+**+ Command…** in the Tasks panel (**New Command…** in the native Run window) adds a program with arguments (one per line, no shell), a folder and environment variables. See [tasks and terminal](../architecture/tasks.md) for the safety rules and limits.

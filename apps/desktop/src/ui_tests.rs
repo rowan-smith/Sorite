@@ -1547,6 +1547,60 @@ fn the_terminal_shows_colours_and_opens_file_links() {
     });
 }
 
+/// The terminal's picture in both themes as a scene summary (cells and
+/// colours, font-independent): the program's colours and attributes as
+/// the editor view draws them. After an intended change:
+/// `UPDATE_SNAPSHOTS=1 xvfb-run -a cargo test -p axiom-desktop the_terminal_scene`.
+#[cfg(unix)]
+#[test]
+fn the_terminal_scene_in_both_themes() {
+    for theme in ["dark", "light"] {
+        let f = fixture();
+        fs::create_dir_all(&f.config).unwrap();
+        fs::write(
+            f.config.join("settings.toml"),
+            format!("theme = \"builtin.{theme}\"\n"),
+        )
+        .unwrap();
+        let mut h = launch(&f);
+        h.state_mut().ide.set_workspace_trust(true).unwrap();
+        h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Backtick);
+        frames(&mut h, 2);
+        let (id, _) = h.state().ide.terminals()[0].clone();
+        h.get_by_label_contains("Terminal: ").click();
+        frames(&mut h, 2);
+        // The screen holds only the program's output: no prompt.
+        h.event(egui::Event::Text(
+            r"clear; printf '\033[31mred \033[1;32mbold\033[0m \033[4munder\033[0m \033[7minv\033[0m \033[38;5;208mx256\033[0m\n'; exec sleep 600".into(),
+        ));
+        h.key_press(Key::Enter);
+        let shown = |app: &AxiomApp| {
+            let snap = app.ide.terminal(id).unwrap().snapshot();
+            snap.rows.first().is_some_and(|r| r.starts_with("red bold"))
+                && snap.rows.iter().skip(1).all(String::is_empty)
+        };
+        wait_until(&mut h, "the coloured output alone", shown);
+        frames(&mut h, 3);
+        let scene = kit::editor_scene(&h);
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("snapshots")
+            .join(format!("terminal-{theme}.scene"));
+        if std::env::var_os("UPDATE_SNAPSHOTS").is_some() {
+            fs::write(&path, &scene).unwrap();
+            continue;
+        }
+        let expected = fs::read_to_string(&path).unwrap_or_else(|e| {
+            panic!("{}: {e}; write it with UPDATE_SNAPSHOTS=1", path.display())
+        });
+        if let Err(diff) = kit::compare_scenes(&expected, &scene) {
+            panic!(
+                "the {theme} terminal differs from {}:\n{diff}",
+                path.display()
+            );
+        }
+    }
+}
+
 // ---- AI (with a local OpenAI-compatible fake provider) -------------------------
 
 /// Builds a reply's chunks from the request body.
