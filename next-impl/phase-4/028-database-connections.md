@@ -96,6 +96,6 @@ Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundati
 
 Owner decision 2026-12-11: the database interface is built here, with the feature. Until this package is delivered, database tooling appears only on the settings Experiments page as not implemented; when it is delivered, this package removes that entry or turns it into the feature's experimental switch.
 
-## Amendment 2026-12-11: appearance and icon packs (proposed)
+## Amendment 2026-12-11: appearance and icon packs
 
-Requested by the owner on 2026-12-11; applies once the owner accepts ADR 0065 (/docs/docs/adr/0065-appearance-packs-and-semantic-icons.md). Specification /docs/docs/architecture/appearance-packs.md; plan /docs/docs/roadmap/appearance-packs.md. If this package is approved, database objects publish the reserved `db.*` keys so symbol and icon packs can map them.
+Requested by the owner on 2026-12-11; ADR 0065 accepted with conditions the same day (/docs/docs/adr/0065-appearance-packs-and-semantic-icons.md). Specification /docs/docs/architecture/appearance-packs.md; order of work /docs/docs/roadmap/appearance-packs.md#4-order-of-work-in-the-queues. If this package is approved, database objects publish the `db.*` keys so packs can map them.

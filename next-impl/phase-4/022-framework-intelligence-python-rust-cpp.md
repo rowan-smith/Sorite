@@ -80,6 +80,6 @@ Python, Rust and C/C++ providers and project models.
 
 Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. User-interface parts are built natively on the unified shell. **Place: contributions through the language module.** Framework views, node kinds, run-configuration types, inspections and settings pages (under Languages and frameworks, U16) register through the contribution mechanisms; no framework-specific control or label in the shared shell (U15, U18).
 
-## Amendment 2026-12-11: appearance and icon packs (proposed)
+## Amendment 2026-12-11: appearance and icon packs
 
-Requested by the owner on 2026-12-11; applies once the owner accepts ADR 0065 (/docs/docs/adr/0065-appearance-packs-and-semantic-icons.md). Specification /docs/docs/architecture/appearance-packs.md; plan /docs/docs/roadmap/appearance-packs.md. Framework modules publish `framework.*` and role keys as in P4-020's amendment, from facts they already compute.
+Requested by the owner on 2026-12-11; ADR 0065 accepted with conditions the same day (/docs/docs/adr/0065-appearance-packs-and-semantic-icons.md). Specification /docs/docs/architecture/appearance-packs.md; order of work /docs/docs/roadmap/appearance-packs.md#4-order-of-work-in-the-queues. Framework modules publish `framework.*` keys and code roles as in P4-020's amendment, from facts they already compute.

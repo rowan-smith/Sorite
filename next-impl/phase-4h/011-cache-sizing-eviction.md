@@ -76,6 +76,6 @@ All caches in ide-core, ide-vcs, ide-languages, the index store and the frontend
 - Append a section for P4H-011 to the ledger /docs/docs/roadmap/phase-4h-validation.md: changed files, decisions, requirement-to-evidence trace, measurements with environment, limitations and unverified behaviour.
 - Update the language compatibility matrices and known limitations where this package changes them. Commit as `phase4h(011): …` and delete this file in the same commit. A blocked package keeps its file with a blocker note; stop dependent work.
 
-## Amendment 2026-12-11: appearance and icon packs (proposed)
+## Amendment 2026-12-11: appearance and icon packs
 
-Requested by the owner on 2026-12-11; applies once the owner accepts ADR 0065 (/docs/docs/adr/0065-appearance-packs-and-semantic-icons.md). Specification /docs/docs/architecture/appearance-packs.md; plan /docs/docs/roadmap/appearance-packs.md. Register the icon parse and raster caches (default 256 entries and 4 MiB, ceiling 16 MiB) with the cache sizing and eviction policy.
+Requested by the owner on 2026-12-11; ADR 0065 accepted with conditions the same day (/docs/docs/adr/0065-appearance-packs-and-semantic-icons.md). Specification /docs/docs/architecture/appearance-packs.md; order of work /docs/docs/roadmap/appearance-packs.md#4-order-of-work-in-the-queues. Register the icon caches (parsed trees 1 MiB, CPU rasters 2 MiB, GPU textures 2 MiB by default; ceilings 4, 8 and 8 MiB; 64 pending jobs) with the cache sizing and eviction policy.
