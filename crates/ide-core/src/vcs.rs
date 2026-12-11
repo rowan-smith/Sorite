@@ -432,6 +432,11 @@ impl Ide {
             .collect()
     }
 
+    /// Headers of the enabled version control providers.
+    pub(crate) fn vcs_headers(&self) -> &[ide_contracts::wire::ProviderHeader] {
+        self.vcs.registry.headers()
+    }
+
     /// Providers that were not enabled, and why.
     pub fn vcs_refused(&self) -> Vec<ide_vcs::Refusal> {
         self.vcs.registry.refused().to_vec()

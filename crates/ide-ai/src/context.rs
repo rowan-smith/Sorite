@@ -646,189 +646,17 @@ fn name_matches(pattern: &str, name: &str) -> bool {
     p[pi..].iter().all(|c| *c == '*')
 }
 
-/// Key names whose assigned literal values are replaced.
-const SECRET_KEYS: &[&str] = &[
-    "api_key",
-    "apikey",
-    "api-key",
-    "secret",
-    "password",
-    "passwd",
-    "pwd",
-    "token",
-    "access_key",
-    "private_key",
-    "client_secret",
-    "auth",
-    "credential",
-];
-
 /// Replace secret-looking values with `[REDACTED]`. Returns the text and
-/// how many values were replaced. Heuristic, and documented as such: it
-/// catches private keys, well-known token formats, bearer tokens and
-/// literal values assigned to secret-named keys.
+/// how many values were replaced. The rules are the shared ones
+/// ([`ide_process::redaction`], model-context profile); heuristic and
+/// documented as such.
 pub fn redact(text: &str) -> (String, usize) {
-    let mut count = 0;
-    let mut out = String::with_capacity(text.len());
-    let mut in_key = false;
-    for line in text.split_inclusive('\n') {
-        let ending = &line[line.trim_end_matches(['\r', '\n']).len()..];
-        let body = &line[..line.len() - ending.len()];
-        if in_key {
-            if body.contains("-----END") {
-                in_key = false;
-            }
-            continue;
-        }
-        if body.contains("-----BEGIN") && body.contains("PRIVATE KEY") {
-            out.push_str("[REDACTED PRIVATE KEY]");
-            out.push_str(ending);
-            count += 1;
-            in_key = !body.contains("-----END");
-            continue;
-        }
-        let (line, n) = redact_line(body);
-        count += n;
-        out.push_str(&line);
-        out.push_str(ending);
-    }
-    (out, count)
-}
-
-fn redact_line(line: &str) -> (String, usize) {
-    let mut count = 0;
-    // Bearer tokens.
-    let mut line = line.to_owned();
-    if let Some(at) = line.to_ascii_lowercase().find("bearer ") {
-        let start = at + "bearer ".len();
-        let end = line[start..]
-            .find(|c: char| c.is_whitespace() || c == '"' || c == '\'')
-            .map_or(line.len(), |e| start + e);
-        if end - start >= 8 {
-            line.replace_range(start..end, "[REDACTED]");
-            count += 1;
-        }
-    }
-    // Known token formats anywhere.
-    let mut rebuilt = String::with_capacity(line.len());
-    let mut word = String::new();
-    let flush = |word: &mut String, rebuilt: &mut String, count: &mut usize| {
-        if looks_like_token(word) {
-            rebuilt.push_str("[REDACTED]");
-            *count += 1;
-        } else {
-            rebuilt.push_str(word);
-        }
-        word.clear();
-    };
-    for c in line.chars() {
-        if c.is_ascii_alphanumeric() || matches!(c, '_' | '-') {
-            word.push(c);
-        } else {
-            flush(&mut word, &mut rebuilt, &mut count);
-            rebuilt.push(c);
-        }
-    }
-    flush(&mut word, &mut rebuilt, &mut count);
-    let mut line = rebuilt;
-    // `key = "value"`, `KEY=value`, `"key": "value"`.
-    let lower = line.to_ascii_lowercase();
-    if let Some(key_end) = SECRET_KEYS
-        .iter()
-        .filter_map(|k| lower.find(k).map(|at| at + k.len()))
-        .min()
-        && let Some(sep) = line[key_end..].find(['=', ':']).map(|s| key_end + s)
-        && line[key_end..sep]
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '"' | '\'' | ' ' | '\t'))
-    {
-        // A typed declaration (`PASSWORD: &str = "..."`, `token: String =
-        // ...`): the value follows the `=` after the type.
-        let mut sep = sep;
-        if line[sep..].starts_with(':') {
-            let after = &line[sep + 1..];
-            if let Some(eq) = after.find('=')
-                && !after[..eq].trim().is_empty()
-                && !after[..eq].trim_start().starts_with(['"', '\''])
-                && after[..eq].chars().all(|c| {
-                    c.is_ascii_alphanumeric()
-                        || matches!(
-                            c,
-                            ' ' | '\t' | '&' | '\'' | '<' | '>' | ':' | '_' | '[' | ']'
-                        )
-                })
-            {
-                sep += 1 + eq;
-            }
-        }
-        let value_start = sep + 1 + (line[sep + 1..].len() - line[sep + 1..].trim_start().len());
-        let rest = &line[value_start..];
-        if let Some(quote) = rest.chars().next().filter(|c| *c == '"' || *c == '\'') {
-            if let Some(close) = rest[1..].find(quote)
-                && close > 0
-                && !rest[1..1 + close].contains("[REDACTED]")
-            {
-                line.replace_range(value_start + 1..value_start + 1 + close, "[REDACTED]");
-                count += 1;
-            }
-        } else {
-            let end = rest
-                .find(|c: char| c.is_whitespace() || matches!(c, ';' | ','))
-                .unwrap_or(rest.len());
-            let value = &rest[..end];
-            let literal = value.len() >= 8
-                && !value.contains("[REDACTED]")
-                && value.chars().all(|c| {
-                    c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '/' | '+' | '=')
-                });
-            // `password = read_password()` or `token: Token` are code, not values.
-            let code = value.chars().next().is_some_and(|c| c.is_ascii_uppercase())
-                && value.chars().all(|c| c.is_ascii_alphanumeric())
-                && value.len() < 24;
-            if literal && !code {
-                line.replace_range(value_start..value_start + end, "[REDACTED]");
-                count += 1;
-            }
-        }
-    }
-    (line, count)
-}
-
-fn looks_like_token(word: &str) -> bool {
-    let alnum = |s: &str| s.chars().all(|c| c.is_ascii_alphanumeric());
-    (word.len() == 20 && word.starts_with("AKIA") && alnum(word))
-        || (word.starts_with("ghp_") || word.starts_with("gho_") || word.starts_with("ghs_"))
-            && word.len() >= 30
-        || word.starts_with("github_pat_") && word.len() >= 40
-        || word.starts_with("sk-") && word.len() >= 24
-        || word.starts_with("xox") && word.len() >= 20 && word.as_bytes().get(4) == Some(&b'-')
-        || word.starts_with("AIza") && word.len() == 39
-        || word.starts_with("glpat-") && word.len() >= 24
+    ide_process::redaction::redact(text, ide_process::redaction::Profile::ModelContext)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn redacts_keys_tokens_and_assigned_literals() {
-        let text = "let api_key = \"abc123secretvalue\";\n\
-                    AWS=AKIAABCDEFGHIJKLMNOP\n\
-                    -----BEGIN RSA PRIVATE KEY-----\nMIIEow\n-----END RSA PRIVATE KEY-----\n\
-                    Authorization: Bearer abcdefghijklmnop\n\
-                    password=hunter2hunter2\n\
-                    let token = next_token();\n\
-                    fn password(user: &User) -> Password {}\n";
-        let (out, count) = redact(text);
-        assert!(!out.contains("abc123secretvalue"), "{out}");
-        assert!(!out.contains("AKIAABCDEFGHIJKLMNOP"));
-        assert!(!out.contains("MIIEow"));
-        assert!(!out.contains("abcdefghijklmnop"));
-        assert!(!out.contains("hunter2hunter2"));
-        assert!(out.contains("next_token()"), "code is kept: {out}");
-        assert!(out.contains("-> Password"), "{out}");
-        assert_eq!(count, 5, "{out}");
-    }
 
     #[test]
     fn ignores_vcs_build_and_secret_files() {
@@ -854,22 +682,6 @@ mod tests {
         ] {
             assert_eq!(ignored_reason(path), None, "{path}");
         }
-    }
-
-    #[test]
-    fn typed_declarations_are_redacted() {
-        for line in [
-            "pub const PASSWORD: &str = \"hunter2-synthetic\";",
-            "let api_key: String = \"sk-synthetic-value\".into();",
-            "static TOKEN: &'static str = \"abc123synthetic\";",
-        ] {
-            let (out, n) = redact(line);
-            assert_eq!(n, 1, "{line} -> {out}");
-            assert!(!out.contains("synthetic"), "{out}");
-        }
-        // Code, not values.
-        assert_eq!(redact("fn token(&self) -> Token { todo!() }").1, 0);
-        assert_eq!(redact("let password: Secret = read_password();").1, 0);
     }
 
     #[test]

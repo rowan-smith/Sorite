@@ -10,9 +10,9 @@ publish.workspace = true
 
 [dependencies]
 ide-contracts.workspace = true
+ide-process = { workspace = true, features = ["outbound"] }
 serde.workspace = true
 serde_json.workspace = true
-ureq = { workspace = true, features = ["json"] }
 crossbeam-channel.workspace = true
 thiserror.workspace = true
 log.workspace = true

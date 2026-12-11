@@ -1010,6 +1010,11 @@ impl Ide {
         self.services.spawn_count()
     }
 
+    /// Headers of the registered language providers.
+    pub(crate) fn language_provider_headers(&self) -> Vec<ide_contracts::wire::ProviderHeader> {
+        self.providers.headers()
+    }
+
     /// Notices produced outside `poll` (startup, command errors).
     pub fn take_notices(&mut self) -> Vec<Notice> {
         let notices = std::mem::take(&mut self.notices);

@@ -28,6 +28,20 @@ pub use toolchains::toolchain_probes;
 #[derive(Debug, Clone, Default)]
 pub struct ProviderRegistry {
     providers: BTreeMap<ProviderId, Arc<dyn LanguageProvider>>,
+    headers: BTreeMap<ProviderId, ide_contracts::ProviderHeader>,
+}
+
+/// The registration header of a compiled-in language provider.
+pub fn provider_header(
+    provider: &dyn LanguageProvider,
+) -> Result<ide_contracts::ProviderHeader, ide_contracts::ContractError> {
+    Ok(ide_contracts::ProviderHeader {
+        id: ide_contracts::QualifiedId::parse(provider.id().as_str())?,
+        contract: ide_contracts::ContractId::parse(PROVIDER_CONTRACT_ID)?,
+        version: provider.contract(),
+        origin: ide_contracts::Origin::BuiltIn,
+        target: ide_contracts::ExecutionTarget::Local,
+    })
 }
 
 impl ProviderRegistry {
@@ -41,7 +55,8 @@ impl ProviderRegistry {
     }
 
     /// Add a provider. Host code only (tests register fakes); manifests
-    /// cannot call this.
+    /// cannot call this. A provider written for another contract version
+    /// is refused with [`ProviderError::Contract`].
     pub fn register(&mut self, provider: Arc<dyn LanguageProvider>) -> Result<(), ProviderError> {
         let id = provider.id().clone();
         if self.providers.contains_key(&id) {
@@ -49,8 +64,20 @@ impl ProviderRegistry {
                 "provider `{id}` is already registered"
             )));
         }
+        let contract = ide_contracts::ContractId::parse(PROVIDER_CONTRACT_ID)
+            .map_err(ProviderError::Contract)?;
+        let header = provider_header(provider.as_ref()).map_err(ProviderError::Contract)?;
+        header
+            .admit(&contract, PROVIDER_CONTRACT)
+            .map_err(ProviderError::Contract)?;
+        self.headers.insert(id.clone(), header);
         self.providers.insert(id, provider);
         Ok(())
+    }
+
+    /// The header of every registered provider, in id order.
+    pub fn headers(&self) -> Vec<ide_contracts::ProviderHeader> {
+        self.headers.values().cloned().collect()
     }
 
     pub fn get(&self, id: &ProviderId) -> Option<&Arc<dyn LanguageProvider>> {

@@ -15,7 +15,7 @@ ide-languages.workspace = true
 ide-schemas.workspace = true
 ide-toolchains.workspace = true
 serde_json.workspace = true
-ide-process.workspace = true
+ide-process = { workspace = true, features = ["outbound"] }
 ide-vcs.workspace = true
 ide-terminal.workspace = true
 ide-debug.workspace = true

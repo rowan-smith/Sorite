@@ -53,6 +53,19 @@ exceptions = [
 multiple-versions = "warn"
 wildcards = "deny"
 allow-wildcard-paths = true
+# One outbound HTTP client (PF-012, ADR 0053): Sorite's own requests go
+# through `ide_process::outbound` (ureq). Tauri itself depends on reqwest
+# and hyper; they are allowed only as Tauri's dependencies, never as ours.
+deny = [
+    { crate = "reqwest", wrappers = ["tauri"] },
+    { crate = "hyper-util", wrappers = ["reqwest"] },
+    { crate = "hyper", wrappers = ["hyper-util", "reqwest"] },
+    { crate = "isahc" },
+    { crate = "attohttpc" },
+    { crate = "minreq" },
+    { crate = "curl" },
+    { crate = "surf" },
+]
 
 [sources]
 unknown-registry = "deny"

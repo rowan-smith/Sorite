@@ -1,6 +1,7 @@
 //! Explicit, bounded schema downloads.
 //!
 //! Called only when the user asks (the host confirms natively first).
+//! Requests go through the one outbound client (`ide_process::outbound`).
 //! Policy, shared with AI endpoints: HTTPS, or plain HTTP to a loopback
 //! host; no credentials in URLs; private and link-local addresses refused
 //! (the host name is resolved and checked before connecting); redirects
@@ -10,11 +11,12 @@
 //! a cache folder, one file per URL, written atomically.
 
 use std::io::Read;
-use std::net::{IpAddr, ToSocketAddrs};
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use ide_process::outbound;
 use serde_json::Value;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,104 +71,32 @@ pub struct CheckedUrl {
     pub loopback: bool,
 }
 
-/// Check a schema URL against the policy (without resolving names).
+/// Check a schema URL against the policy (without resolving names): the
+/// outbound client's scheme and credential rules, loopback HTTP allowed,
+/// private addresses refused.
 pub fn check_url(url: &str) -> Result<CheckedUrl, FetchError> {
-    let refuse = |why: &str| Err(FetchError::Refused(why.to_owned()));
     let url = url.trim().split('#').next().unwrap_or("").to_owned();
-    let Some((scheme, rest)) = url.split_once("://") else {
-        return refuse("not an http(s) URL");
-    };
-    let authority = rest.split(['/', '?']).next().unwrap_or("");
-    if authority.contains('@') {
-        return refuse("URLs with credentials are not used");
-    }
-    let host = host_of(authority);
-    if host.is_empty() {
-        return refuse("no host");
-    }
-    let loopback = host.eq_ignore_ascii_case("localhost")
-        || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback());
-    match scheme.to_ascii_lowercase().as_str() {
-        "https" => {}
-        "http" if loopback => {}
-        "http" => return refuse("plain HTTP is only used for a local (loopback) server"),
-        _ => return refuse("only https:// is used"),
-    }
-    if let Ok(ip) = host.parse::<IpAddr>()
-        && !loopback
-        && is_private(ip)
+    let destination =
+        outbound::check_destination(&url, true).map_err(|e| FetchError::Refused(refusal(e)))?;
+    if let Ok(ip) = destination.host.parse::<IpAddr>()
+        && !destination.loopback
+        && outbound::is_private(ip)
     {
-        return refuse("private network addresses are not used");
+        return Err(FetchError::Refused(
+            "private network addresses are not used".into(),
+        ));
     }
-    Ok(CheckedUrl { url, loopback })
+    Ok(CheckedUrl {
+        url,
+        loopback: destination.loopback,
+    })
 }
 
-fn host_of(authority: &str) -> &str {
-    if let Some(rest) = authority.strip_prefix('[') {
-        return rest.split(']').next().unwrap_or("");
+fn refusal(e: outbound::OutboundError) -> String {
+    match e {
+        outbound::OutboundError::Refused(why) => why,
+        other => other.to_string(),
     }
-    authority.split(':').next().unwrap_or("")
-}
-
-fn port_of(authority: &str, https: bool) -> u16 {
-    let after = match authority.strip_prefix('[') {
-        Some(rest) => rest.split_once("]:").map(|(_, p)| p),
-        None => authority.split_once(':').map(|(_, p)| p),
-    };
-    after
-        .and_then(|p| p.parse().ok())
-        .unwrap_or(if https { 443 } else { 80 })
-}
-
-fn is_private(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => {
-            v4.is_private()
-                || v4.is_link_local()
-                || v4.is_unspecified()
-                || v4.is_broadcast()
-                || v4.octets()[0] == 100 && (v4.octets()[1] & 0xc0) == 64
-        }
-        IpAddr::V6(v6) => {
-            let first = v6.segments()[0];
-            v6.is_unspecified()
-                || (first & 0xfe00) == 0xfc00
-                || (first & 0xffc0) == 0xfe80
-                || v6
-                    .to_ipv4_mapped()
-                    .is_some_and(|v4| is_private(IpAddr::V4(v4)))
-        }
-    }
-}
-
-/// Resolve the host and refuse private destinations (loopback URLs are
-/// allowed only when they are loopback all the way).
-fn check_resolved(checked: &CheckedUrl) -> Result<(), FetchError> {
-    let rest = checked.url.split_once("://").map_or("", |(_, r)| r);
-    let authority = rest.split(['/', '?']).next().unwrap_or("");
-    let host = host_of(authority);
-    let port = port_of(authority, checked.url.starts_with("https"));
-    let addresses: Vec<IpAddr> = (host, port)
-        .to_socket_addrs()
-        .map_err(|e| FetchError::Network(e.to_string()))?
-        .map(|a| a.ip())
-        .collect();
-    if addresses.is_empty() {
-        return Err(FetchError::Network(format!("{host} has no address")));
-    }
-    for ip in addresses {
-        if checked.loopback && !ip.is_loopback() {
-            return Err(FetchError::Refused(
-                "a local name resolved to a remote address".into(),
-            ));
-        }
-        if !checked.loopback && (ip.is_loopback() || is_private(ip)) {
-            return Err(FetchError::Refused(
-                "the name resolves to a private or local address".into(),
-            ));
-        }
-    }
-    Ok(())
 }
 
 /// The cache file of a URL (a stable FNV-1a hash of the URL).
@@ -243,33 +173,35 @@ fn get_json(
     limits: FetchLimits,
     cancel: &AtomicBool,
 ) -> Result<(String, Value), FetchError> {
-    let mut current = check_url(url)?;
+    let current = check_url(url)?;
+    let mut request =
+        outbound::Request::get(outbound::Purpose::SchemaDownload, "schemas", &current.url)
+            .loopback_http(true)
+            .public_only(true)
+            .header("Accept", "application/schema+json, application/json")
+            .timeouts(outbound::Timeouts {
+                global: Some(limits.timeout),
+                ..outbound::Timeouts::default()
+            });
     for _ in 0..=limits.max_redirects {
         if cancel.load(Ordering::SeqCst) {
             return Err(FetchError::Cancelled);
         }
-        check_resolved(&current)?;
-        let agent = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .max_redirects(0)
-            .https_only(!current.loopback)
-            .timeout_global(Some(limits.timeout))
-            .build()
-            .new_agent();
-        let response = agent
-            .get(&current.url)
-            .header("Accept", "application/schema+json, application/json")
-            .call()
-            .map_err(|e| FetchError::Network(e.to_string()))?;
-        let status = response.status().as_u16();
+        let response = outbound::prepare(request.clone())
+            .and_then(|call| call.send(None))
+            .map_err(|e| match e {
+                outbound::OutboundError::Refused(why) => FetchError::Refused(why),
+                other => FetchError::Network(other.to_string()),
+            })?;
+        let status = response.status();
         if (300..400).contains(&status) {
             let location = response
-                .headers()
-                .get("location")
-                .and_then(|v| v.to_str().ok())
-                .ok_or(FetchError::Status(status))?;
-            let target = ide_languages::structured::schema::join_url(&current.url, location);
-            current = check_url(&target)?;
+                .location()
+                .ok_or(FetchError::Status(status))?
+                .to_owned();
+            let target = ide_languages::structured::schema::join_url(request.url(), &location);
+            check_url(&target)?;
+            request = request.redirected(&target);
             continue;
         }
         if status != 200 {
@@ -277,7 +209,6 @@ fn get_json(
         }
         let mut body = Vec::new();
         response
-            .into_body()
             .into_reader()
             .take(limits.max_bytes as u64 + 1)
             .read_to_end(&mut body)
@@ -290,7 +221,7 @@ fn get_json(
         if !value.is_object() && !value.is_boolean() {
             return Err(FetchError::NotJson("not an object".into()));
         }
-        return Ok((current.url, value));
+        return Ok((request.url().to_owned(), value));
     }
     Err(FetchError::Refused("too many redirects".into()))
 }

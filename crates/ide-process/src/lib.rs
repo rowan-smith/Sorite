@@ -26,8 +26,11 @@
 //! check workspace trust before calling [`Supervisor::spawn`].
 
 pub mod framing;
+#[cfg(feature = "outbound")]
+pub mod outbound;
 mod output;
 mod platform;
+pub mod redaction;
 pub mod session;
 mod stats;
 pub mod supervision;
@@ -42,7 +45,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 pub use ide_contracts::wire::ExecutionTarget;
-pub use output::redact;
+/// Redact one line of process output for a log ([`redaction::Profile::Log`]).
+pub use redaction::redact_log_line as redact;
 pub use stats::{LaunchStats, ProviderCounts, launch_stats};
 pub use supervision::{Decision, ServicePolicy, Stop, Supervision};
 

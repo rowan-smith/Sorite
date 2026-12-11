@@ -26,6 +26,16 @@ ide-contracts.workspace = true
 regex.workspace = true
 thiserror.workspace = true
 log.workspace = true
+# The one outbound HTTP client (PF-012), only for crates that make
+# requests: AI providers, schema downloads, toolchain downloads.
+ureq = { workspace = true, optional = true }
+
+[features]
+outbound = ["dep:ureq"]
+
+[dev-dependencies]
+# The crate's own integration tests exercise the outbound client.
+ide-process = { path = ".", features = ["outbound"] }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, features = ["process"] }

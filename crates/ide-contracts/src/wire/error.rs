@@ -40,6 +40,14 @@ pub enum ContractError {
     Failed {
         reason: String,
     },
+    /// A provider registration names a contract or version this build does
+    /// not implement (PF-011).
+    Version {
+        provider: String,
+        contract: String,
+        offered: super::ContractVersion,
+        implemented: super::ContractVersion,
+    },
 }
 
 impl ContractError {
@@ -78,6 +86,15 @@ impl fmt::Display for ContractError {
             Self::Disconnected => f.write_str("the workspace host is not connected"),
             Self::Interrupted => f.write_str("the connection was lost while the operation ran"),
             Self::Failed { reason } => f.write_str(reason),
+            Self::Version {
+                provider,
+                contract,
+                offered,
+                implemented,
+            } => write!(
+                f,
+                "{provider} needs {contract} version {offered}; this build implements version {implemented}"
+            ),
         }
     }
 }
