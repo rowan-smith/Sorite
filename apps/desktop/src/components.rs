@@ -957,3 +957,94 @@ pub fn grid(
             }
         });
 }
+
+/// What a tree row asks for after a frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TreeKey {
+    Up,
+    Down,
+    Left,
+    Right,
+    Enter,
+}
+
+/// A row of a tree tool window (Search, Problems): one row high, the
+/// selected and hovered looks, the focus ring, a tree item to a screen
+/// reader (level, expanded, selected). Only the tab stop (the selected
+/// row, else the first) takes focus with Tab; arrows and Enter on the
+/// focused row come back as a [`TreeKey`].
+pub struct TreeRow {
+    pub response: egui::Response,
+    pub rect: egui::Rect,
+    pub key: Option<TreeKey>,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn tree_row(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    height: f32,
+    name: &str,
+    level: usize,
+    expanded: Option<bool>,
+    selected: bool,
+    tab_stop: bool,
+) -> TreeRow {
+    let t = style::tokens(ui.ctx());
+    let c = style::colors(ui.ctx());
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), height), Sense::hover());
+    let response = ui.interact(
+        rect,
+        id,
+        if tab_stop {
+            Sense::click() | Sense::FOCUSABLE
+        } else {
+            Sense::CLICK
+        },
+    );
+    response.widget_info(|| WidgetInfo::labeled(Role::TreeItem, true, name));
+    ui.ctx().accesskit_node_builder(response.id, |b| {
+        b.set_level(level);
+        if let Some(e) = expanded {
+            b.set_expanded(e);
+        }
+        b.set_selected(selected);
+    });
+    if selected {
+        ui.painter().rect_filled(rect, 0.0, c.selection);
+    } else if response.hovered() {
+        ui.painter().rect_filled(rect, 0.0, c.hover);
+    }
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            rect.shrink(t.shape.border),
+            0.0,
+            ui.visuals().selection.stroke,
+            egui::StrokeKind::Inside,
+        );
+    }
+    if response.clicked() {
+        response.request_focus();
+    }
+    let mut key = None;
+    if response.has_focus() {
+        keep_keys(ui, response.id, false);
+        let keys = [
+            (Key::ArrowDown, TreeKey::Down),
+            (Key::ArrowUp, TreeKey::Up),
+            (Key::ArrowRight, TreeKey::Right),
+            (Key::ArrowLeft, TreeKey::Left),
+            (Key::Enter, TreeKey::Enter),
+        ];
+        key = ui.input_mut(|input| {
+            keys.iter()
+                .find_map(|(k, nav)| input.consume_key(Modifiers::NONE, *k).then_some(*nav))
+        });
+    }
+    TreeRow {
+        response,
+        rect,
+        key,
+    }
+}

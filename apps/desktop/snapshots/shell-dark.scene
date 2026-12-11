@@ -45,13 +45,13 @@ Tab "References"
 Tab "Output"
 Button "Close panel"
 Button "Problems view actions"
-Label "Problems"
-  TextRun "Problems"
-Label "0 errors, 0 warnings, 0 other"
-  TextRun "0 errors, 0 warnings, 0 other"
-Button "×"
-Label "No problems reported by language servers."
-  TextRun "No problems reported by language servers."
+Button "Show errors"
+Button "Show warnings"
+Button "Show information and hints"
+ComboBox "Group problems"
+SearchInput "Filter problems"
+Status "No problems. Language servers run only in a trusted folder."
+  TextRun "No problems. Language servers run only in a trusted folder."
 Splitter "Resize Problems"
 Label "Restricted mode: files are editable, but language servers and other tools that can run code from this folder are off."
   TextRun "Restricted mode: files are editable, but language servers and other tools that can run code from this folder are off."
@@ -76,6 +76,7 @@ MultilineTextInput "Editor: main.rs"
 40 44 260 736 #1c2027ff
 48 176 244 24 #273953ff
 300 552 944 228 #1c2027ff
+652 604 584 24 #161920ff
 300 44 944 504 #171a20ff
 308 52 792 40 #3a3732ff
 308 96 928 36 #1c2027ff
