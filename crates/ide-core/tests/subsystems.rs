@@ -252,7 +252,7 @@ fn ide_gains_no_field_outside_the_allow_list() {
 const SUBSYSTEMS: &[(&str, &[&str])] = &[
     ("tasks", &["tasks.rs"]),
     ("terminals", &["terminals.rs"]),
-    ("artifacts", &["artifacts.rs"]),
+    ("artifacts", &["artifacts.rs", "artifact_listings.rs"]),
     (
         "vcs",
         &[

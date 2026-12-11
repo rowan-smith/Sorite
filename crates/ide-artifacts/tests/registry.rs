@@ -131,8 +131,17 @@ fn results_out_of_bounds_are_refused() {
             .collect(),
         unmapped: None,
         truncated: false,
+        addresses: Vec::new(),
     };
     assert!(doc("a\nb\n", &[1, 2]).check(&limits).is_ok());
+    // Addresses must name lines of the document, in order.
+    let mut addressed = doc("a\nb\n", &[]);
+    addressed.addresses = vec![(1, 0x10), (2, 0x14)];
+    assert!(addressed.check(&limits).is_ok());
+    addressed.addresses = vec![(2, 0x10), (1, 0x14)];
+    assert!(addressed.check(&limits).is_err());
+    addressed.addresses = vec![(3, 0x10)];
+    assert!(addressed.check(&limits).is_err());
     assert!(doc("01234567890", &[]).check(&limits).is_err(), "too long");
     assert!(
         doc("a\nb\n", &[2, 1]).check(&limits).is_err(),

@@ -12,7 +12,7 @@ Sorite can open a compiled artifact, such as a JAR, a NuGet package, a Python wh
 - navigation from a line or a symbol to another virtual document or to a source file in the workspace;
 - a comparison of two versions.
 
-Phase 3 021 built the shared machinery and the archive inspector. Phase 3 022 added the [.NET assembly inspector](#net-assemblies) (IL, PDB source lines and decompiled C#), and 023 the [Java class inspector](#java-classes-and-jars) (bytecode, line tables and decompiled Java). Other inspectors plug into the same contract.
+Phase 3 021 built the shared machinery and the archive inspector. Phase 3 022 added the [.NET assembly inspector](#net-assemblies) (IL, PDB source lines and decompiled C#), and 023 the [Java class inspector](#java-classes-and-jars) (bytecode, line tables and decompiled Java). 024 added the [native binary inspector](#native-binaries) (disassembly with DWARF source lines) and [compiler listings](#compiler-listings) (assembly, LLVM IR and Rust MIR made from a source file). 025 added [Python bytecode](#python-bytecode) and [generated JavaScript](#generated-javascript-and-source-maps) with its source map. Other inspectors and listing providers plug into the same contracts.
 
 :::warning Inspected files are untrusted
 An artifact can be damaged or built to attack the reader: a zip bomb, `../` paths, millions of entries, nested archives, huge members. Sorite reads it as data within fixed limits. Nothing it inspects is executed, loaded as a library or imported. The one exception to "nothing runs" is an optional external tool, such as a decompiler. It runs on a private copy, under supervision, only in trusted folders (see [External tools](#external-tools)).
@@ -28,15 +28,19 @@ flowchart LR
   Reg --> Archive["built-in archive inspector"]
   Reg --> Assembly[".NET assembly inspector<br/>(sorite.csharp)"]
   Reg --> Class["Java class inspector<br/>(sorite.java)"]
+  Reg --> Native["built-in native inspector"]
+  Reg --> Gen["generated JavaScript<br/>(sorite.javascript)"]
   Reg --> Other["other registered inspectors"]
   Core -- "tool documents" --> Tool["external tool<br/>(supervised, private copy)"]
+  Core -- "listings" --> LP["listing providers<br/>(compiler, sorite.python)"]
+  LP -. "plan" .-> Compiler["compiler or interpreter<br/>(trusted, output to stdout)"]
   Core -- "Invalidation::Artifacts" --> UI
 ```
 
 - **`ide-artifacts`** holds the contract (`ArtifactProvider`: `sniff`, `inspect`, `document`), the limits, the bounded ZIP reader, the archive inspector, search and compare. It never reads files.
 - **The `artifacts` subsystem** in `ide-core` owns the registry, the open artifacts, their documents and a cache. It reads the file itself, checks access and runs providers in the background.
 
-A provider is admitted through `ProviderHeader::admit` like every other contract (ADR 0051). The first provider whose `sniff` accepts the first 512 bytes reads the artifact. The bundled language modules' inspectors are asked first, then the generic archive inspector, then any other registered ones. So a JAR goes to the Java inspector, which also shows the archive's members. Built-in inspectors register through the same path, `Ide::register_artifact_provider`, that tests use for synthetic ones. A bundled language module contributes its inspectors under its own id (`ide_languages::provider::bundled_artifact_providers`), so the .NET inspector is `sorite.csharp/assembly` and the Java one `sorite.java/bytecode`.
+A provider is admitted through `ProviderHeader::admit` like every other contract (ADR 0051). The first provider whose `sniff` accepts the first 512 bytes reads the artifact. The bundled language modules' inspectors are asked first, then the generic archive inspector, then the native inspector, then any other registered ones. So a JAR goes to the Java inspector, which also shows the archive's members. Built-in inspectors register through the same path, `Ide::register_artifact_provider`, that tests use for synthetic ones. A bundled language module contributes its inspectors under its own id (`ide_languages::provider::bundled_artifact_providers`), so the .NET inspector is `sorite.csharp/assembly` and the Java one `sorite.java/bytecode`.
 
 A provider can also name **companion files** (`ArtifactProvider::companions`), such as the `.pdb` beside a `.dll`. The core reads the ones that exist, bare names in the same folder only, at most 4, under the same rules and limits as the artifact. Their bytes count as part of the artifact's content, so a new `.pdb` beside the same `.dll` is new content.
 
@@ -111,19 +115,84 @@ The document has the provenance the inspector gave it (decompiled) and no line m
 - **Metadata and symbols.** Each class has its kind (class, interface, enum, record, annotation), Java version, fields with types and methods with signatures. Classes and methods are searchable symbols (`com.acme.shop.Cart.add`), and nested classes are written with a dot.
 - **Bytecode documents** (`bytecode/<member>`, disassembled), one per class. Each method has its header, `max_stack` and `max_locals`, its local variables with their ranges, and every instruction at its offset. Operands are resolved through the constant pool (`getfield com/acme/shop/Cart.total:I`, `ldc "text"`), branch targets are shown as offsets, and the exception table is listed with the caught class, or `any (finally)`. A test compares every instruction with the JDK's `javap`.
 - **Source lines.** The line table maps instructions to lines of the source the compiler recorded (package folder plus `SourceFile`, such as `com/acme/shop/Cart.java`). When the JAR carries that source, as a sources JAR does, lines map to that member's document instead. Source anchors give the way back. A class compiled without debug data (`-g:none`) shows its bytecode unmapped, with the reason.
-- **Decompiled Java** (`java/<member>`, for outer classes; nested classes are decompiled inside them) comes from [Vineflower](https://vineflower.org/) (Apache-2.0), run as an [external tool](#external-tools). It is found as a `vineflower` command: one from a package manager, or a script on PATH that runs `java -jar vineflower.jar "$@"`. For a JAR, Sorite passes `--only=<class path>`, so only that class and its nested classes are printed.
+- **Decompiled Java** (`java/<member>`, for outer classes; nested classes are decompiled inside them) comes from [Vineflower](https://vineflower.org/) (Apache-2.0), run as an [external tool](#external-tools). It is found as a `vineflower` command: one from a package manager, or a script on PATH that runs `"$JAVA_HOME/bin/java" -jar vineflower.jar "$@"`. Tools run with a minimal environment that keeps `JAVA_` variables, so a script should find Java through `JAVA_HOME` rather than `PATH`. For a JAR, Sorite passes `--only=<class path>`, so only that class and its nested classes are printed.
 
 **Choice of tools.** Sorite does not implement a decompiler. Of the maintained open-source Java decompilers, Vineflower (a Fernflower fork, Apache-2.0) follows current Java versions. CFR (MIT) has had no release since 2021. Procyon (Apache-2.0) is updated rarely. JD-Core is GPL. No Rust crate covers class files with the bounds an inspector needs, and the class file format is small, so Sorite reads it itself.
+
+## Native binaries
+
+The built-in native inspector (`sorite.artifacts/native`, crate `ide-artifacts-native`) reads ELF, PE/COFF and Mach-O executables, shared libraries and object files, and static libraries (`.a`, `.lib`, `.rlib`; at most 512 members). It parses them with the `object` crate. Nothing is loaded or run.
+
+- **Metadata.** Format, architecture, kind (executable, library, object), endianness, entry point and whether debug information is present; the sections with their addresses and sizes.
+- **Functions** are the symbols (demangled Rust and C++ names), then the dynamic symbols. A stripped binary has neither, so each executable section is listed as a whole, with a note that it is stripped.
+- **Assembly documents** (`asm/<section>/<address>`, disassembled), one per function, at most 1 MiB of code each. Every line has the address, the bytes and the instruction, decoded by `iced-x86` for x86 and x86-64 (Intel syntax) and by `yaxpeax-arm` for AArch64. Other architectures (RISC-V, for example) show `.byte` lines and say so. A test compares every instruction with `llvm-objdump`.
+- **Source lines.** For linked executables and libraries, DWARF line tables (`gimli` and `addr2line`) map each instruction to its source line, and source anchors map back. Relocatable objects are shown without lines, because their addresses are not final. A binary without DWARF is shown unmapped, with the reason.
+- **Debugger addresses.** The inspection lists each function's address range. `Ide::artifact_address(id, address)` gives the document and line that show an address, so a debugger's current instruction (its address minus the module's load bias) can be shown in the artifact's view.
+
+**Choice of tools.** `object`, `gimli` and `addr2line` are the standard Rust readers for these formats, maintained by the gimli-rs project and used by the Rust standard library's backtraces. `iced-x86` is a complete, maintained x86 decoder; `yaxpeax-arm` covers AArch64. Each is used with default features off and is safe Rust in the paths Sorite calls. Native machine code is never decompiled to source.
+
+## Compiler listings
+
+Listings come from **listing providers** (`ide_artifacts::ListingProvider`), so the language knowledge stays in the language modules and the core stays generic. A provider says which listings a file can have (`kinds`), how to ask a tool for one (`plan`: tool id and arguments, best first), and how to read the tool's output (`read`). It never runs anything or reads files: the host resolves the tool, checks trust, reads the nearest context files the provider names (such as `Cargo.toml`, at most 4), runs the tool and keeps the result. The built-in provider `sorite.artifacts/compiler` covers Rust, C and C++; `sorite.python/bytecode` covers Python.
+
+A listing is what a compiler makes of one source file: assembly, LLVM IR or Rust MIR, in a debug (`-O0`, full debug information) or release (`-O2`/`opt-level=3`, line tables) profile. `Ide::generate_listing(source, request)` makes one and opens it like an artifact, with one document (`listing`), the functions as symbols and source anchors. So search, navigation in both directions, staleness and cancelling work the same as for an artifact.
+
+```mermaid
+sequenceDiagram
+  participant UI as Frontend
+  participant Core as artifacts subsystem
+  participant C as rustc / clang / gcc
+  UI->>Core: generate_listing(file, kind, profile)
+  Core->>Core: trust? compiler resolved?
+  Core->>C: compile, listing to stdout (private working folder)
+  C-->>Core: assembly / IR / MIR
+  Core-->>UI: Invalidation::Artifacts (listing ready)
+```
+
+- **Explicit and trusted.** Making a listing runs the compiler, so it needs the folder's `WorkspaceExecution` trust, like a task. The compiler is found by the toolchain service (`rustc`, then `clang` or `gcc`). When several fit equally well, none is picked until the person selects one (for example with a tool override).
+- **Nothing else is written.** The compiler reads the source where it is and writes only the listing, to its standard output. It works in a private temporary folder and runs supervised, within 60 s, the document size limit and the cancel token. Nothing compiled is run.
+- **Rust** files are compiled alone with `rustc` (one codegen unit). The edition comes from the nearest `Cargo.toml` (otherwise 2021), and the file is a binary crate when it has `fn main(`, otherwise a library. **C and C++** use `clang`, or `gcc` for assembly. GCC writes no LLVM IR, and only Rust has MIR.
+- **Source lines** come from the compiler's own markers: `.file` and `.loc` directives in assembly (DWARF), `.cv_file` and `.cv_loc` for MSVC targets (CodeView), and `!dbg` locations in LLVM IR. MIR has none.
+- **Debug against release.** `Ide::compare_listings(before, after)` lists the functions whose instruction counts differ, and the ones present in only one listing (inlined or removed).
+
+## Python bytecode
+
+`ide-lang-python` contributes the listing provider `sorite.python/bytecode` for `.py`, `.pyw` and `.pyc` files. The selected interpreter lists its own bytecode, so the opcodes are right for its version and implementation:
+
+- It runs as `python -I -S -B -c <script> <file>`: isolated (no environment variables, user site or script folder on the path), without `site`, and writing no `.pyc`. Its working folder is private and temporary.
+- The script **compiles** the source with `compile()`. Nothing is imported and no module code runs; a test proves it with a module that imports a missing module and writes a sentinel file at import time.
+- A **`.pyc`** is read with `marshal` only when its magic number is the interpreter's own. Another version's file is refused with both versions named, and Python older than 3.8 is refused.
+- The listing has every code object (module, classes, functions, nested functions) with its flags, arguments, locals, stack size, constants, names and variables, and every instruction with its offset, operation, resolved argument and jump-target mark. Instructions map to their source lines and back.
+
+:::note Why the interpreter, and not a Rust reader
+Python's bytecode and its line tables change with every minor version and differ between implementations. A reader in Sorite would always lag behind and could disagree with the interpreter that actually runs the code. `dis` cannot disagree with its own interpreter.
+:::
+
+## Generated JavaScript and source maps
+
+`ide-lang-javascript` contributes the inspector `sorite.javascript/generated` for `.js`, `.mjs` and `.cjs` files that a build wrote (TypeScript, a bundler or a minifier). It reads the source map (version 3) inline as a `data:` URL, or as `<name>.map` beside the file. Nothing is fetched or run.
+
+- **The generated text**, each line mapped to the original line of its first mapping segment. The map's relative paths (`../src/cart.ts`) are resolved from the generated file's folder first.
+- **Embedded sources** (`sourcesContent`) as their own documents, each line mapped to the first generated line made from it.
+- **Source anchors**, so an original file in the workspace leads to the generated lines.
+- **Metadata:** where the map came from, its `file`, the sources (embedded or not), segments and names. Two builds compare like any two artifacts.
+
+A generated line without a segment of its own stays unmapped and says so: nothing is inferred. A malformed, oversized or unsupported map (another version, an indexed map with `sections`) becomes a warning, and the generated text is still shown. Segments are bounded by the mapping limit.
 
 ## Commands, progress and AI
 
 - `artifact.inspect` (Explorer context menu, palette) and `artifact.compare` are carried out by a frontend that picks the files. `artifact.cancel` cancels every running inspection.
+- `artifact.showListing` (editor context menu, palette; trusted folders only) is carried out by a frontend that picks the kind and profile from `Ide::listing_kinds`.
 - Each inspection is reported in the notification service. Cancelling the notification cancels the inspection.
 - The AI context source `sorite.context.artifact` shares an inspection's summary, or one open document headed with its provenance (for example `[decompiled: not the original source text from Lib.dll]`). Like every context source, it needs the folder's sharing permission.
 
 ## Limitations
 
-- ZIP-based archives, .NET assemblies and Java class files are read so far. Native binaries are listed, not decoded. Native machine code is never decompiled.
+- ZIP-based archives, .NET assemblies, Java class files and native binaries are read so far. Native machine code is never decompiled.
+- Native: DWARF only. A Windows PE built by MSVC has its lines in a PDB, which is not read, so it is shown unmapped. Compressed debug sections (`SHF_COMPRESSED`) are refused with a warning. Relocatable objects have no line mappings. Only x86, x86-64 and AArch64 are disassembled. Mapping a debugger's address needs the module's load bias, which the debugger knows; the native Debugger workspace does not show the artifact view yet.
+- Listings: a Rust file is compiled alone, not as part of its Cargo package, so a module that needs its crate's dependencies does not compile (the compiler's error is shown). A release library listing can be empty when nothing is public. Listings are made for Rust, C, C++ and Python only.
+- Python: `.pyc` files of another version need an interpreter of that version. `marshal` is not hardened against crafted input, so a damaged `.pyc` can crash the interpreter; it runs supervised and the failure is shown. Code objects from `marshal` are never executed.
+- JavaScript: only inline maps and `<name>.map` beside the file are read; a map at another path or URL is named but not read. Indexed source maps (`sections`) are not supported. TypeScript is not transpiled on demand: the inspector reads what a build wrote.
 - .NET: only portable PDBs are read. A Windows (MSF) PDB is not used, and a warning says that source lines are not shown. Assemblies with uncompressed metadata tables (the `#-` stream of edit-and-continue builds) are refused as unsupported. Decompiled C# has no line mappings, and needs a trusted folder and `ilspycmd`.
 - Java: decompiled Java has no line mappings, and needs a trusted folder and a `vineflower` command. `--only` matches by prefix, so `Cart` also prints a sibling class named, for example, `CartItem`. Generic signatures are noted but not applied to field and parameter types. Classes in nested archives (a JAR inside a WAR) stay listed, not decoded.
 - Staleness is checked on the artifact itself. A companion (`.pdb`) rewritten on its own is noticed only when the artifact is inspected again.

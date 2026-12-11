@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use ide_language_api::prelude::{LanguageProvider, ServerConfig};
 
+pub mod bytecode;
 mod environments;
 mod predict;
 mod providers;
@@ -16,6 +17,12 @@ mod requirements;
 
 pub use requirements::pep440;
 pub use requirements::{REQUIREMENT_FILES, read_manifests, read_version_files};
+
+/// Listing providers: bytecode from the selected interpreter (Phase 3
+/// 025).
+pub fn listing_providers() -> Vec<Arc<dyn ide_artifacts::ListingProvider>> {
+    vec![Arc::new(bytecode::BytecodeListings::new())]
+}
 
 /// Where Python interpreters, Pyright and debugpy live (data for the
 /// shared toolchain service).

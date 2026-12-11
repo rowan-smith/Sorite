@@ -12,6 +12,7 @@ mod ai_host;
 pub mod ai_session;
 pub mod ai_tools;
 pub mod appearance;
+mod artifact_listings;
 pub mod artifacts;
 pub mod attach;
 mod background;

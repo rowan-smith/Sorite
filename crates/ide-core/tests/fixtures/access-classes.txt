@@ -22,6 +22,7 @@ command app.previousTab Command
 command artifact.cancel Command
 command artifact.compare Command
 command artifact.inspect Command
+command artifact.showListing Command
 command debug.pause Command
 command debug.removeAllBreakpoints Command
 command debug.startOrContinue Command
