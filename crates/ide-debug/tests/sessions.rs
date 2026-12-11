@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use ide_debug::{
     AdapterCommand, Children, LaunchSpec, Limits, RequestKind, Session, SessionEvent, SessionState,
-    WatchResult,
+    Transport, WatchResult,
 };
 use ide_process::{Owner, Supervisor};
 use serde_json::json;
@@ -36,6 +36,7 @@ struct Fixture {
     program: PathBuf,
     record: PathBuf,
     supervisor: Supervisor,
+    transport: Transport,
 }
 
 fn fixture(program: &str) -> Fixture {
@@ -47,6 +48,7 @@ fn fixture(program: &str) -> Fixture {
         program: program_path,
         dir,
         supervisor: Supervisor::new(),
+        transport: Transport::Stdio,
     }
 }
 
@@ -56,6 +58,26 @@ impl Fixture {
         flags: &[&str],
         limits: Limits,
         breakpoints: &[u32],
+    ) -> Result<Session, ide_debug::SessionError> {
+        let arguments = json!({ "program": self.program });
+        self.launch(
+            flags,
+            limits,
+            breakpoints,
+            self.transport,
+            RequestKind::Launch,
+            arguments,
+        )
+    }
+
+    fn launch(
+        &self,
+        flags: &[&str],
+        limits: Limits,
+        breakpoints: &[u32],
+        transport: Transport,
+        request: RequestKind,
+        arguments: serde_json::Value,
     ) -> Result<Session, ide_debug::SessionError> {
         let mut args: Vec<String> = flags.iter().map(|f| (*f).to_owned()).collect();
         args.extend([
@@ -70,9 +92,10 @@ impl Fixture {
                 env: Vec::new(),
             },
             adapter_id: "fake".into(),
-            request: RequestKind::Launch,
-            arguments: json!({ "program": self.program }),
+            request,
+            arguments,
             target: ide_process::ExecutionTarget::Local,
+            transport,
         };
         let mut initial = BTreeMap::new();
         if !breakpoints.is_empty() {
@@ -88,7 +111,7 @@ impl Fixture {
             &self.supervisor,
             limits,
             None,
-            &initial,
+            &(&initial).into(),
         )
     }
 
@@ -545,4 +568,465 @@ fn an_adapter_that_ignores_disconnect_is_killed_with_its_children() {
     }
     assert!(!alive(child), "the adapter's child was killed");
     assert!(f.supervisor.live().is_empty());
+}
+
+#[test]
+fn another_thread_can_be_inspected_and_async_boundaries_are_not_frames() {
+    let f = fixture(PROGRAM);
+    let mut session = f.start(&["--threads"], Limits::default(), &[2]).unwrap();
+    pump(&mut session, "the stop", |s| {
+        stopped_at(s, 2) && s.threads().len() == 2
+    });
+    assert_eq!(session.selected_thread(), Some(1));
+    // Choosing the thread already shown changes nothing.
+    assert!(session.select_thread(1).unwrap().is_empty());
+    assert!(session.select_thread(9).is_err());
+
+    session.select_thread(2).unwrap();
+    assert_eq!(session.selected_thread(), Some(2));
+    pump(&mut session, "the worker's stack", |s| {
+        s.frames().len() == 3 && s.selected_frame() == Some(2000) && !s.scopes().is_empty()
+    });
+    let frames = session.frames();
+    assert_eq!(frames[0].hint, ide_debug::FrameHint::Normal);
+    assert_eq!(frames[1].hint, ide_debug::FrameHint::Label);
+    assert_eq!(frames[2].hint, ide_debug::FrameHint::Subtle);
+    assert_eq!(frames[2].path, None);
+    assert_eq!(frames[2].source_reference, Some(7));
+    let err = session.select_frame(2001).unwrap_err().to_string();
+    assert!(err.contains("async boundary"), "{err}");
+    session.select_frame(2002).unwrap();
+
+    // Code with no file comes from the adapter, read-only.
+    session.load_source(7).unwrap();
+    session.load_source(99).unwrap();
+    pump(&mut session, "the sources", |s| {
+        matches!(s.source_text(7), Some(ide_debug::SourceText::Loaded { .. }))
+            && matches!(s.source_text(99), Some(ide_debug::SourceText::Failed(_)))
+    });
+    let Some(ide_debug::SourceText::Loaded { text, truncated }) = session.source_text(7) else {
+        unreachable!()
+    };
+    assert!(text.contains("function spawn") && !truncated);
+    assert!(session.load_source(0).is_err());
+
+    // The next stop shows the thread that stopped again.
+    session.step_over().unwrap();
+    assert_eq!(session.selected_thread(), None);
+    pump(&mut session, "the step", |s| stopped_at(s, 3));
+    assert_eq!(session.selected_thread(), Some(1));
+
+    session.request_loaded_sources().unwrap();
+    pump(&mut session, "the loaded sources", |s| {
+        s.loaded_sources().len() == 2
+    });
+    let names: Vec<&str> = session
+        .loaded_sources()
+        .iter()
+        .map(|l| l.name.as_str())
+        .collect();
+    assert_eq!(names, ["program", "gen.js"]);
+    assert_eq!(
+        session.loaded_sources()[0].path.as_deref(),
+        Some(f.program.as_path())
+    );
+    assert_eq!(session.loaded_sources()[1].reference, Some(7));
+    assert_eq!(session.process().map(|p| p.name.as_str()), Some("fake"));
+    session.stop();
+    pump(&mut session, "the end", |s| !s.state().is_live());
+}
+
+#[test]
+fn console_expressions_are_explicit_and_late_answers_lose_their_children() {
+    let f = fixture(PROGRAM);
+    let mut session = f.start(&[], Limits::default(), &[2]).unwrap();
+    pump(&mut session, "the stop", |s| stopped_at(s, 2));
+    assert!(session.evaluate_console("   ").is_err());
+    session.evaluate_console("obj").unwrap();
+    session.evaluate_console("boom").unwrap();
+    pump(&mut session, "the answers", |s| {
+        s.console().any(|l| l.category == "error") && s.console().any(|l| l.category == "result")
+    });
+    let lines: Vec<(String, String, i64)> = session
+        .console()
+        .filter(|l| ["input", "result", "error"].contains(&l.category.as_str()))
+        .map(|l| (l.category.clone(), l.text.clone(), l.reference))
+        .collect();
+    assert_eq!(lines[0], ("input".into(), "obj".into(), 0));
+    assert_eq!(lines[1], ("input".into(), "boom".into(), 0));
+    assert!(lines.contains(&("result".into(), "Obj".into(), 101)));
+    assert!(
+        lines
+            .iter()
+            .any(|(c, t, _)| c == "error" && t.contains("not defined"))
+    );
+    // The result's children, on request.
+    session.expand(101).unwrap();
+    pump(
+        &mut session,
+        "the children",
+        |s| matches!(s.children(101), Some(Children::Loaded { items, .. }) if items.len() == 3),
+    );
+    // A console result never reaches a snapshot (prediction, AI context).
+    assert!(session.snapshot().unwrap().values.is_empty());
+    // Each expression was evaluated once, only because it was typed.
+    let evals: Vec<String> = f
+        .notes()
+        .into_iter()
+        .filter(|n| n.starts_with("EVAL"))
+        .collect();
+    assert_eq!(evals, ["EVAL obj", "EVAL boom"]);
+    // The frame it ran in was the selected one.
+    let evaluate = std::fs::read_to_string(&f.record)
+        .unwrap()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .find(|v| v["command"] == "evaluate")
+        .unwrap();
+    assert_eq!(evaluate["arguments"]["context"], "repl");
+    assert_eq!(evaluate["arguments"]["frameId"], 1000);
+    session.stop();
+    pump(&mut session, "the end", |s| !s.state().is_live());
+
+    // An answer that comes after the program moved on is shown, but its
+    // children belonged to the old stop.
+    let f = fixture(PROGRAM);
+    let limits = Limits {
+        max_console_evaluations: 1,
+        ..Limits::default()
+    };
+    let mut session = f.start(&["--delay", "evaluate=400"], limits, &[2]).unwrap();
+    pump(&mut session, "the stop", |s| stopped_at(s, 2));
+    session.evaluate_console("obj").unwrap();
+    let err = session.evaluate_console("line").unwrap_err().to_string();
+    assert!(err.contains("still being evaluated"), "{err}");
+    session.step_over().unwrap();
+    pump(&mut session, "the late answer", |s| {
+        s.console().any(|l| l.category == "result")
+    });
+    let result = session.console().find(|l| l.category == "result").unwrap();
+    assert_eq!((result.text.as_str(), result.reference), ("Obj", 0));
+    session.stop();
+    pump(&mut session, "the end", |s| !s.state().is_live());
+}
+
+#[test]
+fn loaded_sources_follow_events_and_sources_are_bounded() {
+    let f = fixture("a = 1\nload\nb = 2\nc = 3\n");
+    let limits = Limits {
+        max_loaded_sources: 1,
+        max_sources: 1,
+        max_source_bytes: 5,
+        ..Limits::default()
+    };
+    let mut session = f.start(&[], limits, &[3]).unwrap();
+    pump(&mut session, "the stop", |s| stopped_at(s, 3));
+    // Announced by the adapter as it was loaded.
+    assert_eq!(session.loaded_sources().len(), 1);
+    assert_eq!(session.loaded_sources()[0].name, "late.js");
+    assert_eq!(session.loaded_sources()[0].reference, Some(8));
+    // The full list replaces it, cut at the limit.
+    session.request_loaded_sources().unwrap();
+    pump(&mut session, "the list", |s| {
+        s.loaded_sources_dropped() == 1
+    });
+    assert_eq!(session.loaded_sources()[0].name, "program");
+
+    session.load_source(7).unwrap();
+    pump(&mut session, "the source", |s| {
+        matches!(s.source_text(7), Some(ide_debug::SourceText::Loaded { .. }))
+    });
+    assert_eq!(
+        session.source_text(7),
+        Some(&ide_debug::SourceText::Loaded {
+            text: "// ge".into(),
+            truncated: true
+        })
+    );
+    // One source kept: the next replaces it.
+    session.load_source(8).unwrap();
+    assert_eq!(session.source_text(7), None);
+    pump(&mut session, "the other source", |s| {
+        matches!(s.source_text(8), Some(ide_debug::SourceText::Loaded { .. }))
+    });
+    session.stop();
+    pump(&mut session, "the end", |s| !s.state().is_live());
+
+    // A debugger that does not list loaded sources says so.
+    let f = fixture(PROGRAM);
+    let mut session = f.start(&["--basic"], Limits::default(), &[2]).unwrap();
+    pump(&mut session, "the stop", |s| stopped_at(s, 2));
+    let err = session.request_loaded_sources().unwrap_err().to_string();
+    assert!(err.contains("does not list loaded sources"), "{err}");
+    session.stop();
+    pump(&mut session, "the end", |s| !s.state().is_live());
+}
+
+#[test]
+fn registers_memory_and_disassembly_are_read_only_bounded_and_of_one_stop() {
+    use ide_debug::{
+        DisassemblyState, InstructionStep, MAX_INSTRUCTIONS, MAX_MEMORY_READ, MemoryState,
+    };
+    let f = fixture(PROGRAM);
+    let mut session = f.start(&["--native"], Limits::default(), &[2]).unwrap();
+    pump(&mut session, "the stop", |s| {
+        stopped_at(s, 2) && s.scopes().len() == 3
+    });
+    let registers = session.scopes().iter().find(|s| s.registers).unwrap();
+    assert_eq!(registers.name, "Registers");
+    let reference = registers.reference;
+    session.expand(reference).unwrap();
+    session.expand(100).unwrap();
+    pump(&mut session, "registers and locals", |s| {
+        matches!(s.children(reference), Some(Children::Loaded { .. }))
+            && matches!(s.children(100), Some(Children::Loaded { .. }))
+    });
+    let Some(Children::Loaded { items, .. }) = session.children(100) else {
+        unreachable!()
+    };
+    let memory = items
+        .iter()
+        .find(|v| v.name == "obj")
+        .unwrap()
+        .memory_reference
+        .clone();
+    assert_eq!(memory.as_deref(), Some("0x2000"));
+
+    // Memory: what was asked for, with the unreadable rest counted.
+    session.read_memory("0x2000", 60, 8).unwrap();
+    pump(&mut session, "the memory", |s| {
+        matches!(
+            s.memory().map(|m| &m.state),
+            Some(MemoryState::Loaded { .. })
+        )
+    });
+    assert_eq!(
+        session.memory().unwrap().state,
+        MemoryState::Loaded {
+            address: "0x203c".into(),
+            bytes: vec![60, 61, 62, 63],
+            unreadable: 4
+        }
+    );
+    session.read_memory("0x9999", 0, 4).unwrap();
+    pump(&mut session, "the refusal", |s| {
+        matches!(s.memory().map(|m| &m.state), Some(MemoryState::Failed(_)))
+    });
+    assert!(session.read_memory("0x2000", 0, 0).is_err());
+    assert!(
+        session
+            .read_memory("0x2000", 0, MAX_MEMORY_READ + 1)
+            .is_err()
+    );
+    assert!(session.read_memory("", 0, 4).is_err());
+
+    // Disassembly with the source carried forward for a mixed view.
+    let pointer = session.frames()[0].instruction_pointer.clone().unwrap();
+    session.disassemble(&pointer, 0, 4).unwrap();
+    pump(&mut session, "the disassembly", |s| {
+        matches!(
+            s.disassembly().map(|d| &d.state),
+            Some(DisassemblyState::Loaded(_))
+        )
+    });
+    let Some(DisassemblyState::Loaded(instructions)) =
+        session.disassembly().map(|d| d.state.clone())
+    else {
+        unreachable!()
+    };
+    assert_eq!(instructions.len(), 4);
+    assert_eq!(instructions[1].address, "0x1004");
+    assert_eq!(instructions[1].path.as_deref(), Some(f.program.as_path()));
+    assert_eq!(
+        instructions
+            .iter()
+            .map(|i| i.line.unwrap())
+            .collect::<Vec<_>>(),
+        [1, 1, 2, 2]
+    );
+    assert!(
+        session
+            .disassemble(&pointer, 0, MAX_INSTRUCTIONS + 1)
+            .is_err()
+    );
+
+    // Nothing is ever written to the debuggee.
+    assert!(!f.commands().iter().any(|c| c == "writeMemory"));
+
+    // Instruction steps; what was read belonged to the old stop.
+    session.step_instruction(InstructionStep::Over).unwrap();
+    assert!(session.memory().is_none() && session.disassembly().is_none());
+    pump(&mut session, "the step", |s| stopped_at(s, 3));
+    assert!(f.notes().contains(&"STEP next instruction".to_owned()));
+    session.stop();
+    pump(&mut session, "the end", |s| !s.state().is_live());
+
+    // An answer longer than asked for is refused, not kept.
+    let f = fixture(PROGRAM);
+    let mut session = f
+        .start(&["--native", "--overread"], Limits::default(), &[2])
+        .unwrap();
+    pump(&mut session, "the stop", |s| stopped_at(s, 2));
+    session.read_memory("0x2000", 0, 4).unwrap();
+    pump(
+        &mut session,
+        "the refusal",
+        |s| matches!(s.memory().map(|m| &m.state), Some(MemoryState::Failed(e)) if e.contains("more memory")),
+    );
+    session.stop();
+    pump(&mut session, "the end", |s| !s.state().is_live());
+
+    // A debugger without native support says so.
+    let f = fixture(PROGRAM);
+    let mut session = f.start(&[], Limits::default(), &[2]).unwrap();
+    pump(&mut session, "the stop", |s| stopped_at(s, 2));
+    assert!(session.scopes().iter().all(|s| !s.registers));
+    for err in [
+        session.read_memory("0x2000", 0, 4).unwrap_err(),
+        session.disassemble("0x1000", 0, 4).unwrap_err(),
+        session.step_instruction(InstructionStep::Into).unwrap_err(),
+    ] {
+        assert!(err.to_string().starts_with("this debugger cannot"), "{err}");
+    }
+    session.stop();
+    pump(&mut session, "the end", |s| !s.state().is_live());
+}
+
+#[test]
+fn an_adapter_server_is_reached_on_loopback_and_child_sessions_join_it() {
+    let mut f = fixture(PROGRAM);
+    f.transport = Transport::Server;
+    let mut parent = f
+        .start(&["--server", "--child"], Limits::default(), &[2])
+        .unwrap();
+    let server = parent.adapter_pid();
+    assert!(server > 0);
+    let events = pump(&mut parent, "the child request", |s| {
+        !s.child_requests().is_empty()
+    });
+    assert!(events.contains(&SessionEvent::ChildRequested));
+    let port = parent.server_port().expect("the server's port");
+    let request = parent.take_child_requests().remove(0);
+    assert_eq!(request.request, RequestKind::Launch);
+    assert_eq!(request.configuration["__pendingTargetId"], "child-1");
+
+    // The child joins the same server; no process of its own.
+    let mut child = f
+        .launch(
+            &[],
+            Limits::default(),
+            &[2],
+            Transport::Connect { port },
+            request.request,
+            request.configuration.clone(),
+        )
+        .unwrap();
+    parent.answer_child(request.seq, Ok(()));
+    assert_eq!(child.adapter_pid(), 0);
+    assert_eq!(child.server_port(), Some(port));
+    pump(&mut child, "the child's stop", |s| stopped_at(s, 2));
+    pump(&mut parent, "the answer", |_| {
+        f.notes().contains(&"ANSWER startDebugging true".to_owned())
+    });
+    // The parent itself never stopped.
+    assert_eq!(*parent.state(), SessionState::Running);
+
+    // Ending the child leaves the parent and its server running.
+    child.stop();
+    pump(&mut child, "the child's end", |s| !s.state().is_live());
+    parent.poll(Instant::now());
+    assert!(parent.state().is_live());
+    if cfg!(unix) {
+        assert!(alive(server));
+    }
+    parent.stop();
+    pump(&mut parent, "the end", |s| !s.state().is_live());
+    if cfg!(unix) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while alive(server) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!alive(server), "the adapter server outlived its session");
+    }
+}
+
+#[test]
+fn a_refused_child_is_reported_and_a_silent_server_fails_the_session() {
+    let mut f = fixture(PROGRAM);
+    f.transport = Transport::Server;
+    let mut parent = f
+        .start(&["--server", "--child"], Limits::default(), &[])
+        .unwrap();
+    pump(&mut parent, "the child request", |s| {
+        !s.child_requests().is_empty()
+    });
+    let request = parent.take_child_requests().remove(0);
+    parent.answer_child(request.seq, Err("too many debug sessions".into()));
+    pump(&mut parent, "the refusal", |s| {
+        s.console()
+            .any(|l| l.text.contains("too many debug sessions"))
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !f
+        .notes()
+        .contains(&"ANSWER startDebugging false".to_owned())
+    {
+        assert!(
+            Instant::now() < deadline,
+            "the adapter never got the refusal"
+        );
+        parent.poll(Instant::now());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    parent.stop();
+    pump(&mut parent, "the end", |s| !s.state().is_live());
+
+    // A server that never says where it listens: the launch times out
+    // and the process is ended.
+    let mut f = fixture(PROGRAM);
+    f.transport = Transport::Server;
+    let limits = Limits {
+        launch_timeout: Duration::from_millis(300),
+        stop_grace: Duration::from_millis(200),
+        ..Limits::default()
+    };
+    let mut session = f
+        .start(&["--server", "--never-announce"], limits, &[])
+        .unwrap();
+    let pid = session.adapter_pid();
+    pump(&mut session, "the failure", |s| !s.state().is_live());
+    assert!(
+        matches!(session.state(), SessionState::Failed(_)),
+        "{:?}",
+        session.state()
+    );
+    if cfg!(unix) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while alive(pid) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!alive(pid));
+    }
+
+    // A port nothing listens on.
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = free.local_addr().unwrap().port();
+    drop(free);
+    let f = fixture(PROGRAM);
+    let mut session = f
+        .launch(
+            &[],
+            Limits::default(),
+            &[],
+            Transport::Connect { port },
+            RequestKind::Launch,
+            json!({}),
+        )
+        .unwrap();
+    pump(&mut session, "the failure", |s| !s.state().is_live());
+    assert!(
+        matches!(session.state(), SessionState::Failed(m) if m.contains("could not connect")),
+        "{:?}",
+        session.state()
+    );
 }

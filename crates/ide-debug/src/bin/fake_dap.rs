@@ -27,12 +27,48 @@
 //! `--delay <command>=<ms>` (repeatable), `--spawn-child <pid-file>`,
 //! `--record <file>` (every received message, one JSON per line).
 //!
+//! Breakpoints (019): a source breakpoint's `condition` is `true`,
+//! `false` or `line == N`; `hitCondition` N stops from the Nth hit;
+//! `logMessage` is written as `console` output (`{line}` becomes the line's
+//! text) instead of stopping. A line `again N` jumps back to line 1 the
+//! first N times it runs, so a line can be hit more than once. Function
+//! breakpoints stop at a line `fn <name>`. `dataBreakpointInfo` offers
+//! `obj` (write only) and refuses anything else; a data breakpoint on it
+//! stops at the next line that contains `obj =`. A `raise` line stops only
+//! while some exception filter is on (the defaults until set). `--basic`
+//! advertises none of these breakpoint kinds.
+//!
 //! `attach` is answered like `launch`, with `program` optional (the
 //! "process" is the program, if given). `--echo-launch` makes `launch` and
 //! `attach` report what they were given as `stdout` output: `REQUEST
 //! launch|attach`, `ARGS <args joined by spaces>`, `CWD <cwd>`,
 //! `PROCESS <processId>` and one `ENV <name>=<value>` per variable of an
 //! `env` object (sorted).
+//!
+//! Inspection (019): `--threads` adds thread 2 `worker`, whose stack is
+//! `worker` (the program, line 1), an async boundary (`presentationHint`
+//! `label`) and `spawn` in `gen.js` (served by reference 7, line 2).
+//! `evaluate` with context `repl` answers like a watch, and `obj` has
+//! children (reference 101). `loadedSources` lists the program and
+//! `gen.js` (reference 7); a line containing `load` sends a `loadedSource`
+//! event for `late.js` (reference 8). `source` serves references 7 and 8
+//! and refuses others. `--basic` advertises no loaded sources.
+//!
+//! Native (019): `--native` adds a `Registers` scope (300: `rip`), a
+//! memory reference `0x2000` on `obj` and an instruction pointer
+//! `0x1000` on the top frame, and advertises `readMemory` (memory
+//! `0x2000`..`0x2040` holds bytes 0..64, the rest is unreadable; other
+//! references fail), `disassemble` (two `nop` per program line, the source
+//! written only on the first) and stepping by instruction (recorded as
+//! `STEP <command> <granularity>`). `--overread` answers a memory read with
+//! more bytes than asked for.
+//!
+//! Server (019): `--server` listens on a loopback port, prints
+//! `Debug server listening at 127.0.0.1:<port>` (after `--announce-after
+//! <ms>`, or never with `--never-announce`) and serves each connection as
+//! one session. With `--child`, a session's `configurationDone` asks the
+//! client for a child session (`startDebugging`, configuration with
+//! `__pendingTargetId`) instead of running; the child runs the program.
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::{self, BufReader, Write};
@@ -43,16 +79,25 @@ use ide_process::framing::{FrameLimits, read_frame};
 use serde_json::{Value, json};
 
 struct Adapter {
-    out: io::Stdout,
+    out: Box<dyn Write + Send>,
+    /// Launched for a `startDebugging` request of another connection.
+    is_child: bool,
     seq: i64,
     record: Option<String>,
     duplicate: bool,
     program: Vec<String>,
     program_path: String,
-    breakpoints: BTreeMap<String, Vec<u32>>,
+    breakpoints: BTreeMap<String, Vec<Value>>,
+    hits: HashMap<(String, u32), u32>,
+    functions: Vec<String>,
+    data: Vec<String>,
+    filters: Option<Vec<String>>,
+    again: HashMap<u32, u32>,
     line: u32,
     extra_frames: usize,
     children: usize,
+    threads: bool,
+    native: bool,
 }
 
 impl Adapter {
@@ -115,14 +160,28 @@ impl Adapter {
 
     /// Run from after the current line to the next breakpoint or the end.
     fn run(&mut self) {
-        let lines = self
+        let breakpoints = self
             .breakpoints
             .get(&self.program_path)
             .cloned()
             .unwrap_or_default();
-        let from = self.line + 1;
-        for line in from..=self.program.len() as u32 {
-            if self.line_text(line).is_some_and(|t| t.contains("raise")) {
+        let mut line = self.line + 1;
+        while line <= self.program.len() as u32 {
+            let text = self.line_text(line).unwrap_or_default().to_owned();
+            let stop = |adapter: &mut Adapter, reason: &str| {
+                adapter.line = line;
+                adapter.event(
+                    "stopped",
+                    json!({ "reason": reason, "threadId": 1, "allThreadsStopped": true }),
+                );
+            };
+            if text.contains("load") {
+                self.event(
+                    "loadedSource",
+                    json!({ "reason": "new", "source": { "name": "late.js", "sourceReference": 8 } }),
+                );
+            }
+            if text.contains("raise") && self.filters.as_ref().is_none_or(|f| !f.is_empty()) {
                 self.line = line;
                 self.event(
                     "stopped",
@@ -130,14 +189,61 @@ impl Adapter {
                 );
                 return;
             }
-            if lines.contains(&line) {
-                self.line = line;
-                self.event(
-                    "stopped",
-                    json!({ "reason": "breakpoint", "threadId": 1, "allThreadsStopped": true }),
-                );
-                return;
+            if let Some(name) = text.trim_start().strip_prefix("fn ")
+                && self.functions.iter().any(|f| f == name.trim())
+            {
+                return stop(self, "function breakpoint");
             }
+            if self.data.iter().any(|d| text.contains(&format!("{d} ="))) {
+                return stop(self, "data breakpoint");
+            }
+            if let Some(b) = breakpoints
+                .iter()
+                .find(|b| b["line"].as_u64() == Some(line as u64))
+            {
+                let key = (self.program_path.clone(), line);
+                let hits = {
+                    let h = self.hits.entry(key).or_insert(0);
+                    *h += 1;
+                    *h
+                };
+                let condition = match b["condition"].as_str() {
+                    None | Some("true") => true,
+                    Some("false") => false,
+                    Some(c) => c
+                        .strip_prefix("line == ")
+                        .and_then(|n| n.trim().parse::<u32>().ok())
+                        .is_some_and(|n| n == line),
+                };
+                let counted = b["hitCondition"]
+                    .as_str()
+                    .and_then(|n| n.trim().parse::<u32>().ok())
+                    .is_none_or(|n| hits >= n);
+                if condition && counted {
+                    if let Some(message) = b["logMessage"].as_str() {
+                        let message = message.replace("{line}", &text);
+                        self.event(
+                            "output",
+                            json!({ "category": "console", "output": format!("{message}\n") }),
+                        );
+                    } else {
+                        return stop(self, "breakpoint");
+                    }
+                }
+            }
+            if let Some(n) = text
+                .trim()
+                .strip_prefix("again ")
+                .and_then(|n| n.parse::<u32>().ok())
+            {
+                let done = self.again.entry(line).or_insert(0);
+                if *done < n {
+                    *done += 1;
+                    line = 1;
+                    continue;
+                }
+            }
+            line += 1;
         }
         self.event(
             "output",
@@ -146,6 +252,25 @@ impl Adapter {
         self.event("exited", json!({ "exitCode": 0 }));
         self.event("terminated", json!({}));
     }
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let n = chunk
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (i, &b)| n | (b as u32) << (16 - 8 * i));
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(ALPHABET[(n >> (18 - 6 * i) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
 }
 
 fn main() {
@@ -170,6 +295,37 @@ fn main() {
         // Left running on purpose: the test checks the tree is killed.
         std::mem::forget(child);
     }
+    if flag("--server") {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().unwrap().port();
+        if let Some(delay) = value("--announce-after") {
+            std::thread::sleep(Duration::from_millis(delay.parse().unwrap_or(0)));
+        }
+        if !flag("--never-announce") {
+            println!("starting up");
+            println!("Debug server listening at 127.0.0.1:{port}");
+        }
+        for stream in listener.incoming() {
+            let Ok(stream) = stream else { continue };
+            let args = args.clone();
+            std::thread::spawn(move || {
+                let input = stream.try_clone().expect("clone stream");
+                serve(&args, Box::new(input), Box::new(stream));
+            });
+        }
+        return;
+    }
+    serve(&args, Box::new(io::stdin()), Box::new(io::stdout()));
+}
+
+fn serve(args: &[String], input: Box<dyn io::Read + Send>, out: Box<dyn Write + Send>) {
+    let flag = |name: &str| args.iter().any(|a| a == name);
+    let value = |name: &str| {
+        args.iter()
+            .position(|a| a == name)
+            .and_then(|i| args.get(i + 1))
+            .cloned()
+    };
     let delays: HashMap<String, Duration> = args
         .windows(2)
         .filter(|w| w[0] == "--delay")
@@ -179,21 +335,28 @@ fn main() {
         })
         .collect();
     let mut adapter = Adapter {
-        out: io::stdout(),
+        out,
+        is_child: false,
         seq: 0,
         record: value("--record"),
         duplicate: flag("--duplicate-responses"),
         program: Vec::new(),
         program_path: String::new(),
         breakpoints: BTreeMap::new(),
+        hits: HashMap::new(),
+        functions: Vec::new(),
+        data: Vec::new(),
+        filters: None,
+        again: HashMap::new(),
         line: 0,
         extra_frames: value("--frames").and_then(|n| n.parse().ok()).unwrap_or(3),
         children: value("--children")
             .and_then(|n| n.parse().ok())
             .unwrap_or(3),
+        threads: flag("--threads"),
+        native: flag("--native"),
     };
-    let stdin = io::stdin();
-    let mut reader = BufReader::new(stdin.lock());
+    let mut reader = BufReader::new(input);
     let limits = FrameLimits::default();
     while let Ok(Some(bytes)) = read_frame(&mut reader, &limits) {
         let Ok(message) = Message::parse(&bytes) else {
@@ -233,6 +396,15 @@ fn main() {
                         "supportsConfigurationDoneRequest": true,
                         "supportsTerminateRequest": !flag("--no-terminate"),
                         "supportsExceptionInfoRequest": true,
+                        "supportsConditionalBreakpoints": !flag("--basic"),
+                        "supportsHitConditionalBreakpoints": !flag("--basic"),
+                        "supportsLogPoints": !flag("--basic"),
+                        "supportsFunctionBreakpoints": !flag("--basic"),
+                        "supportsDataBreakpoints": !flag("--basic"),
+                        "supportsLoadedSourcesRequest": !flag("--basic"),
+                        "supportsReadMemoryRequest": flag("--native"),
+                        "supportsDisassembleRequest": flag("--native"),
+                        "supportsSteppingGranularity": flag("--native"),
                         "exceptionBreakpointFilters": [
                             { "filter": "raised", "label": "Raised", "default": false },
                             { "filter": "uncaught", "label": "Uncaught", "default": true }
@@ -255,6 +427,7 @@ fn main() {
                     adapter.respond(seq, &command, Err("no such program".into()));
                     continue;
                 }
+                adapter.is_child = arguments["__pendingTargetId"].is_string();
                 adapter.program_path = arguments["program"].as_str().unwrap_or_default().into();
                 adapter.program = std::fs::read_to_string(&adapter.program_path)
                     .unwrap_or_default()
@@ -334,23 +507,137 @@ fn main() {
                         }
                     })
                     .collect();
-                adapter.breakpoints.insert(path, lines);
+                let entries = arguments["breakpoints"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+                adapter.breakpoints.insert(path, entries);
+                adapter.respond(seq, &command, Ok(json!({ "breakpoints": reported })));
+            }
+            "setFunctionBreakpoints" => {
+                let names: Vec<String> = arguments["breakpoints"]
+                    .as_array()
+                    .map(|b| {
+                        b.iter()
+                            .filter_map(|b| b["name"].as_str().map(str::to_owned))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let reported: Vec<Value> = names
+                    .iter()
+                    .enumerate()
+                    .map(|(i, name)| {
+                        let found = adapter
+                            .program
+                            .iter()
+                            .any(|l| l.trim_start().strip_prefix("fn ").map(str::trim) == Some(name));
+                        if found {
+                            json!({ "id": 100 + i, "verified": true })
+                        } else {
+                            json!({ "id": 100 + i, "verified": false, "message": "no such function" })
+                        }
+                    })
+                    .collect();
+                adapter.functions = names;
+                adapter.respond(seq, &command, Ok(json!({ "breakpoints": reported })));
+            }
+            "dataBreakpointInfo" => {
+                let name = arguments["name"].as_str().unwrap_or_default();
+                let body = if name == "obj" {
+                    json!({ "dataId": "obj", "description": "obj", "accessTypes": ["write"] })
+                } else {
+                    json!({ "dataId": null, "description": format!("{name} cannot be watched") })
+                };
+                adapter.respond(seq, &command, Ok(body));
+            }
+            "setDataBreakpoints" => {
+                let ids: Vec<String> = arguments["breakpoints"]
+                    .as_array()
+                    .map(|b| {
+                        b.iter()
+                            .filter_map(|b| b["dataId"].as_str().map(str::to_owned))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let reported: Vec<Value> =
+                    ids.iter().map(|_| json!({ "verified": true })).collect();
+                adapter.data = ids;
                 adapter.respond(seq, &command, Ok(json!({ "breakpoints": reported })));
             }
             "setExceptionBreakpoints" => {
                 adapter.note(&format!("FILTERS {}", arguments["filters"]));
+                adapter.filters = Some(
+                    arguments["filters"]
+                        .as_array()
+                        .map(|f| {
+                            f.iter()
+                                .filter_map(|f| f.as_str().map(str::to_owned))
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                );
                 adapter.respond(seq, &command, Ok(Value::Null));
             }
             "configurationDone" => {
                 adapter.respond(seq, &command, Ok(Value::Null));
-                adapter.run();
+                if flag("--child") && !adapter.is_child {
+                    // The program runs in a child session (as js-debug
+                    // does): ask the client to start one.
+                    let seq = adapter.next_seq();
+                    let configuration = json!({
+                        "type": "fake",
+                        "request": "launch",
+                        "program": adapter.program_path,
+                        "__pendingTargetId": "child-1"
+                    });
+                    adapter.write(&Message::Request {
+                        seq,
+                        command: "startDebugging".into(),
+                        arguments: json!({ "request": "launch", "configuration": configuration }),
+                    });
+                } else {
+                    adapter.run();
+                }
             }
             "threads" => {
                 adapter.respond(
                     seq,
                     &command,
-                    Ok(json!({ "threads": [{ "id": 1, "name": "main" }] })),
+                    Ok(if adapter.threads {
+                        json!({ "threads": [{ "id": 1, "name": "main" }, { "id": 2, "name": "worker" }] })
+                    } else {
+                        json!({ "threads": [{ "id": 1, "name": "main" }] })
+                    }),
                 );
+            }
+            "stackTrace" if arguments["threadId"].as_i64() == Some(2) && adapter.threads => {
+                adapter.respond(
+                    seq,
+                    &command,
+                    Ok(json!({ "stackFrames": [
+                        { "id": 2000, "name": "worker", "source": { "path": adapter.program_path, "name": "program" }, "line": 1, "column": 1 },
+                        { "id": 2001, "name": "await", "line": 0, "column": 0, "presentationHint": "label" },
+                        { "id": 2002, "name": "spawn", "source": { "name": "gen.js", "sourceReference": 7 }, "line": 2, "column": 1, "presentationHint": "subtle" }
+                    ], "totalFrames": 3 })),
+                );
+            }
+            "loadedSources" => {
+                adapter.respond(
+                    seq,
+                    &command,
+                    Ok(json!({ "sources": [
+                        { "name": "program", "path": adapter.program_path },
+                        { "name": "gen.js", "sourceReference": 7 }
+                    ] })),
+                );
+            }
+            "source" => {
+                let content = match arguments["sourceReference"].as_i64() {
+                    Some(7) => Ok(json!({ "content": "// generated\nfunction spawn() {}\n" })),
+                    Some(8) => Ok(json!({ "content": "late\n" })),
+                    _ => Err("no such source".to_owned()),
+                };
+                adapter.respond(seq, &command, content);
             }
             "stackTrace" => {
                 let start = arguments["startFrame"].as_u64().unwrap_or(0) as usize;
@@ -359,11 +646,15 @@ fn main() {
                 let frames: Vec<Value> = (start..total.min(start + levels))
                     .map(|i| {
                         if i == 0 {
-                            json!({
+                            let mut top = json!({
                                 "id": 1000, "name": "main",
                                 "source": { "path": adapter.program_path, "name": "program" },
                                 "line": adapter.line, "column": 1
-                            })
+                            });
+                            if adapter.native {
+                                top["instructionPointerReference"] = json!("0x1000");
+                            }
+                            top
                         } else {
                             json!({ "id": 1000 + i, "name": format!("caller{i}"), "line": i, "column": 1 })
                         }
@@ -376,18 +667,66 @@ fn main() {
                 );
             }
             "scopes" => {
+                let mut scopes = json!([
+                    { "name": "Locals", "variablesReference": 100, "expensive": false },
+                    { "name": "Globals", "variablesReference": 200, "expensive": true }
+                ]);
+                if adapter.native {
+                    scopes.as_array_mut().unwrap().push(json!(
+                        { "name": "Registers", "variablesReference": 300, "expensive": false, "presentationHint": "registers" }
+                    ));
+                }
+                adapter.respond(seq, &command, Ok(json!({ "scopes": scopes })));
+            }
+            "readMemory" => {
+                let reference = arguments["memoryReference"].as_str().unwrap_or_default();
+                let offset = arguments["offset"].as_i64().unwrap_or(0);
+                let count = arguments["count"].as_u64().unwrap_or(0) as i64;
+                if reference != "0x2000" {
+                    adapter.respond(seq, &command, Err("cannot read that address".into()));
+                    continue;
+                }
+                let start = offset.clamp(0, 64);
+                let end = (offset + count).clamp(0, 64);
+                let mut bytes: Vec<u8> = (start..end).map(|b| b as u8).collect();
+                if flag("--overread") {
+                    bytes.extend(std::iter::repeat_n(0, count as usize + 1));
+                }
                 adapter.respond(
                     seq,
                     &command,
-                    Ok(json!({ "scopes": [
-                        { "name": "Locals", "variablesReference": 100, "expensive": false },
-                        { "name": "Globals", "variablesReference": 200, "expensive": true }
-                    ] })),
+                    Ok(json!({
+                        "address": format!("0x{:x}", 0x2000 + offset),
+                        "data": base64(&bytes),
+                        "unreadableBytes": count - (end - start).max(0)
+                    })),
                 );
+            }
+            "disassemble" => {
+                let count = arguments["instructionCount"].as_u64().unwrap_or(0);
+                let offset = arguments["instructionOffset"].as_i64().unwrap_or(0);
+                let instructions: Vec<Value> = (0..count as i64)
+                    .map(|i| {
+                        let n = offset + i;
+                        let mut instruction = json!({
+                            "address": format!("0x{:x}", 0x1000 + n * 4),
+                            "instructionBytes": "90",
+                            "instruction": "nop",
+                            "line": 1 + n / 2
+                        });
+                        if n % 2 == 0 {
+                            instruction["location"] =
+                                json!({ "path": adapter.program_path, "name": "program" });
+                            instruction["symbol"] = json!("main");
+                        }
+                        instruction
+                    })
+                    .collect();
+                adapter.respond(seq, &command, Ok(json!({ "instructions": instructions })));
             }
             "variables" => {
                 let reference = arguments["variablesReference"].as_i64().unwrap_or(0);
-                let variables = match reference {
+                let mut variables = match reference {
                     100 => json!([
                         { "name": "line", "value": adapter.line.to_string(), "type": "int", "variablesReference": 0 },
                         { "name": "obj", "value": "Obj", "variablesReference": 101 },
@@ -399,8 +738,12 @@ fn main() {
                             .collect(),
                     ),
                     200 => json!([{ "name": "G", "value": "1", "variablesReference": 0 }]),
+                    300 => json!([{ "name": "rip", "value": "0x1000", "variablesReference": 0 }]),
                     _ => json!([]),
                 };
+                if reference == 100 && adapter.native {
+                    variables[1]["memoryReference"] = json!("0x2000");
+                }
                 adapter.respond(seq, &command, Ok(json!({ "variables": variables })));
             }
             "evaluate" => {
@@ -410,6 +753,7 @@ fn main() {
                     .to_owned();
                 adapter.note(&format!("EVAL {expression}"));
                 let result = match expression.as_str() {
+                    "obj" => Ok(json!({ "result": "Obj", "variablesReference": 101 })),
                     "line" => {
                         Ok(json!({ "result": adapter.line.to_string(), "variablesReference": 0 }))
                     }
@@ -435,6 +779,9 @@ fn main() {
                 adapter.run();
             }
             "next" | "stepIn" | "stepOut" => {
+                if let Some(granularity) = arguments["granularity"].as_str() {
+                    adapter.note(&format!("STEP {command} {granularity}"));
+                }
                 adapter.line += 1;
                 adapter.event("stopped", json!({ "reason": "step", "threadId": 1 }));
                 adapter.respond(seq, &command, Ok(Value::Null));

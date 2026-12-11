@@ -68,7 +68,7 @@ All six are in the Run category, in the palette, main menu and toolbar. Every on
 | `run.run` (Run the selected configuration, no debugger) | Ctrl+F5 | Core | A trusted folder |
 | `run.debug` | None (F5 stays `debug.startOrContinue`) | Core | A trusted folder |
 | `run.rerun` | Ctrl+Shift+F5 | Core | A trusted folder |
-| `run.stop` | None | Core | Something running |
+| `run.stop` | Ctrl+F2 | Core | Something running |
 | `run.selectConfiguration`, `run.editConfigurations` | None | The frontend (selector and dialog) | A workspace |
 
 The status item `sorite.status.run` shows the selected configuration and how many sessions run. Changes are reported as the `RunConfigurations` invalidation. The configuration dialog and the toolbar controls are built in the native workbench after the unified-UI foundation (UI-008); the WebView is not extended.
@@ -76,7 +76,6 @@ The status item `sorite.status.run` shows the selected configuration and how man
 ## Limitations
 
 - Debug sessions take the configuration's arguments, variables (secrets masked in the debug console) and working folder, as Run does; a debugger written before provider contract 3.1, or an attach (which joins a running process), refuses what it cannot take before anything starts. Up to four debug sessions run at once (a compound can debug several components); attach joins only your own processes and detaching leaves the process running (019).
-- Environment variables are not passed to debug adapters yet; 019 makes Run and Debug consistent and reports what an adapter cannot take.
 - Import reads only Sorite's own format; importers for other tools would read into the same import API.
 - Secrets live in a private file, not the operating system's credential store (036, which also removes `ide-private-file` and its `unsafe` exception).
 - A toolchain is `tool` or `tool>=version`; it is resolved to an installation, never a path.

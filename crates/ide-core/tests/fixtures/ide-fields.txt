@@ -65,6 +65,9 @@ notifications
 # Subsystem: run and debug configurations, their files, selection and
 # secrets (Phase 3 018).
 run_configs
+# Subsystem: breakpoints kept per workspace, their options, function
+# breakpoints and exception filters (Phase 3 019).
+breakpoints
 waker
 syntax
 supporting

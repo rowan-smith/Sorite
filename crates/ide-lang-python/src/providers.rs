@@ -1147,6 +1147,7 @@ impl PythonDebug {
             }),
             cwd,
             locals_without_side_effects: false,
+            transport: ide_language_api::provider::AdapterTransport::Stdio,
         })
     }
 }
@@ -1248,6 +1249,7 @@ impl LanguageProvider for PythonDebug {
             cwd,
             // debugpy shows values with repr(), which can run program code.
             locals_without_side_effects: false,
+            transport: ide_language_api::provider::AdapterTransport::Stdio,
         })
     }
 }

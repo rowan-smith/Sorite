@@ -47,6 +47,7 @@ pub const DEFAULT_BINDINGS: &[(&str, &str)] = &[
     ("view.toggleDebug", "Ctrl+Shift+D"),
     ("run.run", "Ctrl+F5"),
     ("run.rerun", "Ctrl+Shift+F5"),
+    ("run.stop", "Ctrl+F2"),
     ("view.focusEditor", "Ctrl+1"),
     ("app.nextTab", "Ctrl+Tab"),
     ("app.previousTab", "Ctrl+Shift+Tab"),
