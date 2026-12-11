@@ -59,6 +59,9 @@ debug.stepOver | Step Over | Debug | None | Some("F10") | [] | [Palette, MainMen
 debug.stepInto | Step Into | Debug | None | Some("F11") | [] | [Palette, MainMenu] | None | [] | frontend | frontend
 debug.stepOut | Step Out | Debug | None | Some("Shift+F11") | [] | [Palette, MainMenu] | None | [] | frontend | frontend
 debug.toggleBreakpoint | Toggle Breakpoint | Debug | None | Some("F9") | [Editor] | [Palette, MainMenu] | None | [] | frontend | frontend
+debug.stopAll | Stop All Debug Sessions | Debug | Some("stop") | None | [] | [Palette, MainMenu] | None | [] | refused(nothing is being debugged) | refused(nothing is being debugged)
+debug.stepInstruction | Step Instruction | Debug | None | None | [] | [Palette, MainMenu] | None | [] | refused(no debug session) | refused(no debug session)
+debug.removeAllBreakpoints | Remove All Breakpoints | Debug | None | None | [Workspace] | [Palette, MainMenu] | None | [] | core | core
 view.toggleDebug | Toggle Debug Panel | View | None | Some("Ctrl+Shift+D") | [Workspace] | [Palette, MainMenu] | None | [] | frontend | frontend
 run.run | Run | Run | Some("play") | Some("Ctrl+F5") | [Workspace, Trusted] | [Palette, MainMenu, Toolbar] | Trusted | ["sorite.language.tasks"] | refused(no workspace is open) | refused(ws is restricted; trust it to run its tools)
 run.debug | Debug | Run | Some("debug") | None | [Workspace, Trusted] | [Palette, MainMenu, Toolbar] | Trusted | ["sorite.language.debug"] | refused(no workspace is open) | refused(ws is restricted; trust it to run its tools)

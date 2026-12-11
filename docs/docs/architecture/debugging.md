@@ -4,21 +4,27 @@ title: Debugging
 
 # Debugging
 
-Sorite debugs Rust, C# and Python programs through the [Debug Adapter Protocol](https://microsoft.github.io/debug-adapter-protocol/specification) (DAP). You install the adapter; Sorite starts it only when you start debugging, and only in a trusted folder.
+Sorite debugs programs in six ecosystems through the [Debug Adapter Protocol](https://microsoft.github.io/debug-adapter-protocol/specification) (DAP). You install the adapter; Sorite starts it only when you start debugging, and only in a trusted folder.
 
 | Language | Adapter (licence) | What is debugged | Set up |
 |---|---|---|---|
 | Rust | `lldb-dap` from LLVM 18 or newer (Apache-2.0 with LLVM exception); `lldb-dap-<version>` names are found too | An executable a Cargo build reported | Install LLDB from your system packages (`apt install lldb-18`) or [llvm.org](https://releases.llvm.org) |
+| C and C++ | `lldb-dap`, else GDB 14 or newer (`gdb -i=dap`) | An executable a CMake, Meson, Make or compiler task reported | System packages |
 | C# | [netcoredbg](https://github.com/Samsung/netcoredbg) (MIT) | An assembly a `dotnet build` reported | Download a release and put `netcoredbg` on `PATH` |
-| Python | [debugpy](https://github.com/microsoft/debugpy) (MIT), run by the project's chosen interpreter | The active `.py` file | `python -m pip install debugpy` in the environment you chose |
+| Python | [debugpy](https://github.com/microsoft/debugpy) (MIT), run by the project's chosen interpreter | A `.py` file | `python -m pip install debugpy` in the environment you chose |
+| Java | [java-debug](https://github.com/microsoft/java-debug) (EPL-1.0), a plugin of Eclipse JDT LS | A class with a `main` method | Put `com.microsoft.java.debug.plugin-<version>.jar` (from Maven Central) in `$JAVA_DEBUG_HOME` or `~/.local/share/java-debug` |
+| JavaScript and TypeScript | [js-debug](https://github.com/microsoft/vscode-js-debug) (MIT), run by the project's Node.js | A `.js`, `.mjs`, `.cjs`, `.ts`, `.mts` or `.cts` file (TypeScript through Node's type stripping, Node 22 or newer) | Unpack the `js-debug-dap` release into `$JS_DEBUG_HOME` or `~/.local/share/js-debug` |
 
 ## Using it
 
-- **Breakpoints:** click the editor's gutter or press **F9**. A filled dot is set; a hollow one is one the adapter could not place (hover the debug panel for its reason).
-- **Start:** pick a target in the debug panel (**Ctrl+Shift+D**) and press **F5**. Build a Rust or .NET project first: its executables become targets.
-- **While paused:** **F5** continue, **F10** step over, **F11** step into, **Shift+F11** step out, **F6** pause, **Shift+F5** stop. The editor shows the paused line; the panel shows the call stack (paged), variables and the debug console.
-- **Variables** are fetched when you open a scope or value. Scopes the adapter marks as slow say so, and values marked lazy ("opening runs code") call a getter when opened.
-- **Watch expressions** are evaluated only when you press **Evaluate**. Evaluating runs code in the program and can change its state.
+- **Breakpoints:** click the gutter or press **F9**. A breakpoint can have a condition, a hit count or a log message (a logpoint prints instead of stopping). Function breakpoints stop on entry to a named function; data breakpoints stop when a value changes; exception filters (for example "uncaught") come from the adapter. Breakpoints are kept per workspace in `<config>/breakpoints.toml`. An option the adapter does not support is never sent: the breakpoint says why instead.
+- **Start:** pick a target or a [run configuration](./run-configurations.md) and press **F5**. Debug takes the configuration's arguments, working folder, environment (secrets included, never shown) and toolchain like Run does; an option an adapter cannot take is named in the preview and refused when the session starts.
+- **Attach:** Rust, C, C++, C# and Python can attach to a running process by id. An attach cannot change the process's environment or folder, so those options are refused.
+- **While paused:** **F5** continue, **F10** step over, **F11** step into, **Shift+F11** step out, **F6** pause, **Shift+F5** stop, **Step Instruction** for native code. Up to four sessions run at once; the one that stops gets focus, and stopping one never ends another (except its own child sessions). **Stop All Debug Sessions** ends them all.
+- **Threads and stacks:** pick any thread to see its stack. Async boundaries an adapter marks are shown as labels, not frames; library frames it marks as subtle are dimmed.
+- **Variables and watches** are fetched when you open them. **Watch expressions** and the **debug console** are evaluated only when you ask: evaluating runs code in the program and can change its state. Console results can be opened until the program resumes.
+- **Sources:** the loaded sources list follows the adapter; sources it serves without a file (generated or decompiled code) open read-only.
+- **Native code:** the Registers scope, a read-only memory view (at most 64 KiB per read) and disassembly next to the source. Nothing is ever written to memory.
 
 :::warning Source and running code can differ
 At launch Sorite records a hash of the project's source files and, for a built program, when it was built. If the paused file has unsaved edits, changed since launch, or changed after the build, the panel says so: the lines shown may not be the code that runs.
@@ -28,13 +34,13 @@ At launch Sorite records a hash of the project's source files and, for a built p
 
 ```mermaid
 sequenceDiagram
-    participant UI as Desktop
+    participant UI as Frontend
     participant Core as ide-core
     participant S as ide-debug Session
     participant A as Adapter
-    UI->>Core: start (target)
+    UI->>Core: start (target or configuration)
     Core->>Core: trust check, provider's LaunchPlan
-    Core->>S: start
+    Core->>S: start (stdio, server or language server)
     S->>A: initialize
     A-->>S: capabilities
     S->>A: launch (provider's arguments)
@@ -43,21 +49,25 @@ sequenceDiagram
     A-->>S: stopped (event)
     S->>A: threads, stackTrace, scopes
     S-->>Core: location
-    Core-->>UI: go to the paused line
+    Core-->>UI: Debug invalidation
 ```
 
-- **`ide-debug`** is a UI-free crate. It frames messages with the shared bounded reader (header and body limits), validates every message, and runs one session's state machine: starting, launching, configuring, running, paused, stopping, ended or failed. Events may arrive before responses; late, unknown and duplicate answers are ignored.
-- **Suspend generations:** every stop and every resume starts a new generation. Frames, scopes, variables and watch results belong to one generation; answers for an older one are dropped, and the view is cleared when the program resumes.
-- **Bounded:** queues in each direction, inspection requests waiting at once, frames per page and in all, variables per value, opened values, watches, breakpoints per file and console lines all have limits. A request that gets no answer in time fails on its own; one during start-up fails the session.
-- **Nothing the adapter asks is run.** Sorite does not offer `runInTerminal` or `startDebugging`; if an adapter sends them anyway, they are refused.
-- **Ending:** stop asks `terminate` (when supported), then `disconnect` with the program, then kills the adapter's process tree after a grace period. Revoking trust or opening another folder kills it at once.
-- **Providers decide the adapter.** `LaunchPlan` carries the adapter's argv, its `adapterID` and its own launch arguments, so the core and the panel have no adapter-specific code.
-- **Snapshots:** `Ide::debug_snapshot` gives a read-only copy of a stop: frames and the values already fetched, each with where it came from (generation, thread, frame, scope, path) and whether it was read without running program code. Watch results are never in it. [Predictive debugging](./prediction.md) and the AI tools use only this.
-- **Locals are listed when you open them.** The one exception is prediction: when the debug provider says listing locals runs no program code (`LaunchPlan::locals_without_side_effects`, true for lldb-dap only), the core lists the paused frame's locals itself.
+- **`ide-debug`** is a UI-free crate. It frames messages with the shared bounded reader, validates every message, and runs one session's state machine: starting, launching, configuring, running, paused, stopping, ended or failed. Late, unknown and duplicate answers are ignored.
+- **Suspend generations:** every stop and every resume starts a new generation. Frames, scopes, variables, console results, memory and disassembly belong to one generation; answers for an older one are dropped.
+- **Bounded:** queues, pending requests, frames, variables, watches, breakpoints, console lines, loaded sources (5,000), served sources (16 of 4 MiB), memory reads (64 KiB), instructions (400) and child sessions (4) all have limits. A request without an answer in time fails on its own.
+- **Providers decide the adapter.** Each language's debug provider (`LanguageProvider::debug_plan`, provider contract 3.2) returns a `LaunchPlan`: the adapter's command, its `adapterID`, its launch arguments and how to reach it. The core has no adapter-specific code.
+- **Three ways to reach an adapter:**
+  - **stdio:** the adapter is a child process (lldb-dap, GDB, netcoredbg, debugpy).
+  - **server:** the adapter prints a loopback port (`127.0.0.1`, `localhost` or `[::1]` only) and Sorite connects to it (js-debug).
+  - **language server:** the language's server starts the adapter. Sorite keeps the server running while the session lives, sends the plan's commands (for Java, `vscode.java.resolveClasspath`, then `vscode.java.startDebugSession`, which answers a port), copies answers into the launch arguments, then connects.
+- **Child sessions:** an adapter that is a server may ask for another session (`startDebugging`, for example one per Node.js process). Sorite joins it on the same server and shows it under its parent. `runInTerminal` is always refused, and nothing else the adapter asks is run.
+- **Ending:** stop asks `terminate` (when supported), then `disconnect`, then kills the adapter's process tree after a grace period. Revoking trust or opening another folder kills it at once.
+- **Snapshots:** `Ide::debug_snapshot` gives a read-only copy of a stop for [predictive debugging](./prediction.md) and the AI tools. Watch and console results are never in it, and AI cannot control the debugger.
 
 ## Limits
 
-- One session at a time. Attaching to a running process is refused.
-- No conditional breakpoints, logpoints, function or data breakpoints, exception filter choice, memory views, disassembly or hot reload.
-- Sources an adapter reports without a file path (generated code) are listed but cannot be opened.
-- Python debugs one file with the chosen interpreter; module launch (`-m`) and arguments are not configurable yet.
+- Hot reload and hot swap are not offered: DAP has no standard request for them. Proposed as a P2 deferral.
+- Java and Node.js cannot attach to a running process yet; start the program from Sorite.
+- Browser debugging is a launch plan only (a temporary profile on a loopback port); it is not wired to js-debug yet.
+- Python debugs one file; module launch (`-m`) is not configurable yet.
+- The debugger view is built natively on the unified shell, in the Debugger workspace of the bottom dock; until then the WebView and egui panels show the earlier subset.
