@@ -35,6 +35,7 @@ pub mod problems;
 pub mod resources;
 pub mod roots;
 pub mod run;
+pub mod run_configs;
 pub mod search;
 pub mod semantics;
 pub mod service;

@@ -28,6 +28,7 @@ enum Action {
     Command(String),
     OpenFolder(PathBuf),
     Target(TaskId),
+    Configuration(String),
     Operation(Box<OperationForm>),
 }
 
@@ -39,6 +40,10 @@ struct Frame {
     repo_root: Option<PathBuf>,
     targets: Vec<run::Target>,
     controls: Controls,
+    /// The selected run configuration, when the workspace has any (then
+    /// the selector, Run and Debug act on configurations).
+    configuration: Option<ide_core::run_configs::RunSelection>,
+    configurations: bool,
 }
 
 impl AxiomApp {
@@ -78,7 +83,10 @@ impl AxiomApp {
         let targets = run::targets(self.ide.task_configs());
         let runs = self.ide.task_runs();
         let controls = self.run.controls(&targets, &runs, self.ide.debug_session());
+        self.run_cache.refresh(&self.ide);
         Frame {
+            configuration: self.run_cache.selection.clone(),
+            configurations: self.run_cache.configurations,
             workspace,
             roots,
             branch,
@@ -96,7 +104,7 @@ impl AxiomApp {
     }
 
     /// A command's title with its shortcut from the key map.
-    fn titled(&mut self, command: &str) -> String {
+    pub(super) fn titled(&mut self, command: &str) -> String {
         let title = self
             .ide
             .commands()
@@ -119,6 +127,7 @@ impl AxiomApp {
             repository: f.branch.is_some(),
             running: f.controls.running.is_some(),
             restartable: matches!(f.controls.running, Some(Running::Task(..))),
+            configurations: f.configurations,
         });
         let t = style::tokens(ui.ctx());
         let side = t.sizes.icon_button;
@@ -134,6 +143,11 @@ impl AxiomApp {
             match slot {
                 Slot::Project => f.workspace.clone(),
                 Slot::Branch => f.branch.as_ref().map(|b| b.text.clone()),
+                Slot::Target if f.configurations => Some(
+                    f.configuration
+                        .as_ref()
+                        .map_or_else(|| "No configuration".to_owned(), |c| c.name.clone()),
+                ),
                 Slot::Target => Some(
                     f.controls
                         .target
@@ -202,7 +216,21 @@ impl AxiomApp {
                 _ => match label_of(e.slot) {
                     Some(text) => chip(ui, icon_of(e.slot), &text, name, fits[i].width),
                     None => {
-                        let enabled = e.slot != Slot::Run || f.controls.can_run;
+                        // Why the selected configuration cannot run or be
+                        // debugged, in the button's tooltip.
+                        let off = match (e.slot, &f.configuration) {
+                            (Slot::Run, Some(c)) if f.configurations => c.run_disabled.clone(),
+                            (Slot::Debug, Some(c)) if f.configurations => c.debug_disabled.clone(),
+                            (Slot::Run | Slot::Debug, None) if f.configurations => {
+                                Some("choose a configuration first".into())
+                            }
+                            _ => None,
+                        };
+                        let enabled = match e.slot {
+                            Slot::Run | Slot::Debug if f.configurations => off.is_none(),
+                            Slot::Run => f.controls.can_run,
+                            _ => true,
+                        };
                         let (tone, active) = match e.slot {
                             Slot::Run => (
                                 Tone::Go,
@@ -214,7 +242,12 @@ impl AxiomApp {
                             ),
                             _ => (Tone::Neutral, false),
                         };
-                        icons::action_button(ui, icon_of(e.slot), name, enabled, tone, active)
+                        let r =
+                            icons::action_button(ui, icon_of(e.slot), name, enabled, tone, active);
+                        match off {
+                            Some(why) => r.on_disabled_hover_text(format!("{name}: {why}")),
+                            None => r,
+                        }
                     }
                 },
             };
@@ -259,6 +292,12 @@ impl AxiomApp {
                 Action::Command(id) => self.run_command(&id, &ctx),
                 Action::OpenFolder(path) => self.open_path(&path),
                 Action::Target(task) => self.run.select(task),
+                Action::Configuration(id) => {
+                    if let Err(e) = self.ide.select_run_configuration(&id) {
+                        self.notify(super::Notice::Warning(e));
+                    }
+                    self.run_cache.stale();
+                }
                 Action::Operation(form) => self.dialog = Some(Dialog::VcsOperation(form)),
             }
         }
@@ -363,6 +402,13 @@ impl AxiomApp {
                     });
                 }
             }
+            Slot::Target if f.configurations => {
+                if let Some(id) = self.configuration_menu(ui) {
+                    out.push(Action::Configuration(id));
+                }
+                ui.separator();
+                command(ui, self, ids::EDIT_CONFIGURATIONS, out);
+            }
             Slot::Target => {
                 if f.targets.is_empty() {
                     ui.weak("No run targets: the language modules found none");
@@ -384,6 +430,7 @@ impl AxiomApp {
                         }
                     });
                 ui.separator();
+                command(ui, self, ids::EDIT_CONFIGURATIONS, out);
                 command(ui, self, ids::CONFIGURE_TASKS, out);
             }
             Slot::Settings => {

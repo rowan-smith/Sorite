@@ -27,7 +27,7 @@ ide-schemas = ["real_files"]
 ide-terminal = ["pty"]
 ide-text = ["multi_cursor"]
 ide-toolchains = ["discovery", "path_lookups"]
-ide-workbench = ["boundary", "change_marks", "debugger", "design_tokens", "editing", "explorer", "files", "keyboard_reference", "project_views", "search_problems", "semantics", "terminal_tasks", "ui_inventory", "workbench_model", "workspace_boundary"]
+ide-workbench = ["boundary", "change_marks", "debugger", "design_tokens", "editing", "explorer", "files", "keyboard_reference", "project_views", "run_configurations", "search_problems", "semantics", "terminal_tasks", "ui_inventory", "workbench_model", "workspace_boundary"]
 ide-vcs = ["conflicts", "git", "history", "modules", "operations", "staging", "synthetic"]
 
 [deep]

@@ -10,7 +10,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 **Native state:** *working* means the native application reaches it from the model or the core; *partial* means it is reached but drawn by the egui application's own older view or only part of it is there; *missing* means the native application has no entry point yet. Every registered command is also reached from the command palette, which becomes Search Everywhere's actions (UI-005).
 
-Totals: 169 working, 19 partial, 28 missing.
+Totals: 173 working, 18 partial, 25 missing.
 
 ## Commands
 
@@ -145,11 +145,11 @@ Totals: 169 working, 19 partial, 28 missing.
 
 | Command | Id | Native today | WebView today | State | Unified place | Package |
 |---|---|---|---|---|---|---|
-| Debug | `run.debug` | palette, application menu | palette, main menu, toolbar | partial | Toolbar: Debug with a run configuration | NF-015 |
-| Edit Run Configurations… | `run.editConfigurations` |  | palette, main menu, toolbar | missing | Run / Debug Configurations dialog (U15) | NF-015 |
+| Debug | `run.debug` | toolbar, key, palette, application menu | palette, main menu, toolbar | working | Toolbar: Debug with a run configuration | NF-015, native run configurations |
+| Edit Run Configurations… | `run.editConfigurations` | toolbar selector, palette, application menu | palette, main menu, toolbar | working | Run / Debug Configurations dialog (U15) | Native run configurations |
 | Rerun | `run.rerun` | toolbar, key | palette, main menu, toolbar, key | working | Toolbar: Rerun (while something runs) | UI-005, NF-015 |
 | Run | `run.run` | toolbar, key | palette, main menu, toolbar, key | working | Toolbar: Run | UI-005, NF-015 |
-| Select Run Configuration… | `run.selectConfiguration` |  | palette, main menu, toolbar | missing | Toolbar: run configuration selector | NF-015 |
+| Select Run Configuration… | `run.selectConfiguration` | toolbar, status bar, palette | palette, main menu, toolbar | working | Toolbar: run configuration selector | Native run configurations |
 | Select Run Configuration… | `run.selectTarget` | toolbar | none (native shell only) | working | Toolbar: run configuration selector | UI-005 |
 | Stop | `run.stop` | toolbar | palette, main menu, toolbar, key | working | Toolbar: Stop (while something runs) | UI-005, NF-015 |
 | Run Build Task | `tasks.build` | palette, application menu, key | palette, main menu, toolbar, key | working | Toolbar: run configuration selector and Run | UI-005 |
@@ -271,7 +271,7 @@ Totals: 169 working, 19 partial, 28 missing.
 | sharing | `sorite.status.sharing` | status bar | working | Status bar: beside trust (AI sharing) | UI-004 | Not in U17's list; it is trust chrome, kept |
 | profile | `sorite.status.profile` | status bar, only when not the generic profile | working | Status bar, contextual | UI-004 | Rowan 02:10Z: shown only when relevant (UI-004) |
 | vcs | `sorite.status.vcs` | toolbar; status bar when shown | working | Toolbar: branch selector (not repeated in the status bar) | UI-005 | Off the status bar by default since the UI-008 polish (the toolbar shows the branch); the bar's menu shows it again |
-| run | `sorite.status.run` |  | missing | Status bar: the running configuration | NF-015 | Shown with the native run configurations after NF-018 |
+| run | `sorite.status.run` | status bar | working | Status bar: the running configuration | Native run configurations | The selected configuration and how many sessions run; its tooltip says why it cannot run. Click to choose another |
 | caret | `sorite.status.caret` | status bar | working | Status bar: cursor position | UI-004 |  |
 | language | `sorite.status.language` | status bar | working | Status bar: language mode | UI-004 |  |
 | language service | `sorite.status.language_service` | status bar | working | Status bar: analysis state | UI-004 |  |
@@ -313,7 +313,7 @@ Totals: 169 working, 19 partial, 28 missing.
 | `Review` | Review a change a language server proposed (a code action's edit) before anything is written. | partial | Modal dialog: review a change | NF-020, NF-024 | The egui app's own review dialog; file operations are not listed yet |
 | `SearchView` | Find in Files (Ctrl+Shift+F): the core searches the folders in the background with the shared ignore rules and limits, unsaved edits as edited; results stream in and are asked again on `searchChanged`. | working | Left bar: Search tool window | NF-015 | search_ui.rs on model::search (NF-015) |
 | `Splitter` | A resize handle between two areas: drag with the pointer, or focus it and use the arrow keys (16 px a step, Home/End for the limits). | working | Shared tool window splitter | UI-003 | Pointer drag; focused handle takes arrows (16 a step), Shift+arrows (64), Home and End; named after its tool |
-| `TaskEditor` | The task editor: a new command, or changes to a task (its name, extra arguments, folder and environment). | partial | Run and debug configurations dialog | Phase 3 018 | The egui app's own task editor |
+| `TaskEditor` | The task editor: a new command, or changes to a task (its name, extra arguments, folder and environment). | partial | Run and debug configurations dialog | Phase 3 018 | The egui app's own task editor; run configurations have their own native editor (run.editConfigurations) |
 | `TasksPanel` | The Tasks panel: the folder's tasks (from project discovery and the user's own commands), runs with their output, problems and test results, and the toolchain a project uses. | partial | Bottom dock: Run | NF-016 | Run window (tasks_ui.rs, text_view.rs) on model::tasks; problem and test lists use toolkit labels |
 | `TerminalPanel` | The Terminal panel. | working | Bottom dock: Terminal | NF-016 | terminal_ui.rs on model::terminal (NF-016) |
 | `Toolchains` | Development Environment (Phase 3 tasks 013A–013D): what each project needs and what it resolves to, what discovery found, the user's overrides, and the tools Sorite can install. | partial | Settings: Build, execution and deployment | NF-023 | The egui app's plain Dev Environment list |
@@ -334,7 +334,6 @@ These appear in the specification or the prototype but nothing in Sorite backs t
 | Close project | Application menu | The native application can open another folder but has no command that closes the workspace | UI-005 (command), core request if needed |
 | Recent projects | Application menu; project selector | Recent folders exist in the native app's own menu; no shared list in the core for both frontends | UI-005 (request to the Phase 3 owner) |
 | Git branch selector | Toolbar | Version control has no native view yet; the branch is shown in the status bar | UI-005 (read-only selector), NF-019 |
-| Run configuration selector | Toolbar | Run configurations do not exist; tasks and debug targets do | UI-005 (interim, over tasks), Phase 3 018 |
 | Notification centre | Right bar: Notifications | Built in UI-006 on the core's notification service (NF-R8); no operating-system notifications, no persistence across restarts, no grouping by source | UI-006 |
 | Tests tool window | Left bar, registered | Test results appear in task output; no test explorer | Phase 3 026 |
 | HTTP tools, architecture visualisation, hierarchies, dependencies, resources | Right bar, contextual | Not implemented | Phase 3 and Phase 4 packages |

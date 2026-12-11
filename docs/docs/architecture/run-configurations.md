@@ -71,7 +71,14 @@ All six are in the Run category, in the palette, main menu and toolbar. Every on
 | `run.stop` | Ctrl+F2 | Core | Something running |
 | `run.selectConfiguration`, `run.editConfigurations` | None | The frontend (selector and dialog) | A workspace |
 
-The status item `sorite.status.run` shows the selected configuration and how many sessions run. Changes are reported as the `RunConfigurations` invalidation. The configuration dialog and the toolbar controls are built in the native workbench after the unified-UI foundation (UI-008); the WebView is not extended.
+The status item `sorite.status.run` shows the selected configuration and how many sessions run. Changes are reported as the `RunConfigurations` invalidation. The native workbench builds the selector, the dialog and the status item over these APIs (`ide_workbench::model::run_configs`); the WebView is not extended.
+
+## In the native workbench
+
+- **Toolbar.** With configurations, the selector lists them (favourites first) and ends with **Edit Run Configurations…**; Run and Debug start the selected one, and a disabled button's tooltip says why (`Ide::run_selection`). Without any, the selector lists tasks as before and offers the editor. F5 debugs the selected configuration when nothing is being debugged.
+- **Editor dialog (U15).** The list on the left with add (a type, or a suggestion from your projects), copy, delete and favourite; the form on the right shows only the fields of the configuration's type, its problems as you type (the core's `runconfig::check`), and what Run and Debug start (the core's preview). Changes stay in the form until **Apply** or **OK**; leaving a changed form asks first. A new configuration is private unless you choose the project's shared file.
+- **Secrets.** A secret variable names an entry of the secrets file. Its value is never shown or kept in the form; typing one stores it on Apply, and leaving it empty keeps the stored one.
+- **Status item.** The selected configuration and how many sessions run; its tooltip says why it cannot run. Why a configuration cannot start involves trust and toolchain checks, so the workbench works it out again only when the core reports `RunConfigurations`, `Tasks`, `Toolchains`, `Roots` or `Permissions`, not on every frame.
 
 ## Limitations
 
@@ -80,4 +87,5 @@ The status item `sorite.status.run` shows the selected configuration and how man
 - Secrets live in a private file, not the operating system's credential store (036, which also removes `ide-private-file` and its `unsafe` exception).
 - A toolchain is `tool` or `tool>=version`; it is resolved to an installation, never a path.
 - The limit of four running tasks is provisional (reviewed in P4H-010).
-- egui and the WebView list the new commands but have no selector or dialog; the native one comes after UI-008.
+- The WebView lists the new commands but has no selector or dialog (frozen).
+- The native dialog sets where a configuration is kept only when it is created; to move one, copy it and delete the other. Per-platform values are kept but edited in the file.

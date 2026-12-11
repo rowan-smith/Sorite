@@ -1832,6 +1832,51 @@ The label atlas change that checkpoint B's owner decision 2 approved before NF-0
 - **Timings.** They are within this session's run-to-run spread. The session was slower overall than checkpoint B's, so the figures here are compared only with each other. `panels` is about 1 ms higher in both pairs, inside the spread of earlier sessions (7.5 to 9.7 ms). It is tracked, not claimed as a change.
 - **Text, scaling and themes.** Real-window screenshots of the same workspace with the before and after builds are pixel-identical in Sorite Dark and Sorite Light, at scales 1 and 2 (Linux, Xvfb).
 
+## After checkpoint B: native run configurations {#native-run-configurations}
+
+The first package after checkpoint B, by owner decision 1: the core's run and debug configurations (Phase 3 018, [ADR 0063](../adr/0063-run-configurations.md)) in the native workbench, as U15 describes. The WebView is not extended.
+
+**What changed.**
+
+- **Model** (`ide_workbench::model::run_configs`, toolkit-free):
+  - the selector's and the editor's rows, with favourites first in the selector;
+  - the fields each configuration type shows;
+  - the form (`Draft`) and its conversion to a configuration, checked with the core's own `runconfig::check` as you type;
+  - the editor's state: apply, copy, delete, and asking before changes are discarded;
+  - the status item.
+- **Toolbar.** With configurations, the selector, Run and Debug act on them, and a disabled button's tooltip gives the core's reason (`Ide::run_selection`). Without any, the selector lists tasks as before (`model::toolbar::State::configurations`). F5 debugs the selected configuration when nothing is being debugged.
+- **Editor dialog** (`apps/desktop/src/run_configs_ui.rs`). It is built from the shared components: dialog, setting rows, icon buttons, tree rows and the focus ring.
+  - **List side:** add (a type, or a suggestion from discovery), copy, delete (confirmed) and favourite.
+  - **Form side:** the form, its problems, and what Run and Debug start (the core's preview, once applied).
+- **Status item** `sorite.status.run`.
+- **No per-frame checks.** The reason a configuration cannot start involves trust and toolchain checks, so it is not worked out on every frame. The app caches it (`RunCache`) and works it out again when `model::events` reports `run`. That happens on `RunConfigurations`, `Tasks`, `Toolchains`, `Roots`, `Permissions` or `Resync`.
+- **Secrets.** A secret's value never reaches the form. A typed value is stored with `Ide::set_run_secret` on Apply; an empty one keeps the stored value.
+
+**Tests.**
+
+- `ide-workbench` model unit tests (7): round trip of every field a type shows; fields a type does not show are not saved; the id follows the name; the form's own and the core's problems; secret names and values; compound readiness.
+- `ide-workbench/tests/run_configurations.rs` (5, against a real core):
+  - a shared command is saved to `.sorite/run.toml` and selected, with the status item and the preview;
+  - an invalid launch is refused and the form keeps the changes;
+  - a secret goes to the secrets file and never back into the form, the private file or a preview;
+  - a rename keeps the selection, and a changed form asks before it is left or closed;
+  - copy and delete go through the core, and favourites lead the selector.
+- `apps/desktop` `run_configurations_are_edited_selected_and_run_from_the_toolbar`: creates a configuration through the dialog, checks the toolbar selector's value and the status item, clicks Run and finds the program's output in the Run tool window, then checks that a configuration needing a missing tool disables Run and names the tool.
+- `model::toolbar`: the selector and Debug commands with and without configurations.
+- Local results: desktop 147 passed (4 ignored); all `ide-workbench` targets pass; clippy and fmt clean.
+
+**Screenshots** (Linux, Xvfb, release build): `/mnt/project-files/unified-ui/runcfg-*.png`.
+
+**Limitations.**
+
+- Where a configuration is kept is chosen only when it is created: to move one, copy it, then delete the other.
+- Per-platform values are kept, but edited in the file.
+- Import has no native entry yet (the core's `import_run_configurations`).
+- Session history and a session chooser beyond Stop and Rerun are not built; the Run and Debug tool windows show the sessions' runs.
+- None of this is verified on physical hardware, with a screen reader or on Windows or macOS locally; CI runs the tests on all three.
+
+**Inventory.** These are now working: `run.selectConfiguration`, `run.editConfigurations`, `run.debug` and `sorite.status.run`. The planned "Run configuration selector" entry is removed. Totals: 173 working, 18 partial, 25 missing, of 216.
+
 ## Test inventory
 
 The WebView frontend's tests at the NF-001 commit, by group, with the package that ports each one. Counts are generated (see the full list at the end of the [parity list](#parity-list)). Rule 10 of the specification applies: a test is ported, replaced by a native test of the same behaviour, or its removal is justified here.
