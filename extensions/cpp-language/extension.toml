@@ -6,7 +6,7 @@ id = "sorite.cpp"
 name = "C and C++"
 version = "0.1.0"
 publisher = "sorite"
-description = "C and C++ files, Tree-sitter highlighting, CMake, Meson, Make, compile database and standalone project discovery, GCC/Clang/MSVC selection, configure, build, test and run tasks with compiler, sanitizer and test results, clangd, and LLDB or GDB debugging."
+description = "C and C++ files, Tree-sitter highlighting, CMake, Meson, Make, compile database and standalone project discovery, GCC/Clang/MSVC selection, configure, build, test and run tasks with compiler, sanitizer and test results, clangd, LLDB or GDB debugging, and debugger prediction."
 
 # Built in: active from start-up, as before format 4. Data only.
 activation = ["onStartup"]
@@ -28,6 +28,7 @@ toolchain = "sorite.cpp/toolchain"
 semantic = "sorite.cpp/clangd"
 tasks = "sorite.cpp/tasks"
 debug = "sorite.cpp/native-debug"
+prediction = "sorite.cpp/predict"
 
 # `.h` is C++ here: one header extension serves both languages, clangd
 # reads either from the compile database, and C++ highlighting is a
@@ -58,3 +59,4 @@ toolchain = "sorite.cpp/toolchain"
 semantic = "sorite.cpp/clangd"
 tasks = "sorite.cpp/tasks"
 debug = "sorite.cpp/native-debug"
+prediction = "sorite.cpp/predict"

@@ -21,6 +21,7 @@ use ide_language_api::prelude::{LanguageProvider, ServerConfig};
 
 mod debug;
 mod model;
+mod predict;
 mod providers;
 mod requirements;
 mod tasks;
@@ -54,6 +55,7 @@ pub fn providers() -> Vec<Arc<dyn LanguageProvider>> {
         Arc::new(providers::Clangd::new()),
         Arc::new(tasks::CppTasks::new()),
         Arc::new(debug::NativeDebug::new()),
+        Arc::new(predict::CppPrediction::new()),
     ]
 }
 
