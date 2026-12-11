@@ -28,7 +28,8 @@ Evidence for the [native frontend migration](./native-frontend-migration.md) ([A
 | NF-013 | Editor features and multi-caret correctness | Done (real window pending, PV-3, PV-6) |
 | NF-014 | Language features in the editor | Done (real window pending, PV-3, PV-6) |
 | NF-015 | Search, problems, inspections, workspace symbols | Done (real window on Linux only; Windows and macOS pending, PV-3) |
-| NF-016 to NF-029 | Views, parity, switch, hardening | Pending |
+| NF-016 | Terminal and tasks | Done (real window on Linux only; Windows and macOS pending, PV-3) |
+| NF-017 to NF-029 | Views, parity, switch, hardening | Pending |
 
 ## Entry format
 
@@ -59,6 +60,7 @@ Changes the native frontend needs in crates owned by the Phase 3 queue (`ide-cor
 | NF-R1 | `ide-contracts` (test only) | The dependency test of ADR 0050 refuses any `ide-*` library that depends on `ide-core`. `ide-workbench` sits above the core by ADR 0044, with the applications. Add it to an explicit allow-list of frontend-layer crates in `tests/dependencies.rs`; the rule stays for everything below the core | NF-001 | Agreed with the Phase 3 owner; approved by the owner 2026-12-10 (only `ide-workbench`; any new entry needs the owner's approval). Done in NF-001 |
 | NF-R3 | `ide-core` | Mark core invalidations the workbench model needs: (1) `DocumentClosed` when a document closes (`close_document`, a removed folder, a deleted file); the contract variant exists but nothing marks it. (2) An invalidation for toolchain discovery and installs. (3) One for output channels. Until then the workbench forgets tabs of documents it closed itself, and the Development Environment and Output views pull when shown (`events::WITHOUT_EVENTS`) | NF-007 (adapters), NF-016 and NF-023 (views) | Agreed 2026-12-10. (1) Done in the Phase 3 queue's PF-010 commit (a83e919): `close_document` marks it, and the workbench's own-close adapter is gone (`workbench_model` now requires the mark). (2) and (3) done in PF-011 (3603ee7: `Invalidation::Toolchains`, `Output { channel }`, `RegistryKind::OutputChannels`, contract version 1.1). Consumed in NF-011 (7bcf161); the pull-on-show adapters are removed. **Done** |
 | NF-R12 | `ide-core`, `ide-text` | The core's typing rules (auto-indent, closing brackets and quotes, deleting a pair, comment continuation) applied at every selection in one transaction, one undo step, with the WebView editor's behaviour as the reference where it differs from the one-caret rule. Reference: `apps/desktop-web/tests/typing-vectors-multicaret.json` (generated from the WebView's code by `tools/native-frontend/multicaret_vectors.mjs`) | NF-013 | Landed 2026-12-11 (`phase3(fix)` 89f0a17: `Document::execute_each_with`, `Ide::set_selections`; merged here d0debca). The core's `typing_vectors.rs` checks the vector file with an allow-list of two deliberate differences |
+| NF-R17 | `ide-terminal`, `ide-core` | The terminal screen snapshot carries the cells' colours and attributes, in runs per row with their bytes and cells | NF-016 | Landed 2026-12-11 (41b0c5a: `ScreenSnapshot.styles`, `StyleRun { bytes, cols, style: CellStyle }`, `TermColor`; rows built in the same pass and still equal vt100's text). No cursor shape: vt100 does not report it. Consumed in NF-016 (3670a52). **Done** |
 
 Known future requests, from the specification: typed core events to views (PF-004, consumed by NF-007), presentation registry shapes (PF-010) and execution-target places (PF-006A, consumed by NF-008); terminal snapshot colours and core multi-caret typing rules (backlog candidates recorded in Stage C).
 
@@ -1287,6 +1289,85 @@ None added. Real windows on Windows and macOS, screen readers and input methods 
 - Out-of-date results are detected for open documents only, not for changes on disk.
 - The WebView's development-environment section of Problems (missing tools) is not shown; it comes with the Development Environment view (NF-023).
 - Search Everywhere has no key in the IntelliJ keymap (double Shift cannot be bound yet).
+
+## NF-016: Terminal and tasks
+
+The terminal and the Run window's tasks are native, on toolkit-free models, and drawn by the editor view. Guides: [Terminal](../guides/terminal.md), [Build, run and test](../guides/tasks.md).
+
+### Changed files
+
+- `crates/ide-workbench/src/model/`: `terminal` (new: key routing ported from `terminalKeys.ts`, cells that fit, selection text, links, cursor column to bytes, the theme's 16 colours with the 256-colour cube and true colour, tabs), `tasks` (new: run state text and arguments ported from `tasksModel.ts` and `TaskEditor.tsx`, the bounded output buffer, the output as an editor-view source, selection of task and run, Run Again and Stop targets). `term.rs`: the terminal source draws the core's style runs (NF-R17) and pads the cursor's row. The crate now depends on `ide-terminal` for the style types, which `ide-core` does not re-export.
+- `crates/ide-editor-view`: `View::set_line_numbers` and `set_current_line` (a terminal or output has neither).
+- `apps/desktop`: `terminal_ui.rs` (new; replaces the slice terminal in `tasks_ui.rs`), `text_view.rs` (new: read-only editor-view text with selection, copy, follow, links and the accessibility tree), `tasks_ui.rs` (Run window on the model, shared toolbar, the editor no longer holds secret values), `editor_host.rs` (`Host::prepare` and `draw` for views that are not editors; the accessibility publishing shared as `publish_text`), `present.rs` (presenter slots for the output and the terminal), `app.rs` (links open under the terminal's or the workspace's folder).
+- Tests: `ide-workbench` unit tests in `terminal` (8) and `tasks` (5), `tests/terminal_tasks.rs` (new, 2); `apps/desktop` `ui_tests.rs` (2 new: colours and links, the scene in both themes; the tasks tests read output from text runs and now cover Run Again and a hidden window), `tasks_ui.rs` (1 new: secrets); scenes `terminal-dark.scene`, `terminal-light.scene`.
+- Docs: [Terminal](../guides/terminal.md) (new), [Build, run and test](../guides/tasks.md), [limitations](./limitations.md#egui-fallback), this section. Data: `data/native-frontend-nf016-flood.json`.
+
+### Decisions
+
+- **The terminal is the editor view.** Each terminal keeps its own view (selection and scroll survive switching tabs) and draws in its own presenter slot; the 16 program colours are the theme's tones, so a program's red is the theme's error red. Bold is the bright colour, as the view has no bold face.
+- **The cursor is the view's caret** while nothing is selected. Rows drop trailing blanks, so the cursor's row is padded with blank cells when the cursor stands past its text (after a prompt's space).
+- **Ctrl+C copies only with a selection**, as Windows Terminal and IntelliJ do; otherwise it interrupts. Ctrl+Shift+C always copies.
+- **Links are new.** The WebView's terminal has none. Ctrl+click opens `http(s)` addresses in the browser and `path:line[:column]` in the editor through the core's `open_file`, so trust and folder rules apply.
+- **Task output is the core's, read in steps.** The model reads at most 256 KiB per frame from the core's byte offsets and keeps the newest 200 KiB from a line start (the WebView's `appendChunk`); the core's ring bounds the rest.
+- **Outcomes stay the core's notifications.** The core already reports a run's start, progress and outcome; the window adds no second report (a first version did, and the notification test caught the duplicate).
+- **Secrets never reach the native task editor.** It shows a secret's name with an empty field; leaving it empty keeps the saved value, as in the WebView.
+
+### Requirement to evidence
+
+| Requirement | Evidence |
+|---|---|
+| Terminal drawn by the editor view: colours, attributes | `the_terminal_scene_in_both_themes` (16, bright, 256 colours, underline, inverse, as cells and colours); `the_terminal_shows_colours_and_opens_file_links`; `programs_colours_map_to_the_theme_and_the_xterm_cube`; real window (screenshot) |
+| Cursor styles | Bar only: vt100 does not report the cursor shape (NF-R17). Limitation |
+| Selection and copy, scrollback, resize, several terminals | `a_selection_copies_rows_without_trailing_blanks`; drag selection and copy in the real window; resize through `fit_cells` (`cells_fit_the_panel_within_bounds`) every frame; tabs in `Terminals` with one view each |
+| Links | `rows_link_addresses_and_compiler_locations`; `the_terminal_shows_colours_and_opens_file_links` (Ctrl+click opens the file) |
+| Key encoding as `terminalKeys.ts`; bracketed paste; input methods | `named_keys_go_with_their_modifiers`, `ctrl_and_alt_chords_go_by_letter`, `text_composition_and_workbench_chords_are_left_alone` (the four `terminal.test.ts` cases; key bytes are the core's `key_bytes`); paste through the core's `paste` (bracketed when asked); preedit at the cursor, only committed text is sent (no real input method used: PV-6) |
+| Tasks: output, problem matching, rerun, stop | `tasks_run_from_the_keyboard_with_separate_output_and_cancel` (output and errors apart, Stop Task, Run Task Again); `the_tasks_panel_shows_provider_tasks_and_their_toolchain`; real `cargo build` in the real window (1 problem, failed outcome notification) |
+| Task editor, secrets never shown | `the_editor_never_holds_a_secret_and_keeps_it_when_unchanged`; the masking of kept output is the core's (018) |
+| Port `tasksModel.ts` and the tasks and terminal tests | `tasks.test.ts`: `output_appends_chunks_and_moves_the_offset`, `output_marks_bytes_the_run_dropped`, `output_keeps_the_newest_within_the_limit_from_a_line_start`, `run_states_describe_results_and_activity`, `arguments_are_one_per_line_exactly_as_written`. `src-tauri/tests/tasks.rs`: discovery and trust and problems are the core's (`the_tasks_panel_…`, `tasks_run_…`); bounded chunks `a_flood_of_output_is_read_in_bounded_steps_and_kept_bounded`; secrets as above. `src-tauri/tests/terminal.rs`: `the_terminal_runs_the_shell_in_the_folder` (shell, screen, restricting the folder closes it). Exit reporting: the window's footer shows the exit code (real window) |
+| Slow and disconnected workspace | `a_slow_or_disconnected_root_never_blocks_the_views` (2 s latency: no model step over 500 ms; disconnected: the terminal and the task are refused with a reason) |
+| Hidden view builds nothing | `Tasks::builds` unchanged while the Run window is hidden (`tasks_run_…`); the terminal draws only from its view (`TerminalUi::frames`) |
+| Keyboard and accessibility | Toolbars are the shared toolbar (named buttons, More menu); the terminal and the output are multi-line text inputs with text runs (`the_terminal_shows_…` checks the role; the tasks test reads output from text runs) |
+| Flood benchmark | Below |
+
+### Unified UI
+
+Terminal and Run are bottom-dock tabs opened from the left bar's bottom group. Their buttons are the shared toolbar with the prototype's icons (play, restart, stop, settings, plus, close); colours come from the tokens and the editor theme. The task list and editor stay inside the Run window and the toolbar's run selector; closing or hiding the dock never ends a process.
+
+### Measurements
+
+Advisory. Cloud VM, Xvfb 1600×1000, software rendering, release builds of both applications from a0ba247, `apps/desktop-web/scripts/workloads.py --workloads terminal --runs 3` (`seq 1 200000` in the terminal until the marker line). Full records: `data/native-frontend-nf016-flood.json`.
+
+| | Native | WebView |
+|---|---|---|
+| Flood, median of 3 run medians | 290 ms (274, 290, 302) | 326 ms (296, 326, 383) |
+| Frame interval during the run, p95 | 31 to 35 ms | 16 to 17 ms |
+| Process tree PSS, peak | 145 to 146 MiB | 286 to 292 MiB |
+
+The flood is no slower than the WebView's. Frames are longer during the flood (each frame lays out a full screen of new rows); this is recorded for NF-018's attribution work, not fixed here.
+
+### Commands and outcomes
+
+Ubuntu 24.04.5 container, Linux 6.18 x86_64, rustc 1.97.0, Xvfb for the UI tests and screenshots.
+
+| Command | Outcome |
+|---|---|
+| `cargo fmt` (NF crates) and `cargo clippy -p ide-workbench -p ide-editor-view -p axiom-desktop --all-targets -- -D warnings` | Pass |
+| `cargo test -p ide-workbench -p ide-editor-view` | Pass (workbench lib 159; every integration test, including the boundary lint and `terminal_tasks`) |
+| `xvfb-run -a cargo test -p axiom-desktop` | Pass: 144, 4 ignored (the real-tool acceptance tests, as before) |
+| `cd docs && npm run build` | Pass |
+| Real window | The terminal with colours, underline, inverse, 256 and true colour, `ls --color`; the Run window with a failing `cargo build` and its notification |
+
+### Screenshots
+
+Real window (Xvfb, 1600×1000, glow in software): `nf016-terminal-colours-dark.png`, `nf016-terminal-light.png`, `nf016-run-window-dark.png` in the project files (`unified-ui/`).
+
+### Pending verification
+
+None added. The terminal and Run window on Windows and macOS, a real input method in the terminal and a screen reader reading it remain under PV-3, PV-6 and PV-8.
+
+### Limitations and unverified behaviour
+
+See the [limitations](./limitations.md#egui-fallback): bold as bright colour, no italic, no background fill past a row's text, bar cursor only, approximate wide-character widths at the cursor, two link forms; the Run window's problem and test lists use toolkit labels.
 
 ## Test inventory
 

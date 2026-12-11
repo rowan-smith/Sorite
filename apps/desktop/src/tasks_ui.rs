@@ -468,7 +468,16 @@ impl TaskDraft {
             env: config
                 .env
                 .iter()
-                .map(|e| (e.name.clone(), e.value.clone(), e.secret))
+                // A secret's value never reaches the editor: it is kept
+                // when the field is left empty (as in the WebView).
+                .map(|e| {
+                    let value = if e.secret {
+                        String::new()
+                    } else {
+                        e.value.clone()
+                    };
+                    (e.name.clone(), value, e.secret)
+                })
                 .collect(),
             error: None,
         }
@@ -499,10 +508,20 @@ impl TaskDraft {
             .env
             .iter()
             .filter(|(name, ..)| !name.trim().is_empty())
-            .map(|(name, value, secret)| EnvOverride {
-                name: name.trim().to_owned(),
-                value: value.clone(),
-                secret: *secret,
+            .map(|(name, value, secret)| {
+                let name = name.trim().to_owned();
+                // An empty secret keeps the value saved under its name.
+                let kept = (*secret && value.is_empty())
+                    .then(|| {
+                        base.and_then(|b| b.env.iter().find(|e| e.secret && e.name == name))
+                            .map(|e| e.value.clone())
+                    })
+                    .flatten();
+                EnvOverride {
+                    value: kept.unwrap_or_else(|| value.clone()),
+                    name,
+                    secret: *secret,
+                }
             })
             .collect();
         config
@@ -596,7 +615,7 @@ pub fn task_editor(ui: &mut egui::Ui, draft: &mut TaskDraft) -> DraftAction {
                     egui::TextEdit::singleline(value)
                         .desired_width(crate::style::sizes(ui.ctx()).field_narrow)
                         .password(*secret)
-                        .hint_text("value"),
+                        .hint_text(if *secret { "unchanged" } else { "value" }),
                 ),
                 &format!("Variable {} value", i + 1),
             );
@@ -628,4 +647,37 @@ pub fn task_editor(ui: &mut egui::Ui, draft: &mut TaskDraft) -> DraftAction {
         }
     });
     action
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The editor never holds a secret's value; saving it unchanged keeps
+    /// the value (the WebView's `…without_revealing_secrets`).
+    #[test]
+    fn the_editor_never_holds_a_secret_and_keeps_it_when_unchanged() {
+        let mut config = TaskConfig::custom("greet", TaskAction::Run, "sh");
+        config.env = vec![
+            EnvOverride {
+                name: "GREETING".into(),
+                value: "hello".into(),
+                secret: false,
+            },
+            EnvOverride {
+                name: "TOKEN".into(),
+                value: "s3cret".into(),
+                secret: true,
+            },
+        ];
+        let mut draft = TaskDraft::from_config(&config);
+        assert_eq!(draft.env[0].1, "hello");
+        assert_eq!(draft.env[1].1, "", "the secret is not in the editor");
+        assert!(format!("{draft:?}").find("s3cret").is_none());
+        draft.label = "greet twice".into();
+        let saved = draft.to_config(Some(&config));
+        assert_eq!(saved.env[1].value, "s3cret", "kept when left empty");
+        draft.env[1].1 = "new".into();
+        assert_eq!(draft.to_config(Some(&config)).env[1].value, "new");
+    }
 }

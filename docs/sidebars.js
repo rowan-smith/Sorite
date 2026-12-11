@@ -26,6 +26,7 @@ module.exports = {
         'guides/search-and-problems',
         'guides/notifications',
         'guides/tasks',
+        'guides/terminal',
         'guides/debugging',
         'guides/ai',
         'guides/keyboard',
