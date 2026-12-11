@@ -3,3 +3,4 @@ crates/ide-core/tests/fixtures/*.txt text eol=lf
 crates/ide-core/tests/fixtures/*.json text eol=lf
 crates/ide-editor-view/tests/snapshots/*.scene text eol=lf
 crates/ide-editor-view/tests/snapshots/*.png binary
+apps/desktop/snapshots/*.scene text eol=lf
