@@ -51,7 +51,9 @@ fn duplicate_move_and_undo_with_a_preview_first() {
     }
     assert_eq!(std::fs::read_dir(&ws).unwrap().count(), 2);
     files::run(&mut ide, &plan).unwrap();
-    settle(&mut ide, |ide| files::operations(ide).first().is_some_and(|o| !o.running));
+    settle(&mut ide, |ide| {
+        files::operations(ide).first().is_some_and(|o| !o.running)
+    });
     assert_eq!(std::fs::read_dir(&ws).unwrap().count(), 3);
 
     // Move: an existing target is refused before anything runs.
@@ -89,7 +91,10 @@ fn places_are_typed_with_the_folder_label_when_there_are_several() {
     ide.add_roots(vec![d.join("lib")]).unwrap();
     settle(&mut ide, |ide| ide.roots().len() == 2);
     let lib = ide.roots()[1].id();
-    assert_eq!(files::parse_place(&ide, "lib/c.rs"), Some(Key::new(lib, "c.rs")));
+    assert_eq!(
+        files::parse_place(&ide, "lib/c.rs"),
+        Some(Key::new(lib, "c.rs"))
+    );
     assert_eq!(files::parse_place(&ide, "nowhere/c.rs"), None);
     assert_eq!(files::place_text(&ide, &Key::new(lib, "c.rs")), "lib/c.rs");
     // Core messages name places, not absolute paths.

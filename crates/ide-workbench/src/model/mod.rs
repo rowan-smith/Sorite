@@ -15,6 +15,7 @@ pub mod explorer;
 pub mod files;
 pub mod focus;
 pub mod geometry;
+pub mod history;
 pub mod layouts;
 pub mod menus;
 pub mod output;

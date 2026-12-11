@@ -29,10 +29,11 @@ use ide_editor_view::Label;
 use ide_workbench::model::explorer::Key as TreeKey;
 
 /// Views the native workbench draws so far; the others arrive with their
-/// packages (history NF-012, outline NF-014, development environment
+/// packages (outline NF-014, development environment
 /// NF-023, Markdown preview NF-021) and are not offered until then.
 pub(super) const NATIVE_VIEWS: &[&str] = &[
     "explorer",
+    "history",
     "search",
     "debug",
     "ai",
@@ -79,10 +80,11 @@ enum ViewAction {
 
 impl AxiomApp {
     /// Frontend capabilities the core's view conditions ask about.
-    /// The AI view is always offered: without a provider it explains
-    /// the setup (as the WebView's does).
+    /// Local history is drawn natively (NF-012). The AI view is always
+    /// offered: without a provider it explains the setup (as the
+    /// WebView's does).
     fn has_capability(&self, name: &str) -> bool {
-        matches!(name, "ai")
+        matches!(name, "ai" | "localHistory")
     }
 
     /// The views this window can show now, in the default order.
@@ -324,6 +326,7 @@ impl AxiomApp {
             "tasks" => self.tasks_panel(ui),
             "terminal" => self.terminal_panel(ui),
             "output" => self.output_view(ui),
+            "history" => self.history_view(ui),
             _ => {
                 ui.weak("This view is not available in the native workbench yet.");
             }
@@ -473,8 +476,8 @@ impl AxiomApp {
                 }
                 ExplorerAction::Root(action) => self.root_action(action),
                 ExplorerAction::Duplicate(key) => {
-                    let ran = ide_workbench::model::files::duplicate(&self.ide, &key)
-                        .and_then(|plan| {
+                    let ran =
+                        ide_workbench::model::files::duplicate(&self.ide, &key).and_then(|plan| {
                             ide_workbench::model::files::run(&mut self.ide, &plan)
                                 .map(|_| ())
                                 .map_err(|p| match p {
