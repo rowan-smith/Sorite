@@ -1704,6 +1704,12 @@ fn mask_text(masked: &[String], prev: Option<&mut String>, text: String) -> Stri
     String::from_utf8_lossy(&out).into_owned()
 }
 
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.connection.kill();
+    }
+}
+
 #[cfg(test)]
 mod masking_tests {
     use super::mask_text;
@@ -1746,11 +1752,5 @@ mod masking_tests {
     fn multibyte_values_are_masked_without_breaking_text() {
         let masked = values(&["пароль"]);
         assert_eq!(mask_text(&masked, None, "a пароль ü".into()), "a ****** ü");
-    }
-}
-
-impl Drop for Session {
-    fn drop(&mut self) {
-        self.connection.kill();
     }
 }
