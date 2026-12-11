@@ -43,6 +43,7 @@ fn start(args: &[&str], text: &str) -> Service {
     let key = ServiceKey {
         root: dir.path().to_path_buf(),
         server_id: "fake".into(),
+        target: ide_languages::lsp::ExecutionTarget::Local,
     };
     let uri = path_to_uri(&dir.path().join("a.rs")).unwrap();
     let doc = Document::from_text(text);

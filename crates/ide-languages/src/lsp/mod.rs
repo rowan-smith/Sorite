@@ -13,11 +13,12 @@ mod uri;
 pub use client::{ClientError, LspClient, PendingKind, TransportEvent, TransportLimits};
 pub use inbox::{InboundBudget, Terminal};
 pub use manager::{
-    LanguageServiceManager, ManagerEvent, ResourcePolicy, ServiceError, ServiceKey, ServiceState,
-    ServiceStatus,
+    LanguageServiceManager, LogLevel, ManagerEvent, ResourcePolicy, ServiceError, ServiceKey,
+    ServiceState, ServiceStatus,
 };
 pub use uri::{normalize_uri, path_to_uri, uri_to_path};
 
+pub use ide_process::ExecutionTarget;
 pub use lsp_types;
 
 /// How to launch a language server; defined in `ide-language-api`.

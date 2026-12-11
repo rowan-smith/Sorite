@@ -292,6 +292,7 @@ impl Ide {
             adapter_id: plan.adapter_id.clone(),
             request: RequestKind::Launch,
             arguments: plan.arguments.clone(),
+            target: self.target_of(&plan.adapter.cwd),
         };
         let breakpoints: BTreeMap<PathBuf, Vec<u32>> = self
             .debug

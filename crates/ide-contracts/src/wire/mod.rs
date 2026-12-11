@@ -19,7 +19,7 @@ pub use capability::{
 };
 pub use error::ContractError;
 pub use id::{ContractId, ExtensionId, QualifiedId, TargetId};
-pub use invalidation::{Invalidation, RegistryKind};
+pub use invalidation::{INVALIDATION_VERSION, Invalidation, MAX_CHANNEL_ID, RegistryKind};
 pub use proposal::{
     Change, Expect, FileVersion, MAX_CHANGES, MAX_EDITS, Position, Proposal, TextEdit, TextTarget,
     WorkspacePath,

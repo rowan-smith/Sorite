@@ -75,6 +75,7 @@ impl Connection {
     /// Start the adapter. The caller has checked workspace trust.
     pub fn spawn(
         command: &AdapterCommand,
+        target: &ide_process::ExecutionTarget,
         owner: Owner,
         supervisor: &Supervisor,
         frame_limits: FrameLimits,
@@ -93,6 +94,7 @@ impl Connection {
         spec.stdin = Input::Piped;
         spec.stdout = OutputMode::Piped;
         spec.stderr_lines = 40;
+        spec.target = target.clone();
         let mut process = supervisor.spawn(spec, waker.clone())?;
         let stdin = process.take_stdin().expect("stdin is piped");
         let stdout = process.take_stdout().expect("stdout is piped");

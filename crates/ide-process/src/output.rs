@@ -34,11 +34,6 @@ const ALLOWED: &[&str] = &[
     "http_proxy",
     "https_proxy",
     "no_proxy",
-    "VIRTUAL_ENV",
-    "CONDA_PREFIX",
-    "JAVA_HOME",
-    "GOPATH",
-    "GOROOT",
     // Windows system variables many tools need to start at all.
     "SystemRoot",
     "SystemDrive",
@@ -62,8 +57,9 @@ const ALLOWED: &[&str] = &[
 ];
 
 /// Prefixes passed on under the minimal policy for every process (locale).
-/// Toolchain prefixes (`CARGO_`, `DOTNET_`...) are not known here: the
-/// caller names them in [`crate::ProcessSpec::inherit_prefixes`].
+/// Ecosystem variables (`CARGO_`, `DOTNET_`, `JAVA_HOME`, `VIRTUAL_ENV`...)
+/// are not known here: the launching provider declares them in
+/// [`crate::ProcessSpec::inherit_prefixes`] (PF-011, audit R-19).
 const ALLOWED_PREFIXES: &[&str] = &["LC_"];
 
 /// Name fragments that mark a variable as a likely secret; never passed on
@@ -151,14 +147,27 @@ pub fn redact(line: &str) -> String {
         .into_owned()
 }
 
+/// The last lines of a stream and how many lines it has produced in all,
+/// so a reader can ask for the lines after the ones it has seen.
+#[derive(Debug, Default)]
+pub(crate) struct Tail {
+    pub(crate) lines: VecDeque<String>,
+    pub(crate) total: u64,
+}
+
+impl Tail {
+    /// Lines after the first `seen`, and the new count. Lines that already
+    /// left the tail are skipped (the caller sees the gap in the count).
+    pub(crate) fn since(&self, seen: u64) -> (Vec<String>, u64) {
+        let first = self.total - self.lines.len() as u64;
+        let skip = seen.saturating_sub(first) as usize;
+        (self.lines.iter().skip(skip).cloned().collect(), self.total)
+    }
+}
+
 /// Read lines until EOF, keeping the last `keep` lines, each truncated to
 /// `max_bytes`. Memory stays bounded even without newlines.
-pub(crate) fn drain_lines(
-    source: impl Read,
-    tail: &Mutex<VecDeque<String>>,
-    keep: usize,
-    max_bytes: usize,
-) {
+pub(crate) fn drain_lines(source: impl Read, tail: &Mutex<Tail>, keep: usize, max_bytes: usize) {
     let mut reader = BufReader::with_capacity(8192, source);
     let mut line: Vec<u8> = Vec::new();
     let mut truncated = false;
@@ -173,10 +182,11 @@ pub(crate) fn drain_lines(
         log::debug!(target: "process-stderr", "{}", redact(&text));
         if keep > 0 {
             let mut tail = crate::lock(tail);
-            if tail.len() >= keep {
-                tail.pop_front();
+            if tail.lines.len() >= keep {
+                tail.lines.pop_front();
             }
-            tail.push_back(redact(&text));
+            tail.lines.push_back(redact(&text));
+            tail.total += 1;
         }
         line.clear();
         *truncated = false;
@@ -310,23 +320,26 @@ mod tests {
 
     #[test]
     fn carriage_returns_end_lines_once() {
-        let tail = Mutex::new(VecDeque::new());
+        let tail = Mutex::new(Tail::default());
         drain_lines(&b"a\r\nb\n\nc 1%\rc 50%\rc 100%\r\nd"[..], &tail, 10, 100);
-        let lines: Vec<String> = tail.lock().unwrap().iter().cloned().collect();
+        let lines: Vec<String> = tail.lock().unwrap().lines.iter().cloned().collect();
         assert_eq!(lines, ["a", "b", "", "c 1%", "c 50%", "c 100%", "d"]);
     }
 
     #[test]
     fn line_tail_is_bounded_without_newlines() {
-        let tail = Mutex::new(VecDeque::new());
+        let tail = Mutex::new(Tail::default());
         let mut input = vec![b'x'; 100_000];
         input.extend_from_slice(b"\nshort\r\nlast");
         drain_lines(&input[..], &tail, 2, 10);
-        let tail: Vec<_> = tail.into_inner().unwrap().into_iter().collect();
-        assert_eq!(tail, ["short", "last"]);
-        let tail = Mutex::new(VecDeque::new());
+        let tail = tail.into_inner().unwrap();
+        let (since, total) = tail.since(0);
+        assert_eq!(since, ["short", "last"]);
+        assert_eq!(tail.since(total - 1).0, ["last"]);
+        assert!(tail.since(total).0.is_empty());
+        let tail = Mutex::new(Tail::default());
         drain_lines(&[b'y'; 50][..], &tail, 5, 10);
-        assert_eq!(tail.into_inner().unwrap()[0], "yyyyyyyyyy…");
+        assert_eq!(tail.into_inner().unwrap().lines[0], "yyyyyyyyyy…");
     }
 
     #[test]
