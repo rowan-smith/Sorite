@@ -8,7 +8,7 @@ Make disabling genuine (ADR 0072): plan, cancel, terminate, release, unregister;
 
 ## Relevant architectural context
 
-Plan and audit: /docs/docs/roadmap/extension-management.md. Specification: /docs/docs/architecture/platform/extension-management.md. ADRs 0070, 0071, 0072 (proposed; the owner's decisions and amendments, once recorded, bind this package). Builds on ADRs 0005, 0033, 0051, 0054, 0055; coordinate with ADRs 0065 to 0069.
+Plan and audit: /docs/docs/roadmap/extension-management.md (approved 2026-12-11 with amendments; section "Owner decision"). Specification: /docs/docs/architecture/platform/extension-management.md. ADRs 0070, 0071, 0072 (accepted with amendments, which bind this package) and 0073 (proposed). Builds on ADRs 0005, 0033, 0051, 0054, 0055; coordinate with ADRs 0065 to 0069.
 
 ## Dependencies and prerequisites
 
@@ -21,7 +21,10 @@ Plan and audit: /docs/docs/roadmap/extension-management.md. Specification: /docs
 ## Functional requirements
 
 - Disable plan: dependents, active owned operations (tasks, debug sessions, refactorings, Services operations), unsaved documents kept with plain-text fallback.
-- Ordered apply: refuse activation, cancel, terminate exclusively owned processes (shared ones on last owner), remove watchers, release caches, unregister, mark invalidations; keep configuration and grants.
+- Ordered apply: refuse activation and new work, cancel, terminate exclusively owned processes, remove watchers, release caches, unregister, mark invalidations; keep configuration and grants.
+- Activation generations: work carries its generation; late results of cancelled work or older generations are dropped by the core and cannot publish diagnostics, register capabilities, change workspace state or fill caches (owner amendment 2).
+- Idempotent, bounded (timeout per step, then termination after grace), safe under rapid enable and disable cycles; reported Disabled only when exclusively owned work has ended, otherwise disable failed with the reason and activation still prevented.
+- Shared resources (owner amendment 3): release ownership only; resources other active extensions use keep running; persisted indexes and configuration kept; user-owned containers, unrelated processes and external services never touched.
 - A deactivation step in every subsystem holding per-extension state, keyed by the qualified provider prefix.
 - Fallbacks that cannot be disabled are enforced (plain text, supporting files, minimal theme, procedural icons, default keymap).
 
@@ -54,6 +57,8 @@ Plan and audit: /docs/docs/roadmap/extension-management.md. Specification: /docs
 ## Required automated and manual tests
 
 - 'Disabled is dead' test per subsystem: after disable, zero processes, watchers, jobs, cache entries and activations for that extension, and no work on later events.
+- Cancellation, timeouts, partial teardown failure and stale results of an older generation; 100 rapid enable and disable cycles with no leak.
+- A shared server survives disabling one of its two owners.
 - Dependents and active-operation prompts; unsaved document survives a language disable.
 
 ## Measurable acceptance criteria

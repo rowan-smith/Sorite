@@ -8,7 +8,7 @@ Let a workspace override enablement without trusting the workspace (ADR 0072).
 
 ## Relevant architectural context
 
-Plan and audit: /docs/docs/roadmap/extension-management.md. Specification: /docs/docs/architecture/platform/extension-management.md. ADRs 0070, 0071, 0072 (proposed; the owner's decisions and amendments, once recorded, bind this package). Builds on ADRs 0005, 0033, 0051, 0054, 0055; coordinate with ADRs 0065 to 0069.
+Plan and audit: /docs/docs/roadmap/extension-management.md (approved 2026-12-11 with amendments; section "Owner decision"). Specification: /docs/docs/architecture/platform/extension-management.md. ADRs 0070, 0071, 0072 (accepted with amendments, which bind this package) and 0073 (proposed). Builds on ADRs 0005, 0033, 0051, 0054, 0055; coordinate with ADRs 0065 to 0069.
 
 ## Dependencies and prerequisites
 
@@ -20,9 +20,9 @@ Plan and audit: /docs/docs/roadmap/extension-management.md. Specification: /docs
 
 ## Functional requirements
 
-- Workspace overrides stored in user configuration keyed by the workspace identity; never read from workspace files.
-- A workspace may disable anything; may enable only what is installed, globally permitted and trusted there.
-- Resolution: workspace, then global, then profile; dependencies after scopes; the view shows the effective scope and lets the user change either.
+- Precedence as specified (owner amendment 1): preferences layer profile < global < workspace; restrictions (security policy, compatibility, permissions, workspace trust, invalid packages) always win and are never overridden by a preference; dependencies resolve last.
+- Workspace preferences stored in user-owned configuration keyed by the workspace identity; never read from workspace files.
+- The view shows the effective state, which layer decided it and any blocking restriction, and lets the user change the global or the workspace preference.
 
 ## Architectural and integration requirements
 
@@ -52,11 +52,11 @@ Plan and audit: /docs/docs/roadmap/extension-management.md. Specification: /docs
 
 ## Required automated and manual tests
 
-- Scope precedence matrix; a cloned repository cannot enable anything; dependency interplay across scopes.
+- Full precedence matrix including every restriction; a workspace preference cannot override trust, permissions or compatibility; a cloned repository cannot enable anything; dependency interplay across scopes.
 
 ## Measurable acceptance criteria
 
-- Switching workspaces applies the right set without restart.
+- Switching workspaces applies the right set without restart; workspace switching time measured against the baseline.
 
 ## Required documentation and ADR updates
 

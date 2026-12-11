@@ -1,6 +1,6 @@
 # 0070: Extension metadata, trusted classification and discovery
 
-- Status: Proposed (2026-12-11), awaiting the owner's review.
+- Status: Accepted by the owner on 2026-12-11 with the amendments below. Before: Proposed (2026-12-11).
 - Date: 2026-12-11
 - Builds on [0005](./0005-extension-execution-model.md), [0033](./0033-capability-and-command-contracts.md), [0051](./0051-contribution-registries.md) and [0055](./0055-extension-platform.md); specification: [Extension management](../architecture/platform/extension-management.md); plan: [Extension management and modularity](../roadmap/extension-management.md)
 
@@ -32,3 +32,12 @@ The owner asked for richer extension discovery: authors, publisher, categories, 
 ## Validation
 
 EM-002 (format 5, migration matrix, fuzz corpus), EM-003 (vocabulary, query parser property tests), EM-004 (view model), EM-005 (native view, accessibility).
+
+## Owner decisions (2026-12-11)
+
+Accepted with decisions D1 to D9 of the plan. Amendments:
+
+- **Metadata validation.** Avoid unnecessary custom parsers and dependencies: EM-002 evaluates SPDX validation options (for example an existing maintained crate, or storing the expression as checked display text) and records the choice before any bespoke parser is written.
+- **Shared query model.** Authors, publishers, categories and tags are searchable and sortable through the one core query model.
+- **Provenance-derived trust.** Bundled, official and verified stay derived from provenance; no manifest field or tag can set them.
+- **Frontends.** Both supported frontends use the same authoritative contracts; neither keeps its own filtering.

@@ -1,13 +1,14 @@
 # Extension management queue — Sorite
 
-**Proposed on 2026-12-11; awaiting the owner's review. Do not start any package until the owner approves the plan, its decisions D1 to D9 and ADRs 0070 to 0072.** Prepared at the owner's request ("Sorite: Extension Management and Platform Modularity"). Plan, audit, gap assessment, reconciliation and placement: /docs/docs/roadmap/extension-management.md. Specification: /docs/docs/architecture/platform/extension-management.md. Evidence: /docs/docs/roadmap/extension-management-validation.md (created by EM-001).
+**Plan, decisions D1 to D9 and ADRs 0070 to 0072 approved by the owner on 2026-12-11 with amendments (plan section "Owner decision"), for staged implementation at the agreed checkpoints. EM-005A to EM-005C come from the owner's amendment after NF-013. EM-005A and EM-005B wait for the owner's acceptance of ADR 0073 (proposed); until then they keep their files with that blocker note and Stage A continues without them. EM-005C needs no new decision.** Plan, audit, gap assessment, reconciliation and placement: /docs/docs/roadmap/extension-management.md. Specification: /docs/docs/architecture/platform/extension-management.md. Evidence: /docs/docs/roadmap/extension-management-validation.md (created by EM-001).
 
-## Who works it and when (proposed, decision D8)
+## Who works it and when (approved)
 
-- Stage A (EM-001 to EM-006): after the Phase 3 checkpoint in progress, by the Phase 3 queue owner, who owns `ide-extensions` and `ide-core`. EM-005 is built by the native frontend owner inside NF-022.
+- Stage A (EM-001 to EM-006, with EM-005A to EM-005C): after the owner clears the Phase 3 stop that follows package 025, before 026, by the Phase 3 queue owner, who owns `ide-extensions` and `ide-core`. Native parts are built by the native frontend owner: EM-005 inside NF-022 as agreed, rendering and appearance settings of EM-005B in the NF package in progress when the core part lands and in NF-023, the capability-negotiated VCS views in NF-019. Current Phase 3 work is not interrupted.
 - Stages B and C (EM-007 to EM-016): in Phase 4, before P4-035, by the Phase 4 queue owner. P4-035 then builds on format 5, the scopes and the diagnostics instead of redoing them.
-- Stage D (EM-017, EM-018): only after the owner's runtime decision following P4-036.
-- **Within this directory, always take the lowest remaining numbered file.** Identifiers EM-001 to EM-018 are unique across queues.
+- Stage D (EM-017, EM-018): only after an explicit owner decision on the runtime following P4-036. This approval selects no runtime.
+- An owner review stop ends every stage (EM-006, EM-013, EM-016, EM-018).
+- **Within this directory, always take the lowest remaining file** (005A, 005B, 005C sort after 005 and before 006). Identifiers EM-001 to EM-018 and EM-005A to EM-005C are unique across queues.
 
 ## Standing rules
 
@@ -17,7 +18,9 @@
 - Disabled means dead: no registrations, processes, watchers, timers, tasks or caches. Compiled-in code is not claimed to be unloaded.
 - Never fabricate per-extension resource numbers; show shared or unavailable instead.
 - Preserve extension ids, settings, grants and workspace trust; disabling keeps configuration.
-- Coordinate with the Docker services queue (`sorite.docker`, Services contracts) and the appearance packs work (ADR 0065); do not duplicate them.
+- Coordinate with the Phase 3, native frontend, unified UI and Docker services queues: core and contracts belong to the Phase 3 (later Phase 4) queue owner, native views to the native frontend owner on the unified UI components, `sorite.docker` and Services to the DS queue (which adopts the disable contract), appearance packs to ADR 0065 work. Do not duplicate them.
+- Deactivation follows the owner's amendments: generations, late results dropped, idempotent and bounded, never 'disabled' while exclusive work runs, shared resources released not stopped, user-owned containers and external services never touched.
+- Measure before and after (owner amendment 5); never move start-up cost into interaction.
 - Never interrupt Phase 3 or the native frontend queue.
 
 ## Checks
@@ -33,6 +36,9 @@
 - 003 — Category vocabulary and the extension query (`003-categories-query.md`)
 - 004 — Extensions view model in the core (`004-extensions-view-model.md`)
 - 005 — Native Extensions view (amendment to NF-022) (`005-native-extensions-view.md`)
+- 005A — Decoration provider contract version 2 and nesting colour roles (`005A-decoration-contract-v2.md`)
+- 005B — Bundled extensions Rainbow Brackets and Rainbow Indents (`005B-rainbow-extensions.md`)
+- 005C — Provider-neutral VCS change markers (`005C-vcs-change-markers.md`)
 - 006 — Checkpoint A: metadata, classification and discovery (`006-checkpoint-a.md`)
   - **Checkpoint: stop for owner review.**
 - 007 — Status model and lazy activation (`007-status-activation.md`)

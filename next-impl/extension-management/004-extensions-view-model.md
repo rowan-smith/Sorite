@@ -8,7 +8,7 @@ Expose one frontend-neutral view of extensions: list, filters, sorting, details.
 
 ## Relevant architectural context
 
-Plan and audit: /docs/docs/roadmap/extension-management.md. Specification: /docs/docs/architecture/platform/extension-management.md. ADRs 0070, 0071, 0072 (proposed; the owner's decisions and amendments, once recorded, bind this package). Builds on ADRs 0005, 0033, 0051, 0054, 0055; coordinate with ADRs 0065 to 0069.
+Plan and audit: /docs/docs/roadmap/extension-management.md (approved 2026-12-11 with amendments; section "Owner decision"). Specification: /docs/docs/architecture/platform/extension-management.md. ADRs 0070, 0071, 0072 (accepted with amendments, which bind this package) and 0073 (proposed). Builds on ADRs 0005, 0033, 0051, 0054, 0055; coordinate with ADRs 0065 to 0069.
 
 ## Dependencies and prerequisites
 
@@ -23,7 +23,7 @@ Plan and audit: /docs/docs/roadmap/extension-management.md. Specification: /docs
 - `ExtensionsView` snapshot: rows (name, id, version, authors, publisher, categories, tags, trust, status, reason), facet counts for chips, the parsed query and its problems.
 - Details: description, licence, links, dependencies and reverse dependents, conflicts, contributions by kind, permissions requested and granted per workspace, provenance (source, digest, times, signer none), activation events.
 - Built on request when the view opens; dropped when it closes; marks an `Extensions` invalidation (existing kind if present, otherwise added per ADR 0052).
-- WebView frontend: the existing list gains the query field through the bridge contract (additive), no restyle.
+- Both frontends use these contracts: the WebView list sends the query and renders the result through the bridge contract (additive, no restyle); neither frontend keeps its own lifecycle, filtering or sorting (owner amendment 7).
 
 ## Architectural and integration requirements
 
