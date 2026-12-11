@@ -39,6 +39,18 @@ flowchart LR
 
 Details and the subset each language models: [predictive debugging](../architecture/prediction.md).
 
+## The native Debugger
+
+In the native workbench the Debugger sits in the bottom dock (bug icon in the left bar's bottom group, or **Ctrl+Shift+D**). One debugger state drives the editor's gutter, the toolbar's **Stop** and **Restart**, and the dock, so they always agree.
+
+- **Toolbar:** Start, Continue, Pause, Step Over, Step Into, Step Out, Restart and Stop, with their keys in the tooltips. With several sessions, a **Session** chooser focuses one.
+- **Variables:** the call stack beside the variables tree. Arrow keys move, **Right** opens a value, **Left** closes it.
+- **Watches**, **Console** (type an expression and press **Enter** while paused), **Breakpoints** and **Threads** tabs.
+- **Breakpoints** lists each breakpoint with its kind (breakpoint, conditional, logpoint) and what the debugger said about it. You can switch one off without removing it. In the gutter a dot is a breakpoint, a ring is switched off or not set, **?** is conditional and **»** is a logpoint.
+- **Prediction details** keeps three things apart: what the paused program reported (observed), what the source alone says (which lines run), and what was predicted without running anything.
+
+Closing the dock does not end a session.
+
 ## Ask AI about the paused program
 
 **AI: Explain Debugger State**, **AI: Explain Prediction** and **AI: Suggest Fix from Debugger** (AI menu or command palette) send the paused state to your AI provider, but only after a separate permission that names where it goes (**AI: Allow Sharing Debugger State…**). The request labels what was observed and what Sorite predicted; answers must mark their own guesses as hypotheses. Resuming makes an answer out of date, and the chat says so. **AI: Stop Sharing Debugger State** withdraws the permission.
