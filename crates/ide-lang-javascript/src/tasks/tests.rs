@@ -247,7 +247,8 @@ fn npm_without_lock_and_typescript_files_with_and_without_tsx() {
         plan.invocation.args[0],
         root.join("node_modules")
             .join("tsx")
-            .join("dist/cli.mjs")
+            .join("dist")
+            .join("cli.mjs")
             .to_string_lossy()
     );
     assert_eq!(script_action("test:unit"), TaskAction::Test);
