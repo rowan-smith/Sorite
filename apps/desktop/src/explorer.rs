@@ -9,7 +9,7 @@
 use eframe::egui::{self, Color32, Key as EKey, Role, Sense, WidgetInfo};
 use ide_core::Ide;
 use ide_core::documents::DocumentId;
-use ide_workbench::model::explorer::{Explorer, Key, Nav, Row, Run};
+use ide_workbench::model::explorer::{Explorer, Key, Kind, Nav, Row, Run};
 
 use crate::labels::Labels;
 use crate::{icons, style};
@@ -27,6 +27,79 @@ pub enum ExplorerAction {
     /// A workspace folder's own menu (multi-root): trust, sharing, order,
     /// removal.
     Root(ide_workbench::model::roots::RootAction<ide_core::workspace::RootId>),
+    /// Open Files: show, close, pin or split an open document (the tab
+    /// menu's commands).
+    OpenDocument(DocumentId),
+    CloseDocument(DocumentId),
+    PinDocument(DocumentId, bool),
+    SplitDocument(DocumentId),
+    /// Show a project's folder in All Files.
+    ShowInFiles(Key),
+}
+
+/// The icon of a row that is not a file.
+fn kind_icon(kind: Kind) -> Option<Icon> {
+    match kind {
+        Kind::File => None,
+        Kind::Root => Some(Icon::Layers),
+        Kind::Project => Some(Icon::Box),
+        Kind::Group => Some(Icon::Layers),
+        Kind::Target => Some(Icon::Target),
+        Kind::Reference => Some(Icon::Arrow),
+        Kind::Fact | Kind::Note => Some(Icon::Info),
+        Kind::Document => Some(Icon::File),
+    }
+}
+
+/// The menu of a row that is not a file: an open document has the tab
+/// menu's commands, a project those of its folder.
+fn logical_menu(ui: &mut egui::Ui, row: &Row, actions: &mut Vec<ExplorerAction>) {
+    if let Some(doc) = row.doc {
+        if ui
+            .button(if row.pinned { "Unpin" } else { "Pin" })
+            .clicked()
+        {
+            actions.push(ExplorerAction::PinDocument(doc, !row.pinned));
+            ui.close();
+        }
+        if ui.button("Split Right").clicked() {
+            actions.push(ExplorerAction::SplitDocument(doc));
+            ui.close();
+        }
+        if ui.button("Close").clicked() {
+            actions.push(ExplorerAction::CloseDocument(doc));
+            ui.close();
+        }
+        if let Some(place) = &row.place {
+            ui.separator();
+            if ui.button("Copy Path").clicked() {
+                actions.push(ExplorerAction::CopyPath(place.clone()));
+                ui.close();
+            }
+        }
+        return;
+    }
+    let Some(place) = &row.place else {
+        ui.weak("No actions");
+        return;
+    };
+    if ui.button("New File…").clicked() {
+        actions.push(ExplorerAction::NewFile(place.clone()));
+        ui.close();
+    }
+    if ui.button("New Folder…").clicked() {
+        actions.push(ExplorerAction::NewFolder(place.clone()));
+        ui.close();
+    }
+    ui.separator();
+    if ui.button("Show in All Files").clicked() {
+        actions.push(ExplorerAction::ShowInFiles(place.clone()));
+        ui.close();
+    }
+    if ui.button("Copy Path").clicked() {
+        actions.push(ExplorerAction::CopyPath(place.clone()));
+        ui.close();
+    }
 }
 
 /// The menu of a row (`Explorer.tsx` entry menu): where new entries go is
@@ -114,7 +187,7 @@ pub fn show(
         .auto_shrink(false);
     // Keep a row that keys moved to in view.
     let scroll_id = ui.make_persistent_id(egui::IdSalt::new("explorer"));
-    if model.focus_requested
+    if (model.focus_requested || model.scroll_requested)
         && let Some(i) = focus_index
     {
         let state = egui::scroll_area::State::load(ui.ctx(), scroll_id);
@@ -130,6 +203,7 @@ pub fn show(
     let mut toggles = Vec::new();
     let mut focus_to = None;
     let want_focus = std::mem::take(&mut model.focus_requested);
+    model.scroll_requested = false;
     let tree_rect = ui.available_rect_before_wrap();
     scroll.show_rows(ui, row_h, model.len(), |ui, range| {
         for i in range {
@@ -181,7 +255,30 @@ pub fn show(
                 icons::paint(ui.painter(), at, glyph, c.muted);
             }
             let mut x = x0 + icon + t.spacing.s;
-            let room = (rect.right() - x - t.sizes.badge).max(t.spacing.m);
+            if let Some(kind) = kind_icon(row.kind) {
+                let at = egui::Rect::from_min_size(
+                    egui::pos2(x, rect.center().y - icon / 2.0),
+                    egui::vec2(icon, icon),
+                );
+                let tint = match row.kind {
+                    Kind::Project | Kind::Root => c.accent,
+                    _ => c.muted,
+                };
+                icons::paint(ui.painter(), at, kind, tint);
+                x += icon + t.spacing.s;
+            }
+            let text_color = if row.kind == Kind::Note {
+                c.muted
+            } else {
+                text_color
+            };
+            // An open document has a close button at the right edge.
+            let close_side = if row.doc.is_some() {
+                icons::button_side(ui)
+            } else {
+                0.0
+            };
+            let room = (rect.right() - x - t.sizes.badge - close_side).max(t.spacing.m);
             let name = labels.lay(ui.ctx(), &row.name, text_color, room);
             let size = Labels::size(ui.ctx(), &name);
             labels.paint(
@@ -205,6 +302,17 @@ pub fn show(
                 *x += s.x + t.spacing.m;
             };
             let weak = c.muted;
+            if !row.detail.is_empty() {
+                note(&row.detail, weak, &mut x);
+            }
+            if row.pinned {
+                let at = egui::Rect::from_min_size(
+                    egui::pos2(x, rect.center().y - icon / 2.0),
+                    egui::vec2(icon, icon),
+                );
+                icons::paint(ui.painter(), at, Icon::Pin, weak);
+                x += icon + t.spacing.s;
+            }
             if row.symlink {
                 note("(link)", weak, &mut x);
             }
@@ -260,17 +368,36 @@ pub fn show(
                     ui.visuals().text_color(),
                 );
             });
+            if let Some(doc) = row.doc {
+                let at = egui::Rect::from_min_size(
+                    egui::pos2(rect.right() - close_side, rect.top()),
+                    egui::vec2(close_side, row_h),
+                );
+                let name = format!("Close {}", row.name);
+                // A child placed on the row: the row keeps its height.
+                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(at));
+                let close = icons::button(&mut child, Icon::Close, &name);
+                if close.clicked() {
+                    actions.push(ExplorerAction::CloseDocument(doc));
+                }
+            }
             if response.clicked() {
                 // A click puts keyboard focus on the row, as in the WebView.
                 response.request_focus();
                 focus_to = Some(i);
                 if row.folder {
                     toggles.push(row.key.clone());
-                } else {
+                } else if let Some(doc) = row.doc {
+                    actions.push(ExplorerAction::OpenDocument(doc));
+                } else if row.kind == Kind::File {
                     actions.push(ExplorerAction::Open(row.key.clone()));
                 }
             }
-            response.context_menu(|ui| row_menu(ui, ide, &row, &mut actions));
+            if row.kind == Kind::File {
+                response.context_menu(|ui| row_menu(ui, ide, &row, &mut actions));
+            } else {
+                response.context_menu(|ui| logical_menu(ui, &row, &mut actions));
+            }
             // Keys on the focused row.
             if response.has_focus() {
                 // Arrows belong to the tree, not to egui's focus movement.
@@ -306,7 +433,10 @@ pub fn show(
                 if let Some(nav) = pressed.or(menu_key.then_some(Nav::Menu)) {
                     model.focus_row(ide, i);
                     match model.nav(ide, nav) {
-                        Run::Open(key) => actions.push(ExplorerAction::Open(key)),
+                        Run::Open(key) => actions.push(match model.document_of(&key) {
+                            Some(doc) => ExplorerAction::OpenDocument(doc),
+                            None => ExplorerAction::Open(key),
+                        }),
                         Run::Menu(_) => {
                             egui::Popup::open_id(
                                 ui.ctx(),

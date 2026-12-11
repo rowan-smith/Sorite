@@ -1953,6 +1953,9 @@ mod components;
 #[path = "notifications_tests.rs"]
 mod notifications;
 
+#[path = "project_window_tests.rs"]
+mod project_window;
+
 /// NF-008: the application's views reach files, processes and paths only
 /// through the core and the workbench model's resources.
 #[test]

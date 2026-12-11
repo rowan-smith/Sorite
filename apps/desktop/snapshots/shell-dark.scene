@@ -25,12 +25,15 @@ Tab "AI Assistant"
 Tab "Notifications"
 Label "PROJECT"
   TextRun "PROJECT"
-Button "Close side bar"
 Button "Project view actions"
-Label "<root>"
-Button "New File…"
-Button "New Folder…"
+Button "Follow Active File"
+Button "Open Files View"
+Button "All Files View"
+Button "Project View"
+TreeItem "No <root> provider describes this folder. Showing its files."
 TreeItem "src"
+TreeItem "helper.rs"
+TreeItem "main.rs"
 TreeItem "notes.md"
 Splitter "Resize Project"
 Tab "Problems"
@@ -66,6 +69,7 @@ MultilineTextInput "Editor: main.rs"
 0 44 48 736 #1b1f26ff
 1232 44 48 736 #1b1f26ff
 40 44 260 736 #1c2027ff
+48 176 244 24 #273953ff
 300 552 944 228 #1c2027ff
 300 44 944 504 #171a20ff
 308 52 792 40 #3a3732ff

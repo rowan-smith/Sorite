@@ -193,9 +193,9 @@ fn the_side_bar_width_is_the_layouts() {
     let mut h = opened(&ws);
     let width = h.state().shell.layout().sidebar_width;
     assert_eq!(width, 260, "the unified default (U4)");
-    // Drag the side bar's edge, just right of its close button, 100
+    // Drag the side bar's edge, just right of its menu button, 100
     // points to the right.
-    let close = h.get_by_label("Close side bar").rect();
+    let close = h.get_by_label("Project view actions").rect();
     let edge = egui::pos2(close.right() + 6.0, 400.0);
     super::kit::drag(
         &mut h,
@@ -693,7 +693,8 @@ fn a_focused_tab_opens_its_menu_from_the_keyboard() {
     open(&mut h, &ws, "src/main.rs");
     frames(&mut h, 2);
     assert!(h.query_by_label("Split Right").is_none());
-    h.get_by_label("main.rs").focus();
+    // The tab (the Project tool window follows the file and lists it too).
+    h.get_by_role_and_label(Role::Tab, "main.rs").focus();
     frames(&mut h, 2);
     h.key_press_modifiers(Modifiers::SHIFT, Key::F10);
     frames(&mut h, 2);
@@ -987,13 +988,22 @@ fn a_long_folder_name_does_not_widen_the_project_window() {
         .shell
         .change_layout(|l| l.right_visible = true);
     frames(&mut h, 3);
-    let splitter = h.get_by_label("Resize Project").rect();
-    for button in ["New File…", "New Folder…"] {
-        let rect = h.get_by_label(button).rect();
-        assert!(
-            rect.max.x <= splitter.center().x,
-            "{button} at {rect:?} is past the splitter at {splitter:?}"
-        );
+    // The focused view (the project row names the folder), then All
+    // Files (the folder's name above the tree).
+    use ide_workbench::model::explorer::View;
+    for view in [View::Project, View::Files] {
+        h.state_mut().explorer.set_view(view);
+        frames(&mut h, 3);
+        let splitter = h.get_by_label("Resize Project").rect();
+        // The toolbar buttons that fit, and the menu that has them all.
+        let names = ["Project view actions", "Project View", "Follow Active File"];
+        for button in names.iter().filter(|n| h.query_by_label(n).is_some()) {
+            let rect = h.get_by_label(button).rect();
+            assert!(
+                rect.max.x <= splitter.center().x,
+                "{view:?}: {button} at {rect:?} is past the splitter at {splitter:?}"
+            );
+        }
     }
 }
 

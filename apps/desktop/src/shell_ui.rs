@@ -301,8 +301,16 @@ impl AxiomApp {
                         if let Some(a) = panel_tabs(ui, &listed, s.id) {
                             actions.push(a);
                         }
-                    } else if let Some(a) = view_header(ui, s.id, dock) {
-                        actions.push(a);
+                    } else {
+                        let own = s.id == "explorer";
+                        let mut tools = |ui: &mut egui::Ui, part: HeaderPart| {
+                            if own {
+                                self.explorer_tools(ui, part);
+                            }
+                        };
+                        if let Some(a) = view_header(ui, s.id, dock, own, &mut tools) {
+                            actions.push(a);
+                        }
                     }
                     ui.separator();
                     self.render_view(s.id, ui);
@@ -464,35 +472,150 @@ impl AxiomApp {
             });
     }
 
+    /// The project tool window's toolbar and menu items (UI-007): the
+    /// three views, Follow Active File, Reveal Active File, Collapse All,
+    /// New File and New Folder.
+    pub(crate) fn explorer_tools(&mut self, ui: &mut egui::Ui, part: HeaderPart) {
+        use ide_workbench::model::explorer::View;
+        let icon_of = |v: View| match v {
+            View::Project => Icon::Layers,
+            View::Files => Icon::Files,
+            View::Open => Icon::File,
+        };
+        let name_of = |v: View| match v {
+            View::Project => "Project View",
+            View::Files => "All Files View",
+            View::Open => "Open Files View",
+        };
+        let mut view = None;
+        let mut follow = None;
+        let mut reveal = false;
+        let mut collapse = false;
+        let mut create = None;
+        match part {
+            HeaderPart::Toolbar => {
+                // As many as fit, in this order of priority: the views,
+                // Follow, Collapse All, Reveal. The rest are in the menu,
+                // which has them all.
+                let side = icons::button_side(ui) + ui.spacing().item_spacing.x;
+                let fit = (ui.available_width() / side).max(0.0) as usize;
+                let fit = fit.min(TOOLBAR_BUTTONS);
+                if fit > 5 && icons::button(ui, Icon::Eye, "Reveal Active File").clicked() {
+                    reveal = true;
+                }
+                if fit > 4 && icons::button(ui, Icon::Collapse, "Collapse All").clicked() {
+                    collapse = true;
+                }
+                let mut on = self.explorer.follow;
+                if fit > 3
+                    && components::icon_toggle(ui, Icon::Target, "Follow Active File", &mut on)
+                        .clicked()
+                {
+                    follow = Some(on);
+                }
+                if fit > 2 {
+                    for v in View::ALL.into_iter().rev() {
+                        let mut on = self.explorer.view() == v;
+                        if components::icon_toggle(ui, icon_of(v), name_of(v), &mut on).clicked() {
+                            view = Some(v);
+                        }
+                    }
+                }
+            }
+            HeaderPart::Menu => {
+                for v in View::ALL {
+                    let shown = self.explorer.view() == v;
+                    if ui
+                        .add(egui::Button::new(v.title()).selected(shown))
+                        .clicked()
+                    {
+                        view = Some(v);
+                        ui.close();
+                    }
+                }
+                ui.separator();
+                let mut on = self.explorer.follow;
+                if ui.checkbox(&mut on, "Follow Active File").clicked() {
+                    follow = Some(on);
+                }
+                if ui.button("Reveal Active File").clicked() {
+                    reveal = true;
+                    ui.close();
+                }
+                if ui.button("Collapse All").clicked() {
+                    collapse = true;
+                    ui.close();
+                }
+                if !self.ide.roots().is_empty() {
+                    ui.separator();
+                    if ui.button("New File…").clicked() {
+                        create = Some(NameKind::NewFile);
+                        ui.close();
+                    }
+                    if ui.button("New Folder…").clicked() {
+                        create = Some(NameKind::NewFolder);
+                        ui.close();
+                    }
+                }
+            }
+        }
+        let mut changed = false;
+        if let Some(v) = view {
+            self.explorer.set_view(v);
+            changed = true;
+        }
+        if let Some(on) = follow {
+            self.explorer.follow = on;
+            changed = true;
+        }
+        if changed {
+            let explorer = &self.explorer;
+            self.shell
+                .change_layout(|l| explorer.save_options(&mut l.options));
+        }
+        if reveal {
+            let active = self.active();
+            self.explorer.reveal_active(&self.ide, active);
+        }
+        if collapse {
+            self.explorer.collapse_all();
+        }
+        if let Some(kind) = create
+            && let Some(first) = self.ide.roots().first()
+        {
+            let dir = first.root().to_path_buf();
+            self.ask_name(kind, dir);
+        }
+    }
+
     fn explorer_view(&mut self, ui: &mut egui::Ui) {
+        use ide_workbench::model::explorer::View;
         if self.ide.roots().is_empty() {
             ui.weak("Open a folder to see its files.");
             return;
         }
+        if self.explorer.view() != View::Files
+            && let Err(err) = self.ide.request_projects()
+        {
+            log::debug!("project discovery deferred: {err}");
+        }
         self.explorer.retain_roots(&self.ide);
-        for (root, node) in self.explorer.refresh(&self.ide) {
+        let active = self.active();
+        self.explorer.follow_active(&self.ide, active);
+        for (root, node) in self.explorer.refresh_with(&self.ide, &self.shell.groups) {
             if let Err(err) = self.ide.expand_root_directory(root, node) {
                 log::debug!("directory listing deferred: {err}");
             }
         }
-        let roots = ide_workbench::model::explorer::root_rows(&self.ide);
-        let title = ide_workbench::model::roots::workspace_title(&roots, None);
-        let first = TreeKey::new(roots[0].id, "");
-        let mut header_action = None;
-        ui.horizontal(|ui| {
+        if self.explorer.view() == View::Files && self.ide.roots().len() == 1 {
+            // One folder: its entries are the top level, so its name is
+            // shown above them, cut to the tool window's width.
+            let roots = ide_workbench::model::explorer::root_rows(&self.ide);
+            let title = ide_workbench::model::roots::workspace_title(&roots, None);
             let color = ui.visuals().strong_text_color();
-            // The folder name gives way to the two buttons: cut, never
-            // pushing the tool window wider than its splitter.
-            let buttons = 2.0 * (icons::button_side(ui) + ui.spacing().item_spacing.x);
-            let room = (ui.available_width() - buttons).max(1.0);
+            let room = ui.available_width().max(1.0);
             self.labels.show_within(ui, &title, color, room);
-            if icons::button(ui, Icon::Plus, "New File…").clicked() {
-                header_action = Some(NameKind::NewFile);
-            }
-            if icons::button(ui, Icon::Folder, "New Folder…").clicked() {
-                header_action = Some(NameKind::NewFolder);
-            }
-        });
+        }
         let c = style::colors(ui.ctx());
         let vcs_color = move |change: &str| match change {
             "added" | "untracked" => c.success,
@@ -500,7 +623,6 @@ impl AxiomApp {
             "ignored" => c.muted,
             _ => c.warning,
         };
-        let active = self.active();
         let actions = explorer::show(
             ui,
             &self.ide,
@@ -509,11 +631,6 @@ impl AxiomApp {
             active,
             &vcs_color,
         );
-        if let Some(kind) = header_action
-            && let Some(dir) = first.to_local(&self.ide)
-        {
-            self.ask_name(kind, dir);
-        }
         for action in actions {
             let local = |k: &TreeKey| k.to_local(&self.ide);
             match action {
@@ -569,6 +686,43 @@ impl AxiomApp {
                 ExplorerAction::CopyPath(key) => {
                     let text = ide_workbench::model::files::place_text(&self.ide, &key);
                     ui.ctx().copy_text(text);
+                }
+                ExplorerAction::OpenDocument(doc) => {
+                    let group = self.group_of(doc);
+                    self.tab_action(TabAction::Activate(group, doc));
+                }
+                ExplorerAction::CloseDocument(doc) => {
+                    // Closed in every group that shows it, as the row
+                    // stands for the document.
+                    while let Some(group) = self
+                        .shell
+                        .groups
+                        .groups
+                        .iter()
+                        .position(|g| g.tabs.contains(&doc))
+                    {
+                        let before = self.shell.groups.groups.len();
+                        self.tab_action(TabAction::Close(group, doc));
+                        if self.shell.groups.groups.len() == before
+                            && self.shell.groups.groups[group].tabs.contains(&doc)
+                        {
+                            // Kept open (unsaved changes asked about).
+                            break;
+                        }
+                    }
+                }
+                ExplorerAction::PinDocument(doc, pinned) => {
+                    let group = self.group_of(doc);
+                    self.tab_action(TabAction::Pin(group, doc, pinned));
+                }
+                ExplorerAction::SplitDocument(doc) => self.tab_action(TabAction::Split(doc)),
+                ExplorerAction::ShowInFiles(key) => {
+                    self.explorer.set_view(View::Files);
+                    let explorer = &self.explorer;
+                    self.shell
+                        .change_layout(|l| explorer.save_options(&mut l.options));
+                    let multi = self.ide.roots().len() > 1;
+                    self.explorer.reveal(key, multi);
                 }
             }
         }
@@ -796,6 +950,20 @@ impl AxiomApp {
             }
         });
         actions
+    }
+
+    /// The group that shows `doc`: the active one when it does, else the
+    /// first that does.
+    fn group_of(&self, doc: DocumentId) -> usize {
+        let groups = &self.shell.groups;
+        if groups.groups[groups.active].tabs.contains(&doc) {
+            return groups.active;
+        }
+        groups
+            .groups
+            .iter()
+            .position(|g| g.tabs.contains(&doc))
+            .unwrap_or(groups.active)
     }
 
     fn tab_action(&mut self, action: TabAction) {
@@ -1336,19 +1504,50 @@ fn view_menu(ui: &mut egui::Ui, id: &'static str) -> Option<ViewAction> {
     action
 }
 
-fn view_header(ui: &mut egui::Ui, id: &'static str, dock: Dock) -> Option<ViewAction> {
+/// Buttons of the project tool window's toolbar.
+const TOOLBAR_BUTTONS: usize = 6;
+
+/// Where a view's own controls go in its tool window header.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HeaderPart {
+    /// The compact toolbar, right to left (the first item is rightmost).
+    Toolbar,
+    /// The top of the header's menu: every toolbar command again, so a
+    /// narrow tool window that has no room for its toolbar loses nothing.
+    Menu,
+}
+
+fn view_header(
+    ui: &mut egui::Ui,
+    id: &'static str,
+    dock: Dock,
+    own_toolbar: bool,
+    tools: &mut dyn FnMut(&mut egui::Ui, HeaderPart),
+) -> Option<ViewAction> {
     let title = views::view_def(id).map_or(id, |v| v.title);
     let mut action = None;
     components::tool_window_header(ui, title, |ui| {
-        if icons::button(ui, Icon::Close, "Close side bar").clicked() {
+        // A view with its own toolbar has Close in its menu, as in the
+        // prototype, so the toolbar fits the default width.
+        if !own_toolbar && icons::button(ui, Icon::Close, "Close side bar").clicked() {
             action = Some(ViewAction::CloseDock(dock));
         }
         let more = icons::button(ui, Icon::More, &format!("{title} view actions"));
         egui::Popup::menu(&more).show(|ui| {
+            tools(ui, HeaderPart::Menu);
+            if own_toolbar {
+                ui.separator();
+                if ui.button("Close Side Bar").clicked() {
+                    action = Some(ViewAction::CloseDock(dock));
+                    ui.close();
+                }
+                ui.separator();
+            }
             if let Some(a) = view_menu(ui, id) {
                 action = Some(a);
             }
         });
+        tools(ui, HeaderPart::Toolbar);
     });
     action
 }
