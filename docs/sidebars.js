@@ -83,6 +83,7 @@ module.exports = {
         'development/web-dev-builds',
         'performance',
         'development/dependencies',
+        'development/unsafe-exceptions',
         'development/naming',
         'documentation',
       ],
@@ -123,6 +124,7 @@ module.exports = {
         'roadmap/frontend-feasibility-ledger',
         'roadmap/frontend-feasibility-stage-c',
         'roadmap/native-frontend-migration',
+        'roadmap/unsafe-exception-review',
       ],
     },
     {
