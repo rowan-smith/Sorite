@@ -47,8 +47,8 @@ The numbers are the sections of the owner's Phase 4 specification.
 | 22 to 24, 26 | Planning, workflow, deliverables, completion | P4-001, P4-043 |
 | Owner brief, section 6 | Differentiation: impact analysis, architecture views, history context | P4-015, P4-024, P4-030 to P4-032; see [differentiation](./differentiation.md) |
 
-:::info Appearance packs (proposed 2026-12-11)
-P4-035 also delivers the appearance contributions, semantic icon classification and asset validation, and P4-007, P4-020 to P4-022 and P4-028 publish classification keys, if the owner accepts [ADR 0065](../adr/0065-appearance-packs-and-semantic-icons.md). See the [appearance packs plan](./appearance-packs.md).
+:::info Appearance packs (ADR 0065, accepted 2026-12-11)
+P4-035 delivers third-party appearance packs (format 5, SVG pipeline) on the classification contract that NF-R11 provides earlier, and P4-002, P4-007, P4-020 to P4-022 and P4-028 publish classification keys. See the [appearance packs plan](./appearance-packs.md) for the order of work.
 :::
 
 ## Packages

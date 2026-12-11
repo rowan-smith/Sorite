@@ -4,8 +4,8 @@ title: Themes and decorations
 
 # Themes and decorations
 
-:::info Proposed: appearance packs
-[ADR 0065](../adr/0065-appearance-packs-and-semantic-icons.md) (proposed) adds independently selectable icon packs, colour themes that may set non-safety workbench roles, typography profiles and bundles. See [appearance packs and semantic icons](./appearance-packs.md). Until it is accepted, the rules below stand.
+:::info Appearance packs (ADR 0065)
+[ADR 0065](../adr/0065-appearance-packs-and-semantic-icons.md), accepted with conditions on 2026-12-11, adds independently selectable icon packs, colour themes that may set workbench roles other than the protected safety roles, typography profiles and bundles: see [appearance packs and semantic icons](./appearance-packs.md). The rules below describe what is built today; the "built-in only" rule for application colours changes when P4-035 delivers format 5 colour themes.
 :::
 
 ## Two theme layers
