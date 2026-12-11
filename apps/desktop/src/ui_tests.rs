@@ -525,11 +525,12 @@ fn structure_lists_the_outline_follows_the_caret_and_moves_it() {
             .is_some_and(|o| o.symbols.len() == 2)
     });
     h.step();
-    h.get_by_label("function helper");
-    h.get_by_label("function main");
+    h.get_by_role_and_label(egui::accesskit::Role::TreeItem, "function helper");
+    h.get_by_role_and_label(egui::accesskit::Role::TreeItem, "function main");
     // A click moves the caret to the symbol's name, leaving the keyboard
     // on the tree; Down then Enter moves it to the next symbol.
-    h.get_by_label("function helper").click();
+    h.get_by_role_and_label(egui::accesskit::Role::TreeItem, "function helper")
+        .click();
     h.step();
     let id = h.state().active().unwrap();
     assert_eq!(h.state().ide.document(id).unwrap().selection.head, 9);
@@ -541,6 +542,39 @@ fn structure_lists_the_outline_follows_the_caret_and_moves_it() {
     h.key_press(Key::ArrowDown);
     h.step();
     h.key_press(Key::Enter);
+    h.step();
+    let sel = h.state().ide.document(id).unwrap().selection;
+    assert_eq!((sel.anchor, sel.head), (18, 22), "`main` is selected");
+}
+
+#[test]
+fn breadcrumbs_end_with_the_symbols_at_the_caret() {
+    let f = fixture();
+    fs::write(
+        f.root.join("src/main.rs"),
+        "fn helper() {}\nfn main() {\n    helper();\n}\n",
+    )
+    .unwrap();
+    let mut h = launch_with_server(&f);
+    open_from_explorer(&mut h, &f, "src/main.rs");
+    let id = h.state().active().unwrap();
+    // The caret inside `main`'s body.
+    h.state_mut()
+        .ide
+        .set_selection(id, ide_core::text::Selection::caret(30));
+    wait_until(&mut h, "the outline of main.rs", |app| {
+        let id = app.active().unwrap();
+        app.views[&id]
+            .semantic()
+            .outline(&app.ide, id)
+            .is_some_and(|o| o.symbols.len() == 2)
+    });
+    h.step();
+    assert!(
+        h.query_by_label("function helper").is_none(),
+        "only the symbols around the caret"
+    );
+    h.get_by_label("function main").click();
     h.step();
     let sel = h.state().ide.document(id).unwrap().selection;
     assert_eq!((sel.anchor, sel.head), (18, 22), "`main` is selected");
