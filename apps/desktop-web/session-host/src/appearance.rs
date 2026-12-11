@@ -205,19 +205,23 @@ impl Owner {
             .decorations(id, from_line..to_line)
             .into_iter()
             .filter(|d| d.layer != DecorationLayer::Diagnostics)
-            .map(|d| {
+            .filter_map(|d| {
                 let (background, style) = match d.kind {
                     DecorationKind::Background(s) => (true, s),
                     DecorationKind::Underline(s) => (false, s),
+                    // Computed decorations (ADR 0073) are not sent: the
+                    // frozen WebView keeps its own rainbow drawing, gated by
+                    // the extension's enablement (transitional, NF-028).
+                    DecorationKind::Computed(_) => return None,
                 };
-                WireDecoration {
+                Some(WireDecoration {
                     from: text.char_to_utf16_offset(d.range.start),
                     to: text.char_to_utf16_offset(d.range.end),
                     layer: d.layer as u8,
                     background,
                     style: style.into(),
                     tooltip: d.tooltip.as_deref().map(bounded),
-                }
+                })
             })
             .collect();
         Ok(DecorationsReply {
