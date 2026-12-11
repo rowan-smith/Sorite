@@ -4,7 +4,7 @@ title: Unified UI integration
 
 # Sorite — Unified IDE UI integration
 
-Status: **plan adopted by the owner on 2026-12-11, with UI-008 as a separate checkpoint; implementation not started.** Requested by the owner on 2026-12-11. This page changes work packages and their order; the other owner decisions listed at the end are still open.
+Status: **plan adopted by the owner on 2026-12-11, with UI-008 as a separate checkpoint; implementation not started.** Requested by the owner on 2026-12-11. This page changes work packages and their order; the owner's decisions of the same day are recorded at the end.
 
 The owner asked for three things:
 
@@ -20,7 +20,7 @@ This is a consolidation of the user interface. It is not a rewrite of the editor
 |---|---|---|
 | The owner's specification (24 sections) | Condensed below as requirements U3 to U24, same numbering as the owner's text | Authoritative for behaviour |
 | Interactive HTML prototype | [`sorite-ui-prototype.html`](pathname:///design/sorite-ui-prototype.html) (`docs/static/design/`) | Visual and interaction reference only |
-| Whiteboard sketches | **Not in the repository.** They were not attached to the request | UI-001 records them when supplied |
+| Whiteboard sketches | Not in the repository | Not needed: the owner decided on 2026-12-11 that the HTML prototype is the reference |
 
 :::warning[The prototype is not source code and not a data source]
 
@@ -144,7 +144,8 @@ Default logical sizes (not fixed constraints): toolbar 44, activity bars 43, lef
 
 ### U16 Settings
 
-- A searchable dialog: category list on the left, page on the right. Categories: General; Appearance; Editor; Languages and frameworks; Extensions; Keymap; Build, execution and deployment; Debugger; Version control; Database; Terminal; AI assistance; Security and workspace trust; Performance; Advanced.
+- A searchable dialog: category list on the left, page on the right. Categories: General; Appearance; Editor; Languages and frameworks; Extensions; Keymap; Build, execution and deployment; Debugger; Version control; Database; Terminal; AI assistance; Security and workspace trust; Performance; Advanced; and **Experiments** as the last entry.
+- Experiments (owner decision 2026-12-11) lists experimental features, each with a real toggle and a plain statement of its state, and planned features that are not implemented yet, shown as unavailable with no control that pretends to work. It is the one place where unfinished capabilities are visible; everywhere else rule 5 keeps them out of the interface.
 - Language modules and extensions contribute their settings through the existing configuration infrastructure. Scopes: application, workspace, project, language.
 - Settings show the real configuration. Validation, apply, cancel and reset where applicable; changes that need a restart say so.
 
@@ -194,7 +195,7 @@ These apply to every package that adds or changes a view, in any queue, from the
 2. **Tokens only.** Colours, sizes, fonts and spacing come from the design tokens (UI-002). No literal colour or size in a view.
 3. **One command path.** Every action is a registered command; toolbar buttons, menus, context menus, shortcuts and Search Everywhere invoke it. A view adds no second entry point with its own logic.
 4. **Register, do not hard-code.** Activity-bar entries, tool windows, settings pages, run-configuration types, status items and notification sources are registered through the presentation registry and capability contracts of Phase 3A. Language-specific items come from language modules. Entries have a default visibility and a user-configurable one; a tool with nothing to show (no provider, no capability) is not on a bar.
-5. **Real state only.** Every control invokes real functionality and every indicator shows real state. An incomplete capability is absent or marked unavailable with the reason; nothing is simulated and no success message is shown that was not earned.
+5. **Real state only.** Every control invokes real functionality and every indicator shows real state. An incomplete capability is absent or marked unavailable with the reason, and is listed on the Experiments page of the settings dialog (U16); nothing is simulated and no success message is shown that was not earned.
 6. **Shared feedback.** Long operations report progress through the notification service and can be cancelled; failures are notifications or inline error states with a way forward; loading, empty, error and unavailable states use the shared components.
 7. **Editor state is preserved.** Showing, hiding, resizing or switching a view never recreates an editor or loses document state, caret, selection, scroll, undo or focus. Hiding a view never ends a session, process or task.
 8. **Lazy and bounded.** A hidden view builds and polls nothing; lists are virtualised; histories and buffers have bounds; service calls are asynchronous and cancellable.
@@ -281,7 +282,7 @@ While UI-008 waits for the owner, NF-013 may proceed up to the point where it ne
 
 | Topic | Earlier | Now | Note |
 |---|---|---|---|
-| Design reference | Architect V3 (colours `#181e27`…, 41 px rails, 35 px tabs, 27 px status bar) | This page and the prototype | P5-001's "design reference needed" blocker is cleared, except for the whiteboard sketches |
+| Design reference | Architect V3 (colours `#181e27`…, 41 px rails, 35 px tabs, 27 px status bar) | This page and the prototype | P5-001's "design reference needed" blocker is cleared |
 | When the design system is built | Phase 5, after Phase 4H | UI-001 to UI-008 now; views built on it as they arrive; Phase 5 polishes | The owner's request of 2026-12-11 |
 | Frontend | Phase 5 text still named the WebView stack | Native workbench (ADR 0044) | Already decided on 2026-12-10; the Phase 5 texts are corrected by amendment |
 | Left bar | Project, Search, Git, Tests; Debug above Terminal | Project, Search, Git; Problems, Debug, Run, Terminal at the bottom | Tests becomes a registered entry shown when a test provider exists |
@@ -291,14 +292,16 @@ While UI-008 waits for the owner, NF-013 may proceed up to the point where it ne
 | Explorer views | Project View, All Files, Open Files | Focused project view and All Files as toolbar toggles; no view drop-down | Open Files is dropped unless the owner wants it kept |
 | Application menu on macOS | Native menu bar (NF-011 gap: needs the `muda` dependency) | Toolbar application menu on every platform; the native macOS menu bar stays a platform convention | Dependency approval still open |
 
-## Owner decisions needed
+## Owner decisions, 2026-12-11
 
-1. **Database tooling.** U12 lists the database explorer as an initial right-bar tool, but no database capability exists and P4-028 and P4-029 are still gated on the owner's approval. Until they are approved and delivered, there is no Database entry (rule 5). Approving them is a separate decision.
-2. **Where the unified interface is built.** This plan builds it natively only and leaves the frozen WebView workbench as it is. Say so if the WebView workbench should be restyled as well; that would build the interface twice.
-3. **The UI-008 checkpoint.** Decided 2026-12-11: kept as a separate owner review before NF-013 to NF-017 continue.
-4. **Interface font and icon set.** The prototype uses Inter and outline icons of the Lucide kind. Bundling a UI font and an icon set are new dependencies; UI-002 evaluates licences and proposes them for approval.
-5. **Whiteboard sketches.** Please supply them if they show anything the prototype does not.
-6. **Open Files view** of the earlier Architect direction: dropped by this plan, as the new reference does not have it.
+1. **Plan adopted**, with UI-008 as a separate owner checkpoint before NF-013 to NF-017 continue.
+2. **Database.** The database interface (U12) is built when the feature is implemented, with P4-028 and P4-029. Until then there is no Database entry on the right bar; the planned feature is listed on the Experiments page as not implemented. Approval of the database packages themselves remains the existing Phase 4 gate.
+3. **Native only.** The unified interface is built on the native workbench. The frozen WebView workbench is not restyled.
+4. **The HTML prototype is the design reference.** No whiteboard sketches are needed.
+5. **Fonts and icons.** Keep the existing fonts: no interface font is added. Implement the prototype's icon set (outline icons, one stroke weight). UI-002 records the icons' origin and licence in dependencies.md; no further approval is needed for the icons.
+6. **Experiments page.** Settings ends with an Experiments page for experimental and not-yet-implemented features (U16).
+
+Still open: the Open Files explorer view of the earlier Architect direction is dropped by this plan because the prototype does not have it; say so if it should stay. The native macOS menu bar still needs the `muda` dependency approval (an NF-011 gap).
 
 ## Evidence
 

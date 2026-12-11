@@ -15,7 +15,8 @@ This directory holds the **foundation and retrofit** packages UI-001 to UI-008. 
 - The eleven rules for every package in /docs/docs/roadmap/unified-ui.md#rules.
 - The standing owner decisions, ownership rules and worker protocol of /next-impl/native-frontend/README.md apply unchanged: egui is the toolkit, no general-purpose GUI framework, the WebView workbench stays the default and untouched until the owner approves the switch, shared crates change only by agreement with the Phase 3 owner, missing hardware adds a pending verification row and never blocks.
 - The prototype is never a source of data, state or behaviour. A control exists only when a real service stands behind it; an incomplete capability is absent or marked unavailable with its reason.
-- New dependencies (interface font, icon set, native macOS menu) are proposed with a licence, maintenance and size review and wait for the owner's approval.
+- Owner decisions of 2026-12-11: native only; the HTML prototype is the reference; existing fonts are kept and the prototype's icons are implemented; database UI arrives with the database feature; settings ends with an Experiments page for experimental and not-yet-implemented features.
+- New dependencies (for example the native macOS menu) are proposed with a licence, maintenance and size review and wait for the owner's approval.
 
 ## Checks
 

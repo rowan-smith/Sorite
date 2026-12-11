@@ -23,9 +23,9 @@ crates/ide-core/src/theme.rs (shared crate: changes are requested from the Phase
 - Tokens as data: colour roles (editor, panel and toolbar backgrounds, border, primary and secondary text, accent, selection, success, warning, error, plus hover, pressed, focus ring, disabled and badge), typography (interface 13, the monospace editor stack), spacing scale, the default sizes of U4, border width and radius, and motion. Small radii, no gradients, no decorative shadows.
 - **Sorite Dark** with the starting values of U3 as the default theme, and **Sorite Light** designed to the same roles. Both checked for contrast; adjust values where the check fails and record the change.
 - Existing built-in and extension themes map onto the roles without loss; switching theme needs no restart.
-- One icon set with a licence review, drawn at one size and stroke, tinted from tokens; icons for every activity-bar tool, toolbar action, tree node kind and state the inventory lists. No glyph-from-font icons that can be missing.
+- The prototype's icon set (owner decision 2026-12-11): outline icons at one size and stroke, extended in the same style where the inventory needs icons the prototype lacks. Record their origin and licence in dependencies.md. Drawn at one size and stroke, tinted from tokens; icons for every activity-bar tool, toolbar action, tree node kind and state the inventory lists. No glyph-from-font icons that can be missing.
 - The Sorite mark (three stacked blue layers) and "Intelligence by design" where the reference places them: toolbar mark, empty editor state, about.
-- Interface font: evaluate bundling one (the prototype uses Inter) against using the system font; propose, do not add without approval.
+- Fonts: keep the existing interface and editor fonts (owner decision 2026-12-11). No font is added; the 13 interface size and the token roles apply to the fonts already in use.
 - Move the shell and every existing native view onto the tokens.
 
 ## Architectural and integration requirements
@@ -74,12 +74,12 @@ crates/ide-core/src/theme.rs (shared crate: changes are requested from the Phase
 
 ## Required documentation and ADR updates
 
-- architecture/theming.md; dependencies.md for the icon set and any font; a short design page listing the tokens.
+- architecture/theming.md; dependencies.md for the icon set; a short design page listing the tokens.
 
 ## Known risks and limitations
 
 - The starting accent on the selection colour may fail contrast: the values are starting points (U3).
-- A bundled font adds size and memory: measure before proposing.
+- Icons as vector data need a rasteriser path: reuse what the renderer already has before adding a dependency.
 
 ## Completion and validation requirements
 
