@@ -53,6 +53,7 @@
         "insert_spaces": {"type": "boolean", "default": true, "description": "Indent with spaces instead of tabs."}
       }
     },
+    "keymap": {"type": "string", "description": "Base keymap, `publisher.extension/id` of a contributed keymap, such as `sorite.keymap-intellij/intellij`; unset uses Sorite's keys. `[keybindings]` still win."},
     "keybindings": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Shortcut overrides: command id to key chord such as `Ctrl+Shift+F`; an empty string removes the default."},
     "prediction": {"type": "object", "description": "Predictive debugging (`[prediction]`)."},
     "history": {"type": "object", "description": "Local history bounds and exclusions (`[history]`)."},

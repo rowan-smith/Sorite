@@ -207,6 +207,28 @@
               "launch": {"type": "object", "description": "Debug adapters: launch arguments; strings may use `{program}` and `{cwd}`."}
             }
           }
+        },
+        "keymaps": {
+          "type": "array",
+          "maxItems": 64,
+          "description": "Format 4: a named base keymap, chosen with the `keymap` setting (`publisher.extension/id`). Data only; the user's `[keybindings]` still win.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "label", "bindings"],
+            "properties": {
+              "id": {"$ref": "#/definitions/localId"},
+              "label": {"type": "string", "maxLength": 1024},
+              "description": {"type": "string", "maxLength": 1024},
+              "bindings": {
+                "type": "object",
+                "maxProperties": 512,
+                "description": "Command id to chord, such as `Ctrl+Alt+L`; an empty chord removes Sorite's default.",
+                "propertyNames": {"pattern": "^[A-Za-z0-9._/-]{1,128}$"},
+                "additionalProperties": {"type": "string", "pattern": "^[A-Za-z0-9+]{0,64}$"}
+              }
+            }
+          }
         }
       }
     }
@@ -224,7 +246,7 @@
       "permissions": {"not": {}},
       "activation": {"not": {}},
       "limits": {"not": {}},
-      "contributes": {"properties": {"adapters": {"not": {}}}}
+      "contributes": {"properties": {"adapters": {"not": {}}, "keymaps": {"not": {}}}}
     }
   },
   "definitions": {

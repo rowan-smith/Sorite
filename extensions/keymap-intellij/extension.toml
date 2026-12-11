@@ -1,0 +1,92 @@
+manifest_version = 4
+id = "sorite.keymap-intellij"
+name = "IntelliJ Keymap"
+version = "0.1.0"
+publisher = "sorite"
+description = "Shortcuts of the JetBrains IDEs' default keymap for Windows and Linux. Select it with `keymap = \"sorite.keymap-intellij/intellij\"`."
+
+# Built in: data only, read at start-up like the other bundled keymaps.
+activation = ["onStartup"]
+
+[host]
+api = "^0.1"
+
+[[contributes.keymaps]]
+id = "intellij"
+label = "IntelliJ"
+description = "The JetBrains default keymap (Windows and Linux). On macOS, Ctrl is Command."
+
+# Command id = chord. An empty chord removes Sorite's default for that
+# command. Commands that exist only in one frontend are skipped elsewhere.
+# Not expressible yet: double Shift (Search Everywhere), two-stroke chords,
+# and separate Ctrl and Command on macOS.
+[contributes.keymaps.bindings]
+# Files and tabs
+"file.saveAll" = "Ctrl+S"
+"file.save" = ""
+"file.close" = "Ctrl+F4"
+"file.new" = ""
+"view.reopenClosedEditor" = "Ctrl+Shift+T"
+"app.nextTab" = "Alt+ArrowRight"
+"app.previousTab" = "Alt+ArrowLeft"
+"app.settings" = "Ctrl+Alt+S"
+# Navigation and search
+"go.quickOpen" = "Ctrl+Shift+N"
+"go.workspaceSymbol" = "Ctrl+N"
+"go.toLine" = "Ctrl+G"
+"view.commandPalette" = "Ctrl+Shift+A"
+"edit.find" = "Ctrl+F"
+"edit.replace" = "Ctrl+R"
+"search.findInFiles" = "Ctrl+Shift+F"
+# Editing
+"edit.redo" = "Ctrl+Shift+Z"
+"editor.duplicateLine" = "Ctrl+D"
+"editor.deleteLine" = "Ctrl+Y"
+"editor.moveLineUp" = "Shift+Alt+ArrowUp"
+"editor.moveLineDown" = "Shift+Alt+ArrowDown"
+"editor.copyLineUp" = ""
+"editor.fold" = "Ctrl+Minus"
+"editor.unfold" = "Ctrl+Plus"
+"editor.foldAll" = "Ctrl+Shift+Minus"
+"editor.unfoldAll" = "Ctrl+Shift+Plus"
+"editor.surroundWith" = "Ctrl+Alt+T"
+"editor.triggerSuggest" = "Ctrl+Space"
+"editor.signatureHelp" = "Ctrl+P"
+"editor.showHover" = "Ctrl+Q"
+# Code
+"language.gotoDefinition" = "Ctrl+B"
+"language.goToImplementations" = "Ctrl+Alt+B"
+"language.findReferences" = "Alt+F7"
+"language.showIncomingCalls" = "Ctrl+Alt+H"
+"language.showSupertypes" = "Ctrl+U"
+"language.showSubtypes" = "Ctrl+H"
+"language.renameSymbol" = "Shift+F6"
+"language.move" = "F6"
+"language.extract" = "Ctrl+Alt+M"
+"language.refactor" = "Ctrl+Alt+Shift+T"
+"language.formatDocument" = "Ctrl+Alt+L"
+"language.organizeImports" = "Ctrl+Alt+O"
+"language.quickFix" = "Alt+Enter"
+# Build, run and debug
+"tasks.build" = "Ctrl+F9"
+"run.run" = "Shift+F10"
+"run.debug" = "Shift+F9"
+"run.rerun" = "Ctrl+F5"
+"run.stop" = "Ctrl+F2"
+"run.selectConfiguration" = "Shift+Alt+F10"
+"debug.startOrContinue" = "F9"
+"debug.stop" = ""
+"debug.pause" = ""
+"debug.stepOver" = "F8"
+"debug.stepInto" = "F7"
+"debug.stepOut" = "Shift+F8"
+"debug.toggleBreakpoint" = "Ctrl+F8"
+# Tool windows
+"view.toggleProject" = "Alt+1"
+"view.toggleSearch" = "Alt+3"
+"view.toggleOutput" = "Alt+4"
+"view.toggleDebug" = "Alt+5"
+"view.toggleProblems" = "Alt+6"
+"view.outline" = "Alt+7"
+"view.toggleTerminal" = "Alt+F12"
+"view.focusEditor" = ""

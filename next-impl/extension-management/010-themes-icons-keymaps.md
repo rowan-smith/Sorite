@@ -2,6 +2,10 @@
 
 **Task identifier:** EM-010. **Queue:** extension management, Stage B. **Priority:** P2.
 
+## Already done
+
+Keymaps were brought forward at the owner's request (2026-12-11): `contributes.keymaps` in format 4, the `keymap` setting, the base-keymap layer and the bundled `sorite.keymap-intellij` (ledger: phase-3-validation.md, "IntelliJ keymap"). This package keeps themes and icon packs, and moves keymaps to format 5 only if the format work needs it.
+
 ## Objective
 
 Make first-party appearance and keymaps individually manageable (ADR 0071 with ADR 0065).

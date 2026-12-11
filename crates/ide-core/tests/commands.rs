@@ -474,3 +474,121 @@ fn keys_of_frontend_commands_are_not_unknown_before_registration() {
     assert_eq!(unknown(&mut again), 1, "only the typo");
     assert_eq!(key_of(&again, "native.run"), Some(chord("Alt+1")));
 }
+
+// ---- base keymaps (IntelliJ keymap, EM-010 brought forward) -------------------
+
+const INTELLIJ: &str = "sorite.keymap-intellij/intellij";
+
+#[test]
+fn the_intellij_keymap_replaces_defaults_and_the_persons_keys_still_win() {
+    let (dir, mut ide, _doc) = opened();
+    assert!(
+        ide.keymaps()
+            .iter()
+            .any(|k| k.id == INTELLIJ && k.label == "IntelliJ")
+    );
+    assert_eq!(ide.selected_keymap(), None);
+    assert_eq!(key_of(&ide, ids::GOTO_DEFINITION), Some(chord("F12")));
+
+    assert!(ide.set_keymap(Some("sorite.nope/none")).is_err());
+    ide.take_invalidations();
+    ide.set_keymap(Some(INTELLIJ)).unwrap();
+    assert!(commands_marked(&mut ide));
+    assert_eq!(key_of(&ide, ids::GOTO_DEFINITION), Some(chord("Ctrl+B")));
+    assert_eq!(key_of(&ide, ids::RENAME_SYMBOL), Some(chord("Shift+F6")));
+    assert_eq!(key_of(&ide, ids::QUICK_FIX), Some(chord("Alt+Enter")));
+    // Ctrl+S saves all; the plain Save default is removed.
+    assert_eq!(key_of(&ide, ids::SAVE_ALL), Some(chord("Ctrl+S")));
+    assert_eq!(key_of(&ide, ids::SAVE), None);
+    // F9 is Resume; the default F9 (toggle breakpoint) moved to Ctrl+F8.
+    assert_eq!(key_of(&ide, ids::TOGGLE_BREAKPOINT), Some(chord("Ctrl+F8")));
+    assert_eq!(
+        ide.keymap()
+            .command_for(&ide_core::keybindings::KeyChord::parse("F9").unwrap()),
+        Some(ids::DEBUG_START)
+    );
+    // A command the keymap does not list keeps its default.
+    assert_eq!(key_of(&ide, ids::SELECT_ALL), Some(chord("Ctrl+A")));
+
+    // The person's key wins over the base keymap.
+    ide.set_keybinding(ids::GOTO_DEFINITION, Some("F12"))
+        .unwrap();
+    assert_eq!(key_of(&ide, ids::GOTO_DEFINITION), Some(chord("F12")));
+
+    // A frontend command registered later picks up the base keymap.
+    let refused = ide.register_commands([CommandDescriptor::frontend(
+        "native",
+        "editor.duplicateLine",
+        "Duplicate Line",
+        "Edit",
+        &[],
+    )
+    .with_default_shortcut("Shift+Alt+ArrowDown")]);
+    assert!(refused.is_empty(), "{refused:?}");
+    assert_eq!(key_of(&ide, "editor.duplicateLine"), Some(chord("Ctrl+D")));
+
+    // Persisted, and read back by the next session.
+    let text = fs::read_to_string(ide.config_paths().settings()).unwrap();
+    assert!(text.contains(&format!("keymap = \"{INTELLIJ}\"")), "{text}");
+    drop(ide);
+    let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
+    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(base.join("config"))));
+    assert_eq!(ide.selected_keymap(), Some(INTELLIJ));
+    assert_eq!(key_of(&ide, ids::RENAME_SYMBOL), Some(chord("Shift+F6")));
+
+    // Disabled: back to the default, still selected for re-enabling.
+    ide.set_extension_enabled("sorite.keymap-intellij", false)
+        .unwrap();
+    assert!(ide.active_keymap().is_none());
+    assert_eq!(ide.selected_keymap(), Some(INTELLIJ));
+    assert_eq!(key_of(&ide, ids::RENAME_SYMBOL), Some(chord("F2")));
+    ide.set_extension_enabled("sorite.keymap-intellij", true)
+        .unwrap();
+    assert_eq!(key_of(&ide, ids::RENAME_SYMBOL), Some(chord("Shift+F6")));
+
+    // Back to Sorite's keys.
+    ide.set_keymap(None).unwrap();
+    assert_eq!(key_of(&ide, ids::RENAME_SYMBOL), Some(chord("F2")));
+}
+
+#[test]
+fn every_intellij_binding_reads_and_names_a_command() {
+    let (_dir, ide, _doc) = opened();
+    let keymap = ide.keymaps().iter().find(|k| k.id == INTELLIJ).unwrap();
+    // Commands only a frontend registers.
+    let frontend = [
+        "view.reopenClosedEditor",
+        "app.settings",
+        "go.workspaceSymbol",
+        "editor.duplicateLine",
+        "editor.deleteLine",
+        "editor.moveLineUp",
+        "editor.moveLineDown",
+        "editor.copyLineUp",
+        "editor.fold",
+        "editor.unfold",
+        "editor.foldAll",
+        "editor.unfoldAll",
+        "editor.surroundWith",
+        "view.toggleProject",
+        "view.toggleSearch",
+        "view.toggleOutput",
+        "view.outline",
+        "view.toggleTerminal",
+    ];
+    let mut chords = std::collections::BTreeMap::new();
+    for (command, chord) in &keymap.bindings {
+        assert!(
+            ide.commands().get(command).is_some() || frontend.contains(&command.as_str()),
+            "unknown command {command}"
+        );
+        if chord.is_empty() {
+            continue;
+        }
+        let parsed = ide_core::keybindings::KeyChord::parse(chord)
+            .unwrap_or_else(|e| panic!("{command}: {e}"));
+        if let Some(other) = chords.insert(parsed, command) {
+            panic!("{command} and {other} share {chord}");
+        }
+    }
+}
