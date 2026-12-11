@@ -307,6 +307,7 @@ impl Ide {
     }
 
     pub(crate) fn log_notice(&mut self, notice: &crate::Notice) {
+        self.notify_notice(notice);
         let level = match notice {
             crate::Notice::Info(_) => OutputLevel::Info,
             crate::Notice::Warning(_) => OutputLevel::Warning,
