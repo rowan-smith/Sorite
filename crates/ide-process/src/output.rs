@@ -3,9 +3,7 @@
 use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read};
-use std::sync::{LazyLock, Mutex};
-
-use regex::Regex;
+use std::sync::Mutex;
 
 use crate::EnvPolicy;
 
@@ -121,32 +119,6 @@ pub(crate) fn filtered_env(
     .collect()
 }
 
-static SECRET_VALUE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"(?i)(authorization\s*[:=]\s*).*$|(bearer\s+)\S+|((?:token|secret|password|passwd|api[_-]?key)\s*[:=]\s*)[^\s,;]+|([a-z][a-z0-9+.-]*://)([^/\s@]+)@|\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{20,})",
-    )
-    .expect("valid regex")
-});
-
-/// Mask values that look like credentials in a line of diagnostic output.
-pub fn redact(line: &str) -> String {
-    SECRET_VALUE
-        .replace_all(line, |caps: &regex::Captures<'_>| {
-            if let Some(scheme) = caps.get(4) {
-                // User information in a URL (`https://user:token@host`);
-                // the conventional SSH user `git` is not a secret.
-                let user = caps.get(5).map_or("", |m| m.as_str());
-                if user == "git" {
-                    return caps[0].to_owned();
-                }
-                return format!("{}[redacted]@", scheme.as_str());
-            }
-            let prefix = (1..=3).find_map(|i| caps.get(i)).map_or("", |m| m.as_str());
-            format!("{prefix}[redacted]")
-        })
-        .into_owned()
-}
-
 /// The last lines of a stream and how many lines it has produced in all,
 /// so a reader can ask for the lines after the ones it has seen.
 #[derive(Debug, Default)]
@@ -179,13 +151,14 @@ pub(crate) fn drain_lines(source: impl Read, tail: &Mutex<Tail>, keep: usize, ma
         if *truncated {
             text.push('…');
         }
-        log::debug!(target: "process-stderr", "{}", redact(&text));
+        let text = crate::redaction::redact_log_line(&text);
+        log::debug!(target: "process-stderr", "{text}");
         if keep > 0 {
             let mut tail = crate::lock(tail);
             if tail.lines.len() >= keep {
                 tail.lines.pop_front();
             }
-            tail.lines.push_back(redact(&text));
+            tail.lines.push_back(text);
             tail.total += 1;
         }
         line.clear();
@@ -288,34 +261,6 @@ mod tests {
             names(EnvPolicy::InheritWithoutSecrets, &[]),
             ["CARGO_HOME", "EDITOR", "LC_ALL", "PATH", "RUSTUP_TOOLCHAIN"]
         );
-    }
-
-    #[test]
-    fn redacts_credentials() {
-        assert_eq!(redact("token=abc123 ok"), "token=[redacted] ok");
-        assert_eq!(
-            redact("Authorization: Bearer eyJhbGci.x"),
-            "Authorization: [redacted]"
-        );
-        assert_eq!(redact("sent bearer abc.def"), "sent bearer [redacted]");
-        assert_eq!(redact("API_KEY: sk-1"), "API_KEY: [redacted]");
-        assert_eq!(redact("plain text"), "plain text");
-        assert_eq!(
-            redact("fatal: unable to access 'https://bob:s3cret@host/r.git/'"),
-            "fatal: unable to access 'https://[redacted]@host/r.git/'"
-        );
-        assert_eq!(redact("ssh://git@host/r"), "ssh://git@host/r");
-        assert_eq!(redact("ssh://alice@host/r"), "ssh://[redacted]@host/r");
-        // Well-known token formats, wherever they appear.
-        assert_eq!(
-            redact("remote: ghp_abcdefghijklmnopqrstuvwxyz0123 rejected"),
-            "remote: [redacted] rejected"
-        );
-        assert_eq!(
-            redact("using glpat-ABCDEFGHIJKLMNOPQRST12"),
-            "using [redacted]"
-        );
-        assert_eq!(redact("branch ghp_short"), "branch ghp_short");
     }
 
     #[test]

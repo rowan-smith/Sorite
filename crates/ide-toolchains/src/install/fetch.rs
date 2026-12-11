@@ -12,6 +12,7 @@ use std::sync::mpsc;
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+use ide_process::outbound;
 use sha2::{Digest, Sha256};
 
 use super::catalogue::host_of;
@@ -99,15 +100,16 @@ pub trait Fetcher: Send + Sync {
     fn get(&self, url: &str, from: u64) -> Result<Response, FetchError>;
 }
 
-/// The real fetcher: `ureq`, HTTPS only, the system proxy settings, no
-/// cookies, no credentials, no automatic redirects.
+/// The real fetcher: the one outbound client (`ide_process::outbound`),
+/// HTTPS only, the system proxy settings, no cookies, no credentials, no
+/// automatic redirects.
 #[derive(Debug, Default)]
-pub struct UreqFetcher {
+pub struct HttpFetcher {
     /// Tests only: serve a host from a plain-HTTP loopback address.
     test_origins: Vec<(String, String)>,
 }
 
-impl UreqFetcher {
+impl HttpFetcher {
     pub fn new() -> Self {
         Self::default()
     }
@@ -121,7 +123,7 @@ impl UreqFetcher {
     }
 }
 
-impl Fetcher for UreqFetcher {
+impl Fetcher for HttpFetcher {
     fn get(&self, url: &str, from: u64) -> Result<Response, FetchError> {
         let host = host_of(url).ok_or_else(|| FetchError::Refused(format!("{url}: not https")))?;
         let (real, loopback) = match self.test_origins.iter().find(|(h, _)| h == host) {
@@ -131,29 +133,30 @@ impl Fetcher for UreqFetcher {
             ),
             None => (url.to_owned(), false),
         };
-        let agent = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .max_redirects(0)
-            .https_only(!loopback)
-            .timeout_connect(Some(Duration::from_secs(20)))
-            .timeout_recv_response(Some(Duration::from_secs(60)))
-            .timeout_recv_body(Some(Duration::from_secs(4 * 3600)))
-            .user_agent("Sorite toolchain installer")
-            .build()
-            .new_agent();
-        let mut request = agent.get(&real);
+        let mut request =
+            outbound::Request::get(outbound::Purpose::ToolchainDownload, "toolchains", &real)
+                .loopback_http(loopback)
+                .user_agent("Sorite toolchain installer")
+                .timeouts(outbound::Timeouts {
+                    connect: Some(Duration::from_secs(20)),
+                    response: Some(Duration::from_secs(60)),
+                    body: Some(Duration::from_secs(4 * 3600)),
+                    ..outbound::Timeouts::default()
+                });
         if from > 0 {
             request = request.header("Range", format!("bytes={from}-"));
         }
-        let response = request.call().map_err(classify)?;
-        let status = response.status().as_u16();
+        let response = outbound::prepare(request)
+            .and_then(|call| call.send(None))
+            .map_err(|e| match e {
+                outbound::OutboundError::Refused(why) => FetchError::Refused(why),
+                outbound::OutboundError::Offline(why) => FetchError::Offline(why),
+                other => FetchError::Network(other.to_string()),
+            })?;
+        let status = response.status();
         if (300..400).contains(&status) && status != 304 {
-            let location = response
-                .headers()
-                .get("location")
-                .and_then(|v| v.to_str().ok())
-                .ok_or(FetchError::Status(status))?;
-            let mut target = join(url, location);
+            let location = response.location().ok_or(FetchError::Status(status))?;
+            let mut target = outbound::join(url, location);
             // A test origin's absolute redirect back to itself.
             if let Some((h, base)) = self
                 .test_origins
@@ -164,61 +167,13 @@ impl Fetcher for UreqFetcher {
             }
             return Ok(Response::Redirect(target));
         }
-        let length = response
-            .headers()
-            .get("content-length")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.trim().parse().ok());
+        let length = response.content_length();
         Ok(Response::Body {
             status,
             length,
-            body: Box::new(response.into_body().into_reader()),
+            body: Box::new(response.into_reader()),
         })
     }
-}
-
-fn classify(e: ureq::Error) -> FetchError {
-    use ureq::Error as E;
-    match &e {
-        E::HostNotFound | E::ConnectionFailed => FetchError::Offline(e.to_string()),
-        E::Timeout(ureq::Timeout::Connect | ureq::Timeout::Resolve) => {
-            FetchError::Offline(e.to_string())
-        }
-        E::Io(io)
-            if matches!(
-                io.kind(),
-                io::ErrorKind::ConnectionRefused
-                    | io::ErrorKind::NetworkUnreachable
-                    | io::ErrorKind::HostUnreachable
-                    | io::ErrorKind::NotConnected
-            ) =>
-        {
-            FetchError::Offline(e.to_string())
-        }
-        _ => FetchError::Network(e.to_string()),
-    }
-}
-
-/// Resolve a `Location` against the request URL.
-fn join(base: &str, location: &str) -> String {
-    if location.contains("://") {
-        return location.to_owned();
-    }
-    let scheme_end = base.find("://").map_or(0, |i| i + 3);
-    let origin_end = base[scheme_end..]
-        .find('/')
-        .map_or(base.len(), |i| scheme_end + i);
-    if location.starts_with("//") {
-        return format!("{}{location}", &base[..scheme_end - 2]);
-    }
-    if location.starts_with('/') {
-        return format!("{}{location}", &base[..origin_end]);
-    }
-    let dir_end = base
-        .rfind('/')
-        .filter(|&i| i >= origin_end)
-        .unwrap_or(origin_end);
-    format!("{}/{location}", &base[..dir_end])
 }
 
 /// The transfer slots.
@@ -540,7 +495,7 @@ fn digests(
 
 #[cfg(test)]
 mod tests {
-    use super::join;
+    use ide_process::outbound::join;
 
     #[test]
     fn locations_join() {

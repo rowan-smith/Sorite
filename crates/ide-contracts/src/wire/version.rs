@@ -142,9 +142,60 @@ pub struct ProviderHeader {
     pub target: ExecutionTarget,
 }
 
+impl ProviderHeader {
+    /// Admit this registration against the host's `contract` at version
+    /// `implemented`: the same contract, at a version no newer than the
+    /// host implements (older providers are accepted, as ADR 0034 and the
+    /// language provider contract already did). Every provider registry
+    /// calls this, so they refuse in the same way.
+    pub fn admit(
+        &self,
+        contract: &ContractId,
+        implemented: ContractVersion,
+    ) -> Result<(), ContractError> {
+        if &self.contract == contract && self.version <= implemented {
+            return Ok(());
+        }
+        Err(ContractError::Version {
+            provider: self.id.to_string(),
+            contract: self.contract.to_string(),
+            offered: self.version,
+            implemented,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn admission() {
+        let header = |contract: &str, major, minor| ProviderHeader {
+            id: QualifiedId::parse("acme.x/p").unwrap(),
+            contract: ContractId::parse(contract).unwrap(),
+            version: ContractVersion::new(major, minor),
+            origin: Origin::BuiltIn,
+            target: ExecutionTarget::Local,
+        };
+        let host = ContractId::parse("sorite.vcs.provider").unwrap();
+        let v = ContractVersion::new(2, 1);
+        assert!(header("sorite.vcs.provider", 2, 0).admit(&host, v).is_ok());
+        assert!(header("sorite.vcs.provider", 2, 1).admit(&host, v).is_ok());
+        assert!(header("sorite.vcs.provider", 1, 9).admit(&host, v).is_ok());
+        for (contract, major, minor) in [
+            ("sorite.vcs.provider", 2, 2),
+            ("sorite.vcs.provider", 3, 0),
+            ("sorite.other", 2, 0),
+        ] {
+            let err = header(contract, major, minor).admit(&host, v).unwrap_err();
+            assert!(
+                matches!(&err, ContractError::Version { offered, implemented, .. }
+                    if *offered == ContractVersion::new(major, minor) && *implemented == v),
+                "{err}"
+            );
+        }
+    }
 
     #[test]
     fn ranges() {

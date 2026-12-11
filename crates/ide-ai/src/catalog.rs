@@ -47,8 +47,6 @@ pub fn list_models(
     timeouts: Timeouts,
     cancel: &CancelToken,
 ) -> Result<Catalog, AiError> {
-    let agent = http::agent(&provider.endpoint, timeouts);
-    http::close_on_cancel(&agent, cancel);
     let mut catalog = Catalog::default();
     let mut after: Option<String> = None;
     for _ in 0..MAX_PAGES {
@@ -71,7 +69,13 @@ pub fn list_models(
             (ProviderKind::Anthropic, None) => provider.endpoint.join("models?limit=100"),
             _ => provider.endpoint.join("models"),
         };
-        let mut call = agent.get(&url).header("Accept", "application/json");
+        let mut call = http::request(
+            ide_process::outbound::Method::Get,
+            &provider.endpoint,
+            &url,
+            timeouts,
+        )
+        .header("Accept", "application/json");
         match (provider.kind, secret) {
             (ProviderKind::Anthropic, Some(secret)) => {
                 call = call.header("x-api-key", secret.expose()).header(
@@ -79,7 +83,8 @@ pub fn list_models(
                     provider
                         .api_version
                         .as_deref()
-                        .unwrap_or(DEFAULT_API_VERSION),
+                        .unwrap_or(DEFAULT_API_VERSION)
+                        .to_owned(),
                 );
             }
             (_, Some(secret)) => {
@@ -87,11 +92,9 @@ pub fn list_models(
             }
             (_, None) => {}
         }
-        let response = call
-            .call()
-            .map_err(|err| http::network_error(&err, cancel, secret))?;
-        let status = response.status().as_u16();
-        let mut reader = response.into_body().into_reader();
+        let response = http::send(call, None, cancel, secret)?;
+        let status = response.status();
+        let mut reader = response.into_reader();
         if !(200..300).contains(&status) {
             let text = http::read_error_body(&mut reader);
             return Err(http::status_error(status, &text, secret));

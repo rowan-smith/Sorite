@@ -24,8 +24,8 @@ Evidence for [Phase 3A, platform foundations](./phase-3a.md). Baseline commit `5
 | PF-008 | Unified plain-data proposals | Done (limits listed) |
 | PF-009 | Capability registry | Done (limits listed) |
 | PF-010 | Presentation registry and declarative views | Done (limits listed). Stage B approved 2026-12-11 (decisions in [Phase 3A](./phase-3a.md#stage-b-checkpoint-2026-12-11)) |
-| PF-011 | Provider header, supervised services and execution targets | Pending |
-| PF-012 | One outbound client and one redaction module | Pending |
+| PF-011 | Provider header, supervised services and execution targets | Done (limits listed) |
+| PF-012 | One outbound client and one redaction module | Done (limits listed) |
 | PF-013 | Manifest format 4 | Pending |
 | PF-014 | Declared protocol adapters | Pending |
 | PF-015 | AI platform registries and the interoperability seam | Pending |
@@ -890,3 +890,139 @@ The owner asked to verify that contributed views cannot use the person's permiss
 
 Run 48573384025 on `96fe0ae`: every job passed except the macOS Rust job, which GitHub never assigned a runner (twice, capacity). Dev builds came from push run 48567536155 for Linux, Windows and Apple silicon; the Intel macOS build was cancelled the same way. Re-run on the commit that follows this section; result recorded below.
 
+
+## PF-011: Provider header, supervised services and execution targets
+
+Commits `ba493dc`, `3603ee7` and the close-out `pf(011)`; CI fix `85642e3`. Environment as in PF-001. The native frontend thread asked for the toolchain and output-channel invalidations here (its temporary adapters go once it merges `3603ee7`); the API was agreed with it before coding.
+
+### What was built
+
+- **Supervision policy** (`crates/ide-process/src/supervision.rs`): `ServicePolicy` (crash budget, restart backoff and its cap, the run length that earns a fresh budget), `Supervision` (started, stopped with `Crash`, `LaunchFailure` or `LostSync`, restart due, suspend and resume) and `Decision`. Language servers use `LANGUAGE_SERVER` (3 restarts, 2 s × n up to 60 s, 2 minutes resets); the manager's own counters and constants are gone. Debug adapters use `DEBUG_ADAPTER` (no restart: a crash ends the session).
+- **Execution targets**: `ProcessSpec.target`, `ServiceKey.target`, `LaunchSpec.target`. Only `Local` launches; another target is refused with `SpawnError::Target`. `ide_process::emulate_target_locally` lets the PF-006A test target run its wrapped services here. A target's disconnection suspends its language servers (state Failed, "its target disconnected", no restart while away) and ends a debug session on it; reconnection starts the servers again.
+- **Environment allowlist**: `VIRTUAL_ENV`, `CONDA_PREFIX`, `JAVA_HOME`, `GOPATH` and `GOROOT` left the generic list in `ide-process`. Pyright declares the first two (`ServerConfig::inheriting`); Git hooks keep them through the VCS crate's own list.
+- **Provider headers**: `ProviderHeader::admit` and `ContractError::Version` in `ide-contracts`. Language providers (`LanguageProvider::contract`, `ProviderRegistry::headers`), version control (`Refusal.error`) and toolchain probe sets (`probe_header`, refused sets are logged and skipped) all admit through it. `Ide::provider_headers` merges them.
+- **Output channels and invalidations** (`crates/ide-core/src/output.rs`, a subsystem in the `Ide` field `output`): see [shared contracts](../architecture/platform/shared-contracts.md#10-error-handling-and-observability). Invalidation vocabulary 1.1 adds `Toolchains`, `Output { channel }` and `Registry { OutputChannels }`. `ide-process` now keeps a stderr line count so a reader can take only new lines (`ProcessHandle::stderr_since`).
+
+### Decisions
+
+- **Older providers are admitted.** `admit` refuses only a newer version or another contract, as the VCS registry (ADR 0034) and language contributions already did.
+- **An output entry is one message.** A multi-line notice (a settings parse error with context) stays one entry with one level and time; its text may hold newlines. Agreed with the native frontend thread.
+- **Stderr is collected on each poll**, from the bounded tail; a line that left the tail before a poll is skipped, never buffered without bound.
+- **Debug adapter output is not a channel yet.** It was optional in the request.
+
+### Places that still assume a local target
+
+| Place | What happens today |
+|---|---|
+| Tasks (`ide-core/src/tasks.rs`), project requirement checks | `ProcessSpec` with the default `Local` target |
+| Terminals (`ide-terminal`) | A local pseudo-terminal; no launch specification carries a target |
+| Git commands (`ide-vcs/src/git/command.rs`) | Default `Local` |
+| Toolchain probes and environment import (`ide-toolchains` host) | Default `Local`; probe headers say `Local` |
+| Managed toolchain installs, schema downloads | Local files and the local network |
+| Debug sessions | Target taken from the adapter's working folder (`Ide::target_of`) |
+| Test target | Registered with `emulate_target_locally`, so its services run here |
+| Search in files | Walks every root locally (PF-006A table) |
+
+### Requirement to evidence
+
+| Requirement | Evidence |
+|---|---|
+| One policy, two service kinds, behaviour unchanged | Unit tests `crashes_back_off_then_give_up`, `a_stable_run_earns_a_fresh_budget`, `launch_failures_and_unneeded_services_are_not_restarted`, `backoff_is_capped`, `a_disconnected_target_suspends_restarts_until_it_returns`; the existing `ide-languages` lifecycle suites and `ide-debug` sessions pass unchanged, plus the policy asserts in `broken_adapters_fail_the_session_with_a_reason` |
+| Target in launch specs and service keys; only `Local` runs | `only_the_local_target_launches` (`ide-process`); `language_servers_follow_their_target_without_restart_loops` asserts the key's target |
+| Disconnected: unavailable, no restart loop; back after reconnect | `language_servers_follow_their_target_without_restart_loops` (no spawn across 30 s steps of fake time while away; one spawn after reconnection); `broken_adapters_fail_the_session_with_a_reason` (debug session ends, adapter gone) |
+| Headers on every registry; typed refusal; merged list | `admission` (`ide-contracts`), `registrations_carry_headers_and_unsupported_versions_are_refused` (`ide-languages`), `a_newer_contract_is_refused_and_a_provider_can_be_turned_off` (`ide-vcs`), `every_provider_family_has_headers` (`ide-core`) |
+| Ecosystem prefixes leave `ide-process` | `output.rs` `ALLOWED`; Pyright's `inheriting` list; Git `HOOK_TOOLCHAIN_PREFIXES` |
+| Output bounded and redacted | `channels_stay_bounded_and_report_gaps`, `the_least_recent_channel_goes_but_never_notices`; stderr lines are the redacted tail of `ide-process` |
+| Toolchain and output invalidations | `notices_are_kept_in_their_channel`, `language_server_logs_and_stderr_are_kept`, `toolchain_discovery_marks_toolchains` |
+| A workspace file cannot select or add a target | Unchanged from PF-006A: `attach_target` is crate-private; no setting or manifest names a target |
+| No synchronous workspace service call reachable from a frontend | Language, debug and toolchain calls are request and poll. The only blocking owner call in the WebView host is the bounded shutdown at exit (`app.rs`) |
+
+### Checks run
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all`; `cargo clippy --workspace --all-targets --locked -- -D warnings` | Clean |
+| `cargo test -p ide-process -p ide-contracts -p ide-vcs -p ide-languages -p ide-debug` | All passed |
+| `cargo test -p ide-core` per test target (`targets`, `output`, `contracts`, `languages`, `semantics`, `debugger`, `session`, `subsystems`, `toolchains`, `tool_discovery`, `lazy_start`, `async_core`, `vcs`) and `--lib` | All passed |
+| `cargo test --locked` in `session-host` | 9 passed |
+| `python3 -m unittest` in `tools/ci` | 29 passed |
+
+### Measurements
+
+`cargo run --release -p ide-core --features testing --example target_latency` (as in PF-006A), three runs on the PF-001 virtual machine after this package. Advisory only.
+
+| Budget | Layer | Workload | p50 | p95 | Max |
+|---|---|---|---|---|---|
+| B-1 | Core document | No injected latency | 0.004 ms | 0.014 to 0.015 ms | 0.035 to 0.100 ms |
+| B-1 | Core document | 200 ms injected latency | 0.003 ms | 0.004 ms | 0.022 to 0.154 ms |
+
+Typing still does not wait on the target. The workload has no language server, so it does not exercise the supervision path; the service tests above do.
+
+### Limitations and unverified behaviour
+
+- No transport, agent or remote feature exists; only the synthetic target is non-local, and it runs its services here.
+- Stderr reaches a channel on the next poll; a server that writes more than its tail (40 lines) between two polls loses the oldest of them from the channel (they stay out of memory by design).
+- Debug adapter output has no channel.
+- A frontend cannot append its own messages to `notices` (noted by the native frontend thread, which keeps its own bounded channel for now). Backlog candidate, not required by this package.
+- The extended tier on three operating systems ran on the close-out commit: see the PF-012 section.
+
+## PF-012: One outbound client and one redaction module
+
+Commit `pf(012)`. Environment as in PF-001.
+
+**PF-011 extended CI:** run 48681988055 on `674518f`: Plan, Rust on Linux, Windows and macOS, the WebView candidate on Linux and macOS, real toolchains, both .NET opt-in jobs, licences and documentation passed; the Windows WebView job was still running when this section was written.
+
+### What was built
+
+- **`ide_process::redaction`**: one rule set (private key blocks, URL user information except a password-less `git@`, `Authorization` values, bearer tokens, known token formats, values assigned to secret-named keys including typed declarations, code kept). `redact(text, Profile)` returns the text and the count; the profile (`Log`, `UserInterface`, `ModelContext`) picks only the marker. `ide_process::redact` (one log line) and `ide_ai::context::redact` (model context) now call it; their own rules are deleted. `scrub_value` masks one known value.
+- **`ide_process::outbound`** (feature `outbound`, the only user of `ureq`): `Request` (purpose, caller, method, URL, headers, time limits, loopback HTTP and private-address options), `prepare` (policy), `Call::send`, `Canceller`, `Response` and a counting `BodyReader`, `Request::redirected`, `check_destination`, `is_private`, `join`, and the bounded log (`log`, `log_since`, 256 entries).
+- **Clients moved**: AI adapters and the model catalogue (`ide-ai/src/http.rs`, `anthropic.rs`, `openai.rs`, `catalog.rs`), schema downloads (`ide-schemas/src/fetch.rs`) and toolchain downloads (`ide-toolchains/src/install/fetch.rs`, `UreqFetcher` renamed `HttpFetcher`). Endpoints, headers, limits and redirect rules are unchanged; `ureq` left those crates' manifests.
+- **Visible in diagnostics**: the core copies each request to the output channel `network` (`OutputKind::Network`), so any frontend's Output view lists them.
+- **Bans**: both `deny.toml` files refuse `reqwest`, `hyper`, `hyper-util`, `isahc`, `attohttpc`, `minreq`, `curl` and `surf`, allowing Tauri's own `reqwest` (and its `hyper`) only as Tauri's dependencies.
+
+### Decisions
+
+- **The client lives in `ide-process`**, behind a feature, not in a new crate: every crate that makes requests already depends on it (or could without a cycle), and crates that make none do not compile `ureq`.
+- **Redirects stay manual.** The module never follows one; a caller that does builds the next request with `redirected`, which keeps the policy and drops credential headers on a host change. AI calls follow none, schema downloads re-check each target, toolchain downloads stay on the catalogue host.
+- **Who may call is decided before `prepare`.** The module cannot see the core's access state; the core's entry points check the caller (PF-005: `download_schema_as`, the managed-toolchain commands, the AI host's sharing permission) and take destinations from consented configuration. An agent or extension has no request API.
+- **`Secret::scrub` and the `Secret` display keep `<redacted>`.** They mask the session's own key value, not a pattern; changing the marker would change visible AI error text.
+- **Merged rules differ from the old ones only by masking more**: quoted values in logs keep their quotes (`token="[redacted]"`), and a field declared as `token: Token` is masked in model context.
+
+### Requirement to evidence
+
+| Requirement | Evidence |
+|---|---|
+| Three clients on one module, behaviour unchanged | `ide-ai` suites (`transport`, `adapters`, `service`, `agent`, `context`), `ide-schemas` fetch tests, `ide-toolchains` installer tests, all unchanged and passing; the real managed install (`managed_toolchains -- --ignored`) downloaded Node 26.15.0 and .NET SDK 10.0.405 over HTTPS through the module |
+| HTTPS only unless a configured local endpoint | `destination_policy` (unit), `plain_http_needs_a_loopback_host_and_permission` |
+| No cross-host redirect carrying credentials | `redirects_resolve_and_drop_credentials_across_hosts` (unit), `a_redirect_to_another_host_carries_no_credentials` (server sees no `Authorization` or `x-api-key` on the second host, no cookies) |
+| Size and time limits | `a_stalled_body_times_out`, `an_oversized_body_is_cut_by_the_reader_limit`, the callers' own limit tests (`oversized_non_json_and_redirects_to_refused_places_fail`, AI stream bounds) |
+| Invalid certificate | `tls_to_a_server_without_a_valid_certificate_fails` (TLS to a non-TLS loopback server fails, no fallback) |
+| No ambient credentials; userinfo never logged | `requests_are_logged_without_bodies_or_credentials`; URLs with credentials are refused before sending |
+| Per-session outbound log, visible | `requests_are_logged_without_bodies_or_credentials`, `outbound_requests_are_listed_in_the_network_channel` |
+| No bypass | `no_request_bypasses_the_module` (scans `crates`, both WebView crates and `tools` for client use or a client dependency); `cargo deny check bans` passes for all three workspaces |
+| Merged redaction a superset; idempotent | `log_suite` and `model_context_suite` are the two old suites verbatim; `the_merged_set_covers_both`; `redaction_is_idempotent` (2,000 generated texts, two profiles) |
+| Redaction at the boundaries | Process output (`drain_lines`), task output, version control errors (`ide_process::redact`), model context (`ide_ai::context::redact`), the outbound log's outcome text |
+| Limits of redaction stated | [Security model](../architecture/platform/security-model.md#data-exfiltration) warning |
+
+### Checks run
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all`; `cargo clippy --workspace --all-targets --locked -- -D warnings` | Clean |
+| `cargo test -p ide-process -p ide-ai -p ide-schemas -p ide-toolchains -p ide-vcs -p ide-debug -p ide-languages` | All passed |
+| `cargo test -p ide-core` targets `ai`, `ai_privacy`, `ai_tools`, `supporting_files`, `managed_toolchains`, `toolchains`, `tasks`, `output`, `vcs_ops`, `session`, and `--lib` | All passed |
+| `cargo test -p ide-core --test managed_toolchains -- --ignored` | Passed (real downloads, 4.7 s and 14.2 s) |
+| `cargo test --locked` in `session-host`; `cargo check --locked` in `src-tauri` | Passed |
+| `cargo deny check bans` for the root, `src-tauri` and `session-host` | `bans ok` (duplicate-version warnings only) |
+| `python3 -m unittest` in `tools/ci` | Passed |
+
+### Measurements
+
+None taken. Redaction is one pass per rule over each line and runs only at the boundaries listed; it is not on the typing path. No benchmark was run for this package.
+
+### Limitations and unverified behaviour
+
+- Redaction is pattern-based (see the warning in the security model). A private key read one line at a time is masked only on its `BEGIN` line.
+- The invalid-certificate test uses a server that does not speak TLS; a self-signed certificate is not tested, because no certificate generator is a dependency.
+- Proxy settings are read from the environment (`HTTPS_PROXY`, `NO_PROXY`), as before; a settings-file proxy does not exist.
+- The outbound log is per process and keeps 256 entries; the `network` channel keeps what the output log keeps.

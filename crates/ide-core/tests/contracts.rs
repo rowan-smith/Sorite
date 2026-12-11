@@ -349,3 +349,30 @@ fn contributed_commands_have_contexts_default_keys_and_permissions() {
         .unwrap_err();
     assert!(err.contains("trust"), "{err}");
 }
+
+/// PF-011: one merged list of provider headers across the language,
+/// version control and toolchain probe registries.
+#[test]
+fn every_provider_family_has_headers() {
+    let f = fixture();
+    let ide = ide_with(&f, Vec::new(), Vec::new());
+    let headers = ide.provider_headers();
+    let contracts: std::collections::BTreeSet<String> =
+        headers.iter().map(|h| h.contract.to_string()).collect();
+    for contract in [
+        "sorite.language.provider",
+        "sorite.toolchain.probes",
+        "sorite.vcs.provider",
+    ] {
+        assert!(contracts.contains(contract), "{contract}: {contracts:?}");
+    }
+    let ids: Vec<String> = headers.iter().map(|h| h.id.to_string()).collect();
+    assert!(ids.contains(&"sorite.vcs/git".to_owned()), "{ids:?}");
+    assert!(ids.contains(&"sorite.toolchains/git".to_owned()), "{ids:?}");
+    assert!(ids.contains(&"axiom.rust/project".to_owned()), "{ids:?}");
+    assert!(
+        headers
+            .iter()
+            .all(|h| h.target == ide_contracts::wire::ExecutionTarget::Local)
+    );
+}

@@ -180,20 +180,20 @@ impl AiProvider for OpenAiCompatibleProvider {
         }
         let body = self.request_body(request)?;
         let secret = self.secret.as_ref();
-        let agent = http::agent(&self.endpoint, self.timeouts);
-        http::close_on_cancel(&agent, cancel);
-        let mut call = agent
-            .post(self.url())
-            .header("Accept", "text/event-stream")
-            .header("Content-Type", "application/json");
+        let mut outgoing = http::request(
+            ide_process::outbound::Method::Post,
+            &self.endpoint,
+            &self.url(),
+            self.timeouts,
+        )
+        .header("Accept", "text/event-stream")
+        .header("Content-Type", "application/json");
         if let Some(secret) = secret {
-            call = call.header("Authorization", format!("Bearer {}", secret.expose()));
+            outgoing = outgoing.header("Authorization", format!("Bearer {}", secret.expose()));
         }
-        let response = call
-            .send(body.as_bytes())
-            .map_err(|err| http::network_error(&err, cancel, secret))?;
-        let status = response.status().as_u16();
-        let mut reader = response.into_body().into_reader();
+        let response = http::send(outgoing, Some(body.as_bytes()), cancel, secret)?;
+        let status = response.status();
+        let mut reader = response.into_reader();
         if !(200..300).contains(&status) {
             let text = http::read_error_body(&mut reader);
             return Err(http::status_error(status, &text, secret));

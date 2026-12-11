@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ide_toolchains::install::catalogue::Catalogue;
-use ide_toolchains::install::fetch::{Fetcher, Progress, UreqFetcher};
+use ide_toolchains::install::fetch::{Fetcher, HttpFetcher, Progress};
 use ide_toolchains::install::store::{Key, Layout, Manifest};
 use ide_toolchains::install::unpack::UnpackLimits;
 use ide_toolchains::install::{self, Control, InstallError, Outcome, Plan, Platform, Stage};
@@ -133,7 +133,7 @@ impl ManagedState {
                 .unwrap_or_else(|| Arc::new(Catalogue::bundled())),
             fetcher: options
                 .fetcher
-                .unwrap_or_else(|| Arc::new(UreqFetcher::new())),
+                .unwrap_or_else(|| Arc::new(HttpFetcher::new())),
             platform: options.platform.or_else(Platform::current),
             jobs: Vec::new(),
             next_id: 1,

@@ -45,7 +45,11 @@ Rules every provider follows:
 - **Explicit absence.** A role a provider does not offer returns `Unsupported`, which callers show as "not available", not as a failure.
 - **Lazy.** `Ide::request_projects` starts discovery on a background worker; opening a workspace does not. Discovery never starts a language service. Changing which languages are enabled re-runs it.
 
+- **Versioned.** Each registration carries a provider header with contract `sorite.language.provider` at the provider's version (`LanguageProvider::contract`, default the current version). A provider written for a newer version is refused with `ProviderError::Contract`.
+
 `PATH` lookups ignore relative entries, so a program inside the workspace is never picked up by accident.
+
+Language servers run under the shared supervision policy (`ide_process::supervision::ServicePolicy::LANGUAGE_SERVER`): at most 3 restarts, waiting 2 s times the restart number (at most 60 s), and a run of 2 minutes resets the count. A server's `window/logMessage` lines and its stderr go to its output channel, `language/<server id>`.
 
 Each document's language server is rooted at the deepest discovered project of its language (or of a language with the same project provider, such as a C file in a C++ project) that contains it, else at the workspace root. Documents of one project share one server ([ADR 0019](../adr/0019-rust-vertical-slice.md)).
 
