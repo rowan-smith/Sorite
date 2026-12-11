@@ -384,7 +384,7 @@ impl Ide {
         &self,
         request: &ContextRequest,
     ) -> Result<ContextItem, HostError> {
-        let ContextRequest::GitChanges = request else {
+        let ContextRequest::VcsChanges = request else {
             return Err(wrong_source());
         };
         Err(HostError::Unavailable(

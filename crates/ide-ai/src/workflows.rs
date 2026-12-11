@@ -165,7 +165,7 @@ impl Workflow {
                     around_line: Some(line),
                 },
                 ContextNeed::Projects => ContextRequest::Projects,
-                ContextNeed::VcsChanges => ContextRequest::GitChanges,
+                ContextNeed::VcsChanges => ContextRequest::VcsChanges,
                 ContextNeed::LastTaskResult => ContextRequest::TaskResult {
                     run: site
                         .last_run

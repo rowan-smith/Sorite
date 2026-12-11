@@ -53,7 +53,7 @@ pub enum Invalidation {
     Search,
     History,
     Vcs,
-    /// Change marks of these documents (bounded by the open documents).
+    /// VCS change markers of these documents (bounded by the open documents).
     VcsDiff {
         documents: Vec<DocumentId>,
     },

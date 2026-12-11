@@ -39,7 +39,7 @@ pub enum SourceKind {
     Artifact,
     TaskResult,
     Debugger,
-    GitChanges,
+    VcsChanges,
     Search,
 }
 
@@ -55,7 +55,7 @@ impl SourceKind {
             ContextRequest::Artifact { .. } => SourceKind::Artifact,
             ContextRequest::TaskResult { .. } => SourceKind::TaskResult,
             ContextRequest::DebugSnapshot => SourceKind::Debugger,
-            ContextRequest::GitChanges => SourceKind::GitChanges,
+            ContextRequest::VcsChanges => SourceKind::VcsChanges,
             ContextRequest::SearchResults => SourceKind::Search,
         }
     }
@@ -80,7 +80,7 @@ impl SourceKind {
             SourceKind::Artifact => "artifact",
             SourceKind::TaskResult => "task-result",
             SourceKind::Debugger => "debugger",
-            SourceKind::GitChanges => "git-changes",
+            SourceKind::VcsChanges => "vcs-changes",
             SourceKind::Search => "search",
         }
     }

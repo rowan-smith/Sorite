@@ -44,3 +44,7 @@ Each extension's settings page shows a live preview on a fixed sample, also whil
 ## Moving from `rainbow_brackets`
 
 The old `[editor] rainbow_brackets = true` turns Rainbow Brackets on the first time Sorite starts with it, unless you already chose to enable or disable the extension. Your choice is kept in `enabled_extensions` or `disabled_extensions` and always wins. Sorite reads the old key but never writes it.
+
+## VCS change markers
+
+The gutter marks lines added, modified or deleted since the version-control provider's base (for Git, the index). Markers are not a Git feature: any provider that supplies file content gets them, and actions such as staging appear only when the provider offers them. They are core editor functionality, not an extension. See [version control](../architecture/version-control.md).
