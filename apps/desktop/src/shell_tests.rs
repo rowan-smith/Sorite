@@ -861,6 +861,31 @@ fn active_runs(app: &AxiomApp) -> Vec<ide_core::tasks::RunId> {
         .collect()
 }
 
+/// The run target selector lists a workspace's tasks without the Run tool
+/// window being opened first. Regression: discovery started only from the
+/// Run tool window or the Run Task command, so a freshly opened folder
+/// showed "No run targets" and Run did nothing.
+#[test]
+fn the_run_target_selector_lists_tasks_of_a_fresh_workspace() {
+    let ws = Workspace::new()
+        .file(
+            "Cargo.toml",
+            "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .file("src/main.rs", "fn main() {}\n");
+    let mut h = opened(&ws);
+    assert!(!h.state().shell_view_shown("tasks"));
+    wait_until(&mut h, "tasks to be discovered", |app| {
+        !app.ide.task_configs().is_empty()
+    });
+    frames(&mut h, 2);
+    let target = h.get_by_role_and_label(Role::ComboBox, "Select Run Configuration…");
+    assert_ne!(
+        target.accesskit_node().value().as_deref(),
+        Some("No run targets")
+    );
+}
+
 /// UI-005: Run starts the selected target from its key, Restart starts it
 /// again, Stop ends it; Stop and Restart are shown only while it runs.
 #[test]

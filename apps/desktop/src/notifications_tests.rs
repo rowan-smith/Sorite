@@ -340,3 +340,40 @@ fn a_flood_from_one_source_stays_bounded_and_typing_stays_responsive() {
         h.state().notifications.pulls
     );
 }
+
+/// The outcome of a task the person ran appears transiently (it is
+/// awaited), while its start does not.
+#[test]
+fn a_task_the_person_ran_reports_its_outcome_transiently() {
+    use ide_core::languages::provider::TaskAction;
+    use ide_core::tasks::{TaskCommand, TaskConfig};
+    let ws = workspace();
+    let mut h = opened(&ws);
+    h.state_mut().ide.set_workspace_trust(true).unwrap();
+    let mut task = TaskConfig::custom("Quick", TaskAction::Run, "quick");
+    task.command = if cfg!(windows) {
+        TaskCommand::Custom {
+            program: "cmd".into(),
+            args: vec!["/C".into(), "exit 0".into()],
+        }
+    } else {
+        TaskCommand::Custom {
+            program: "true".into(),
+            args: Vec::new(),
+        }
+    };
+    h.state_mut().ide.add_custom_task(task).unwrap();
+    frames(&mut h, 3);
+    h.state_mut().toasts.clear();
+    command(&mut h, "run.start");
+    wait_until(&mut h, "the task to finish", |app| {
+        app.notifications
+            .rows()
+            .any(|e| e.title.contains("Quick") && !e.item.running())
+    });
+    frames(&mut h, 3);
+    assert_eq!(transient_count(&h), 1, "{:?}", h.state().toasts);
+    command(&mut h, "view.toggleNotifications");
+    frames(&mut h, 2);
+    assert_eq!(h.state().toasts.len(), 1, "opening the centre keeps it");
+}

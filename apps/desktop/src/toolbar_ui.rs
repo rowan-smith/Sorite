@@ -55,6 +55,15 @@ impl AxiomApp {
         if self.ide.workspace().is_some() && !self.ide.vcs_active() {
             self.ide.vcs_activate();
         }
+        // The run target selector lists tasks: project discovery (names
+        // only, in the background) starts once a workspace is open, as it
+        // would when the Run tool window opens. A failed discovery is not
+        // retried here (the Run tool window offers that).
+        if self.ide.workspace().is_some()
+            && matches!(self.ide.projects(), ide_core::ProjectsState::NotRequested)
+        {
+            self.discover_tasks();
+        }
         let (branch, repo_root) = match self.toolbar_path() {
             Some(path) => {
                 let repos = self.ide.vcs_repositories();
