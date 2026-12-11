@@ -8,6 +8,7 @@
 # deep: spawns many processes or relies on timing; runs on ready PRs.
 
 [fast]
+ide-artifacts = ["archive", "registry"]
 ide-contracts = ["contracts", "dependencies"]
 ide-language-api = ["dependencies"]
 ide-ai = ["adapters", "agent", "context", "providers", "service", "transport", "workflows"]
