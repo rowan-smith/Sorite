@@ -591,7 +591,7 @@ impl ToolSession<'_> {
             Err(HostError::Unavailable(reason)) => format!("Projects: {reason}\n"),
             Err(err) => return Err(unavailable(err)),
         };
-        text.push_str("\nTasks axiom.run_task accepts (build, check and test only):\n");
+        text.push_str("\nTasks sorite.run_task accepts (build, check and test only):\n");
         let mut listed = 0;
         for task in self.ide.task_configs() {
             if runnable(task.action) {
@@ -829,9 +829,9 @@ impl ToolSession<'_> {
                 let result = self.ide.take_tool_locations(call)?;
                 self.tools.pending.remove(&call);
                 let id = if references {
-                    "axiom.references"
+                    "sorite.references"
                 } else {
-                    "axiom.definitions"
+                    "sorite.definitions"
                 };
                 let limits = self
                     .ide

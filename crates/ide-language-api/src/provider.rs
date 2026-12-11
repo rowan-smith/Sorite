@@ -40,7 +40,7 @@ pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
     ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 0);
 
 /// Stable, qualified provider name: `publisher.extension/local-name`, e.g.
-/// `axiom.rust/project`.
+/// `sorite.rust/project`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ProviderId(Arc<str>);
 

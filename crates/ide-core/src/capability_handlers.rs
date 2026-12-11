@@ -142,7 +142,7 @@ fn tools() -> Vec<Capability> {
 
     vec![
         tool(Tool {
-            id: "axiom.read_range",
+            id: "sorite.read_range",
             description: "Read lines of a workspace file (at most 400 lines).",
             input_schema: json!({
                 "type": "object",
@@ -165,7 +165,7 @@ fn tools() -> Vec<Capability> {
             start: ai_tools::start_read_range,
         }),
         tool(Tool {
-            id: "axiom.list_files",
+            id: "sorite.list_files",
             description: "List files under a workspace folder (ignored and secret files are left out).",
             input_schema: json!({
                 "type": "object",
@@ -183,7 +183,7 @@ fn tools() -> Vec<Capability> {
             start: ai_tools::start_list_files,
         }),
         tool(Tool {
-            id: "axiom.search_text",
+            id: "sorite.search_text",
             description: "Search workspace files for literal text.",
             input_schema: json!({
                 "type": "object",
@@ -202,7 +202,7 @@ fn tools() -> Vec<Capability> {
             start: ai_tools::start_search_text,
         }),
         tool(Tool {
-            id: "axiom.definitions",
+            id: "sorite.definitions",
             description: "Find the definition of the symbol at a position, from the language server. The file must be open in the editor.",
             input_schema: position.clone(),
             output: "definition locations as path:line:column.",
@@ -216,7 +216,7 @@ fn tools() -> Vec<Capability> {
             start: ai_tools::start_definitions,
         }),
         tool(Tool {
-            id: "axiom.references",
+            id: "sorite.references",
             description: "Find references to the symbol at a position, from the language server. The file must be open in the editor.",
             input_schema: position,
             output: "reference locations as path:line:column.",
@@ -230,7 +230,7 @@ fn tools() -> Vec<Capability> {
             start: ai_tools::start_references,
         }),
         tool(Tool {
-            id: "axiom.diagnostics",
+            id: "sorite.diagnostics",
             description: "Current problems for one file or the whole folder.",
             input_schema: json!({
                 "type": "object",
@@ -248,7 +248,7 @@ fn tools() -> Vec<Capability> {
             start: ai_tools::start_diagnostics,
         }),
         tool(Tool {
-            id: "axiom.project_info",
+            id: "sorite.project_info",
             description: "The discovered projects, their targets and the configured tasks with their ids.",
             input_schema: json!({"type": "object", "additionalProperties": false}),
             output: "projects, targets and task ids.",
@@ -262,7 +262,7 @@ fn tools() -> Vec<Capability> {
             start: ai_tools::start_project_info,
         }),
         tool(Tool {
-            id: "axiom.task_results",
+            id: "sorite.task_results",
             description: "Results of the most recent finished build, check and test runs.",
             input_schema: json!({"type": "object", "additionalProperties": false}),
             output: "exit status, problems, failed tests and output tails.",
@@ -276,7 +276,7 @@ fn tools() -> Vec<Capability> {
             start: ai_tools::start_task_results,
         }),
         tool(Tool {
-            id: "axiom.debugger_snapshot",
+            id: "sorite.debugger_snapshot",
             description: "The paused debugger's stack and safely readable values of the selected frame, and deterministic predictions. Needs the user's debugger permission.",
             input_schema: json!({"type": "object", "additionalProperties": false}),
             output: "observed stack and values, and predictions labelled as such.",
@@ -290,7 +290,7 @@ fn tools() -> Vec<Capability> {
             start: ai_tools::start_debugger_snapshot,
         }),
         tool(Tool {
-            id: "axiom.propose_edit",
+            id: "sorite.propose_edit",
             description: "Propose source changes for the user to review. Nothing changes unless the user applies them.",
             input_schema: json!({
                 "type": "object",
@@ -339,7 +339,7 @@ fn tools() -> Vec<Capability> {
             start: ai_tools::start_propose_edit,
         }),
         tool(Tool {
-            id: "axiom.run_task",
+            id: "sorite.run_task",
             description: "Run a configured build, check or test task by its id, after the user approves it.",
             input_schema: json!({
                 "type": "object",

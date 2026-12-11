@@ -776,16 +776,33 @@ pub fn sanitize_tree(mut page: TreePage, command: &dyn Fn(&str) -> bool) -> Tree
 /// for an entry reached through an adapter. `None` when there is no such
 /// identity, and then nothing is called. Frontends use the same rule for
 /// any contributed query they run (status item text, for example).
-pub fn contributor_caller(origin: &Origin) -> Option<ide_contracts::Caller> {
+///
+/// An extension caller is its installation as the host identified it
+/// (`install_of`, PF-013). An id no installation is enabled under gets an
+/// identity that holds no grants, so it is refused rather than run as
+/// someone else.
+pub fn contributor_caller(
+    origin: &Origin,
+    install_of: impl Fn(&ide_contracts::ExtensionId) -> Option<ide_contracts::InstallId>,
+) -> Option<ide_contracts::Caller> {
+    let extension = |id: ide_contracts::ExtensionId| {
+        let install =
+            install_of(&id).unwrap_or_else(|| ide_contracts::InstallId::new(NOT_INSTALLED, id));
+        ide_contracts::Caller::Extension(install)
+    };
     match origin {
         Origin::BuiltIn => Some(ide_contracts::Caller::User),
-        Origin::Extension { id } => Some(ide_contracts::Caller::Extension(id.clone())),
+        Origin::Extension { id } => Some(extension(id.clone())),
         Origin::External { adapter, .. } => ide_contracts::ExtensionId::parse(adapter.extension())
             .ok()
-            .map(ide_contracts::Caller::Extension),
+            .map(extension),
         _ => None,
     }
 }
+
+/// The installation key of an extension id that is not installed (holds
+/// no grants).
+pub const NOT_INSTALLED: &str = "not-installed";
 
 /// Parse a capability result as a tree page and bound it.
 pub fn tree_from_result(
@@ -861,12 +878,20 @@ impl Ide {
             return Err(format!("`{view}` is not a declarative view"));
         };
         let source = source.clone();
-        let caller = contributor_caller(&descriptor.origin).ok_or_else(|| {
-            format!(
-                "{} cannot be asked for data: it has no caller identity",
-                origin_label(&descriptor.origin)
-            )
-        })?;
+        let origin = descriptor.origin.clone();
+        // A view becoming visible wakes the extensions waiting for it.
+        self.activate_extensions(
+            &ide_extensions::ActivationEvent::View(view.to_owned()),
+            None,
+        );
+        let extensions = self.extensions();
+        let caller = contributor_caller(&origin, |id| extensions.install_of(id.as_str()).cloned())
+            .ok_or_else(|| {
+                format!(
+                    "{} cannot be asked for data: it has no caller identity",
+                    origin_label(&origin)
+                )
+            })?;
         let args = match page {
             Some(cursor) => serde_json::json!({ "page": cursor }),
             None => serde_json::json!({}),

@@ -126,7 +126,7 @@ stateDiagram-v2
 ```
 
 - **Plan first.** The planning request carries your objective and the tool list, nothing from the workspace. Approving the plan grants this run (`AgentRun`) for this folder, permission epoch, provider and model; Stop, **Revoke agent permission**, a trust or sharing change, a folder switch or turning AI off ends it and cancels the request and any task in flight. Late results are dropped.
-- **Tools** (`ide_ai::tools`, versioned ids such as `axiom.read_range@1`): description, strict validation (unknown fields, oversized arguments, unsafe paths refused), authorization and execution are separate. The core runs them through its normal services and re-checks sharing when a call starts and when its output returns. Output is framed as untrusted data.
+- **Tools** (`ide_ai::tools`, versioned ids such as `sorite.read_range@1`): description, strict validation (unknown fields, oversized arguments, unsafe paths refused), authorization and execution are separate. The core runs them through its normal services and re-checks sharing when a call starts and when its output returns. Output is framed as untrusted data.
 
 | Tool | Access | Notes |
 |---|---|---|

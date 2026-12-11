@@ -27,7 +27,7 @@ use ide_language_api::support::builtin_id;
 )]
 pub fn bundled_providers() -> Vec<Arc<dyn LanguageProvider>> {
     let mut providers: Vec<Arc<dyn LanguageProvider>> = vec![Arc::new(MarkerOnly::new(
-        "axiom.generic/workspace-root",
+        "sorite.generic/workspace-root",
         GENERIC_MARKERS,
     ))];
     #[cfg(feature = "rust")]

@@ -35,7 +35,7 @@ pub(crate) struct RustPrediction {
 impl RustPrediction {
     pub(crate) fn new() -> Self {
         Self {
-            id: ide_language_api::support::builtin_id("axiom.rust/predict"),
+            id: ide_language_api::support::builtin_id("sorite.rust/predict"),
         }
     }
 }

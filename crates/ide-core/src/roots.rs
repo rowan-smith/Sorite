@@ -509,6 +509,8 @@ impl Ide {
         self.reported_failures.clear();
         // Documents in a newly added root may now be attachable.
         self.attach_unattached();
+        // Grants follow the workspace; folders may wake extensions.
+        self.extensions_roots_changed();
     }
 
     /// Remove a root. Documents only that root owned are closed (refused

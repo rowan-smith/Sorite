@@ -240,7 +240,7 @@ mod exchange_tests {
                     text: "reading".into(),
                     tool_calls: vec![ToolCall {
                         id: "c1".into(),
-                        name: "axiom__read_range__v1".into(),
+                        name: "sorite__read_range__v1".into(),
                         arguments: json!({"path": "a.rs"}),
                     }],
                 },

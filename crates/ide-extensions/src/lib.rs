@@ -1,40 +1,65 @@
-//! Extension contracts: manifests, discovery, compatibility, enablement and
-//! the registry of active contributions.
+//! Extension contracts: manifests, discovery, identity, resolution,
+//! consent, lifecycle and the registry of contributions.
 //!
-//! # Lifecycle
+//! # Lifecycle (PF-013)
 //!
-//! `discovered → validated → compatible? → enabled? → active`
+//! Each record moves through [`Lifecycle`] with typed transitions:
+//! `Installed → Resolved → Inactive → Activating → Active`, back through
+//! `Deactivating`, or to `Failed` / `Disabled`. Resolution checks the
+//! manifest, the host API range, the id (unique, `sorite.*` reserved for
+//! built-ins), consent for requested permissions, `conflicts`, and
+//! `requires` (versions in range, acyclic, at most
+//! [`MAX_DEPENDENCY_DEPTH`] deep) before anything is listed; a failure
+//! leaves the record with a reason and nothing registered.
 //!
-//! An extension whose manifest fails validation is recorded as
-//! [`ExtensionState::Invalid`]; one whose `engine` requirement does not match
-//! [`EXTENSION_API_VERSION`] is [`ExtensionState::Incompatible`]. Only
-//! enabled, compatible extensions contribute. Manifest format 1 is
-//! declarative, so "activation" means the host registers the contributions;
-//! no extension code runs. See the extension ADR for the planned
-//! out-of-process runtime.
+//! Extensions are declarative (Tier 0): "activating" one registers its
+//! behaviour (decorations, capability bindings); what lets an activation
+//! event fire (languages, commands, settings, themes) is listed once it is
+//! resolved. No extension code runs.
 //!
 //! Extensions are only discovered from bundled data and the user's
 //! extension directory, never from the opened workspace.
 
+pub mod activation;
+pub mod aliases;
 pub mod contracts;
+mod diagnostics;
+pub mod install;
+mod lifecycle;
 mod manifest;
+pub mod permissions;
+mod settings;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use ide_contracts::wire::AccessClass;
+use ide_contracts::{ExtensionId, InstallId};
+
+pub use activation::ActivationEvent;
+pub use diagnostics::{Diagnostic, Severity, validate};
+pub use install::{Grants, Installations, Provenance};
+pub use lifecycle::{Lifecycle, TransitionError};
 pub use manifest::{
     COMMAND_ICONS, CapabilityContribution, CommandAction, CommandContext, CommandContribution,
-    Contributes, DecorationContribution, DecorationStyle, EXTENSION_API_VERSION,
-    LanguageContribution, MANIFEST_FORMAT, MAX_COMMAND_CATEGORY, MAX_COMMAND_DESCRIPTION,
-    MAX_CONTRIBUTIONS_PER_KIND, MAX_REQUIRES, MIN_MANIFEST_FORMAT, Manifest, ManifestError,
-    MenuLocation, ProviderRefs, SettingContribution, SettingValue, ThemeContribution, ThemeKind,
+    Contributes, DecorationContribution, DecorationStyle, Dependency, EXTENSION_API_VERSION,
+    HOST_LIMITS, Host, LanguageContribution, Limits, MANIFEST_FORMAT, MAX_COMMAND_CATEGORY,
+    MAX_COMMAND_DESCRIPTION, MAX_CONTRIBUTIONS_PER_KIND, MAX_REQUIRES, MIN_MANIFEST_FORMAT,
+    Manifest, ManifestError, MenuLocation, PermissionRequest, Problem, ProviderRefs, RunsOn,
+    SettingContribution, SettingScope, SettingValue, ThemeContribution, ThemeKind, check,
 };
+pub use permissions::Permission;
+pub use settings::{SettingControl, SettingField, setting_fields};
 
 pub const MANIFEST_FILE: &str = "extension.toml";
 
 /// Upper bound on extensions read from one directory.
 pub const MAX_DISCOVERED: usize = 256;
+/// Longest `requires` chain resolution follows.
+pub const MAX_DEPENDENCY_DEPTH: usize = 8;
+/// The publisher reserved for extensions compiled into Sorite.
+pub const BUILT_IN_PUBLISHER: &str = "sorite";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExtensionSource {
@@ -44,14 +69,24 @@ pub enum ExtensionSource {
     User(PathBuf),
 }
 
+/// The outcome of resolution for one record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExtensionState {
+    /// Resolved and listed; see [`ExtensionRecord::lifecycle`] for whether
+    /// it is active.
     Enabled,
     Disabled,
-    /// Enabled by the user, but a required extension is not active.
+    /// Enabled by the user, but a required extension is not active, is out
+    /// of the required range, or the requirements form a cycle.
     MissingDependency(String),
     Incompatible(String),
     Invalid(String),
+    /// Asks for permissions the user has not granted in this workspace
+    /// (their names).
+    NeedsConsent(Vec<String>),
+    /// Clashes with another installation (same id) or a `conflicts` entry;
+    /// the user resolves it.
+    Conflict(String),
 }
 
 #[derive(Debug, Clone)]
@@ -60,12 +95,31 @@ pub struct ExtensionRecord {
     pub id: String,
     pub manifest: Option<Manifest>,
     pub source: ExtensionSource,
+    /// The installation the host identified (`None`: unreadable and never
+    /// recorded).
+    pub install: Option<InstallId>,
+    pub provenance: Option<Provenance>,
     pub state: ExtensionState,
+    pub lifecycle: Lifecycle,
+    /// Accepted problems to show (old ids, for example).
+    pub notes: Vec<String>,
+    wanted: bool,
+    fixed: Option<ExtensionState>,
 }
 
 impl ExtensionRecord {
-    pub fn is_active(&self) -> bool {
+    /// Resolved and listed (inactive or active).
+    pub fn is_enabled(&self) -> bool {
         self.state == ExtensionState::Enabled
+    }
+
+    /// Activated: its behaviour is registered.
+    pub fn is_active(&self) -> bool {
+        self.lifecycle == Lifecycle::Active
+    }
+
+    pub fn is_built_in(&self) -> bool {
+        self.provenance == Some(Provenance::BuiltIn)
     }
 }
 
@@ -83,7 +137,9 @@ impl<T> Contributed<T> {
     }
 }
 
-/// All contributions of active extensions, in deterministic order.
+/// Contributions of enabled extensions, in deterministic order: themes,
+/// languages, commands and settings of every enabled extension; decorations
+/// and capability bindings of active ones only.
 #[derive(Debug, Clone, Default)]
 pub struct ActiveContributions {
     pub themes: Vec<Contributed<ThemeContribution>>,
@@ -96,17 +152,58 @@ pub struct ActiveContributions {
     pub capabilities: Vec<Contributed<contracts::CapabilityBinding>>,
 }
 
+impl ActiveContributions {
+    /// Whether anything here came from `extension` (the leak check after
+    /// deactivation).
+    pub fn mentions(&self, extension: &str) -> bool {
+        let by = |id: &str| id == extension;
+        self.themes.iter().any(|c| by(&c.extension_id))
+            || self.languages.iter().any(|c| by(&c.extension_id))
+            || self.decorations.iter().any(|c| by(&c.extension_id))
+            || self.commands.iter().any(|c| by(&c.extension_id))
+            || self.settings.iter().any(|c| by(&c.extension_id))
+            || self.capabilities.iter().any(|c| by(&c.extension_id))
+    }
+}
+
+/// What the user is asked before an extension may be enabled.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConsentRequest {
+    pub extension: String,
+    pub name: String,
+    pub install: InstallId,
+    /// Every permission requested, with the reasons the manifest gives.
+    pub permissions: Vec<PermissionRequest>,
+    /// The names not granted yet in this workspace.
+    pub missing: Vec<String>,
+}
+
 #[derive(Debug, Default)]
 pub struct ExtensionRegistry {
     records: Vec<ExtensionRecord>,
-    /// Incremented whenever the active set changes, so hosts can rebuild
-    /// derived state lazily.
+    /// Incremented whenever the listed or active set changes, so hosts can
+    /// rebuild derived state lazily.
     generation: u64,
+    installs: Installations,
+    grants: Grants,
+    /// The workspace grants are read for (a stable key the host chooses).
+    workspace: String,
 }
 
 impl ExtensionRegistry {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A registry over the host's installation records and grants, reading
+    /// grants for `workspace`.
+    pub fn with_identity(installs: Installations, grants: Grants, workspace: &str) -> Self {
+        Self {
+            installs,
+            grants,
+            workspace: workspace.to_owned(),
+            ..Self::default()
+        }
     }
 
     pub fn generation(&self) -> u64 {
@@ -117,12 +214,38 @@ impl ExtensionRegistry {
         &self.records
     }
 
+    /// The enabled record for `id` first, else the first one.
     pub fn get(&self, id: &str) -> Option<&ExtensionRecord> {
-        self.records.iter().find(|r| r.id == id)
+        let id = aliases::resolve(id).0;
+        self.records
+            .iter()
+            .find(|r| r.id == id && r.is_enabled())
+            .or_else(|| self.records.iter().find(|r| r.id == id))
+    }
+
+    pub fn installations_mut(&mut self) -> &mut Installations {
+        &mut self.installs
+    }
+
+    pub fn grants_mut(&mut self) -> &mut Grants {
+        &mut self.grants
+    }
+
+    pub fn workspace(&self) -> &str {
+        &self.workspace
+    }
+
+    /// Read grants for another workspace from now on.
+    pub fn set_workspace(&mut self, workspace: &str) {
+        if self.workspace != workspace {
+            self.workspace = workspace.to_owned();
+            self.resolve();
+        }
     }
 
     /// Add an extension from manifest text. Returns the recorded state.
-    /// Duplicate ids are rejected: the first registration wins.
+    /// A bundled extension is built in (trusted, no consent); a user one is
+    /// identified by its folder ([`Installations::identify`]).
     pub fn add(
         &mut self,
         source: ExtensionSource,
@@ -136,107 +259,394 @@ impl ExtensionRegistry {
             ),
             ExtensionSource::Bundled => "bundled".into(),
         };
-        let record = match Manifest::parse(manifest_text) {
-            Err(err) => ExtensionRecord {
-                id: fallback_id,
-                manifest: None,
-                source,
-                state: ExtensionState::Invalid(err.to_string()),
-            },
-            Ok(manifest) => {
-                let id = manifest.id.clone();
-                let state = if self.get(&id).is_some() {
-                    ExtensionState::Invalid(format!(
-                        "an extension with id `{id}` is already installed"
-                    ))
-                } else if let Err(reason) = manifest.is_compatible() {
-                    ExtensionState::Incompatible(reason)
-                } else if disabled.contains(&id) {
-                    ExtensionState::Disabled
-                } else {
-                    ExtensionState::Enabled
+        let (manifest, problems) = manifest::check(manifest_text);
+        let notes: Vec<String> = problems
+            .iter()
+            .filter(|p| p.warning)
+            .map(|p| p.error.to_string())
+            .collect();
+        let record = match manifest {
+            None => {
+                let reason = problems
+                    .into_iter()
+                    .find(|p| !p.warning)
+                    .map_or_else(|| "invalid manifest".to_owned(), |p| p.error.to_string());
+                let install = match &source {
+                    ExtensionSource::User(path) => self.installs.at(path).and_then(|r| {
+                        ExtensionId::parse(&r.extension)
+                            .ok()
+                            .map(|id| InstallId::new(r.key.clone(), id))
+                    }),
+                    ExtensionSource::Bundled => None,
                 };
                 ExtensionRecord {
-                    id,
-                    manifest: Some(manifest),
+                    id: fallback_id,
+                    manifest: None,
                     source,
-                    state,
+                    install,
+                    provenance: None,
+                    state: ExtensionState::Invalid(reason.clone()),
+                    lifecycle: Lifecycle::Failed,
+                    notes,
+                    wanted: false,
+                    fixed: Some(ExtensionState::Invalid(reason)),
                 }
             }
+            Some(manifest) => self.record(source, manifest, notes, manifest_text, disabled),
         };
-        if let ExtensionState::Invalid(reason) | ExtensionState::Incompatible(reason) =
-            &record.state
-        {
-            log::warn!("extension `{}` not loaded: {reason}", record.id);
+        if let Some(reason) = &record.fixed {
+            log::warn!("extension `{}` not loaded: {reason:?}", record.id);
         }
         self.generation += 1;
-        let id = record.id.clone();
         self.records.push(record);
-        self.resolve_dependencies();
-        // Duplicate ids keep the first record; return the one just added.
-        self.records
-            .iter()
-            .rev()
-            .find(|r| r.id == id)
-            .expect("just pushed")
+        let index = self.records.len() - 1;
+        self.resolve();
+        &self.records[index]
     }
 
-    /// Recompute which user-enabled extensions can be active: an extension
-    /// is active only when every extension it `requires` is active.
-    fn resolve_dependencies(&mut self) {
-        let wanted = |state: &ExtensionState| {
-            matches!(
-                state,
-                ExtensionState::Enabled | ExtensionState::MissingDependency(_)
-            )
+    fn record(
+        &mut self,
+        source: ExtensionSource,
+        manifest: Manifest,
+        notes: Vec<String>,
+        text: &str,
+        disabled: &BTreeSet<String>,
+    ) -> ExtensionRecord {
+        let id = manifest.id.clone();
+        let extension = ExtensionId::parse(&id).expect("validated");
+        let (install, provenance) = match &source {
+            ExtensionSource::Bundled => (
+                InstallId::new(format!("builtin:{id}"), extension),
+                Provenance::BuiltIn,
+            ),
+            ExtensionSource::User(path) => {
+                let digest = install::digest(text.as_bytes());
+                let asked = manifest.permission_names();
+                let found = self.installs.identify(path, &id, &digest, &asked);
+                self.grants.retain(&found.key, &asked);
+                (
+                    InstallId::new(found.key, extension),
+                    Provenance::Folder {
+                        location: path.clone(),
+                        digest,
+                        signer: None,
+                    },
+                )
+            }
         };
-        let mut active: BTreeSet<String> = self
-            .records
-            .iter()
-            .filter(|r| wanted(&r.state))
-            .map(|r| r.id.clone())
+        let built_in_twin = self.records.iter().any(|r| r.id == id && r.is_built_in());
+        let fixed = if matches!(source, ExtensionSource::User(_))
+            && id.split('.').next() == Some(BUILT_IN_PUBLISHER)
+        {
+            Some(ExtensionState::Invalid(format!(
+                "`{BUILT_IN_PUBLISHER}.*` ids belong to Sorite's own extensions"
+            )))
+        } else if built_in_twin
+            || (matches!(source, ExtensionSource::Bundled)
+                && self.records.iter().any(|r| r.id == id))
+        {
+            Some(ExtensionState::Invalid(format!(
+                "an extension with id `{id}` is already installed"
+            )))
+        } else if let Err(reason) = manifest.is_compatible() {
+            Some(ExtensionState::Incompatible(reason))
+        } else {
+            None
+        };
+        // Settings written before the rename name the old id.
+        let wanted = !disabled.contains(&id)
+            && !disabled
+                .iter()
+                .any(|d| aliases::current(d).as_deref() == Some(id.as_str()));
+        ExtensionRecord {
+            id,
+            manifest: Some(manifest),
+            source,
+            install: Some(install),
+            provenance: Some(provenance),
+            state: ExtensionState::Disabled,
+            lifecycle: Lifecycle::Installed,
+            notes,
+            wanted,
+            fixed,
+        }
+    }
+
+    /// Recompute every record's state and move its lifecycle there. Runs
+    /// after any change; bounded by the number of records (at most
+    /// [`MAX_DISCOVERED`] plus the bundled ones) and
+    /// [`MAX_DEPENDENCY_DEPTH`].
+    fn resolve(&mut self) {
+        let n = self.records.len();
+        let mut target: Vec<Option<ExtensionState>> = vec![None; n];
+        // Fixed outcomes, the user's choice, clashes and consent.
+        let mut users_by_id: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+        for (i, record) in self.records.iter().enumerate() {
+            if record.fixed.is_none() && matches!(record.source, ExtensionSource::User(_)) {
+                users_by_id.entry(record.id.as_str()).or_default().push(i);
+            }
+        }
+        for (i, record) in self.records.iter().enumerate() {
+            target[i] = if let Some(fixed) = &record.fixed {
+                Some(fixed.clone())
+            } else if !record.wanted {
+                Some(ExtensionState::Disabled)
+            } else if let Some(others) = users_by_id.get(record.id.as_str())
+                && others.len() > 1
+            {
+                let places: Vec<String> = others
+                    .iter()
+                    .filter(|&&j| j != i)
+                    .filter_map(|&j| match &self.records[j].source {
+                        ExtensionSource::User(path) => Some(path.display().to_string()),
+                        ExtensionSource::Bundled => None,
+                    })
+                    .collect();
+                Some(ExtensionState::Conflict(format!(
+                    "another installation declares `{}` ({}); remove one",
+                    record.id,
+                    places.join(", ")
+                )))
+            } else {
+                let missing = self.missing_grants(record);
+                (!missing.is_empty()).then_some(ExtensionState::NeedsConsent(missing))
+            };
+        }
+        // `conflicts`: the extension that declares one gives way.
+        let candidates: BTreeSet<&str> = (0..n)
+            .filter(|&i| target[i].is_none())
+            .map(|i| self.records[i].id.as_str())
             .collect();
-        let mut missing: std::collections::BTreeMap<String, String> = Default::default();
+        for (i, slot) in target.iter_mut().enumerate() {
+            if slot.is_some() {
+                continue;
+            }
+            let manifest = self.records[i].manifest.as_ref().expect("resolved");
+            if let Some(other) = manifest
+                .conflicts
+                .iter()
+                .find(|c| candidates.contains(c.as_str()))
+            {
+                *slot = Some(ExtensionState::Conflict(format!(
+                    "conflicts with `{other}`, which is enabled; disable one"
+                )));
+            }
+        }
+        // Cycles and depth over the requirement graph.
+        let index: BTreeMap<&str, usize> = (0..n)
+            .filter(|&i| target[i].is_none())
+            .map(|i| (self.records[i].id.as_str(), i))
+            .collect();
+        for (i, slot) in target.iter_mut().enumerate() {
+            if slot.is_some() {
+                continue;
+            }
+            if let Some(reason) = self.chain_problem(i, &index) {
+                *slot = Some(ExtensionState::MissingDependency(reason));
+            }
+        }
+        // Missing, inactive or out-of-range requirements, to a fixed point.
         loop {
-            let before = active.len();
-            for record in &self.records {
-                let Some(manifest) = &record.manifest else {
-                    continue;
-                };
-                if !active.contains(&record.id) {
+            let mut changed = false;
+            // Indexed: the body reads other entries of `target` while it sets this one.
+            #[allow(clippy::needless_range_loop)]
+            for i in 0..n {
+                if target[i].is_some() {
                     continue;
                 }
-                if let Some(dependency) = manifest.requires.iter().find(|d| !active.contains(*d)) {
-                    missing.insert(
-                        record.id.clone(),
-                        format!("requires `{dependency}`, which is not active"),
-                    );
-                    active.remove(&record.id);
+                let manifest = self.records[i].manifest.as_ref().expect("resolved");
+                for dependency in &manifest.requires {
+                    let found = self
+                        .records
+                        .iter()
+                        .enumerate()
+                        .find(|(j, r)| r.id == dependency.id && target[*j].is_none());
+                    let reason = match found {
+                        None => Some(format!("requires `{}`, which is not active", dependency.id)),
+                        Some((_, r)) => {
+                            let version = r.manifest.as_ref().expect("resolved").parsed_version();
+                            (!dependency.accepts(&version)).then(|| {
+                                format!(
+                                    "requires `{}` {}, but {version} is installed",
+                                    dependency.id,
+                                    dependency.version.as_deref().unwrap_or("")
+                                )
+                            })
+                        }
+                    };
+                    if let Some(reason) = reason {
+                        target[i] = Some(ExtensionState::MissingDependency(reason));
+                        changed = true;
+                        break;
+                    }
                 }
             }
-            if active.len() == before {
+            if !changed {
                 break;
             }
         }
         let mut changed = false;
-        for record in &mut self.records {
-            if !wanted(&record.state) {
-                continue;
-            }
-            let state = match missing.get(&record.id) {
-                Some(reason) if !active.contains(&record.id) => {
-                    ExtensionState::MissingDependency(reason.clone())
-                }
-                _ => ExtensionState::Enabled,
+        for (slot, record) in target.into_iter().zip(self.records.iter_mut()) {
+            let state = slot.unwrap_or(ExtensionState::Enabled);
+            let lifecycle = match &state {
+                ExtensionState::Enabled => match record.lifecycle {
+                    Lifecycle::Active => Lifecycle::Active,
+                    _ if record
+                        .manifest
+                        .as_ref()
+                        .is_some_and(Manifest::activates_at_startup) =>
+                    {
+                        Lifecycle::Active
+                    }
+                    _ => Lifecycle::Inactive,
+                },
+                ExtensionState::Disabled => Lifecycle::Disabled,
+                ExtensionState::NeedsConsent(_) => Lifecycle::Installed,
+                _ => Lifecycle::Failed,
             };
             if record.state != state {
                 record.state = state;
                 changed = true;
             }
+            changed |= move_to(record, lifecycle);
+        }
+        // An active extension's requirements are active too.
+        for i in 0..n {
+            if self.records[i].is_active() {
+                changed |= self.activate_requirements(i);
+            }
         }
         if changed {
             self.generation += 1;
         }
+    }
+
+    /// A requirement cycle through `start`, or a chain deeper than
+    /// [`MAX_DEPENDENCY_DEPTH`].
+    fn chain_problem(&self, start: usize, index: &BTreeMap<&str, usize>) -> Option<String> {
+        let mut path = vec![start];
+        let mut next = vec![0usize];
+        while let Some(&at) = path.last() {
+            let requires = &self.records[at]
+                .manifest
+                .as_ref()
+                .expect("resolved")
+                .requires;
+            let k = next.last_mut().expect("same length");
+            if *k >= requires.len() {
+                path.pop();
+                next.pop();
+                continue;
+            }
+            let dependency = &requires[*k].id;
+            *k += 1;
+            let Some(&j) = index.get(dependency.as_str()) else {
+                continue;
+            };
+            if let Some(from) = path.iter().position(|&p| p == j) {
+                if path[from] != start {
+                    // A cycle further down; its members report it.
+                    continue;
+                }
+                let names: Vec<&str> = path[from..]
+                    .iter()
+                    .chain(std::iter::once(&j))
+                    .map(|&p| self.records[p].id.as_str())
+                    .collect();
+                return Some(format!("requirement cycle: {}", names.join(" → ")));
+            }
+            if path.len() >= MAX_DEPENDENCY_DEPTH {
+                return Some(format!(
+                    "requirements are nested deeper than {MAX_DEPENDENCY_DEPTH}"
+                ));
+            }
+            path.push(j);
+            next.push(0);
+        }
+        None
+    }
+
+    fn missing_grants(&self, record: &ExtensionRecord) -> Vec<String> {
+        let (Some(manifest), Some(install)) = (&record.manifest, &record.install) else {
+            return Vec::new();
+        };
+        if record.is_built_in() {
+            return Vec::new();
+        }
+        let granted = self.grants.granted(install.key(), &self.workspace);
+        manifest
+            .permission_names()
+            .into_iter()
+            .filter(|p| !granted.is_some_and(|g| g.contains(p)))
+            .collect()
+    }
+
+    /// Activate the enabled requirements of record `i` (dependency order).
+    fn activate_requirements(&mut self, i: usize) -> bool {
+        let mut changed = false;
+        let mut stack: Vec<String> = self.records[i]
+            .manifest
+            .as_ref()
+            .map(|m| m.requires.iter().map(|d| d.id.clone()).collect())
+            .unwrap_or_default();
+        let mut seen = BTreeSet::new();
+        while let Some(id) = stack.pop() {
+            if !seen.insert(id.clone()) || seen.len() > MAX_DISCOVERED {
+                continue;
+            }
+            if let Some(record) = self
+                .records
+                .iter_mut()
+                .find(|r| r.id == id && r.is_enabled())
+            {
+                changed |= move_to(record, Lifecycle::Active);
+                if let Some(m) = &record.manifest {
+                    stack.extend(m.requires.iter().map(|d| d.id.clone()));
+                }
+            }
+        }
+        changed
+    }
+
+    /// Activate the enabled, inactive extensions `event` wakes, with their
+    /// requirements. `only` limits it to one extension (its own command).
+    /// Returns the ids activated.
+    pub fn activate(&mut self, event: &ActivationEvent, only: Option<&str>) -> Vec<String> {
+        let mut activated = Vec::new();
+        for i in 0..self.records.len() {
+            let record = &self.records[i];
+            if record.lifecycle != Lifecycle::Inactive
+                || only.is_some_and(|o| o != record.id)
+                || !record
+                    .manifest
+                    .as_ref()
+                    .is_some_and(|m| m.activation_events().contains(event))
+            {
+                continue;
+            }
+            activated.push(record.id.clone());
+            move_to(&mut self.records[i], Lifecycle::Active);
+            self.activate_requirements(i);
+        }
+        if !activated.is_empty() {
+            self.generation += 1;
+        }
+        activated
+    }
+
+    /// `onWorkspaceContains` paths that would wake an inactive extension
+    /// (for the host's bounded check of the workspace roots).
+    pub fn pending_workspace_paths(&self) -> BTreeSet<String> {
+        self.records
+            .iter()
+            .filter(|r| r.lifecycle == Lifecycle::Inactive)
+            .filter_map(|r| r.manifest.as_ref())
+            .flat_map(|m| m.activation.iter())
+            .filter_map(|e| match e {
+                ActivationEvent::WorkspaceContains(path) => Some(path.clone()),
+                _ => None,
+            })
+            .collect()
     }
 
     /// Discover `<dir>/<name>/extension.toml`. Missing directories are not an
@@ -272,13 +682,24 @@ impl ExtensionRegistry {
                 }
                 Err(message) => {
                     self.generation += 1;
+                    let install = self.installs.at(&path).and_then(|r| {
+                        ExtensionId::parse(&r.extension)
+                            .ok()
+                            .map(|id| InstallId::new(r.key.clone(), id))
+                    });
                     self.records.push(ExtensionRecord {
                         id: path
                             .file_name()
                             .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
                         manifest: None,
                         source: ExtensionSource::User(path),
-                        state: ExtensionState::Invalid(message),
+                        install,
+                        provenance: None,
+                        state: ExtensionState::Invalid(message.clone()),
+                        lifecycle: Lifecycle::Failed,
+                        notes: Vec::new(),
+                        wanted: false,
+                        fixed: Some(ExtensionState::Invalid(message)),
                     });
                 }
             }
@@ -287,86 +708,179 @@ impl ExtensionRegistry {
         Ok(count)
     }
 
-    /// Enable or disable an extension. Invalid and incompatible extensions
-    /// cannot be enabled. Returns whether the state changed.
+    /// Enable or disable an extension (every installation declaring `id`).
+    /// Invalid and incompatible extensions cannot be enabled. Returns
+    /// whether anything changed.
     pub fn set_enabled(&mut self, id: &str, enabled: bool) -> Result<bool, String> {
-        let record = self
-            .records
-            .iter_mut()
-            .find(|r| r.id == id)
-            .ok_or_else(|| format!("extension `{id}` is not installed"))?;
-        let target = match (&record.state, enabled) {
-            (ExtensionState::Invalid(reason) | ExtensionState::Incompatible(reason), true) => {
+        let id = aliases::resolve(id).0;
+        let mut found = false;
+        let mut changed = false;
+        for record in self.records.iter_mut().filter(|r| r.id == id) {
+            found = true;
+            if enabled
+                && let Some(ExtensionState::Invalid(reason) | ExtensionState::Incompatible(reason)) =
+                    &record.fixed
+            {
                 return Err(format!("extension `{id}` cannot be enabled: {reason}"));
             }
-            (ExtensionState::Enabled | ExtensionState::MissingDependency(_), true)
-            | (ExtensionState::Disabled, false) => {
-                return Ok(false);
+            if record.fixed.is_none() && record.wanted != enabled {
+                record.wanted = enabled;
+                changed = true;
             }
-            (_, true) => ExtensionState::Enabled,
-            (_, false) => match &record.state {
-                ExtensionState::Enabled | ExtensionState::MissingDependency(_) => {
-                    ExtensionState::Disabled
-                }
-                other => other.clone(),
-            },
-        };
-        let changed = record.state != target;
-        record.state = target;
+        }
+        if !found {
+            return Err(format!("extension `{id}` is not installed"));
+        }
         if changed {
             self.generation += 1;
-            self.resolve_dependencies();
+            self.resolve();
         }
         Ok(changed)
     }
 
-    /// Contributions of all active extensions.
+    /// What the user must approve before `id` may be enabled here, if
+    /// anything.
+    pub fn consent_request(&self, id: &str) -> Option<ConsentRequest> {
+        let id = aliases::resolve(id).0;
+        let record = self
+            .records
+            .iter()
+            .find(|r| r.id == id && matches!(r.state, ExtensionState::NeedsConsent(_)))?;
+        let ExtensionState::NeedsConsent(missing) = &record.state else {
+            return None;
+        };
+        let manifest = record.manifest.as_ref()?;
+        Some(ConsentRequest {
+            extension: id,
+            name: manifest.name.clone(),
+            install: record.install.clone()?,
+            permissions: manifest.permissions.clone(),
+            missing: missing.clone(),
+        })
+    }
+
+    /// Record the user's consent for `install` in this workspace: every
+    /// permission its manifest asks for. Only the host calls this, after
+    /// the user approved the request in a native prompt.
+    pub fn grant(&mut self, install: &InstallId) -> Result<(), String> {
+        let record = self
+            .records
+            .iter()
+            .find(|r| r.install.as_ref() == Some(install) && r.manifest.is_some())
+            .ok_or_else(|| format!("{install} is not installed"))?;
+        let asked = record
+            .manifest
+            .as_ref()
+            .expect("checked")
+            .permission_names();
+        let workspace = self.workspace.clone();
+        self.grants.grant(install.key(), &workspace, asked);
+        self.resolve();
+        Ok(())
+    }
+
+    /// Withdraw the grants of `install` in this workspace.
+    pub fn revoke(&mut self, install: &InstallId) {
+        let workspace = self.workspace.clone();
+        self.grants.revoke(install.key(), &workspace);
+        self.resolve();
+    }
+
+    /// The installation enabled under `id`.
+    pub fn install_of(&self, id: &str) -> Option<&InstallId> {
+        self.records
+            .iter()
+            .find(|r| r.id == id && r.is_enabled())
+            .and_then(|r| r.install.as_ref())
+    }
+
+    /// Whether the user's grants let `install` make a call of `class` in
+    /// this workspace. Built-in extensions hold what their manifest asks
+    /// for; any enabled extension may observe events.
+    pub fn permits(&self, install: &InstallId, class: AccessClass) -> bool {
+        let Some(record) = self.records.iter().find(|r| {
+            r.install.as_ref() == Some(install) && r.is_enabled() && r.manifest.is_some()
+        }) else {
+            return false;
+        };
+        if class == AccessClass::Event {
+            return true;
+        }
+        let manifest = record.manifest.as_ref().expect("checked");
+        let granted = if record.is_built_in() {
+            None
+        } else {
+            match self.grants.granted(install.key(), &self.workspace) {
+                Some(granted) => Some(granted),
+                None => return false,
+            }
+        };
+        manifest.permissions.iter().any(|request| {
+            request.permission.class() == Some(class)
+                && granted.is_none_or(|g| g.contains(&request.permission.name()))
+        })
+    }
+
+    /// Contributions of enabled extensions (see [`ActiveContributions`]).
     pub fn active_contributions(&self) -> ActiveContributions {
         let mut out = ActiveContributions::default();
-        for record in self.records.iter().filter(|r| r.is_active()) {
+        for record in self.records.iter().filter(|r| r.is_enabled()) {
             let Some(manifest) = &record.manifest else {
                 continue;
             };
-            let wrap = |extension_id: &str| extension_id.to_owned();
+            let wrap = |item| Contributed {
+                extension_id: record.id.clone(),
+                item,
+            };
             let c = &manifest.contributes;
-            out.themes
-                .extend(c.themes.iter().cloned().map(|item| Contributed {
-                    extension_id: wrap(&record.id),
-                    item,
-                }));
+            out.themes.extend(c.themes.iter().cloned().map(wrap));
             out.languages
                 .extend(c.languages.iter().cloned().map(|item| Contributed {
-                    extension_id: wrap(&record.id),
-                    item,
-                }));
-            out.decorations
-                .extend(c.decorations.iter().cloned().map(|item| Contributed {
-                    extension_id: wrap(&record.id),
+                    extension_id: record.id.clone(),
                     item,
                 }));
             out.commands
                 .extend(c.commands.iter().cloned().map(|item| Contributed {
-                    extension_id: wrap(&record.id),
+                    extension_id: record.id.clone(),
                     item,
                 }));
             out.settings
                 .extend(c.settings.iter().cloned().map(|item| Contributed {
-                    extension_id: wrap(&record.id),
+                    extension_id: record.id.clone(),
                     item,
                 }));
-            out.capabilities
-                .extend(
-                    manifest
-                        .capability_bindings()
-                        .into_iter()
-                        .map(|item| Contributed {
-                            extension_id: wrap(&record.id),
-                            item,
-                        }),
-                );
+            if record.is_active() {
+                out.decorations
+                    .extend(c.decorations.iter().cloned().map(|item| Contributed {
+                        extension_id: record.id.clone(),
+                        item,
+                    }));
+                out.capabilities
+                    .extend(
+                        manifest
+                            .capability_bindings()
+                            .into_iter()
+                            .map(|item| Contributed {
+                                extension_id: record.id.clone(),
+                                item,
+                            }),
+                    );
+            }
         }
         out
     }
+}
+
+/// Move a record along its lifecycle route; whether it moved.
+fn move_to(record: &mut ExtensionRecord, to: Lifecycle) -> bool {
+    let route = record.lifecycle.route(to);
+    for step in &route {
+        record.lifecycle = record
+            .lifecycle
+            .step(*step)
+            .expect("lifecycle routes use allowed steps");
+    }
+    !route.is_empty()
 }
 
 #[cfg(test)]

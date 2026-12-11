@@ -153,7 +153,7 @@ pub(crate) struct JavaProjects {
 impl JavaProjects {
     pub(crate) fn new() -> Self {
         Self {
-            id: id("axiom.java/project"),
+            id: id("sorite.java/project"),
         }
     }
 }
@@ -709,7 +709,7 @@ pub(crate) struct JavaToolchain {
 impl JavaToolchain {
     pub(crate) fn new() -> Self {
         Self {
-            id: id("axiom.java/toolchain"),
+            id: id("sorite.java/toolchain"),
         }
     }
 }
@@ -844,7 +844,7 @@ pub(crate) struct JdtlsSemantic {
 impl JdtlsSemantic {
     pub(crate) fn new() -> Self {
         Self {
-            id: id("axiom.java/jdtls"),
+            id: id("sorite.java/jdtls"),
         }
     }
 }

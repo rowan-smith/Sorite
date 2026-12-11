@@ -167,7 +167,7 @@ fn ide(f: &Fixture, trusted: bool) -> Ide {
     ide
 }
 
-const PROJECT: &str = "axiom.javascript/project#.";
+const PROJECT: &str = "sorite.javascript/project#.";
 
 fn wait(ide: &mut Ide, what: &str, limit: Duration, mut done: impl FnMut(&Ide) -> bool) {
     let deadline = Instant::now() + limit;
@@ -399,7 +399,7 @@ fn untrusted_folders_refuse_tasks_and_a_vanished_node_is_reported_missing() {
     assert!(output(&ide, run_id).contains("node v"));
 
     // A Node that is chosen and then removed.
-    let project = "axiom.javascript/project#.";
+    let project = "sorite.javascript/project#.";
     let node = which_node();
     let gone = f.config.parent().unwrap().join("gone-node/bin");
     fs::create_dir_all(&gone).unwrap();

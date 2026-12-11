@@ -295,7 +295,7 @@ export type WireCapability = { contract: string, version: number, provider: stri
  */
 unavailable: string | null, };
 
-export type WireExtensionState = { "state": "enabled" } | { "state": "disabled" } | { "state": "waiting", reason: string, } | { "state": "broken", reason: string, };
+export type WireExtensionState = { "state": "enabled" } | { "state": "disabled" } | { "state": "waiting", reason: string, } | { "state": "broken", reason: string, } | { "state": "needsConsent", reason: string, } | { "state": "conflict", reason: string, };
 
 export type AiStateReply = { setup: WireSetup, chat: WireChat, preview: WirePreview | null, 
 /**
@@ -2240,4 +2240,4 @@ export interface Commands {
   quit: { args: QuitArgs; reply: QuitReply };
 }
 
-export const CONTRACT_DIGEST = "0f86fa22f32d524f";
+export const CONTRACT_DIGEST = "0c0077ee2fbd90c8";

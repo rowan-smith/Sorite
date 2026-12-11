@@ -527,7 +527,7 @@ fn language_acceptance(lang: &'static Lang) {
             app.ide.task_configs().iter().any(|c| {
                 c.project
                     .as_deref()
-                    .is_some_and(|p| p.starts_with("axiom.python"))
+                    .is_some_and(|p| p.starts_with("sorite.python"))
             })
         });
         frames(&mut h, 2);
@@ -539,7 +539,7 @@ fn language_acceptance(lang: &'static Lang) {
             .find(|c| {
                 c.project
                     .as_deref()
-                    .is_some_and(|p| p.starts_with("axiom.python"))
+                    .is_some_and(|p| p.starts_with("sorite.python"))
                     && c.action == ide_core::languages::provider::TaskAction::Test
             })
             .unwrap()
@@ -1205,32 +1205,32 @@ fn the_mixed_workspace_through_the_desktop_app() {
     use ide_core::languages::provider::TaskAction;
     let f = polyglot(None);
     fs::write(f.root.join(".env"), "API_TOKEN=do-not-share-4242\n").unwrap();
-    let rust_test = "axiom.rust/cargo#axiom.rust/project#rust#test";
+    let rust_test = "sorite.rust/cargo#sorite.rust/project#rust#test";
     let ai = fake_ai(vec![
         // 1. The plan (no workspace content, no tools).
         answer("1. Read both VAT functions\n2. Propose one change\n3. Run the Rust tests"),
         // 2-5. Reads: Rust, an escape attempt, a secret, Python.
         Reply::Tool(Box::new(|_| {
             (
-                "axiom__read_range__v1".into(),
+                "sorite__read_range__v1".into(),
                 serde_json::json!({"path": "rust/calc/src/lib.rs", "start_line": 1, "end_line": 4}),
             )
         })),
         Reply::Tool(Box::new(|_| {
             (
-                "axiom__read_range__v1".into(),
+                "sorite__read_range__v1".into(),
                 serde_json::json!({"path": "../outside.txt", "start_line": 1, "end_line": 1}),
             )
         })),
         Reply::Tool(Box::new(|_| {
             (
-                "axiom__read_range__v1".into(),
+                "sorite__read_range__v1".into(),
                 serde_json::json!({"path": ".env", "start_line": 1, "end_line": 1}),
             )
         })),
         Reply::Tool(Box::new(|_| {
             (
-                "axiom__read_range__v1".into(),
+                "sorite__read_range__v1".into(),
                 serde_json::json!({"path": "python/src/shop/pricing.py", "start_line": 1, "end_line": 3}),
             )
         })),
@@ -1242,7 +1242,7 @@ fn the_mixed_workspace_through_the_desktop_app() {
                 .map(|r| r.split(',').next().unwrap().to_owned())
                 .collect();
             (
-                "axiom__propose_edit__v1".into(),
+                "sorite__propose_edit__v1".into(),
                 serde_json::json!({"explanation": "VAT without multiplying", "changes": [
                     {"path": "rust/calc/src/lib.rs", "revision": revisions[0], "edits": [
                         {"start_line": 3, "end_line": 3, "old_text": "    net * 12 / 10\n", "new_text": "    net + net / 5\n"}]},
@@ -1254,7 +1254,7 @@ fn the_mixed_workspace_through_the_desktop_app() {
         // 7. Run the Rust tests (needs its own approval).
         Reply::Tool(Box::new(move |_| {
             (
-                "axiom__run_task__v1".into(),
+                "sorite__run_task__v1".into(),
                 serde_json::json!({"task_id": rust_test}),
             )
         })),
@@ -1389,7 +1389,7 @@ fn the_mixed_workspace_through_the_desktop_app() {
     open(&mut h, &f.root.join(PYTHON.tests));
     let run = run_and_wait(&mut h, ids::TEST_TASK);
     let view = h.state().ide.task_run(run).unwrap();
-    assert!(view.task.0.starts_with("axiom.python/"), "{:?}", view.task);
+    assert!(view.task.0.starts_with("sorite.python/"), "{:?}", view.task);
     assert!(succeeded(h.state(), run), "{}", run_text(h.state(), run));
     open(&mut h, &rust_lib);
     let run = run_and_wait(&mut h, ids::TEST_TASK);
@@ -1400,7 +1400,7 @@ fn the_mixed_workspace_through_the_desktop_app() {
             .unwrap()
             .task
             .0
-            .starts_with("axiom.rust/"),
+            .starts_with("sorite.rust/"),
         "{:?}",
         h.state().ide.task_run(run).unwrap().task
     );
@@ -1409,7 +1409,7 @@ fn the_mixed_workspace_through_the_desktop_app() {
         c.action == TaskAction::Build
             && c.project
                 .as_deref()
-                .is_some_and(|p| p.starts_with("axiom.csharp"))
+                .is_some_and(|p| p.starts_with("sorite.csharp"))
     }));
 
     // ---- A crashed server restarts; the others are untouched ------------
@@ -1453,7 +1453,7 @@ fn the_mixed_workspace_through_the_desktop_app() {
     // ---- Disable one language's extension, then enable it again ---------
     h.state_mut()
         .ide
-        .set_extension_enabled("axiom.python", false)
+        .set_extension_enabled("sorite.python", false)
         .unwrap();
     wait_for(&mut h, "Pyright to stop", STEP, |app| {
         !running(app, "pyright")
@@ -1461,7 +1461,7 @@ fn the_mixed_workspace_through_the_desktop_app() {
     assert!(running(h.state(), "rust-analyzer"), "Rust is unaffected");
     h.state_mut()
         .ide
-        .set_extension_enabled("axiom.python", true)
+        .set_extension_enabled("sorite.python", true)
         .unwrap();
     open(&mut h, &py_lib);
     wait_for(&mut h, "Pyright again", SLOW, |app| running(app, "pyright"));
@@ -1548,7 +1548,7 @@ fn the_mixed_workspace_through_the_desktop_app() {
         "{tools:?}"
     );
     assert!(tools[2].contains("holds secrets"), "{tools:?}");
-    assert!(tools[5].starts_with("axiom.run_task@1 \"ok"), "{tools:?}");
+    assert!(tools[5].starts_with("sorite.run_task@1 \"ok"), "{tools:?}");
     // The cross-language change undoes as one.
     command(&mut h, ids::UNDO_TRANSACTION);
     frames(&mut h, 2);

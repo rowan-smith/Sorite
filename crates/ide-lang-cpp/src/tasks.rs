@@ -42,7 +42,7 @@ pub(crate) struct CppTasks {
 impl CppTasks {
     pub(crate) fn new() -> Self {
         Self {
-            id: id("axiom.cpp/tasks"),
+            id: id("sorite.cpp/tasks"),
         }
     }
 }

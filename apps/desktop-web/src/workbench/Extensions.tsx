@@ -1,5 +1,7 @@
 // Extension management, as in the egui app: the installed extensions with
 // an enable switch (persisted; contributions are rebuilt by the core).
+// Turning on an extension that asks for permissions shows them in the
+// host's native prompt; this page cannot grant anything.
 import { useEffect, useState } from "react";
 import type { ExtensionsReply } from "../bridge/protocol";
 import type { Host } from "../bridge/host";
@@ -56,12 +58,16 @@ export function ExtensionsDialog({
                     <span>{label}</span>
                   ) : (
                     <label>
-                      <input type="checkbox" checked={x.state.state !== "disabled"} onChange={(e) => void toggle(x.id, e.target.checked)} />
+                      <input
+                        type="checkbox"
+                        checked={x.state.state === "enabled" || x.state.state === "waiting"}
+                        onChange={(e) => void toggle(x.id, e.target.checked)}
+                      />
                       {label}
                     </label>
                   )}
                   <span className="muted"> {x.id}{x.bundled ? " (built in)" : ""}</span>
-                  {(x.state.state === "waiting" || x.state.state === "broken") && <div className="warn">{x.state.reason}</div>}
+                  {x.state.state !== "enabled" && x.state.state !== "disabled" && <div className="warn">{x.state.reason}</div>}
                   {x.capabilities.length > 0 && (
                     <ul className="extension-capabilities" aria-label={`Capabilities of ${label}`}>
                       {x.capabilities.map((c) => (

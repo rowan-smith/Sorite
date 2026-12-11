@@ -1,10 +1,15 @@
-manifest_version = 1
-id = "axiom.solarized"
+manifest_version = 4
+id = "sorite.solarized"
 name = "Solarized Editor Themes"
 version = "0.1.0"
-engine = "^0.1"
-publisher = "axiom"
+publisher = "sorite"
 description = "Solarized light and dark editor colours (palette by Ethan Schoonover, MIT)."
+
+# Built in: active from start-up, as before format 4. Data only.
+activation = ["onStartup"]
+
+[host]
+api = "^0.1"
 
 [[contributes.themes]]
 id = "light"

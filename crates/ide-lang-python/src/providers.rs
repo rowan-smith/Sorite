@@ -69,7 +69,7 @@ pub(crate) struct PythonProjects {
 impl PythonProjects {
     pub(crate) fn new() -> Self {
         Self {
-            id: id("axiom.python/project"),
+            id: id("sorite.python/project"),
         }
     }
 }
@@ -401,7 +401,7 @@ pub(crate) struct PythonToolchain {
 impl PythonToolchain {
     pub(crate) fn new() -> Self {
         Self {
-            id: id("axiom.python/toolchain"),
+            id: id("sorite.python/toolchain"),
         }
     }
 }
@@ -645,7 +645,7 @@ pub(crate) struct PyrightSemantic {
 impl PyrightSemantic {
     pub(crate) fn new() -> Self {
         Self {
-            id: id("axiom.python/pyright"),
+            id: id("sorite.python/pyright"),
         }
     }
 }
@@ -693,7 +693,7 @@ pub(crate) struct PythonTasks {
 impl PythonTasks {
     pub(crate) fn new() -> Self {
         Self {
-            id: id("axiom.python/tasks"),
+            id: id("sorite.python/tasks"),
         }
     }
 }
@@ -1099,7 +1099,7 @@ pub(crate) struct PythonDebug {
 impl PythonDebug {
     pub(crate) fn new() -> Self {
         Self {
-            id: id("axiom.python/debugpy"),
+            id: id("sorite.python/debugpy"),
         }
     }
 }

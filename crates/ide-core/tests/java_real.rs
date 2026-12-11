@@ -153,7 +153,7 @@ fn ide(f: &Fixture, trusted: bool) -> Ide {
     ide
 }
 
-const PROJECT: &str = "axiom.java/project#.";
+const PROJECT: &str = "sorite.java/project#.";
 
 fn wait(ide: &mut Ide, what: &str, limit: Duration, mut done: impl FnMut(&Ide) -> bool) {
     let deadline = Instant::now() + limit;
@@ -522,7 +522,7 @@ fn a_jre_is_refused_and_a_vanished_jdk_is_reported_missing() {
     let f = Fixture::new("scripts");
     f.write("Hello.java", "class Hello {}\n");
     let mut ide = ide(&f, true);
-    let project = "axiom.java/project#.";
+    let project = "sorite.java/project#.";
     let jre = f.config.parent().unwrap().join("jre");
     fs::create_dir_all(jre.join("bin")).unwrap();
     fs::copy(jdk_home().join("bin/java"), jre.join("bin/java")).unwrap();

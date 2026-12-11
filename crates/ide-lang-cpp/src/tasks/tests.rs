@@ -183,8 +183,8 @@ fn a_stale_meson_log_is_not_read() {
 
 fn project(root: &Path, targets: Vec<ProjectTarget>) -> ProjectDescriptor {
     ProjectDescriptor {
-        id: "axiom.cpp/project#.".into(),
-        provider: id("axiom.cpp/project"),
+        id: "sorite.cpp/project#.".into(),
+        provider: id("sorite.cpp/project"),
         root: root.to_path_buf(),
         language: LanguageId::new("cpp"),
         targets,
