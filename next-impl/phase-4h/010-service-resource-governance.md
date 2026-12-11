@@ -84,3 +84,7 @@ Approved by the owner on 2026-12-10 (Phase 3A; /docs/docs/roadmap/phase-3a.md; s
 ## Amendment 2026-12-11: task limit (ADR 0063, amendment 5)
 
 Approved by the owner with ADR 0063. Phase 3 018 raised the number of tasks that run at once from 2 to 4 so a compound backend and frontend can run beside a build. The owner keeps 4 provisionally: review it here with the process-tree accounting, as a governed budget rather than a permanent architectural constant.
+
+## Amendment 2026-12-11: debug sessions (ADR 0066)
+
+Approved by the owner at the Phase 3 019 checkpoint. Four live debug sessions at once (`MAX_LIVE_SESSIONS`, child sessions included) is provisional. Review it together with task concurrency (the four-task limit above), language-service resource use and the shared resource governance of this package, as a governed budget rather than a constant.

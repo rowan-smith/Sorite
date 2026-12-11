@@ -469,6 +469,18 @@ pub struct ServerResolve {
     pub copy: Vec<(String, String)>,
 }
 
+/// Bytes a language-server-started adapter wants before any protocol
+/// message: `prefix`, the string at JSON pointer `token` in the start
+/// command's answer, then `suffix` (java-debug's single-use
+/// `JavaDebug-Auth` token). Used only when the answer has that token; the
+/// token is never shown or logged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerHandshake {
+    pub token: String,
+    pub prefix: String,
+    pub suffix: String,
+}
+
 /// How the host reaches a debug adapter (contract 3.2).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum AdapterTransport {
@@ -483,12 +495,14 @@ pub enum AdapterTransport {
     /// The adapter lives in `language`'s language server for the project
     /// (as Java's does in JDT LS): the host keeps that server running for
     /// the session, runs `resolve` in order, then `start`, whose answer is
-    /// the loopback port to connect to. [`LaunchPlan::adapter`] is not
-    /// started.
+    /// the loopback port to connect to: a number, or an object with `port`
+    /// and optionally a loopback `host` and the `handshake` token.
+    /// [`LaunchPlan::adapter`] is not started.
     LanguageServer {
         language: String,
         resolve: Vec<ServerResolve>,
         start: ServerCommand,
+        handshake: Option<ServerHandshake>,
     },
 }
 

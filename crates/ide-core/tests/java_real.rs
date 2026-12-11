@@ -794,6 +794,21 @@ public class Main {
     ide.toggle_breakpoint(&main, 6).unwrap();
     ide.debug_program_with(PROJECT, &main, vec!["one two".into()])
         .unwrap();
+    // java-debug 0.53.1 and older listen on every network interface; the
+    // host refuses them (019 amendment). Later releases listen on loopback
+    // with a single-use token and are debugged.
+    let version = java_debug_version().expect("the java-debug plugin");
+    if version <= vec![0, 53, 1] {
+        poll_for(&mut ide, "the refusal", |ide| {
+            !ide.debug_session().unwrap().state().is_live()
+        });
+        let state = ide.debug_session().unwrap().state().clone();
+        assert!(
+            matches!(&state, SessionState::Failed(m) if m.contains("not only on loopback")),
+            "{state:?}"
+        );
+        return;
+    }
     poll_for(&mut ide, "the stop at line 6", |ide| {
         let s = ide.debug_session().unwrap();
         assert!(
@@ -828,4 +843,31 @@ public class Main {
         .map(|l| format!("{}\n", l.text))
         .collect();
     assert!(console.contains("answer 42 one two"), "{console}");
+}
+
+/// The newest installed java-debug plugin's version, from where the
+/// provider looks first.
+fn java_debug_version() -> Option<Vec<u64>> {
+    let folders = std::env::var_os("JAVA_DEBUG_HOME")
+        .map(PathBuf::from)
+        .into_iter()
+        .chain(std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share/java-debug")));
+    folders
+        .filter_map(|folder| {
+            std::fs::read_dir(folder)
+                .ok()?
+                .flatten()
+                .filter_map(|e| {
+                    let name = e.file_name().to_string_lossy().into_owned();
+                    let version = name
+                        .strip_prefix("com.microsoft.java.debug.plugin-")?
+                        .strip_suffix(".jar")?;
+                    version
+                        .split('.')
+                        .map(|p| p.parse().ok())
+                        .collect::<Option<Vec<u64>>>()
+                })
+                .max()
+        })
+        .next()
 }

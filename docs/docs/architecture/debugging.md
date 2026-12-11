@@ -12,14 +12,14 @@ Sorite debugs programs in six ecosystems through the [Debug Adapter Protocol](ht
 | C and C++ | `lldb-dap`, else GDB 14 or newer (`gdb -i=dap`) | An executable a CMake, Meson, Make or compiler task reported | System packages |
 | C# | [netcoredbg](https://github.com/Samsung/netcoredbg) (MIT) | An assembly a `dotnet build` reported | Download a release and put `netcoredbg` on `PATH` |
 | Python | [debugpy](https://github.com/microsoft/debugpy) (MIT), run by the project's chosen interpreter | A `.py` file | `python -m pip install debugpy` in the environment you chose |
-| Java | [java-debug](https://github.com/microsoft/java-debug) (EPL-1.0), a plugin of Eclipse JDT LS | A class with a `main` method | Put `com.microsoft.java.debug.plugin-<version>.jar` (from Maven Central) in `$JAVA_DEBUG_HOME` or `~/.local/share/java-debug` |
+| Java | [java-debug](https://github.com/microsoft/java-debug) (EPL-1.0) newer than 0.53.1, a plugin of Eclipse JDT LS | A class with a `main` method | Put `com.microsoft.java.debug.plugin-<version>.jar` in `$JAVA_DEBUG_HOME` or `~/.local/share/java-debug`. Version 0.53.1, the latest release, listens on every network interface, so Sorite refuses it (see below) |
 | JavaScript and TypeScript | [js-debug](https://github.com/microsoft/vscode-js-debug) (MIT), run by the project's Node.js | A `.js`, `.mjs`, `.cjs`, `.ts`, `.mts` or `.cts` file (TypeScript through Node's type stripping, Node 22 or newer) | Unpack the `js-debug-dap` release into `$JS_DEBUG_HOME` or `~/.local/share/js-debug` |
 
 ## Using it
 
 - **Breakpoints:** click the gutter or press **F9**. A breakpoint can have a condition, a hit count or a log message (a logpoint prints instead of stopping). Function breakpoints stop on entry to a named function; data breakpoints stop when a value changes; exception filters (for example "uncaught") come from the adapter. Breakpoints are kept per workspace in `<config>/breakpoints.toml`. An option the adapter does not support is never sent: the breakpoint says why instead.
 - **Start:** pick a target or a [run configuration](./run-configurations.md) and press **F5**. Debug takes the configuration's arguments, working folder, environment (secrets included, never shown) and toolchain like Run does; an option an adapter cannot take is named in the preview and refused when the session starts.
-- **Attach:** Rust, C, C++, C# and Python can attach to a running process by id. An attach cannot change the process's environment or folder, so those options are refused.
+- **Attach:** Rust, C, C++, C# and Python can attach to a running process you pick. It must be your own and not running with raised rights, and detaching leaves it running. An attach cannot change the process's environment or folder, so those options are refused.
 - **While paused:** **F5** continue, **F10** step over, **F11** step into, **Shift+F11** step out, **F6** pause, **Shift+F5** stop, **Step Instruction** for native code. Up to four sessions run at once; the one that stops gets focus, and stopping one never ends another (except its own child sessions). **Stop All Debug Sessions** ends them all.
 - **Threads and stacks:** pick any thread to see its stack. Async boundaries an adapter marks are shown as labels, not frames; library frames it marks as subtle are dimmed.
 - **Variables and watches** are fetched when you open them. **Watch expressions** and the **debug console** are evaluated only when you ask: evaluating runs code in the program and can change its state. Console results can be opened until the program resumes.
@@ -61,13 +61,34 @@ sequenceDiagram
   - **server:** the adapter prints a loopback port (`127.0.0.1`, `localhost` or `[::1]` only) and Sorite connects to it (js-debug).
   - **language server:** the language's server starts the adapter. Sorite keeps the server running while the session lives, sends the plan's commands (for Java, `vscode.java.resolveClasspath`, then `vscode.java.startDebugSession`, which answers a port), copies answers into the launch arguments, then connects.
 - **Child sessions:** an adapter that is a server may ask for another session (`startDebugging`, for example one per Node.js process). Sorite joins it on the same server and shows it under its parent. `runInTerminal` is always refused, and nothing else the adapter asks is run.
+
+## Security
+
+```mermaid
+flowchart LR
+    P[Person's action] --> C[Core: trust, provider plan]
+    C --> L{Listens on loopback only?}
+    L -- no --> R[Refused]
+    L -- yes --> S[Session]
+    S -- startDebugging --> K{Joins a target the adapter started?}
+    K -- no --> R
+    K -- yes --> CH[Child session, same scope]
+```
+
+- **Where adapters listen.** A server adapter must listen on loopback only. Sorite checks the listening sockets themselves, not only where it connects: on Linux every listener on the port in the kernel's tables, and everywhere a connection to the port on this computer's own network addresses. An adapter reachable from other computers is refused.
+- **Loopback is not authentication.** Any program running on your computer can connect to a loopback port. So adapters run only for trusted folders and only while their session lasts, and where an adapter issues a client token (java-debug after 0.53.1) Sorite sends it before anything else. The token is never shown or logged.
+- **Child sessions stay in scope.** A child's configuration may only name the debugger type (the parent's), a display name, the request and the adapter's own correlation keys. One that names a program, process, port, host, arguments, variables or folder is refused, so an adapter can never use a child to run or attach to something you did not start. Stopping a parent, or revoking trust, ends its children.
+- **Attach policy** (`ide_core::attach`). Only your own action attaches, never an adapter or an agent. The process must be yours and not elevated: on Linux every user and group id must be yours and it may hold no capability Sorite lacks; on macOS its user ids must be yours; on Windows it must run as you, and one whose owner cannot be read (administrator or another user) is refused. A picker passes back the process it showed, and Sorite refuses if its name or start time changed since (the number was reused; Windows compares the name only). Sorite itself and system processes are never attached. The operating system and the adapter check again.
+- **Ending.** Detaching from an attached process never ends it (`terminateDebuggee: false`, no `terminate`).
 - **Ending:** stop asks `terminate` (when supported), then `disconnect`, then kills the adapter's process tree after a grace period. Revoking trust or opening another folder kills it at once.
 - **Snapshots:** `Ide::debug_snapshot` gives a read-only copy of a stop for [predictive debugging](./prediction.md) and the AI tools. Watch and console results are never in it, and AI cannot control the debugger.
 
 ## Limits
 
-- Hot reload and hot swap are not offered: DAP has no standard request for them. Proposed as a P2 deferral.
+- Hot reload and hot swap are not offered: DAP has no standard request for them. Deferred to P4-026 (approved) as optional features per runtime (.NET Hot Reload, JVM HotSwap, JavaScript live editing).
+- The attach checks on Windows and macOS run in CI only so far; hardware verification is in P4-026.
+- Java debugging needs a java-debug release newer than 0.53.1; 0.53.1 listens on every network interface and is refused. The newer token protocol is implemented but not yet checked against a release (P4-026).
 - Java and Node.js cannot attach to a running process yet; start the program from Sorite.
-- Browser debugging is a launch plan only (a temporary profile on a loopback port); it is not wired to js-debug yet.
-- Python debugs one file; module launch (`-m`) is not configurable yet.
+- Browser debugging is a launch plan only (a temporary profile on a loopback port); it is not wired to js-debug yet (P4-026).
+- Python debugs one file; module launch (`-m`) is not configurable yet (P4-026).
 - The debugger view is built natively on the unified shell, in the Debugger workspace of the bottom dock; until then the WebView and egui panels show the earlier subset.

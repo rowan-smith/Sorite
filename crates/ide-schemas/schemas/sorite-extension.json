@@ -94,6 +94,16 @@
               "file_names": {"type": "array", "items": {"type": "string"}},
               "grammar": {"type": "string", "description": "Built-in grammar id."},
               "provider_contract": {"type": "integer", "minimum": 1},
+              "icon": {
+                "type": "object",
+                "description": "File-type icon (format 4): a badge of one to three visible characters in a theme tone.",
+                "additionalProperties": false,
+                "required": ["badge", "tone"],
+                "properties": {
+                  "badge": {"type": "string", "minLength": 1, "maxLength": 12},
+                  "tone": {"enum": ["green", "blue", "yellow", "orange", "purple", "red", "teal", "muted"]}
+                }
+              },
               "providers": {
                 "type": "object",
                 "additionalProperties": false,

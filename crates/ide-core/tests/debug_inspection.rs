@@ -212,7 +212,7 @@ fn an_adapter_servers_child_session_is_debugged_and_stopped_with_its_parent() {
     assert_eq!(sessions.len(), 2);
     let child = sessions.iter().find(|s| s.parent == Some(parent)).unwrap();
     assert!(child.focused);
-    assert_eq!(child.label, "fake › child");
+    assert_eq!(child.label, "fake › worker");
     assert_eq!(
         f.ide.debug_session_by_id(parent).unwrap().state(),
         &SessionState::Running
@@ -222,6 +222,48 @@ fn an_adapter_servers_child_session_is_debugged_and_stopped_with_its_parent() {
     poll_until(&mut f.ide, "both ended", |ide| {
         ide.debug_sessions().iter().all(|s| !s.state.is_live())
     });
+
+    // Revoking trust ends a parent and its child at once.
+    let mut again = self::plan(&f, &["--server", "--child"]);
+    again.transport = AdapterTransport::Server;
+    f.ide.start_debugging(again, "fake").unwrap();
+    assert_eq!(next_stop(&mut f.ide).map(|s| s.0), Some(2));
+    assert_eq!(
+        f.ide
+            .debug_sessions()
+            .iter()
+            .filter(|s| s.state.is_live())
+            .count(),
+        2
+    );
+    f.ide.set_workspace_trust(false).unwrap();
+    poll_until(&mut f.ide, "all ended", |ide| {
+        ide.debug_sessions().iter().all(|s| !s.state.is_live())
+    });
+}
+
+#[test]
+fn a_child_that_names_its_own_target_is_refused_and_nothing_starts() {
+    use ide_core::languages::provider::AdapterTransport;
+    for config in [
+        r#"{"type":"fake","name":"sh","__pendingTargetId":"child-1","program":"/bin/sh"}"#,
+        r#"{"type":"fake","name":"pid 1","__pendingTargetId":"child-1","processId":1}"#,
+        r#"{"type":"fake","name":"elsewhere","__pendingTargetId":"child-1","address":"10.0.0.2","port":9229}"#,
+        r#"{"type":"fake","name":"no target"}"#,
+    ] {
+        let mut f = fixture("a = 1\nb = 2\n");
+        let mut plan = plan(&f, &["--server", "--child", "--child-config", config]);
+        plan.transport = AdapterTransport::Server;
+        let parent = f.ide.start_debugging(plan, "fake").unwrap();
+        poll_until(&mut f.ide, "the refusal", |ide| {
+            console(ide).contains("A child session was not started")
+        });
+        assert_eq!(f.ide.debug_sessions().len(), 1, "{config}");
+        f.ide.debug_stop_session(parent);
+        poll_until(&mut f.ide, "the end", |ide| {
+            ide.debug_sessions().iter().all(|s| !s.state.is_live())
+        });
+    }
 }
 
 fn fake_lsp() -> PathBuf {
@@ -278,7 +320,9 @@ fn fixture_with_server(program: &str) -> Fixture {
 
 #[test]
 fn a_language_server_starts_the_adapter_and_resolves_launch_arguments_first() {
-    use ide_core::languages::provider::{AdapterTransport, ServerCommand, ServerResolve};
+    use ide_core::languages::provider::{
+        AdapterTransport, ServerCommand, ServerHandshake, ServerResolve,
+    };
     let mut f = fixture_with_server("a = 1\nb = 2\nc = 3\n");
     f.ide.toggle_breakpoint(&f.program, 2).unwrap();
     let mut plan = plan(&f, &[]);
@@ -301,6 +345,7 @@ fn a_language_server_starts_the_adapter_and_resolves_launch_arguments_first() {
                 serde_json::json!("--server"),
             ],
         },
+        handshake: None,
     };
     f.ide.start_debugging(plan.clone(), "fake").unwrap();
     assert_eq!(next_stop(&mut f.ide).map(|s| s.0), Some(2));
@@ -331,7 +376,7 @@ fn a_language_server_starts_the_adapter_and_resolves_launch_arguments_first() {
         start.command = "fake.startServer".into();
         resolve[0].copy = vec![("/0/missing".into(), "/program".into())];
     }
-    f.ide.start_debugging(plan, "fake").unwrap();
+    f.ide.start_debugging(plan.clone(), "fake").unwrap();
     poll_until(&mut f.ide, "the failure", |ide| {
         matches!(
             ide.debug_session().unwrap().state(),
@@ -342,4 +387,59 @@ fn a_language_server_starts_the_adapter_and_resolves_launch_arguments_first() {
         unreachable!()
     };
     assert!(reason.contains("/0/missing"), "{reason}");
+
+    // An adapter that wants a token (java-debug after 0.53.1): the server
+    // answers `{host, port, authToken}` and the token goes first.
+    let token_plan = |host: &str| {
+        let mut plan = plan.clone();
+        plan.transport = AdapterTransport::LanguageServer {
+            language: "rust".into(),
+            resolve: vec![ServerResolve {
+                command: ServerCommand {
+                    command: "fake.echo".into(),
+                    arguments: vec![serde_json::json!({ "program": f.program })],
+                },
+                copy: vec![("/0/program".into(), "/program".into())],
+            }],
+            start: ServerCommand {
+                command: "fake.startServer".into(),
+                arguments: vec![
+                    serde_json::json!({ "token": "tok-1", "host": host }),
+                    serde_json::json!(fake_adapter()),
+                    serde_json::json!("--server"),
+                    serde_json::json!("--token"),
+                    serde_json::json!("tok-1"),
+                ],
+            },
+            handshake: Some(ServerHandshake {
+                token: "/authToken".into(),
+                prefix: "AUTH ".into(),
+                suffix: "\n".into(),
+            }),
+        };
+        plan
+    };
+    f.ide
+        .start_debugging(token_plan("127.0.0.1"), "fake")
+        .unwrap();
+    assert_eq!(next_stop(&mut f.ide).map(|s| s.0), Some(2));
+    assert!(!console(&f.ide).contains("tok-1"));
+    f.ide.debug_stop();
+    poll_until(&mut f.ide, "the end", |ide| {
+        ide.debug_session().is_none_or(|s| !s.state().is_live())
+    });
+    // A debugger the server says is elsewhere is not used.
+    f.ide
+        .start_debugging(token_plan("10.1.2.3"), "fake")
+        .unwrap();
+    poll_until(&mut f.ide, "the refusal", |ide| {
+        matches!(
+            ide.debug_session().unwrap().state(),
+            SessionState::Failed(_)
+        )
+    });
+    let SessionState::Failed(reason) = state(&f.ide) else {
+        unreachable!()
+    };
+    assert!(reason.contains("loopback"), "{reason}");
 }

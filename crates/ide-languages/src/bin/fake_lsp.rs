@@ -34,7 +34,9 @@
 //! - `workspace/executeCommand`: `fake.echo` answers its arguments;
 //!   `fake.fail` fails; `fake.startServer` starts its arguments as a child
 //!   process (a debug adapter server), waits for the loopback port it
-//!   prints and answers that port, as JDT LS does for its debugger.
+//!   prints and answers that port, as JDT LS does for its debugger (an
+//!   object as the first argument, `{token, host?}`, answers `{host, port,
+//!   authToken}` instead).
 //!
 //! It is not a general-purpose server and is never shipped to users.
 
@@ -156,7 +158,16 @@ fn main() {
                         match params["command"].as_str().unwrap_or_default() {
                             "fake.echo" => Value::Array(arguments),
                             "fake.startServer" => match start_server(&arguments) {
-                                Some(port) => json!(port),
+                                // An object first: answer as java-debug
+                                // after 0.53.1 does, with its token.
+                                Some(port) => match arguments.first().filter(|a| a.is_object()) {
+                                    Some(options) => json!({
+                                        "host": options.get("host").cloned().unwrap_or(json!("127.0.0.1")),
+                                        "port": port,
+                                        "authToken": options["token"],
+                                    }),
+                                    None => json!(port),
+                                },
                                 None => Value::Null,
                             },
                             other => {
