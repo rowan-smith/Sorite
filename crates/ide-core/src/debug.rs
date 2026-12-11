@@ -550,16 +550,20 @@ impl Ide {
     /// Other sessions keep running (up to [`MAX_LIVE_SESSIONS`]); the new
     /// one is focused.
     pub fn start_debugging(&mut self, plan: LaunchPlan, label: &str) -> Result<u64, String> {
-        self.start_debugging_masked(plan, label, Vec::new())
+        self.start_debugging_masked(plan, label, Vec::new(), None)
     }
 
     /// [`Ide::start_debugging`], masking `secret_values` in the session's
-    /// console.
+    /// console. `project` names the discovered project the program belongs
+    /// to, when the caller knows it (a task run's project): its sources are
+    /// the evidence for later stops even when the build output lies
+    /// outside it (a `CARGO_TARGET_DIR` or `build.target-dir` elsewhere).
     pub(crate) fn start_debugging_masked(
         &mut self,
         plan: LaunchPlan,
         label: &str,
         secret_values: Vec<String>,
+        project: Option<&str>,
     ) -> Result<u64, String> {
         self.mark(Invalidation::Debug);
         self.debug.make_room()?;
@@ -730,11 +734,15 @@ impl Ide {
         let (root, language) = self
             .current_or_stale_projects()
             .and_then(|report| {
-                report
-                    .projects
-                    .iter()
-                    .filter(|p| program.starts_with(&p.root))
-                    .max_by_key(|p| p.root.components().count())
+                let named = project.and_then(|id| report.projects.iter().find(|p| p.id == id));
+                named
+                    .or_else(|| {
+                        report
+                            .projects
+                            .iter()
+                            .filter(|p| program.starts_with(&p.root))
+                            .max_by_key(|p| p.root.components().count())
+                    })
                     .map(|p| (p.root.clone(), p.language.clone()))
             })
             .unwrap_or_else(|| {
@@ -1033,7 +1041,7 @@ impl Ide {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        self.start_debugging_masked(plan, &label, secrets)
+        self.start_debugging_masked(plan, &label, secrets, Some(project))
     }
 
     /// Debug an executable a task run reported building.
@@ -1055,10 +1063,10 @@ impl Ide {
         let secrets = options.secret_values.clone();
         let mut plan = self.debug_launch_plan_with(run, target, options)?;
         let project = self.tasks.run_project(run);
-        if let Some(provider) = project.and_then(|p| self.debug_provider_of(p.as_str())) {
+        if let Some(provider) = project.as_deref().and_then(|p| self.debug_provider_of(p)) {
             self.approve_declared_plan(&provider, &mut plan)?;
         }
-        self.start_debugging_masked(plan, target, secrets)
+        self.start_debugging_masked(plan, target, secrets, project.as_deref())
     }
 
     /// The debug provider of a discovered project and the provider
