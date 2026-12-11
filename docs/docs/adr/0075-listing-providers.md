@@ -1,6 +1,6 @@
 # 0075: Listing providers for tool-made views of source files
 
-- Status: Proposed (2026-12-12), for the owner's review at the Phase 3 025 checkpoint.
+- Status: Accepted (2026-12-12) with the owner's clarifications below; proposed at the Phase 3 025 checkpoint.
 - Date: 2026-12-12
 - Builds on [0042](./0042-ecosystem-language-crates.md) (language crates), [0051](./0051-contribution-registries.md) (contribution registries), [0054](./0054-subsystem-ownership.md) (subsystems) and the artifact contract of Phase 3 021; design: [Artifact inspection, compiler listings](../architecture/artifact-inspection.md#compiler-listings)
 
@@ -23,3 +23,14 @@ Phase 3 024 and 025 show what a tool makes of a source file: assembly, LLVM IR o
 - The language's own tool decides what the listing is, so it matches the version that runs the code (Python's `dis`, the selected compiler). The cost is that a listing needs that tool installed and a trusted folder.
 - Tools that cannot write to standard output need a separate decision before they are supported.
 - Extension-contributed listing providers wait for an approved extension runtime (P4-036).
+
+## Owner decision (2026-12-12)
+
+Accepted, with these clarifications:
+
+- Language-specific listing generation, compiler arguments, output interpretation and source mappings belong to the appropriate providers.
+- The shared core owns toolchain resolution, authorisation, supervised execution, cancellation, resource limits, the artifact lifecycle and virtual documents.
+- The architecture stays provider-neutral: no language-specific branches in the core.
+- A private temporary working folder and standard-output-only execution are **not** security containment, and are never described as such. A listing tool runs with the user's rights, which is why it needs `WorkspaceExecution` trust.
+- Explicit execution trust, bounded inputs and outputs, provenance, source revision tracking and stale-result handling are kept.
+- Compiled-in providers remain first-party contributions. Third-party executable listing providers stay gated on P4-036.
