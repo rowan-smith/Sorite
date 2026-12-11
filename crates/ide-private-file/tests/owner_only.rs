@@ -1,9 +1,10 @@
 //! Owner-only files on the platform the tests run on.
 //!
-//! Every platform: a restricted file reports private, stays private when
-//! restricted again, keeps its contents, stays readable and writable by its
-//! owner, stays private across a rename in the same folder, and a missing
-//! path is an error. Unix checks every group/other bit; Windows widens the
+//! Every platform: a new file is private before anything is written, a
+//! restricted file reports private, stays private when restricted again,
+//! keeps its contents, stays readable and writable by its owner, stays
+//! private across a rename in the same folder, a missing path is an error
+//! and links and folders are refused. Unix checks every group/other bit; Windows widens the
 //! access list with `icacls` in all the ways a folder or another program
 //! can and checks each is seen and repaired, and that `icacls` itself shows
 //! one entry for the current user.
@@ -12,7 +13,16 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use ide_private_file::{is_owner_only, restrict_to_owner};
+use ide_private_file::{create_new, open_existing, restrict};
+
+/// The path forms the tests read best with: open, then act on the handle.
+fn restrict_to_owner(path: &Path) -> io::Result<()> {
+    restrict(&open_existing(path)?)
+}
+
+fn is_owner_only(path: &Path) -> io::Result<bool> {
+    ide_private_file::is_owner_only(&open_existing(path)?)
+}
 
 fn file_with(dir: &Path, name: &str, contents: &[u8]) -> PathBuf {
     let path = dir.join(name);
@@ -100,6 +110,49 @@ fn a_missing_path_is_an_error_for_both_calls() {
         io::ErrorKind::NotFound
     );
     assert!(!missing.exists(), "restricting must not create the file");
+}
+
+#[test]
+fn a_new_file_is_private_before_anything_is_written_and_never_replaces_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("run-secrets.toml");
+    let mut file = create_new(&path).unwrap();
+    assert!(ide_private_file::is_owner_only(&file).unwrap());
+    assert_eq!(fs::metadata(&path).unwrap().len(), 0);
+    file.write_all(b"token = \"s3cret\"\n").unwrap();
+    drop(file);
+    assert!(is_owner_only(&path).unwrap());
+    assert_eq!(fs::read(&path).unwrap(), b"token = \"s3cret\"\n");
+    assert_eq!(
+        create_new(&path).unwrap_err().kind(),
+        io::ErrorKind::AlreadyExists
+    );
+    assert_eq!(fs::read(&path).unwrap(), b"token = \"s3cret\"\n");
+}
+
+#[test]
+fn a_new_file_renamed_into_place_stays_private() {
+    // The way the core writes the secrets file.
+    let dir = tempfile::tempdir().unwrap();
+    let target = file_with(dir.path(), "run-secrets.toml", b"old");
+    let temp = dir.path().join(".run-secrets.tmp");
+    let mut file = create_new(&temp).unwrap();
+    file.write_all(b"new").unwrap();
+    file.sync_all().unwrap();
+    fs::rename(&temp, &target).unwrap();
+    drop(file);
+    assert!(is_owner_only(&target).unwrap());
+    assert_eq!(fs::read(&target).unwrap(), b"new");
+}
+
+#[test]
+fn folders_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(
+        open_existing(dir.path()).unwrap_err().kind(),
+        io::ErrorKind::InvalidInput
+    );
+    assert!(create_new(dir.path()).is_err());
 }
 
 #[test]
@@ -193,6 +246,57 @@ mod unix {
     }
 
     #[test]
+    fn links_and_special_files_are_refused_and_their_targets_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = file_with(dir.path(), "target", b"x");
+        chmod(&target, 0o644);
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert_eq!(
+            open_existing(&link).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
+        assert_eq!(mode(&target), 0o644, "the link's target is not changed");
+        // A new file is never created through a link.
+        assert_eq!(
+            create_new(&link).unwrap_err().kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        let fifo = dir.path().join("fifo");
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&fifo)
+                .status()
+                .unwrap()
+                .success()
+        );
+        // Refused without waiting for a writer.
+        assert_eq!(
+            open_existing(&fifo).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
+    }
+
+    #[test]
+    fn the_open_file_is_changed_even_after_its_path_moves() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = file_with(dir.path(), "s", b"x");
+        chmod(&path, 0o644);
+        let file = open_existing(&path).unwrap();
+        let moved = dir.path().join("moved");
+        fs::rename(&path, &moved).unwrap();
+        let other = file_with(dir.path(), "s", b"y");
+        chmod(&other, 0o644);
+        restrict(&file).unwrap();
+        assert_eq!(mode(&moved), 0o600);
+        assert_eq!(
+            mode(&other),
+            0o644,
+            "the new file at the old path is untouched"
+        );
+    }
+
+    #[test]
     fn a_default_new_file_under_a_permissive_umask_is_not_owner_only() {
         let dir = tempfile::tempdir().unwrap();
         let path = file_with(dir.path(), "s", b"x");
@@ -265,6 +369,107 @@ mod windows {
     }
 
     #[test]
+    fn a_handle_without_the_right_to_change_access_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = file_with(dir.path(), "s.toml", b"x");
+        let plain = fs::File::open(&path).unwrap();
+        let err = restrict(&plain).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied, "{err}");
+        drop(plain);
+        assert!(!is_owner_only(&path).unwrap(), "nothing was changed");
+    }
+
+    #[test]
+    fn a_change_that_cannot_be_read_back_is_an_error() {
+        use std::os::windows::fs::OpenOptionsExt;
+        // WRITE_DAC without READ_CONTROL: the list can be set but not
+        // verified, so `restrict` must fail rather than assume it worked.
+        let dir = tempfile::tempdir().unwrap();
+        let path = file_with(dir.path(), "s.toml", b"x");
+        let file = fs::OpenOptions::new()
+            .access_mode(0x0004_0000)
+            .open(&path)
+            .unwrap();
+        assert!(restrict(&file).is_err());
+        drop(file);
+        // The list was set; only reading it back failed.
+        assert!(is_owner_only(&path).unwrap());
+    }
+
+    #[test]
+    fn no_other_handle_can_read_a_new_file_while_it_is_being_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("run-secrets.toml");
+        let mut file = create_new(&path).unwrap();
+        file.write_all(b"secret").unwrap();
+        let err = fs::read(&path).unwrap_err();
+        assert_eq!(err.raw_os_error(), Some(32), "a sharing violation: {err}");
+        drop(file);
+        assert_eq!(fs::read(&path).unwrap(), b"secret");
+    }
+
+    #[test]
+    fn reparse_points_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = file_with(dir.path(), "target", b"x");
+        let link = dir.path().join("link");
+        // Symbolic links need a privilege CI runners may lack; a junction
+        // to a folder needs none and is a reparse point too.
+        if std::os::windows::fs::symlink_file(&target, &link).is_ok() {
+            assert_eq!(
+                open_existing(&link).unwrap_err().kind(),
+                io::ErrorKind::InvalidInput
+            );
+        }
+        let junction = dir.path().join("junction");
+        let status = Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&junction)
+            .arg(dir.path())
+            .output()
+            .unwrap();
+        assert!(status.status.success(), "{status:?}");
+        assert_eq!(
+            open_existing(&junction).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
+    }
+
+    #[test]
+    fn a_thousand_calls_leave_no_handles_behind() {
+        fn handle_count() -> u64 {
+            let output = Command::new("powershell")
+                .args([
+                    "-NoProfile",
+                    "-Command",
+                    &format!("(Get-Process -Id {}).HandleCount", std::process::id()),
+                ])
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&output.stdout)
+                .trim()
+                .parse()
+                .unwrap()
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = file_with(dir.path(), "s.toml", b"x");
+        let file = open_existing(&path).unwrap();
+        // Warm up (the first calls load security libraries).
+        for _ in 0..10 {
+            restrict(&file).unwrap();
+        }
+        let before = handle_count();
+        for _ in 0..1000 {
+            restrict(&file).unwrap();
+            assert!(ide_private_file::is_owner_only(&file).unwrap());
+        }
+        let after = handle_count();
+        // PowerShell's own query can move the count by a few; a leak of
+        // one handle per call would add a thousand or more.
+        assert!(after < before + 50, "{before} -> {after} handles");
+    }
+
+    #[test]
     fn a_new_file_that_inherits_its_folder_access_is_not_owner_only() {
         let dir = tempfile::tempdir().unwrap();
         let path = file_with(dir.path(), "s.toml", b"x");
@@ -326,11 +531,8 @@ mod windows {
         // Everything created in `open` inherits read access for Everyone.
         icacls(&open, &["/grant", "*S-1-1-0:(OI)(CI)R"]);
         let path = file_with(&open, "s.toml", b"x");
-        assert!(
-            entries(&path)
-                .iter()
-                .any(|e| e.contains("Everyone") || e.contains("S-1-1-0"))
-        );
+        // (Names in icacls output are localised; check the effect instead.)
+        assert!(!is_owner_only(&path).unwrap(), "{:?}", entries(&path));
         restrict_to_owner(&path).unwrap();
         assert!(is_owner_only(&path).unwrap());
         // Writing and renaming inside the folder keep it private.
@@ -338,13 +540,5 @@ mod windows {
         let renamed = open.join("t.toml");
         fs::rename(&path, &renamed).unwrap();
         assert!(is_owner_only(&renamed).unwrap(), "{:?}", entries(&renamed));
-    }
-
-    #[test]
-    fn a_folder_cannot_be_reported_private_by_mistake() {
-        // The calls are for files, but a folder must not read as private
-        // just because the call worked on it.
-        let dir = tempfile::tempdir().unwrap();
-        assert!(!is_owner_only(dir.path()).unwrap());
     }
 }

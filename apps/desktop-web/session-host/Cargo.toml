@@ -38,11 +38,18 @@ tempfile = "3.27"
 [features]
 ts = ["dep:ts-rs"]
 
+# The unsafe policy lint set (ADR 0064); keep in step with the root Cargo.toml.
 [lints.rust]
 unsafe_code = "forbid"
+unsafe_op_in_unsafe_fn = "deny"
 missing_debug_implementations = "warn"
 
 [lints.clippy]
 dbg_macro = "warn"
 todo = "warn"
 unimplemented = "warn"
+undocumented_unsafe_blocks = "deny"
+missing_safety_doc = "deny"
+multiple_unsafe_ops_per_block = "deny"
+unnecessary_safety_comment = "deny"
+unnecessary_safety_doc = "deny"

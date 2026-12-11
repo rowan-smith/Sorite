@@ -19,7 +19,7 @@ Language servers were started with `std::process::Command` and stopped with `Chi
 
 - **Keep `Child::kill`**: leaves grandchildren running.
 - **An async runtime (tokio::process)**: adds a runtime the project deliberately avoids (ADR 0004) and still needs process groups and job objects.
-- **Write the Windows job-object calls ourselves**: requires `unsafe`, which the workspace forbids.
+- **Write the Windows job-object calls ourselves**: requires `unsafe`, which the workspace forbade when this was decided; under [ADR 0064](./0064-unsafe-rust-exception-policy.md) it would need a registered exception, and `win32job` keeps it unnecessary.
 - **Put the supervisor in `ide-core`**: `ide-languages` could not use it without a dependency cycle.
 
 ## Consequences
@@ -34,4 +34,4 @@ Language servers were started with `std::process::Command` and stopped with `Chi
 
 ## Amendment (hardening 007): terminal sessions
 
-Terminals are spawned by `portable-pty` in a new session rather than by the supervisor, because the pseudo-terminal needs `setsid` and a controlling terminal. They are owned by `ide_process::session::SessionTree` under the same rule (signal only while the leader is unreaped): the shell's group is killed on close, and once the shell has exited the rest of the session is removed before it is reaped (all of it on Linux through `/proc` and pidfds; the leader's group elsewhere), on Windows through a kill-on-close job. Tests: `crates/ide-terminal/tests/pty.rs`. A Windows suspended start was investigated and not adopted: it needs `unsafe` Win32 calls.
+Terminals are spawned by `portable-pty` in a new session rather than by the supervisor, because the pseudo-terminal needs `setsid` and a controlling terminal. They are owned by `ide_process::session::SessionTree` under the same rule (signal only while the leader is unreaped): the shell's group is killed on close, and once the shell has exited the rest of the session is removed before it is reaped (all of it on Linux through `/proc` and pidfds; the leader's group elsewhere), on Windows through a kill-on-close job. Tests: `crates/ide-terminal/tests/pty.rs`. A Windows suspended start was investigated and not adopted: it needs `unsafe` Win32 calls (now register entry E-02, approved in principle, UP-004; the gap stays open until it ships).

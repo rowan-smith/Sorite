@@ -873,15 +873,18 @@ pub(crate) fn replace_owned_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 /// Replace a file only the person may read (run secrets): like
-/// [`replace_owned_file`], with the new file made private before anything
-/// is written to it ([`ide_private_file::restrict_to_owner`]):
+/// [`replace_owned_file`], with the new file created private before
+/// anything is written to it ([`ide_private_file::create_new`]):
 ///
 /// - Unix (Linux, macOS): mode `0600`.
 /// - Windows: a protected access list with one entry, full access for the
-///   current user; nothing is inherited from the folder.
+///   current user; nothing is inherited from the folder, and no other
+///   process can open the file while it is written.
 ///
-/// When the file cannot be made private nothing is written. The operating
-/// system credential store replaces this file in Phase 3 036.
+/// The access is set and checked through the open file. When the file
+/// cannot be made private nothing is written and the error is returned;
+/// there is no fallback to weaker storage. The operating system credential
+/// store replaces this file in Phase 3 036.
 pub(crate) fn replace_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let parent = match path.parent() {
         Some(p) if !p.as_os_str().is_empty() => p,
@@ -891,8 +894,7 @@ pub(crate) fn replace_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> 
     let mut temp = tempfile::Builder::new()
         .prefix(".axiom-")
         .suffix(".tmp")
-        .tempfile_in(parent)?;
-    ide_private_file::restrict_to_owner(temp.path())?;
+        .make_in(parent, ide_private_file::create_new)?;
     temp.as_file_mut().write_all(bytes)?;
     temp.as_file().sync_all()?;
     temp.persist(path).map_err(|err| err.error)?;
@@ -901,14 +903,20 @@ pub(crate) fn replace_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> 
 }
 
 /// Make an existing private file private again when other users could
-/// read it. `Ok(true)` when it had to be changed. A link or folder is
-/// left alone (`Ok(false)`): the secrets store only reads regular files.
+/// read it. `Ok(true)` when it had to be changed. A link, folder or other
+/// special file is left alone (`Ok(false)`): the secrets store only reads
+/// regular files. The file is opened once, without following links, and
+/// checked and changed through that handle.
 pub(crate) fn make_private(path: &Path) -> io::Result<bool> {
-    let meta = fs::symlink_metadata(path)?;
-    if !meta.is_file() || ide_private_file::is_owner_only(path)? {
+    let file = match ide_private_file::open_existing(path) {
+        Ok(file) => file,
+        Err(err) if err.kind() == io::ErrorKind::InvalidInput => return Ok(false),
+        Err(err) => return Err(err),
+    };
+    if ide_private_file::is_owner_only(&file)? {
         return Ok(false);
     }
-    ide_private_file::restrict_to_owner(path)?;
+    ide_private_file::restrict(&file)?;
     Ok(true)
 }
 

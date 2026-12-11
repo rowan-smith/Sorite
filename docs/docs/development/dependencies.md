@@ -87,7 +87,7 @@ The executable-extension evaluation looked at these crates on 2026-12-09. **None
 
 ## Adding or updating a dependency
 
-1. Check licence, maintenance activity, transitive dependencies and `unsafe` use.
+1. Check licence, maintenance activity, transitive dependencies and `unsafe` use. Vendored or patched code in this repository is first-party for the [unsafe policy](../adr/0064-unsafe-rust-exception-policy.md): a patch may not add `unsafe` unless it is in the [register](./unsafe-exceptions.md).
 2. Add the version to `[workspace.dependencies]` in the root `Cargo.toml`.
 3. Commit `Cargo.lock` (and `docs/package-lock.json` for documentation dependencies).
 4. Run `cargo deny check` and the full test suite.

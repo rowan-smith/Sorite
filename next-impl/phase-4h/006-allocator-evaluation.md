@@ -78,3 +78,10 @@ phase-2-5-feasibility.md 004K memory section; memory_cycles.py; host and worker 
 - Run the checks the queue README lists for every affected crate and for the WebView workbench when it is touched, plus the docs build. Report exact commands, tool versions, operating systems and real outcomes; disclose anything not run.
 - Append a section for P4H-006 to the ledger /docs/docs/roadmap/phase-4h-validation.md: changed files, decisions, requirement-to-evidence trace, measurements with environment, limitations and unverified behaviour.
 - Update the language compatibility matrices and known limitations where this package changes them. Commit as `phase4h(006): …` and delete this file in the same commit. A blocked package keeps its file with a blocker note; stop dependent work.
+
+## Amendment 2026-12-11: unsafe policy (ADR 0064, UP-008)
+
+- Measure on the native workbench (ADR 0044), not the retired WebView host numbers.
+- Candidates in this order: allocate less on the large-document paths; `GLIBC_TUNABLES` set by the Linux launchers and stripped from supervised child environments; a replacement global allocator (mimalloc, normal dependency review); only then `mallopt`/`malloc_trim` as register entry E-05.
+- E-05 is proposed to the owner only with ADR 0064 section 8 evidence: committed reproducible benchmark, safe baseline in the same run, p50/p95, and memory in each platform's own metric (PSS from `smaps_rollup` on Linux, private bytes and peak working set on Windows, physical footprint on macOS), never PSS where it does not exist, no regression in typing latency or startup, and a margin over the safe options that justifies the `unsafe`.
+- Results are advisory and never a CI gate.

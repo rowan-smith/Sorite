@@ -70,11 +70,14 @@ Before a release, prepare a concise assessment of representative startup, input 
 
 ## CI tiers in this repository
 
-`.github/workflows/ci.yml` runs on every trigger. Its first job, **Plan**, runs `tools/ci/selection.py`, which picks a tier from the event and the affected packages from the changed files. The last job, **CI result**, always runs and fails if any selected job failed or was cancelled. Make **CI result** the only required check. Skipped jobs mean not applicable, and the plan is shown in the run summary.
+`.github/workflows/ci.yml` runs on every trigger. Its first job, **Plan**, runs `tools/ci/selection.py`, which picks a tier from the event and the affected packages from the changed files. The last job, **CI result**, always runs. The plan publishes every job and platform leg it selected, and **CI result** fails when any of them was skipped, cancelled or never ran, or when any job failed; jobs the plan did not select are listed as not applicable (`tools/ci/ci_result.py`). Make **CI result** the only required check. The plan is shown in the run summary.
+
+Two things run whatever the tier ([ADR 0064](../adr/0064-unsafe-rust-exception-policy.md)): the **Unsafe boundary check** on every push and pull request (`tools/ci/unsafe_check.py` plus the seeded lint cases), and, for any Rust change, Clippy on Windows and macOS as well as Linux, since code behind platform conditions is only linted there.
 
 ```mermaid
 flowchart LR
   E[Event + changed files] --> P[Plan: selection.py]
+  P --> U[Unsafe boundary check]
   P --> L[Rust Linux]
   P --> O[macOS / Windows]
   P --> R[Real toolchains]
@@ -82,12 +85,12 @@ flowchart LR
   P --> D[Licences and advisories]
   P --> W[Docs build]
   P --> V[WebView candidate]
-  L & O & R & N & D & W & V --> C{CI result}
+  U & L & O & R & N & D & W & V --> C{CI result}
 ```
 
 | Event | Tier | What runs |
 |---|---|---|
-| Push to a branch | fast | Format; Clippy on affected packages; unit tests and fast integration targets; docs build if docs changed; dependency audit if manifests changed |
+| Push to a branch | fast | Format; Clippy on affected packages on Linux, Windows and macOS; unsafe boundary check; unit tests and fast integration targets; docs build if docs changed; dependency audit if manifests changed |
 | Draft PR from this repository | none | Nothing extra: branch pushes already validate the head commit. CI result passes as not applicable |
 | Draft PR from a fork | fast | As a branch push |
 | Ready PR (opened, synchronize, reopened, ready for review) and merge queue | deep | Every test target of the affected packages, on the merge result; desktop smoke launch; macOS and Windows build of all targets; dependency audit |

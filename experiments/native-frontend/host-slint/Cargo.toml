@@ -15,3 +15,6 @@ path = "src/main.rs"
 editor-view = { path = "../editor-view" }
 core-bridge = { path = "../core-bridge" }
 slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "renderer-software", "accessibility"] }
+
+[lints]
+workspace = true

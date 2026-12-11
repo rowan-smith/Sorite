@@ -11,3 +11,6 @@ publish.workspace = true
 editor-view = { path = "../editor-view" }
 ide-core = { path = "../../../crates/ide-core" }
 ide-vcs = { path = "../../../crates/ide-vcs" }
+
+[lints]
+workspace = true
