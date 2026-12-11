@@ -53,6 +53,15 @@
 //! `gen.js` (reference 7); a line containing `load` sends a `loadedSource`
 //! event for `late.js` (reference 8). `source` serves references 7 and 8
 //! and refuses others. `--basic` advertises no loaded sources.
+//!
+//! Native (019): `--native` adds a `Registers` scope (300: `rip`), a
+//! memory reference `0x2000` on `obj` and an instruction pointer
+//! `0x1000` on the top frame, and advertises `readMemory` (memory
+//! `0x2000`..`0x2040` holds bytes 0..64, the rest is unreadable; other
+//! references fail), `disassemble` (two `nop` per program line, the source
+//! written only on the first) and stepping by instruction (recorded as
+//! `STEP <command> <granularity>`). `--overread` answers a memory read with
+//! more bytes than asked for.
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::{self, BufReader, Write};
@@ -79,6 +88,7 @@ struct Adapter {
     extra_frames: usize,
     children: usize,
     threads: bool,
+    native: bool,
 }
 
 impl Adapter {
@@ -235,6 +245,25 @@ impl Adapter {
     }
 }
 
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let n = chunk
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (i, &b)| n | (b as u32) << (16 - 8 * i));
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(ALPHABET[(n >> (18 - 6 * i) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let flag = |name: &str| args.iter().any(|a| a == name);
@@ -284,6 +313,7 @@ fn main() {
             .and_then(|n| n.parse().ok())
             .unwrap_or(3),
         threads: flag("--threads"),
+        native: flag("--native"),
     };
     let stdin = io::stdin();
     let mut reader = BufReader::new(stdin.lock());
@@ -332,6 +362,9 @@ fn main() {
                         "supportsFunctionBreakpoints": !flag("--basic"),
                         "supportsDataBreakpoints": !flag("--basic"),
                         "supportsLoadedSourcesRequest": !flag("--basic"),
+                        "supportsReadMemoryRequest": flag("--native"),
+                        "supportsDisassembleRequest": flag("--native"),
+                        "supportsSteppingGranularity": flag("--native"),
                         "exceptionBreakpointFilters": [
                             { "filter": "raised", "label": "Raised", "default": false },
                             { "filter": "uncaught", "label": "Uncaught", "default": true }
@@ -555,11 +588,15 @@ fn main() {
                 let frames: Vec<Value> = (start..total.min(start + levels))
                     .map(|i| {
                         if i == 0 {
-                            json!({
+                            let mut top = json!({
                                 "id": 1000, "name": "main",
                                 "source": { "path": adapter.program_path, "name": "program" },
                                 "line": adapter.line, "column": 1
-                            })
+                            });
+                            if adapter.native {
+                                top["instructionPointerReference"] = json!("0x1000");
+                            }
+                            top
                         } else {
                             json!({ "id": 1000 + i, "name": format!("caller{i}"), "line": i, "column": 1 })
                         }
@@ -572,18 +609,66 @@ fn main() {
                 );
             }
             "scopes" => {
+                let mut scopes = json!([
+                    { "name": "Locals", "variablesReference": 100, "expensive": false },
+                    { "name": "Globals", "variablesReference": 200, "expensive": true }
+                ]);
+                if adapter.native {
+                    scopes.as_array_mut().unwrap().push(json!(
+                        { "name": "Registers", "variablesReference": 300, "expensive": false, "presentationHint": "registers" }
+                    ));
+                }
+                adapter.respond(seq, &command, Ok(json!({ "scopes": scopes })));
+            }
+            "readMemory" => {
+                let reference = arguments["memoryReference"].as_str().unwrap_or_default();
+                let offset = arguments["offset"].as_i64().unwrap_or(0);
+                let count = arguments["count"].as_u64().unwrap_or(0) as i64;
+                if reference != "0x2000" {
+                    adapter.respond(seq, &command, Err("cannot read that address".into()));
+                    continue;
+                }
+                let start = offset.clamp(0, 64);
+                let end = (offset + count).clamp(0, 64);
+                let mut bytes: Vec<u8> = (start..end).map(|b| b as u8).collect();
+                if flag("--overread") {
+                    bytes.extend(std::iter::repeat_n(0, count as usize + 1));
+                }
                 adapter.respond(
                     seq,
                     &command,
-                    Ok(json!({ "scopes": [
-                        { "name": "Locals", "variablesReference": 100, "expensive": false },
-                        { "name": "Globals", "variablesReference": 200, "expensive": true }
-                    ] })),
+                    Ok(json!({
+                        "address": format!("0x{:x}", 0x2000 + offset),
+                        "data": base64(&bytes),
+                        "unreadableBytes": count - (end - start).max(0)
+                    })),
                 );
+            }
+            "disassemble" => {
+                let count = arguments["instructionCount"].as_u64().unwrap_or(0);
+                let offset = arguments["instructionOffset"].as_i64().unwrap_or(0);
+                let instructions: Vec<Value> = (0..count as i64)
+                    .map(|i| {
+                        let n = offset + i;
+                        let mut instruction = json!({
+                            "address": format!("0x{:x}", 0x1000 + n * 4),
+                            "instructionBytes": "90",
+                            "instruction": "nop",
+                            "line": 1 + n / 2
+                        });
+                        if n % 2 == 0 {
+                            instruction["location"] =
+                                json!({ "path": adapter.program_path, "name": "program" });
+                            instruction["symbol"] = json!("main");
+                        }
+                        instruction
+                    })
+                    .collect();
+                adapter.respond(seq, &command, Ok(json!({ "instructions": instructions })));
             }
             "variables" => {
                 let reference = arguments["variablesReference"].as_i64().unwrap_or(0);
-                let variables = match reference {
+                let mut variables = match reference {
                     100 => json!([
                         { "name": "line", "value": adapter.line.to_string(), "type": "int", "variablesReference": 0 },
                         { "name": "obj", "value": "Obj", "variablesReference": 101 },
@@ -595,8 +680,12 @@ fn main() {
                             .collect(),
                     ),
                     200 => json!([{ "name": "G", "value": "1", "variablesReference": 0 }]),
+                    300 => json!([{ "name": "rip", "value": "0x1000", "variablesReference": 0 }]),
                     _ => json!([]),
                 };
+                if reference == 100 && adapter.native {
+                    variables[1]["memoryReference"] = json!("0x2000");
+                }
                 adapter.respond(seq, &command, Ok(json!({ "variables": variables })));
             }
             "evaluate" => {
@@ -632,6 +721,9 @@ fn main() {
                 adapter.run();
             }
             "next" | "stepIn" | "stepOut" => {
+                if let Some(granularity) = arguments["granularity"].as_str() {
+                    adapter.note(&format!("STEP {command} {granularity}"));
+                }
                 adapter.line += 1;
                 adapter.event("stopped", json!({ "reason": "step", "threadId": 1 }));
                 adapter.respond(seq, &command, Ok(Value::Null));

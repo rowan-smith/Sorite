@@ -27,6 +27,11 @@ use crate::breakpoints::{
     InitialBreakpoints, MAX_DATA_BREAKPOINTS, MAX_FUNCTION_BREAKPOINTS, SourceBreakpoint,
 };
 
+use crate::native::{
+    DisassemblyState, DisassemblyView, Instruction, InstructionStep, MAX_INSTRUCTIONS,
+    MAX_MEMORY_READ, MemoryState, MemoryView, decode_base64,
+};
+
 use crate::connection::{AdapterCommand, Connection, ConnectionError, Incoming, Waker};
 use crate::protocol::Message;
 
@@ -167,6 +172,9 @@ pub struct Capabilities {
     pub function_breakpoints: bool,
     pub data_breakpoints: bool,
     pub loaded_sources: bool,
+    pub read_memory: bool,
+    pub disassemble: bool,
+    pub stepping_granularity: bool,
 }
 
 impl Capabilities {
@@ -184,6 +192,9 @@ impl Capabilities {
             function_breakpoints: flag("supportsFunctionBreakpoints"),
             data_breakpoints: flag("supportsDataBreakpoints"),
             loaded_sources: flag("supportsLoadedSourcesRequest"),
+            read_memory: flag("supportsReadMemoryRequest"),
+            disassemble: flag("supportsDisassembleRequest"),
+            stepping_granularity: flag("supportsSteppingGranularity"),
             exception_filters: body
                 .get("exceptionBreakpointFilters")
                 .and_then(Value::as_array)
@@ -274,6 +285,9 @@ pub struct Frame {
     pub line: u32,
     pub column: u32,
     pub hint: FrameHint,
+    /// Memory reference of the frame's current instruction, for
+    /// [`Session::disassemble`] (native code).
+    pub instruction_pointer: Option<String>,
 }
 
 /// A source the debuggee has loaded (a script, a module).
@@ -313,6 +327,8 @@ pub struct Scope {
     pub reference: i64,
     /// Fetching it may be slow; never fetched automatically.
     pub expensive: bool,
+    /// The adapter marks it as the processor's registers.
+    pub registers: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -324,6 +340,8 @@ pub struct Variable {
     pub reference: i64,
     /// The adapter marks it lazy: showing it would run code (a getter).
     pub lazy: bool,
+    /// Where it lives, for [`Session::read_memory`] (native code).
+    pub memory_reference: Option<String>,
 }
 
 /// Children of one expanded node.
@@ -447,6 +465,8 @@ enum Pending {
     ConsoleEvaluate { suspend: u64 },
     LoadedSources,
     Source { reference: i64 },
+    ReadMemory { suspend: u64 },
+    Disassemble { suspend: u64 },
     ExceptionInfo { suspend: u64 },
     Resume,
     Pause,
@@ -509,6 +529,9 @@ pub struct Session {
     /// Sources served by the adapter, oldest first.
     sources: VecDeque<(i64, SourceText)>,
     process: Option<ProcessInfo>,
+    /// The last memory read and disassembly, of this stop only.
+    memory: Option<MemoryView>,
+    disassembly: Option<DisassemblyView>,
     /// Values masked as `******` in console output (secrets the debuggee
     /// was given), longest first.
     masked: Vec<String>,
@@ -661,6 +684,8 @@ impl Session {
             loaded_sources_dropped: 0,
             sources: VecDeque::new(),
             process: None,
+            memory: None,
+            disassembly: None,
             masked: Vec::new(),
             exit_code: None,
             debuggee_pid: None,
@@ -843,6 +868,8 @@ impl Session {
                 | Pending::ConsoleEvaluate { .. }
                 | Pending::LoadedSources
                 | Pending::Source { .. }
+                | Pending::ReadMemory { .. }
+                | Pending::Disassemble { .. }
                 | Pending::Threads
                 | Pending::ExceptionInfo { .. }
         );
@@ -1455,6 +1482,121 @@ impl Session {
             .map(|(_, text)| text)
     }
 
+    /// Read the debuggee's memory at `reference` (from a variable or a
+    /// frame) plus `offset`, at most [`MAX_MEMORY_READ`] bytes. Read-only
+    /// and explicit; the result is kept until the program moves on, and a
+    /// new read replaces it.
+    pub fn read_memory(
+        &mut self,
+        reference: &str,
+        offset: i64,
+        count: u64,
+    ) -> Result<(), SessionError> {
+        self.require_stopped()?;
+        if !self.capabilities.read_memory {
+            return Err(SessionError::Invalid(
+                "this debugger cannot read memory".into(),
+            ));
+        }
+        if reference.is_empty() || reference.len() > 200 {
+            return Err(SessionError::Invalid(
+                "that memory reference is not valid".into(),
+            ));
+        }
+        if count == 0 || count > MAX_MEMORY_READ {
+            return Err(SessionError::Invalid(format!(
+                "read between 1 and {MAX_MEMORY_READ} bytes at a time"
+            )));
+        }
+        let suspend = self.suspend;
+        self.send(
+            "readMemory",
+            json!({ "memoryReference": reference, "offset": offset, "count": count }),
+            Pending::ReadMemory { suspend },
+        )?;
+        self.memory = Some(MemoryView {
+            reference: reference.to_owned(),
+            offset,
+            count,
+            state: MemoryState::Loading,
+        });
+        Ok(())
+    }
+
+    pub fn memory(&self) -> Option<&MemoryView> {
+        self.memory.as_ref()
+    }
+
+    /// Disassemble `count` instructions (at most [`MAX_INSTRUCTIONS`])
+    /// from `reference` (a frame's instruction pointer) plus
+    /// `instruction_offset`. Kept until the program moves on.
+    pub fn disassemble(
+        &mut self,
+        reference: &str,
+        instruction_offset: i64,
+        count: u64,
+    ) -> Result<(), SessionError> {
+        self.require_stopped()?;
+        if !self.capabilities.disassemble {
+            return Err(SessionError::Invalid(
+                "this debugger cannot disassemble".into(),
+            ));
+        }
+        if reference.is_empty() || reference.len() > 200 {
+            return Err(SessionError::Invalid(
+                "that memory reference is not valid".into(),
+            ));
+        }
+        if count == 0 || count > MAX_INSTRUCTIONS {
+            return Err(SessionError::Invalid(format!(
+                "disassemble between 1 and {MAX_INSTRUCTIONS} instructions at a time"
+            )));
+        }
+        let suspend = self.suspend;
+        self.send(
+            "disassemble",
+            json!({
+                "memoryReference": reference,
+                "instructionOffset": instruction_offset,
+                "instructionCount": count,
+                "resolveSymbols": true
+            }),
+            Pending::Disassemble { suspend },
+        )?;
+        self.disassembly = Some(DisassemblyView {
+            reference: reference.to_owned(),
+            offset: instruction_offset,
+            count,
+            state: DisassemblyState::Loading,
+        });
+        Ok(())
+    }
+
+    pub fn disassembly(&self) -> Option<&DisassemblyView> {
+        self.disassembly.as_ref()
+    }
+
+    /// Step one machine instruction (in a disassembly view).
+    pub fn step_instruction(&mut self, step: InstructionStep) -> Result<(), SessionError> {
+        let thread = self.require_stopped()?;
+        if !self.capabilities.stepping_granularity {
+            return Err(SessionError::Invalid(
+                "this debugger cannot step by instruction".into(),
+            ));
+        }
+        let command = match step {
+            InstructionStep::Over => "next",
+            InstructionStep::Into => "stepIn",
+        };
+        self.send(
+            command,
+            json!({ "threadId": thread, "granularity": "instruction" }),
+            Pending::Resume,
+        )?;
+        self.resumed();
+        Ok(())
+    }
+
     /// The debuggee, once the adapter has described it.
     pub fn process(&self) -> Option<&ProcessInfo> {
         self.process.as_ref()
@@ -1541,6 +1683,8 @@ impl Session {
         self.state = SessionState::Running;
         self.stop = None;
         self.selected_thread = None;
+        self.memory = None;
+        self.disassembly = None;
         self.frames.clear();
         self.total_frames = None;
         self.selected_frame = None;
@@ -1637,6 +1781,16 @@ impl Session {
                     self.set_watch(watch, WatchResult::Error(message));
                 }
                 Pending::ConsoleEvaluate { .. } => self.push_console("error", message),
+                Pending::ReadMemory { suspend } if suspend == self.suspend => {
+                    if let Some(view) = &mut self.memory {
+                        view.state = MemoryState::Failed(message);
+                    }
+                }
+                Pending::Disassemble { suspend } if suspend == self.suspend => {
+                    if let Some(view) = &mut self.disassembly {
+                        view.state = DisassemblyState::Failed(message);
+                    }
+                }
                 Pending::Source { reference } => {
                     if let Some(entry) = self.sources.iter_mut().find(|(r, _)| *r == reference) {
                         entry.1 = SourceText::Failed(message);
@@ -1849,6 +2003,8 @@ impl Session {
                                         .filter(|&r| r > 0),
                                     line: u(f, "line").unwrap_or(0),
                                     column: u(f, "column").unwrap_or(0),
+                                    instruction_pointer: s(f, "instructionPointerReference")
+                                        .map(|m| truncate(m, 200)),
                                     hint: match f.get("presentationHint").and_then(Value::as_str) {
                                         Some("label") => FrameHint::Label,
                                         Some("subtle") => FrameHint::Subtle,
@@ -1895,6 +2051,8 @@ impl Session {
                                         .get("expensive")
                                         .and_then(Value::as_bool)
                                         .unwrap_or(false),
+                                    registers: sc.get("presentationHint").and_then(Value::as_str)
+                                        == Some("registers"),
                                 })
                             })
                             .take(32)
@@ -1936,6 +2094,7 @@ impl Session {
                                 .pointer("/presentationHint/lazy")
                                 .and_then(Value::as_bool)
                                 .unwrap_or(false),
+                            memory_reference: s(v, "memoryReference").map(|m| truncate(m, 200)),
                         })
                     })
                     .collect();
@@ -1991,6 +2150,83 @@ impl Session {
                     }
                 }
             },
+            Pending::ReadMemory { suspend } => {
+                if suspend != self.suspend {
+                    return;
+                }
+                let Some(view) = &mut self.memory else {
+                    return;
+                };
+                view.state = match error {
+                    Some(error) => MemoryState::Failed(error),
+                    None => {
+                        match decode_base64(body.get("data").and_then(Value::as_str).unwrap_or(""))
+                        {
+                            // Never more than was asked for.
+                            Some(bytes) if bytes.len() as u64 <= view.count => {
+                                MemoryState::Loaded {
+                                    address: truncate(s(body, "address").unwrap_or_default(), 100),
+                                    bytes,
+                                    unreadable: body
+                                        .get("unreadableBytes")
+                                        .and_then(Value::as_u64)
+                                        .unwrap_or(0),
+                                }
+                            }
+                            Some(_) => MemoryState::Failed(
+                                "the debugger sent more memory than was asked for".into(),
+                            ),
+                            None => MemoryState::Failed("the debugger sent unreadable data".into()),
+                        }
+                    }
+                };
+            }
+            Pending::Disassemble { suspend } => {
+                if suspend != self.suspend {
+                    return;
+                }
+                let Some(view) = &mut self.disassembly else {
+                    return;
+                };
+                view.state = match error {
+                    Some(error) => DisassemblyState::Failed(error),
+                    None => {
+                        let mut path: Option<PathBuf> = None;
+                        let mut line: Option<u32> = None;
+                        let list = body
+                            .get("instructions")
+                            .and_then(Value::as_array)
+                            .map(Vec::as_slice)
+                            .unwrap_or_default();
+                        let mut instructions = Vec::new();
+                        for i in list.iter().take(view.count as usize) {
+                            // Written when it changes: carried forward.
+                            if let Some(location) = i.get("location") {
+                                path = location
+                                    .get("path")
+                                    .and_then(Value::as_str)
+                                    .map(PathBuf::from)
+                                    .filter(|p| p.is_absolute());
+                            }
+                            if let Some(l) = u(i, "line") {
+                                line = Some(l);
+                            }
+                            let Some(address) = s(i, "address") else {
+                                continue;
+                            };
+                            instructions.push(Instruction {
+                                address: truncate(address, 100),
+                                bytes: s(i, "instructionBytes").map(|b| truncate(b, 100)),
+                                text: truncate(s(i, "instruction").unwrap_or_default(), 500),
+                                symbol: s(i, "symbol").map(|t| truncate(t, 500)),
+                                path: path.clone(),
+                                line,
+                            });
+                        }
+                        DisassemblyState::Loaded(instructions)
+                    }
+                };
+            }
             Pending::LoadedSources => {
                 if let Some(error) = error {
                     self.push_console("important", format!("Loaded sources unavailable: {error}"));
