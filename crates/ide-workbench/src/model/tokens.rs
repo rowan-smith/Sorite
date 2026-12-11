@@ -102,6 +102,10 @@ pub struct Sizes {
     /// Smallest and largest height (or width) of the bottom dock.
     pub dock_min: f32,
     pub dock_max: f32,
+    /// Room the editor keeps when the window is small: tool windows and
+    /// the dock give way first (U4).
+    pub editor_min_width: f32,
+    pub editor_min_height: f32,
     /// The editor's scroll bars.
     pub scrollbar: f32,
     /// Shortest a scroll bar's thumb gets.
@@ -214,6 +218,8 @@ const SIZES: Sizes = Sizes {
     side_max: 800.0,
     dock_min: 60.0,
     dock_max: 1200.0,
+    editor_min_width: 320.0,
+    editor_min_height: 120.0,
     scrollbar: 10.0,
     thumb_min: 16.0,
     popup_min: 260.0,

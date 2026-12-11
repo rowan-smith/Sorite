@@ -81,14 +81,23 @@ impl Workspace {
         h
     }
 
+    /// The application on this folder in a window of `size`.
+    pub fn open_sized(&self, size: egui::Vec2) -> Harness<'static, AxiomApp> {
+        self.launch_sized(self.root.clone(), size)
+    }
+
     fn launch(&self, path: PathBuf) -> Harness<'static, AxiomApp> {
+        self.launch_sized(path, egui::vec2(1280.0, 800.0))
+    }
+
+    fn launch_sized(&self, path: PathBuf, size: egui::Vec2) -> Harness<'static, AxiomApp> {
         let args = Args {
             path: Some(path),
             config: Some(self.config.clone()),
             ..Args::default()
         };
         Harness::builder()
-            .with_size(egui::vec2(1280.0, 800.0))
+            .with_size(size)
             .build_eframe(move |cc| AxiomApp::new(cc, args, Instant::now()))
     }
 }

@@ -1854,6 +1854,8 @@ fn keyboard_hover_is_not_replaced_by_a_resting_pointer() {
                 inherit_env: Vec::new(),
                 runtimes: Vec::new(),
                 env: Vec::new(),
+                initialization_options: None,
+                approved: None,
             }),
         )],
         ..Args::default()

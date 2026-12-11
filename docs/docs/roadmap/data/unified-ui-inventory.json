@@ -743,12 +743,26 @@
    "package": "UI-004",
    "note": ""
   },
+  "view.toggleHistory": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Bar menu: Local History (off the bar by default)",
+   "package": "UI-004",
+   "note": "One command per tool window; its key comes with the UI-005 key map"
+  },
   "view.toggleLeftSideBar": {
    "native": "working",
    "native_entry": "palette, menu bar",
    "place": "Activity bar: selected tool collapses its window",
    "package": "UI-004",
    "note": ""
+  },
+  "view.toggleOutput": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Bottom dock tab: Output",
+   "package": "UI-004",
+   "note": "One command per tool window; its key comes with the UI-005 key map"
   },
   "view.togglePanel": {
    "native": "working",
@@ -771,12 +785,33 @@
    "package": "UI-004",
    "note": ""
   },
+  "view.toggleProject": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Left bar: Project",
+   "package": "UI-004",
+   "note": "One command per tool window; its key comes with the UI-005 key map"
+  },
+  "view.toggleReferences": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Bottom dock tab: References",
+   "package": "UI-004",
+   "note": "One command per tool window; its key comes with the UI-005 key map"
+  },
   "view.toggleRightSideBar": {
    "native": "working",
    "native_entry": "palette, menu bar",
    "place": "Activity bar: selected tool collapses its window",
    "package": "UI-004",
    "note": ""
+  },
+  "view.toggleSearch": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Left bar: Search",
+   "package": "UI-004",
+   "note": "One command per tool window; its key comes with the UI-005 key map"
   },
   "view.toggleStickyScroll": {
    "native": "missing",
@@ -791,6 +826,13 @@
    "place": "Left bar, bottom: Run (opens the dock)",
    "package": "UI-004",
    "note": ""
+  },
+  "view.toggleTerminal": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Left bar, bottom: Terminal (opens the dock)",
+   "package": "UI-004",
+   "note": "One command per tool window; its key comes with the UI-005 key map"
   },
   "view.toggleTheme": {
    "native": "working",
@@ -859,28 +901,28 @@
  "views": {
   "explorer": {
    "native": "working",
-   "native_entry": "left rail",
+   "native_entry": "left bar (Project)",
    "place": "Left bar: Project tool window (focused project, all files, open files)",
    "package": "UI-007",
    "note": ""
   },
   "search": {
    "native": "partial",
-   "native_entry": "left rail (the egui app's own view)",
+   "native_entry": "left bar (the egui app's own view)",
    "place": "Left bar: Search tool window",
    "package": "NF-015",
    "note": ""
   },
   "debug": {
    "native": "partial",
-   "native_entry": "left rail (the egui app's own view)",
+   "native_entry": "left bar, bottom group (bottom dock) (the egui app's own view)",
    "place": "Left bar, bottom: Debug; Debugger dock",
    "package": "NF-017",
    "note": ""
   },
   "history": {
    "native": "working",
-   "native_entry": "left rail",
+   "native_entry": "bar menu; off the bar by default",
    "place": "Left bar, registered: Local history",
    "package": "UI-007",
    "note": ""
@@ -901,7 +943,7 @@
   },
   "ai": {
    "native": "partial",
-   "native_entry": "right rail (the egui app's own view)",
+   "native_entry": "right bar (AI Assistant) (the egui app's own view)",
    "place": "Right bar: AI assistance",
    "package": "NF-020",
    "note": ""
@@ -915,35 +957,35 @@
   },
   "problems": {
    "native": "partial",
-   "native_entry": "bottom tabs (the egui app's own view)",
+   "native_entry": "left bar, bottom group (bottom dock) (the egui app's own view)",
    "place": "Bottom dock: Problems",
    "package": "NF-015",
    "note": ""
   },
   "locations": {
    "native": "partial",
-   "native_entry": "bottom tabs (the egui app's own view)",
+   "native_entry": "bottom dock tab; off the bar by default (the egui app's own view)",
    "place": "Bottom dock: usages",
    "package": "NF-014",
    "note": ""
   },
   "tasks": {
    "native": "partial",
-   "native_entry": "bottom tabs (the egui app's own view)",
+   "native_entry": "left bar, bottom group (Run, bottom dock) (the egui app's own view)",
    "place": "Bottom dock: Run",
    "package": "NF-016",
    "note": ""
   },
   "terminal": {
    "native": "partial",
-   "native_entry": "bottom tabs (the egui app's own view)",
+   "native_entry": "left bar, bottom group (bottom dock) (the egui app's own view)",
    "place": "Bottom dock: Terminal",
    "package": "NF-016",
    "note": ""
   },
   "output": {
    "native": "working",
-   "native_entry": "bottom tabs",
+   "native_entry": "bottom dock tab; off the bar by default",
    "place": "Bottom dock: Output",
    "package": "UI-007",
    "note": ""
@@ -1166,14 +1208,14 @@
    "native": "working",
    "place": "Status bar, contextual",
    "package": "UI-004",
-   "note": "Not in U17's list: owner question",
-   "native_entry": "status bar"
+   "note": "Rowan 02:10Z: shown only when relevant (UI-004)",
+   "native_entry": "status bar, only when not the generic profile"
   },
   "sorite.status.vcs": {
    "native": "working",
    "place": "Toolbar: branch selector (not repeated in the status bar)",
    "package": "UI-005",
-   "note": "U17: the branch moves to the toolbar",
+   "note": "U17: the branch moves to the toolbar in UI-005; the status bar keeps it until then",
    "native_entry": "status bar"
   },
   "sorite.status.caret": {
@@ -1222,15 +1264,15 @@
    "native": "working",
    "place": "Editor tab dirty mark",
    "package": "UI-004",
-   "note": "U17 has no saved state; the tab shows it: owner question",
-   "native_entry": "status bar"
+   "note": "Rowan 02:10Z: dropped from the status bar (UI-004); the tab shows unsaved changes",
+   "native_entry": "editor tab"
   },
   "sorite.status.revision": {
    "native": "working",
-   "place": "Status bar, contextual",
+   "place": "Not shown (diagnostic)",
    "package": "UI-004",
-   "note": "Not in U17's list: owner question",
-   "native_entry": "status bar"
+   "note": "Rowan 02:10Z: dropped from the status bar (UI-004)",
+   "native_entry": "not shown"
   },
   "sorite.status.sync": {
    "native": "working",

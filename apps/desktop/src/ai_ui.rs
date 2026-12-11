@@ -608,7 +608,10 @@ impl AxiomApp {
     /// trigger; it still needs the folder's inline opt-in.
     pub(super) fn request_inline(&mut self, manual: bool) {
         let active = self.active();
-        match self.ide.with_ai(|ai, ide| ai.request_inline(ide, active, manual)) {
+        match self
+            .ide
+            .with_ai(|ai, ide| ai.request_inline(ide, active, manual))
+        {
             Ok(()) => {}
             Err(InlineRefused::NeedsOptIn) => self.offer_inline_opt_in(),
             Err(InlineRefused::Unavailable(message)) if manual => {

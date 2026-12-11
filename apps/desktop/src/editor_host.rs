@@ -119,9 +119,26 @@ impl std::fmt::Debug for Host {
     }
 }
 
+/// A number given to each [`ViewState`] when it is created: the evidence
+/// that shell operations keep an editor's view instead of building a new
+/// one (UI-004).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Serial(pub u64);
+
+impl Default for Serial {
+    fn default() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    }
+}
+
 /// Per-document view state kept by the app (UI state, not document state).
 #[derive(Debug, Default)]
 pub struct ViewState {
+    /// Which view this is (a new number means the view was built again).
+    /// Read by the shell tests.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub serial: Serial,
     pub scroll_to_caret: bool,
     /// Take keyboard focus on the next frame (Focus Editor).
     pub request_focus: bool,

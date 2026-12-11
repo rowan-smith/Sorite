@@ -15,6 +15,9 @@ use ide_core::trust::{DecisionSource, Permission, Resolved};
 use ide_core::vcs::{RepoStatus, VcsRepositoryView};
 use ide_core::{Ide, SemanticStatus};
 
+/// The built-in profile most people use: not worth a status entry.
+pub const DEFAULT_PROFILE: &str = "generic";
+
 /// One item as the bar shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
@@ -36,7 +39,7 @@ pub struct Entry {
 pub fn entries(ide: &Ide, active: Option<DocumentId>) -> Vec<Entry> {
     let mut items: Vec<_> = ide.presentation().status_items().iter().collect();
     items.sort_by(|a, b| (a.side, a.priority, &a.id).cmp(&(b.side, b.priority, &b.id)));
-    items
+    let mut entries: Vec<Entry> = items
         .into_iter()
         .filter(|i| i.text == StatusText::BuiltIn)
         .filter_map(|item| {
@@ -50,7 +53,43 @@ pub fn entries(ide: &Ide, active: Option<DocumentId>) -> Vec<Entry> {
             }
             Some(e)
         })
-        .collect()
+        .collect();
+    entries.extend(file_format(ide, active));
+    entries
+}
+
+/// Encoding and line endings of the active file (U17), last on the right.
+/// The native shell's own entries until the core registers them.
+pub fn file_format(ide: &Ide, active: Option<DocumentId>) -> Vec<Entry> {
+    let Some(doc) = active.and_then(|a| ide.document(a)) else {
+        return Vec::new();
+    };
+    let encoding = doc.text.encoding();
+    let mut enc = entry(
+        "sorite.native.encoding",
+        if encoding.bom {
+            "UTF-8 with BOM"
+        } else {
+            "UTF-8"
+        },
+        "File encoding (kept when saved)",
+    );
+    enc.side = Side::Right;
+    let ending = doc.text.line_ending();
+    let mut eol = entry(
+        "sorite.native.lineEndings",
+        ending.label(),
+        if doc.text.had_mixed_line_endings() {
+            format!(
+                "Line endings: the file had mixed endings; it is saved with {}",
+                ending.label()
+            )
+        } else {
+            format!("Line endings: {}", ending.label())
+        },
+    );
+    eol.side = Side::Right;
+    vec![enc, eol]
 }
 
 fn entry(id: &str, text: impl Into<String>, tooltip: impl Into<String>) -> Entry {
@@ -139,11 +178,14 @@ fn built_in(ide: &Ide, active: Option<DocumentId>, id: &str) -> Option<Entry> {
             );
             Some(e)
         }
-        "sorite.status.profile" => Some(entry(
-            id,
-            format!("Profile: {}", ide.profile().name),
-            "Active profile",
-        )),
+        // Only when it is not the everyday one (U17: no constant text).
+        "sorite.status.profile" => (ide.profile().id != DEFAULT_PROFILE).then(|| {
+            entry(
+                id,
+                format!("Profile: {}", ide.profile().name),
+                "Active profile",
+            )
+        }),
         "sorite.status.vcs" => {
             ide.workspace()?;
             let repos = ide.vcs_repositories();
@@ -235,20 +277,9 @@ fn built_in(ide: &Ide, active: Option<DocumentId>, id: &str) -> Option<Entry> {
             e.id = id.into();
             Some(e)
         }
-        "sorite.status.saved" => {
-            let doc = doc?;
-            let mut e = if doc.is_dirty() {
-                entry(id, "Modified", "Unsaved changes")
-            } else {
-                entry(id, "Saved", "No unsaved changes")
-            };
-            e.problem = doc.is_dirty();
-            Some(e)
-        }
-        "sorite.status.revision" => {
-            let doc = doc?;
-            Some(entry(id, format!("r{}", doc.revision().0), "Core revision"))
-        }
+        // Saved state is on the editor tab and the core revision is a
+        // diagnostic: the unified status bar leaves both out (U17).
+        "sorite.status.saved" | "sorite.status.revision" => None,
         // The WebView shows its replica's sync state here. The native
         // workbench edits the core's document directly, so it shows the
         // connection of the folder's target instead (nothing when local).
@@ -460,7 +491,7 @@ mod tests {
     #[test]
     fn items_follow_the_registry_order_and_the_open_editor() {
         let (mut ide, dir) = ide("order");
-        assert_eq!(ids(&entries(&ide, None)), ["sorite.status.profile"]);
+        assert!(entries(&ide, None).is_empty(), "nothing to report");
         ide.open_workspace(&dir.join("ws")).unwrap();
         let doc = ide.new_untitled();
         let e = entries(&ide, Some(doc));
@@ -469,22 +500,23 @@ mod tests {
             [
                 "sorite.status.trust",
                 "sorite.status.sharing",
-                "sorite.status.profile",
                 "sorite.status.caret",
                 "sorite.status.language",
                 "sorite.status.editing",
-                "sorite.status.saved",
-                "sorite.status.revision",
+                "sorite.native.encoding",
+                "sorite.native.lineEndings",
             ]
         );
+        assert_eq!(e[5].text, "UTF-8");
+        assert_eq!(e[6].text, "LF");
         let trust = &e[0];
         assert_eq!(trust.text, "Restricted");
         assert_eq!(trust.command.as_deref(), Some("workspace.trust"));
-        assert_eq!(e[3].text, "Ln 1, Col 1");
+        assert_eq!(e[2].text, "Ln 1, Col 1");
         assert!(e.iter().all(|e| !e.text.is_empty()));
         assert!(
-            e.iter().take(3).all(|e| e.side == Side::Left)
-                && e.iter().skip(3).all(|e| e.side == Side::Right)
+            e.iter().take(2).all(|e| e.side == Side::Left)
+                && e.iter().skip(2).all(|e| e.side == Side::Right)
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

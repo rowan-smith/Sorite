@@ -289,6 +289,11 @@ impl AxiomApp {
                     .map(perf_workloads::Workload::new),
             },
         };
+        if let Some(reason) = app.shell.layouts.damaged.take() {
+            app.notify(Notice::Warning(format!(
+                "The window layout was reset to the default: {reason}"
+            )));
+        }
         if let Some(path) = args.path {
             app.open_path(&path);
         }

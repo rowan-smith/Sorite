@@ -46,30 +46,116 @@ pub struct ViewDef {
     pub id: &'static str,
     pub title: &'static str,
     pub dock: Dock,
+    /// On its activity bar by default (unified UI U6, U7). Other views
+    /// are reached through the View menu, the palette and the bar's own
+    /// menu until the user puts them on the bar ([`BarChoices`]).
+    pub bar: bool,
 }
 
-const fn view(id: &'static str, title: &'static str, dock: Dock) -> ViewDef {
-    ViewDef { id, title, dock }
+const fn view(id: &'static str, title: &'static str, dock: Dock, bar: bool) -> ViewDef {
+    ViewDef {
+        id,
+        title,
+        dock,
+        bar,
+    }
 }
 
-/// Every view, in default order (the WebView workbench's list). Views a
-/// session cannot offer (no workspace, a missing capability) are filtered
-/// out by the caller's `available`.
+/// Every view, in default order. The ids are the WebView workbench's
+/// (one layout file serves both); the titles, docks and bar entries are
+/// the unified shell's (U4, U6, U8): Project, Search and Git at the top of
+/// the left bar, Problems, Debug, Run and Terminal at its foot (they open
+/// in the bottom dock), the AI assistant on the right bar. Views a
+/// session cannot offer (no workspace, a missing capability, not built
+/// natively yet) are filtered out by the caller's `available`.
 pub const VIEWS: &[ViewDef] = &[
-    view("explorer", "Explorer", Dock::Left),
-    view("search", "Search", Dock::Left),
-    view("debug", "Run and Debug", Dock::Left),
-    view("history", "Local History", Dock::Left),
-    view("outline", "Outline", Dock::Left),
-    view("toolchains", "Development Environment", Dock::Left),
-    view("ai", "AI", Dock::Right),
-    view("preview", "Markdown Preview", Dock::Right),
-    view("problems", "Problems", Dock::Bottom),
-    view("locations", "References", Dock::Bottom),
-    view("tasks", "Tasks", Dock::Bottom),
-    view("terminal", "Terminal", Dock::Bottom),
-    view("output", "Output", Dock::Bottom),
+    view("explorer", "Project", Dock::Left, true),
+    view("search", "Search", Dock::Left, true),
+    view("history", "Local History", Dock::Left, false),
+    view("outline", "Outline", Dock::Left, false),
+    view("toolchains", "Development Environment", Dock::Left, false),
+    view("ai", "AI Assistant", Dock::Right, true),
+    view("preview", "Markdown Preview", Dock::Right, false),
+    view("problems", "Problems", Dock::Bottom, true),
+    view("debug", "Debug", Dock::Bottom, true),
+    view("tasks", "Run", Dock::Bottom, true),
+    view("terminal", "Terminal", Dock::Bottom, true),
+    view("locations", "References", Dock::Bottom, false),
+    view("output", "Output", Dock::Bottom, false),
 ];
+
+/// The native shell's first layout (U4 sizes; the bottom dock opens on
+/// Problems). Used when a workspace has no layout of its own yet, that is
+/// when the stored one is still the core's default.
+pub fn native_default() -> WorkbenchLayout {
+    WorkbenchLayout {
+        sidebar_width: 260,
+        right_width: 305,
+        panel_height: 230,
+        panel_activity: "problems".into(),
+        ..WorkbenchLayout::default()
+    }
+}
+
+/// Whether `id` sits on its activity bar: the user's choice stored in
+/// the layout (`WorkbenchLayout::bar`, NF-R4), else [`ViewDef::bar`].
+pub fn on_bar(layout: &WorkbenchLayout, id: &str) -> bool {
+    layout
+        .bar
+        .get(id)
+        .copied()
+        .unwrap_or_else(|| view_def(id).is_some_and(|v| v.bar))
+}
+
+/// Put `id` on its bar (`true`) or take it off. A choice equal to the
+/// default is dropped; at most [`ide_core::config::MAX_LAYOUT_VIEWS`]
+/// choices are kept.
+pub fn set_on_bar(layout: &mut WorkbenchLayout, id: &str, on: bool) {
+    if view_def(id).is_some_and(|v| v.bar == on) {
+        layout.bar.remove(id);
+    } else if layout.bar.contains_key(id) || layout.bar.len() < ide_core::config::MAX_LAYOUT_VIEWS {
+        layout.bar.insert(id.into(), on);
+    }
+}
+
+/// The entries of the two activity bars.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ActivityBars {
+    /// Left bar, top group: views of the left tool window.
+    pub left: Vec<&'static ViewDef>,
+    /// Left bar, bottom group: views of the bottom dock.
+    pub bottom: Vec<&'static ViewDef>,
+    /// Right bar: views of the right tool window.
+    pub right: Vec<&'static ViewDef>,
+}
+
+/// The views on `dock`'s bar group: the ones the user keeps there, plus
+/// the dock's current view (whatever is open can always be closed from
+/// its bar), in the dock's order.
+pub fn bar_entries(
+    layout: &WorkbenchLayout,
+    dock: Dock,
+    available: &dyn Fn(&str) -> bool,
+) -> Vec<&'static ViewDef> {
+    // The view the dock shows, or would show again when expanded.
+    let current = if dock_visible(layout, dock) {
+        active_in(layout, dock, available)
+    } else {
+        Some(active_ref(layout, dock))
+    };
+    views_in(layout, dock, available)
+        .into_iter()
+        .filter(|v| on_bar(layout, v.id) || current == Some(v.id))
+        .collect()
+}
+
+pub fn activity_bars(layout: &WorkbenchLayout, available: &dyn Fn(&str) -> bool) -> ActivityBars {
+    ActivityBars {
+        left: bar_entries(layout, Dock::Left, available),
+        bottom: bar_entries(layout, Dock::Bottom, available),
+        right: bar_entries(layout, Dock::Right, available),
+    }
+}
 
 pub fn view_def(id: &str) -> Option<&'static ViewDef> {
     VIEWS.iter().find(|v| v.id == id)
@@ -235,9 +321,10 @@ pub fn reorder_view(
 
 /// Back to the default places, sizes kept.
 pub fn reset_layout(layout: &mut WorkbenchLayout) {
-    let defaults = WorkbenchLayout::default();
+    let defaults = native_default();
     layout.docks.clear();
     layout.order.clear();
+    layout.bar.clear();
     layout.zen = false;
     layout.sidebar_visible = true;
     layout.right_visible = false;
@@ -375,19 +462,12 @@ mod tests {
         let l = base();
         assert_eq!(
             ids(views_in(&l, Dock::Left, &all)),
-            [
-                "explorer",
-                "search",
-                "debug",
-                "history",
-                "outline",
-                "toolchains"
-            ]
+            ["explorer", "search", "history", "outline", "toolchains"]
         );
         assert_eq!(ids(views_in(&l, Dock::Right, &all)), ["ai", "preview"]);
         assert_eq!(
             ids(views_in(&l, Dock::Bottom, &|id| id != "terminal")),
-            ["problems", "locations", "tasks", "output"]
+            ["problems", "debug", "tasks", "locations", "output"]
         );
     }
 
@@ -443,19 +523,12 @@ mod tests {
         assert!(reorder_view(&mut l, "search", -1, &all));
         assert_eq!(
             ids(views_in(&l, Dock::Left, &all)),
-            [
-                "search",
-                "explorer",
-                "debug",
-                "history",
-                "outline",
-                "toolchains"
-            ]
+            ["search", "explorer", "history", "outline", "toolchains"]
         );
         assert!(reorder_view(&mut l, "output", -1, &all));
         assert_eq!(
-            ids(views_in(&l, Dock::Bottom, &all))[3..],
-            ["output", "terminal"]
+            ids(views_in(&l, Dock::Bottom, &all))[4..],
+            ["output", "locations"]
         );
         assert_eq!(views_in(&l, Dock::Left, &all)[0].id, "search");
         let before = l.clone();
@@ -532,5 +605,74 @@ mod tests {
         // Distraction-free: nothing is drawn.
         l.zen = true;
         assert!(set.frame(&l, &all).is_empty());
+    }
+
+    #[test]
+    fn the_bars_hold_the_unified_groups_and_whatever_a_dock_shows() {
+        let l = native_default();
+        let b = activity_bars(&l, &all);
+        assert_eq!(ids(b.left), ["explorer", "search"]);
+        assert_eq!(ids(b.bottom), ["problems", "debug", "tasks", "terminal"]);
+        assert_eq!(ids(b.right), ["ai"]);
+        // Views not built natively yet are absent, not disabled.
+        let b = activity_bars(&l, &|id| id != "debug" && id != "ai");
+        assert_eq!(ids(b.bottom), ["problems", "tasks", "terminal"]);
+        assert!(b.right.is_empty());
+    }
+
+    #[test]
+    fn the_user_chooses_what_sits_on_a_bar_and_reset_restores_it() {
+        let mut l = native_default();
+        set_on_bar(&mut l, "history", true);
+        set_on_bar(&mut l, "search", false);
+        assert_eq!(l.bar.len(), 2);
+        assert_eq!(
+            ids(bar_entries(&l, Dock::Left, &all)),
+            ["explorer", "history"]
+        );
+        // Shown means on the bar, so it can be closed from there.
+        show_view(&mut l, "search");
+        assert_eq!(
+            ids(bar_entries(&l, Dock::Left, &all)),
+            ["explorer", "search", "history"]
+        );
+        toggle_view(&mut l, "search", &all);
+        assert!(
+            !l.sidebar_visible,
+            "collapsed, its entry stays to reopen it"
+        );
+        assert!(ids(bar_entries(&l, Dock::Left, &all)).contains(&"search"));
+        // Setting a default again drops the choice (bounded state).
+        set_on_bar(&mut l, "search", true);
+        set_on_bar(&mut l, "history", false);
+        assert!(l.bar.is_empty());
+        for i in 0..200 {
+            set_on_bar(&mut l, &format!("x{i}"), true);
+        }
+        assert_eq!(l.bar.len(), ide_core::config::MAX_LAYOUT_VIEWS);
+        reset_layout(&mut l);
+        assert!(l.bar.is_empty());
+        // A view moved to the right shows on the right bar.
+        move_view(&mut l, "output", Dock::Right);
+        assert!(ids(bar_entries(&l, Dock::Right, &all)).contains(&"output"));
+    }
+
+    #[test]
+    fn the_native_default_has_the_unified_sizes_and_reset_keeps_sizes() {
+        let l = native_default();
+        assert_eq!(
+            (l.sidebar_width, l.right_width, l.panel_height),
+            (260, 305, 230)
+        );
+        assert_eq!(l.clone().clamped(), l, "within the core's bounds");
+        assert!(l.sidebar_visible && !l.right_visible && !l.panel_visible);
+        let mut m = WorkbenchLayout {
+            panel_activity: "output".into(),
+            sidebar_width: 400,
+            ..l
+        };
+        reset_layout(&mut m);
+        assert_eq!(m.panel_activity, "problems");
+        assert_eq!(m.sidebar_width, 400);
     }
 }

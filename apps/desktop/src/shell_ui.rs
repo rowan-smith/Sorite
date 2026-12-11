@@ -73,6 +73,8 @@ enum ViewAction {
     Reorder(&'static str, isize),
     Hide(&'static str),
     CloseDock(Dock),
+    /// Put a view on its activity bar or take it off.
+    Bar(&'static str, bool),
 }
 
 impl AxiomApp {
@@ -192,39 +194,18 @@ impl AxiomApp {
                 });
             });
         egui::Panel::bottom("status")
+            .exact_size(crate::style::sizes(ui.ctx()).status_bar)
             .frame(egui::Frame::side_top_panel(ui.style()).fill(chrome.status))
             .show(ui, |ui| self.status_bar(ui));
 
         let layout = self.shell.layout().clone();
-        let zen = layout.zen;
         let mut actions = Vec::new();
-        for dock in [Dock::Left, Dock::Right] {
-            let listed = views::views_in(&layout, dock, &avail);
-            if zen || listed.is_empty() {
-                continue;
+        if !layout.zen {
+            let bars = self.shell.activity_bars(&avail);
+            activity_bar(ui, &layout, &bars, Dock::Left, &avail, &mut actions);
+            if !bars.right.is_empty() {
+                activity_bar(ui, &layout, &bars, Dock::Right, &avail, &mut actions);
             }
-            let shown = views::dock_visible(&layout, dock)
-                .then(|| views::active_in(&layout, dock, &avail))
-                .flatten();
-            let panel = match dock {
-                Dock::Left => egui::Panel::left("rail-left"),
-                _ => egui::Panel::right("rail-right"),
-            };
-            let rail = crate::style::sizes(ui.ctx()).activity_bar;
-            let fill = crate::style::colors(ui.ctx()).rail;
-            panel
-                .resizable(false)
-                .exact_size(rail)
-                .frame(egui::Frame::side_top_panel(ui.style()).fill(fill))
-                .show(ui, |ui| {
-                    ui.vertical_centered(|ui| {
-                        for v in &listed {
-                            if let Some(a) = rail_button(ui, v.id, v.title, shown == Some(v.id)) {
-                                actions.push(a);
-                            }
-                        }
-                    });
-                });
         }
 
         let shown = self.shell.views.frame(&layout, &avail);
@@ -239,18 +220,45 @@ impl AxiomApp {
                 self.output.pull(&self.ide);
             }
         }
+        // Small windows: the tool windows, then the dock, give way before
+        // the editor (U4). Stored sizes are kept for a larger window.
+        let sizes = crate::style::sizes(ui.ctx());
+        let room = ui.available_rect_before_wrap();
+        let is_shown = |dock| shown.iter().any(|s: &views::Shown| s.dock == dock);
+        let (fit_left, fit_right) = ide_workbench::model::components::fit_sides(
+            room.width(),
+            is_shown(Dock::Left).then_some(layout.sidebar_width as f32),
+            is_shown(Dock::Right).then_some(layout.right_width as f32),
+            sizes.side_min,
+            sizes.editor_min_width,
+        );
+        let fit_bottom = ide_workbench::model::components::fit_dock(
+            room.height() - sizes.editor_tabs,
+            layout.panel_height as f32,
+            sizes.dock_min,
+            sizes.editor_min_height,
+        );
         for dock in [Dock::Left, Dock::Right, Dock::Bottom] {
             let Some(s) = shown.iter().find(|s| s.dock == dock) else {
                 continue;
             };
             // Splitter ranges (the WebView workbench's), from the tokens.
-            let sizes = crate::style::sizes(ui.ctx());
             let side_range = (sizes.side_min, sizes.side_max);
             let dock_range = (sizes.dock_min, sizes.dock_max);
-            let (salt, want, range) = match dock {
-                Dock::Left => ("dock-left", layout.sidebar_width as f32, side_range),
-                Dock::Right => ("dock-right", layout.right_width as f32, side_range),
-                Dock::Bottom => ("dock-bottom", layout.panel_height as f32, dock_range),
+            let (salt, fit, stored, range) = match dock {
+                Dock::Left => ("dock-left", fit_left, layout.sidebar_width, side_range),
+                Dock::Right => ("dock-right", fit_right, layout.right_width, side_range),
+                Dock::Bottom => ("dock-bottom", fit_bottom, layout.panel_height, dock_range),
+            };
+            let Some(want) = fit else {
+                continue;
+            };
+            // Squeezed by a small window: it cannot be dragged wider than
+            // the room it has.
+            let range = if want < stored as f32 {
+                (range.0.min(want), want)
+            } else {
+                range
             };
             forget_stale_size(ui, salt, want, dock);
             let panel = match dock {
@@ -264,6 +272,14 @@ impl AxiomApp {
                 .default_size(want)
                 .size_range(range.0..=range.1)
                 .show(ui, |ui| {
+                    // egui sizes a panel to its contents: claim the whole
+                    // size, or a short view would shrink its tool window
+                    // (and the shrunk size would be stored).
+                    if dock == Dock::Bottom {
+                        ui.set_min_height(ui.available_height());
+                    } else {
+                        ui.set_min_width(ui.available_width());
+                    }
                     if dock == Dock::Bottom {
                         if let Some(a) = panel_tabs(ui, &listed, s.id) {
                             actions.push(a);
@@ -334,6 +350,7 @@ impl AxiomApp {
             ViewAction::Move(id, dock) => self.shell.move_view(id, dock),
             ViewAction::Reorder(id, delta) => self.shell.reorder_view(id, delta, avail),
             ViewAction::Hide(id) => self.hide_view(id),
+            ViewAction::Bar(id, on) => self.shell.set_on_bar(id, on),
             ViewAction::CloseDock(dock) => self.shell.change_layout(|l| match dock {
                 Dock::Left => l.sidebar_visible = false,
                 Dock::Right => l.right_visible = false,
@@ -1137,20 +1154,107 @@ fn forget_stale_size(ui: &egui::Ui, salt: &str, want: f32, dock: Dock) {
     }
 }
 
+/// One activity bar (U6, U7). The left bar has the left tool window's
+/// views at the top and the bottom dock's at its foot; the right bar
+/// the right tool window's. A click on the bar itself (or Shift+F10 on
+/// an entry's menu) chooses which views sit on it.
+fn activity_bar(
+    ui: &mut egui::Ui,
+    layout: &ide_core::config::WorkbenchLayout,
+    bars: &views::ActivityBars,
+    side: Dock,
+    avail: &dyn Fn(&str) -> bool,
+    actions: &mut Vec<ViewAction>,
+) {
+    let t = crate::style::tokens(ui.ctx());
+    let fill = crate::style::colors(ui.ctx()).rail;
+    let right = side == Dock::Right;
+    let panel = if right {
+        egui::Panel::right("rail-right")
+    } else {
+        egui::Panel::left("rail-left")
+    };
+    let shown_in = |dock| {
+        views::dock_visible(layout, dock)
+            .then(|| views::active_in(layout, dock, avail))
+            .flatten()
+    };
+    panel
+        .resizable(false)
+        .exact_size(t.sizes.activity_bar)
+        .frame(egui::Frame::side_top_panel(ui.style()).fill(fill))
+        .show(ui, |ui| {
+            let background = ui.interact(
+                ui.max_rect(),
+                ui.scope_id().with("bar-menu"),
+                Sense::click(),
+            );
+            let mut entry = |ui: &mut egui::Ui, v: &'static views::ViewDef, dock| {
+                let selected = shown_in(dock) == Some(v.id);
+                if let Some(a) = rail_button(ui, v, selected, right) {
+                    actions.push(a);
+                }
+            };
+            ui.vertical_centered(|ui| {
+                let groups: [(&[&'static views::ViewDef], Dock); 2] = if right {
+                    [(&bars.right, Dock::Right), (&[], Dock::Bottom)]
+                } else {
+                    [(&bars.left, Dock::Left), (&bars.bottom, Dock::Bottom)]
+                };
+                for v in groups[0].0 {
+                    entry(ui, v, groups[0].1);
+                }
+                let foot = groups[1].0;
+                if !foot.is_empty() {
+                    // The bottom group sits at the bar's foot.
+                    let step = t.sizes.activity_bar - t.spacing.m + ui.spacing().item_spacing.y;
+                    let gap = ui.available_height() - step * foot.len() as f32;
+                    if gap > 0.0 {
+                        ui.add_space(gap);
+                    }
+                    for v in foot {
+                        entry(ui, v, groups[1].1);
+                    }
+                }
+            });
+            let docks: &[Dock] = if right {
+                &[Dock::Right]
+            } else {
+                &[Dock::Left, Dock::Bottom]
+            };
+            components::context_menu(ui, &background, |ui| {
+                for dock in docks {
+                    for v in views::views_in(layout, *dock, avail) {
+                        let mut on = views::on_bar(layout, v.id);
+                        if ui.checkbox(&mut on, v.title).changed() {
+                            actions.push(ViewAction::Bar(v.id, on));
+                            ui.close();
+                        }
+                    }
+                }
+            });
+        });
+}
+
 fn rail_button(
     ui: &mut egui::Ui,
-    id: &'static str,
-    title: &str,
+    v: &'static views::ViewDef,
     shown: bool,
+    right: bool,
 ) -> Option<ViewAction> {
-    let response = components::activity_button(ui, icons::of_view(id), title, shown, None);
+    let response =
+        components::activity_button_on(ui, icons::of_view(v.id), v.title, shown, None, right);
     let mut action = None;
     if response.clicked() {
-        action = Some(ViewAction::Toggle(id));
+        action = Some(ViewAction::Toggle(v.id));
     }
     components::context_menu(ui, &response, |ui| {
-        if let Some(a) = view_menu(ui, id) {
+        if let Some(a) = view_menu(ui, v.id) {
             action = Some(a);
+        }
+        if ui.button("Remove from Activity Bar").clicked() {
+            action = Some(ViewAction::Bar(v.id, false));
+            ui.close();
         }
     });
     action

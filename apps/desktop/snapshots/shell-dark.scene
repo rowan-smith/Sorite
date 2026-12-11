@@ -12,40 +12,44 @@ Button "Run Test Task"
 Button "Run Build Task"
 Button "Restricted"
 Button "Sharing <state>"
-Label "Profile: Generic"
-Label "r0"
-Label "Saved"
+Label "LF"
+Label "UTF-8"
 Label "Spaces: 4"
 Label "rust-analyzer: restricted"
 Label "Rust"
 Button "Ln 1, Col 1"
-Tab "Explorer"
+Tab "Project"
 Tab "Search"
-Tab "Run and Debug"
-Tab "Local History"
-Tab "AI"
-Label "EXPLORER"
-  TextRun "EXPLORER"
+Tab "Problems"
+Tab "Debug"
+Tab "Run"
+Tab "Terminal"
+Tab "AI Assistant"
+Label "PROJECT"
+  TextRun "PROJECT"
 Button "Close side bar"
-Button "Explorer view actions"
+Button "Project view actions"
 Label "<root>"
 Button "New File…"
 Button "New Folder…"
 TreeItem "src"
 TreeItem "notes.md"
-Splitter "Resize Explorer"
+Splitter "Resize Project"
 Tab "Problems"
-Tab "References"
-Tab "Tasks"
+Tab "Debug"
+Tab "Run"
 Tab "Terminal"
+Tab "References"
 Tab "Output"
 Button "Close panel"
-Label "Channel"
-  TextRun "Channel"
-ComboBox "Output channel: Notices"
-Label "No messages."
-  TextRun "No messages."
-Splitter "Resize Output"
+Label "Problems"
+  TextRun "Problems"
+Label "0 errors, 0 warnings, 0 other"
+  TextRun "0 errors, 0 warnings, 0 other"
+Button "×"
+Label "No problems reported by language servers."
+  TextRun "No problems reported by language servers."
+Splitter "Resize Problems"
 Label "Restricted mode: files are editable, but language servers and other tools that can run code from this folder are off."
   TextRun "Restricted mode: files are editable, but language servers and other tools that can run code from this folder are off."
 Button "Trust this folder"
@@ -59,10 +63,10 @@ MultilineTextInput "Editor: main.rs"
   TextRun "\n"
 # fills
 0 0 1280 28 #20242cff
-0 776 1280 28 #1b1f26ff
-0 28 48 748 #1b1f26ff
-1232 28 48 748 #1b1f26ff
-40 28 240 748 #1c2027ff
-280 688 964 84 #1c2027ff
-280 28 964 660 #171a20ff
-288 36 792 40 #3a3732ff
+0 776 1280 24 #1b1f26ff
+0 28 48 752 #1b1f26ff
+1232 28 48 752 #1b1f26ff
+40 28 260 752 #1c2027ff
+300 552 944 228 #1c2027ff
+300 28 944 524 #171a20ff
+308 36 792 40 #3a3732ff

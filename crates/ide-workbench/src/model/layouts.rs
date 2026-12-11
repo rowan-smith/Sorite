@@ -19,13 +19,16 @@ pub struct Layouts {
     stored: WorkbenchLayout,
     /// Times written to disk.
     pub saves: u64,
+    /// Why the stored layouts were not used (a damaged or unreadable
+    /// file): the host shows it once. Defaults are in use.
+    pub damaged: Option<String>,
 }
 
 impl Layouts {
     /// Load the stored state and the layout of `root` (or the global one).
     pub fn load(file: &Path, root: Option<&Path>) -> Self {
-        let state = WorkbenchState::load(file);
-        let layout = state.layout_for(root);
+        let (state, damaged) = WorkbenchState::load_checked(file);
+        let layout = native_first(state.layout_for(root));
         Self {
             file: file.to_owned(),
             state,
@@ -33,6 +36,7 @@ impl Layouts {
             stored: layout.clone(),
             layout,
             saves: 0,
+            damaged,
         }
     }
 
@@ -63,9 +67,19 @@ impl Layouts {
     pub fn switch(&mut self, root: Option<&Path>) -> std::io::Result<()> {
         self.save()?;
         self.root = root.map(Path::to_owned);
-        self.layout = self.state.layout_for(root);
+        self.layout = native_first(self.state.layout_for(root));
         self.stored = self.layout.clone();
         Ok(())
+    }
+}
+
+/// A layout nobody has changed yet (still the core's default) starts as
+/// the native shell's default; any other is kept as stored.
+fn native_first(layout: WorkbenchLayout) -> WorkbenchLayout {
+    if layout == WorkbenchLayout::default() {
+        crate::model::views::native_default()
+    } else {
+        layout
     }
 }
 
@@ -115,7 +129,10 @@ mod tests {
         let file = dir.join("workbench.toml");
         std::fs::write(&file, "sidebar_visible = [[[").unwrap();
         let l = Layouts::load(&file, None);
-        assert_eq!(l.layout, WorkbenchLayout::default());
+        assert_eq!(l.layout, crate::model::views::native_default());
+        assert!(l.damaged.is_some(), "the host says so");
+        let fresh = Layouts::load(&dir.join("missing.toml"), None);
+        assert_eq!(fresh.damaged, None, "a missing file is not damage");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
