@@ -426,6 +426,13 @@ impl Ide {
                 }
             }
         }
+        // Run configuration files (one stat per folder).
+        for root in &self.roots {
+            let dir = root.root().join(".sorite");
+            if dir.is_dir() {
+                wanted.push((dir, true));
+            }
+        }
         for doc in self.documents.values() {
             if let Some(dir) = doc.path.parent() {
                 wanted.push((dir.to_path_buf(), true));
@@ -563,6 +570,7 @@ impl Ide {
         self.vcs_paths_changed(&changed, rescan);
         self.toolchains_paths_changed(&changed);
         self.requirements_paths_changed(&changed);
+        self.run_configs_paths_changed(&changed, rescan);
         if rules {
             for root in &mut self.roots {
                 root.tree.remark_ignored();

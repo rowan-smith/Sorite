@@ -15,7 +15,7 @@ Sorite runs build, check, restore, run and test commands as **tasks**, and opens
 
 **Run Build Task** and **Run Test Task** choose the task of the innermost discovered project that contains the active file, so a folder with Rust, C# and Python projects builds the one you are editing; without an active file in a project they use the first configured task.
 
-The user can adjust either kind: extra arguments (provider tasks), the working folder (relative to the workspace) and environment variables. Values marked **secret** are hidden in the editor and never logged, shown or shared. Task settings last for the session.
+The user can adjust either kind: extra arguments (provider tasks), the working folder (relative to the workspace) and environment variables. Values marked **secret** are hidden in the editor and never logged, shown or shared; every secret value is also masked in the task's kept output and in the lines its parser sees. Task settings last for the session; to keep them, save a [run configuration](./run-configurations.md).
 
 ## Running a task
 
@@ -55,7 +55,7 @@ sequenceDiagram
 
 | Limit | Default | When exceeded |
 |---|---|---|
-| Tasks running at once | 2 | Others wait in the queue |
+| Tasks running at once | 4 (2 before 018; a compound backend and frontend run beside a build) | Others wait in the queue |
 | Tasks waiting | 8 | New runs are refused with a message |
 | Output kept per stream (stdout, stderr) | 1 MiB, newest | Older bytes are dropped; the view starts with "[… N earlier bytes were dropped …]" |
 | Output drawn in the panel | 200 KiB | The panel shows the end |

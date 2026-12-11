@@ -16,6 +16,7 @@ api = "^0.1"
 [[contributes.languages]]
 id = "python"
 name = "Python"
+icon = { badge = "PY", tone = "blue" }
 extensions = ["py", "pyi", "pyw"]
 grammar = "python"
 provider_contract = 3

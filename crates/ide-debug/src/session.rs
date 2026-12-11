@@ -78,7 +78,8 @@ impl Default for Limits {
     }
 }
 
-/// `launch` starts the program; `attach` is refused by the host for now.
+/// `launch` starts the program; `attach` connects to a running one, which
+/// stopping detaches from rather than ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RequestKind {
     Launch,
@@ -394,6 +395,9 @@ pub struct Session {
     next_watch: u64,
     console: VecDeque<ConsoleLine>,
     console_dropped: u64,
+    /// Values masked as `******` in console output (secrets the debuggee
+    /// was given), longest first.
+    masked: Vec<String>,
     exit_code: Option<i64>,
     debuggee_pid: Option<u32>,
     refused_reverse: Vec<String>,
@@ -503,6 +507,7 @@ impl Session {
             next_watch: 1,
             console: VecDeque::new(),
             console_dropped: 0,
+            masked: Vec::new(),
             exit_code: None,
             debuggee_pid: None,
             refused_reverse: Vec::new(),
@@ -942,7 +947,8 @@ impl Session {
         self.stop_requested = true;
         self.state = SessionState::Terminating;
         let started = self.launched && self.configured;
-        if started && self.capabilities.terminate {
+        // An attached process was not ours to start: detach, never end it.
+        if started && self.capabilities.terminate && self.request == RequestKind::Launch {
             let _ = self.send("terminate", json!({}), Pending::Terminate);
             self.disconnect_at = Some(Instant::now() + self.limits.stop_grace);
         } else {
@@ -957,7 +963,10 @@ impl Session {
         }
         let _ = self.send(
             "disconnect",
-            json!({ "restart": false, "terminateDebuggee": true }),
+            json!({
+                "restart": false,
+                "terminateDebuggee": self.request == RequestKind::Launch,
+            }),
             Pending::Disconnect,
         );
         self.kill_at = Some(Instant::now() + self.limits.stop_grace);
@@ -1615,7 +1624,21 @@ impl Session {
         let _ = events;
     }
 
+    /// Mask these values in console output from now on (every length;
+    /// a value split between two output events is masked in both).
+    pub fn mask_values(&mut self, values: Vec<String>) {
+        let mut values: Vec<String> = values.into_iter().filter(|v| !v.is_empty()).collect();
+        values.sort_by_key(|v| std::cmp::Reverse(v.len()));
+        values.dedup();
+        self.masked = values;
+    }
+
     fn push_console(&mut self, category: &str, text: String) {
+        let text = if self.masked.is_empty() {
+            text
+        } else {
+            self.mask_console(category, text)
+        };
         if self.console.len() >= self.limits.console_lines {
             self.console.pop_front();
             self.console_dropped += 1;
@@ -1625,10 +1648,109 @@ impl Session {
             text: truncate(text, self.limits.console_line_bytes),
         });
     }
+
+    /// `text` with masked values replaced, and a value that started in
+    /// the previous line of the same category and ends here masked in
+    /// both.
+    fn mask_console(&mut self, category: &str, text: String) -> String {
+        let prev = self
+            .console
+            .back_mut()
+            .filter(|l| l.category == category)
+            .map(|l| &mut l.text);
+        mask_text(&self.masked, prev, text)
+    }
+}
+
+/// `text` with every `masked` value (longest first) replaced by `******`;
+/// a value whose start ends `prev` and whose rest starts `text` is masked
+/// in both.
+fn mask_text(masked: &[String], prev: Option<&mut String>, text: String) -> String {
+    let mut bytes = text.into_bytes();
+    if let Some(prev) = prev {
+        // A split point k: the value's first k bytes end the previous
+        // line, the rest start this one.
+        let split = masked.iter().map(String::as_bytes).find_map(|value| {
+            (1..value.len())
+                .find(|&k| prev.as_bytes().ends_with(&value[..k]) && bytes.starts_with(&value[k..]))
+                .map(|k| (k, value.len() - k))
+        });
+        if let Some((before, after)) = split {
+            let keep = prev.len() - before;
+            let mut new_prev = prev.as_bytes()[..keep].to_vec();
+            new_prev.extend_from_slice(b"******");
+            *prev = String::from_utf8_lossy(&new_prev).into_owned();
+            bytes.drain(..after);
+        }
+    }
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match masked
+            .iter()
+            .map(String::as_bytes)
+            .find(|v| bytes[i..].starts_with(v))
+        {
+            Some(v) => {
+                out.extend_from_slice(b"******");
+                i += v.len();
+            }
+            None => {
+                out.push(bytes[i]);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 impl Drop for Session {
     fn drop(&mut self) {
         self.connection.kill();
+    }
+}
+
+#[cfg(test)]
+mod masking_tests {
+    use super::mask_text;
+
+    fn values(v: &[&str]) -> Vec<String> {
+        let mut v: Vec<String> = v.iter().map(|s| s.to_string()).collect();
+        v.sort_by_key(|s| std::cmp::Reverse(s.len()));
+        v
+    }
+
+    #[test]
+    fn every_length_is_masked_and_the_longest_value_wins() {
+        let masked = values(&["k", "k3y-value"]);
+        assert_eq!(
+            mask_text(&masked, None, "key=k3y-value k".into()),
+            "******ey=****** ******"
+        );
+    }
+
+    #[test]
+    fn a_value_split_between_two_lines_is_masked_in_both() {
+        let masked = values(&["s3cr3t"]);
+        let mut prev = "token: s3c".to_owned();
+        let next = mask_text(&masked, Some(&mut prev), "r3t done\n".into());
+        assert_eq!(prev, "token: ******");
+        assert_eq!(next, " done\n");
+        assert!(!format!("{prev}{next}").contains("s3"));
+    }
+
+    #[test]
+    fn text_without_values_and_partial_lookalikes_are_untouched() {
+        let masked = values(&["s3cr3t"]);
+        let mut prev = "nothing here s3".to_owned();
+        let next = mask_text(&masked, Some(&mut prev), "x s3cr3".into());
+        assert_eq!(prev, "nothing here s3");
+        assert_eq!(next, "x s3cr3");
+    }
+
+    #[test]
+    fn multibyte_values_are_masked_without_breaking_text() {
+        let masked = values(&["пароль"]);
+        assert_eq!(mask_text(&masked, None, "a пароль ü".into()), "a ****** ü");
     }
 }

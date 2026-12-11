@@ -1026,21 +1026,29 @@ impl LanguageProvider for RustDebug {
                         program.display()
                     )));
                 }
-                program.parent().map(Path::to_path_buf).unwrap_or_default()
+                config
+                    .cwd
+                    .clone()
+                    .or_else(|| program.parent().map(Path::to_path_buf))
+                    .unwrap_or_default()
             }
             DebugRequest::Attach { .. } => PathBuf::new(),
         };
         // lldb-dap's documented launch arguments; the program's output
-        // comes back as protocol events.
+        // comes back as protocol events. `env` is a list of `NAME=value`.
         let arguments = match &config.request {
             DebugRequest::Launch { program, args } => serde_json::json!({
                 "name": config.name,
                 "program": program,
                 "args": args,
                 "cwd": cwd,
+                "env": config.env.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>(),
                 "stopOnEntry": false,
             }),
-            DebugRequest::Attach { process_id } => serde_json::json!({ "pid": process_id }),
+            DebugRequest::Attach { process_id } => {
+                config.check_attach_options()?;
+                serde_json::json!({ "pid": process_id })
+            }
         };
         Ok(LaunchPlan {
             adapter: Invocation {
@@ -1475,6 +1483,8 @@ log = { version = "0.4", optional = true }
     #[test]
     fn debug_plans_need_a_real_artifact() {
         let plan = RustDebug::new().debug_plan(&DebugConfig {
+            env: Default::default(),
+            cwd: None,
             toolchain: None,
             tools: ResolvedTools::new(),
             name: "x".into(),

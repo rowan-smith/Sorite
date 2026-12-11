@@ -649,6 +649,8 @@ fn trx_results_are_read_and_their_folder_removed() {
 fn debug_plans_need_a_built_assembly() {
     let dir = tempfile::tempdir().unwrap();
     let missing = DebugConfig {
+        env: Default::default(),
+        cwd: None,
         toolchain: None,
         tools: Default::default(),
         name: "App".into(),

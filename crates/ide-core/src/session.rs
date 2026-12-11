@@ -527,6 +527,7 @@ pub struct Ide {
     pub(crate) presentation: crate::presentation::PresentationRegistry,
     pub(crate) output: crate::output::OutputLog,
     pub(crate) notifications: crate::notifications::Notifications,
+    pub(crate) run_configs: crate::run_configs::RunConfigState,
     /// Wakes the UI from background threads.
     waker: Arc<dyn Fn() + Send + Sync>,
     syntax: SyntaxService,
@@ -756,6 +757,7 @@ impl Ide {
             presentation: crate::presentation::PresentationRegistry::builtin(),
             output: crate::output::OutputLog::default(),
             notifications: crate::notifications::Notifications::default(),
+            run_configs: crate::run_configs::RunConfigState::new(&paths),
             tools: tool_discovery::ToolDiscovery::new(
                 Arc::clone(&waker),
                 options.toolchain_host.clone(),
@@ -2577,6 +2579,10 @@ impl Ide {
         self.toolchains_tick(&mut events);
         self.managed_tick();
         self.requirements_tick(&mut events);
+        // Run sessions move on from task and debug results.
+        if self.run_sessions_active() {
+            self.sync_run_sessions();
+        }
         // After tasks, version control and installs took their results.
         if self.notifications_running() {
             self.sync_operation_notifications();
@@ -3281,6 +3287,7 @@ impl Ide {
             self.recovery_deadline(),
             self.watch.next_deadline(),
             self.vcs.next_deadline(),
+            self.run_sessions_deadline(),
             self.ai
                 .as_ref()
                 .and_then(|ai| ai.next_deadline(Instant::now())),
@@ -3404,6 +3411,15 @@ impl Ide {
         let descriptor = self.commands.get(id)?;
         Some(match (&descriptor.handler, descriptor.meta.permission) {
             (CommandHandler::Frontend, _) => AccessClass::Command,
+            // A built-in that starts processes (Run, Debug, Rerun of a run
+            // configuration) is the person's own request: the trusted
+            // folder is its precondition and the step it starts (a task,
+            // a debug session) has its own check, as for a frontend's.
+            (CommandHandler::Native(_), crate::commands::CommandPermission::Trusted)
+                if descriptor.source == crate::commands::CommandSource::BuiltIn =>
+            {
+                AccessClass::Command
+            }
             (_, crate::commands::CommandPermission::Trusted) => {
                 AccessClass::Privileged(Privilege::Process)
             }
@@ -3740,6 +3756,7 @@ impl Ide {
                 server,
                 providers,
                 source: DefinitionSource::Extension(contributed.extension_id.clone()),
+                icon: item.icon(),
             };
             if let Err(err) = languages.register(definition) {
                 self.notices.push(Notice::Warning(format!(
@@ -4034,6 +4051,7 @@ pub(crate) struct Parts<'a> {
     pub(crate) proposals: &'a mut crate::proposals::ProposalStore,
     pub(crate) capabilities: &'a mut crate::capabilities::CapabilityState,
     pub(crate) output: &'a mut crate::output::OutputLog,
+    pub(crate) run_configs: &'a mut crate::run_configs::RunConfigState,
 }
 
 impl Ide {
@@ -4057,6 +4075,7 @@ impl Ide {
             proposals: &mut self.proposals,
             capabilities: &mut self.capabilities,
             output: &mut self.output,
+            run_configs: &mut self.run_configs,
         }
     }
 
@@ -4075,8 +4094,17 @@ impl Ide {
             proposals,
             capabilities,
             output,
+            run_configs,
         } = self.parts(now);
-        let all: [&mut dyn Subsystem; 6] = [tasks, terminals, vcs, proposals, capabilities, output];
+        let all: [&mut dyn Subsystem; 7] = [
+            tasks,
+            terminals,
+            vcs,
+            proposals,
+            capabilities,
+            output,
+            run_configs,
+        ];
         for subsystem in all {
             step(subsystem, &mut cx);
         }
@@ -4102,10 +4130,14 @@ impl Ide {
     /// suspended, a debug session on it ends (PF-011).
     pub(crate) fn supervised_target_lost(&mut self, target: &crate::targets::ExecutionTarget) {
         self.services.target_disconnected(target);
-        if let Some(active) = self.debug.active.as_mut()
-            && active.session.target() == target
-        {
-            active.session.target_lost();
+        let mut lost = false;
+        for active in &mut self.debug.sessions {
+            if active.session.target() == target {
+                active.session.target_lost();
+                lost = true;
+            }
+        }
+        if lost {
             self.mark(crate::contracts::Invalidation::Debug);
         }
     }

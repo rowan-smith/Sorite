@@ -363,16 +363,16 @@ fn frontend_defaults_give_way_to_built_ins_and_the_persons_keys_persist() {
     let (dir, mut ide, _doc) = opened();
     let refused = ide.register_commands([
         CommandDescriptor::frontend("native", "native.run", "Run", "Run", &[])
-            .with_default_shortcut("Ctrl+F5"),
+            .with_default_shortcut("Ctrl+F7"),
         // Clashes with the built-in Save: the built-in keeps it.
         CommandDescriptor::frontend("native", "native.clash", "Clash", "View", &[])
             .with_default_shortcut("Ctrl+S"),
     ]);
     assert!(refused.is_empty(), "{refused:?}");
-    assert_eq!(key_of(&ide, "native.run"), Some(chord("Ctrl+F5")));
+    assert_eq!(key_of(&ide, "native.run"), Some(chord("Ctrl+F7")));
     assert_eq!(
         ide.commands().get("native.run").unwrap().shortcut,
-        Some(chord("Ctrl+F5")),
+        Some(chord("Ctrl+F7")),
         "the palette shows the effective key"
     );
     assert_eq!(key_of(&ide, "native.clash"), None);
@@ -409,7 +409,7 @@ fn frontend_defaults_give_way_to_built_ins_and_the_persons_keys_persist() {
     let mut again = Ide::new(IdeOptions::new(ConfigPaths::at(&config)));
     again.register_commands([
         CommandDescriptor::frontend("native", "native.run", "Run", "Run", &[])
-            .with_default_shortcut("Ctrl+F5"),
+            .with_default_shortcut("Ctrl+F7"),
         CommandDescriptor::frontend("native", "native.clash", "Clash", "View", &[]),
     ]);
     assert_eq!(key_of(&again, "native.run"), Some(chord("Alt+1")));
@@ -420,7 +420,7 @@ fn frontend_defaults_give_way_to_built_ins_and_the_persons_keys_persist() {
     ide.set_keybinding(ids::SAVE, None).unwrap();
     ide.set_keybinding("native.run", None).unwrap();
     assert_eq!(key_of(&ide, ids::SAVE), Some(chord("Ctrl+S")));
-    assert_eq!(key_of(&ide, "native.run"), Some(chord("Ctrl+F5")));
+    assert_eq!(key_of(&ide, "native.run"), Some(chord("Ctrl+F7")));
     assert_eq!(key_of(&ide, "native.clash"), None);
     // Nothing to drop: no change.
     ide.take_invalidations();

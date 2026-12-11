@@ -18,6 +18,7 @@ api = "^0.1"
 [[contributes.languages]]
 id = "typescript"
 name = "TypeScript"
+icon = { badge = "TS", tone = "blue" }
 extensions = ["ts", "mts", "cts"]
 grammar = "typescript"
 provider_contract = 3
@@ -31,6 +32,7 @@ tasks = "sorite.javascript/tasks"
 [[contributes.languages]]
 id = "typescriptreact"
 name = "TypeScript JSX"
+icon = { badge = "TSX", tone = "teal" }
 extensions = ["tsx"]
 grammar = "tsx"
 provider_contract = 3
@@ -44,6 +46,7 @@ tasks = "sorite.javascript/tasks"
 [[contributes.languages]]
 id = "javascript"
 name = "JavaScript"
+icon = { badge = "JS", tone = "yellow" }
 extensions = ["js", "mjs", "cjs", "jsx"]
 grammar = "javascript"
 provider_contract = 3

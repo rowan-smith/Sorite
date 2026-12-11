@@ -610,6 +610,17 @@ fn builtin_entries() -> Vec<Presentation> {
     {
         all.push(status(id, Side::Left, 10 * i as i32));
     }
+    // The selected run configuration and its running sessions (018);
+    // clicking picks another.
+    all.push(Presentation::StatusItem(StatusItemDescriptor {
+        id: "sorite.status.run".into(),
+        side: Side::Left,
+        priority: 40,
+        command: Some(crate::commands::ids::SELECT_CONFIGURATION.into()),
+        text: StatusText::BuiltIn,
+        tooltip: None,
+        origin: Origin::BuiltIn,
+    }));
     for (i, id) in [
         "sorite.status.caret",
         "sorite.status.language",

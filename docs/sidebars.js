@@ -47,6 +47,7 @@ module.exports = {
         'architecture/lsp',
         'architecture/process-supervision',
         'architecture/tasks',
+        'architecture/run-configurations',
         'architecture/debugging',
         'architecture/prediction',
         'architecture/lazy-loading',
