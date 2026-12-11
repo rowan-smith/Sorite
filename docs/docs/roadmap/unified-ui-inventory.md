@@ -80,11 +80,11 @@ Totals: 139 working, 26 partial, 31 missing.
 | Restart Sorite | `app.restart` | toolbar | none (native shell only) | working | Application menu | UI-005 |
 | Close Editor | `file.close` | palette, application menu, key | palette, main menu, tab menu, key | working | Application menu (toolbar); editor tab menu | UI-005 |
 | Compare with Saved | `file.compareWithSaved` | external-change prompt only (Compare) | page command (palette) | partial | Editor tab menu; Search Everywhere actions | NF-024 |
-| Delete File… | `file.delete` | palette, application menu, Explorer menu | palette, main menu, Explorer menu | working | Project tool window: context menu; application menu | UI-007 |
-| New File | `file.new` | palette, application menu, key, Explorer menu | palette, main menu, Explorer menu, key | working | Application menu (toolbar) | UI-005 |
+| Delete File… | `file.delete` | palette, application menu, Project tool window menu | palette, main menu, Explorer menu | working | Project tool window: context menu; application menu | UI-007 |
+| New File | `file.new` | palette, application menu, key, Project tool window menu | palette, main menu, Explorer menu, key | working | Application menu (toolbar) | UI-005 |
 | Open Folder… | `file.openFolder` | palette, application menu, key | palette, main menu, key | working | Application menu (toolbar) | UI-005 |
 | Recover Unsaved Changes… | `file.recover` | palette, application menu | palette, main menu | working | Application menu (toolbar) | UI-005 |
-| Rename File… | `file.rename` | palette, application menu, Explorer menu | palette, main menu, Explorer menu | working | Project tool window: context menu; application menu | UI-007 |
+| Rename File… | `file.rename` | palette, application menu, Project tool window menu | palette, main menu, Explorer menu | working | Project tool window: context menu; application menu | UI-007 |
 | Save | `file.save` | palette, application menu, key | palette, main menu, tab menu, toolbar, key | working | Application menu (toolbar); editor tab menu | UI-005 |
 | Save All | `file.saveAll` | palette, application menu, key | palette, main menu, key | working | Application menu (toolbar) | UI-005 |
 | Save As… | `file.saveAs` | palette, application menu, key | palette, main menu, key | working | Application menu (toolbar) | UI-005 |
@@ -194,14 +194,14 @@ Totals: 139 working, 26 partial, 31 missing.
 | Select Color Theme | `view.selectTheme` | View menu: Theme submenu | page command (palette) | partial | Settings: Appearance | NF-023 |
 | Show Project | `view.showExplorer` | palette | none (native shell only) | working | Left bar: Project | UI-004 |
 | Show Output | `view.showOutput` | palette | none (native shell only) | working | Bottom dock: Output | UI-004 |
-| Split Editor | `view.splitEditor` | palette, application menu | page command (palette) | working | Editor tab menu | UI-007 |
+| Split Editor | `view.splitEditor` | palette, application menu, editor tab menu, Open Files menu | page command (palette) | working | Editor tab menu | UI-007 |
 | Toggle Debug Panel | `view.toggleDebug` | palette, application menu, key | palette, main menu, key | working | Left bar, bottom: Debug (opens the dock) | UI-004 |
 | Toggle Local History | `view.toggleHistory` | palette | none (native shell only) | working | Bar menu: Local History (off the bar by default) | UI-004 |
 | Toggle Left Side Bar | `view.toggleLeftSideBar` | palette, application menu | page command (palette) | working | Activity bar: selected tool collapses its window | UI-004 |
 | Toggle Notifications | `view.toggleNotifications` | palette, activity bar | none (native shell only) | working | Right bar: Notifications | UI-006 |
 | Toggle Output | `view.toggleOutput` | palette | none (native shell only) | working | Bottom dock tab: Output | UI-004 |
 | Toggle Bottom Panel | `view.togglePanel` | palette, application menu | page command (palette) | working | Bottom dock header | UI-004 |
-| Pin or Unpin Editor | `view.togglePinEditor` | palette, application menu | page command (palette) | working | Editor tab menu | UI-007 |
+| Pin or Unpin Editor | `view.togglePinEditor` | palette, application menu, editor tab menu, Open Files menu | page command (palette) | working | Editor tab menu | UI-007 |
 | Toggle Problems Panel | `view.toggleProblems` | palette, key | palette, main menu, key | working | Left bar, bottom: Problems (opens the dock) | UI-004 |
 | Toggle Project | `view.toggleProject` | palette | none (native shell only) | working | Left bar: Project | UI-004 |
 | Toggle References | `view.toggleReferences` | palette | none (native shell only) | working | Bottom dock tab: References | UI-004 |
@@ -230,7 +230,7 @@ Totals: 139 working, 26 partial, 31 missing.
 
 | Name | Id | Native today | State | Unified place | Package | Note |
 |---|---|---|---|---|---|---|
-| Explorer | `explorer` | left bar (Project) | working | Left bar: Project tool window (focused project, all files, open files) | UI-007 |  |
+| Explorer | `explorer` | left bar (Project): focused project, all files and open files views | working | Left bar: Project tool window (focused project, all files, open files) | UI-007 |  |
 | Search | `search` | left bar (the egui app's own view) | partial | Left bar: Search tool window | NF-015 |  |
 | Run and Debug | `debug` | left bar, bottom group (bottom dock) (the egui app's own view) | partial | Left bar, bottom: Debug; Debugger dock | NF-017 |  |
 | Local History | `history` | bar menu; off the bar by default | working | Left bar, registered: Local history | UI-007 |  |
@@ -242,7 +242,7 @@ Totals: 139 working, 26 partial, 31 missing.
 | References | `locations` | bottom dock tab; off the bar by default (the egui app's own view) | partial | Bottom dock: usages | NF-014 |  |
 | Tasks | `tasks` | left bar, bottom group (Run, bottom dock) (the egui app's own view) | partial | Bottom dock: Run | NF-016 |  |
 | Terminal | `terminal` | left bar, bottom group (bottom dock) (the egui app's own view) | partial | Bottom dock: Terminal | NF-016 |  |
-| Output | `output` | bottom dock tab; off the bar by default | working | Bottom dock: Output | UI-007 |  |
+| Output | `output` | bottom dock tab, with the view's menu; off the bar by default | working | Bottom dock: Output | UI-007 |  |
 
 ## Status items
 
@@ -279,7 +279,7 @@ Totals: 139 working, 26 partial, 31 missing.
 | `DebugPanel` | The Debug view: what can be debugged, the session's controls and state, the call stack, variables, watches, the debug console and predictions. | partial | Debugger dock | NF-017 | The egui app's own view |
 | `DeclarativeView` | A contributed view drawn by the page's own components from a capability's data (PF-010). | missing | Tool window drawn from a capability's data | NF-022 |  |
 | `DiffView` | Read-only comparisons, side by side or unified. | partial | Editor workspace: diff tab | NF-019 | Native compare dialog for disk and local-history copies only |
-| `Explorer` | The explorer: the core's file tree, read one folder at a time when it is expanded (`list_folder`). | working | Project tool window | UI-007 | NF-012 |
+| `Explorer` | The explorer: the core's file tree, read one folder at a time when it is expanded (`list_folder`). | working | Project tool window | UI-007 | NF-012; three views and Follow Active File in UI-007 |
 | `Extensions` | Extension management, as in the egui app: the installed extensions with an enable switch (persisted; contributions are rebuilt by the core). | partial | Settings: Extensions | NF-022 | The egui app's own dialog |
 | `FindBar` | Find and replace in the active document, through the core's search (the same matching as the egui editor). | partial | Editor: find bar | NF-013 | The egui app's own find bar |
 | `HistoryPanel` | Local history and recent file operations (Phase 3 task 004). | working | Left bar, registered: Local history | UI-007 | NF-012 |
