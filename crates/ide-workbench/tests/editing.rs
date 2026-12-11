@@ -511,42 +511,6 @@ fn folds_follow_their_block_through_edits() {
 }
 
 #[test]
-fn rainbow_brackets_count_depth_and_skip_strings_and_comments() {
-    let text = "f(a[1], \")\") // (\n{\n  g()\n}\n";
-    let mut rig = rig_file("rainbow", "lib.rs", text, "");
-    // Strings and comments come from the syntax tree, parsed in the
-    // background.
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while rig.ide.syntax_spans(rig.id, 0..1).is_empty() && std::time::Instant::now() < until {
-        rig.ide.poll(std::time::Instant::now());
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    let colours = [
-        [0, 0, 0, 0],
-        [1, 0, 0, 0],
-        [2, 0, 0, 0],
-        [3, 0, 0, 0],
-        [4, 0, 0, 0],
-        [5, 0, 0, 0],
-    ];
-    let depth = |line: usize, byte: usize| {
-        doc::rainbow_spans(&rig.ide, rig.id, 0..4, &colours)
-            .into_iter()
-            .find(|(l, r, _)| *l == line && r.start == byte)
-            .map(|(_, _, c)| c[0])
-    };
-    assert_eq!(depth(0, 1), Some(0)); // (
-    assert_eq!(depth(0, 3), Some(1)); // [
-    assert_eq!(depth(0, 5), Some(1)); // ]
-    assert_eq!(depth(0, 11), Some(0)); // ) after the string
-    assert_eq!(depth(0, 16), None, "in a comment");
-    assert_eq!(depth(2, 3), Some(1)); // ( inside { }
-    // A later block counts the depth from the lines before it.
-    let later = doc::rainbow_spans(&rig.ide, rig.id, 2..3, &colours);
-    assert_eq!(later.first().map(|(_, r, c)| (r.start, c[0])), Some((3, 1)));
-}
-
-#[test]
 fn templates_expand_and_tab_stops_follow_typing() {
     use ide_workbench::model::snippets::{self, Snippet};
     let settings = "[[template]]\nprefix = \"pair\"\nbody = \"(${1:a}, ${2:b}) $1$0\"\n";
@@ -774,14 +738,11 @@ fn brackets_match_around_the_caret_and_skip_strings() {
     assert_eq!(m(0), None);
 }
 
-/// NF-018 regression: bracket matching and rainbow brackets read only the
-/// syntax they need. A caret next to no bracket asks the core for none, and
-/// a rainbow block far down a file asks for its own lines and
-/// `RAINBOW_SYNTAX_LINES` before them, not its whole 20,000-character
-/// lookback (which re-highlighted hundreds of lines on every edit and
-/// doubled multi-caret typing time).
+/// NF-018 regression: bracket matching reads only the syntax it needs: a
+/// caret next to no bracket asks the core for none. (Rainbow brackets
+/// read no syntax since EM-005B: the core's provider scans the text.)
 #[test]
-fn bracket_and_rainbow_syntax_requests_stay_near_the_view() {
+fn bracket_syntax_requests_stay_near_the_caret() {
     use ide_workbench::model::brackets::at_caret;
     let line = "let s = \"(\"; // (\n";
     let text = line.repeat(40_000);
@@ -803,45 +764,4 @@ fn bracket_and_rainbow_syntax_requests_stay_near_the_view() {
         rig.ide.syntax_spans(rig.id, 30_000..30_001).is_empty(),
         "a caret beside no bracket asked for the syntax around it"
     );
-    // A rainbow block at line 30,000: its syntax request ends well after
-    // the lookback's first line (about 1,100 lines back here).
-    let mut rig = rig_file("rainbow-syntax", "lib.rs", &text, "");
-    let colours = [[0, 0, 0, 0]; doc::RAINBOW_COLOURS];
-    for _ in 0..5 {
-        let _ = doc::rainbow_spans(&rig.ide, rig.id, 30_000..30_064, &colours);
-        wait(&mut rig);
-    }
-    assert!(
-        !rig.ide.syntax_spans(rig.id, 30_000..30_001).is_empty(),
-        "the block's own lines were highlighted"
-    );
-    assert!(
-        rig.ide.syntax_spans(rig.id, 29_300..29_301).is_empty(),
-        "the whole lookback was highlighted"
-    );
-}
-
-/// NF-018 regression: a very long line is passed over by rainbow brackets
-/// (neither coloured nor counted), so an edit does not read it whole again.
-#[test]
-fn rainbow_brackets_pass_over_a_very_long_line() {
-    let long = "(".repeat(doc::RAINBOW_MAX_LINE + 1);
-    let text = format!("{{\n{long}\n  f()\n}}\n");
-    let rig = rig_file("rainbow-long", "lib.rs", &text, "");
-    let colours = [
-        [0, 0, 0, 0],
-        [1, 0, 0, 0],
-        [2, 0, 0, 0],
-        [3, 0, 0, 0],
-        [4, 0, 0, 0],
-        [5, 0, 0, 0],
-    ];
-    let spans = doc::rainbow_spans(&rig.ide, rig.id, 0..4, &colours);
-    assert!(
-        spans.iter().all(|(line, _, _)| *line != 1),
-        "the long line was coloured"
-    );
-    // `f(` on line 2 is one level in: the long line's brackets did not count.
-    let paren = spans.iter().find(|(l, r, _)| *l == 2 && r.start == 3);
-    assert_eq!(paren.map(|(_, _, c)| c[0]), Some(1));
 }

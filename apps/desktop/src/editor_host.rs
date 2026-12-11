@@ -19,13 +19,14 @@ use eframe::egui::{
     self, Align2, Event, FontId, Key, Modifiers, Pos2, Rect, Sense, Stroke, TextFormat, Vec2,
     text::LayoutJob,
 };
+use ide_core::contracts::decorations::{ComputedKind, GuideStyle, RoleRef};
 use ide_core::decorations::{Decoration, DecorationKind};
 use ide_core::documents::DocumentId;
 use ide_core::theme::EditorTheme;
 use ide_core::{Ide, Notice};
 use ide_editor_view::{
     A11yLimits, A11yTree, Action, Colors, Guides, Inlay, LineDeco, LineMarks, Mark, MarkShape,
-    Motion, Rgba, Scene, Sel, Shared, Source, Style, View,
+    Motion, PlacedGuide, Rgba, Scene, Sel, Shared, Source, Style, View,
 };
 use ide_workbench::doc::{self, CoreSource, DecoCache};
 use ide_workbench::model::changes::{ChangeKind, ChangeMark, Changes};
@@ -45,6 +46,13 @@ const CLICK_SLOP: f32 = 4.0; // not a size: a pointer tolerance
 
 /// Opacity of indentation guides over the text colour.
 const GUIDE_ALPHA: f32 = 0.16; // not a size: an opacity
+
+/// Opacity of a provider's guide line (Rainbow Indents) outside the active
+/// scope; the active scope's line is opaque and wider.
+const PLACED_GUIDE_ALPHA: f32 = 0.7; // not a size: an opacity
+
+/// How much stronger the active scope's band is than the others.
+const ACTIVE_BAND_GAIN: f32 = 1.5; // not a size: a factor
 /// Lines per block of core decorations fetched at once (per frame).
 const DECO_BLOCK: usize = 64;
 
@@ -415,6 +423,10 @@ struct Extras {
     /// The decorations of a line in its byte offsets, sorted by start, for
     /// this frame only: a long line is decorated piece by piece.
     lines: RefCell<HashMap<usize, Rc<LineDecos>>>,
+    /// Colours of the roles computed decorations name, for this frame
+    /// only (`Ide::colour_role`: the user's override, the theme, the
+    /// role's fallback).
+    roles: RefCell<HashMap<RoleRef, Rgba>>,
 }
 
 /// Byte range in a line, the decoration's kind.
@@ -434,6 +446,7 @@ impl Extras {
             change_colors: [[0; 4]; 3],
             blocks: RefCell::default(),
             lines: RefCell::default(),
+            roles: RefCell::default(),
         };
         let Some(doc) = ide.document(id) else {
             return out;
@@ -500,6 +513,79 @@ impl AppSource<'_> {
 }
 
 impl AppSource<'_> {
+    /// The colour of a nesting role, resolved once a frame.
+    fn role_colour(&self, role: RoleRef) -> Rgba {
+        *self
+            .extras
+            .roles
+            .borrow_mut()
+            .entry(role)
+            .or_insert_with(|| {
+                self.core
+                    .ide
+                    .colour_role(&role.name())
+                    .map_or_else(|| guide_color(&self.extras.theme), rgba)
+            })
+    }
+
+    /// The guides a decoration provider computed for `line`, in their
+    /// roles' colours: a band fills up to the next guide (the last one to
+    /// the line's indentation, or one indent unit), and the active
+    /// scope's guide is stronger.
+    fn placed_guides(&self, line: usize, out: &mut LineMarks) {
+        let decos = self.line_decorations(line);
+        let mut found: Vec<_> = decos
+            .iter()
+            .filter_map(|(_, kind)| match *kind {
+                DecorationKind::Computed(ComputedKind::Guide {
+                    column,
+                    role,
+                    active,
+                    style,
+                    opacity,
+                    ..
+                }) => Some((column, role, active, style, opacity)),
+                _ => None,
+            })
+            .collect();
+        if found.is_empty() {
+            return;
+        }
+        found.sort_by_key(|g| g.0);
+        found.dedup_by_key(|g| g.0);
+        let indent = guide_columns(&self.core, line, self.tab) as u32;
+        let unit = match self.extras.guides {
+            Some((n, _)) if n > 0 => u32::from(n),
+            _ => self.tab.max(1) as u32,
+        };
+        for (i, &(column, role, active, style, opacity)) in found.iter().enumerate() {
+            let colour = self.role_colour(role);
+            let (band, share) = match style {
+                GuideStyle::Band => {
+                    let end = found
+                        .get(i + 1)
+                        .map(|g| g.0)
+                        .or_else(|| (indent > column).then_some(indent))
+                        .unwrap_or(column + unit);
+                    let share = f32::from(opacity.clamp(10, 100)) / 100.0; // not a size: a share
+                    let share = if active {
+                        (share * ACTIVE_BAND_GAIN).min(1.0)
+                    } else {
+                        share
+                    };
+                    (end.saturating_sub(column).max(1), share)
+                }
+                GuideStyle::Line => (0, if active { 1.0 } else { PLACED_GUIDE_ALPHA }), // not a size: a share
+            };
+            out.placed_guides.push(PlacedGuide {
+                column,
+                band,
+                color: tint(colour, share),
+                active,
+            });
+        }
+    }
+
     /// The language server's results on `line`: semantic colours over
     /// the syntax colours, occurrences, inlay hints in pills and the code
     /// lenses at the end of the line (as the code vision of IDEs that put
@@ -621,9 +707,20 @@ impl Source for AppSource<'_> {
                     out.squiggles
                         .push((bytes.start..end, rgba(theme.decoration_color(style))));
                 }
-                // Foreground roles and guides (decoration contract 2) are
-                // drawn natively in EM-005B; no provider computes them yet.
-                DecorationKind::Computed(_) => {}
+                // Text in a role's colour (Rainbow Brackets) or in the
+                // error colour (an unmatched bracket); over syntax and
+                // semantic colours. Guides are line marks.
+                DecorationKind::Computed(ComputedKind::Foreground(role)) => {
+                    if bytes.start < bytes.end {
+                        out.spans.push((bytes.clone(), self.role_colour(role)));
+                    }
+                }
+                DecorationKind::Computed(ComputedKind::Error) => {
+                    if bytes.start < bytes.end {
+                        out.spans.push((bytes.clone(), rgba(theme.error)));
+                    }
+                }
+                DecorationKind::Computed(ComputedKind::Guide { .. }) => {}
             }
         }
         if !self.extras.brackets.is_empty()
@@ -783,7 +880,8 @@ impl Source for AppSource<'_> {
                 column: 1,
             });
         }
-        if let Some((unit, color)) = e.guides {
+        self.placed_guides(line, out);
+        if let Some((unit, color)) = e.guides.filter(|_| out.placed_guides.is_empty()) {
             let unit = if unit == 0 {
                 self.tab
             } else {
@@ -882,17 +980,6 @@ pub fn show(
             .collect();
         if cache.palette.as_ref() != Some(&palette) {
             cache.palette = Some(palette);
-            cache.invalidate();
-        }
-        // Rainbow brackets in the shared tones, in the WebView's order
-        // (yellow, purple, teal, green, red, blue).
-        let rainbow = ide.settings().editor.rainbow_brackets.then(|| {
-            use ide_core::languages::IconTone as T;
-            let p = &crate::style::tokens(&ctx).palette;
-            [T::Yellow, T::Purple, T::Teal, T::Green, T::Red, T::Blue].map(|t| p.tone(t).0)
-        });
-        if cache.rainbow != rainbow {
-            cache.rainbow = rainbow;
             cache.invalidate();
         }
     }

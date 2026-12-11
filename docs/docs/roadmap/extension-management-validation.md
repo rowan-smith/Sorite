@@ -261,7 +261,7 @@ The package asked for the WebView list to send the query through the bridge. The
 
 - **Settings > Extensions** has nowhere to link from yet: the native Settings dialog arrives in NF-023, which adds the link to this view.
 - Memory, CPU and activation sorts stay unavailable until the core measures them.
-- Native drawing of the rainbow decorations in the editor (EM-005B's native part) is the next package; the preview here already draws them from the provider.
+- Native drawing of the rainbow decorations in the editor (EM-005B's native part) followed: see [native rainbow decorations](native-frontend-validation.md#native-rainbow-decorations).
 - Hardware, screen reader and high-DPI checks of this view are part of the mandatory verification before NF-027.
 
 ## EM-005A — Decoration contract version 2 and nesting roles
@@ -356,7 +356,7 @@ The jump is spread over owner turns of at most about 2 ms each. A first run with
 - `ide-core` `tests/rainbow.rs` (6): bundled and off by default with no work while off; independence, and disabling one drops only its provider and cache with one mark; visual columns, the active run following the caret, an edit before the guides; settings reaching the providers without a restart (a state setting drops only that cache); previews while disabled; the migration (legacy true enables once, twice changes nothing, either explicit preference wins, a later choice survives a restart, the old key is never written).
 - Updated: `tests/extensions.rs` (bundled count, both listed as disabled), `tests/extension_settings.rs` (uses the bundled Rainbow Indents manifest), `tests/decorations.rs` (more fill turns, now bounded by time too), `ide-extensions` `query.rs` and `view.rs` counts.
 - Commands: `cargo test -p ide-core --lib --tests` (all pass), `cargo test` for `ide-extensions`, `ide-schemas`, `ide-contracts` and `ide-editor-decorations`, `cargo clippy -D warnings` on the changed crates and `axiom-perf`, `cargo fmt --check`, `selection.py check-tiers`, the `tools/ci` unit tests and the docs build.
-- Not done here: native drawing (native frontend thread); the WebView was not changed beyond the alias, so its TypeScript copy draws as before when the extension is on. Physical hardware and macOS and Windows runs come from CI.
+- Native drawing was done afterwards by the native frontend thread: [native rainbow decorations](native-frontend-validation.md#native-rainbow-decorations), which also retired the frontend's `rainbow_spans`. The WebView was not changed beyond the alias, so its TypeScript copy draws as before when the extension is on. Physical hardware and macOS and Windows runs come from CI.
 
 ## EM-005C — Provider-neutral VCS change markers
 
