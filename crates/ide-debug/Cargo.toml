@@ -17,6 +17,9 @@ test = false
 [dependencies]
 ide-process.workspace = true
 serde_json.workspace = true
+# Breakpoint options are saved with the workspace (019); already a
+# dependency of serde_json.
+serde.workspace = true
 crossbeam-channel.workspace = true
 thiserror.workspace = true
 log.workspace = true

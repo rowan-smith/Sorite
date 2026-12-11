@@ -27,6 +27,17 @@
 //! `--delay <command>=<ms>` (repeatable), `--spawn-child <pid-file>`,
 //! `--record <file>` (every received message, one JSON per line).
 //!
+//! Breakpoints (019): a source breakpoint's `condition` is `true`,
+//! `false` or `line == N`; `hitCondition` N stops from the Nth hit;
+//! `logMessage` is written as `console` output (`{line}` becomes the line's
+//! text) instead of stopping. A line `again N` jumps back to line 1 the
+//! first N times it runs, so a line can be hit more than once. Function
+//! breakpoints stop at a line `fn <name>`. `dataBreakpointInfo` offers
+//! `obj` (write only) and refuses anything else; a data breakpoint on it
+//! stops at the next line that contains `obj =`. A `raise` line stops only
+//! while some exception filter is on (the defaults until set). `--basic`
+//! advertises none of these breakpoint kinds.
+//!
 //! `attach` is answered like `launch`, with `program` optional (the
 //! "process" is the program, if given). `--echo-launch` makes `launch` and
 //! `attach` report what they were given as `stdout` output: `REQUEST
@@ -49,7 +60,12 @@ struct Adapter {
     duplicate: bool,
     program: Vec<String>,
     program_path: String,
-    breakpoints: BTreeMap<String, Vec<u32>>,
+    breakpoints: BTreeMap<String, Vec<Value>>,
+    hits: HashMap<(String, u32), u32>,
+    functions: Vec<String>,
+    data: Vec<String>,
+    filters: Option<Vec<String>>,
+    again: HashMap<u32, u32>,
     line: u32,
     extra_frames: usize,
     children: usize,
@@ -115,14 +131,22 @@ impl Adapter {
 
     /// Run from after the current line to the next breakpoint or the end.
     fn run(&mut self) {
-        let lines = self
+        let breakpoints = self
             .breakpoints
             .get(&self.program_path)
             .cloned()
             .unwrap_or_default();
-        let from = self.line + 1;
-        for line in from..=self.program.len() as u32 {
-            if self.line_text(line).is_some_and(|t| t.contains("raise")) {
+        let mut line = self.line + 1;
+        while line <= self.program.len() as u32 {
+            let text = self.line_text(line).unwrap_or_default().to_owned();
+            let stop = |adapter: &mut Adapter, reason: &str| {
+                adapter.line = line;
+                adapter.event(
+                    "stopped",
+                    json!({ "reason": reason, "threadId": 1, "allThreadsStopped": true }),
+                );
+            };
+            if text.contains("raise") && self.filters.as_ref().is_none_or(|f| !f.is_empty()) {
                 self.line = line;
                 self.event(
                     "stopped",
@@ -130,14 +154,61 @@ impl Adapter {
                 );
                 return;
             }
-            if lines.contains(&line) {
-                self.line = line;
-                self.event(
-                    "stopped",
-                    json!({ "reason": "breakpoint", "threadId": 1, "allThreadsStopped": true }),
-                );
-                return;
+            if let Some(name) = text.trim_start().strip_prefix("fn ")
+                && self.functions.iter().any(|f| f == name.trim())
+            {
+                return stop(self, "function breakpoint");
             }
+            if self.data.iter().any(|d| text.contains(&format!("{d} ="))) {
+                return stop(self, "data breakpoint");
+            }
+            if let Some(b) = breakpoints
+                .iter()
+                .find(|b| b["line"].as_u64() == Some(line as u64))
+            {
+                let key = (self.program_path.clone(), line);
+                let hits = {
+                    let h = self.hits.entry(key).or_insert(0);
+                    *h += 1;
+                    *h
+                };
+                let condition = match b["condition"].as_str() {
+                    None | Some("true") => true,
+                    Some("false") => false,
+                    Some(c) => c
+                        .strip_prefix("line == ")
+                        .and_then(|n| n.trim().parse::<u32>().ok())
+                        .is_some_and(|n| n == line),
+                };
+                let counted = b["hitCondition"]
+                    .as_str()
+                    .and_then(|n| n.trim().parse::<u32>().ok())
+                    .is_none_or(|n| hits >= n);
+                if condition && counted {
+                    if let Some(message) = b["logMessage"].as_str() {
+                        let message = message.replace("{line}", &text);
+                        self.event(
+                            "output",
+                            json!({ "category": "console", "output": format!("{message}\n") }),
+                        );
+                    } else {
+                        return stop(self, "breakpoint");
+                    }
+                }
+            }
+            if let Some(n) = text
+                .trim()
+                .strip_prefix("again ")
+                .and_then(|n| n.parse::<u32>().ok())
+            {
+                let done = self.again.entry(line).or_insert(0);
+                if *done < n {
+                    *done += 1;
+                    line = 1;
+                    continue;
+                }
+            }
+            line += 1;
         }
         self.event(
             "output",
@@ -186,6 +257,11 @@ fn main() {
         program: Vec::new(),
         program_path: String::new(),
         breakpoints: BTreeMap::new(),
+        hits: HashMap::new(),
+        functions: Vec::new(),
+        data: Vec::new(),
+        filters: None,
+        again: HashMap::new(),
         line: 0,
         extra_frames: value("--frames").and_then(|n| n.parse().ok()).unwrap_or(3),
         children: value("--children")
@@ -233,6 +309,11 @@ fn main() {
                         "supportsConfigurationDoneRequest": true,
                         "supportsTerminateRequest": !flag("--no-terminate"),
                         "supportsExceptionInfoRequest": true,
+                        "supportsConditionalBreakpoints": !flag("--basic"),
+                        "supportsHitConditionalBreakpoints": !flag("--basic"),
+                        "supportsLogPoints": !flag("--basic"),
+                        "supportsFunctionBreakpoints": !flag("--basic"),
+                        "supportsDataBreakpoints": !flag("--basic"),
                         "exceptionBreakpointFilters": [
                             { "filter": "raised", "label": "Raised", "default": false },
                             { "filter": "uncaught", "label": "Uncaught", "default": true }
@@ -334,11 +415,75 @@ fn main() {
                         }
                     })
                     .collect();
-                adapter.breakpoints.insert(path, lines);
+                let entries = arguments["breakpoints"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+                adapter.breakpoints.insert(path, entries);
+                adapter.respond(seq, &command, Ok(json!({ "breakpoints": reported })));
+            }
+            "setFunctionBreakpoints" => {
+                let names: Vec<String> = arguments["breakpoints"]
+                    .as_array()
+                    .map(|b| {
+                        b.iter()
+                            .filter_map(|b| b["name"].as_str().map(str::to_owned))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let reported: Vec<Value> = names
+                    .iter()
+                    .enumerate()
+                    .map(|(i, name)| {
+                        let found = adapter
+                            .program
+                            .iter()
+                            .any(|l| l.trim_start().strip_prefix("fn ").map(str::trim) == Some(name));
+                        if found {
+                            json!({ "id": 100 + i, "verified": true })
+                        } else {
+                            json!({ "id": 100 + i, "verified": false, "message": "no such function" })
+                        }
+                    })
+                    .collect();
+                adapter.functions = names;
+                adapter.respond(seq, &command, Ok(json!({ "breakpoints": reported })));
+            }
+            "dataBreakpointInfo" => {
+                let name = arguments["name"].as_str().unwrap_or_default();
+                let body = if name == "obj" {
+                    json!({ "dataId": "obj", "description": "obj", "accessTypes": ["write"] })
+                } else {
+                    json!({ "dataId": null, "description": format!("{name} cannot be watched") })
+                };
+                adapter.respond(seq, &command, Ok(body));
+            }
+            "setDataBreakpoints" => {
+                let ids: Vec<String> = arguments["breakpoints"]
+                    .as_array()
+                    .map(|b| {
+                        b.iter()
+                            .filter_map(|b| b["dataId"].as_str().map(str::to_owned))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let reported: Vec<Value> =
+                    ids.iter().map(|_| json!({ "verified": true })).collect();
+                adapter.data = ids;
                 adapter.respond(seq, &command, Ok(json!({ "breakpoints": reported })));
             }
             "setExceptionBreakpoints" => {
                 adapter.note(&format!("FILTERS {}", arguments["filters"]));
+                adapter.filters = Some(
+                    arguments["filters"]
+                        .as_array()
+                        .map(|f| {
+                            f.iter()
+                                .filter_map(|f| f.as_str().map(str::to_owned))
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                );
                 adapter.respond(seq, &command, Ok(Value::Null));
             }
             "configurationDone" => {
