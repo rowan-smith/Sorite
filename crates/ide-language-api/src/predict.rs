@@ -31,6 +31,9 @@ pub enum IntType {
     /// A literal whose type the compiler infers from context (Rust `5`);
     /// its value is known, its width is not.
     Literal,
+    /// A JavaScript `number` holding an integer that a double represents
+    /// exactly: magnitude at most 2^53. Anything outside is not held.
+    Number,
 }
 
 impl IntType {
@@ -58,6 +61,7 @@ impl IntType {
                 signed: false,
                 bits: 128,
             } => Some((0, i128::MAX)),
+            IntType::Number => Some((-(1i128 << 53), 1i128 << 53)),
             _ => None,
         }
     }

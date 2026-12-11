@@ -390,7 +390,15 @@ fn open_locals(ide: &mut Ide) {
 }
 
 /// Predict at each stop, then compare with what actually happens.
-fn predict_then_run(f: &mut Fixture, source: &Path, lines: &Lines, open: bool, failure: &str) {
+/// `failure`: what the failing call reports; `None` for C and C++, where
+/// the failing step is undefined behaviour and must be predicted unknown.
+fn predict_then_run(
+    f: &mut Fixture,
+    source: &Path,
+    lines: &Lines,
+    open: bool,
+    failure: Option<&str>,
+) {
     // 1. A call: the prediction stops there and says why.
     wait(&mut f.ide, "main", Duration::from_secs(120), |ide| {
         paused_at(ide, source, lines.main)
@@ -506,6 +514,18 @@ fn predict_then_run(f: &mut Fixture, source: &Path, lines: &Lines, open: bool, f
         open_locals(&mut f.ide);
     }
     let result = predicted(&mut f.ide, lines.divide);
+    let Some(failure) = failure else {
+        assert!(
+            matches!(&result.end, PredictEnd::Unknown { line, reason } if *line == lines.divide && reason.contains("undefined behaviour")),
+            "{result:?}"
+        );
+        f.ide.debug_stop();
+        wait(&mut f.ide, "the end", Duration::from_secs(30), |ide| {
+            ide.debug_session().is_some_and(|s| !s.state().is_live())
+        });
+        assert_eq!(*f.ide.prediction(), PredictionView::Hidden);
+        return;
+    };
     assert!(
         matches!(&result.end, PredictEnd::Fails { line, message } if *line == lines.divide && message.contains(failure)),
         "{result:?}"
@@ -596,7 +616,13 @@ fn lldb_dap_predictions_match_the_run() {
     f.ide.debug_artifact(build, "calc").unwrap();
     // lldb-dap lists locals without running program code, so prediction
     // lists them itself.
-    predict_then_run(&mut f, &main, &lines, false, "attempt to divide by zero");
+    predict_then_run(
+        &mut f,
+        &main,
+        &lines,
+        false,
+        Some("attempt to divide by zero"),
+    );
 }
 
 const PYTHON_PREDICT: &str = "def classify(a, b):
@@ -654,7 +680,7 @@ fn debugpy_predictions_match_the_run() {
         Duration::from_secs(30),
         |ide| matches!(ide.prediction(), PredictionView::Unavailable(why) if why.contains("Open Locals")),
     );
-    predict_then_run(&mut f, &main, &lines, true, "ZeroDivisionError");
+    predict_then_run(&mut f, &main, &lines, true, Some("ZeroDivisionError"));
 }
 
 const CSHARP_PREDICT: &str = "static int Classify(int a, int b)
@@ -696,5 +722,65 @@ fn netcoredbg_predictions_match_the_run() {
         f.ide.toggle_breakpoint(&program, line).unwrap();
     }
     f.ide.debug_artifact(build, "Calc").unwrap();
-    predict_then_run(&mut f, &program, &lines, true, "DivideByZeroException");
+    predict_then_run(
+        &mut f,
+        &program,
+        &lines,
+        true,
+        Some("DivideByZeroException"),
+    );
+}
+
+const CPP_PREDICT: &str = "#include <cstdio>
+
+int classify(int a, int b) {
+    int c = a * 2 - b;
+    if (c > 10) {
+        return c / 3;
+    }
+    int d = c % 4;
+    return d;
+}
+
+int divide(int a, int b) {
+    return a / b;
+}
+
+int main() {
+    int r = classify(9, 2);
+    std::printf(\"r=%d\\n\", r);
+    int s = divide(r, r - 5);
+    std::printf(\"s=%d\\n\", s);
+}
+";
+
+/// Task 020 for C++: lldb-dap lists locals from memory, so prediction runs
+/// at once; the division by zero is undefined behaviour and stays unknown.
+#[test]
+#[ignore = "requires a C++ compiler, CMake and lldb-dap"]
+fn lldb_dap_cpp_predictions_match_the_run() {
+    let mut f = fixture(&[
+        (
+            "CMakeLists.txt",
+            "cmake_minimum_required(VERSION 3.21)\nproject(calc CXX)\nadd_executable(calc main.cpp)\n",
+        ),
+        ("main.cpp", CPP_PREDICT),
+    ]);
+    run_task(&mut f.ide, "cmake:configure:Debug");
+    let build = run_task(&mut f.ide, "cmake:build:Debug");
+    let main = f.root.join("main.cpp");
+    let lines = Lines {
+        main: 17,
+        classify: 4,
+        condition: 5,
+        ret: 6,
+        not_run: 8,
+        classify_end: 10,
+        divide: 13,
+    };
+    for line in [lines.main, lines.classify, lines.divide] {
+        f.ide.toggle_breakpoint(&main, line).unwrap();
+    }
+    f.ide.debug_artifact(build, "calc").unwrap();
+    predict_then_run(&mut f, &main, &lines, false, None);
 }

@@ -1331,3 +1331,40 @@ fn a_server_killed_while_starting_is_restarted_as_a_crash() {
     });
     assert!(message.contains("signal 9"), "{message}");
 }
+
+#[test]
+fn server_commands_wait_longer_than_other_requests() {
+    // A command (JDT LS starting a debugger on a cold workspace) may wait
+    // for an import; other requests keep the short timeout.
+    for (command_timeout, answered) in [(2_000, true), (200, false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut policy = policy(60_000);
+        policy.request_timeout = Duration::from_millis(100);
+        policy.command_timeout = Duration::from_millis(command_timeout);
+        let doc = Document::from_text("fn a() {}\n");
+        let (mut manager, k, u) = ready_service(
+            dir.path(),
+            &["--delay", "workspace/executeCommand=500"],
+            policy,
+            &doc,
+        );
+        manager
+            .execute_command(&k, "fake.echo", vec![serde_json::json!(7)], 9)
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let result = loop {
+            let events = manager.poll(Instant::now());
+            if let Some(result) = events.iter().find_map(|e| match e {
+                ManagerEvent::Command { tag: 9, result, .. } => Some(result.clone()),
+                _ => None,
+            }) {
+                break result;
+            }
+            assert!(Instant::now() < deadline, "no answer or timeout");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert_eq!(result.is_ok(), answered, "{command_timeout} ms: {result:?}");
+        manager.close_document(&k, &u);
+        manager.shutdown_all(Duration::from_secs(2));
+    }
+}
