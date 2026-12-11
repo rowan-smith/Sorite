@@ -1,3 +1,6 @@
 # Test oracles compared byte for byte with generated text: LF on every OS.
 crates/ide-core/tests/fixtures/*.txt text eol=lf
 crates/ide-core/tests/fixtures/*.json text eol=lf
+# Compiler output and its source maps: the maps' line and column
+# numbers hold only for the bytes as written, so never convert endings.
+crates/ide-lang-javascript/tests/fixtures/generated/** -text
