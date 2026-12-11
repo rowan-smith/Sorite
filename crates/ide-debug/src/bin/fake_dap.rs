@@ -44,6 +44,15 @@
 //! launch|attach`, `ARGS <args joined by spaces>`, `CWD <cwd>`,
 //! `PROCESS <processId>` and one `ENV <name>=<value>` per variable of an
 //! `env` object (sorted).
+//!
+//! Inspection (019): `--threads` adds thread 2 `worker`, whose stack is
+//! `worker` (the program, line 1), an async boundary (`presentationHint`
+//! `label`) and `spawn` in `gen.js` (served by reference 7, line 2).
+//! `evaluate` with context `repl` answers like a watch, and `obj` has
+//! children (reference 101). `loadedSources` lists the program and
+//! `gen.js` (reference 7); a line containing `load` sends a `loadedSource`
+//! event for `late.js` (reference 8). `source` serves references 7 and 8
+//! and refuses others. `--basic` advertises no loaded sources.
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::{self, BufReader, Write};
@@ -69,6 +78,7 @@ struct Adapter {
     line: u32,
     extra_frames: usize,
     children: usize,
+    threads: bool,
 }
 
 impl Adapter {
@@ -146,6 +156,12 @@ impl Adapter {
                     json!({ "reason": reason, "threadId": 1, "allThreadsStopped": true }),
                 );
             };
+            if text.contains("load") {
+                self.event(
+                    "loadedSource",
+                    json!({ "reason": "new", "source": { "name": "late.js", "sourceReference": 8 } }),
+                );
+            }
             if text.contains("raise") && self.filters.as_ref().is_none_or(|f| !f.is_empty()) {
                 self.line = line;
                 self.event(
@@ -267,6 +283,7 @@ fn main() {
         children: value("--children")
             .and_then(|n| n.parse().ok())
             .unwrap_or(3),
+        threads: flag("--threads"),
     };
     let stdin = io::stdin();
     let mut reader = BufReader::new(stdin.lock());
@@ -314,6 +331,7 @@ fn main() {
                         "supportsLogPoints": !flag("--basic"),
                         "supportsFunctionBreakpoints": !flag("--basic"),
                         "supportsDataBreakpoints": !flag("--basic"),
+                        "supportsLoadedSourcesRequest": !flag("--basic"),
                         "exceptionBreakpointFilters": [
                             { "filter": "raised", "label": "Raised", "default": false },
                             { "filter": "uncaught", "label": "Uncaught", "default": true }
@@ -494,8 +512,41 @@ fn main() {
                 adapter.respond(
                     seq,
                     &command,
-                    Ok(json!({ "threads": [{ "id": 1, "name": "main" }] })),
+                    Ok(if adapter.threads {
+                        json!({ "threads": [{ "id": 1, "name": "main" }, { "id": 2, "name": "worker" }] })
+                    } else {
+                        json!({ "threads": [{ "id": 1, "name": "main" }] })
+                    }),
                 );
+            }
+            "stackTrace" if arguments["threadId"].as_i64() == Some(2) && adapter.threads => {
+                adapter.respond(
+                    seq,
+                    &command,
+                    Ok(json!({ "stackFrames": [
+                        { "id": 2000, "name": "worker", "source": { "path": adapter.program_path, "name": "program" }, "line": 1, "column": 1 },
+                        { "id": 2001, "name": "await", "line": 0, "column": 0, "presentationHint": "label" },
+                        { "id": 2002, "name": "spawn", "source": { "name": "gen.js", "sourceReference": 7 }, "line": 2, "column": 1, "presentationHint": "subtle" }
+                    ], "totalFrames": 3 })),
+                );
+            }
+            "loadedSources" => {
+                adapter.respond(
+                    seq,
+                    &command,
+                    Ok(json!({ "sources": [
+                        { "name": "program", "path": adapter.program_path },
+                        { "name": "gen.js", "sourceReference": 7 }
+                    ] })),
+                );
+            }
+            "source" => {
+                let content = match arguments["sourceReference"].as_i64() {
+                    Some(7) => Ok(json!({ "content": "// generated\nfunction spawn() {}\n" })),
+                    Some(8) => Ok(json!({ "content": "late\n" })),
+                    _ => Err("no such source".to_owned()),
+                };
+                adapter.respond(seq, &command, content);
             }
             "stackTrace" => {
                 let start = arguments["startFrame"].as_u64().unwrap_or(0) as usize;
@@ -555,6 +606,7 @@ fn main() {
                     .to_owned();
                 adapter.note(&format!("EVAL {expression}"));
                 let result = match expression.as_str() {
+                    "obj" => Ok(json!({ "result": "Obj", "variablesReference": 101 })),
                     "line" => {
                         Ok(json!({ "result": adapter.line.to_string(), "variablesReference": 0 }))
                     }

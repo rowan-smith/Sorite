@@ -1,0 +1,174 @@
+//! Inspecting a paused program through the core (Phase 3 019) with the
+//! fake adapter: other threads, async boundaries, console expressions
+//! (explicit, trusted, never in snapshots), loaded sources and sources
+//! served by the adapter.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+use ide_core::config::ConfigPaths;
+use ide_core::debug::{FrameHint, SessionState, SourceText};
+use ide_core::languages::provider::{DebugRequest, Invocation, LaunchPlan};
+use ide_core::{Ide, IdeOptions};
+
+fn fake_adapter() -> PathBuf {
+    let exe = std::env::current_exe().unwrap();
+    let dir = exe.parent().unwrap().parent().unwrap();
+    let path = dir.join(format!("ide-fake-dap{}", std::env::consts::EXE_SUFFIX));
+    if !path.exists() {
+        let status = Command::new(env!("CARGO"))
+            .args(["build", "-p", "ide-debug", "--bin", "ide-fake-dap"])
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+    path
+}
+
+struct Fixture {
+    _dir: tempfile::TempDir,
+    root: PathBuf,
+    program: PathBuf,
+    ide: Ide,
+}
+
+fn open(dir: &Path, root: &Path) -> Ide {
+    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(dir.join("config"))));
+    ide.open_workspace(root).unwrap();
+    ide.set_workspace_trust(true).unwrap();
+    ide
+}
+
+fn fixture(program: &str) -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let root = ide_core::workspace::canonicalize(dir.path())
+        .unwrap()
+        .join("w");
+    fs::create_dir_all(&root).unwrap();
+    let path = root.join("program.txt");
+    fs::write(&path, program).unwrap();
+    let ide = open(dir.path(), &root);
+    Fixture {
+        _dir: dir,
+        root,
+        program: path,
+        ide,
+    }
+}
+
+fn plan(f: &Fixture, flags: &[&str]) -> LaunchPlan {
+    LaunchPlan {
+        adapter: Invocation {
+            program: fake_adapter(),
+            args: flags.iter().map(|f| (*f).to_owned()).collect(),
+            cwd: f.root.clone(),
+            env: BTreeMap::new(),
+        },
+        adapter_id: "fake".into(),
+        request: DebugRequest::Launch {
+            program: f.program.clone(),
+            args: Vec::new(),
+        },
+        arguments: serde_json::json!({ "program": f.program }),
+        cwd: f.root.clone(),
+        locals_without_side_effects: false,
+    }
+}
+
+fn poll_until(ide: &mut Ide, what: &str, mut done: impl FnMut(&Ide) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        ide.poll(Instant::now());
+        if done(ide) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(3));
+    }
+}
+
+fn state(ide: &Ide) -> SessionState {
+    ide.debug_session().unwrap().state().clone()
+}
+
+/// Wait for the next stop or the end; the stop's line and reason.
+fn next_stop(ide: &mut Ide) -> Option<(u32, String)> {
+    poll_until(ide, "a stop or the end", |ide| {
+        matches!(state(ide), SessionState::Stopped | SessionState::Ended)
+            && (state(ide) == SessionState::Ended || ide.debug_position().is_some())
+    });
+    if state(ide) == SessionState::Ended {
+        return None;
+    }
+    let line = ide.debug_position().unwrap().1;
+    let reason = ide
+        .debug_session()
+        .unwrap()
+        .stop_info()
+        .unwrap()
+        .reason
+        .clone();
+    Some((line, reason))
+}
+
+fn console(ide: &Ide) -> String {
+    ide.debug_session()
+        .unwrap()
+        .console()
+        .map(|l| format!("{}\n", l.text))
+        .collect()
+}
+
+#[test]
+fn threads_console_and_sources_of_the_focused_session() {
+    let mut f = fixture("a = 1\nb = 2\nc = 3\n");
+    f.ide.toggle_breakpoint(&f.program, 2).unwrap();
+    let plan = plan(&f, &["--threads"]);
+    f.ide.start_debugging(plan, "fake").unwrap();
+    assert_eq!(next_stop(&mut f.ide).map(|s| s.0), Some(2));
+    poll_until(&mut f.ide, "both threads", |ide| {
+        ide.debug_session().unwrap().threads().len() == 2
+    });
+
+    // Another thread: its stack, with the async boundary not selectable.
+    f.ide.debug_select_thread(2).unwrap();
+    poll_until(&mut f.ide, "the worker's stack", |ide| {
+        ide.debug_session().unwrap().frames().len() == 3
+    });
+    let session = f.ide.debug_session().unwrap();
+    assert_eq!(session.selected_thread(), Some(2));
+    assert_eq!(session.frames()[1].hint, FrameHint::Label);
+    assert!(f.ide.debug_select_frame(2001).is_err());
+
+    // Generated code comes from the adapter.
+    f.ide.debug_load_source(7).unwrap();
+    f.ide.debug_request_loaded_sources().unwrap();
+    poll_until(&mut f.ide, "the source and the list", |ide| {
+        let s = ide.debug_session().unwrap();
+        matches!(s.source_text(7), Some(SourceText::Loaded { .. })) && s.loaded_sources().len() == 2
+    });
+
+    // The console evaluates only what was typed, and says what came back.
+    f.ide.debug_evaluate_console("line").unwrap();
+    poll_until(&mut f.ide, "the answer", |ide| console(ide).contains("2\n"));
+    assert!(console(&f.ide).contains("line\n"));
+    assert!(
+        f.ide
+            .debug_snapshot()
+            .unwrap()
+            .0
+            .values
+            .iter()
+            .all(|v| v.name != "line")
+    );
+
+    // Not without trust.
+    f.ide.set_workspace_trust(false).unwrap();
+    assert!(f.ide.debug_evaluate_console("line").is_err());
+    poll_until(&mut f.ide, "the end", |ide| {
+        ide.debug_session().is_none_or(|s| !s.state().is_live())
+    });
+}
