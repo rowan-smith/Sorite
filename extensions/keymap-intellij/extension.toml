@@ -30,6 +30,7 @@ description = "The JetBrains default keymap (Windows and Linux). On macOS, Ctrl 
 "app.nextTab" = "Alt+ArrowRight"
 "app.previousTab" = "Alt+ArrowLeft"
 "app.settings" = "Ctrl+Alt+S"
+"vcs.branches" = "Ctrl+Shift+Backtick"
 # Navigation and search
 "go.quickOpen" = "Ctrl+Shift+N"
 "go.workspaceSymbol" = "Ctrl+N"
