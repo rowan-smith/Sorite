@@ -17,11 +17,11 @@ Evidence for the [extension management queue](./extension-management.md) (`/next
 | EM-002 | Manifest format 5 and trusted classification | Done |
 | EM-003 | Categories and the extension query | Done |
 | EM-004 | Extensions view model | Done (WebView not changed; see below) |
-| EM-004A | Extension settings model | Pending |
-| EM-005 | Native Extensions view (with NF-022) | Pending |
-| EM-005A | Decoration provider contract v2 | Pending |
-| EM-005B | Rainbow Brackets and Rainbow Indents | Pending |
-| EM-005C | Provider-neutral VCS change markers | Pending |
+| EM-004A | Extension settings model | Done |
+| EM-005 | Native Extensions view (with NF-022) | Native frontend thread |
+| EM-005A | Decoration provider contract v2 | Done |
+| EM-005B | Rainbow Brackets and Rainbow Indents | Done (native drawing: native frontend thread) |
+| EM-005C | Provider-neutral VCS change markers | Done |
 | EM-006 | Checkpoint A | Pending |
 
 ## EM-001 — Reconciliation and baseline
@@ -331,3 +331,29 @@ The jump is spread over owner turns of at most about 2 ms each. A first run with
 - Updated: `tests/extensions.rs` (bundled count, both listed as disabled), `tests/extension_settings.rs` (uses the bundled Rainbow Indents manifest), `tests/decorations.rs` (more fill turns, now bounded by time too), `ide-extensions` `query.rs` and `view.rs` counts.
 - Commands: `cargo test -p ide-core --lib --tests` (all pass), `cargo test` for `ide-extensions`, `ide-schemas`, `ide-contracts` and `ide-editor-decorations`, `cargo clippy -D warnings` on the changed crates and `axiom-perf`, `cargo fmt --check`, `selection.py check-tiers`, the `tools/ci` unit tests and the docs build.
 - Not done here: native drawing (native frontend thread); the WebView was not changed beyond the alias, so its TypeScript copy draws as before when the extension is on. Physical hardware and macOS and Windows runs come from CI.
+
+## EM-005C — Provider-neutral VCS change markers
+
+**Result:** done. Markers were already computed the same way for every provider; this package names them, makes their kind a provider-neutral function and proves them without Git. Design: [version control](../architecture/version-control.md) and the [specification](../architecture/platform/extension-management.md#vcs-change-markers).
+
+### What was built
+
+- **Marker kind.** `ide_vcs::diff::Hunk::marker()` returns `ChangeMarker::Added`, `Modified` or `Deleted` from the diff alone. The baseline and its label stay the provider's (`base_revision`, `revision_label`).
+- **Naming.** "VCS change markers" in the core, the VCS contract's comments, the invalidation docs, the version control architecture page, the user guide and the limitations page. `Ide::vcs_document_changes()` is unchanged. The frozen WebView's comments were left as they are.
+- **AI context.** `ContextRequest::GitChanges` and `SourceKind::GitChanges` are now `VcsChanges`, with the label `vcs-changes`. Neither type is serialised or stored (the label only appears in prompt text), so no serde alias is needed. The source still answers "unavailable", as before.
+- **Actions only when declared.** Unchanged and now tested without Git: a provider that declares no change actions is offered none, and asking for one is refused.
+
+### Not covered here, and where it is
+
+- **Disabling one provider.** There is no per-provider disable until the disable contract (EM-008) and Git as a bundled extension (EM-009). The test here turns version control off instead, which drops every marker. The real-Git disable regression test is EM-009's, re-run at EM-013.
+- The capability-gated views (revert, annotations, staging, navigation) are NF-019's.
+
+### Tests
+
+- `ide-core` `tests/vcs_markers.rs` (3), with a synthetic provider and Git absent (the session's Git provider points at no program):
+  - Added, modified and deleted markers come from the synthetic provider, with its baseline label, and move with unsaved edits.
+  - A provider without change actions is offered none; `git.stage` and `revert` are refused.
+  - Turning version control off marks `Invalidation::Vcs` and drops the markers. Asking again starts over and never returns stale markers.
+- The existing `tests/vcs_diff.rs` (Git and the synthetic provider side by side) still passes.
+- `ide-ai` tests and the `workflows.txt` fixture use the new name.
+- Commands: `cargo test -p ide-ai -p ide-vcs`, `cargo test -p ide-core --test ai --test vcs_diff --test vcs_markers --test capabilities`, `cargo check --workspace --all-targets`, `cargo clippy -D warnings` on `ide-vcs`, `ide-ai` and `ide-core`, `selection.py check-tiers` and the docs build.

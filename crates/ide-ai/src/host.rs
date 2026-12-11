@@ -39,7 +39,7 @@ pub enum ContextRequest {
     /// consent ([`crate::permission::Operation::ShareDebuggerState`]).
     DebugSnapshot,
     /// Uncommitted changes, where the host has version control support.
-    GitChanges,
+    VcsChanges,
     /// The structured result of a task run (problems, test results and the
     /// end of its output), read-only and redacted.
     TaskResult { run: u64 },
@@ -145,7 +145,7 @@ impl ContextRequest {
             ContextRequest::Diagnostics { .. } => "sorite.context.diagnostics",
             ContextRequest::SearchResults => "sorite.context.search",
             ContextRequest::DebugSnapshot => "sorite.context.debugger",
-            ContextRequest::GitChanges => "sorite.context.vcs_changes",
+            ContextRequest::VcsChanges => "sorite.context.vcs_changes",
             ContextRequest::TaskResult { .. } => "sorite.context.task_result",
             ContextRequest::Projects => "sorite.context.projects",
             ContextRequest::Artifact { .. } => "sorite.context.artifact",
@@ -176,7 +176,7 @@ impl ContextRequest {
             ContextRequest::SearchResults => "search results".into(),
             ContextRequest::Caret { .. } => "code around the caret".into(),
             ContextRequest::DebugSnapshot => "debugger state".into(),
-            ContextRequest::GitChanges => "uncommitted changes".into(),
+            ContextRequest::VcsChanges => "uncommitted changes".into(),
             ContextRequest::TaskResult { run } => format!("task run {run}"),
             ContextRequest::Projects => "the project graph".into(),
             ContextRequest::Artifact { artifact, document } => match document {

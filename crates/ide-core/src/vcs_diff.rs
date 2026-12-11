@@ -1,4 +1,4 @@
-//! Diffs for every provider: comparisons for the diff view, change marks
+//! Diffs for every provider: comparisons for the diff view, VCS change markers
 //! for open documents (the gutter), and provider change actions (Git
 //! staging).
 //!
@@ -395,7 +395,9 @@ impl Ide {
         }
     }
 
-    /// The change marks of an open document, against its provider's base.
+    /// The VCS change markers of an open document, against its provider's
+    /// base. Provider-neutral: [`ide_vcs::diff::Hunk::marker`] says added,
+    /// modified or deleted; the baseline is the provider's.
     /// Asking registers interest: they are kept up to date until the
     /// document closes or [`Ide::vcs_forget_document_changes`].
     pub fn vcs_document_changes(&mut self, doc: DocumentId) -> Option<DocumentChanges> {
@@ -615,7 +617,7 @@ impl Ide {
                     }
                     Err(VcsError::Cancelled) => {}
                     Err(e) => {
-                        log::debug!("no change marks for a document: {e}");
+                        log::debug!("no VCS change markers for a document: {e}");
                         g.base = None;
                         g.base_epoch = Some(epoch);
                         if g.result.take().is_some() {

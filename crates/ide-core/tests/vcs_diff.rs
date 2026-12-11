@@ -215,7 +215,7 @@ fn a_provider_without_actions_gets_marks_and_diffs_through_the_same_path() {
             .contains("no action")
     );
 
-    // Change marks of an open document follow its unsaved edits.
+    // VCS change markers of an open document follow its unsaved edits.
     let doc = f.ide.open_file(&asset).unwrap();
     assert_eq!(f.ide.vcs_document_changes(doc), None);
     f.settle("marks", |ide| ide.vcs_document_changes(doc).is_some());
