@@ -1,0 +1,87 @@
+# Bundled, disabled by default (ADR 0073). Brackets in the colour of their
+# nesting level, from the compiled-in provider in ide-editor-decorations.
+# Data only: no code runs from this file.
+manifest_version = 5
+id = "sorite.rainbow-brackets"
+name = "Rainbow Brackets"
+version = "0.1.0"
+publisher = "sorite"
+description = "Colours brackets by nesting depth, skipping comments and strings, and marks unmatched closing brackets."
+categories = ["editor"]
+tags = ["editor", "appearance"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
+
+# The languages whose comment and string rules the provider knows.
+activation = [
+    "onLanguage:rust",
+    "onLanguage:c",
+    "onLanguage:cpp",
+    "onLanguage:java",
+    "onLanguage:csharp",
+    "onLanguage:javascript",
+    "onLanguage:javascriptreact",
+    "onLanguage:typescript",
+    "onLanguage:typescriptreact",
+    "onLanguage:json",
+    "onLanguage:jsonc",
+    "onLanguage:python",
+]
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
+
+[host]
+api = "^0.1"
+
+[[contributes.capabilities]]
+contract = "sorite.decorations"
+version = 2
+provider = "sorite.rainbow-brackets/brackets"
+
+[[contributes.setting_groups]]
+id = "colours"
+title = "Colours"
+order = 1
+
+[[contributes.setting_groups]]
+id = "pairs"
+title = "Bracket pairs"
+order = 2
+
+[[contributes.settings]]
+id = "colours"
+title = "Nesting colours"
+description = "The six colours, outermost first. Defaults come from the theme."
+group = "colours"
+value = { colour_sequence = { role = "editor.bracketNesting" } }
+
+[[contributes.settings]]
+id = "round"
+title = "Parentheses ( )"
+group = "pairs"
+order = 1
+value = { bool = { default = true } }
+
+[[contributes.settings]]
+id = "square"
+title = "Square brackets [ ]"
+group = "pairs"
+order = 2
+value = { bool = { default = true } }
+
+[[contributes.settings]]
+id = "curly"
+title = "Braces { }"
+group = "pairs"
+order = 3
+value = { bool = { default = true } }
+
+[[contributes.settings]]
+id = "unmatched"
+title = "Mark unmatched brackets"
+description = "Closing brackets with no opening bracket use the error colour."
+value = { bool = { default = true } }

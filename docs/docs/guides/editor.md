@@ -1,0 +1,46 @@
+---
+title: Editor appearance extensions
+---
+
+# Editor appearance extensions
+
+Two bundled extensions colour code by nesting: **Rainbow Brackets** (`sorite.rainbow-brackets`) and **Rainbow Indents** (`sorite.rainbow-indents`). Both are off by default, and each is turned on or off on its own in the Extensions view (`@category:editor` lists them).
+
+## Rainbow Brackets
+
+Brackets take the colour of their nesting level, so matching pairs share a colour. Brackets inside comments and strings are skipped. A closing bracket with no opening bracket is drawn in the error colour.
+
+| Setting | Default | Effect |
+|---|---|---|
+| Nesting colours | the theme's | six colours, outermost first; reorder or change any of them |
+| Parentheses, square brackets, braces | on | which pairs are coloured and counted |
+| Mark unmatched brackets | on | the error colour for unmatched closing brackets |
+
+Supported languages: Rust, C, C++, C#, Java, JavaScript, TypeScript (and their JSX forms), JSON and Python. Other languages keep plain brackets.
+
+:::note[Known limits]
+Brackets are found with each language's comment and string rules, not the full parser. JavaScript regular expression literals and C++ raw strings are read as code, so a bracket inside one can shift the colours after it on that line and below.
+:::
+
+## Rainbow Indents
+
+Indentation guides take the colour of their level. Guides follow the visual column, so spaces, tabs and mixed indentation line up; the tab size is the language's (`[language.<id>] tab_size`). A blank line shows the guides of the line above it.
+
+| Setting | Default | Effect |
+|---|---|---|
+| Nesting colours | the theme's | six colours, outermost first |
+| Highlight the active scope | off | the guide of the block around the caret is drawn as active |
+| Guide style | line | `line` or `band`; per workspace and per language too |
+| Band opacity | 40 % | shown when the style is `band` |
+
+With Rainbow Indents off, the ordinary single-colour guides return if `[editor] indent_guides` is on.
+
+## Colours
+
+The default colours come from the theme's `editor.bracketNesting.1` to `.6` and `editor.indentNesting.1` to `.6` roles. Changing one in the extension's settings stores an appearance override (`[appearance.overrides.colours]`); **Reset** removes the overrides and the theme's colours return. See [Theming](../architecture/theming.md#computed-decorations-and-nesting-roles).
+
+Each extension's settings page shows a live preview on a fixed sample, also while the extension is off.
+
+## Moving from `rainbow_brackets`
+
+The old `[editor] rainbow_brackets = true` turns Rainbow Brackets on the first time Sorite starts with it, unless you already chose to enable or disable the extension. Your choice is kept in `enabled_extensions` or `disabled_extensions` and always wins. Sorite reads the old key but never writes it.
