@@ -1843,6 +1843,7 @@ The debugger view is built once, natively, in the Debugger workspace of the bott
 - Extended CI 48742070590 on `6f35b83` (018 exception): green.
 - Extended CI 48757703553 on the close-out `6d834fe`: real C# (netcoredbg) debugging passed; Rust, C++, Python and the .NET + TypeScript compound passed. Failures, all fixed in this change: `breakpoints.rs` missing from the writers list (`writers.txt`, PF-008), the extension schema lacking NF-R10's `icon`, a Windows-only race in `run_and_debug_pass_the_same_arguments_variables_and_folder_with_secrets_masked` (the folder was removed while the adapter still ran in it), and Maven Central answering the java-debug download with HTTP 429, which skipped the js-debug install and failed the Java and Node.js debug tests (adapter downloads are now cached and retried). Maven and Gradle tests in `java_real` also met 429s. The rerun is recorded below.
 - Amendments: `ide-debug` unit 13 and `sessions` 16, `ide-core` lib `attach` 3, `debug_inspection` 5, `debugger` 4, `run_configs_providers` 10, `run_configs` 15, `breakpoints` 9, `proposals` 10, `ide-schemas` pass; `java_real java_debug_…` against the real 0.53.1: pass (refused as expected). Clippy on the workspace, Windows checks of ide-debug, ide-core and ide-lang-java: clean.
+- Extended CI 48763075208 on the amendments `294210a`: real Node.js debugging through js-debug 1.105.0 in a child session passed, real C# (netcoredbg) passed again, real Java confirmed the 0.53.1 refusal, and lldb-dap, debugpy, Rust, C++, Python, Windows and Linux passed. One failure, on macOS only: `an_adapter_server_is_reached_on_loopback_and_child_sessions_join_it` timed out waiting for a note from the fake adapter. The likely cause: two connections of the fake server appended to its record file at once, and each line took two writes, so lines could splice. The fake now writes each line in one call (fixed with NF-R12); the next extended run confirms it.
 
 ### Limits and deferrals
 
@@ -1867,7 +1868,16 @@ The owner approved the checkpoint subject to green extended CI, accepted ADR 006
 | 4 | Hot reload and hot swap deferred to P2, as optional negotiated provider features | P4-026 | Approved, recorded |
 | 5 | Java and Node.js attach, browser debugging, Python module launch kept on the roadmap | P4-026 | Recorded |
 | 6 | Four live sessions provisional | P4H-010 | Recorded |
-| 7 | Real C# and Node.js results in extended CI; platform verification kept; native Debugger workspace at the agreed point; observed, evaluated and predicted values distinct; no implicit AI control | This ledger, P4-026, P4-041, NF | C# passed in 48757703553; Node.js in the rerun below |
+| 7 | Real C# and Node.js results in extended CI; platform verification kept; native Debugger workspace at the agreed point; observed, evaluated and predicted values distinct; no implicit AI control | This ledger, P4-026, P4-041, NF | C# passed in 48757703553 and 48763075208; Node.js passed in 48763075208 |
+
+## NF-R12 — Multi-caret typing in the core
+
+The native frontend's request NF-R12 (backlog: core typing rules for several carets), done after the 019 approval.
+
+- `ide_text::Document::execute_each_with` runs an editing command at every selection with the single-caret rules, as one transaction and one undo step; `SelectionSet::normalized` merges ranges that share text. `Ide::edit` uses it; `Ide::set_selections` is new, and `move_caret` moves every caret. Design: [text architecture](../architecture/text.md#edits-undo-and-dirty-state).
+- The single-caret path is unchanged: `execute_with` and `execute_each_with` share one planner, and the committed single-caret `typing-vectors.json` still matches.
+- `typing_vectors.rs` checks the core against the WebView editor's 1,650 multi-caret cases (`typing-vectors-multicaret.json`, generated from CodeMirror and `conveniences.ts` on the native frontend branch, never rewritten by the core). 1,548 match exactly. The other 102 are the two deliberate differences in [known limitations](./limitations.md#editing); for the per-caret ones the core's text must also equal running the single-caret command at each caret in turn.
+- Tests: `ide-text` lib 51 (6 new), `ide-core` `replica` 23 (1 new), `semantics` 18, `session` 26, `history` 4, `search` 7, `transactions` 12, `commands` 6, lib 135; `typing_vectors` 2.
 
 ## Final acceptance
 

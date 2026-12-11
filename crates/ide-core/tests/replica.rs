@@ -823,3 +823,58 @@ fn core_edits_clear_secondary_selections_and_bad_ranges_are_refused() {
         .unwrap_err();
     assert!(matches!(err, ReplicaError::Invalid { .. }), "{err:?}");
 }
+
+#[test]
+fn the_core_edit_command_applies_typing_rules_at_every_caret() {
+    use ide_core::text::{EditCommand, Movement, Selection, SelectionSet};
+    let f = fixture(&[("m.rs", b"f\ng\nh\n")]);
+    let (mut ide, id) = open(&f, "m.rs");
+    let carets = |ide: &Ide| {
+        let state = ide.replica_state(id).unwrap();
+        (state.selection, state.secondary)
+    };
+    ide.set_selections(
+        id,
+        SelectionSet::new(
+            Selection::caret(3),
+            vec![
+                Selection::caret(1),
+                Selection::caret(5),
+                Selection::caret(5),
+            ],
+        ),
+    );
+    assert_eq!(
+        carets(&ide),
+        ((3, 3), vec![(1, 1), (5, 5)]),
+        "duplicates merge; the primary keeps its place"
+    );
+    ide.edit(id, EditCommand::Type("(".into()));
+    ide.edit(id, EditCommand::Type("x".into()));
+    assert_eq!(text(&ide, id), "f(x)\ng(x)\nh(x)\n");
+    assert_eq!(carets(&ide), ((8, 8), vec![(3, 3), (13, 13)]));
+    ide.edit(id, EditCommand::Type(")".into()));
+    assert_eq!(
+        text(&ide, id),
+        "f(x)\ng(x)\nh(x)\n",
+        "each caret steps over"
+    );
+    // Every caret moves; undo and redo restore all of them.
+    ide.move_caret(id, Movement::Left, false);
+    assert_eq!(carets(&ide), ((8, 8), vec![(3, 3), (13, 13)]));
+    ide.edit(id, EditCommand::Backspace);
+    assert_eq!(text(&ide, id), "f()\ng()\nh()\n");
+    ide.undo(id);
+    assert_eq!(text(&ide, id), "f(x)\ng(x)\nh(x)\n");
+    assert_eq!(carets(&ide), ((8, 8), vec![(3, 3), (13, 13)]));
+    ide.redo(id);
+    assert_eq!(carets(&ide), ((6, 6), vec![(2, 2), (10, 10)]));
+    // Backspace in the empty pairs removes each pair.
+    ide.edit(id, EditCommand::Backspace);
+    assert_eq!(text(&ide, id), "f\ng\nh\n");
+    // A plain selection replaces them all.
+    ide.set_selection(id, Selection::caret(0));
+    assert_eq!(carets(&ide), ((0, 0), vec![]));
+    ide.edit(id, EditCommand::Type("z".into()));
+    assert_eq!(text(&ide, id), "zf\ng\nh\n");
+}

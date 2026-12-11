@@ -30,8 +30,8 @@ use ide_languages::{
     SyntaxUpdate,
 };
 use ide_text::{
-    AppliedChange, EditCommand, Movement, Revision, SaveMarker, Selection, TextPosition,
-    Utf16Position,
+    AppliedChange, EditCommand, Movement, Revision, SaveMarker, Selection, SelectionSet,
+    TextPosition, Utf16Position,
 };
 
 use crate::background::{Background, BackgroundLimits, Busy, Job, JobId, Outcome};
@@ -1429,7 +1429,9 @@ impl Ide {
         Ok(())
     }
 
-    /// Apply an editing command at the document's selection.
+    /// Apply an editing command at the document's selections: the primary
+    /// and every secondary (multi-cursor), as one undo step. Ranges that
+    /// share text act once, and carets that meet become one.
     pub fn edit(&mut self, id: DocumentId, command: EditCommand) {
         let Some(doc) = self.documents.get_mut(&id) else {
             return;
@@ -1449,11 +1451,18 @@ impl Ide {
             EditCommand::Backspace | EditCommand::DeleteForward | EditCommand::DeleteWordBackward
         );
         let typing = typed.is_some() || deleted;
-        match doc.text.execute_with(&mut selection, command, options) {
+        // Every caret gets the same typing rules, as one undo step.
+        let mut selections = SelectionSet::new(selection, doc.secondary_selections.clone());
+        match doc
+            .text
+            .execute_each_with(&mut selections, command, options)
+        {
             Ok(changes) => {
+                selection = selections.primary;
                 doc.selection = selection;
                 doc.preferred_column = None;
                 self.after_changes(id, &changes);
+                self.set_secondary_selections(id, selections.secondary);
                 if typing {
                     self.semantics_typed(id, typed.as_deref(), deleted);
                 } else {
@@ -1466,6 +1475,8 @@ impl Ide {
         }
     }
 
+    /// Move the caret, and every further caret the same way (they have no
+    /// remembered column of their own); carets that meet become one.
     pub fn move_caret(&mut self, id: DocumentId, movement: Movement, extend: bool) {
         self.caret_moved(id);
         if let Some(doc) = self.documents.get_mut(&id) {
@@ -1474,14 +1485,33 @@ impl Ide {
                 doc.text
                     .move_selection(doc.selection, movement, extend, &mut preferred);
             doc.preferred_column = preferred;
+            if !doc.secondary_selections.is_empty() {
+                let moved = doc
+                    .secondary_selections
+                    .iter()
+                    .map(|s| doc.text.move_selection(*s, movement, extend, &mut None))
+                    .collect();
+                let set = SelectionSet::new(doc.selection, moved).normalized();
+                doc.selection = set.primary;
+                doc.secondary_selections = set.secondary;
+            }
             doc.text.break_undo_group();
         }
     }
 
+    /// Make `selection` the only selection.
     pub fn set_selection(&mut self, id: DocumentId, selection: Selection) {
+        self.set_selections(id, selection.into());
+    }
+
+    /// Set every selection (multi-cursor): ranges are clamped to the text,
+    /// and ranges that share text merge.
+    pub fn set_selections(&mut self, id: DocumentId, selections: SelectionSet) {
         self.caret_moved(id);
         if let Some(doc) = self.documents.get_mut(&id) {
-            doc.selection = selection.clamped(doc.text.len_chars());
+            let set = selections.clamped(doc.text.len_chars()).normalized();
+            doc.selection = set.primary;
+            doc.secondary_selections = set.secondary;
             doc.preferred_column = None;
             doc.text.break_undo_group();
         }
@@ -1491,6 +1521,7 @@ impl Ide {
         self.caret_moved(id);
         if let Some(doc) = self.documents.get_mut(&id) {
             doc.selection = Selection::new(0, doc.text.len_chars());
+            doc.secondary_selections.clear();
         }
     }
 
