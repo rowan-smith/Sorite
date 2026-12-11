@@ -5,7 +5,7 @@ sidebar_label: Native frontend validation
 
 # Native frontend validation
 
-:::info[Checkpoint B (NF-018): stopped for the owner's review]
+:::info[Checkpoint B (NF-018) approved; native run configurations next]
 
 Evidence for the [native frontend migration](./native-frontend-migration.md) ([ADR 0044](../adr/0044-native-workbench-and-editor.md)), queue `next-impl/native-frontend`. Approved as a coordinated parallel track beside Phase 3A Stage B on 2026-12-10. The WebView workbench stays the production default until the owner approves the switch (NF-027). A package is marked done only with the evidence in its section. Performance figures are advisory and never a CI, merge or release gate.
 
@@ -30,7 +30,7 @@ Evidence for the [native frontend migration](./native-frontend-migration.md) ([A
 | NF-015 | Search, problems, inspections, workspace symbols | Done (real window on Linux only; Windows and macOS pending, PV-3) |
 | NF-016 | Terminal and tasks | Done (real window on Linux only; Windows and macOS pending, PV-3) |
 | NF-017 | Debugger and prediction | Done (real window with debugpy on Linux only; Windows and macOS pending, PV-3) |
-| NF-018 | Checkpoint B (daily editing) | Stopped for the owner's review (VM and CI evidence only; pending verification listed) |
+| NF-018 | Checkpoint B (daily editing) | Approved by the owner 2026-12-11 (extended CI green; pending verification listed) |
 | NF-019 to NF-029 | Views, parity, switch, hardening | Pending |
 
 ## Entry format
@@ -1445,7 +1445,7 @@ See the [limitations](./limitations.md#egui-fallback). The dock has no editor fo
 
 ## NF-018: Checkpoint B (daily editing)
 
-**Stopped for the owner's review.** NF-011 to NF-017 were reviewed together, in the unified frame of UI-001 to UI-008. The native application can now be used for daily editing of Rust, Python and C#:
+**Approved by the owner on 2026-12-11** ([decision](#nf-018-owner-decision)). NF-011 to NF-017 were reviewed together, in the unified frame of UI-001 to UI-008. The native application can now be used for daily editing of Rust, Python and C#:
 
 - shell, files, editor, language features, search, problems, terminal, tasks and the debugger;
 - checked by the real-tool acceptance tests in CI, and by hand in a real window under Xvfb (see the dogfooding script below).
@@ -1764,7 +1764,34 @@ They are run artifacts kept for 14 days: no signing, no release. The WebView bui
 
 ### CI results {#nf-018-ci-results}
 
-The extended run with development builds on the checkpoint commit is in progress. Its result and the four native archives' run id are reported in the thread and recorded here.
+- **Extended run [`48861858906`](https://github.com/rowan-smith/Sorite/actions/runs/48861858906) on `cf69f08`: green.** Every job passed: Rust on Linux, Windows and macOS, real toolchains, .NET 10 and 11, the WebView candidate on three systems, licences and the documentation build, plus the development builds.
+- **The first extended run on the checkpoint commit failed** ([`48848370505`](https://github.com/rowan-smith/Sorite/actions/runs/48848370505) on `34594a3`). The C# and Python real-tool acceptance tests timed out opening Locals at their third stop, because the click landed on the transient notification layer. That layer still showed an AI notification from the step before. `cf69f08` makes the test do what a person would: dismiss the transient notification when it lies over the row. The product and the wait for loaded Locals are unchanged. It is the same effect as dogfooding finding 2 above.
+- **Push runs:** [`48848372798`](https://github.com/rowan-smith/Sorite/actions/runs/48848372798) (`34594a3`) and [`48866038132`](https://github.com/rowan-smith/Sorite/actions/runs/48866038132) (`71d87f5`, with the label atlas change below) are green.
+- **Unsigned native development builds from the extended run** on `cf69f08`. They are run artifacts only, kept 14 days, with no signing and no release:
+  - [`sorite-native-experimental-x86_64-unknown-linux-gnu`](https://github.com/rowan-smith/Sorite/actions/runs/48861858906/artifacts/16567921973)
+  - [`sorite-native-experimental-x86_64-pc-windows-msvc`](https://github.com/rowan-smith/Sorite/actions/runs/48861858906/artifacts/16566003680)
+  - [`sorite-native-experimental-aarch64-apple-darwin`](https://github.com/rowan-smith/Sorite/actions/runs/48861858906/artifacts/16565948677)
+  - [`sorite-native-experimental-x86_64-apple-darwin`](https://github.com/rowan-smith/Sorite/actions/runs/48861858906/artifacts/16567107555)
+
+  The WebView builds for the same four targets are in the same run.
+
+### Owner decision, 2026-12-11 {#nf-018-owner-decision}
+
+The owner approved checkpoint B and all six owner decisions, subject to successful extended CI (met above), with these clarifications.
+
+1. **Progression.** Native run configurations come next, then the agreed native adoption of Phase 3 019 to 025, then NF-019 onward. The unified UI architecture and the existing checkpoints stay. The native Extensions view (EM-005, requested by the extension management queue for its EM-006 review) was placed right after native run configurations, because the owner was away. The owner can still move it.
+2. **Memory.** The label atlas optimisation comes before NF-019. Evaluate sharing the glyph atlas and font collection across label sizes first, and use smaller separate atlases only if measurements favour them. Verify memory, cache behaviour, text correctness, scaling, theme changes and latency, record before-and-after figures, and claim no saving until measured. Done: [label atlas](#after-checkpoint-b-label-atlas-owner-decision-2).
+3. **Performance.** The remaining software-rendering overhead is accepted provisionally. The objectives stay. Start-up, typing, split editing, tab switching, large-file opening and terminal responsiveness keep being tracked. Physical-hardware measurements stay outstanding. Later verification includes cold start, active language servers and indexing.
+4. **Native UI handover.** Approved: new Phase 3 views are native only, and the inventory is handed over. The conditions:
+   - workbench models stay toolkit-independent, and the shared UI components are reused;
+   - there is one authoritative inventory, with explicit ownership and coordinated changes;
+   - ownership is agreed before shared frontend components change;
+   - no duplicate implementations, conflicting edits or circular branch dependencies;
+   - the shared-crate request process stays;
+   - the WebView workbench stays frozen and buildable until its disposition is approved.
+5. **Legacy views.** The references list and the find bar are converted in NF-019 or the next suitable editor-adjacent package, with the shared components.
+6. **Verification.** Hardware, high-DPI, accessibility, screen-reader, input-method and platform verification all stay mandatory before NF-027. The mixed-direction wrapping defect is resolved before NF-026. Correctness, security and performance limitations are recorded explicitly.
+7. **Acceptance.** Record the extended CI outcome and the four builds (above). The approval covers progression and experimental dogfooding, not a production release or a switch of the default frontend.
 
 ### Limitations and unverified behaviour
 
