@@ -92,19 +92,27 @@ fn open_from_explorer(h: &mut Harness<'static, AxiomApp>, f: &Fixture, rel: &str
         .into_owned();
     let target = f.root.join(rel);
     // Expand `src` first if needed.
-    if rel.contains('/') && h.query_by_label_contains(&name).is_none() {
-        h.get_by_label_contains("+ src").click();
+    if rel.contains('/')
+        && h.query_by_role_and_label(egui::accesskit::Role::TreeItem, &name)
+            .is_none()
+    {
+        h.get_by_role_and_label(egui::accesskit::Role::TreeItem, "src")
+            .click();
         wait_until(h, "src to list", |_| true);
         frames(h, 5);
     }
     wait_until(h, "the explorer row", |_| true);
     let deadline = Instant::now() + Duration::from_secs(10);
-    while h.query_by_label_contains(&name).is_none() {
+    while h
+        .query_by_role_and_label(egui::accesskit::Role::TreeItem, &name)
+        .is_none()
+    {
         assert!(Instant::now() < deadline, "no explorer row for {name}");
         h.step();
         std::thread::sleep(Duration::from_millis(5));
     }
-    h.get_by_label_contains(&name).click();
+    h.get_by_role_and_label(egui::accesskit::Role::TreeItem, &name)
+        .click();
     wait_until(h, "the file to open", |app| {
         active_path(app).as_deref() == Some(&target)
     });
@@ -217,9 +225,14 @@ fn editing_workflows_through_the_real_ui() {
     assert!(h.state().dialog.is_none());
 
     // Explorer context menu on a folder: create a file in it; it opens.
-    h.get_by_label("− src").click_secondary();
+    h.get_by_role_and_label(egui::accesskit::Role::TreeItem, "src")
+        .click_secondary();
     frames(&mut h, 2);
-    h.get_by_label("New File…").click();
+    // The menu's item (the Explorer's header has a button of that name).
+    h.query_all_by_label("New File…")
+        .last()
+        .expect("the menu item")
+        .click();
     frames(&mut h, 2);
     h.event(egui::Event::Text("lib.rs".into()));
     h.step();
@@ -1888,6 +1901,9 @@ mod editor;
 #[path = "ui_kit.rs"]
 pub(crate) mod kit;
 
+#[path = "explorer_tests.rs"]
+mod explorer;
+
 #[path = "shell_tests.rs"]
 mod shell;
 
@@ -1926,6 +1942,8 @@ fn views_reach_files_only_through_the_core() {
         "ui_tests.rs",
         "editor_tests.rs",
         "acceptance_tests.rs",
+        "shell_tests.rs",
+        "explorer_tests.rs",
         "ui_kit.rs",
     ];
     let problems = check(&src, &skip, ALLOWED);

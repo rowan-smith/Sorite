@@ -11,6 +11,7 @@
 
 pub mod commands;
 pub mod events;
+pub mod explorer;
 pub mod focus;
 pub mod geometry;
 pub mod layouts;

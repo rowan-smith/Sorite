@@ -333,8 +333,9 @@ mod tests {
     fn the_kit_opens_from_the_explorer_and_drags_a_selection() {
         let ws = Workspace::new().settings("").file("notes.md", "one two\n");
         let mut h = ws.open();
-        wait_for_label(&mut h, "  notes.md");
-        click(&mut h, "  notes.md");
+        wait_for_label(&mut h, "notes.md");
+        h.get_by_role_and_label(Role::TreeItem, "notes.md").click();
+        frames(&mut h, 1);
         let file = ws.path("notes.md");
         wait_until(&mut h, "the file to open", |app| {
             active_file(app).as_deref() == Some(file.as_path())

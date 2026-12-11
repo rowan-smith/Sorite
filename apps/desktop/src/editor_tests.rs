@@ -969,7 +969,8 @@ fn a_jump_to_a_location_focuses_the_editor() {
     frames(&mut h, 2);
     assert_eq!(active_text(h.state()), "xone\n");
     // Focus leaves the editor for the explorer row (marked unsaved).
-    h.get_by_label("  doc.txt •").click();
+    h.get_by_role_and_label(Role::TreeItem, "doc.txt, modified")
+        .click();
     frames(&mut h, 2);
     let id = doc_id(&h);
     h.state_mut()
