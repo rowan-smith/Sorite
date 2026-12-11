@@ -302,7 +302,7 @@ While UI-008 waits for the owner, NF-013 may proceed up to the point where it ne
 6. **Experiments page.** Settings ends with an Experiments page for experimental and not-yet-implemented features (U16).
 7. **Open Files view.** Kept: the project tool window has a third view listing the open documents, grouped by project where possible (UI-007).
 
-Still open: The native macOS menu bar still needs the `muda` dependency approval (an NF-011 gap).
+Still open, put to the owner at the [UI-008 checkpoint](./unified-ui-validation.md#ui-008-checkpoint-the-unified-frame) with recommendations: approval of the frame, acceptance of ADR 0062 and the `muda` dependency for the native macOS menu bar (an NF-011 gap).
 
 ## Evidence
 

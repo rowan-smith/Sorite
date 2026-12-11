@@ -250,6 +250,8 @@ fn local_history_compares_and_restores_through_review() {
     let mut h = opened(&ws);
     let file = ws.path("notes.md");
     h.state_mut().open_file(&file);
+    // Opening reads the file in the background: wait for its tab.
+    wait_until(&mut h, "notes.md to open", |app| app.active().is_some());
     h.state_mut().show_view("history");
     frames(&mut h, 3);
     h.get_by_label("Copies stay on this computer, in a private folder, and are never uploaded.");

@@ -8,7 +8,7 @@ Evidence for the [unified UI integration](./unified-ui.md) queue (`next-impl/uni
 
 :::info[Status]
 
-UI-001 to UI-007 are done. UI-008, the checkpoint, follows; the queue stops there for the owner's review.
+UI-001 to UI-008 are done. The queue is stopped at the UI-008 checkpoint for the owner's review: view packages other than NF-013 wait for it.
 
 :::
 
@@ -18,10 +18,10 @@ Rows here are added when a package cannot verify something on real hardware, wit
 
 | Id | What | Why not verified here | Evidence so far | How to verify | Cleared by |
 |---|---|---|---|---|---|
-| UV-2 | The UI-004 shell in a real window on Windows and macOS (bars, collapse, small windows, layout kept) | Only Linux under Xvfb here; CI runs the kittest suite on the three systems but not a real window | Linux Xvfb screenshots (see UI-004); kittest on three systems in CI | Open the app on each system, walk the bars by keyboard and pointer, shrink the window | UI-008 (real-window check in the deep tier) |
-| UV-3 | The UI-005 toolbar, Search Everywhere and branch operations in a real window on Windows and macOS, and the macOS key titles (⌘) in menus and tooltips | Only Linux under Xvfb here | Linux Xvfb screenshots (see UI-005); kittest on three systems in CI | Open the app on each system, use every toolbar item by keyboard and pointer, rebind a key | UI-008 (real-window check in the deep tier) |
-| UV-4 | The UI-006 notification centre, transient notifications and their screen-reader announcements in a real window on Windows and macOS, and with a real screen reader on each system | Only Linux under Xvfb here; live regions are checked in the accessibility tree, not heard | Linux Xvfb screenshots (see UI-006); kittest on three systems in CI | Run a task and a failing build on each system with NVDA, Narrator, VoiceOver and Orca; check errors interrupt and results wait | UI-008 (real window), NF-027 (screen readers, with PV-5) |
-| UV-5 | The UI-007 Project tool window (three views, Follow Active File, Open Files, breadcrumbs) and the restyled editor tabs in a real window on Windows and macOS, and the project view against real multi-project repositories of each ecosystem | Only Linux under Xvfb here, with small fixtures | Linux Xvfb screenshots (see UI-007); kittest on three systems in CI; fixtures for Rust, .NET, Java, JavaScript and C++ | Open a real repository of each ecosystem on each system; switch views, follow files, use the rows by keyboard and pointer | UI-008 (real window), NF-027 (repositories on physical machines) |
+| UV-2 | The UI-004 shell in a real window on Windows and macOS (bars, collapse, small windows, layout kept) | Only Linux under Xvfb here; CI runs the kittest suite on the three systems but not a real window | Linux Xvfb screenshots (see UI-004); kittest on three systems in CI | Open the app on each system, walk the bars by keyboard and pointer, shrink the window | NF-027 (a real-window walk-through on each system; still open after UI-008, see [its section](#ui-008-checkpoint-the-unified-frame)) |
+| UV-3 | The UI-005 toolbar, Search Everywhere and branch operations in a real window on Windows and macOS, and the macOS key titles (⌘) in menus and tooltips | Only Linux under Xvfb here | Linux Xvfb screenshots (see UI-005); kittest on three systems in CI | Open the app on each system, use every toolbar item by keyboard and pointer, rebind a key | NF-027 (a real-window walk-through on each system; still open after UI-008, see [its section](#ui-008-checkpoint-the-unified-frame)) |
+| UV-4 | The UI-006 notification centre, transient notifications and their screen-reader announcements in a real window on Windows and macOS, and with a real screen reader on each system | Only Linux under Xvfb here; live regions are checked in the accessibility tree, not heard | Linux Xvfb screenshots (see UI-006); kittest on three systems in CI | Run a task and a failing build on each system with NVDA, Narrator, VoiceOver and Orca; check errors interrupt and results wait | NF-027 (real window and screen readers, with PV-5; still open after UI-008) |
+| UV-5 | The UI-007 Project tool window (three views, Follow Active File, Open Files, breadcrumbs) and the restyled editor tabs in a real window on Windows and macOS, and the project view against real multi-project repositories of each ecosystem | Only Linux under Xvfb here, with small fixtures | Linux Xvfb screenshots (see UI-007); kittest on three systems in CI; fixtures for Rust, .NET, Java, JavaScript and C++ | Open a real repository of each ecosystem on each system; switch views, follow files, use the rows by keyboard and pointer | NF-027 (real window and real repositories; still open after UI-008) |
 | UV-1 | The UI-001 baseline on physical machines of the three systems, cold start included | No physical hardware; cold start needs the page cache dropped, which this container cannot do | VM figures below (warm start only) | The [measurement kit](../development/native-benchmarks.md#native-application-and-the-measurement-kit) with `--machine physical` on each system, after a reboot for cold start | NF-027 (with PV-2) |
 
 ## UI-001: Audit, feature inventory and baseline measurements
@@ -513,3 +513,141 @@ The other U20 measures (start, idle, typing, panel switching) are not affected b
 - The breadcrumbs name places, not symbols; symbol crumbs come with NF-014's document symbols.
 - A narrow Project tool window keeps Collapse All and Reveal Active File in its menu only.
 
+
+## UI-008: Checkpoint, the unified frame {#ui-008-checkpoint-the-unified-frame}
+
+The foundation queue's stop for the owner: tokens, components, shell, toolbar, notifications and the retrofitted views running together, compared with the prototype and with the [UI-001 baseline](#ui-001-baseline). No new functionality.
+
+### Changed files
+
+- `crates/ide-workbench/src/model/explorer.rs` (`ef6967a`, the one product change, a fix found by this checkpoint's measurements; below).
+- `apps/desktop/src/explorer_tests.rs`: the Local History test waits for the file's tab (a race seen once on the Windows runner; below).
+- `crates/ide-process/tests/outbound.rs` (`7f7572d`, the Phase 3 owner's fix `ed814e3` for the Windows outbound test reset, taken so this checkpoint's extended run can be green; their branch carries the same change).
+- `docs/docs/roadmap/data/unified-ui-ui008-kit.json` (new, raw measurements), this section, the pending verification rows above, [unified UI plan](./unified-ui.md) (open decisions), the queue's task file and README line (removed).
+
+### Review of UI-001 to UI-007
+
+| Package | Commits | What it delivered | Found at review |
+|---|---|---|---|
+| UI-001 | `9f4bff6`, `27e2c0e` | Inventory generated from the registries with a coverage test, audit, baseline of both applications, proposed ADR 0062, `panels` and `search` workloads | Nothing open |
+| UI-002 | `02d44c1` | Tokens (Sorite Dark and Light), contrast checks, the prototype's icons | Nothing open |
+| UI-003 | `c3a1b56` | Shared components and interaction rules (buttons, lists, trees, menus, dialogs, empty, loading and error states) | Nothing open |
+| UI-004 | `843014a` (fix `20fa9d0`) | Two activity bars, unified tool windows and bottom dock, minimal status bar | Fixed in package: a squeezed Project window lost width to its folder name |
+| UI-005 | `c2b639d`, `1db782c` (fixes `3b611bb`, `2b2d5d6`) | Toolbar, application menu from the registry, Search Everywhere, branch selector, run controls, editable key map | Fixed in package: a fresh folder showed "No run targets" until discovery was started elsewhere; macOS key symbols needed a font |
+| UI-006 | `b30117a`, `5fd0720` | Notification centre and transient notifications on the core's notification service (NF-R8), shared progress | Nothing open |
+| UI-007 | `339662d`, `b7c1792`, `b0811d3` (fixes `0859882`, `a6cb1da`) | Project tool window (focused project, all files, open files), Follow Active File, editor tabs and breadcrumbs, bottom dock header | **Performance regression, fixed here** (`ef6967a`, below) |
+
+Code changed since the UI-001 baseline in `apps/desktop` and `crates/ide-workbench`: 65 files, 13,661 lines added, 1,191 removed. Shared crates were changed only through the agreed requests NF-R6 to NF-R9, landed by the Phase 3 owner.
+
+### The regression and its fix
+
+The first measurement of this checkpoint (release build of `b0811d3`, `data` not kept: superseded) showed typing in a large file at p50 10.7 ms (baseline 8.7), opening 50 files at p50 20.0 ms (18.5), switching tabs at p50 8.9 ms (8.1) and start-up to the first frame at 168.5 ms (157). Cause: to decide whether the Project and Open Files views were stale, `Explorer::refresh_with` cloned the core's whole project discovery report every frame. It now compares a 64-bit fingerprint of the state, ids, roots, languages, providers and targets (`projects_fingerprint`, `ef6967a`); the views still rebuild on every change to what they show (`project_views.rs`, 7 tests, and the desktop tests pass). The table below is the release build after the fix.
+
+### Measurements (U20)
+
+**Conditions.** As the [UI-001 baseline](#ui-001-baseline): the same virtual machine, 4 vCPU (Xeon 2.1 GHz), 15.7 GiB, Linux 6.18, Xvfb 1920 × 1080 at scale 1, llvmpipe (software rendering), native application release build from `7f7572d` in `target/perf` with glow, the mesh presenter and a steady caret. Warm start only (UV-1). Native only: the WebView workbench is frozen and unchanged since the baseline, so it was not measured again. Command: `xvfb-run -a -s "-screen 0 1920x1080x24" python3 tools/native-frontend/kit.py run --native target/perf/release/axiom --tools target/perf/release --machine virtual --runs 3 --workloads open50,tabs,scroll,large,longline,split,multiselect,idle,terminal,panels,search`. Raw file: `data/unified-ui-ui008-kit.json`. Medians of 3 runs. Advisory; a virtual machine, not hardware.
+
+| Measurement | Boundary | UI-001 baseline | UI-008 |
+|---|---|---|---|
+| Key to changed pixels, 100 KB Rust (100 keys) | Outside the process (X11) | p50 11.3 ms, p95 14.1 ms | p50 10.5 ms, p95 12.9 ms |
+| First pixels after spawn | Outside the process (X11) | 130 ms (text 150 ms) | 112 ms (text 133 ms) |
+| Start-up, warm, to first frame presented | App's own mark | 157 ms | 153.9 ms (runs: 126.6, 156.9, 153.9) |
+| Idle memory, whole tree, after 12 s | Process tree (PSS) | 119.9 MiB, 1 process | 124.9 MiB, 1 process (127,896 KiB) |
+| `open50` per open | Steps | p50 18.5 ms, p95 22.7 ms; PSS 143.0 MiB | p50 17.1 ms, p95 20.4 ms; PSS 148.4 MiB |
+| `tabs` switch | Steps | p50 8.1 ms, p95 9.6 ms | p50 7.7 ms, p95 9.7 ms |
+| `scroll` page | Steps | p50 9.2 ms, p95 10.8 ms | p50 9.1 ms, p95 11.0 ms |
+| `large` open / typing | Steps | 63.9 ms / p50 8.7 ms, p95 10.8 ms | 65.5 ms / p50 8.6 ms, p95 10.9 ms |
+| `longline` open / typing | Steps | 28.6 ms / p50 15.8 ms, p95 17.2 ms | 26.8 ms / p50 15.2 ms, p95 17.2 ms |
+| `split`, typing in both panes | Steps | p50 11.1 ms, p95 13.0 ms; PSS 162.6 MiB | p50 10.0 ms, p95 12.5 ms; PSS 167.7 MiB |
+| `multiselect`, 10 carets | Steps | p50 9.6 ms, p95 13.4 ms | p50 9.6 ms, p95 12.8 ms |
+| `terminal` flood | Steps | 263.5 ms | 252.4 ms |
+| `idle`, 10 s window | CPU from `/proc` | 0.16 CPU s; PSS 122.1 MiB | 0.13 CPU s; PSS 127.1 MiB |
+| `panels`, show a tool window (80) | Steps | p50 7.6 ms, p95 9.1 ms; PSS 123.5 MiB | p50 6.5 ms, p95 8.0 ms; PSS 128.0 MiB |
+| `search`, workspace text search | Steps | p50 20.4 ms, p95 23.8 ms | p50 18.2 ms, p95 21.2 ms |
+
+**Reading.** Every timing is at or under the baseline within the run-to-run spread of this machine. Memory is about 5 MiB higher once the application has been open a few seconds (idle 124.9 against 119.9 MiB, and 4 to 6 MiB on each workload's peak). At the start of each workload, a second after launch, the process holds 119.4 to 120.0 MiB, the baseline's idle figure; the extra appears after start-up. The likely cause, not proven by an allocation profile: since UI-005 the toolbar starts project discovery and reads the repository's branch and status for the workspace as soon as it opens (before, that waited for a view that needed it), and UI-002's icon cache and UI-006's notification store are filled once. It stays well inside the 150 MiB idle objective. An allocation profile at NF-018 (checkpoint B) attributes it.
+
+Not measured here: cold start (UV-1), total memory with language servers (the kit's workloads start none), CPU while a language server indexes, and a notification load (UI-006 said this checkpoint would add one; it was not added: the kittest figure in UI-006 stands, and the workload moves to NF-018).
+
+### Beside the prototype
+
+Real window, Linux under Xvfb, release build, a small Cargo project with `src/main.rs` open, at 1600 × 1000 logical pixels, scales 1 and 2, Sorite Dark and Sorite Light. The prototype rendered by Chromium (Playwright) at the same size and scales. Files (shared with the owner in the thread): `/mnt/project-files/unified-ui/ui-008-side-by-side-dark.png`, `ui-008-side-by-side-light.png` (prototype left, application right, scale 1), `ui-008-app-dark-x2.png`, `ui-008-app-light-x2.png`, and the prototype's shell, notifications, search and dock in both themes and scales in `ui-008-prototype/`. Earlier packages' screenshots of the notification centre, Search Everywhere, the toolbar menus and the Project tool window's views are in the same folder (`ui-005-*`, `ui-006-*`, `ui-007-*`).
+
+Deviations, deliberate (with the reason):
+
+| Surface | Prototype | Application | Reason |
+|---|---|---|---|
+| Right bar | Database, notifications | AI, notifications | Owner decision 2 (no Database entry before P4-028); the AI tool window is a real feature placed on the right bar by the [placement table](./unified-ui.md#where-each-tool-lives) |
+| Search field | "Search everywhere", Ctrl K | "Search", Ctrl+Shift+A | Key titles come from the editable key map (owner decision of 2026-12-11), whose default for Search Everywhere is Ctrl+Shift+A |
+| Run selector | A bordered "Development" run configuration | A run target ("cargo run --bin demo") | Run configurations are Phase 3 018 (ADR 0063), adopted natively after NF-018 by the owner's decision |
+| Project tool window toolbar | Two buttons and a menu | Three view buttons, Follow Active File, a menu | Owner decision 7 (the Open Files view); every command is also in the menu |
+| Selected row | Filled row | Filled row and a focus outline | U21: visible keyboard focus |
+| Left bar, bottom | Terminal, Problems, Debug, Run | Problems, Debug, Tasks, Terminal | No Run tool window yet (018 and NF-015); Tasks is the real tool today |
+| Status bar | Trusted, Index ready, cursor, encoding, language | Trusted, sharing, Git, cursor, language, language server, indentation, encoding, line ends | No indexing service (Experiments page); the other items are real core status items |
+| Editor gutter | Breakpoint column always shown, "No errors" badge | Line numbers; breakpoints and diagnostics as the debugger and language server report them | NF-013 (gutter marks) and NF-016 (problems summary) |
+
+Deviations not yet matched (polish, no reason other than not done):
+
+| Surface | Prototype | Application |
+|---|---|---|
+| Top bar | Mark and "Sorite" wordmark | Mark only |
+| Tool window title | "Project", title case, bold | "PROJECT", small capitals |
+| Run and Debug buttons | Green icons | Neutral icons |
+| Files in the tree and on tabs | A file-type icon (C#, JSON, …) | No file-type icon |
+| Tabs | Separated, with a file-type icon | Flush, text only |
+| Breadcrumbs | Smaller, muted | Body size, with place icons |
+| Status bar | No branch (the [plan](./unified-ui.md) keeps it minimal) | The core's Git item ("Git master · 4 changed") repeats the toolbar's branch |
+
+### Inventory status
+
+196 entries: **139 working, 26 partial, 31 missing** (UI-001: 176 entries, 117, 28, 31; 20 entries were registered since). Every partial or missing line names its package ([inventory](./unified-ui-inventory.md)): NF-019 version control (15 missing, 1 partial), NF-013 editor commands (5, 1), NF-014 outline, sticky scroll and schemas (5, 2), NF-021 Markdown preview (3 missing), NF-022 contributed views (1, 1), NF-023 Development Environment (2, 2); partial only: NF-015 (4), NF-016 (4), NF-017 (2), NF-020 (3, and one with NF-024), NF-024 (1), Phase 3 018 (1), UI-003 with NF-024 (1), UI-004 (1), UI-004 with UI-005 (1). Planned controls without a service are absent and listed on the Experiments page draft (UI-001).
+
+### Security and correctness
+
+- **No control bypasses the core.** Toolbar buttons, the application menu, context menus, shortcuts and Search Everywhere run registered commands through `execute_command_in`, which applies the access classes (ADR 0053); the UI packages added no command handler of their own outside the registry. The access-class fixture (`ide-core/tests/fixtures/access-classes.txt`) was not changed by any UI package.
+- **Trust and approval stay in the core.** The trust item and prompts read the core's state; themes reach colours only through tokens (`views_use_tokens_only`).
+- **Bounds.** Notifications 500 in the centre and in the core; breadcrumbs 8; layout options 32 entries of at most 64 bytes (core-enforced); the explorer's rows are virtualised (1,000,200 rows measured in UI-007); Search Everywhere's results 50 a category and 8 a category in All, queries 512 bytes (`palette.rs`).
+- **Logical rows never reach the disk.** Project, target, group and open-document rows have keys outside the file system (`Key::is_logical`); `to_local` returns nothing for them, so no file operation can resolve them to a path (`project_views.rs` asserts it for a project row of each ecosystem; the other kinds share the key form).
+- **Correctness carried.** No critical correctness, security or data-loss issue is known in UI-001 to UI-007. Still open from before: the NF-002 bidi wrapping defect (5 of 300 seeds), deferred by the owner to before NF-026.
+
+### CI
+
+Extended run on `7f7572d`, this checkpoint's code: see [CI results](#ui-008-ci-results). Earlier extended runs in this queue: `48722343835` on `2b2d5d6` (macOS key map test, fixed `0859882`), `48729425111` on `b0811d3` (macOS key map test again, fixed `a6cb1da`; Windows `ide-process` outbound reset, fixed by the Phase 3 owner at `ed814e3`).
+
+### Local checks
+
+`cargo fmt --all` clean; `cargo clippy -q -p ide-workbench -p axiom-desktop --all-targets -- -D warnings` clean; `cargo test -q -p ide-workbench` all pass; `xvfb-run -a cargo test -q -p axiom-desktop` 117 passed, 4 ignored; `cargo test -q -p ide-process --features outbound --test outbound` 7 passed. Linux VM, rustc 1.97.0.
+
+### Interim report (U24)
+
+- **Summary of UI changes.** The native workbench now has Sorite Dark and Light from tokens, the prototype's icons, shared components, two activity bars with unified tool windows and a bottom dock, a toolbar with the application menu, Search Everywhere, branch selector and run controls, an editable key map, a notification centre with transient notifications and shared progress, and the Project tool window with three views, Follow Active File, restyled editor tabs and breadcrumbs.
+- **Features integrated.** 139 of 196 inventory entries are reached natively from the model or the core.
+- **Incomplete or unavailable.** 26 partial (drawn by older egui views) and 31 missing, each with its package (above); planned controls without a service are absent and listed on the Experiments page draft.
+- **Architectural changes and their justification.** ADR 0062 (proposed): the prototype is the visual reference, the native workbench the only target, delivery is progressive under the eleven rules. Shell state lives in `ide-workbench` (ADR 0044); shared-crate changes came as NF-R6 to NF-R9 (key map defaults, key map checks, notification store, layout options), each agreed with and landed by the core's owner.
+- **Removed or consolidated.** The hand-written native menu list (UI-005: the application menu comes from the registry); the native app's own notice list and Workbench channel (UI-006: one notification service); the Explorer header's own buttons (UI-007: the Project tool window's toolbar and menu).
+- **Test results.** Local above; CI below. New suites in this queue: `ui_inventory`, `design_tokens`, `project_views` in `ide-workbench`; `components_tests`, `notifications_tests`, `project_window_tests` and the extended `shell_tests` in the desktop application.
+- **Before and after measurements.** The table above.
+- **Remaining defects and follow-up.** The polish deviations above; ~5 MiB idle memory to attribute (NF-018); a notification load workload (NF-018); UV-1 to UV-5; the NF-002 wrapping defect (before NF-026).
+
+### Owner decisions needed
+
+| | Decision | Recommendation |
+|---|---|---|
+| A | Approve the frame, or list changes | Approve. Do the seven polish deviations above as `ui(fix)` commits before NF-013 continues (wordmark, title case, coloured Run and Debug, file-type icons registered by language modules, tab separators, breadcrumb size, the Git status item hidden by default): each is small and would otherwise be copied by every later view |
+| B | Accept ADR 0062 (proposed at UI-001) | Accept as written |
+| C | Run configurations in the toolbar | Already settled: the owner accepted Phase 3 018 (ADR 0063, with amendments) and placed its native configuration editor and toolbar after UI-008 and NF-018. Until then the run selector shows run targets, as today |
+| D | Approve the `muda` dependency for the native macOS menu bar (NF-011 gap) | Approve for macOS only. MIT or Apache-2.0, maintained by the Tauri project, already shipped in the WebView production build (`apps/desktop-web/src-tauri`, muda 0.22.2); without it the macOS application has an in-window menu only |
+
+### CI results {#ui-008-ci-results}
+
+- **Extended run `48736059013` on `7f7572d`: green on Linux, macOS and Windows**, real toolchains included. The Windows Rust job failed once: `local_history_compares_and_restores_through_review` looked for the Local History view three frames after asking to open a file, and on the Windows runner the background read had not finished (the view said "Open a file to see its history."). It passed on the re-run of that job. The test now waits for the file's tab before it looks (the same wait the other desktop tests use); this is a test race, not a product defect, and nothing is weakened.
+- **Push run `48736060424` on `7f7572d`: green**, with the unsigned native dev builds for the four targets (run artefacts only, 14 days, no signing): `sorite-native-experimental-x86_64-unknown-linux-gnu`, `-x86_64-pc-windows-msvc`, `-aarch64-apple-darwin`, `-x86_64-apple-darwin`. WebView dev builds for the same targets are in the same run.
+
+### Dev builds
+
+The four native archives above are built from the checkpoint's code; `ui(008)` adds the test wait and docs only.
+
+### Pending verification and limitations
+
+- UV-1 to UV-5 stay open (rows above): no real-window walk-through on Windows or macOS was possible here; CI's accessibility-tree check does start the application in a real window on all three systems, which is evidence that it opens and its editor is reachable, not of the shell's behaviour.
+- All figures are from one virtual machine with software rendering; they are not hardware results.

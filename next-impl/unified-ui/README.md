@@ -27,5 +27,4 @@ This directory holds the **foundation and retrofit** packages UI-001 to UI-008. 
 
 ## Order
 
-- 008 — Checkpoint: the unified frame (`008-checkpoint-unified-frame.md`)
-  - **Checkpoint: stop for owner review.** Visual direction, shared components, shell and toolbar confirmed before more views are built on them.
+All packages are done; the queue is stopped at the UI-008 checkpoint for the owner's review ([ledger](/docs/docs/roadmap/unified-ui-validation.md#ui-008-checkpoint-the-unified-frame)).
