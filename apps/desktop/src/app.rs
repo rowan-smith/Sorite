@@ -263,6 +263,9 @@ impl AxiomApp {
         for err in ide_workbench::model::shell::register_commands(&mut ide) {
             log::error!("shell command not registered: {err}");
         }
+        // Overrides naming no command, once every command is registered
+        // (NF-R7).
+        ide.check_keybindings();
         let mut app = Self {
             ide,
             shell: Shell::new(layouts),
