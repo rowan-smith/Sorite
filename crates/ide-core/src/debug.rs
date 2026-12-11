@@ -26,9 +26,10 @@ pub use crate::breakpoints::BreakpointEntry;
 use ide_debug::{AdapterCommand, LaunchSpec, RequestKind, SessionEvent};
 pub use ide_debug::{
     Breakpoint, BreakpointOptions, Children, ConsoleLine, DataAccess, DataBreakpoint,
-    ExceptionInfo, Frame, FrameHint, FunctionBreakpoint, FunctionBreakpointStatus,
-    Limits as DebugLimits, LoadedSource, ProcessInfo, Scope, Session as DebugSession, SessionState,
-    SourceText, StopInfo, StopSnapshot, Thread, Variable, Watch, WatchResult,
+    DisassemblyState, DisassemblyView, ExceptionInfo, Frame, FrameHint, FunctionBreakpoint,
+    FunctionBreakpointStatus, Instruction, InstructionStep, Limits as DebugLimits, LoadedSource,
+    MemoryState, MemoryView, ProcessInfo, Scope, Session as DebugSession, SessionState, SourceText,
+    StopInfo, StopSnapshot, Thread, Variable, Watch, WatchResult,
 };
 use ide_languages::provider::{DebugRequest, LaunchPlan, ProviderRole};
 use ide_process::{Owner, Supervisor};
@@ -977,6 +978,37 @@ impl Ide {
     /// decompiled code); read it with `debug_session()?.source_text(r)`.
     pub fn debug_load_source(&mut self, reference: i64) -> Result<(), String> {
         self.with_session(|s| s.load_source(reference))
+    }
+
+    /// Read the focused session's memory (native code, read-only, at most
+    /// `ide_debug::MAX_MEMORY_READ` bytes); see `debug_session()?.memory()`.
+    pub fn debug_read_memory(
+        &mut self,
+        reference: &str,
+        offset: i64,
+        count: u64,
+    ) -> Result<(), String> {
+        self.with_session(|s| s.read_memory(reference, offset, count))
+    }
+
+    /// Disassemble from a frame's instruction pointer; see
+    /// `debug_session()?.disassembly()`.
+    pub fn debug_disassemble(
+        &mut self,
+        reference: &str,
+        instruction_offset: i64,
+        count: u64,
+    ) -> Result<(), String> {
+        self.with_session(|s| s.disassemble(reference, instruction_offset, count))
+    }
+
+    /// Step one machine instruction.
+    pub fn debug_step_instruction(&mut self, step: InstructionStep) -> Result<(), String> {
+        self.with_session(|s| s.step_instruction(step))?;
+        self.clear_position();
+        self.prediction
+            .invalidate(super::prediction::PredictionView::Hidden);
+        Ok(())
     }
 
     /// End the focused session (the program too; an attached process is

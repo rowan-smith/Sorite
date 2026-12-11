@@ -7,6 +7,7 @@
 
 pub mod breakpoints;
 pub mod connection;
+pub mod native;
 pub mod protocol;
 pub mod session;
 
@@ -15,6 +16,10 @@ pub use breakpoints::{
     InitialBreakpoints, SourceBreakpoint,
 };
 pub use connection::AdapterCommand;
+pub use native::{
+    DisassemblyState, DisassemblyView, Instruction, InstructionStep, MAX_INSTRUCTIONS,
+    MAX_MEMORY_READ, MemoryState, MemoryView,
+};
 pub use session::{
     Breakpoint, Capabilities, Children, ConsoleLine, ExceptionInfo, Frame, FrameHint, LaunchSpec,
     Limits, LoadedSource, ObservedValue, ProcessInfo, Provenance, RequestKind, Scope, Session,

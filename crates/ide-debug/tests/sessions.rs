@@ -738,3 +738,133 @@ fn loaded_sources_follow_events_and_sources_are_bounded() {
     session.stop();
     pump(&mut session, "the end", |s| !s.state().is_live());
 }
+
+#[test]
+fn registers_memory_and_disassembly_are_read_only_bounded_and_of_one_stop() {
+    use ide_debug::{
+        DisassemblyState, InstructionStep, MAX_INSTRUCTIONS, MAX_MEMORY_READ, MemoryState,
+    };
+    let f = fixture(PROGRAM);
+    let mut session = f.start(&["--native"], Limits::default(), &[2]).unwrap();
+    pump(&mut session, "the stop", |s| {
+        stopped_at(s, 2) && s.scopes().len() == 3
+    });
+    let registers = session.scopes().iter().find(|s| s.registers).unwrap();
+    assert_eq!(registers.name, "Registers");
+    let reference = registers.reference;
+    session.expand(reference).unwrap();
+    session.expand(100).unwrap();
+    pump(&mut session, "registers and locals", |s| {
+        matches!(s.children(reference), Some(Children::Loaded { .. }))
+            && matches!(s.children(100), Some(Children::Loaded { .. }))
+    });
+    let Some(Children::Loaded { items, .. }) = session.children(100) else {
+        unreachable!()
+    };
+    let memory = items
+        .iter()
+        .find(|v| v.name == "obj")
+        .unwrap()
+        .memory_reference
+        .clone();
+    assert_eq!(memory.as_deref(), Some("0x2000"));
+
+    // Memory: what was asked for, with the unreadable rest counted.
+    session.read_memory("0x2000", 60, 8).unwrap();
+    pump(&mut session, "the memory", |s| {
+        matches!(
+            s.memory().map(|m| &m.state),
+            Some(MemoryState::Loaded { .. })
+        )
+    });
+    assert_eq!(
+        session.memory().unwrap().state,
+        MemoryState::Loaded {
+            address: "0x203c".into(),
+            bytes: vec![60, 61, 62, 63],
+            unreadable: 4
+        }
+    );
+    session.read_memory("0x9999", 0, 4).unwrap();
+    pump(&mut session, "the refusal", |s| {
+        matches!(s.memory().map(|m| &m.state), Some(MemoryState::Failed(_)))
+    });
+    assert!(session.read_memory("0x2000", 0, 0).is_err());
+    assert!(
+        session
+            .read_memory("0x2000", 0, MAX_MEMORY_READ + 1)
+            .is_err()
+    );
+    assert!(session.read_memory("", 0, 4).is_err());
+
+    // Disassembly with the source carried forward for a mixed view.
+    let pointer = session.frames()[0].instruction_pointer.clone().unwrap();
+    session.disassemble(&pointer, 0, 4).unwrap();
+    pump(&mut session, "the disassembly", |s| {
+        matches!(
+            s.disassembly().map(|d| &d.state),
+            Some(DisassemblyState::Loaded(_))
+        )
+    });
+    let Some(DisassemblyState::Loaded(instructions)) =
+        session.disassembly().map(|d| d.state.clone())
+    else {
+        unreachable!()
+    };
+    assert_eq!(instructions.len(), 4);
+    assert_eq!(instructions[1].address, "0x1004");
+    assert_eq!(instructions[1].path.as_deref(), Some(f.program.as_path()));
+    assert_eq!(
+        instructions
+            .iter()
+            .map(|i| i.line.unwrap())
+            .collect::<Vec<_>>(),
+        [1, 1, 2, 2]
+    );
+    assert!(
+        session
+            .disassemble(&pointer, 0, MAX_INSTRUCTIONS + 1)
+            .is_err()
+    );
+
+    // Nothing is ever written to the debuggee.
+    assert!(!f.commands().iter().any(|c| c == "writeMemory"));
+
+    // Instruction steps; what was read belonged to the old stop.
+    session.step_instruction(InstructionStep::Over).unwrap();
+    assert!(session.memory().is_none() && session.disassembly().is_none());
+    pump(&mut session, "the step", |s| stopped_at(s, 3));
+    assert!(f.notes().contains(&"STEP next instruction".to_owned()));
+    session.stop();
+    pump(&mut session, "the end", |s| !s.state().is_live());
+
+    // An answer longer than asked for is refused, not kept.
+    let f = fixture(PROGRAM);
+    let mut session = f
+        .start(&["--native", "--overread"], Limits::default(), &[2])
+        .unwrap();
+    pump(&mut session, "the stop", |s| stopped_at(s, 2));
+    session.read_memory("0x2000", 0, 4).unwrap();
+    pump(
+        &mut session,
+        "the refusal",
+        |s| matches!(s.memory().map(|m| &m.state), Some(MemoryState::Failed(e)) if e.contains("more memory")),
+    );
+    session.stop();
+    pump(&mut session, "the end", |s| !s.state().is_live());
+
+    // A debugger without native support says so.
+    let f = fixture(PROGRAM);
+    let mut session = f.start(&[], Limits::default(), &[2]).unwrap();
+    pump(&mut session, "the stop", |s| stopped_at(s, 2));
+    assert!(session.scopes().iter().all(|s| !s.registers));
+    for err in [
+        session.read_memory("0x2000", 0, 4).unwrap_err(),
+        session.disassemble("0x1000", 0, 4).unwrap_err(),
+        session.step_instruction(InstructionStep::Into).unwrap_err(),
+    ] {
+        assert!(err.to_string().starts_with("this debugger cannot"), "{err}");
+    }
+    session.stop();
+    pump(&mut session, "the end", |s| !s.state().is_live());
+}

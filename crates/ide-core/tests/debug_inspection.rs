@@ -172,3 +172,27 @@ fn threads_console_and_sources_of_the_focused_session() {
         ide.debug_session().is_none_or(|s| !s.state().is_live())
     });
 }
+
+#[test]
+fn memory_disassembly_and_instruction_steps_of_native_code() {
+    use ide_core::debug::{DisassemblyState, InstructionStep, MemoryState};
+    let mut f = fixture("a = 1\nb = 2\nc = 3\n");
+    f.ide.toggle_breakpoint(&f.program, 2).unwrap();
+    let plan = plan(&f, &["--native"]);
+    f.ide.start_debugging(plan, "fake").unwrap();
+    assert_eq!(next_stop(&mut f.ide).map(|s| s.0), Some(2));
+    f.ide.debug_read_memory("0x2000", 0, 2).unwrap();
+    f.ide.debug_disassemble("0x1000", 0, 2).unwrap();
+    poll_until(&mut f.ide, "memory and code", |ide| {
+        let s = ide.debug_session().unwrap();
+        matches!(s.memory().map(|m| &m.state), Some(MemoryState::Loaded { bytes, .. }) if bytes == &[0, 1])
+            && matches!(s.disassembly().map(|d| &d.state), Some(DisassemblyState::Loaded(i)) if i.len() == 2)
+    });
+    f.ide.debug_step_instruction(InstructionStep::Into).unwrap();
+    assert_eq!(next_stop(&mut f.ide).map(|s| s.0), Some(3));
+    assert!(f.ide.debug_session().unwrap().memory().is_none());
+    f.ide.debug_stop();
+    poll_until(&mut f.ide, "the end", |ide| {
+        ide.debug_session().is_none_or(|s| !s.state().is_live())
+    });
+}
