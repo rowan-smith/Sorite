@@ -1,6 +1,6 @@
 [package]
 name = "ide-lang-javascript"
-description = "JavaScript and TypeScript ecosystem: npm, pnpm and Yarn workspaces, Node selection, scripts, TypeScript, Vitest and Jest tasks, source maps, Node and browser debug launch plans."
+description = "JavaScript and TypeScript ecosystem: npm, pnpm and Yarn workspaces, Node selection, scripts, TypeScript, Vitest and Jest tasks, source maps, Node and browser debug launch plans, debugger prediction."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,14 +9,17 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-ide-language-api.workspace = true
+ide-language-api = { workspace = true, features = ["tree-sitter"] }
 ide-toolchains.workspace = true
 serde_json.workspace = true
 roxmltree.workspace = true
 regex.workspace = true
+tree-sitter.workspace = true
+tree-sitter-javascript.workspace = true
+tree-sitter-typescript.workspace = true
 
 [dev-dependencies]
-ide-language-api = { workspace = true, features = ["testing"] }
+ide-language-api = { workspace = true, features = ["tree-sitter", "testing"] }
 tempfile.workspace = true
 
 [lints]

@@ -327,7 +327,9 @@ jobs:
           cargo test --locked -p ide-lang-java --test predict_real -- --ignored
       - name: JavaScript and TypeScript vertical slice against Node.js, pnpm and typescript-language-server
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p ide-core --test javascript_real -- --ignored --test-threads=1
+        run: |
+          cargo test --locked -p ide-core --test javascript_real -- --ignored --test-threads=1
+          cargo test --locked -p ide-lang-javascript --test predict_real -- --ignored
       - name: Run configurations against .NET and Node.js (API + TypeScript frontend compound)
         if: ${{ !cancelled() }}
         env:
