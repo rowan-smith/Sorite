@@ -29,7 +29,7 @@ impl AxiomApp {
         let state = history::file_state(&mut self.ide, active);
         let deleted = history::deleted(&mut self.ide);
         let operations = files::operations(&self.ide);
-        let muted = crate::style::color(self.ide.theme().app.text_muted);
+        let muted = crate::style::colors(ui.ctx()).muted;
         let mut ask = None;
 
         egui::ScrollArea::vertical()

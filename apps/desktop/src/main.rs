@@ -10,6 +10,7 @@ mod clipboard;
 mod debug_ui;
 mod editor_host;
 mod explorer;
+mod icons;
 mod labels;
 mod prediction_ui;
 mod present;

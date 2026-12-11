@@ -41,7 +41,7 @@ impl Labels {
         let px = (points * ppp).round().max(1.0);
         let style = Style {
             family: FAMILY.into(),
-            row_h: (px * 1.3).round(),
+            row_h: (px * crate::style::tokens(ctx).text.line_height).round(),
             ..Style::new(px)
         };
         let shared = self

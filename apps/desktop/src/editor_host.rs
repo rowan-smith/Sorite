@@ -34,7 +34,9 @@ use crate::style::color;
 /// Pointer rest before hover information is requested.
 const HOVER_DELAY: f32 = 0.5;
 /// Completion rows visible before the list scrolls.
-const COMPLETION_ROWS: f32 = 10.0;
+const COMPLETION_ROWS: f32 = 10.0; // not a size: a row count
+/// How far the pointer may move between the clicks of a double click.
+const CLICK_SLOP: f32 = 4.0; // not a size: a pointer tolerance
 /// Lines per block of core decorations fetched at once (per frame).
 const DECO_BLOCK: usize = 64;
 /// The AccessKit id of a text run: its line and the byte it starts at,
@@ -42,9 +44,6 @@ const DECO_BLOCK: usize = 64;
 fn run_id(editor: egui::Id, run: &ide_editor_view::A11yLine) -> egui::Id {
     editor.with(("run", run.line, run.start))
 }
-
-/// Width of the scroll bar, in points.
-const SCROLLBAR: f32 = 10.0;
 
 /// What every editor of the window shares: fonts, layout cache, glyph
 /// atlas and its texture, the scene being built. Created on first use.
@@ -251,7 +250,7 @@ type LineDecos = Vec<(Range<usize>, DecorationKind)>;
 
 impl Extras {
     fn read(ide: &Ide, id: DocumentId) -> Self {
-        let theme = ide.theme().editor.clone();
+        let theme = ide_workbench::model::tokens::editor_theme(ide.theme());
         let mut out = Self {
             theme,
             breakpoints: BTreeMap::new(),
@@ -382,7 +381,7 @@ impl Source for AppSource<'_> {
                 DecorationKind::Background(style) => {
                     let mut fill = rgba(theme.decoration_color(style));
                     if fill[3] == 255 {
-                        fill = tint(fill, 0.25);
+                        fill = tint(fill, 0.25); // not a size: a tint
                     }
                     if bytes.start < bytes.end {
                         out.backgrounds.push((bytes.clone(), fill));
@@ -399,7 +398,7 @@ impl Source for AppSource<'_> {
         let len = self.core.line_len(line);
         if self.extras.unreachable.iter().any(|r| r.contains(&number)) && len > 0 {
             out.backgrounds
-                .push((0..len, tint(rgba(theme.background), 0.6)));
+                .push((0..len, tint(rgba(theme.background), 0.6))); // not a size: a tint
             out.strikes.push((0..len, rgba(theme.gutter_foreground)));
         }
         if range.end == len
@@ -425,7 +424,7 @@ impl Source for AppSource<'_> {
         let e = &self.extras;
         let theme = &e.theme;
         if e.paused == Some(n) {
-            out.background = Some(tint(rgba(theme.warning), 0.25));
+            out.background = Some(tint(rgba(theme.warning), 0.25)); // not a size: a tint
         }
         if let Some(unverified) = e.breakpoints.get(&n) {
             out.gutter.push(Mark {
@@ -509,7 +508,9 @@ pub fn show(
     }
 
     let full = ui.available_rect_before_wrap();
-    let rect = Rect::from_min_max(full.min, Pos2::new(full.max.x - SCROLLBAR, full.max.y));
+    let tokens = crate::style::tokens(ui.ctx());
+    let scrollbar = tokens.sizes.scrollbar;
+    let rect = Rect::from_min_max(full.min, Pos2::new(full.max.x - scrollbar, full.max.y));
     // The editor is a `Ui` of its own that senses input, so that its id is
     // at once the focused widget, the text input node of the accessibility
     // tree and the parent of the text run nodes. Its id does not depend on
@@ -673,7 +674,7 @@ pub fn show(
     let (top_frac, shown_frac) = view.scroll_fraction(&src!());
     let lines = ide.document(id).map_or(1, |d| d.text.len_lines()).max(1);
     if let Some(p) = bar_response.interact_pointer_pos() {
-        let thumb_h = (bar.height() * shown_frac).max(16.0);
+        let thumb_h = (bar.height() * shown_frac).max(tokens.sizes.thumb_min);
         let pv = &mut state.panes[pane];
         if bar_response.drag_started() || bar_response.clicked() {
             let thumb_top = bar.min.y + (bar.height() - thumb_h) * top_frac.min(1.0);
@@ -713,7 +714,8 @@ pub fn show(
                 let pv = &mut state.panes[pane];
                 let clicks = match pv.last_press {
                     Some((t, at, n))
-                        if t.elapsed() < Duration::from_millis(400) && at.distance(p) < 4.0 =>
+                        if t.elapsed() < Duration::from_millis(400)
+                            && at.distance(p) < CLICK_SLOP =>
                     {
                         n % 3 + 1
                     }
@@ -959,17 +961,17 @@ pub fn show(
     // Scroll bar thumb.
     let (top_frac, shown_frac) = view.scroll_fraction(&src!());
     if shown_frac < 1.0 {
-        let thumb_h = (bar.height() * shown_frac).max(16.0);
+        let thumb_h = (bar.height() * shown_frac).max(tokens.sizes.thumb_min);
         let top = bar.min.y + (bar.height() - thumb_h) * top_frac.min(1.0);
         let thumb = Rect::from_min_size(
-            Pos2::new(bar.min.x + 2.0, top),
-            Vec2::new(SCROLLBAR - 4.0, thumb_h),
+            Pos2::new(bar.min.x + tokens.spacing.xs, top),
+            Vec2::new(scrollbar - 2.0 * tokens.spacing.xs, thumb_h),
         );
         ui.painter()
             .rect_filled(bar, 0.0, color(extras.theme.gutter_background));
         ui.painter().rect_filled(
             thumb,
-            3.0,
+            crate::style::radius(tokens.shape.radius),
             color(extras.theme.gutter_foreground).gamma_multiply(0.5),
         );
     }
@@ -1187,7 +1189,7 @@ pub fn show(
     state.agreed = doc::selection_state(ide, id);
 
     if main {
-        let font_id = FontId::monospace(font_size);
+        let font_id = FontId::monospace(font_size); // not a size: the editor font setting
         popups(ui, ide, id, state, &font_id, &mut output);
     }
     output
@@ -1277,9 +1279,10 @@ fn paint_ghost_rest(
     font_size: f32,
     theme: &EditorTheme,
 ) {
-    let weak = color(theme.gutter_foreground).gamma_multiply(0.9);
+    let space = crate::style::spacing(painter.ctx());
+    let weak = color(theme.gutter_foreground).gamma_multiply(0.9); // not a size: a tint
     let format = TextFormat {
-        font_id: FontId::monospace(font_size),
+        font_id: FontId::monospace(font_size), // not a size: the editor font setting
         color: weak,
         italics: true,
         ..Default::default()
@@ -1292,13 +1295,13 @@ fn paint_ghost_rest(
     job.append(&rest.join("\n"), 0.0, format);
     let galley = painter.layout_job(job);
     let block = Rect::from_min_size(
-        left_top + Vec2::new(8.0, 0.0),
-        Vec2::new(galley.size().x + 8.0, galley.size().y),
+        left_top + Vec2::new(space.m, 0.0),
+        Vec2::new(galley.size().x + space.m, galley.size().y),
     );
     painter.rect_filled(block, 2.0, color(theme.background));
     painter.rect_filled(
         Rect::from_min_size(
-            block.min - Vec2::new(4.0, 0.0),
+            block.min - Vec2::new(space.s, 0.0),
             Vec2::new(2.0, block.height()),
         ),
         0.0,
@@ -1328,7 +1331,7 @@ fn popups(
             .interactable(false)
             .show(&ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.set_max_width(600.0);
+                    ui.set_max_width(crate::style::sizes(ui.ctx()).popup_wide);
                     let mut job = LayoutJob::default();
                     let normal = TextFormat {
                         font_id: font_id.clone(),
@@ -1376,7 +1379,7 @@ fn popups(
             .interactable(false)
             .show(&ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.set_max_width(600.0);
+                    ui.set_max_width(crate::style::sizes(ui.ctx()).popup_wide);
                     ui.label(text);
                 });
             });
@@ -1393,7 +1396,7 @@ fn popups(
         .fixed_pos(below)
         .show(&ctx, |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
-                ui.set_min_width(260.0);
+                ui.set_min_width(crate::style::sizes(ui.ctx()).popup_min);
                 if completion.entries.is_empty() {
                     ui.horizontal(|ui| {
                         ui.spinner();
@@ -1401,7 +1404,8 @@ fn popups(
                     });
                     return;
                 }
-                let row = ui.text_style_height(&egui::TextStyle::Body) + 4.0;
+                let row = ui.text_style_height(&egui::TextStyle::Body)
+                    + crate::style::spacing(ui.ctx()).s;
                 egui::ScrollArea::vertical()
                     .max_height(row * COMPLETION_ROWS)
                     .show(ui, |ui| {
@@ -1437,7 +1441,7 @@ fn popups(
                     .and_then(|e| e.documentation.as_ref())
                 {
                     ui.separator();
-                    ui.set_max_width(480.0);
+                    ui.set_max_width(crate::style::sizes(ui.ctx()).popup);
                     ui.label(doc);
                 }
                 if completion.loading {

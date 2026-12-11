@@ -16,6 +16,7 @@ pub mod files;
 pub mod focus;
 pub mod geometry;
 pub mod history;
+pub mod icons;
 pub mod layouts;
 pub mod menus;
 pub mod output;
@@ -26,6 +27,7 @@ pub mod service;
 pub mod shell;
 pub mod status;
 pub mod tabs;
+pub mod tokens;
 pub mod views;
 
 pub use geometry::{Point, Rect, Size};

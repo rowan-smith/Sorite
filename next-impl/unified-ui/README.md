@@ -27,7 +27,6 @@ This directory holds the **foundation and retrofit** packages UI-001 to UI-008. 
 
 ## Order
 
-- 002 — Design tokens, Sorite Dark and Light, typography and icons (`002-tokens-themes-typography-icons.md`)
 - 003 — Shared native components and interaction rules (`003-shared-components.md`)
 - 004 — Shell retrofit: activity bars, tool windows, dock, status bar, persistence (`004-shell-retrofit.md`)
 - 005 — Top toolbar, application menu and Search Everywhere (`005-toolbar-menu-search-everywhere.md`)

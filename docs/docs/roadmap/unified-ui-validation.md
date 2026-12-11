@@ -145,3 +145,54 @@ Figures from other VM sessions are not compared with these (see checkpoint A's n
 | Proposed ADR | [ADR 0062](../adr/0062-unified-ui-reference-and-progressive-delivery.md) |
 | A test that fails when a registered command has no line | `ui_inventory.rs` (checked: removing a line fails with `commands: \`id\` has no line`) |
 | No product code changes except measurement workloads | Only `perf_workloads.rs` (two workloads) and `kit.py` |
+
+## UI-002: Design tokens, Sorite Dark and Light, typography and icons
+
+### Changed files
+
+- `crates/ide-workbench/src/model/tokens.rs` (new): colour roles, sizes, spacing, type, shape and motion as data; `sorite_dark()`, `sorite_light()`, `for_theme`, `theme_label`, `editor_theme`, WCAG `contrast` and the pairs it is checked over.
+- `crates/ide-workbench/src/model/icons.rs` (new): the prototype's outline icons and the Sorite mark as SVG path data, a small path parser (lines, curves and arcs flattened to polylines), cached once per process.
+- `apps/desktop/src/style.rs` (rewritten): tokens to egui visuals, text sizes and spacing; role accessors (`colors`, `sizes`, `spacing`, `syntax`). `apps/desktop/src/icons.rs` (new): stroked icons, the mark, icon-only buttons with a name and a tooltip.
+- Every view file of `apps/desktop` moved onto the tokens (shell, explorer, editor host, AI, debug, tasks, workflows, history, labels, app dialogs).
+- Tests: `views_use_tokens_only` (lint), `a_theme_switch_restyles_the_chrome_at_once`, token unit tests (contrast, known values, extension themes), `ide-workbench/tests/design_tokens.rs` (generated page), shell scene snapshots regenerated.
+- Docs: [design tokens](../development/design-tokens.md) (generated), [themes](../architecture/theming.md), [dependencies](../development/dependencies.md) (icon origin).
+
+### Decisions
+
+- **Tokens are model data; egui only reads them.** They live in `ide-workbench` (toolkit-free). `ide_core::theme` is unchanged, so no shared-crate request was needed.
+- **Chrome by kind, editor by theme.** Every theme of a kind (dark or light) shares that kind's chrome tokens. The built-in themes are shown as Sorite Dark and Sorite Light and take their editor surfaces and syntax colours from the reference. An extension theme keeps its own editor colours and cannot restyle chrome, so trust, approval and attribution chrome stays fixed.
+- **Contrast changes.** Sorite Light's secondary text changed from `#647087` to `#5c677c`: it scored 4.40 on the panel and 4.24 on the rails, below 4.5. The light success, warning and error colours (the reference gives dark ones only) were chosen to pass on light surfaces. Every pair now passes; the [table](../development/design-tokens.md#contrast) is generated from the tokens.
+- **Exception for the owner.** Borders are 1.33 (dark) and 1.23 (light) against the panel. They are decorative separators beside text that carries the meaning, so the 3:1 non-text minimum is not applied. Focus rings pass 3:1 in both themes.
+- **Icons are the prototype's**, as path data, stroked at 1.65 per 24 units and tinted from the roles. No icon font, crate or file is loaded. Twelve icons the prototype lacks were drawn in the same grid and stroke. Origin and licence are in dependencies.md.
+- **Fonts unchanged** (owner decision). Interface text is 13 points, small 11 and headings 15, on the existing fonts.
+- **The lint** reads the view files and fails on a colour constructor, a font size, a numeric inner margin or a float literal other than 0, 0.5, 1 and 2. A number that is not a size carries `// not a size: why`. These are tints, percentiles, unit conversions, a row count, a click tolerance and the editor font setting. A test module at the end of a file is skipped; test-only items inside a file are not.
+- **Some sizes changed.** Dialog and field widths that differed by a few points now share tokens. Dialogs are 560 (720 for the diff), fields 180, 320 or 480, and lists 160, 320 or 420. The rail is 43 (U4) instead of 40, and explorer rows are 22 high with a 12-point indent and chevron icons. The bars are now 28 points high.
+
+### Requirement to evidence
+
+| Requirement | Evidence |
+|---|---|
+| Tokens as data: colour roles, type, spacing, U4 sizes, border, radius, motion | `model/tokens.rs`; [design tokens](../development/design-tokens.md) |
+| Sorite Dark default, Sorite Light, contrast checked, changes recorded | `both_themes_pass_contrast_for_every_text_pair`; this section |
+| Existing themes map onto roles; switch without restart | `extension_themes_keep_their_editor_colours_and_share_the_chrome`; `a_theme_switch_restyles_the_chrome_at_once` |
+| Prototype icon set, origin and licence recorded, no glyph icons | `model/icons.rs` tests; dependencies.md |
+| Sorite mark and tagline | Empty editor state (with and without a folder); toolbar mark and about text in UI-005 |
+| Fonts unchanged | `style::apply` sets sizes only |
+| Every view on the tokens | `views_use_tokens_only` |
+| Scene snapshots in both themes | `apps/desktop/snapshots/shell-{dark,light}.scene` regenerated |
+| Extension themes still editor-only | Token unit test above; `ide_core::theme` tests unchanged |
+
+### Checks run
+
+`cargo clippy -p axiom-desktop -p ide-workbench --all-targets` is clean. `xvfb-run -a cargo test -p axiom-desktop` gives 83 passed and 4 ignored. `cargo test -p ide-workbench` passes. A real window under Xvfb (1440 × 900, glow, llvmpipe) shows Sorite Dark with the mark in the empty editor. It was checked by screenshot only, not by a person.
+
+### Measurements
+
+Not re-run. UI-002 changes colours and a few sizes and adds an icon cache built once (38 + 12 paths). The U20 figures it could move (idle memory, frame time) are measured at the UI-008 checkpoint against the [UI-001 baseline](#ui-001-baseline).
+
+### Pending verification and limitations
+
+- The scales of 125, 150 and 200 per cent were not checked in a window. The kittest suite runs at scale 1.
+- Sorite Light was checked by its contrast table and the light scene snapshot only, not by a screenshot review.
+- The toolbar mark and the about text come with the toolbar in UI-005.
+- The older views' own layouts (debug, tasks, AI) use the tokens now. They are redrawn in their view packages.
