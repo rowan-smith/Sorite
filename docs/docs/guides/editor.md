@@ -94,3 +94,26 @@ From left to right, the gutter shows:
 5. Change marks: a bar beside lines added (green) or changed (the theme's information colour), and a small wedge where lines were deleted, all against the version control base (for Git, the index). The marks follow your edits until the next comparison.
 
 Clicking the breakpoint column sets or clears a breakpoint. Clicking a change mark does nothing yet: the preview of the old lines with Revert, and moving between changes, come with the version control views.
+
+## Language features
+
+What the language server knows is drawn in the text. Every result belongs to one revision of the file. While you type, the editor keeps showing the last results moved along with your edits, then asks again after a short pause.
+
+- **Semantic colours** replace the syntax colours where the server classifies a word. Deprecated symbols are struck through.
+- **Inlay hints** (types, parameter names) are drawn as small labels in the text. They are not part of the file: the caret steps over them, and copying never includes them.
+- **Occurrences**: when the caret rests on a symbol, its other uses in the file are tinted, more strongly where it is written.
+- **Code lenses** (such as *3 references* or *Run*) are drawn at the end of their line, after the text. A lens Sorite can carry out is drawn as a link: click it, or use **Code Lens Actions…** on its line. Lenses that would run a server command are shown but cannot be clicked.
+
+### Structure
+
+The **Structure** tool window on the right lists the file's symbols. Type in **Filter symbols** to narrow the list. With **Follow caret** on, the symbol you are in is selected as you move. Click a symbol to move the caret to its name, or use the arrow keys and press **Enter** to go there and return to the editor. **Show Structure** in the palette opens it.
+
+The breadcrumbs under the tabs end with the symbols around the caret, such as *impl Stock > total*. Click one to go to it.
+
+### Context menu
+
+Right-click in the editor, or press **Shift+F10** or the menu key, for the language commands (Go to Definition, Find References, Go to Implementations, Show Incoming Calls, Rename Symbol, Format Document, Quick Fix), the AI commands, and Cut, Copy, Paste, Surround With Template… and Code Lens Actions…. A right-click outside the selection moves the caret there first. The keyboard opens the menu below the caret. Commands that extensions add to the editor's context menu appear here too.
+
+### Links and schemas
+
+**Go to Definition** (**F12**, or Ctrl+click) on a Markdown link opens its target. A JSON or YAML file that names a remote schema shows **Schema: download** in the status bar. Clicking it, or **Download Schema** in the palette, asks before anything is downloaded.

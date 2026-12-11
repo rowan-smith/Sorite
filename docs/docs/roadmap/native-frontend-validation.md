@@ -1147,6 +1147,62 @@ None added. The editor's features were checked headless (egui_kittest) and are c
 - There is no editor context menu yet; Surround With Template… is in the Edit menu and the palette.
 - Fold keys are not in the key map, so they cannot be rebound.
 
+## NF-014: Language features in the editor
+
+The native editor shows what the core's language intelligence delivers, as the WebView editor does. It adds the Structure tool window, a symbol path in the breadcrumbs and an editor context menu from the command registry. Guide: [language features](../guides/editor.md#language-features).
+
+### Changed files
+
+- `crates/ide-editor-view`: `Inlay.background` (hint pills), drawn in `layout.rs`.
+- `crates/ide-workbench/src/model/`: `semantics` (new: which results to ask for, when, for which lines; carries them through edits; bounded), `structure` (new: the Structure tree with filter, folds, follow caret and keyboard), `app_menu::editor_context` (the context menu from the registry), `shell` (commands `editor.codeLensActions`, `edit.cut`, `edit.copy`, `edit.paste`, `schema.download`, `view.outline`, and the shell's entries in the editor context menu), `views` (the outline view is *Structure* on the right bar). `doc.rs`: diagnostic underlines take the theme's colours.
+- `apps/desktop`: `editor_host.rs` (semantic colours, occurrences, hints, lenses at the line end, a lens click, a right click that moves the caret, the clipboard commands, the caret rectangle for the menu), `structure_ui.rs` (new), `shell_ui.rs` (Structure view, breadcrumb symbols), `app.rs` (Code Lens Actions picker, context menu, Download Schema dialog), `clipboard.rs` (`system_text`), `components.rs` (`context_menu_at`), `Cargo.toml` (arboard on every platform).
+- Tests: `ide-workbench` `tests/semantics.rs` (new), unit tests in `semantics`, `structure`, `app_menu` and `shell`; `apps/desktop` `ui_tests.rs` (7 new tests); shell scene snapshots (one line: the Structure button).
+- Docs: [editing guide](../guides/editor.md#language-features), [limitations](./limitations.md#egui-fallback), [dependencies](../development/dependencies.md), the [UI inventory](./unified-ui-inventory.md), this section.
+
+### Decisions
+
+- **Requests follow what is shown.** Colours, lenses and the outline are asked for after a 400 ms typing pause, hints for the visible lines plus 60 on either side after 150 ms, and occurrences for a resting caret after 250 ms. A request the core refuses while the server starts is retried five times, two seconds apart and then longer. Nothing is asked for a hidden editor (`nothing_is_asked_for_what_is_not_shown`).
+- **Old results follow the text until new ones come.** The core keeps one answer per revision. The model moves the last answer through the change feed (`doc::map_offsets`; token and occurrence ranges do not grow at their ends) and marks the outline as not current. Results are bounded: 100,000 tokens, 4,096 hints, 2,048 lenses, 4,096 occurrences, labels of 120 characters, and a cache of 1,024 lines.
+- **Code lenses sit at the end of their line.** This is JetBrains' *right of the declaration* code vision placement, and it keeps lines from moving as lenses arrive. The WebView draws them above the line ([limitations](./limitations.md#egui-fallback)). Only lenses the core allows can be clicked.
+- **The context menu comes from the registry.** It lists every command marked for `editorContext` (built-ins, extensions' and the shell's), grouped by category, with the titles, shortcuts and enablement of the application menu, as the WebView lists them. Cut, Copy and Paste are shell commands so the menu runs through the one command path; their keys still go through the windowing layer.
+- **arboard on every platform.** The menu's Paste must read the clipboard, which egui only does for a paste key. arboard 3.7 is already in the tree on all three platforms through eframe, with the same features, so no crate is added ([dependencies](../development/dependencies.md)).
+- **Schema downloads are confirmed in the app.** The status entry and the palette command open a first-party dialog with the WebView host's wording, Cancel first; only then is the core called with the confirmation.
+
+### Requirement to evidence
+
+| Requirement | Evidence |
+|---|---|
+| Diagnostics in the editor and gutter; hover; completion with documentation and snippets; signature help | Drawn before this package from the core's decorations and popups (`semantic_features_through_the_real_ui`, NF-003 and NF-013 tests); underlines in the theme's roles. Neither workbench marks diagnostics in the gutter ([limitations](./limitations.md#egui-fallback)) |
+| Inlay hints, semantic tokens over syntax, occurrences, code lenses (client allow-list) | `results_arrive_for_the_revision_and_follow_typing_until_asked_again`; `language_results_are_drawn_in_the_text`; `code_lens_actions_run_a_lens_the_client_allows`; token decoding unit tests (UTF-16, unknown types, modifiers) |
+| Outline and breadcrumbs | `structure_lists_the_outline_follows_the_caret_and_moves_it`; `breadcrumbs_end_with_the_symbols_at_the_caret`; `structure` unit tests; `view_commands_toggle_their_view_and_skip_unavailable_ones` (Show Structure) |
+| Definition, implementations, references, call and type hierarchy, locations | Core commands in the palette, menus and keys (inventory); from the context menu: `the_editor_context_menu_runs_language_and_clipboard_commands`. Go to declaration has no core request (open) |
+| Code actions, refactors, organise imports, rename, reviewed edits | Native since NF-011 and NF-012 (palette, Quick Fix, Rename dialog, review dialog); rename and quick fix also in the context menu |
+| Schemas: status, download prompt, completion and hover | `a_remote_schema_downloads_only_after_the_person_agrees`; completion and hover from schemas are the core's and reach the editor's popups unchanged |
+| Markdown links | `go_to_definition_follows_a_markdown_link` |
+| Language status in the status bar | Native since NF-011 (`model::status`, port of `languageStatus.test.ts`) |
+| Slow workspace: pending and stale states, input never blocked | `a_slow_server_never_holds_the_editor_and_old_results_stay_marked` (1.5 s per answer: updates return at once, results carried and marked not current). Disconnection of a language server is the core's *crashed* status (NF-011) |
+| Port `semantics.test.ts` and the session-host language tests | Revision-bound results and retries: `results_arrive_…` and the `Ask` retries. Anchors through edits: the carry through the change feed (same test); the *length mismatch* case does not apply, because the native editor reads the core's text instead of a copy. *Nothing dispatched when nothing changed*: `Semantic::version` and `nothing_is_asked_…`. Preferred code action: the native Quick Fix (NF-011). Every view of a document: one `ViewState` per document, invalidated from `Invalidation::Semantics`. Outline for the confirmed revision and dropped for another: `results_arrive_…`. Token decoding: unit tests |
+| Keyboard and accessibility | Structure rows are tree items with level, expanded and selected state and one tab stop; arrows, Home, End and Enter. Breadcrumb symbols are links. The context menu opens by Shift+F10 and the menu key (test above) |
+
+### Unified UI
+
+Structure is a registered right tool window on the shared bar, drawn with the shared labels, tokens, selection and focus ring. The breadcrumb symbols use the row's small muted style. The context menu uses the application menu's entries and the shared context-menu component. Lens and hint colours come from the theme (hint pills are the gutter colour on a tint, runnable lenses the information colour), and diagnostics use the theme's error, warning and information roles.
+
+### Commands and outcomes
+
+(Filled at close-out.)
+
+### Pending verification
+
+None added. Real windows, screen readers and input methods remain under PV-3, PV-6 and PV-8. The context menu's Paste reading the clipboard was exercised on Linux (X11, Xvfb) only.
+
+### Limitations and unverified behaviour
+
+- **Open defect (NF-R14):** with rust-analyzer, inlay hints and code lenses appear only after the first edit once indexing finishes. The server's refresh requests are acknowledged by the language client but not acted on, so an early empty answer stays for that revision. This affects both workbenches. It was found with screenshots against real rust-analyzer and is fixed in the core by the Phase 3 owner.
+- Code lenses at the end of the line (see decisions).
+- Go to declaration has no core request.
+- Hierarchy, refactor and source actions are not in the context menu until the registry marks them (NF-R15).
+
 ## Test inventory
 
 The WebView frontend's tests at the NF-001 commit, by group, with the package that ports each one. Counts are generated (see the full list at the end of the [parity list](#parity-list)). Rule 10 of the specification applies: a test is ported, replaced by a native test of the same behaviour, or its removal is justified here.
