@@ -45,6 +45,21 @@ pub fn bundled_providers() -> Vec<Arc<dyn LanguageProvider>> {
     providers
 }
 
+/// Artifact inspectors of the enabled ecosystem crates, with the bundled
+/// module that contributes each (Phase 3 021/022).
+#[cfg_attr(not(feature = "dotnet"), allow(unused_mut))]
+pub fn bundled_artifact_providers() -> Vec<(&'static str, Arc<dyn ide_artifacts::ArtifactProvider>)>
+{
+    let mut providers: Vec<(&'static str, Arc<dyn ide_artifacts::ArtifactProvider>)> = Vec::new();
+    #[cfg(feature = "dotnet")]
+    providers.extend(
+        ide_lang_dotnet::artifact_providers()
+            .into_iter()
+            .map(|p| ("sorite.csharp", p)),
+    );
+    providers
+}
+
 const GENERIC_MARKERS: &[RootMarker] = &[
     RootMarker::File(".git"),
     RootMarker::File("package.json"),

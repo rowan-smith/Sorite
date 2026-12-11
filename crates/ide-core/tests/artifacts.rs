@@ -15,7 +15,7 @@ use ide_contracts::{ExtensionId, Origin};
 use ide_core::artifacts::{
     ArtifactError, ArtifactInput, ArtifactProvider, ArtifactSymbol, ArtifactTarget, ArtifactView,
     Budget, DocumentEntry, DocumentView, Hit, Inspection, Limits, Mapping, MappingTarget, MetaNode,
-    Probe, Provenance, Registration, VirtualDocument,
+    Probe, Provenance, Registration, ToolArg, ToolRequest, VirtualDocument,
 };
 use ide_core::config::ConfigPaths;
 use ide_core::invalidations::Invalidation;
@@ -407,6 +407,21 @@ impl ArtifactProvider for Synthetic {
                 budget.check()?;
                 std::thread::sleep(Duration::from_millis(5));
             },
+            b"tool" => Ok(Inspection {
+                kind: "Synthetic library".into(),
+                documents: vec![DocumentEntry {
+                    key: "Lib.tool".into(),
+                    title: "Lib (by a tool)".into(),
+                    provenance: Provenance::Decompiled,
+                    tool: Some(ToolRequest {
+                        tool: "sorite-test-absent-tool".into(),
+                        args: vec![ToolArg::Text("-x".into()), ToolArg::Input],
+                        language: Some("java".into()),
+                        missing: "The absent tool is not installed.".into(),
+                    }),
+                }],
+                ..Inspection::default()
+            }),
             b"flood" => Ok(Inspection {
                 kind: "flood".into(),
                 nodes: (0..budget.limits.max_items * 3 + 1)
@@ -434,11 +449,13 @@ impl ArtifactProvider for Synthetic {
                         key: "Lib.decompiled".into(),
                         title: "Lib (decompiled)".into(),
                         provenance: Provenance::Decompiled,
+                        tool: None,
                     },
                     DocumentEntry {
                         key: "huge".into(),
                         title: "Too long".into(),
                         provenance: Provenance::Generated,
+                        tool: None,
                     },
                 ],
                 ..Inspection::default()
@@ -516,7 +533,16 @@ fn with_synthetic(f: &mut Fixture) -> Arc<AtomicBool> {
         .into_iter()
         .map(|(id, _)| id)
         .collect();
-    assert_eq!(ids, ["sorite.artifacts/archive", "acme.tools/synthetic"]);
+    // The built-in archive reader, the bundled language modules' readers,
+    // then registered ones.
+    assert_eq!(
+        ids,
+        [
+            "sorite.artifacts/archive",
+            "sorite.csharp/assembly",
+            "acme.tools/synthetic"
+        ]
+    );
     release
 }
 
@@ -664,4 +690,153 @@ fn restricting_the_folder_closes_its_artifacts() {
     f.ide.open_workspace(&other).unwrap();
     assert!(f.ide.artifact(id).is_none());
     assert!(f.ide.inspect_artifact(&path).is_err());
+}
+
+#[test]
+fn a_tool_document_needs_trust_and_the_tool() {
+    let mut f = fixture();
+    with_synthetic(&mut f);
+    let id = f
+        .ide
+        .inspect_artifact(&write(&f, "lib.syn", "tool"))
+        .unwrap();
+    ready(&mut f.ide, id);
+    // Untrusted: no program runs, and the reason is shown on the document.
+    let why = document(&mut f.ide, id, "Lib.tool").unwrap_err();
+    assert!(why.contains("runs a program"), "{why}");
+    f.ide.set_workspace_trust(true).unwrap();
+    // Trusted, but the toolchain service cannot find the tool: what it is
+    // and how to get it.
+    let why = document(&mut f.ide, id, "Lib.tool").unwrap_err();
+    assert!(
+        why.starts_with("The absent tool is not installed."),
+        "{why}"
+    );
+    assert!(why.contains("sorite-test-absent-tool"), "{why}");
+}
+
+// .NET assemblies through the bundled inspector (Phase 3 022). The
+// fixture was built with `PathMap` to `/src/fixture`, so the recorded
+// source path is found in the workspace by its trailing parts.
+
+fn dotnet_fixture(name: &str) -> Vec<u8> {
+    fs::read(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../ide-lang-dotnet/tests/fixtures/assembly")
+            .join(name),
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_dotnet_assembly_reads_its_pdb_and_navigates_both_ways() {
+    let mut f = fixture();
+    let bin = f.root.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    fs::write(bin.join("Fix.dll"), dotnet_fixture("portable/Fix.dll")).unwrap();
+    fs::write(bin.join("Fix.pdb"), dotnet_fixture("portable/Fix.pdb")).unwrap();
+    let source = f.root.join("src/Lib.cs");
+    fs::create_dir_all(source.parent().unwrap()).unwrap();
+    fs::write(&source, dotnet_fixture("Lib.cs")).unwrap();
+
+    let id = f.ide.inspect_artifact(&bin.join("Fix.dll")).unwrap();
+    let inspection = ready(&mut f.ide, id);
+    assert_eq!(inspection.kind, ".NET assembly");
+    assert!(
+        inspection
+            .summary
+            .contains(&("Symbols".to_owned(), "portable PDB".to_owned())),
+        "{:?}",
+        inspection.summary
+    );
+
+    // IL to source: the `add` of `int sum = a + b;` (line 14).
+    let key = "il/Acme.Tools.Calculator";
+    let il = document(&mut f.ide, id, key).unwrap();
+    assert_eq!(il.provenance, Provenance::Disassembled);
+    let add = il
+        .text
+        .lines()
+        .position(|l| l.trim_end().ends_with(": add"))
+        .unwrap_or_else(|| panic!("no add in\n{}", il.text)) as u32
+        + 1;
+    assert_eq!(
+        f.ide.artifact_target(id, key, add).unwrap(),
+        ArtifactTarget::Source {
+            path: source.clone(),
+            line: 14
+        }
+    );
+
+    // Source to IL: line 14 leads back to the IL of that statement.
+    let lines = f.ide.artifact_lines_for_source(&source, 14);
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.artifact == id && l.document == key && l.exact && l.line <= add),
+        "{lines:?}"
+    );
+    // A line without code (a brace) finds the nearest earlier statement.
+    let nearest = f.ide.artifact_lines_for_source(&source, 18);
+    assert!(nearest.iter().all(|l| !l.exact), "{nearest:?}");
+    assert!(!nearest.is_empty());
+    // Another file with the same name elsewhere is not this source.
+    let other = f.root.join("other/Lib.cs");
+    fs::create_dir_all(other.parent().unwrap()).unwrap();
+    fs::write(&other, "// another").unwrap();
+    assert!(f.ide.artifact_lines_for_source(&other, 14).is_empty());
+
+    // Go to a definition inside the compiled dependency.
+    let found = f.ide.find_artifact_symbol("Calculator");
+    let &(artifact, index) = found.first().expect("Calculator is a symbol");
+    assert_eq!(artifact, id);
+    assert!(matches!(
+        f.ide.artifact_symbol_target(id, index).unwrap(),
+        ArtifactTarget::Document { key: k, .. } if k == key
+    ));
+    assert!(f.ide.find_artifact_symbol("Calc").is_empty());
+}
+
+#[test]
+fn a_dotnet_assembly_without_or_with_a_foreign_pdb_still_shows_il() {
+    let mut f = fixture();
+    // No PDB beside it.
+    let lone = f.root.join("lone");
+    fs::create_dir_all(&lone).unwrap();
+    fs::write(lone.join("Fix.dll"), dotnet_fixture("portable/Fix.dll")).unwrap();
+    let id = f.ide.inspect_artifact(&lone.join("Fix.dll")).unwrap();
+    ready(&mut f.ide, id);
+    let il = document(&mut f.ide, id, "il/Acme.Tools.Calculator").unwrap();
+    assert!(il.mappings.is_empty());
+    assert!(il.unmapped.is_some());
+
+    // A PDB from another build (the embedded fixture's GUID differs) is
+    // refused, with a warning, never used for wrong lines.
+    let mixed = f.root.join("mixed");
+    fs::create_dir_all(&mixed).unwrap();
+    fs::write(mixed.join("Fix.dll"), dotnet_fixture("portable/Fix.dll")).unwrap();
+    let foreign = {
+        // The PDB id starts with the GUID the DLL's CodeView record names:
+        // change one byte of it.
+        let mut pdb = dotnet_fixture("portable/Fix.pdb");
+        let dll = dotnet_fixture("portable/Fix.dll");
+        let rsds = dll.windows(4).position(|w| w == b"RSDS").unwrap();
+        let guid = &dll[rsds + 4..rsds + 20];
+        let at = pdb.windows(16).position(|w| w == guid).unwrap();
+        pdb[at] ^= 0xff;
+        pdb
+    };
+    fs::write(mixed.join("Fix.pdb"), foreign).unwrap();
+    let id = f.ide.inspect_artifact(&mixed.join("Fix.dll")).unwrap();
+    let inspection = ready(&mut f.ide, id);
+    assert!(
+        inspection
+            .warnings
+            .iter()
+            .any(|w| w.contains("another build")),
+        "{:?}",
+        inspection.warnings
+    );
+    let il = document(&mut f.ide, id, "il/Acme.Tools.Calculator").unwrap();
+    assert!(il.mappings.is_empty());
 }

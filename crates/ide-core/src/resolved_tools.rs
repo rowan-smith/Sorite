@@ -282,6 +282,26 @@ impl Ide {
         requirement: &str,
     ) -> Result<(String, Vec<(String, String)>), String> {
         let (tool, constraint) = runtime_requirement(requirement);
+        let (chosen, variables) =
+            self.resolve_service_tool(tool, constraint, "run configuration")?;
+        let described = format!(
+            "{} {} ({})",
+            chosen.tool,
+            chosen.version.as_deref().unwrap_or("unknown version"),
+            chosen.executable.display()
+        );
+        Ok((described, variables))
+    }
+
+    /// Resolve a tool the IDE runs as a service (for example a decompiler)
+    /// through the probes, overrides and selection, with the environment
+    /// its toolchain needs.
+    pub(crate) fn resolve_service_tool(
+        &self,
+        tool: &str,
+        constraint: Constraint,
+        purpose: &str,
+    ) -> Result<(ide_toolchains::Installation, Vec<(String, String)>), String> {
         let ecosystems: Vec<String> = super::tool_discovery::all_probes()
             .iter()
             .filter(|p| p.set.tools.iter().any(|t| t.id == tool))
@@ -295,21 +315,16 @@ impl Ide {
             tool: tool.to_owned(),
             role: Role::Service,
             constraint,
-            source: RequirementSource::service("run configuration"),
+            source: RequirementSource::service(purpose),
             architecture: None,
         };
         let resolution = resolve(&requirement, &snapshot, None);
         let chosen = resolution
             .chosen()
+            .cloned()
             .ok_or_else(|| resolution.explanation.clone())?;
-        let described = format!(
-            "{} {} ({})",
-            chosen.tool,
-            chosen.version.as_deref().unwrap_or("unknown version"),
-            chosen.executable.display()
-        );
         let variables = self.service_environment(&resolution).unwrap_or_default();
-        Ok((described, variables))
+        Ok((chosen, variables))
     }
 
     /// Every tool id the probes describe, with its ecosystem, for setting

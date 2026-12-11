@@ -530,6 +530,8 @@ dependencies = [
 name = "ide-lang-dotnet"
 version = "0.1.0"
 dependencies = [
+ "flate2",
+ "ide-artifacts",
  "ide-language-api",
  "ide-toolchains",
  "roxmltree",
@@ -606,6 +608,7 @@ name = "ide-languages"
 version = "0.1.0"
 dependencies = [
  "crossbeam-channel",
+ "ide-artifacts",
  "ide-contracts",
  "ide-lang-cpp",
  "ide-lang-dotnet",

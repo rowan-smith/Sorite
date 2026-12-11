@@ -17,6 +17,7 @@ test = false
 [dependencies]
 ide-contracts.workspace = true
 ide-language-api = { workspace = true, features = ["tree-sitter"] }
+ide-artifacts.workspace = true
 ide-text.workspace = true
 ide-process.workspace = true
 ide-toolchains.workspace = true
