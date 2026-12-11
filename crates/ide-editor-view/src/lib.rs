@@ -130,10 +130,18 @@ pub enum MarkShape {
     /// A fold marker: a chevron pointing down (`true`, open) or at the
     /// text (folded).
     Chevron(bool),
+    /// A bar the line's full height (lines added or changed).
+    Bar,
+    /// A triangle on the line's bottom edge, or its top edge (`true`):
+    /// lines were deleted there.
+    Wedge(bool),
 }
 
 /// A gutter mark. `column` is the mark column, counted from the left
-/// edge (see [`View::set_mark_columns`]).
+/// edge (see [`View::set_mark_columns`]), or [`EDGE_COLUMN`].
+/// The mark column between the line numbers and the text (change marks).
+pub const EDGE_COLUMN: u8 = u8::MAX;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Mark {
     pub shape: MarkShape,

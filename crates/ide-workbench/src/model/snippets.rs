@@ -18,9 +18,7 @@ use std::ops::Range;
 
 use ide_core::Ide;
 use ide_core::documents::DocumentId;
-use ide_core::replica::{ReplicaLimits, SyncOutcome};
 use ide_core::templates::TemplateInfo;
-use ide_core::text::Revision;
 
 /// Stops and places kept from one snippet (the core bounds a snippet's
 /// fields already; this bounds what a frame paints and maps).
@@ -85,45 +83,16 @@ impl Snippet {
         if current == self.revision {
             return true;
         }
-        match ide.sync_replica(
-            self.doc,
-            Revision(self.revision),
-            None,
-            Vec::new(),
-            ReplicaLimits::default(),
-        ) {
-            Ok(SyncOutcome::Behind { changes, .. }) => {
-                for c in &changes {
-                    let grow = c.insert.encode_utf16().count();
-                    let shift = |o: usize| o - (c.to_utf16 - c.from_utf16) + grow;
-                    for (a, b) in self.stops.iter_mut().flatten() {
-                        // A place's start keeps left of an insert at it and
-                        // its end takes it, so typing in a stop grows it.
-                        *a = if *a <= c.from_utf16 {
-                            *a
-                        } else if *a >= c.to_utf16 {
-                            shift(*a)
-                        } else {
-                            c.from_utf16
-                        };
-                        *b = if *b < c.from_utf16 {
-                            *b
-                        } else if *b >= c.to_utf16 {
-                            shift(*b)
-                        } else {
-                            c.from_utf16 + grow
-                        };
-                    }
-                }
-                self.revision = current;
-                true
-            }
-            Ok(SyncOutcome::Applied(_)) => {
-                self.revision = current;
-                true
-            }
-            _ => false,
+        let mut flat: Vec<(usize, usize)> = self.stops.iter().flatten().copied().collect();
+        if !crate::doc::map_offsets(ide, self.doc, self.revision, &mut flat) {
+            return false;
         }
+        let mut it = flat.into_iter();
+        for place in self.stops.iter_mut().flatten() {
+            *place = it.next().expect("same count");
+        }
+        self.revision = current;
+        true
     }
 
     fn chars(&self, ide: &Ide, places: &[(usize, usize)]) -> Vec<Range<usize>> {
@@ -131,10 +100,7 @@ impl Snippet {
             return Vec::new();
         };
         let t = &doc.text;
-        let at = |o: usize| {
-            t.checked_utf16_offset_to_char(o.min(t.len_utf16()))
-                .unwrap_or(t.len_chars())
-        };
+        let at = |o: usize| crate::doc::utf16_to_char(t, o);
         places.iter().map(|&(a, b)| at(a)..at(b)).collect()
     }
 

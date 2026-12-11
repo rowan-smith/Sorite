@@ -1233,3 +1233,87 @@ fn surround_with_wraps_the_selection_with_the_picked_template() {
     assert_eq!(active_text(h.state()), "let v = [value];\n");
     assert_eq!(core_selection(&h), (15, 15));
 }
+
+#[test]
+fn change_marks_show_beside_lines_changed_since_the_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
+    let root = base.join("project");
+    fs::create_dir_all(&root).unwrap();
+    fs::create_dir_all(base.join("config")).unwrap();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .current_dir(&root)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(args)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("HOME", &root)
+            .output()
+            .expect("this test needs git on PATH");
+        assert!(out.status.success(), "{out:?}");
+    };
+    git(&["init", "-q"]);
+    let file = root.join("doc.txt");
+    fs::write(&file, "one\ntwo\nthree\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "init"]);
+    fs::write(&file, "one\nTWO\nthree\n").unwrap();
+    let args = Args {
+        path: Some(root.clone()),
+        config: Some(base.join("config")),
+        ..Args::default()
+    };
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_eframe(move |cc| AxiomApp::new(cc, args, Instant::now()));
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    h.state_mut().open_file(&file);
+    wait_until(&mut h, "the file to open", |app| {
+        active_path(app).as_deref() == Some(file.as_path())
+    });
+    wait_until(&mut h, "the change mark", |app| {
+        let id = app.active().unwrap();
+        app.views
+            .get(&id)
+            .is_some_and(|v| !v.change_marks().is_empty())
+    });
+    let id = doc_id(&h);
+    let marks = h.state().views[&id].change_marks().to_vec();
+    assert_eq!(marks.len(), 1);
+    assert_eq!(marks[0].lines, 1..2);
+    assert_eq!(
+        marks[0].kind,
+        ide_workbench::model::changes::ChangeKind::Modified
+    );
+    // Drawn as a bar in the theme's information colour, one line high.
+    frames(&mut h, 1);
+    let info = ide_workbench::model::tokens::editor_theme(h.state().ide.theme())
+        .info
+        .0;
+    assert!(
+        h.state()
+            .editor
+            .scene()
+            .above
+            .iter()
+            .any(|r| r.color == info && r.h > r.w),
+        "a bar beside the changed line"
+    );
+    // Typing a new line above moves the mark down before the core
+    // diffs again.
+    h.get_by_label("Editor: doc.txt").click();
+    frames(&mut h, 2);
+    caret(&mut h, 0);
+    h.event(egui::Event::Text("zero".into()));
+    h.key_press(Key::Enter);
+    frames(&mut h, 2);
+    assert_eq!(active_text(h.state()), "zero\none\nTWO\nthree\n");
+    let lines: Vec<_> = h.state().views[&id]
+        .change_marks()
+        .iter()
+        .map(|m| m.lines.clone())
+        .collect();
+    assert!(lines.contains(&(2..3)), "{lines:?}");
+}

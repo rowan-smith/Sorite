@@ -1232,6 +1232,16 @@ impl AxiomApp {
             self.history = Default::default();
         }
         self.poll_history();
+        // New change marks: the editors of those documents ask again.
+        let (_, marked) = self.ide.vcs_take_diff_changes();
+        for doc in &marked {
+            if let Some(view) = self.views.get_mut(doc) {
+                view.changes_changed();
+            }
+        }
+        if !marked.is_empty() {
+            ctx.request_repaint();
+        }
         // What the core changed: built views refresh when next drawn.
         let fx = ide_workbench::model::events::route(
             self.ide.take_invalidations(),

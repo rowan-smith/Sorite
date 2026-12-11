@@ -11,6 +11,7 @@
 
 pub mod app_menu;
 pub mod breadcrumbs;
+pub mod changes;
 pub mod commands;
 pub mod components;
 pub mod events;

@@ -1,0 +1,159 @@
+//! Change marks in the native editor's gutter (NF-013): lines added,
+//! modified or deleted since the version control base (Git: the index),
+//! from the hunks the core computes ([`Ide::vcs_document_changes`]), as
+//! the WebView editor shows them (src/editor/changes.ts).
+//!
+//! The core diffs again after a quiet time; until it does, the marks
+//! move with edits through the change feed, so a mark stays on its lines
+//! while text above it changes. The inline preview with Revert and
+//! moving between changes are version control views (NF-019).
+
+use std::ops::Range;
+
+use ide_core::Ide;
+use ide_core::documents::DocumentId;
+use ide_core::vcs::diff::DocumentChanges;
+
+use crate::doc::{map_offsets, pos_to_char, utf16_to_char};
+
+/// Marks kept for one document (a file changed everywhere is one long
+/// hunk per stretch; the core's diff is bounded too).
+pub const MAX_MARKS: usize = 4096;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChangeKind {
+    Added,
+    Modified,
+    /// Lines removed below the mark's line (above it when `above`).
+    Deleted,
+}
+
+/// One change, on 0-based lines of the current text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangeMark {
+    pub lines: Range<usize>,
+    pub kind: ChangeKind,
+    /// A deletion before the first line: the mark sits on top of line 0.
+    pub above: bool,
+}
+
+/// The change marks of one document's editor.
+#[derive(Debug, Default)]
+pub struct Changes {
+    /// The core's result the marks were built from.
+    seen: Option<DocumentChanges>,
+    /// Revision `offsets` are for.
+    rev: u64,
+    /// Each mark's start of its first line and end of its last line,
+    /// UTF-16.
+    offsets: Vec<(usize, usize)>,
+    marks: Vec<ChangeMark>,
+    /// The core may have new marks: ask on the next frame.
+    stale: bool,
+}
+
+impl Changes {
+    /// The core says this document's marks changed.
+    pub fn invalidate(&mut self) {
+        self.stale = true;
+    }
+
+    pub fn marks(&self) -> &[ChangeMark] {
+        &self.marks
+    }
+
+    /// The mark on `line`, if any (marks are sorted by line).
+    pub fn at(&self, line: usize) -> Option<&ChangeMark> {
+        let i = self.marks.partition_point(|m| m.lines.end <= line);
+        self.marks.get(i).filter(|m| m.lines.start <= line)
+    }
+
+    /// Bring the marks to the current text: take the core's result when
+    /// it is for the current revision (asking registers interest, so the
+    /// core keeps them up to date), otherwise carry the last ones through
+    /// the edits made since.
+    pub fn update(&mut self, ide: &mut Ide, id: DocumentId) {
+        let Some(current) = ide.document(id).map(|d| d.revision().0) else {
+            return;
+        };
+        if self.stale || self.seen.is_none() || self.rev != current {
+            self.stale = false;
+            let result = ide.vcs_document_changes(id);
+            if let Some(result) = result
+                && result.revision == current
+                && self.seen.as_ref() != Some(&result)
+            {
+                self.build(ide, id, &result);
+                self.seen = Some(result);
+                return;
+            }
+        }
+        if self.rev != current {
+            if !map_offsets(ide, id, self.rev, &mut self.offsets) {
+                self.offsets.clear();
+                self.marks.clear();
+            }
+            self.rev = current;
+            let Some(doc) = ide.document(id) else {
+                return;
+            };
+            let t = &doc.text;
+            let line_of = |o: usize| t.char_to_line(utf16_to_char(t, o));
+            for (m, &(a, b)) in self.marks.iter_mut().zip(&self.offsets) {
+                let first = line_of(a);
+                let last = if m.kind == ChangeKind::Deleted {
+                    first
+                } else {
+                    line_of(b).max(first)
+                };
+                m.lines = first..last + 1;
+            }
+        }
+    }
+
+    fn build(&mut self, ide: &Ide, id: DocumentId, result: &DocumentChanges) {
+        self.marks.clear();
+        self.offsets.clear();
+        let Some(doc) = ide.document(id) else {
+            return;
+        };
+        let t = &doc.text;
+        self.rev = result.revision;
+        let count = t.len_lines().max(1);
+        let start_of = |line: usize| t.char_to_utf16_offset(t.line_to_char(line.min(count - 1)));
+        let end_of = |line: usize| {
+            let end = pos_to_char(
+                t,
+                ide_editor_view::Pos::new(line.min(count - 1), usize::MAX),
+            );
+            t.char_to_utf16_offset(end)
+        };
+        for h in result.hunks.iter().take(MAX_MARKS) {
+            let kind = if h.old_len == 0 {
+                ChangeKind::Added
+            } else if h.new_len == 0 {
+                ChangeKind::Deleted
+            } else {
+                ChangeKind::Modified
+            };
+            let (lines, offsets) = if kind == ChangeKind::Deleted {
+                // The removed lines sat below line `new_start - 1`.
+                let line = h.new_start.saturating_sub(1).min(count - 1);
+                let at = end_of(line);
+                (line..line + 1, (at, at))
+            } else {
+                let first = h.new_start.min(count - 1);
+                let last = (h.new_start + h.new_len)
+                    .saturating_sub(1)
+                    .clamp(first, count - 1);
+                (first..last + 1, (start_of(first), end_of(last)))
+            };
+            self.marks.push(ChangeMark {
+                lines,
+                kind,
+                above: kind == ChangeKind::Deleted && h.new_start == 0,
+            });
+            self.offsets.push(offsets);
+        }
+    }
+}
