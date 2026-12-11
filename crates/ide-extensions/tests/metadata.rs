@@ -329,7 +329,8 @@ fn installations_record_when_they_were_seen_and_changed() {
 
 /// The format 4 copies of the bundled manifests (as they were before
 /// EM-002) load with the same ids, settings and contributions as the
-/// format 5 manifests now bundled.
+/// format 5 manifests now bundled (apart from the nesting roles that
+/// EM-005A added to the themes).
 #[test]
 fn format_4_bundled_manifests_load_like_their_format_5_successors() {
     let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -355,7 +356,15 @@ fn format_4_bundled_manifests_load_like_their_format_5_successors() {
         assert_eq!(old.publisher, new.publisher, "{name}");
         assert_eq!(old.permissions, new.permissions, "{name}");
         assert_eq!(old.activation, new.activation, "{name}");
-        assert_eq!(old.contributes, new.contributes, "{name}");
+        // EM-005A added the nesting colour roles to the bundled themes
+        // after the format 4 copies were taken; everything else matches.
+        let mut contributes = new.contributes.clone();
+        for theme in &mut contributes.themes {
+            theme.editor.retain(|key, _| {
+                !key.starts_with("bracketNesting.") && !key.starts_with("indentNesting.")
+            });
+        }
+        assert_eq!(old.contributes, contributes, "{name}");
         assert_eq!(old.metadata, Default::default());
         assert!(!new.metadata.categories.is_empty(), "{name}");
         seen += 1;

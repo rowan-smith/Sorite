@@ -39,9 +39,7 @@ use crate::fsio::{Fingerprint, Probe};
 
 use crate::commands::{CommandHandler, CommandRegistry};
 use crate::config::{ConfigPaths, Settings};
-use crate::decorations::{
-    Decoration, DecorationProvider, PatternDecorationProvider, diagnostic_decorations,
-};
+use crate::decorations::{Decoration, PatternDecorationProvider, diagnostic_decorations};
 use crate::documents::{
     DiagnosticsFreshness, DiskState, DocumentDiagnostic, DocumentId, ExternalVersion,
     MAX_MAPPED_EDITS, OpenDocument, OpenError, SaveError, Severity, SyntaxState, read_document,
@@ -283,6 +281,9 @@ pub struct IdeOptions {
     pub providers: Vec<Arc<dyn LanguageProvider>>,
     /// Extra manifests treated as bundled (tests).
     pub extra_extensions: Vec<String>,
+    /// Computed decoration providers compiled in (`sorite.decorations` 2):
+    /// the `editor-decorations` crate's by default; tests add their own.
+    pub decoration_providers: Vec<std::sync::Arc<dyn ide_contracts::decorations::ScanProvider>>,
     /// Bounds of the workspace listing used for project discovery.
     pub snapshot_limits: SnapshotLimits,
     /// Bounds of the unsaved-changes recovery store.
@@ -328,6 +329,7 @@ impl IdeOptions {
             server_overrides: Vec::new(),
             providers: Vec::new(),
             extra_extensions: Vec::new(),
+            decoration_providers: default_decoration_providers(),
             snapshot_limits: SnapshotLimits::default(),
             recovery: recovery::RecoveryLimits::default(),
             tasks: tasks::TaskLimits::default(),
@@ -480,7 +482,9 @@ pub struct Ide {
     extensions: ExtensionRegistry,
     themes: Vec<Theme>,
     theme: Theme,
-    decorators: Vec<Box<dyn DecorationProvider>>,
+    /// Subsystem: pattern and computed decorations with their checkpoint
+    /// caches (EM-005A).
+    decorations: crate::decorations::Decorations,
     pub(crate) commands: CommandRegistry,
     pub(crate) trust: TrustStore,
     /// The workspace's root folders in the user's order (empty: nothing
@@ -815,7 +819,7 @@ impl Ide {
             extensions,
             themes: Vec::new(),
             theme: theme::builtin_dark(),
-            decorators: Vec::new(),
+            decorations: crate::decorations::Decorations::new(options.decoration_providers.clone()),
             commands: CommandRegistry::with_builtins(),
             trust,
             roots: Vec::new(),
@@ -1417,6 +1421,7 @@ impl Ide {
         }
         self.recovery_remove(id);
         let doc = self.documents.remove(&id).expect("checked above");
+        self.decorations.document_closed(id.0);
         self.debug_document_touched();
         if !doc.diagnostics.is_empty() || self.semantic.diagnostics.has_files() {
             self.mark(crate::invalidations::Invalidation::Diagnostics { doc: None });
@@ -1582,6 +1587,15 @@ impl Ide {
             return;
         };
         let revision = doc.revision().0;
+        let first = changes.iter().map(|c| c.start_byte).min().unwrap_or(0);
+        let first_line = doc
+            .text
+            .rope()
+            .byte_to_line(first.min(doc.text.len_bytes()));
+        self.decorations.edited(id.0, first_line, revision);
+        let Some(doc) = self.documents.get_mut(&id) else {
+            return;
+        };
         doc.secondary_selections.clear();
         doc.feed.record(changes, doc.revision());
         self.trim_replica_feeds();
@@ -2327,16 +2341,119 @@ impl Ide {
             return Vec::new();
         };
         let mut out = Vec::new();
-        for provider in self
-            .decorators
-            .iter()
-            .filter(|p| p.applies_to(&doc.language))
-        {
-            provider.decorate(&doc.text, lines.clone(), &mut out);
-        }
+        self.decorations
+            .patterns(&doc.text, &doc.language, lines.clone(), &mut out);
+        let input = self.scan_input(doc);
+        self.decorations.computed(
+            id.0,
+            &input,
+            &|extension, key| self.decoration_setting(extension, key, doc.language.as_str()),
+            lines.clone(),
+            &mut out,
+        );
         diagnostic_decorations(&doc.text, &doc.diagnostics, lines, &mut out);
         out.sort_by_key(|d| d.layer);
         out
+    }
+
+    /// What a computed decoration scan of `doc` reads.
+    fn scan_input<'a>(&self, doc: &'a OpenDocument) -> crate::decorations::ScanInput<'a> {
+        crate::decorations::ScanInput {
+            document: &doc.text,
+            revision: doc.revision().0,
+            language: doc.language.as_str(),
+            tab_size: self.settings.formatting_for(doc.language.as_str()).tab_size,
+        }
+    }
+
+    /// An extension setting as a decoration provider reads it, for the
+    /// open workspace and `language`.
+    fn decoration_setting(
+        &self,
+        extension: &str,
+        key: &str,
+        language: &str,
+    ) -> Option<ide_contracts::decorations::SettingValue> {
+        use ide_contracts::decorations::SettingValue;
+        use ide_extensions::SettingData;
+        Some(
+            match self
+                .extension_setting(extension, key, Some(language))?
+                .value
+            {
+                SettingData::Bool(b) => SettingValue::Bool(b),
+                SettingData::Integer(n) => SettingValue::Integer(n),
+                SettingData::Text(t) => SettingValue::Text(t),
+                SettingData::List(l) => SettingValue::List(l),
+            },
+        )
+    }
+
+    /// Fill checkpoints that visible-line requests are waiting for, in
+    /// bounded steps, and mark the documents that can now be drawn.
+    fn decorations_tick(&mut self) {
+        let waiting = self.decorations.pending_documents();
+        if waiting.is_empty() {
+            return;
+        }
+        let inputs: BTreeMap<u64, crate::decorations::ScanInput> = waiting
+            .iter()
+            .filter_map(|d| {
+                let doc = self.documents.get(&DocumentId(*d))?;
+                Some((*d, self.scan_input(doc)))
+            })
+            .collect();
+        let (ready, more) = self.decorations.fill(&inputs, &|doc, extension, key| {
+            let language = inputs.get(&doc).map_or("", |i| i.language);
+            self.decoration_setting(extension, key, language)
+        });
+        for doc in ready {
+            self.mark(crate::invalidations::Invalidation::Decorations {
+                doc: Some(crate::invalidations::document(DocumentId(doc))),
+            });
+        }
+        if more {
+            (self.waker)();
+        }
+    }
+
+    /// Bound computed decoration providers (`sorite.decorations` 2), in
+    /// binding order: only those of active extensions.
+    pub fn decoration_providers(&self) -> Vec<String> {
+        self.decorations.bound_ids()
+    }
+
+    /// Cached decoration checkpoints, as (document, provider, checkpoints),
+    /// for resource reports.
+    pub fn decoration_caches(&self) -> Vec<(DocumentId, String, usize)> {
+        self.decorations
+            .cached()
+            .into_iter()
+            .map(|(d, p, n)| (DocumentId(d), p, n))
+            .collect()
+    }
+
+    /// The colour of a role (`editor.bracketNesting.2`): the user's
+    /// appearance override, else the active theme's, else the role
+    /// sequence's fallback for a light or dark theme. `None` for a role
+    /// the host does not know.
+    pub fn colour_role(&self, role: &str) -> Option<crate::theme::Rgba> {
+        let (sequence, n) = ide_contracts::colour_roles::role(role)?;
+        if let Some(colour) = self
+            .settings
+            .appearance
+            .overrides
+            .colours
+            .get(role)
+            .and_then(|c| crate::theme::Rgba::parse(c))
+        {
+            return Some(colour);
+        }
+        if let Some(colour) = self.theme.editor.roles.get(role) {
+            return Some(*colour);
+        }
+        let dark = self.theme.variant() == crate::theme::ThemeVariant::Dark;
+        crate::theme::Rgba::parse(sequence.fallback(dark)[n - 1])
     }
 
     pub fn capabilities(&self, id: DocumentId) -> DocumentCapabilities {
@@ -2608,6 +2725,7 @@ impl Ide {
         self.recovery_tick(now);
         self.semantics_tick(now);
         self.subsystems_poll(now);
+        self.decorations_tick();
         self.ai_tick(now);
         self.start_queued_tasks_if_any();
         self.debug_tick(now, &mut events);
@@ -3965,15 +4083,28 @@ impl Ide {
             .cloned()
             .unwrap_or_else(theme::builtin_dark);
 
-        self.decorators.clear();
+        let mut patterns = Vec::new();
         for contributed in &contributions.decorations {
             match PatternDecorationProvider::from_contribution(contributed) {
-                Ok(provider) => self.decorators.push(Box::new(provider)),
+                Ok(provider) => patterns.push(provider),
                 Err(err) => self.notices.push(Notice::Warning(format!(
                     "{}: {err}",
                     contributed.extension_id
                 ))),
             }
+        }
+        self.decorations.set_patterns(patterns);
+        let computed: Vec<String> = self
+            .capability_states
+            .iter()
+            .filter(|c| {
+                c.binding.contract == crate::decorations::CONTRACT
+                    && c.status == BindingStatus::Available
+            })
+            .map(|c| c.binding.provider.clone())
+            .collect();
+        if self.decorations.bind(&computed) {
+            self.mark(crate::invalidations::Invalidation::Decorations { doc: None });
         }
         self.commands.set_extension_commands(&contributions);
         self.rebuild_keymap();
@@ -4021,6 +4152,27 @@ impl Ide {
                                     ))
                                 }
                                 Some(_) => BindingStatus::Available,
+                            }
+                        }
+                        None if b.item.contract == crate::decorations::CONTRACT
+                            && b.item.version >= 2 =>
+                        {
+                            let own = b
+                                .item
+                                .provider
+                                .split_once('/')
+                                .is_some_and(|(e, _)| e == b.extension_id);
+                            if !own {
+                                BindingStatus::Unsupported(
+                                    "a decoration provider is bound by its own extension".into(),
+                                )
+                            } else if self.decorations.is_available(&b.item.provider) {
+                                BindingStatus::Available
+                            } else {
+                                BindingStatus::Unsupported(format!(
+                                    "unknown decoration provider `{}`",
+                                    b.item.provider
+                                ))
                             }
                         }
                         None => BindingStatus::Unsupported(
@@ -4252,6 +4404,7 @@ pub(crate) struct Parts<'a> {
     pub(crate) breakpoints: &'a mut crate::breakpoints::BreakpointStore,
     pub(crate) appearance: &'a mut crate::appearance::Appearance,
     pub(crate) artifacts: &'a mut crate::artifacts::ArtifactState,
+    pub(crate) decorations: &'a mut crate::decorations::Decorations,
 }
 
 impl Ide {
@@ -4279,6 +4432,7 @@ impl Ide {
             breakpoints: &mut self.breakpoints,
             appearance: &mut self.appearance,
             artifacts: &mut self.artifacts,
+            decorations: &mut self.decorations,
         }
     }
 
@@ -4301,8 +4455,9 @@ impl Ide {
             breakpoints,
             appearance,
             artifacts,
+            decorations,
         } = self.parts(now);
-        let all: [&mut dyn Subsystem; 10] = [
+        let all: [&mut dyn Subsystem; 11] = [
             tasks,
             terminals,
             vcs,
@@ -4313,6 +4468,7 @@ impl Ide {
             breakpoints,
             appearance,
             artifacts,
+            decorations,
         ];
         for subsystem in all {
             step(subsystem, &mut cx);
@@ -4556,4 +4712,17 @@ fn line_format_spans(
         }
     }
     out
+}
+
+/// The computed decoration providers compiled into this build.
+fn default_decoration_providers()
+-> Vec<std::sync::Arc<dyn ide_contracts::decorations::ScanProvider>> {
+    #[cfg(feature = "editor-decorations")]
+    {
+        ide_editor_decorations::providers()
+    }
+    #[cfg(not(feature = "editor-decorations"))]
+    {
+        Vec::new()
+    }
 }

@@ -1800,6 +1800,7 @@ dependencies = [
  "ide-contracts",
  "ide-core",
  "ide-debug",
+ "ide-editor-decorations",
  "ide-extensions",
  "ide-languages",
  "ide-private-file",
@@ -1835,6 +1836,13 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "ide-editor-decorations"
+version = "0.1.0"
+dependencies = [
+ "ide-contracts",
 ]
 
 [[package]]

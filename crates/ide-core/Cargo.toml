@@ -35,9 +35,14 @@ crossbeam-channel.workspace = true
 ide-ai.workspace = true
 ide-artifacts.workspace = true
 ide-artifacts-native.workspace = true
+# First-party computed editor decorations (ADR 0073), compiled in by the
+# `editor-decorations` feature like the language ecosystem crates.
+ide-editor-decorations = { workspace = true, optional = true }
 tempfile.workspace = true
 
 [features]
+default = ["editor-decorations"]
+editor-decorations = ["dep:ide-editor-decorations"]
 # The synthetic execution target for tests (PF-006A): injected latency,
 # lost and failed replies, forced disconnection. Never in a product build.
 testing = []

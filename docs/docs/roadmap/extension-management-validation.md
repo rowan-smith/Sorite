@@ -237,3 +237,58 @@ The package asked for the WebView list to send the query through the bridge. The
   - `cargo test -p ide-core` for `extension_settings`, `appearance`, `supporting_files`, `extensions`, `contracts`, `session`, `languages`, `subsystems` and `capabilities` passes.
   - `cargo check --workspace --all-targets`, `cargo clippy` with `-D warnings` on the four changed crates, `cargo fmt --check`, `selection.py check-tiers`, the `tools/ci` unit tests and the docs build pass.
   - The WebView workspaces were not built locally. They use no new type, and push CI builds them.
+
+## EM-005A — Decoration contract version 2 and nesting roles
+
+**Result:** done in the shared contracts and the core. The two rainbow providers and their extensions are EM-005B. Design: [themes and decorations, computed decorations](../architecture/theming.md#computed-decorations-and-nesting-roles) and [ADR 0073](../adr/0073-editor-decoration-providers-and-nesting-colour-roles.md) (implementation notes).
+
+### What was built
+
+- **Contract** `ide_contracts::decorations` (`sorite.decorations` version 2):
+  - `ScanProvider` is a pure line scanner: an initial state, then one line at a time.
+  - `ComputedKind` is `Foreground(RoleRef)`, `Error` (the theme's error colour, for unmatched brackets) or `Guide { column, level, role, active, style, opacity }`.
+  - `ScanState` holds at most 256 bytes. `Unresolved` means "omit from here".
+  - `ScanContext` gives the language, the tab size and the extension's effective settings through the EM-004A read API.
+  - The contract table entry is now version 2. Version 1 pattern rules are unchanged.
+- **Binding.** `contributes.capabilities` with `contract = "sorite.decorations"`, `version = 2` and `provider = "<own extension>/<name>"`. A binding to another extension's provider, or to an unknown one, is reported as unsupported with the reason.
+- **Crate** `ide-editor-decorations`:
+  - It depends only on `ide-contracts`, and `providers()` is empty until EM-005B.
+  - It is compiled into the core by the `editor-decorations` feature, on by default.
+  - `IdeOptions::decoration_providers` lets tests supply their own providers.
+- **Subsystem** `Decorations` (`ide-core/src/decorations.rs`). It replaces the `decorators` field, and the field allow-list was updated.
+  - It holds the pattern providers, the bound computed providers and their caches.
+  - Checkpoints are taken every 256 lines. A request scans at most one gap plus the visible lines, and an edit keeps only the checkpoints before it.
+  - Lines far from a checkpoint are omitted. Checkpoints are then filled 8 192 lines per owner turn, followed by `Invalidation::Decorations { doc }` (vocabulary 1.7).
+  - Bounds: 128 caches (least recently used dropped) and 4 096 checkpoints each.
+  - Settings that change scan state drop that provider's caches; other settings do not.
+  - Disabling the extension unbinds the provider, drops its caches and marks `Decorations { doc: None }` once.
+- **Roles.**
+  - The built-in light and dark themes and both Solarized themes define all twelve nesting roles. Contributed themes may set them as `bracketNesting.N` and `indentNesting.N`.
+  - `Ide::colour_role` resolves the user override, then the theme, then the fallback.
+  - The EM-004A settings view now uses the theme's role colours as defaults.
+- **Reports.** `Ide::decoration_providers()` lists the bound providers and `Ide::decoration_caches()` lists the cached checkpoints, for EM-015 resource attribution.
+
+### Decisions for the owner at EM-006
+
+- **Text, not syntax spans.** Providers scan text with their own lexical rules, because syntax highlighting is windowed and asynchronous, so checkpoints built on it would not be a pure function of the text. ADR 0073 decision 5 named syntax spans as an input. This is recorded in the ADR's implementation notes.
+- **The owner thread, in bounded steps.** Filling runs on the owner thread in bounded steps (8 192 lines a turn) rather than on a worker. That keeps one copy of the state and needs no cross-thread generation handling. The step size can be revisited after the EM-005B measurements.
+- **High contrast.** No high-contrast colour theme is bundled, so the "high-contrast themes define the roles" clause has nothing to apply to yet.
+
+### Tests
+
+- `ide-contracts`: `colour_roles` and `decorations` unit tests (role cycling, state bound).
+- `ide-editor-decorations`: provider ids are unique and qualified.
+- `ide-core` `tests/decorations.rs` (6 tests), using a synthetic provider that counts bracket depth across multi-line comments:
+  - Binding only while the extension is active, with nothing cached while disabled. A provider of another extension and an unknown provider are refused. Disabling drops the provider and its caches, with one mark.
+  - A window 30 000 lines into a 40 000-line document is omitted at first, filled over several turns and then exact against a full scan. Rapid scrolling over the whole document gives either exact results or nothing.
+  - An edit before the viewport keeps only the earlier checkpoints. Near the edit the result is exact; far from it, nothing is drawn until refilled, and then the result is exact.
+  - A state setting drops the caches; an output-only setting does not.
+  - Too-deep nesting ends the decorations at the unresolved line.
+  - Every bundled theme defines the twelve roles, and an override beats the theme. `safety.*` and unknown roles resolve to nothing.
+- `ide-extensions` `tests/metadata.rs`: the format 4 copies of the bundled manifests still match, apart from the nesting roles EM-005A added to the themes, which the test now names.
+- Commands, with these results:
+  - `cargo test` for `ide-contracts`, `ide-extensions` and `ide-editor-decorations` passes.
+  - `cargo test -p ide-core` passes; the full local run is recorded in the commit message.
+  - `cargo clippy -D warnings` passes on the changed crates, and on `ide-core` with `--no-default-features`.
+  - `cargo fmt --check`, `selection.py check-tiers`, the `tools/ci` unit tests and the docs build pass.
+- Advisory, not measured here: visible-range time on a 900 KB file. EM-005B measures it with the real providers, with neither, either and both rainbow extensions enabled (ADR 0073 clarification 7).

@@ -32,7 +32,6 @@
 ## Order
 
 - 005 — Native Extensions view (amendment to NF-022) (`005-native-extensions-view.md`)
-- 005A — Decoration provider contract version 2 and nesting colour roles (`005A-decoration-contract-v2.md`)
 - 005B — Bundled extensions Rainbow Brackets and Rainbow Indents (`005B-rainbow-extensions.md`)
 - 005C — Provider-neutral VCS change markers (`005C-vcs-change-markers.md`)
 - 006 — Checkpoint A: metadata, classification and discovery (`006-checkpoint-a.md`)

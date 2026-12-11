@@ -237,15 +237,15 @@ Rainbow brackets (`sorite.rainbow-brackets`) and rainbow indentation guides (`so
 
 | | Rainbow Brackets | Rainbow Indents |
 |---|---|---|
-| Colours | brackets by nesting depth, skipping strings and comments (syntax spans) | guides by indentation depth |
+| Colours | brackets by nesting depth, skipping strings and comments (the provider's lexical rules) | guides by indentation depth |
 | Default | disabled | disabled |
 | Roles | `editor.bracketNesting.1-6` | `editor.indentNesting.1-6`, user-customisable in appearance settings |
-| Input | the core's syntax spans and text | `Ide::indent_unit_of`, language tab size and spaces/tabs settings; mixed indentation measured in visual columns |
+| Input | the document text, scanned from checkpoints with the provider's lexical rules | `Ide::indent_unit_of`, language tab size and spaces/tabs settings; mixed indentation measured in visual columns |
 | Options | none | highlight the active indentation scope (off by default) |
 | When disabled | brackets use the base text style; generic bracket matching is unaffected | ordinary guides return if `editor.indent_guides` is on |
 | Migration | `editor.rainbow_brackets` initialises enablement only if no explicit extension preference exists; idempotent; never overrides a later choice; the old key is read as a deprecated alias, never written | new |
 
-Both compute only visible lines from valid incremental checkpoints or syntax nesting; where the correct depth is not known yet, they omit the affected colouring rather than guess. Each keeps one generation-checked cache that is dropped on disable, and does no work while disabled. Colours follow theme roles, user overrides and high-contrast themes (ADR 0065 layering) and never carry meaning on their own. The Rust providers are authoritative; a frozen WebView TypeScript copy may remain only as a documented transitional exception.
+Both compute only visible lines from valid incremental checkpoints (the contract and the cache are described in [themes and decorations](../theming.md#computed-decorations-and-nesting-roles); EM-005A); where the correct depth is not known yet, they omit the affected colouring rather than guess. Each keeps one generation-checked cache that is dropped on disable, and does no work while disabled. Colours follow theme roles, user overrides and high-contrast themes (ADR 0065 layering) and never carry meaning on their own. The Rust providers are authoritative; a frozen WebView TypeScript copy may remain only as a documented transitional exception.
 
 Markdown preview is a bundled extension enabled by default; future spell checking is an independently manageable bundled extension. Ordinary guides, bracket matching, folding and the minimap stay core settings.
 
