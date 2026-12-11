@@ -23,7 +23,9 @@ use ide_workbench::model::views::{self, Dock, VIEWS};
 
 use super::{AxiomApp, ExplorerAction, NameKind};
 use crate::explorer;
+use crate::labels::Labels;
 use crate::style;
+use ide_editor_view::Label;
 
 /// Views the native workbench draws so far; the others arrive with their
 /// packages (history NF-012, outline NF-014, development environment
@@ -175,6 +177,7 @@ impl AxiomApp {
 
     /// The whole frame around the editors, then the editors.
     pub(super) fn shell_frame(&mut self, ui: &mut egui::Ui) {
+        self.labels.begin_frame(ui.ctx());
         let available = self.available_views();
         let avail = |v: &str| available.contains(v);
         egui::Panel::top("menu").show(ui, |ui| {
@@ -499,15 +502,14 @@ impl AxiomApp {
         let entries = status::entries(&self.ide, self.active());
         let theme = self.ide.theme().app.clone();
         let mut run = None;
+        let labels = &mut self.labels;
         let mut item = |ui: &mut egui::Ui, e: &status::Entry| {
-            let mut text = egui::RichText::new(&e.text);
-            if e.problem {
-                text = text.color(style::color(theme.error));
-            }
-            let response = match &e.command {
-                Some(_) => ui.add(egui::Button::new(text).frame(false)),
-                None => ui.label(text),
+            let color = if e.problem {
+                style::color(theme.error)
+            } else {
+                ui.visuals().text_color()
             };
+            let response = label_button(ui, labels, &e.text, color, e.command.is_some());
             let response = if e.tooltip.is_empty() {
                 response
             } else {
@@ -594,9 +596,18 @@ impl AxiomApp {
                                 if dirty { ", modified" } else { "" },
                                 if pinned { ", pinned" } else { "" }
                             );
-                            let response =
-                                tab_widget(ui, &label, &a11y, selected, Sense::click_and_drag())
-                                    .on_hover_text(&path);
+                            let labels = &mut self.labels;
+                            let response = tab_widget(
+                                ui,
+                                Some(&mut *labels),
+                                &label,
+                                &a11y,
+                                selected,
+                                Sense::click_and_drag(),
+                            );
+                            let response = response.on_hover_ui(|ui| {
+                                labels.show(ui, &path, ui.visuals().text_color());
+                            });
                             if response.drag_started() {
                                 response.dnd_set_drag_payload(TabDrag { group, doc: *doc });
                             }
@@ -885,20 +896,36 @@ impl AxiomApp {
 /// technology with `selected` (egui's selectable button reports a toggle).
 fn tab_widget(
     ui: &mut egui::Ui,
+    mut labels: Option<&mut Labels>,
     text: &str,
     name: &str,
     selected: bool,
     sense: Sense,
 ) -> egui::Response {
-    let galley = egui::WidgetText::from(text).into_galley(
-        ui,
-        Some(egui::TextWrapMode::Extend),
-        f32::INFINITY,
-        egui::TextStyle::Button,
-    );
     let padding = ui.spacing().button_padding;
-    let size = galley.size() + 2.0 * padding;
-    let (rect, response) = ui.allocate_exact_size(size, sense);
+    // User text (a file name) is laid out by the editor view's layout;
+    // fixed interface words by the toolkit.
+    enum Text {
+        User(Label),
+        Ui(std::sync::Arc<egui::Galley>),
+    }
+    let text = match labels.as_deref_mut() {
+        Some(labels) => {
+            let color = ui.visuals().strong_text_color();
+            Text::User(labels.lay(ui.ctx(), text, color, MAX_TAB_WIDTH))
+        }
+        None => Text::Ui(egui::WidgetText::from(text).into_galley(
+            ui,
+            Some(egui::TextWrapMode::Extend),
+            f32::INFINITY,
+            egui::TextStyle::Button,
+        )),
+    };
+    let inner = match &text {
+        Text::User(label) => Labels::size(ui.ctx(), label),
+        Text::Ui(galley) => galley.size(),
+    };
+    let (rect, response) = ui.allocate_exact_size(inner + 2.0 * padding, sense);
     let visuals = ui.style().interact_selectable(&response, selected);
     if selected || response.hovered() || response.has_focus() {
         ui.painter().rect_filled(rect, 2.0, visuals.weak_bg_fill);
@@ -911,10 +938,57 @@ fn tab_widget(
             egui::StrokeKind::Inside,
         );
     }
-    ui.painter()
-        .galley(rect.min + padding, galley, visuals.text_color());
+    match (text, labels) {
+        (Text::User(label), Some(labels)) => {
+            labels.paint(ui.painter(), rect.min + padding, &label);
+        }
+        (Text::Ui(galley), _) => {
+            ui.painter()
+                .galley(rect.min + padding, galley, visuals.text_color());
+        }
+        (Text::User(_), None) => unreachable!("laid out by labels"),
+    }
     response.widget_info(|| WidgetInfo::labeled(Role::Tab, true, name));
     mark_selected(ui, &response, selected);
+    response
+}
+
+/// Widest tab title, in points: a longer one ends in an ellipsis.
+pub(super) const MAX_TAB_WIDTH: f32 = 240.0;
+
+/// A status bar item: user text laid out by the editor view's layout, a
+/// flat button when it runs a command.
+fn label_button(
+    ui: &mut egui::Ui,
+    labels: &mut Labels,
+    text: &str,
+    color: egui::Color32,
+    button: bool,
+) -> egui::Response {
+    let label = labels.lay(ui.ctx(), text, color, ui.available_width().max(1.0));
+    let padding = egui::vec2(ui.spacing().button_padding.x / 2.0, 1.0);
+    let sense = if button {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) =
+        ui.allocate_exact_size(Labels::size(ui.ctx(), &label) + 2.0 * padding, sense);
+    if button && (response.hovered() || response.has_focus()) {
+        let visuals = ui.style().interact(&response);
+        ui.painter().rect_filled(rect, 2.0, visuals.weak_bg_fill);
+    }
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            rect,
+            2.0,
+            ui.visuals().selection.stroke,
+            egui::StrokeKind::Inside,
+        );
+    }
+    labels.paint(ui.painter(), rect.min + padding, &label);
+    let role = if button { Role::Button } else { Role::Label };
+    response.widget_info(|| WidgetInfo::labeled(role, true, text));
     response
 }
 
@@ -1044,7 +1118,7 @@ fn panel_tabs(
     ui.horizontal(|ui| {
         for v in listed {
             let selected = v.id == shown;
-            let r = tab_widget(ui, v.title, v.title, selected, Sense::click());
+            let r = tab_widget(ui, None, v.title, v.title, selected, Sense::click());
             if r.clicked() {
                 action = Some(ViewAction::Show(v.id));
             }

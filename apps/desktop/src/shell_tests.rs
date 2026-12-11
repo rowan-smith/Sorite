@@ -394,3 +394,31 @@ fn a_slow_or_disconnected_folder_never_blocks_the_shell() {
     frames(&mut h, 3);
     assert!(h.query_by_label("Disconnected: box").is_none());
 }
+
+/// Tab titles that need font fallback, emoji or right-to-left shaping are
+/// laid out by the editor view's layout, named in full for assistive
+/// technology, and a long one is cut with an ellipsis instead of widening
+/// the strip.
+#[test]
+fn tab_titles_are_laid_out_by_the_editor_layout() {
+    let long = format!("{}.txt", "very_long_name_".repeat(12));
+    let ws = workspace()
+        .file("names/שלום 🎉.md", "x\n")
+        .file(&format!("names/{long}"), "y\n");
+    let mut h = opened(&ws);
+    let before = h.state().labels.laid;
+    // The Explorer draws names with the toolkit until NF-012 (tofu for
+    // emoji, which the harness refuses): the files are in a folder it
+    // keeps closed.
+    open(&mut h, &ws, "names/שלום 🎉.md");
+    open(&mut h, &ws, &format!("names/{long}"));
+    frames(&mut h, 2);
+    assert!(h.state().labels.laid > before);
+    h.get_by_role_and_label(Role::Tab, "שלום 🎉.md");
+    let tab = h.get_by_role_and_label(Role::Tab, &long);
+    assert!(
+        tab.rect().width() <= super::super::shell_ui::MAX_TAB_WIDTH + 24.0,
+        "a long title is cut: {:?}",
+        tab.rect()
+    );
+}

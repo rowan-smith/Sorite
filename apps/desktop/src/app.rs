@@ -162,6 +162,8 @@ pub struct AxiomApp {
     /// Docks, layout, editor groups, focus and pickers (NF-011): the
     /// shell draws this model and keeps none of it.
     shell: Shell,
+    /// User text of the shell laid out by the editor view's layout.
+    labels: crate::labels::Labels,
     views: HashMap<DocumentId, ViewState>,
     /// Fonts, layout cache and glyph atlas of the editor views.
     editor: editor_host::Host,
@@ -222,6 +224,7 @@ impl AxiomApp {
         let mut app = Self {
             ide,
             shell: Shell::new(layouts),
+            labels: crate::labels::Labels::default(),
             views: HashMap::new(),
             editor: editor_host::Host::with(
                 args.presenter.unwrap_or_default(),

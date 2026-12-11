@@ -256,7 +256,7 @@ impl Atlas {
 /// Draw `scene` (physical pixels, origin at the view's top-left corner)
 /// as one textured mesh clipped to `clip` (points). `origin` is the view's
 /// top-left corner in physical pixels. Carets are drawn when `caret_on`.
-fn present(
+pub(crate) fn present(
     painter: &egui::Painter,
     atlas: &mut Atlas,
     shared: &mut Shared,
