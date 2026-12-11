@@ -515,6 +515,9 @@ pub struct Ide {
     /// Proposals waiting for review, change journals (PF-008).
     pub(crate) proposals: crate::proposals::ProposalStore,
     pub(crate) capabilities: crate::capabilities::CapabilityState,
+    /// The AI session: every AI run, owned and polled here (PF-015).
+    /// `None` only while [`Ide::with_ai`] lends it out.
+    ai: Option<Box<crate::ai_session::AiSession>>,
     /// Views, activities, status items and settings sections (PF-010).
     pub(crate) presentation: crate::presentation::PresentationRegistry,
     pub(crate) output: crate::output::OutputLog,
@@ -741,6 +744,9 @@ impl Ide {
             resources: resources::ResourceState::default(),
             proposals: crate::proposals::ProposalStore::default(),
             capabilities: crate::capabilities::CapabilityState::builtin(),
+            ai: Some(Box::new(crate::ai_session::AiSession::new(Arc::clone(
+                &waker,
+            )))),
             presentation: crate::presentation::PresentationRegistry::builtin(),
             output: crate::output::OutputLog::default(),
             tools: tool_discovery::ToolDiscovery::new(
@@ -2550,6 +2556,7 @@ impl Ide {
         self.recovery_tick(now);
         self.semantics_tick(now);
         self.subsystems_poll(now);
+        self.ai_tick(now);
         self.start_queued_tasks_if_any();
         self.debug_tick(now, &mut events);
         self.flush_structured();
@@ -3263,10 +3270,59 @@ impl Ide {
             self.recovery_deadline(),
             self.watch.next_deadline(),
             self.vcs.next_deadline(),
+            self.ai
+                .as_ref()
+                .and_then(|ai| ai.next_deadline(Instant::now())),
         ]
         .into_iter()
         .flatten()
         .min()
+    }
+
+    // ---- AI session (PF-015) ----------------------------------------------
+
+    /// The AI session the core owns: frontends read its state here.
+    pub fn ai(&self) -> &crate::ai_session::AiSession {
+        self.ai.as_deref().expect("the AI session is lent out")
+    }
+
+    /// The AI session, for intents that need no other core state.
+    pub fn ai_mut(&mut self) -> &mut crate::ai_session::AiSession {
+        self.mark(crate::invalidations::Invalidation::Ai);
+        self.ai.as_deref_mut().expect("the AI session is lent out")
+    }
+
+    /// Run an intent that needs the session and the core together (the
+    /// session acts through the core's checked interfaces). Marks the AI
+    /// invalidation when the session's state moved.
+    pub fn with_ai<R>(
+        &mut self,
+        f: impl FnOnce(&mut crate::ai_session::AiSession, &mut Ide) -> R,
+    ) -> R {
+        let mut ai = self.ai.take().expect("the AI session is lent out");
+        let before = ai.version();
+        let result = f(&mut ai, self);
+        if ai.version() != before {
+            self.mark(crate::invalidations::Invalidation::Ai);
+        }
+        self.ai = Some(ai);
+        result
+    }
+
+    /// What the AI session produced since the last call: notices and
+    /// proposals to open for review.
+    pub fn take_ai_outputs(&mut self) -> Vec<crate::ai_session::AiOutput> {
+        self.ai
+            .as_deref_mut()
+            .map(crate::ai_session::AiSession::take_outputs)
+            .unwrap_or_default()
+    }
+
+    fn ai_tick(&mut self, now: Instant) {
+        if self.ai.as_ref().is_some_and(|ai| ai.idle()) {
+            return;
+        }
+        self.with_ai(|ai, ide| ai.poll_owned(ide, now));
     }
 
     /// Which sources want a wakeup, and why (tests and diagnostics).
@@ -3879,6 +3935,9 @@ impl Ide {
 
     /// Stop language services, waiting briefly for orderly shutdown.
     pub fn shutdown(&mut self) {
+        if let Some(ai) = self.ai.as_deref_mut() {
+            ai.shutdown();
+        }
         self.debug.shutdown();
         self.prediction.shutdown();
         self.subsystems_shutdown();

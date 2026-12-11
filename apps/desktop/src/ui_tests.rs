@@ -1080,11 +1080,12 @@ fn command(h: &mut Harness<'static, AxiomApp>, id: &str) {
 }
 
 fn chat_status(app: &AxiomApp) -> String {
-    app.ai.chat.status.clone()
+    app.ide.ai().chat.status.clone()
 }
 
 fn last_answer(app: &AxiomApp) -> String {
-    app.ai
+    app.ide
+        .ai()
         .chat
         .turns
         .iter()
@@ -1095,7 +1096,8 @@ fn last_answer(app: &AxiomApp) -> String {
 }
 
 fn notes(app: &AxiomApp) -> String {
-    app.ai
+    app.ide
+        .ai()
         .chat
         .turns
         .iter()
@@ -1190,7 +1192,8 @@ fn chat_previews_exactly_streams_cancels_retries_and_links_only_real_files() {
     let preview = match &h.state().dialog {
         Some(Dialog::AiPreview { id }) => h
             .state()
-            .ai
+            .ide
+            .ai()
             .preview()
             .filter(|p| p.id == *id)
             .unwrap()
@@ -1250,10 +1253,10 @@ fn chat_previews_exactly_streams_cancels_retries_and_links_only_real_files() {
         active_path(app).as_deref() == Some(&f.root.join("src/util.rs"))
     });
     // The answer joins the bounded history; Clear empties it.
-    assert_eq!(h.state().ai.chat.history.len(), 1);
+    assert_eq!(h.state().ide.ai().chat.history.len(), 1);
     h.get_by_label("Clear").click();
     frames(&mut h, 2);
-    assert!(h.state().ai.chat.turns.is_empty() && h.state().ai.chat.history.is_empty());
+    assert!(h.state().ide.ai().chat.turns.is_empty() && h.state().ide.ai().chat.history.is_empty());
 }
 
 /// An edit plan for `src/main.rs`, echoing the revision the request shared.
@@ -1498,7 +1501,14 @@ fn ghost_text_needs_the_opt_in_yields_to_completion_and_is_invalidated() {
     frames(&mut h, 2);
     assert!(h.state().dialog.is_none());
 
-    let ghost = |app: &AxiomApp| app.ai.inline.ghost.as_ref().and_then(|g| g.text.clone());
+    let ghost = |app: &AxiomApp| {
+        app.ide
+            .ai()
+            .inline
+            .ghost
+            .as_ref()
+            .and_then(|g| g.text.clone())
+    };
     command(&mut h, ids::AI_INLINE_SUGGEST);
     wait_until(&mut h, "a suggestion", |app| ghost(app).is_some());
     assert_eq!(ghost(h.state()).as_deref(), Some("per(1);"));
@@ -1550,7 +1560,8 @@ fn ghost_text_needs_the_opt_in_yields_to_completion_and_is_invalidated() {
     // is never shown.
     command(&mut h, ids::AI_INLINE_SUGGEST);
     wait_until(&mut h, "the request", |app| {
-        app.ai
+        app.ide
+            .ai()
             .inline
             .ghost
             .as_ref()
@@ -1558,7 +1569,7 @@ fn ghost_text_needs_the_opt_in_yields_to_completion_and_is_invalidated() {
     });
     h.key_press(Key::ArrowLeft);
     frames(&mut h, 2);
-    assert!(h.state().ai.inline.ghost.is_none());
+    assert!(h.state().ide.ai().inline.ghost.is_none());
     let deadline = Instant::now() + Duration::from_millis(2500);
     while Instant::now() < deadline {
         h.step();
@@ -1581,7 +1592,7 @@ fn ghost_text_needs_the_opt_in_yields_to_completion_and_is_invalidated() {
     );
     h.key_press(Key::Escape);
     frames(&mut h, 2);
-    assert!(h.state().ai.inline.ghost.is_none());
+    assert!(h.state().ide.ai().inline.ghost.is_none());
     assert!(!active_text(h.state()).contains("auto"));
 
     // Stopping withdraws the opt-in.
@@ -1607,7 +1618,8 @@ fn agent_settings(f: &Fixture, url: &str) {
 }
 
 fn agent_state(app: &AxiomApp) -> String {
-    app.ai
+    app.ide
+        .ai()
         .agent
         .run
         .as_ref()
@@ -1699,7 +1711,8 @@ fn the_agent_plans_reads_proposes_for_review_and_stops_on_request() {
     assert!(last.contains("The user applied the proposal"), "{last}");
     let audit: Vec<String> = h
         .state()
-        .ai
+        .ide
+        .ai()
         .agent
         .run
         .as_ref()
@@ -1726,7 +1739,7 @@ fn the_agent_plans_reads_proposes_for_review_and_stops_on_request() {
     frames(&mut h, 3);
     assert_eq!(agent_state(h.state()), "stopped: stopped by you");
     wait_until(&mut h, "the request to end", |app| {
-        app.ai.service().is_some_and(|s| s.active_jobs() == 0)
+        app.ide.ai().service().is_some_and(|s| s.active_jobs() == 0)
     });
 }
 
@@ -1752,14 +1765,14 @@ fn debugger_state_is_shared_only_after_its_own_permission() {
     ));
     h.get_by_label("Cancel").click();
     frames(&mut h, 2);
-    assert!(!h.state().ai.debugger_shared(&h.state().ide));
+    assert!(!h.state().ide.ai().debugger_shared(&h.state().ide));
     command(&mut h, ids::AI_ALLOW_DEBUGGER);
     frames(&mut h, 2);
     h.get_by_label("Allow").click();
     frames(&mut h, 2);
-    assert!(h.state().ai.debugger_shared(&h.state().ide));
+    assert!(h.state().ide.ai().debugger_shared(&h.state().ide));
     command(&mut h, ids::AI_STOP_DEBUGGER);
-    assert!(!h.state().ai.debugger_shared(&h.state().ide));
+    assert!(!h.state().ide.ai().debugger_shared(&h.state().ide));
     assert!(ai.requests.lock().unwrap().is_empty(), "nothing was sent");
 }
 

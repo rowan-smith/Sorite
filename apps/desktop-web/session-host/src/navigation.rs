@@ -197,7 +197,7 @@ impl Owner {
     /// Review the agent's proposal; applying or closing answers the run.
     pub(crate) fn start_agent_review(&mut self, proposal: EditProposal) {
         if !self.open_review(proposal, true) {
-            self.ai.agent_review_done(None);
+            self.ide.ai_mut().agent_review_done(None);
         }
     }
 
@@ -255,7 +255,7 @@ impl Owner {
             agent,
         }) && old.agent
         {
-            self.ai.agent_review_done(None);
+            self.ide.ai_mut().agent_review_done(None);
         }
         self.emit(Event::ReviewRequested);
         true
@@ -376,7 +376,7 @@ impl Owner {
             .ok_or_else(|| BridgeError::NotFound("review".into()))?;
         if !apply {
             if review.agent {
-                self.ai.agent_review_done(None);
+                self.ide.ai_mut().agent_review_done(None);
             }
             return Ok(ReviewOutcome::Cancelled);
         }
@@ -409,13 +409,13 @@ impl Owner {
                         &self.ide,
                         &review.proposal,
                     );
-                    self.ai.agent_review_done(Some(files));
+                    self.ide.ai_mut().agent_review_done(Some(files));
                 }
                 Ok(ReviewOutcome::Applied)
             }
             Err(conflicts) => {
                 if review.agent {
-                    self.ai.agent_review_done(None);
+                    self.ide.ai_mut().agent_review_done(None);
                 }
                 Ok(ReviewOutcome::Conflicts {
                     messages: conflicts.iter().map(|c| bounded(&c.to_string())).collect(),

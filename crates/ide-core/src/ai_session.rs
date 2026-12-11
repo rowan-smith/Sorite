@@ -202,7 +202,10 @@ pub struct Agent {
     pub reviewing: Option<u64>,
 }
 
-/// Something the front end shows after [`AiSession::poll`].
+/// Most outputs held for the frontend.
+pub const MAX_OUTPUTS: usize = 64;
+
+/// Something the front end shows, from [`Ide::take_ai_outputs`].
 #[derive(Debug)]
 pub enum AiOutput {
     Notice(Notice),
@@ -230,6 +233,8 @@ pub struct AiSession {
     job_runs: std::collections::HashMap<AiJobId, RunId>,
     /// The run of the current agent.
     agent_run: Option<RunId>,
+    /// Produced by polling, until the frontend takes them (bounded).
+    outputs: std::collections::VecDeque<AiOutput>,
     /// Moves whenever the state above may have changed.
     version: u64,
 }
@@ -272,6 +277,7 @@ impl AiSession {
             runs: Runs::new(RunsLimits::default()),
             job_runs: std::collections::HashMap::new(),
             agent_run: None,
+            outputs: std::collections::VecDeque::new(),
             version: 0,
         }
     }
@@ -777,7 +783,54 @@ impl AiSession {
 
     /// Deliver AI events to the conversation, the inline suggestion and the
     /// agent, and advance the agent.
-    pub fn poll(&mut self, ide: &mut Ide, now: Instant) -> Vec<AiOutput> {
+    /// Nothing to poll: no service, or no run in flight.
+    pub fn idle(&self) -> bool {
+        self.service.is_none()
+            || (self.runs.active().next().is_none()
+                && self.service.as_ref().is_some_and(|s| s.active_jobs() == 0))
+    }
+
+    /// The core's poll (the session is owned by [`Ide`]).
+    pub(crate) fn poll_owned(&mut self, ide: &mut Ide, now: Instant) {
+        for output in self.poll(ide, now) {
+            if self.outputs.len() >= MAX_OUTPUTS {
+                // Keep proposals; drop the oldest notice.
+                if let Some(at) = self
+                    .outputs
+                    .iter()
+                    .position(|o| matches!(o, AiOutput::Notice(_)))
+                {
+                    self.outputs.remove(at);
+                } else {
+                    log::warn!("AI output dropped: the frontend is not taking them");
+                    continue;
+                }
+            }
+            self.outputs.push_back(output);
+        }
+    }
+
+    /// Outputs since the last call.
+    pub fn take_outputs(&mut self) -> Vec<AiOutput> {
+        self.outputs.drain(..).collect()
+    }
+
+    /// Stop work at shutdown: model jobs and runs end as cancelled.
+    pub fn shutdown(&mut self) {
+        self.cancel();
+        self.drop_ghost();
+        if let Some(service) = &mut self.service {
+            for job in self.job_runs.keys() {
+                service.cancel(*job);
+            }
+        }
+        let active: Vec<RunId> = self.runs.active().map(|r| r.id).collect();
+        for run in active {
+            self.runs.cancel(run, "Sorite is closing");
+        }
+    }
+
+    fn poll(&mut self, ide: &mut Ide, now: Instant) -> Vec<AiOutput> {
         let mut out = Vec::new();
         let Some(service) = &mut self.service else {
             return out;

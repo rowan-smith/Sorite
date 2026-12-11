@@ -145,7 +145,6 @@ impl OwnerHandle {
         let (tx, rx) = mpsc::sync_channel::<Message>(capacity);
         let generation = new_generation();
         let waker_tx = tx.clone();
-        let ai_waker = tx.clone();
         let server_overrides = options.server_overrides;
         let toolchain_host = options.toolchain_host;
         let contract_digest = options.contract_digest.clone();
@@ -169,9 +168,6 @@ impl OwnerHandle {
                 });
                 let mut ide = Ide::new(ide_options);
                 crate::commands::register_web_commands(&mut ide);
-                let ai = crate::ai::new_session(move || {
-                    let _ = ai_waker.try_send(Message::Wake);
-                });
                 let mut owner = Owner {
                     ide,
                     generation: generation_for_thread,
@@ -182,7 +178,6 @@ impl OwnerHandle {
                     managed_seen: 0,
                     vcs_ops_seen: 0,
                     roots_seen: (0, 0),
-                    ai,
                     ai_seen: 0,
                     inline_doc: None,
                     disk_seen: HashMap::new(),
@@ -378,7 +373,6 @@ pub struct Owner {
     /// Workspace epoch and roots generation last reported.
     pub(crate) roots_seen: (u64, u64),
     /// Chat, previews, inline suggestions and the agent (`aiChanged`).
-    pub(crate) ai: ide_core::ai_session::AiSession,
     pub(crate) ai_seen: u64,
     /// The document automatic inline suggestions follow.
     pub(crate) inline_doc: Option<DocumentId>,
@@ -522,10 +516,8 @@ impl Owner {
     fn run(&mut self, rx: mpsc::Receiver<Message>) {
         loop {
             let now = Instant::now();
-            let next = match (self.ide.next_wakeup(), self.ai.next_deadline(now)) {
-                (Some(a), Some(b)) => Some(a.min(b)),
-                (a, b) => a.or(b),
-            };
+            // The core's wakeup includes the AI session's deadlines.
+            let next = self.ide.next_wakeup();
             let timeout = next.map_or(Duration::from_secs(3600), |t| {
                 t.saturating_duration_since(now)
             });
