@@ -168,6 +168,7 @@ impl OwnerHandle {
                 });
                 let mut ide = Ide::new(ide_options);
                 crate::commands::register_web_commands(&mut ide);
+                ide.check_keybindings();
                 let mut owner = Owner {
                     ide,
                     generation: generation_for_thread,

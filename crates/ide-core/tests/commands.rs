@@ -427,3 +427,50 @@ fn frontend_defaults_give_way_to_built_ins_and_the_persons_keys_persist() {
     ide.set_keybinding("native.run", None).unwrap();
     assert!(!commands_marked(&mut ide));
 }
+
+#[test]
+fn keys_of_frontend_commands_are_not_unknown_before_registration() {
+    let (dir, mut ide, _doc) = opened();
+    ide.register_commands([CommandDescriptor::frontend(
+        "native",
+        "native.run",
+        "Run",
+        "Run",
+        &[],
+    )]);
+    ide.set_keybinding("native.run", Some("Alt+1")).unwrap();
+    // A typo in settings.toml.
+    let config = ide_core::workspace::canonicalize(dir.path())
+        .unwrap()
+        .join("config");
+    let settings = config.join("settings.toml");
+    let text = std::fs::read_to_string(&settings).unwrap();
+    std::fs::write(
+        &settings,
+        text.replace("[keybindings]", "[keybindings]\n\"no.such\" = \"Alt+2\""),
+    )
+    .unwrap();
+
+    let unknown = |ide: &mut Ide| {
+        ide.take_notices()
+            .into_iter()
+            .filter(|n| format!("{n:?}").contains("unknown command"))
+            .count()
+    };
+    let mut again = Ide::new(IdeOptions::new(ConfigPaths::at(&config)));
+    assert_eq!(
+        unknown(&mut again),
+        0,
+        "no warning before the frontend registers"
+    );
+    again.register_commands([CommandDescriptor::frontend(
+        "native",
+        "native.run",
+        "Run",
+        "Run",
+        &[],
+    )]);
+    again.check_keybindings();
+    assert_eq!(unknown(&mut again), 1, "only the typo");
+    assert_eq!(key_of(&again, "native.run"), Some(chord("Alt+1")));
+}
