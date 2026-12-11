@@ -511,7 +511,7 @@ fn service(model: &Model) -> AiService {
         enabled: true,
         providers: vec![ProviderConfig {
             id: provider.clone(),
-            kind: ProviderKind::OpenAiCompatible,
+            kind: ProviderKind::OpenAiCompatible.into(),
             endpoint: Endpoint::parse("http://127.0.0.1:9/v1").unwrap(),
             secret: None,
             api_version: None,
