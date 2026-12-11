@@ -268,6 +268,46 @@ fn lldb_dap_stops_inspects_steps_and_ends() {
     step_resume_and_end(&mut f.ide, &main, 6, 7);
 }
 
+/// A build output outside the project (`build.target-dir` or
+/// `CARGO_TARGET_DIR` elsewhere) still checks stops against the task's
+/// project sources.
+#[test]
+#[ignore = "requires cargo and lldb-dap"]
+fn lldb_dap_verifies_sources_when_the_build_lands_outside_the_project() {
+    let mut f = fixture(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"calc\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        ),
+        ("src/main.rs", RUST_MAIN),
+    ]);
+    let outside = f.root.parent().unwrap().join("elsewhere");
+    fs::create_dir_all(f.root.join(".cargo")).unwrap();
+    fs::write(
+        f.root.join(".cargo/config.toml"),
+        format!(
+            "[build]\ntarget-dir = {:?}\n",
+            outside.to_string_lossy().replace('\\', "/")
+        ),
+    )
+    .unwrap();
+    let build = run_task(&mut f.ide, "build");
+    let main = f.root.join("src/main.rs");
+    f.ide.toggle_breakpoint(&main, 6).unwrap();
+    f.ide.debug_artifact(build, "calc").unwrap();
+    wait(
+        &mut f.ide,
+        "the breakpoint",
+        Duration::from_secs(60),
+        |ide| paused_at(ide, &main, 6),
+    );
+    wait(&mut f.ide, "evidence", Duration::from_secs(10), |ide| {
+        ide.debug_source_match(&main) != SourceMatch::Unknown
+    });
+    assert_eq!(f.ide.debug_source_match(&main), SourceMatch::Verified);
+    step_resume_and_end(&mut f.ide, &main, 6, 7);
+}
+
 const CPP_MAIN: &str = "#include <cstdio>
 
 int total(const int *items, int count) {
