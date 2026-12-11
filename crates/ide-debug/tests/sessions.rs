@@ -1030,3 +1030,292 @@ fn a_refused_child_is_reported_and_a_silent_server_fails_the_session() {
         session.state()
     );
 }
+
+/// The fake adapter started as a server by hand; ended when dropped.
+struct ServerProcess(std::process::Child);
+
+impl Drop for ServerProcess {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Start the fake adapter as a server by hand; its port.
+fn fake_server() -> (ServerProcess, u16) {
+    fake_server_with(&[])
+}
+
+fn fake_server_with(flags: &[&str]) -> (ServerProcess, u16) {
+    use std::io::BufRead;
+    let mut server = ServerProcess(
+        Command::new(fake_adapter())
+            .arg("--server")
+            .args(flags)
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let mut out = std::io::BufReader::new(server.0.stdout.take().unwrap());
+    loop {
+        let mut line = String::new();
+        assert!(
+            out.read_line(&mut line).unwrap_or(0) > 0,
+            "the server ended"
+        );
+        if let Some(port) = ide_debug::connection::announced_port(&line) {
+            std::thread::spawn(move || std::io::copy(&mut out, &mut std::io::sink()));
+            return (server, port);
+        }
+    }
+}
+
+#[test]
+fn a_deferred_session_waits_for_its_port_and_gets_its_arguments_first() {
+    let f = fixture(PROGRAM);
+    let mut session = f
+        .launch(
+            &[],
+            Limits::default(),
+            &[2],
+            Transport::Deferred,
+            RequestKind::Launch,
+            json!({}),
+        )
+        .unwrap();
+    assert_eq!(*session.state(), SessionState::Launching);
+    assert_eq!(session.adapter_pid(), 0);
+    // Resolved values go into the launch arguments before they are sent.
+    session
+        .set_launch_argument("/program", json!(f.program))
+        .unwrap();
+    session
+        .set_launch_argument("/nested/value", json!(1))
+        .unwrap();
+    assert!(session.set_launch_argument("//", json!(1)).is_err());
+    std::thread::sleep(Duration::from_millis(50));
+    session.poll(Instant::now());
+    assert_eq!(*session.state(), SessionState::Launching);
+
+    let (server, port) = fake_server();
+    session.connect(Ok(ide_debug::Endpoint::port(port)));
+    pump(&mut session, "the stop", |s| stopped_at(s, 2));
+    assert!(session.set_launch_argument("/program", json!("x")).is_err());
+    session.stop();
+    pump(&mut session, "the end", |s| !s.state().is_live());
+    drop(server);
+
+    // No adapter after all: the session fails with the reason.
+    let mut session = f
+        .launch(
+            &[],
+            Limits::default(),
+            &[],
+            Transport::Deferred,
+            RequestKind::Launch,
+            json!({}),
+        )
+        .unwrap();
+    session.connect(Err(
+        "the language server could not start the debugger".into()
+    ));
+    pump(&mut session, "the failure", |s| !s.state().is_live());
+    assert_eq!(
+        *session.state(),
+        SessionState::Failed("the language server could not start the debugger".into())
+    );
+
+    // Not told yet: nothing times out (the owner bounds the wait); once
+    // told, answers are timed from then.
+    let limits = Limits {
+        launch_timeout: Duration::from_millis(200),
+        ..Limits::default()
+    };
+    let mut session = f
+        .launch(
+            &[],
+            limits,
+            &[],
+            Transport::Deferred,
+            RequestKind::Launch,
+            json!({}),
+        )
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    session.poll(Instant::now());
+    assert_eq!(*session.state(), SessionState::Launching);
+    assert_eq!(session.next_deadline(), None);
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    session.connect(Ok(ide_debug::Endpoint::port(
+        silent.local_addr().unwrap().port(),
+    )));
+    pump(&mut session, "the timeout", |s| !s.state().is_live());
+    assert!(matches!(session.state(), SessionState::Failed(m) if m.contains("in time")));
+}
+
+#[test]
+fn an_adapter_listening_beyond_loopback_is_refused_and_tokens_are_sent_first() {
+    // Listening on every interface: refused, though the host would only
+    // connect through loopback.
+    let mut f = fixture(PROGRAM);
+    f.transport = Transport::Server;
+    let exposed = ide_debug::connection::exposure;
+    let wildcard = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
+    let detectable = exposed(wildcard.local_addr().unwrap().port()).is_some();
+    drop(wildcard);
+    if detectable {
+        let mut session = f
+            .start(&["--server", "--bind", "0.0.0.0"], Limits::default(), &[])
+            .unwrap();
+        pump(&mut session, "the refusal", |s| !s.state().is_live());
+        assert!(
+            matches!(session.state(), SessionState::Failed(m) if m.contains("not only on loopback")),
+            "{:?}",
+            session.state()
+        );
+        // Deferred ports are checked the same way.
+        let (_server, port) = fake_server_with(&["--bind", "0.0.0.0"]);
+        let mut session = f
+            .launch(
+                &[],
+                Limits::default(),
+                &[],
+                Transport::Deferred,
+                RequestKind::Launch,
+                json!({ "program": f.program }),
+            )
+            .unwrap();
+        session.connect(Ok(ide_debug::Endpoint::port(port)));
+        pump(&mut session, "the refusal", |s| !s.state().is_live());
+        assert!(
+            matches!(session.state(), SessionState::Failed(m) if m.contains("not only on loopback")),
+            "{:?}",
+            session.state()
+        );
+    }
+
+    // A server that wants a token gets it before any protocol message...
+    let (server, port) = fake_server_with(&["--token", "s3cret"]);
+    let mut session = f
+        .launch(
+            &[],
+            Limits::default(),
+            &[2],
+            Transport::Deferred,
+            RequestKind::Launch,
+            json!({ "program": f.program }),
+        )
+        .unwrap();
+    session.connect(Ok(ide_debug::Endpoint {
+        port,
+        handshake: Some(b"AUTH s3cret\n".to_vec()),
+    }));
+    pump(&mut session, "the stop", |s| stopped_at(s, 2));
+    session.stop();
+    pump(&mut session, "the end", |s| !s.state().is_live());
+    // ...and without it the server ends the connection.
+    let limits = Limits {
+        launch_timeout: Duration::from_millis(500),
+        ..Limits::default()
+    };
+    let mut session = f
+        .launch(
+            &[],
+            limits,
+            &[],
+            Transport::Deferred,
+            RequestKind::Launch,
+            json!({ "program": f.program }),
+        )
+        .unwrap();
+    session.connect(Ok(ide_debug::Endpoint::port(port)));
+    pump(&mut session, "the failure", |s| !s.state().is_live());
+    assert!(matches!(session.state(), SessionState::Failed(_)));
+    drop(server);
+    // The token is never printed.
+    let endpoint = ide_debug::Endpoint {
+        port: 1,
+        handshake: Some(b"AUTH s3cret\n".to_vec()),
+    };
+    assert!(!format!("{endpoint:?}").contains("s3cret"));
+}
+
+#[test]
+fn child_sessions_only_join_targets_the_adapter_started() {
+    use ide_debug::check_child_configuration as check;
+    let parent = json!({ "type": "pwa-node", "program": "/w/main.js" });
+    let launch = RequestKind::Launch;
+    assert!(
+        check(
+            &parent,
+            launch,
+            &json!({ "type": "pwa-node", "name": "main.js", "__pendingTargetId": "t1" })
+        )
+        .is_ok()
+    );
+    for (configuration, reason) in [
+        (json!({ "name": "x" }), "without naming a target"),
+        (
+            json!({ "type": "node", "__pendingTargetId": "t1" }),
+            "cannot be a `node` session",
+        ),
+        (
+            json!({ "__pendingTargetId": "t1", "program": "/bin/sh" }),
+            "`program`",
+        ),
+        (
+            json!({ "__pendingTargetId": "t1", "processId": 1 }),
+            "`processId`",
+        ),
+        (
+            json!({ "__pendingTargetId": "t1", "port": 9229, "address": "10.0.0.2" }),
+            "`address`",
+        ),
+        (
+            json!({ "__pendingTargetId": "t1", "env": { "A": "1" } }),
+            "`env`",
+        ),
+        (
+            json!({ "__pendingTargetId": { "nested": 1 } }),
+            "short value",
+        ),
+        (
+            json!({ "__pendingTargetId": "t1", "request": "attach" }),
+            "differs",
+        ),
+        (json!("text"), "must be an object"),
+    ] {
+        let err = check(&parent, launch, &configuration).unwrap_err();
+        assert!(err.contains(reason), "{configuration}: {err}");
+    }
+
+    // Through a real exchange: the adapter's request is answered with the
+    // refusal and never reaches the owner.
+    for config in [
+        r#"{"type":"fake","__pendingTargetId":"child-1","program":"/bin/sh"}"#,
+        r#"{"type":"fake","__pendingTargetId":"child-1","processId":1}"#,
+        r#"{"type":"fake","name":"worker"}"#,
+        "[1]",
+    ] {
+        let mut f = fixture(PROGRAM);
+        f.transport = Transport::Server;
+        let mut parent = f
+            .start(
+                &["--server", "--child", "--child-config", config],
+                Limits::default(),
+                &[],
+            )
+            .unwrap();
+        pump(&mut parent, "the refusal", |_| {
+            f.notes()
+                .contains(&"ANSWER startDebugging false".to_owned())
+        });
+        assert!(parent.child_requests().is_empty(), "{config}");
+        assert!(
+            parent.console().any(|l| l.text.contains("child session")),
+            "{config}"
+        );
+        parent.stop();
+        pump(&mut parent, "the end", |s| !s.state().is_live());
+    }
+}

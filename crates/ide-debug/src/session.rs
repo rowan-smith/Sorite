@@ -136,6 +136,76 @@ pub struct ChildRequest {
     pub configuration: Value,
 }
 
+/// A child session may only join a target its adapter already started
+/// for the parent: its configuration names the debugger `type` (the
+/// parent's), a display `name`, the `request`, and the adapter's own
+/// correlation keys (`__` names, such as js-debug's `__pendingTargetId`,
+/// short scalar values). Anything that would choose a target or how it
+/// runs (a program, a process id, a port, a host, arguments, variables, a
+/// folder) is refused: a child never widens what the person started, and
+/// attaching to another process goes through the person's attach, never
+/// an adapter's request.
+pub fn check_child_configuration(
+    parent: &Value,
+    request: RequestKind,
+    configuration: &Value,
+) -> Result<(), String> {
+    let object = configuration
+        .as_object()
+        .ok_or("`configuration` must be an object")?;
+    let mut correlated = false;
+    for (key, value) in object {
+        match key.as_str() {
+            "type" => {
+                let kind = value.as_str().ok_or("`type` must be text")?;
+                if let Some(parent) = parent.get("type").and_then(Value::as_str)
+                    && parent != kind
+                {
+                    return Err(format!(
+                        "a child of a `{parent}` session cannot be a `{kind}` session"
+                    ));
+                }
+            }
+            "name" => {
+                if value.as_str().is_none_or(|n| n.len() > 1024) {
+                    return Err("`name` must be short text".into());
+                }
+            }
+            "request" => {
+                let wanted = match request {
+                    RequestKind::Launch => "launch",
+                    RequestKind::Attach => "attach",
+                };
+                if value.as_str() != Some(wanted) {
+                    return Err("the configuration's `request` differs from the request".into());
+                }
+            }
+            private if private.starts_with("__") => {
+                let short = match value {
+                    Value::String(text) => text.len() <= 256,
+                    Value::Number(_) | Value::Bool(_) => true,
+                    _ => false,
+                };
+                if !short {
+                    return Err(format!("`{private}` must be a short value"));
+                }
+                correlated = true;
+            }
+            other => {
+                return Err(format!(
+                    "the adapter asked for a child session with its own `{other}`; a child may only join a target the adapter already started"
+                ));
+            }
+        }
+    }
+    if !correlated {
+        return Err(
+            "the adapter asked for a child session without naming a target it started".into(),
+        );
+    }
+    Ok(())
+}
+
 /// Child requests waiting for the owner, at most; more are refused.
 const MAX_CHILD_REQUESTS: usize = 4;
 /// Size of a child's configuration, at most.
@@ -561,6 +631,9 @@ pub struct Session {
     debuggee_pid: Option<u32>,
     refused_reverse: Vec<String>,
     child_requests: Vec<ChildRequest>,
+    /// A deferred session not yet given its port: nothing can time out
+    /// (the owner bounds the wait).
+    waiting_for_port: bool,
     /// Moves whenever `poll` handled something (PF-004).
     version: u64,
 }
@@ -715,6 +788,7 @@ impl Session {
             debuggee_pid: None,
             refused_reverse: Vec::new(),
             child_requests: Vec::new(),
+            waiting_for_port: spec.transport == Transport::Deferred,
             version: 0,
         };
         let arguments = json!({
@@ -728,7 +802,8 @@ impl Session {
             "supportsVariableType": true,
             "supportsVariablePaging": false,
             "supportsRunInTerminalRequest": false,
-            "supportsStartDebuggingRequest": false,
+            // Child sessions join server adapters only.
+            "supportsStartDebuggingRequest": spec.transport != Transport::Stdio,
             "supportsMemoryReferences": false,
             "supportsProgressReporting": false,
             "supportsInvalidatedEvent": false,
@@ -1645,6 +1720,7 @@ impl Session {
         if configuration.to_string().len() > MAX_CHILD_CONFIGURATION {
             return Err("the child session's configuration is too large".into());
         }
+        check_child_configuration(&self.arguments, request, configuration)?;
         Ok(ChildRequest {
             seq,
             request,
@@ -1672,6 +1748,59 @@ impl Session {
             );
         }
         let _ = self.connection.respond(seq, "startDebugging", result);
+    }
+
+    /// Connect a session started with [`Transport::Deferred`] to the
+    /// adapter's loopback port, or fail it with the reason there is none.
+    pub fn connect(&mut self, port: Result<crate::connection::Endpoint, String>) {
+        if !self.waiting_for_port {
+            return;
+        }
+        self.waiting_for_port = false;
+        if let Err(reason) = &port
+            && self.state.is_live()
+        {
+            self.fail(reason.clone());
+        }
+        // The wait for the port is the owner's; answers are timed from now.
+        let now = Instant::now();
+        for outstanding in self.pending.values_mut() {
+            outstanding.deadline = now + self.limits.launch_timeout;
+        }
+        self.connection.connect_deferred(port);
+    }
+
+    /// Set one of the `launch`/`attach` arguments before they are sent
+    /// (values a language server resolved); `pointer` names an object
+    /// member path such as `/classPaths`. Refused once they were sent.
+    pub fn set_launch_argument(&mut self, pointer: &str, value: Value) -> Result<(), SessionError> {
+        if self.launched || self.state != SessionState::Launching {
+            return Err(SessionError::Invalid(
+                "the program was already started".into(),
+            ));
+        }
+        let names: Vec<&str> = pointer.strip_prefix('/').unwrap_or("").split('/').collect();
+        if names.iter().any(|n| n.is_empty()) {
+            return Err(SessionError::Invalid(format!(
+                "`{pointer}` is not an argument path"
+            )));
+        }
+        if !self.arguments.is_object() {
+            self.arguments = json!({});
+        }
+        let mut target = &mut self.arguments;
+        for name in &names[..names.len() - 1] {
+            let map = target.as_object_mut().expect("objects only");
+            target = map.entry(name.to_string()).or_insert_with(|| json!({}));
+            if !target.is_object() {
+                *target = json!({});
+            }
+        }
+        target
+            .as_object_mut()
+            .expect("objects only")
+            .insert(names[names.len() - 1].to_owned(), value);
+        Ok(())
     }
 
     /// The loopback port of the adapter's server (a child session joins
@@ -1784,6 +1913,9 @@ impl Session {
 
     /// The next instant [`Session::poll`] has timed work.
     pub fn next_deadline(&self) -> Option<Instant> {
+        if self.waiting_for_port {
+            return None;
+        }
         self.pending
             .values()
             .map(|p| p.deadline)
@@ -1820,7 +1952,12 @@ impl Session {
                             events.push(SessionEvent::ChildRequested);
                         }
                         Err(reason) => {
+                            self.push_console(
+                                "important",
+                                format!("A child session was not started: {reason}"),
+                            );
                             let _ = self.connection.respond(seq, "startDebugging", Err(reason));
+                            events.push(SessionEvent::Changed);
                         }
                     }
                 }
@@ -1853,6 +1990,9 @@ impl Session {
     }
 
     fn timeouts(&mut self, now: Instant) {
+        if self.waiting_for_port {
+            return;
+        }
         let expired: Vec<i64> = self
             .pending
             .iter()

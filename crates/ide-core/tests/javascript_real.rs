@@ -3,12 +3,14 @@
 //! Vitest, a JavaScript API tested with Jest) installed, built with the
 //! project's own TypeScript, checked, tested and run; uncaught errors
 //! mapped to TypeScript sources; untrusted folders and a missing Node;
-//! and typescript-language-server diagnostics, completion, hover and
-//! definition across workspace packages.
+//! typescript-language-server diagnostics, completion, hover and
+//! definition across workspace packages; and Node.js debugging through
+//! js-debug.
 //!
-//! The tests need Node.js 20 or newer, pnpm, network access to the npm
-//! registry and, for the language-server test,
-//! `typescript-language-server`. They are opt-in:
+//! The tests need Node.js 20 or newer (22 for debugging), pnpm, network
+//! access to the npm registry, for the language-server test
+//! `typescript-language-server`, and for the debugging test js-debug (the
+//! `js-debug-dap` release unpacked in `$JS_DEBUG_HOME`). They are opt-in:
 //! `cargo test -p ide-core --test javascript_real -- --ignored --test-threads=1`.
 //! CI runs them in the real-toolchains job.
 
@@ -549,4 +551,68 @@ fn the_typescript_server_understands_the_workspace_across_packages() {
                 .is_some_and(|doc| doc.path.ends_with("packages/core/src/index.ts"))
         })
     });
+}
+
+#[test]
+#[ignore = "requires Node.js 22 and js-debug (the js-debug-dap release) in $JS_DEBUG_HOME"]
+fn node_debug_stops_in_a_child_session_and_passes_arguments_through_js_debug() {
+    use ide_core::debug::{Children, SessionState};
+    let f = Fixture::new("dbg");
+    f.write(
+        "package.json",
+        "{ \"name\": \"dbg\", \"type\": \"module\" }\n",
+    );
+    f.write(
+        "main.mjs",
+        "function main(args) {
+  const a = args.length;
+  const b = a + 41;
+  console.log(`answer ${b} ${args.join(\"|\")}`);
+}
+main(process.argv.slice(2));
+",
+    );
+    let main = f.root.join("main.mjs");
+    let mut ide = ide(&f, true);
+    ide.toggle_breakpoint(&main, 3).unwrap();
+    ide.debug_program_with(PROJECT, &main, vec!["one two".into()])
+        .unwrap();
+    poll_for(&mut ide, "the stop at line 3", |ide| {
+        let sessions = ide.debug_sessions();
+        assert!(
+            sessions
+                .iter()
+                .all(|s| !matches!(s.state, SessionState::Failed(_))),
+            "{sessions:?}"
+        );
+        let s = ide.debug_session().unwrap();
+        *s.state() == SessionState::Stopped
+            && s.frames().first().is_some_and(|f| f.line == 3)
+            && !s.scopes().is_empty()
+    });
+    // js-debug launches the program and debugs it in a child session on
+    // its own server; the stopped session is that child.
+    let sessions = ide.debug_sessions();
+    let focused = sessions.iter().find(|s| s.focused).unwrap();
+    assert!(focused.parent.is_some(), "{sessions:?}");
+    let locals = ide.debug_session().unwrap().scopes()[0].reference;
+    ide.debug_expand(locals).unwrap();
+    poll_for(&mut ide, "the locals", |ide| {
+        matches!(
+            ide.debug_session().unwrap().children(locals),
+            Some(Children::Loaded { items, .. })
+                if items.iter().any(|v| v.name == "a" && v.value == "1")
+        )
+    });
+    ide.debug_continue().unwrap();
+    poll_for(&mut ide, "the end", |ide| {
+        ide.debug_sessions().iter().all(|s| !s.state.is_live())
+    });
+    let console: String = ide
+        .debug_sessions()
+        .iter()
+        .filter_map(|s| ide.debug_session_by_id(s.id))
+        .flat_map(|s| s.console().map(|l| format!("{}\n", l.text)))
+        .collect();
+    assert!(console.contains("answer 42 one two"), "{console}");
 }

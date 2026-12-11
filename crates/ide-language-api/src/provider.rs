@@ -451,8 +451,38 @@ pub struct LaunchPlan {
     pub transport: AdapterTransport,
 }
 
+/// A command the host runs on a language server
+/// (`workspace/executeCommand`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerCommand {
+    pub command: String,
+    pub arguments: Vec<serde_json::Value>,
+}
+
+/// A language server command whose answer fills launch arguments before
+/// the debug session starts: each `(from, to)` copies the value at JSON
+/// pointer `from` in the answer to the member path `to` (such as
+/// `/classPaths`) of [`LaunchPlan::arguments`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerResolve {
+    pub command: ServerCommand,
+    pub copy: Vec<(String, String)>,
+}
+
+/// Bytes a language-server-started adapter wants before any protocol
+/// message: `prefix`, the string at JSON pointer `token` in the start
+/// command's answer, then `suffix` (java-debug's single-use
+/// `JavaDebug-Auth` token). Used only when the answer has that token; the
+/// token is never shown or logged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerHandshake {
+    pub token: String,
+    pub prefix: String,
+    pub suffix: String,
+}
+
 /// How the host reaches a debug adapter (contract 3.2).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum AdapterTransport {
     /// The adapter speaks on its standard input and output.
     #[default]
@@ -462,6 +492,18 @@ pub enum AdapterTransport {
     /// connection, and the adapter may ask for child sessions
     /// (`startDebugging`), which join the same server.
     Server,
+    /// The adapter lives in `language`'s language server for the project
+    /// (as Java's does in JDT LS): the host keeps that server running for
+    /// the session, runs `resolve` in order, then `start`, whose answer is
+    /// the loopback port to connect to: a number, or an object with `port`
+    /// and optionally a loopback `host` and the `handshake` token.
+    /// [`LaunchPlan::adapter`] is not started.
+    LanguageServer {
+        language: String,
+        resolve: Vec<ServerResolve>,
+        start: ServerCommand,
+        handshake: Option<ServerHandshake>,
+    },
 }
 
 /// Trusted, compiled-in provider code. Methods default to

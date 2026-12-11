@@ -36,6 +36,29 @@ const NATIVE: &[(&str, &str, NativeFn)] = &[
     (ids::RUN_RERUN, "run_configs", |ide, _| {
         ide.rerun_last().map(|_| ())
     }),
+    (ids::DEBUG_STOP_ALL, "debugger", |ide, _| {
+        let live: Vec<u64> = ide
+            .debug_sessions()
+            .iter()
+            .filter(|s| s.state.is_live())
+            .map(|s| s.id)
+            .collect();
+        if live.is_empty() {
+            return Err("nothing is being debugged".into());
+        }
+        // Child sessions end with their parents; ending one twice is
+        // harmless.
+        for id in live {
+            ide.debug_stop_session(id);
+        }
+        Ok(())
+    }),
+    (ids::DEBUG_STEP_INSTRUCTION, "debugger", |ide, _| {
+        ide.debug_step_instruction(ide_debug::InstructionStep::Over)
+    }),
+    (ids::REMOVE_ALL_BREAKPOINTS, "breakpoints", |ide, _| {
+        ide.clear_breakpoints()
+    }),
     (ids::SAVE, "documents", save),
     (ids::SAVE_ALL, "documents", save_all),
     (ids::UNDO, "documents", |ide, c| {

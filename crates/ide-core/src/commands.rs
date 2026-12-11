@@ -106,6 +106,12 @@ pub mod ids {
     pub const DEBUG_STEP_OUT: &str = "debug.stepOut";
     pub const TOGGLE_BREAKPOINT: &str = "debug.toggleBreakpoint";
     pub const TOGGLE_DEBUG: &str = "view.toggleDebug";
+    /// End every debug session (019).
+    pub const DEBUG_STOP_ALL: &str = "debug.stopAll";
+    /// Step one machine instruction in the focused native session.
+    pub const DEBUG_STEP_INSTRUCTION: &str = "debug.stepInstruction";
+    /// Remove every line breakpoint of the workspace.
+    pub const REMOVE_ALL_BREAKPOINTS: &str = "debug.removeAllBreakpoints";
     /// Run the selected run configuration without the debugger (018).
     pub const RUN_SELECTED: &str = "run.run";
     /// Debug the selected run configuration.
@@ -461,6 +467,7 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::EDIT_CONFIGURATIONS,
         ids::SELECT_CONFIGURATION,
         ids::RUN_STOP,
+        ids::REMOVE_ALL_BREAKPOINTS,
         // Servers only run in trusted folders; restarting elsewhere is a
         // harmless no-op, so it needs no trust of its own.
         ids::RESTART_SERVERS,
@@ -536,7 +543,7 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::FIND | ids::FIND_IN_FILES | ids::QUICK_OPEN => Some("search"),
         ids::RUN_TASK | ids::BUILD_TASK | ids::TEST_TASK | ids::RUN_SELECTED => Some("play"),
         ids::DEBUG_START | ids::DEBUG_SELECTED => Some("debug"),
-        ids::DEBUG_STOP | ids::RUN_STOP => Some("stop"),
+        ids::DEBUG_STOP | ids::DEBUG_STOP_ALL | ids::RUN_STOP => Some("stop"),
         ids::RUN_RERUN => Some("refresh"),
         ids::EDIT_CONFIGURATIONS => Some("settings"),
         ids::NEW_TERMINAL => Some("terminal"),
@@ -656,6 +663,9 @@ impl CommandRegistry {
             (ids::DEBUG_STEP_INTO, "Step Into"),
             (ids::DEBUG_STEP_OUT, "Step Out"),
             (ids::TOGGLE_BREAKPOINT, "Toggle Breakpoint"),
+            (ids::DEBUG_STOP_ALL, "Stop All Debug Sessions"),
+            (ids::DEBUG_STEP_INSTRUCTION, "Step Instruction"),
+            (ids::REMOVE_ALL_BREAKPOINTS, "Remove All Breakpoints"),
             (ids::TOGGLE_DEBUG, "Toggle Debug Panel"),
             (ids::RUN_SELECTED, "Run"),
             (ids::DEBUG_SELECTED, "Debug"),

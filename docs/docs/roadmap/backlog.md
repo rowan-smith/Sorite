@@ -231,7 +231,7 @@ Backend improvement candidates found by the [frontend feasibility experiment](./
 
 | Item | Why it matters |
 |---|---|
-| Core typing rules for several carets | The core's edit command applies its typing rules (closing pairs, automatic indentation, typing over a closer, smart backspace) to one selection. A frontend with several carets must either mirror the rules, as the WebView editor does in `conveniences.ts` with shared test vectors, or apply plain replacements through the replica transaction, as the native experiment does. A core command that takes every selection and applies the rules to each as one transaction and one undo step would remove the mirror, make every frontend behave the same, and let the typing vectors cover several carets. Needs a decision on how overlapping results merge and on selections of record for more than one caret. |
+| Core typing rules for several carets | Implemented in Phase 3 (NF-R12): `Document::execute_each_with` and `Ide::edit` apply the typing rules at every selection as one undo step; see [text architecture](../architecture/text.md#edits-undo-and-dirty-state). The core is checked against the WebView's multi-caret vectors with two listed differences. |
 
 ## After Phase 5
 

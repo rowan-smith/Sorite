@@ -763,3 +763,111 @@ public class Main {
     // Nothing of the server's was written into the project.
     assert!(!f.root.join(".metadata").exists());
 }
+
+#[test]
+#[ignore = "requires a JDK, jdtls with Java 25, Python 3 and the java-debug plugin"]
+fn java_debug_stops_inspects_and_passes_arguments_through_jdt_ls() {
+    use ide_core::debug::{Children, SessionState};
+    let f = Fixture::new("calc");
+    f.write(
+        "pom.xml",
+        "<project xmlns=\"http://maven.apache.org/POM/4.0.0\"><modelVersion>4.0.0</modelVersion>
+  <groupId>calc</groupId><artifactId>calc</artifactId><version>1</version>
+  <properties><maven.compiler.release>17</maven.compiler.release></properties>
+</project>",
+    );
+    f.write(
+        "src/main/java/calc/Main.java",
+        "package calc;
+
+public class Main {
+    public static void main(String[] args) {
+        int a = args.length;
+        int b = a + 41;
+        System.out.println(\"answer \" + b + \" \" + String.join(\"|\", args));
+    }
+}
+",
+    );
+    let main = f.root.join("src/main/java/calc/Main.java");
+    let mut ide = ide(&f, true);
+    ide.toggle_breakpoint(&main, 6).unwrap();
+    ide.debug_program_with(PROJECT, &main, vec!["one two".into()])
+        .unwrap();
+    // java-debug 0.53.1 and older listen on every network interface; the
+    // host refuses them (019 amendment). Later releases listen on loopback
+    // with a single-use token and are debugged.
+    let version = java_debug_version().expect("the java-debug plugin");
+    if version <= vec![0, 53, 1] {
+        poll_for(&mut ide, "the refusal", |ide| {
+            !ide.debug_session().unwrap().state().is_live()
+        });
+        let state = ide.debug_session().unwrap().state().clone();
+        assert!(
+            matches!(&state, SessionState::Failed(m) if m.contains("not only on loopback")),
+            "{state:?}"
+        );
+        return;
+    }
+    poll_for(&mut ide, "the stop at line 6", |ide| {
+        let s = ide.debug_session().unwrap();
+        assert!(
+            !matches!(s.state(), SessionState::Failed(_) | SessionState::Ended),
+            "{:?}\n{:?}",
+            s.state(),
+            s.console().map(|l| l.text.clone()).collect::<Vec<_>>()
+        );
+        *s.state() == SessionState::Stopped
+            && s.frames().first().is_some_and(|f| f.line == 6)
+            && !s.scopes().is_empty()
+    });
+    // The adapter lives in JDT LS: no process of its own.
+    assert_eq!(ide.debug_session().unwrap().adapter_pid(), 0);
+    let locals = ide.debug_session().unwrap().scopes()[0].reference;
+    ide.debug_expand(locals).unwrap();
+    poll_for(&mut ide, "the locals", |ide| {
+        matches!(
+            ide.debug_session().unwrap().children(locals),
+            Some(Children::Loaded { items, .. })
+                if items.iter().any(|v| v.name == "a" && v.value == "1")
+        )
+    });
+    ide.debug_continue().unwrap();
+    poll_for(&mut ide, "the end", |ide| {
+        !ide.debug_session().unwrap().state().is_live()
+    });
+    let console: String = ide
+        .debug_session()
+        .unwrap()
+        .console()
+        .map(|l| format!("{}\n", l.text))
+        .collect();
+    assert!(console.contains("answer 42 one two"), "{console}");
+}
+
+/// The newest installed java-debug plugin's version, from where the
+/// provider looks first.
+fn java_debug_version() -> Option<Vec<u64>> {
+    let folders = std::env::var_os("JAVA_DEBUG_HOME")
+        .map(PathBuf::from)
+        .into_iter()
+        .chain(std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share/java-debug")));
+    folders
+        .filter_map(|folder| {
+            std::fs::read_dir(folder)
+                .ok()?
+                .flatten()
+                .filter_map(|e| {
+                    let name = e.file_name().to_string_lossy().into_owned();
+                    let version = name
+                        .strip_prefix("com.microsoft.java.debug.plugin-")?
+                        .strip_suffix(".jar")?;
+                    version
+                        .split('.')
+                        .map(|p| p.parse().ok())
+                        .collect::<Option<Vec<u64>>>()
+                })
+                .max()
+        })
+        .next()
+}

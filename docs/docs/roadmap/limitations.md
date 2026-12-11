@@ -17,6 +17,7 @@ Sorite's default frontend is the WebView workbench (`apps/desktop-web`, [ADR 002
 
 - Multiple carets and selections, rectangular selection, bracket matching, folding and all-match find highlighting work in the WebView. Line operations (duplicate, move, delete) and reopening closed tabs are not complete yet (Phase 3 task 011).
 - Auto-indent is one level after `(`, `[` or `{`; there is no language-aware indentation or reformatting.
+- With several carets, the core applies the typing rules at each caret, while the WebView editor (CodeMirror) lets the main caret decide for all of them. For example, typing `)` when only a non-main caret is before a `)` steps over it in the core and inserts in the WebView. Backspace in leading blanks deletes one character in the core and back to the previous indentation column in the WebView. Both differences are checked case by case against the WebView's recorded behaviour.
 - Text shaping, bidirectional text, IME composition and fonts come from the platform's web engine. Columns count Unicode scalar values in the core and UTF-16 units on the bridge.
 - **Tab** inserts four spaces; tab width is not configurable.
 - Only UTF-8. Mixed line endings are normalised on save.

@@ -68,11 +68,18 @@
 //! <ms>`, or never with `--never-announce`) and serves each connection as
 //! one session. With `--child`, a session's `configurationDone` asks the
 //! client for a child session (`startDebugging`, configuration with
-//! `__pendingTargetId`) instead of running; the child runs the program.
+//! `__pendingTargetId`) instead of running; the child runs the program
+//! (`--child-config <json>` sends that configuration instead). `--bind
+//! <host>` listens elsewhere than `127.0.0.1`; `--token <t>` serves only a
+//! connection that first sends `AUTH <t>` and a newline.
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::{self, BufReader, Write};
 use std::time::Duration;
+
+/// Children a server session asked for: pending target id -> program.
+static PENDING: std::sync::LazyLock<std::sync::Mutex<HashMap<String, String>>> =
+    std::sync::LazyLock::new(Default::default);
 
 use ide_debug::protocol::{Message, frame};
 use ide_process::framing::{FrameLimits, read_frame};
@@ -148,7 +155,9 @@ impl Adapter {
                 .append(true)
                 .open(path)
                 .expect("record file");
-            let _ = writeln!(file, "{text}");
+            // One write per line: connections of a server record at the
+            // same time, and separate writes could splice their lines.
+            let _ = file.write_all(format!("{text}\n").as_bytes());
         }
     }
 
@@ -296,7 +305,8 @@ fn main() {
         std::mem::forget(child);
     }
     if flag("--server") {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let host = value("--bind").unwrap_or_else(|| "127.0.0.1".into());
+        let listener = std::net::TcpListener::bind((host.as_str(), 0)).expect("bind");
         let port = listener.local_addr().unwrap().port();
         if let Some(delay) = value("--announce-after") {
             std::thread::sleep(Duration::from_millis(delay.parse().unwrap_or(0)));
@@ -308,8 +318,20 @@ fn main() {
         for stream in listener.incoming() {
             let Ok(stream) = stream else { continue };
             let args = args.clone();
+            let token = value("--token");
             std::thread::spawn(move || {
-                let input = stream.try_clone().expect("clone stream");
+                let mut input = stream.try_clone().expect("clone stream");
+                // As java-debug after 0.53.1: the client proves it is the
+                // one that started the session before anything else.
+                if let Some(token) = token {
+                    let expected = format!("AUTH {token}\n");
+                    let mut got = vec![0u8; expected.len()];
+                    if io::Read::read_exact(&mut input, &mut got).is_err()
+                        || got != expected.as_bytes()
+                    {
+                        return;
+                    }
+                }
                 serve(&args, Box::new(input), Box::new(stream));
             });
         }
@@ -368,7 +390,8 @@ fn serve(args: &[String], input: Box<dyn io::Read + Send>, out: Box<dyn Write + 
                 .append(true)
                 .open(path)
                 .expect("record file");
-            let _ = writeln!(file, "{}", String::from_utf8_lossy(&bytes));
+            let line = format!("{}\n", String::from_utf8_lossy(&bytes));
+            let _ = file.write_all(line.as_bytes());
         }
         let (seq, command, arguments) = match message {
             Message::Request {
@@ -428,7 +451,11 @@ fn serve(args: &[String], input: Box<dyn io::Read + Send>, out: Box<dyn Write + 
                     continue;
                 }
                 adapter.is_child = arguments["__pendingTargetId"].is_string();
-                adapter.program_path = arguments["program"].as_str().unwrap_or_default().into();
+                adapter.program_path = match arguments["__pendingTargetId"].as_str() {
+                    // A child runs the program its parent's launch named.
+                    Some(id) => PENDING.lock().unwrap().get(id).cloned().unwrap_or_default(),
+                    None => arguments["program"].as_str().unwrap_or_default().into(),
+                };
                 adapter.program = std::fs::read_to_string(&adapter.program_path)
                     .unwrap_or_default()
                     .lines()
@@ -584,12 +611,19 @@ fn serve(args: &[String], input: Box<dyn io::Read + Send>, out: Box<dyn Write + 
                     // The program runs in a child session (as js-debug
                     // does): ask the client to start one.
                     let seq = adapter.next_seq();
-                    let configuration = json!({
-                        "type": "fake",
-                        "request": "launch",
-                        "program": adapter.program_path,
-                        "__pendingTargetId": "child-1"
-                    });
+                    PENDING
+                        .lock()
+                        .unwrap()
+                        .insert("child-1".into(), adapter.program_path.clone());
+                    let configuration = match value("--child-config") {
+                        Some(text) => serde_json::from_str(&text).expect("--child-config json"),
+                        None => json!({
+                            "type": "fake",
+                            "name": "worker",
+                            "request": "launch",
+                            "__pendingTargetId": "child-1"
+                        }),
+                    };
                     adapter.write(&Message::Request {
                         seq,
                         command: "startDebugging".into(),

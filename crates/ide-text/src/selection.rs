@@ -76,6 +76,58 @@ impl SelectionSet {
                 .collect(),
         }
     }
+
+    /// The set with its secondaries in ascending order and no two ranges
+    /// sharing text: overlapping ranges merge, and so do ranges that touch
+    /// when one of them is a caret (two carets at one place become one). A
+    /// merged range keeps the direction of the primary when it is part of
+    /// it, else of its first range, and the primary stays the primary.
+    pub fn normalized(self) -> Self {
+        if self.secondary.is_empty() {
+            return self;
+        }
+        let mut all: Vec<(Selection, bool)> = std::iter::once((self.primary, true))
+            .chain(self.secondary.into_iter().map(|s| (s, false)))
+            .collect();
+        all.sort_by_key(|(s, primary)| (s.start(), s.end(), !*primary));
+        let mut merged: Vec<(Selection, bool)> = Vec::with_capacity(all.len());
+        for (sel, primary) in all {
+            if let Some((last, last_primary)) = merged.last_mut() {
+                let shares = sel.start() < last.end()
+                    || (sel.start() == last.end() && (sel.is_empty() || last.is_empty()));
+                if shares {
+                    let (start, end) = (last.start(), last.end().max(sel.end()));
+                    let backward = if primary && !*last_primary {
+                        sel.head < sel.anchor
+                    } else {
+                        last.head < last.anchor
+                    };
+                    *last = if backward {
+                        Selection::new(end, start)
+                    } else {
+                        Selection::new(start, end)
+                    };
+                    *last_primary |= primary;
+                    continue;
+                }
+            }
+            merged.push((sel, primary));
+        }
+        let at = merged.iter().position(|(_, p)| *p).unwrap_or(0);
+        let primary = merged.remove(at).0;
+        Self::new(primary, merged.into_iter().map(|(s, _)| s).collect())
+    }
+
+    /// Every range, primary included, in ascending order (after
+    /// [`normalized`](Self::normalized)), with the primary's index.
+    pub fn ordered(&self) -> (Vec<Selection>, usize) {
+        let mut all: Vec<Selection> = Vec::with_capacity(self.secondary.len() + 1);
+        all.push(self.primary);
+        all.extend(self.secondary.iter().copied());
+        all.sort_by_key(|s| (s.start(), s.end()));
+        let index = all.iter().position(|s| *s == self.primary).unwrap_or(0);
+        (all, index)
+    }
 }
 
 impl From<Selection> for SelectionSet {
@@ -107,5 +159,48 @@ mod tests {
         assert!(!s.is_empty());
         assert!(Selection::caret(3).is_empty());
         assert_eq!(Selection::new(9, 1).clamped(4), Selection::new(4, 1));
+    }
+
+    #[test]
+    fn normalizing_sorts_and_merges_ranges_that_share_text() {
+        let set = SelectionSet::new(
+            Selection::caret(5),
+            vec![
+                Selection::new(9, 7),
+                Selection::caret(1),
+                Selection::new(2, 4),
+                Selection::caret(4),
+                Selection::caret(5),
+                Selection::new(10, 12),
+            ],
+        )
+        .normalized();
+        assert_eq!(
+            set.primary,
+            Selection::caret(5),
+            "duplicate caret folded in"
+        );
+        assert_eq!(
+            set.secondary,
+            vec![
+                Selection::caret(1),
+                Selection::new(2, 4),
+                Selection::new(9, 7),
+                Selection::new(10, 12),
+            ],
+            "a caret touching a range joins it; touching ranges stay apart"
+        );
+        let set = SelectionSet::new(Selection::new(6, 3), vec![Selection::new(1, 4)]).normalized();
+        assert_eq!(
+            set,
+            SelectionSet::from(Selection::new(6, 1)),
+            "primary's direction"
+        );
+        let (all, primary) =
+            SelectionSet::new(Selection::caret(5), vec![Selection::caret(1)]).ordered();
+        assert_eq!(
+            (all, primary),
+            (vec![Selection::caret(1), Selection::caret(5)], 1)
+        );
     }
 }

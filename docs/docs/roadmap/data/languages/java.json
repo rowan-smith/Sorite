@@ -83,13 +83,15 @@
     },
     "debugging-testing": {
       "status": "partial",
-      "summary": "JUnit results from Surefire and Gradle reports with failure locations; JVM launch and loopback-only attach plans. No Java debugger until 019.",
+      "summary": "JUnit results with locations; java-debug in JDT LS wired, but 0.53.1 listens on all interfaces and is refused; JVM plans on loopback.",
       "evidence": [
         "test:crates/ide-core/tests/java_real.rs::a_maven_reactor_builds_tests_and_reports_problems",
         "test:crates/ide-lang-java/src/tasks/tests.rs::fresh_junit_reports_become_results_with_project_locations",
-        "test:crates/ide-lang-java/tests/jvm_real.rs::a_launch_plan_runs_and_a_debug_launch_listens_on_loopback"
+        "test:crates/ide-lang-java/tests/jvm_real.rs::a_launch_plan_runs_and_a_debug_launch_listens_on_loopback",
+        "test:crates/ide-lang-java/src/debug.rs::the_main_class_comes_from_the_package_and_file_name",
+        "test:crates/ide-core/tests/java_real.rs::java_debug_stops_inspects_and_passes_arguments_through_jdt_ls"
       ],
-      "package": "019, 026"
+      "package": "026"
     },
     "profiling-coverage": {
       "status": "planned",

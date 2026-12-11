@@ -20,11 +20,14 @@ command ai.toggleChat Command
 command app.nextTab Command
 command app.previousTab Command
 command debug.pause Command
+command debug.removeAllBreakpoints Command
 command debug.startOrContinue Command
+command debug.stepInstruction Command
 command debug.stepInto Command
 command debug.stepOut Command
 command debug.stepOver Command
 command debug.stop Command
+command debug.stopAll Command
 command debug.toggleBreakpoint Command
 command edit.find Command
 command edit.redo Command

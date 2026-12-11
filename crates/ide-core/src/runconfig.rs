@@ -1061,6 +1061,13 @@ pub fn check(config: &RunConfiguration, scope: Scope) -> Vec<Issue> {
         RunKind::Attach => {
             if config.process.is_none() {
                 issues.push(Issue::error(Some(id), "an attach needs a process id"));
+            } else if scope == Scope::Shared {
+                // A process number means something on one computer, until
+                // that process ends; then it can name another one.
+                issues.push(Issue::warning(
+                    Some(id),
+                    "a process id in a shared file names a process on one computer only, until it ends; keep attach configurations private",
+                ));
             }
         }
         RunKind::Custom => match &config.program {

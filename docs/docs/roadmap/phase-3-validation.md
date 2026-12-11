@@ -1795,6 +1795,90 @@ Reproduction here: Ubuntu's `dotnet-sdk-10.0` package (10.0.115, `/usr/lib/dotne
 - Secret-looking variables are still left out of task environments by design; if private feeds need them, they must be set in the task or profile.
 - The GTK popup warning comes from GTK and WebKit; Sorite cannot change it without replacing WebKit's own popups.
 
+## 019 — Advanced shared debugger
+
+**Result:** done in the core (limits and deferrals listed); the debugger view waits for the native workbench, as the unified-UI amendment says. The shared debugger now has breakpoint conditions, hit counts, logpoints, function, data and exception breakpoints kept per workspace; several sessions at once with attach; Run and Debug taking the same options; threads, async stacks, an explicit console and adapter-served sources; registers, read-only memory, disassembly and instruction steps; and adapters that are loopback servers or are started by a language server, with their child sessions. Java and Node.js/TypeScript debugging are new. The owner accepted the checkpoint on 2026-12-11 with amendments (below): server adapters are now checked to listen on loopback only, child sessions cannot widen their parent's scope, and attach follows a cross-platform policy. java-debug 0.53.1, the latest release, listens on every interface and is therefore refused until a release with its token protocol. Design: [Debugging](../architecture/debugging.md), [ADR 0066](../adr/0066-debug-adapter-transports-and-child-sessions.md) (accepted with amendments).
+
+**Commits:** `5b250c2` (Run/Debug parity, several sessions, attach), `f0de72b` and `1da5a88` (console masking), `26223ed` (breakpoints), `ed977cd` (threads, console, sources), `a037dcd` (native inspection), `17a3845` (server adapters, child sessions), `36f4840` (Java), `6232132` (Node.js and TypeScript), then the close-out `6d834fe` and the owner's amendments (this change). Also in this period: `6f35b83` (018 Windows access list exception), `0ab581d` (NF-R10) and the native frontend's `run.stop` key (NF-R11, in `26223ed`).
+
+### What was built
+
+- **Contracts.** Provider contract 3.1: `DebugConfig` carries the configuration's environment (secrets resolved at start, masked in the console) and working folder; a provider passes them or refuses. Contract 3.2: `LaunchPlan.transport` is `Stdio`, `Server` or `LanguageServer` (commands to resolve arguments and to start the adapter). Older providers keep stdio and get options they cannot take refused.
+- **`ide-debug`.** Breakpoint options and kinds (`breakpoints.rs`; an unsupported option is never sent, the breakpoint says why), thread selection and frame hints, console evaluation (`repl`), loaded sources and `source` requests, native views (`native.rs`: memory, disassembly, own base64 decoder, no new dependency), transports (`connection.rs`: stdio, server with a loopback port read from at most 200 lines, connect, deferred) and child requests.
+- **Core.** `BreakpointStore` subsystem (`<config>/breakpoints.toml` per workspace; a damaged or newer file is read-only). The debugger subsystem keeps up to four live sessions with focus, parents and children; stopping one never ends another. Language-server adapters are prepared step by step from `poll` with a 300 s deadline, holding the server (`hold`/`release` on the server manager) for the session's life. Every change marks `Invalidation::Debug`.
+- **Providers.** `sorite.java/debug` (java-debug inside JDT LS: `vscode.java.resolveClasspath`, `vscode.java.startDebugSession`) and `sorite.javascript/debug` (js-debug's `dapDebugServer.js` on an ephemeral loopback port, `pwa-node`, the project's Node, type stripping for TypeScript). Both find adapters the person installed; neither downloads.
+- **Commands.** `debug.stopAll`, `debug.stepInstruction` and `debug.removeAllBreakpoints`, with core handlers (access class `Command`).
+- **Fakes.** The fake DAP adapter gained breakpoint semantics, `--threads`, `--native`, `--overread`, `--server`, `--child`, `--echo-launch` and `attach`; the fake language server gained `workspace/executeCommand` (`fake.echo`, `fake.startServer`).
+
+### Unified UI
+
+The debugger view is built once, natively, in the Debugger workspace of the bottom dock after UI-008 and NF-018, from the core API above (sessions, threads, console, sources, memory, disassembly, breakpoints). Gutter, inline values, toolbar and dock read the same state; new capabilities are sections of that workspace. The WebView workbench was not extended; its palette lists the new commands.
+
+### Requirement coverage
+
+| Requirement | Evidence |
+|---|---|
+| Conditional, hit-count, function, data breakpoints, logpoints, exception filters; persistent | `breakpoints` (9 tests, e.g. `conditions_hit_counts_and_logpoints_decide_when_to_stop`, `data_breakpoints_watch_a_value_of_the_session_and_say_when_they_cannot`, `breakpoints_options_and_filters_are_kept_per_workspace`, `a_damaged_or_newer_breakpoints_file_is_reported_and_never_overwritten`) |
+| Capability negotiation, no fake support | `a_debugger_without_these_kinds_never_gets_a_plain_breakpoint_instead`, `a_debugger_written_before_contract_3_1_refuses_variables_and_says_so` |
+| Launch and attach; attach scope | `attach_joins_a_running_process_and_detaching_leaves_it_running`, `attach_settings_a_process_cannot_take_are_refused_before_anything_starts`, `debugging_needs_trust_and_attach_never_joins_this_process_or_process_0` |
+| Run and Debug parity (ADR 0063 amendment 2) | `run_and_debug_pass_the_same_arguments_variables_and_folder_with_secrets_masked` |
+| Concurrent sessions, compound debug, no cross-session termination, compound cleanup | `a_compound_debugs_two_components_at_once_and_stop_ends_only_its_own_sessions`, `more_live_sessions_than_the_limit_are_refused_and_ended_ones_make_room` |
+| Threads, async stacks, console, loaded sources, source navigation | `another_thread_can_be_inspected_and_async_boundaries_are_not_frames`, `console_expressions_are_explicit_and_late_answers_lose_their_children`, `loaded_sources_follow_events_and_sources_are_bounded`, `threads_console_and_sources_of_the_focused_session` |
+| Explicit evaluation separate from prediction | Console and watch results are never in `debug_snapshot`; `the_ai_snapshot_is_labelled_observed_and_goes_stale_on_resume_and_stop` |
+| Registers, bounded read-only memory and read errors, disassembly/mixed view | `registers_memory_and_disassembly_are_read_only_bounded_and_of_one_stop` (an over-long answer is refused), `memory_disassembly_and_instruction_steps_of_native_code` |
+| Late events after resume and stop | `duplicate_and_late_answers_are_ignored_and_slow_ones_time_out`, `console_expressions_are_explicit_and_late_answers_lose_their_children` |
+| Server adapters, child sessions, language-server adapters | `an_adapter_server_is_reached_on_loopback_and_child_sessions_join_it`, `a_refused_child_is_reported_and_a_silent_server_fails_the_session`, `a_deferred_session_waits_for_its_port_and_gets_its_arguments_first`, `an_adapter_servers_child_session_is_debugged_and_stopped_with_its_parent`, `a_language_server_starts_the_adapter_and_resolves_launch_arguments_first`; unit `only_a_loopback_port_is_taken_from_what_a_server_prints` |
+| Real sessions in six ecosystems | Rust `lldb_dap_stops_inspects_steps_and_ends`, C++ `lldb_dap_debugs_a_cmake_built_cpp_program`, Python `debugpy_stops_inspects_steps_and_ends` (run here and in CI); C# `netcoredbg_stops_inspects_steps_and_ends` (CI 48757703553: pass); Node.js `node_debug_stops_in_a_child_session_and_passes_arguments_through_js_debug` (CI only: not run in 48757703553 because the adapter download step before it hit HTTP 429; see below); Java `java_debug_stops_inspects_and_passes_arguments_through_jdt_ls` now checks that 0.53.1 is refused (run here: pass), and debugs fully with a newer plugin |
+| Platform foundations (amendment 2026-12-10) | Debug providers register through the provider registry (synthetic second registrants: the fake providers in `run_configs_providers`, `debug_inspection`, `debugger`, including a contract 3.0 one); `BreakpointStore` subsystem in `ide-fields.txt`; `Debug` invalidation; commands with handlers and access classes in `commands.txt`, `access-classes.txt`; AI cannot control the debugger (agents get the snapshot only) |
+| Loopback-only listeners, endpoint tokens (amendment 2) | `an_adapter_listening_beyond_loopback_is_refused_and_tokens_are_sent_first`, unit `listeners_are_read_from_the_kernel_tables`, `a_loopback_listener_is_private_and_a_wildcard_one_is_exposed`; core `a_language_server_starts_the_adapter_and_resolves_launch_arguments_first` (token from `{host, port, authToken}`, a non-loopback host refused); real Java 0.53.1 refused |
+| Child sessions in scope; malformed and unauthorised children; parent termination; trust revocation (amendment 2) | `child_sessions_only_join_targets_the_adapter_started` (allow-list and a real exchange), core `a_child_that_names_its_own_target_is_refused_and_nothing_starts`, `an_adapter_servers_child_session_is_debugged_and_stopped_with_its_parent` (parent stop and trust revocation end children) |
+| Attach policy (amendment 3) | lib `attach` tests (`linux_ownership_privileges_and_start_time`, `windows_owner_from_tasklist` on Windows, `an_own_process_is_read_and_a_reused_number_is_noticed`, `this_process_and_process_0_are_never_attached`); core `attach_joins_a_running_process_and_detaching_leaves_it_running` (picker target, reused number refused, detach leaves the process running) |
+
+### Commands run (Linux x86_64 VM; Rust 1.97.0, LLVM 18 lldb-dap, GDB 15, Python 3 with debugpy, Java 25 with JDT LS 1.64 and java-debug 0.53.1, Node.js 22)
+
+- `cargo test -p ide-debug`: unit 11 and `sessions` 14 pass. `cargo test -p ide-core` per target (disk): `breakpoints` 9, `debugger` 4, `debug_inspection` 4, `run_configs_providers` 10, `run_configs` 15, `prediction` 5, `commands` 6, `access` 11, `languages` 8, `semantics` 18, `declared_adapters`, `output` pass. `ide-languages` `lsp_lifecycle` 4, `lsp_semantic` 22, `declared_lsp` 5 and the `javascript` feature tests 101 pass. `ide-lang-java` 32, `ide-lang-javascript` 31 and the other language crates pass.
+- Real: `debug_real -- --ignored` without netcoredbg: lldb-dap Rust, C++ and predictions, and debugpy, 5 pass (run without the shared `CARGO_TARGET_DIR`: with it the fixture's build lands outside the project and source evidence stays unknown). `java_real java_debug_…`: pass in 11.8 s.
+- Not run here: netcoredbg (not installed) and js-debug (running the downloaded adapter was not permitted in this environment). Both run in the real-toolchains CI job; CI installs js-debug-dap 1.105.0 and java-debug 0.53.1 with pinned SHA-256 checksums.
+- Clippy `-D warnings` on the workspace, `cargo fmt`, Windows (`x86_64-pc-windows-gnu`) checks of ide-core, ide-debug, ide-lang-java, ide-lang-javascript and ide-languages tests, `tools/ci/selection.py check-tiers`, `tools/docs/language_matrix.py --write`: clean.
+- Extended CI 48742070590 on `6f35b83` (018 exception): green.
+- Extended CI 48757703553 on the close-out `6d834fe`: real C# (netcoredbg) debugging passed; Rust, C++, Python and the .NET + TypeScript compound passed. Failures, all fixed in this change: `breakpoints.rs` missing from the writers list (`writers.txt`, PF-008), the extension schema lacking NF-R10's `icon`, a Windows-only race in `run_and_debug_pass_the_same_arguments_variables_and_folder_with_secrets_masked` (the folder was removed while the adapter still ran in it), and Maven Central answering the java-debug download with HTTP 429, which skipped the js-debug install and failed the Java and Node.js debug tests (adapter downloads are now cached and retried). Maven and Gradle tests in `java_real` also met 429s. The rerun is recorded below.
+- Amendments: `ide-debug` unit 13 and `sessions` 16, `ide-core` lib `attach` 3, `debug_inspection` 5, `debugger` 4, `run_configs_providers` 10, `run_configs` 15, `breakpoints` 9, `proposals` 10, `ide-schemas` pass; `java_real java_debug_…` against the real 0.53.1: pass (refused as expected). Clippy on the workspace, Windows checks of ide-debug, ide-core and ide-lang-java: clean.
+- Extended CI 48763075208 on the amendments `294210a`: real Node.js debugging through js-debug 1.105.0 in a child session passed, real C# (netcoredbg) passed again, real Java confirmed the 0.53.1 refusal, and lldb-dap, debugpy, Rust, C++, Python, Windows and Linux passed. One failure, on macOS only: `an_adapter_server_is_reached_on_loopback_and_child_sessions_join_it` timed out waiting for a note from the fake adapter. The likely cause: two connections of the fake server appended to its record file at once, and each line took two writes, so lines could splice. The fake now writes each line in one call (fixed with NF-R12); the next extended run confirms it.
+
+### Limits and deferrals
+
+- **Hot reload and hot swap: approved P2 deferral** to P4-026, as optional, capability-negotiated provider features (.NET Hot Reload, JVM HotSwap, JavaScript live editing); unsupported runtimes say so.
+- **Java debugging is refused with java-debug 0.53.1** (it listens on every interface). The token protocol of later releases is implemented and tested with the fake adapter, not yet with a release (P4-026).
+- Java and Node.js attach, browser debugging and Python module launch: provisional limits, assigned to P4-026.
+- The attach policy and loopback check on Windows and macOS are checked in CI only; hardware verification, and whether ending an attached native adapter on Windows can end its debuggee, are in P4-026 and P4-041.
+- Child sessions are joined only on server adapters; a stdio adapter's `startDebugging` is refused.
+- At most four live sessions (`MAX_LIVE_SESSIONS`), provisional; reviewed in P4H-010 with task concurrency, language services and resource governance.
+- Real Java and Node.js debugging checked on Linux only (CI runs real toolchains on Linux).
+- No debugger view in any frontend yet beyond the earlier WebView and egui panels (native work after NF-018).
+
+### Owner decisions 2026-12-11 (ADR 0066)
+
+The owner approved the checkpoint subject to green extended CI, accepted ADR 0066 and asked for:
+
+| # | Amendment | Where | Status |
+|---|---|---|---|
+| 1 | Accept the transports, lifecycles, negotiation, child sessions and core ownership; keep providers; no extra debugger protocols in the core | ADR 0066 | Accepted |
+| 2 | Loopback-only listening checked; endpoint trust documented (loopback is not authentication); children never widen scope; child launch and attach reviewed; bounds, cancellation, cleanup; `runInTerminal` refused; regression tests | This change | Done (tests above). Found: java-debug 0.53.1 listens on every interface, so Java debugging is refused until a newer release |
+| 3 | Cross-platform attach policy: ownership, elevated processes, process id reuse, explicit intent; detaching never ends the process | This change (`ide_core::attach`) | Done; Windows and macOS in CI only |
+| 4 | Hot reload and hot swap deferred to P2, as optional negotiated provider features | P4-026 | Approved, recorded |
+| 5 | Java and Node.js attach, browser debugging, Python module launch kept on the roadmap | P4-026 | Recorded |
+| 6 | Four live sessions provisional | P4H-010 | Recorded |
+| 7 | Real C# and Node.js results in extended CI; platform verification kept; native Debugger workspace at the agreed point; observed, evaluated and predicted values distinct; no implicit AI control | This ledger, P4-026, P4-041, NF | C# passed in 48757703553 and 48763075208; Node.js passed in 48763075208 |
+
+## NF-R12 — Multi-caret typing in the core
+
+The native frontend's request NF-R12 (backlog: core typing rules for several carets), done after the 019 approval.
+
+- `ide_text::Document::execute_each_with` runs an editing command at every selection with the single-caret rules, as one transaction and one undo step; `SelectionSet::normalized` merges ranges that share text. `Ide::edit` uses it; `Ide::set_selections` is new, and `move_caret` moves every caret. Design: [text architecture](../architecture/text.md#edits-undo-and-dirty-state).
+- The single-caret path is unchanged: `execute_with` and `execute_each_with` share one planner, and the committed single-caret `typing-vectors.json` still matches.
+- `typing_vectors.rs` checks the core against the WebView editor's 1,650 multi-caret cases (`typing-vectors-multicaret.json`, generated from CodeMirror and `conveniences.ts` on the native frontend branch, never rewritten by the core). 1,548 match exactly. The other 102 are the two deliberate differences in [known limitations](./limitations.md#editing); for the per-caret ones the core's text must also equal running the single-caret command at each caret in turn.
+- Tests: `ide-text` lib 51 (6 new), `ide-core` `replica` 23 (1 new), `semantics` 18, `session` 26, `history` 4, `search` 7, `transactions` 12, `commands` 6, lib 135; `typing_vectors` 2.
+
 ## Final acceptance
 
 Record per-language and supporting-file capability matrix, native platform results, functional/build/security checks, approved distribution decisions, advisory performance assessment relative to Phase 2.5H, and independent review. No hard performance gates.
