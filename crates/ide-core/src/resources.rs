@@ -856,6 +856,17 @@ impl Ide {
             },
             proposal,
         });
+        let mut spec = crate::notifications::NotificationSpec::new(
+            crate::notifications::NotificationLevel::Info,
+            crate::notifications::NotificationSource::Subsystem("files"),
+            title,
+            "Running",
+        );
+        spec.progress = Some(crate::notifications::NotificationProgress {
+            fraction: Some(0.0),
+            cancellable: false,
+        });
+        self.notify_operation(spec, Some(crate::notifications::Operation::Files(id)));
         Ok(id)
     }
 
