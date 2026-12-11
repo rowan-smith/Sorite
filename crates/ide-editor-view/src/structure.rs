@@ -51,6 +51,20 @@ pub fn indent_fold_end(src: &dyn Source, line: usize, tab: usize) -> Option<usiz
     (end > line).then_some(end)
 }
 
+/// Whether `line` folds by indentation: the same answer as
+/// `indent_fold_end(..).is_some()`, from the first line with text below
+/// it alone rather than the whole block (gutter markers ask this for every
+/// visible line on every frame).
+pub fn indent_folds(src: &dyn Source, line: usize, tab: usize) -> bool {
+    let Some(base) = indent_of(src, line, tab) else {
+        return false;
+    };
+    let lines = src.len_lines();
+    (line + 1..lines.min(line + 1 + MAX_FOLD_SCAN))
+        .find_map(|n| indent_of(src, n, tab))
+        .is_some_and(|indent| indent > base)
+}
+
 /// Headers pinned by sticky scroll at most (the WebView's `MAX_STICKY`).
 pub const MAX_STICKY: usize = 5;
 
@@ -105,6 +119,58 @@ mod tests {
         assert_eq!(indent_fold_end(&tabs, 0, 4), Some(2));
         assert_eq!(indent_fold_end(&tabs, 1, 4), Some(2));
         assert_eq!(indent_of(&tabs, 2, 4), Some(8));
+    }
+
+    #[test]
+    fn whether_a_line_folds_agrees_with_its_fold_end_and_reads_two_lines() {
+        for text in [
+            "fn a() {\n    one\n\n    two\n}\n\nfn b() {}",
+            "a:\n\tb\n\t\tc\nd",
+            "x\n\n\n  y\n z\n\n",
+            "",
+        ] {
+            let src = Lines::new(text);
+            for line in 0..src.len_lines() {
+                assert_eq!(
+                    indent_folds(&src, line, 4),
+                    indent_fold_end(&src, line, 4).is_some(),
+                    "line {line} of {text:?}"
+                );
+            }
+        }
+        // A block of 20,000 lines: the answer needs the header and the
+        // line under it, not the whole block.
+        struct Counting(Lines, std::cell::Cell<usize>);
+        impl Source for Counting {
+            fn revision(&self) -> u64 {
+                self.0.revision()
+            }
+            fn len_lines(&self) -> usize {
+                self.0.len_lines()
+            }
+            fn line_len(&self, line: usize) -> usize {
+                self.0.line_len(line)
+            }
+            fn floor_boundary(&self, line: usize, byte: usize) -> usize {
+                self.0.floor_boundary(line, byte)
+            }
+            fn read(&self, line: usize, range: std::ops::Range<usize>, out: &mut String) {
+                self.1.set(self.1.get() + 1);
+                self.0.read(line, range, out)
+            }
+            fn decorate(
+                &self,
+                line: usize,
+                range: std::ops::Range<usize>,
+                out: &mut crate::LineDeco,
+            ) {
+                self.0.decorate(line, range, out)
+            }
+        }
+        let big = format!("fn f() {{\n{}}}\n", "    let v = 1;\n".repeat(20_000));
+        let src = Counting(Lines::new(&big), std::cell::Cell::new(0));
+        assert!(indent_folds(&src, 0, 4));
+        assert_eq!(src.1.get(), 2);
     }
 
     #[test]

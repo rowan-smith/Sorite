@@ -212,6 +212,19 @@ impl Folding {
         end
     }
 
+    /// Whether `line` can fold: [`Folding::end`] is `Some`, without
+    /// scanning an indented block to its end.
+    pub fn can_fold(&self, src: &dyn Source, line: usize, tab: usize) -> bool {
+        if let Some(&end) = self.ends.borrow().get(&line) {
+            return end.is_some();
+        }
+        let last = src.len_lines().saturating_sub(1);
+        match &self.server {
+            Some(map) => map.get(&line).is_some_and(|&e| e.min(last) > line),
+            None => ide_editor_view::structure::indent_folds(src, line, tab),
+        }
+    }
+
     /// The innermost foldable block holding `line`: its header and last
     /// line, looking up from `line` at most `scan` lines.
     pub fn around(
