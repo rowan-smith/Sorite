@@ -12,6 +12,7 @@ mod ai_host;
 pub mod ai_session;
 pub mod ai_tools;
 mod background;
+pub mod breakpoints;
 pub mod capabilities;
 mod capability_handlers;
 mod command_handlers;
