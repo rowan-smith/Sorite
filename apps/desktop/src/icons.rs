@@ -177,6 +177,7 @@ pub fn of_view(id: &str) -> Icon {
         "search" => Icon::Search,
         "debug" => Icon::Bug,
         "history" => Icon::Clock,
+        "vcs" => Icon::Git,
         "outline" => Icon::Outline,
         "toolchains" => Icon::Box,
         "ai" => Icon::Sparkle,

@@ -40,6 +40,7 @@ pub(super) const NATIVE_VIEWS: &[&str] = &[
     "explorer",
     "history",
     "search",
+    "vcs",
     "debug",
     "ai",
     "problems",
@@ -559,6 +560,7 @@ impl AxiomApp {
             "notifications" => self.notifications_view(ui),
             "outline" => self.structure_view(ui),
             "extensions" => self.extensions_view(ui),
+            "vcs" => self.vcs_view(ui),
             _ => {
                 ui.weak("This view is not available in the native workbench yet.");
             }

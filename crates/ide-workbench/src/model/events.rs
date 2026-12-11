@@ -36,7 +36,7 @@ pub fn views_for(invalidation: &Invalidation) -> &'static [&'static str] {
         Invalidation::History => &["history"],
         // Version control badges are drawn in the Explorer until its own
         // views arrive (NF-019).
-        Invalidation::Vcs | Invalidation::VcsDiff { .. } => &["explorer"],
+        Invalidation::Vcs | Invalidation::VcsDiff { .. } => &["explorer", "vcs"],
         Invalidation::Ai => &["ai"],
         Invalidation::Toolchains => &["toolchains"],
         Invalidation::Notifications => &["notifications"],
@@ -211,6 +211,7 @@ mod tests {
             Invalidation::Terminals,
             Invalidation::Search,
             Invalidation::History,
+            Invalidation::Vcs,
             Invalidation::Ai,
             Invalidation::Semantics { doc: DocumentId(1) },
             Invalidation::Toolchains,

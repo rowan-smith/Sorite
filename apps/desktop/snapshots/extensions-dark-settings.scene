@@ -11,6 +11,7 @@ Button "Restricted"
 Button "Sharing <state>"
 Tab "Project"
 Tab "Search"
+Tab "Version Control"
 Tab "Extensions"
 Tab "Problems"
 Tab "Debug"
@@ -94,7 +95,7 @@ Label "Open a file from the Project tool window. Press Ctrl+Shift+A to search fi
 528 8 180 28 #161920ff
 0 776 1280 24 #1b1f26ff
 0 44 48 736 #1b1f26ff
-4 124 tab 36 #0a0a0a0a
+4 164 tab 36 #0a0a0a0a
 1232 44 48 736 #1b1f26ff
 40 44 264 736 #1c2027ff
 48 160 248 24 #161920ff

@@ -228,6 +228,9 @@ pub fn offered(ide: &Ide, id: &str, capability: &dyn Fn(&str) -> bool) -> bool {
     if super::views::WINDOW_VIEWS.contains(&id) {
         return true;
     }
+    if super::views::WORKSPACE_WINDOW_VIEWS.contains(&id) {
+        return ide.workspace().is_some();
+    }
     let Some(view) = ide.presentation().view(id) else {
         return false;
     };

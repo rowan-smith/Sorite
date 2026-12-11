@@ -240,6 +240,7 @@ pub struct AxiomApp {
     run_cache: run_configs_ui::RunCache,
     /// The Extensions tool window (EM-005).
     extensions: ide_workbench::model::extensions::Pane,
+    vcs: ide_workbench::model::vcs::VcsPane,
     /// Inspected artifacts shown in editor tabs (Phase 3 021 to 025).
     artifact_tabs: artifacts_ui::ArtifactTabs,
     /// Start again once the window has closed (Restart Sorite).
@@ -331,6 +332,7 @@ impl AxiomApp {
             run: Default::default(),
             run_cache: Default::default(),
             extensions: Default::default(),
+            vcs: Default::default(),
             artifact_tabs: Default::default(),
             restart: false,
             toolbar_open: None,
@@ -3683,6 +3685,9 @@ mod notifications_ui;
 
 #[path = "history_ui.rs"]
 mod history_ui;
+
+#[path = "vcs_ui.rs"]
+mod vcs_ui;
 
 #[path = "perf_workloads.rs"]
 mod perf_workloads;
