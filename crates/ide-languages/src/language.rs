@@ -33,6 +33,9 @@ pub struct LanguageDefinition {
     /// File-type icon, when the language or its contribution names one;
     /// frontends draw a generic icon otherwise.
     pub icon: Option<LanguageIcon>,
+    /// Classification rules from the language's contribution (NF-R13):
+    /// which files get which roles. Empty for built-ins.
+    pub classify: Vec<ide_contracts::appearance::ClassifyRule>,
 }
 
 /// Maps paths to languages. Later registrations do not override earlier
@@ -134,6 +137,7 @@ impl LanguageRegistry {
                 providers: LanguageProviders::default(),
                 source: DefinitionSource::BuiltIn,
                 icon: None,
+                classify: Vec::new(),
             }],
         }
     }
@@ -163,6 +167,7 @@ impl LanguageRegistry {
                     icon: icon.map(|(badge, tone)| {
                         LanguageIcon::new(badge, tone).expect("built-in icons are valid")
                     }),
+                    classify: Vec::new(),
                 })
                 .expect("built-in languages do not conflict");
         }
@@ -298,6 +303,7 @@ mod tests {
                     providers: LanguageProviders::default(),
                     source: DefinitionSource::Extension("sorite.javascript".into()),
                     icon: None,
+                    classify: Vec::new(),
                 })
                 .unwrap();
         }
@@ -371,6 +377,7 @@ mod tests {
                 providers: LanguageProviders::default(),
                 source: DefinitionSource::Extension("example".into()),
                 icon: None,
+                classify: Vec::new(),
             })
             .unwrap();
         assert_eq!(

@@ -104,6 +104,24 @@
                   "tone": {"enum": ["green", "blue", "yellow", "orange", "purple", "red", "teal", "muted"]}
                 }
               },
+              "classify": {
+                "type": "array",
+                "description": "Classification rules (format 4): exact names, suffixes or folder names and the file role they give.",
+                "maxItems": 64,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["role"],
+                  "minProperties": 2,
+                  "maxProperties": 2,
+                  "properties": {
+                    "name": {"type": "string", "minLength": 1, "maxLength": 255},
+                    "suffix": {"type": "string", "minLength": 1, "maxLength": 255},
+                    "folder": {"type": "string", "minLength": 1, "maxLength": 255},
+                    "role": {"type": "string", "pattern": "^[a-z0-9_-]+$"}
+                  }
+                }
+              },
               "providers": {
                 "type": "object",
                 "additionalProperties": false,

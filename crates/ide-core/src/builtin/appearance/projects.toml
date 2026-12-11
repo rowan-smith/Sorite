@@ -1,0 +1,29 @@
+# Built-in project icons (ADR 0065, NF-R13), in the mapping schema of packs
+# (docs/docs/architecture/appearance-packs.md section 6). Built-in glyphs
+# and badges only: no files are read. Generic keys must stay mapped (a test
+# checks every slot).
+
+[assets]
+file = { glyph = "file" }
+folder = { glyph = "folder" }
+group = { glyph = "layers" }
+project = { glyph = "box" }
+library = { glyph = "box", tint = "blue" }
+binary = { glyph = "play", tint = "green" }
+test = { glyph = "check", tint = "green" }
+example = { glyph = "file", tint = "yellow" }
+package = { glyph = "box", tint = "orange" }
+
+[map]
+"resource.file" = "file"
+"resource.folder" = "group"
+"resource.folder.open" = "group"
+"resource.root" = "project"
+"resource.root.open" = "project"
+"resource.symlink" = "file"
+"resource.unreadable" = "file"
+"target.library" = "library"
+"target.binary" = "binary"
+"target.test" = "test"
+"target.example" = "example"
+"target.package" = "package"

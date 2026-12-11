@@ -219,4 +219,10 @@ pub trait IgnoreRules: Send + Sync + Debug {
     fn file_changed(&self, path: &Path) -> bool;
     /// Forget everything cached.
     fn invalidate(&self);
+    /// Whether the provider's attributes mark the file at a canonical path
+    /// as generated (Git: `linguist-generated`); `None` when no rule of
+    /// this provider says.
+    fn generated(&self, _path: &Path) -> Option<bool> {
+        None
+    }
 }

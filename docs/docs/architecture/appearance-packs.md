@@ -5,10 +5,23 @@ title: Appearance packs and semantic icons
 # Appearance packs and semantic icons
 
 :::info Accepted with conditions
-This specification goes with [ADR 0065](../adr/0065-appearance-packs-and-semantic-icons.md), accepted by the owner on 2026-12-11 with conditions that are written into the sections below. Nothing here is implemented yet. The audit, the third-party evaluation, the order of work in the queues and the decision record are in the [appearance packs plan](../roadmap/appearance-packs.md).
+This specification goes with [ADR 0065](../adr/0065-appearance-packs-and-semantic-icons.md), accepted by the owner on 2026-12-11 with conditions that are written into the sections below. The classification contract, the built-in resolver and the `[appearance]` settings are implemented (NF-R13, see [Implemented so far](#implemented-so-far)); third-party packs come in P4-035. The audit, the third-party evaluation, the order of work in the queues and the decision record are in the [appearance packs plan](../roadmap/appearance-packs.md).
 :::
 
 Sorite lets a person choose, independently, how files, projects, workbench actions and code symbols are drawn, which colours the editor and the workbench use, and which typography profile applies. Each choice is an **appearance pack** contributed as data through the existing extension platform (ADR 0055, Tier 0) and the presentation registry (ADR 0051). Built-in and third-party packs use the same contracts. No code from a pack ever runs.
+
+## Implemented so far
+
+| Part | Where | Notes |
+|---|---|---|
+| Key registry v1, `Classification`, `IconRef`, `Slot`, `Glyph`, `Badge`, `ClassifyRule` | `ide_contracts::appearance` | Process-local values, never serialised |
+| `Invalidation::Appearance { slot }` | `ide_contracts` (invalidation version 1.4) | `None` means every slot |
+| Language `classify` rules | Format 4 language contributions | Bundled language modules use them |
+| `linguist-generated` | Git's ignore rules, through `Exclusions::generated` | Macros and quoted patterns are not read |
+| `Appearance` subsystem, resolver, built-in packs, overrides, `[appearance]` | `ide_core::appearance`, `builtin/appearance/*.toml` | Overrides, then the built-in pack; selected and `extends` layers come with P4-035 |
+| `Ide::classify_path`, `set_appearance`, `restore_appearance_defaults` | `ide_core` | `set_theme` writes `[appearance] color_theme` |
+
+The built-in file pack maps no roles yet, so items look as they did before (language badges, generic glyphs); P5-002 completes the family.
 
 ## 1. Model
 

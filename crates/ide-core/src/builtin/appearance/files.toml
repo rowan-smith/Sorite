@@ -1,0 +1,22 @@
+# Built-in file icons (ADR 0065, NF-R13), in the mapping schema of packs
+# (docs/docs/architecture/appearance-packs.md section 6). Built-in glyphs
+# and badges only: no files are read. Generic keys must stay mapped (a test
+# checks every slot).
+
+# Language badges (`language.<id>`) come from the language modules' `icon`
+# (NF-R10) and are added when the language registry is built.
+
+[assets]
+file = { glyph = "file" }
+folder = { glyph = "folder" }
+link = { glyph = "external" }
+unreadable = { glyph = "alert", tint = "muted" }
+
+[map]
+"resource.file" = "file"
+"resource.folder" = "folder"
+"resource.folder.open" = "folder"
+"resource.root" = "folder"
+"resource.root.open" = "folder"
+"resource.symlink" = "link"
+"resource.unreadable" = "unreadable"

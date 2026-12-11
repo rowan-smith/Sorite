@@ -1899,7 +1899,19 @@ ADR 0064's first packages, run after the 019 approval and NF-R12. The policy doc
   - `ide-private-file` Linux tests: 18 pass. `ide-core` `run_configs`: 15 pass.
   - Clippy with `-D warnings`: clean for the root workspace, src-tauri and session-host on Linux, and for the Windows-specific crates on `x86_64-pc-windows-gnu`.
   - Not run here: the Windows tests of `ide-private-file` (CI only), macOS Clippy, and the native-frontend experiments, which no CI job builds.
-- **Owner action.** Require the `CI result` check in the ruleset; the steps are on the [register page](../development/unsafe-exceptions.md#owner-action-require-the-check).
+- **Owner action.** Done on 2026-12-11: the owner made `CI result` (from GitHub Actions) a required check of the `Main` ruleset; checked read-only through the API the same day. The steps stay on the [register page](../development/unsafe-exceptions.md#owner-action-require-the-check).
+
+## NF-R13 — Appearance core
+
+ADR 0065's first step (the plan calls it NF-R11; that number was taken by the `run.stop` key), done by the Phase 3 queue owner before NF-023. Data only: no SVG, no manifest format 5, no third-party packs (P4-035).
+
+- **Contract.** `ide_contracts::appearance`: key registry version 1 (every closed key of the specification, open families as identifiers), `parse_key` (closed, forward and open keys; `safety.*` reserved), `Classification` (fixed size, at most 6 semantic keys in registry priority, 4 project keys, 4 modifiers), `ClassifyRule`, `Slot`, `Glyph` (the UI-002 set), inline `Badge`, `AssetRef`, `Tint`, `IconRef`. `Invalidation::Appearance { slot }` (invalidation version 1.4).
+- **Producers.** Language modules declare `classify` rules (format 4, additive; bundled Rust, C/C++, C#, Java, JavaScript/TypeScript and Python modules now do). Git answers `linguist-generated` from `.gitattributes` and `info/attributes` through the shared exclusion service, checked against `git check-attr`. `Ide::classify_path` combines language, rules, attributes and exclusions; symbol, completion and target kinds, project keys and modifiers come through `Facts`.
+- **Resolver and packs.** `ide_core::appearance`: the subsystem `Appearance` (new `Ide` field with its reason) owns `[appearance]` settings, the append-only interner (at most 8,192 ids), the rule matcher, and the built-in packs as data in the mapping schema (`builtin/appearance/*.toml`) plus the language modules' badges. `resolve` walks tiers 1 to 8 over the person's overrides, then the built-in pack; overlays and high contrast as specified; lookups use stack buffers and borrowed keys. A pack that is not installed keeps the choice, uses the built-in pack and is reported.
+- **Settings.** `[appearance]`: one pack per icon slot, `color_theme` (the old top-level `theme` is read and moved on the next save), `icon_size`, `high_contrast`, `[appearance.overrides]`. `Ide::set_appearance`, `restore_appearance_defaults`; `set_theme` marks `Appearance { ColorTheme }`.
+- **Look.** The built-in file pack maps no roles, so today's icons are unchanged: badges by language, generic file and folder glyphs. `tests/fixtures/appearance-resolve.txt` records what the resolver returns for a corpus of 56 paths.
+- **Tests.** `ide-contracts` lib 18 (7 new), `ide-extensions` manifest (1 new), `ide-vcs` git 8 (1 new), `ide-core` appearance 7 (new) and lib 138 (3 new), `subsystems` 4, `session` 26, `languages` 8, `extensions` 4. Clippy clean on Linux and, for `ide-core` and `ide-vcs`, on `x86_64-pc-windows-gnu`.
+- **Not done here, by design.** Third-party packs, `selected` and `extends` layers (the walk must then interleave layers per tier), colour theme and typography contributions, contrast validation and asset caches are P4-035; project, framework and build-system identifiers are bound once P4-007 and P4-020 to P4-022 register them. "No allocation per lookup" holds by construction and is not measured: a counting allocator needs `unsafe`, which the policy forbids in tests too.
 
 ## Final acceptance
 

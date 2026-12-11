@@ -348,6 +348,36 @@ pub struct LanguageContribution {
     /// File-type icon (format 4): `icon = { badge = "RS", tone = "orange" }`.
     #[serde(default)]
     pub icon: Option<IconContribution>,
+    /// Classification rules (format 4, NF-R13): which files have which
+    /// roles (`classify = [{ name = "Cargo.toml", role = "build-manifest" }]`).
+    #[serde(default)]
+    pub classify: Vec<ClassifyContribution>,
+}
+
+/// One classification rule as written: exactly one of `name`, `suffix`
+/// and `folder`, and a file role (the last part of a `role.*` key).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClassifyContribution {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub suffix: Option<String>,
+    #[serde(default)]
+    pub folder: Option<String>,
+    pub role: String,
+}
+
+impl ClassifyContribution {
+    /// The rule; `Ok(None)` for a role of a newer key registry.
+    pub fn rule(&self) -> Result<Option<ide_contracts::appearance::ClassifyRule>, String> {
+        ide_contracts::appearance::ClassifyRule::new(
+            self.name.as_deref(),
+            self.suffix.as_deref(),
+            self.folder.as_deref(),
+            &self.role,
+        )
+    }
 }
 
 /// A language's file-type icon as written: a badge of 1 to 3 visible
@@ -366,6 +396,16 @@ impl LanguageContribution {
         let icon = self.icon.as_ref()?;
         ide_contracts::LanguageIcon::new(&icon.badge, ide_contracts::IconTone::parse(&icon.tone)?)
             .ok()
+    }
+
+    /// The valid classification rules (validation reports the rest), at
+    /// most [`ide_contracts::appearance::MAX_CLASSIFY_RULES`].
+    pub fn classify_rules(&self) -> Vec<ide_contracts::appearance::ClassifyRule> {
+        self.classify
+            .iter()
+            .take(ide_contracts::appearance::MAX_CLASSIFY_RULES)
+            .filter_map(|c| c.rule().ok().flatten())
+            .collect()
     }
 }
 
@@ -792,6 +832,12 @@ impl RawManifest {
                     p.error(
                         format!("contributes.languages.{i}.icon"),
                         ManifestError::NeedsFormat4("languages.icon"),
+                    );
+                }
+                if !language.classify.is_empty() {
+                    p.error(
+                        format!("contributes.languages.{i}.classify"),
+                        ManifestError::NeedsFormat4("languages.classify"),
                     );
                 }
             }
@@ -1224,6 +1270,39 @@ impl Manifest {
                         format!("{path}.icon"),
                         invalid("language", &language.id, message),
                     );
+                }
+            }
+            if language.classify.len() > ide_contracts::appearance::MAX_CLASSIFY_RULES {
+                p.error(
+                    format!("{path}.classify"),
+                    invalid(
+                        "language",
+                        &language.id,
+                        format!(
+                            "has more than {} classification rules",
+                            ide_contracts::appearance::MAX_CLASSIFY_RULES
+                        ),
+                    ),
+                );
+            }
+            for (r, rule) in language.classify.iter().enumerate() {
+                match rule.rule() {
+                    Ok(Some(_)) => {}
+                    Ok(None) => p.warn(
+                        format!("{path}.classify.{r}"),
+                        invalid(
+                            "language",
+                            &language.id,
+                            format!(
+                                "role `{}` is not in this version's key registry; the rule is ignored",
+                                rule.role.chars().take(64).collect::<String>()
+                            ),
+                        ),
+                    ),
+                    Err(message) => p.error(
+                        format!("{path}.classify.{r}"),
+                        invalid("language", &language.id, message),
+                    ),
                 }
             }
             if language.extensions.is_empty() && language.file_names.is_empty() {
@@ -2023,6 +2102,65 @@ menus = ["palette", "editorContext"]
             let (manifest, problems) = check(&icon_manifest(4, icon));
             assert!(manifest.is_none() || !problems.is_empty(), "{icon}");
         }
+    }
+
+    #[test]
+    fn languages_declare_classification_rules_in_format_4() {
+        let rules = "classify = [{ name = \"Lang.toml\", role = \"build-manifest\" }, \
+                     { suffix = \"_test.lng\", role = \"test\" }, \
+                     { folder = \"Migrations\", role = \"migration\" }, \
+                     { name = \"x.stories\", role = \"storybook\" }]";
+        let (manifest, problems) = check(&icon_manifest(4, rules));
+        // The role from a newer registry is a warning; the rule is dropped.
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].warning);
+        assert_eq!(problems[0].path, "contributes.languages.0.classify.3");
+        let language = &manifest.unwrap().contributes.languages[0];
+        let rules = language.classify_rules();
+        assert_eq!(rules.len(), 3);
+        assert_eq!(
+            rules[0].role,
+            ide_contracts::appearance::Key::of("role.build-manifest")
+        );
+        for bad in [
+            "classify = [{ name = \"a\", suffix = \"b\", role = \"test\" }]",
+            "classify = [{ role = \"test\" }]",
+            "classify = [{ name = \"a/b\", role = \"test\" }]",
+            "classify = [{ name = \"a\", role = \"Test\" }]",
+            "classify = [{ name = \"a\", role = \"folder-role.test\" }]",
+        ] {
+            let (_, problems) = check(&icon_manifest(4, bad));
+            assert!(
+                problems
+                    .iter()
+                    .any(|p| !p.warning && p.path.starts_with("contributes.languages.0.classify")),
+                "{bad}: {problems:?}"
+            );
+        }
+        let many = format!(
+            "classify = [{}]",
+            (0..65)
+                .map(|i| format!("{{ name = \"f{i}\", role = \"config\" }}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        let (_, problems) = check(&icon_manifest(4, &many));
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.path == "contributes.languages.0.classify")
+        );
+        let (_, problems) = check(&icon_manifest(3, rules_v3()));
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.error == ManifestError::NeedsFormat4("languages.classify")),
+            "{problems:?}"
+        );
+    }
+
+    fn rules_v3() -> &'static str {
+        "classify = [{ name = \"Lang.toml\", role = \"build-manifest\" }]"
     }
 
     #[test]
