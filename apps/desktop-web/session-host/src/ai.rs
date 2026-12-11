@@ -13,9 +13,7 @@
 use ide_ai::commands::AiCommand;
 use ide_ai::registry::Purpose;
 use ide_core::Notice;
-use ide_core::ai_session::{
-    AiOutput, AiSession, AttachKind, DebuggerGate, InlineRefused, Role, Setup,
-};
+use ide_core::ai_session::{AiOutput, AttachKind, DebuggerGate, InlineRefused, Role, Setup};
 use ide_core::documents::DocumentId;
 use serde::{Deserialize, Serialize};
 
@@ -302,13 +300,13 @@ impl Owner {
     }
 
     pub fn ai_state(&mut self) -> AiStateReply {
-        let setup = match self.ai.setup(&self.ide) {
+        let setup = match self.ide.with_ai(|ai, ide| ai.setup(ide)) {
             Setup::Ready => WireSetup::Ready,
             Setup::NotConfigured(message) => WireSetup::NotConfigured { message },
             Setup::Disabled => WireSetup::Disabled,
         };
-        self.ai.refresh_debugger_note(&self.ide);
-        let chat = &self.ai.chat;
+        self.ide.with_ai(|ai, ide| ai.refresh_debugger_note(ide));
+        let chat = &self.ide.ai().chat;
         let skip = chat.turns.len().saturating_sub(MAX_TURNS);
         let chat_reply = WireChat {
             turns: chat.turns[skip..]
@@ -334,7 +332,7 @@ impl Owner {
             busy: chat.job.is_some(),
             can_retry: chat.job.is_none() && chat.can_retry,
         };
-        let preview = self.ai.preview().map(|p| WirePreview {
+        let preview = self.ide.ai().preview().map(|p| WirePreview {
             id: p.id.to_string(),
             title: p.prepared.title.clone(),
             destination: p.prepared.destination(),
@@ -342,7 +340,7 @@ impl Owner {
             redactions: p.prepared.bundle.redactions(),
             text: cut(&p.prepared.preview(), MAX_PREVIEW_BYTES),
         });
-        let agent = self.ai.agent.run.as_ref().map(|run| {
+        let agent = self.ide.ai().agent.run.as_ref().map(|run| {
             use ide_ai::agent::{ActivityKind, AgentState};
             let state = run.state();
             let step = match state {
@@ -400,10 +398,10 @@ impl Owner {
             setup,
             chat: chat_reply,
             preview,
-            inline_allowed: self.ai.inline_granted(&self.ide),
-            debugger_shared: self.ai.debugger_shared(&self.ide),
+            inline_allowed: self.ide.ai().inline_granted(&self.ide),
+            debugger_shared: self.ide.ai().debugger_shared(&self.ide),
             agent,
-            agent_cost_known: self.ai.agent_cost_known(&self.ide),
+            agent_cost_known: self.ide.with_ai(|ai, ide| ai.agent_cost_known(ide)),
             agent_limits: format!(
                 "Limits: {} steps, {} tool calls, {} tokens, {} files, {} minutes.",
                 limits.max_iterations,
@@ -417,7 +415,7 @@ impl Owner {
 
     /// The global AI switch (off cancels requests and drops suggestions).
     pub fn ai_set_enabled(&mut self, enabled: bool) {
-        self.ai.set_enabled(&mut self.ide, enabled);
+        self.ide.with_ai(|ai, ide| ai.set_enabled(ide, enabled));
     }
 
     /// A chat message with the attachments, asked or as an edit proposal.
@@ -433,7 +431,9 @@ impl Owner {
             WirePurpose::Chat => Purpose::Chat,
             WirePurpose::Edit => Purpose::Edit,
         };
-        let prepared = self.ai.ask(&self.ide, active, purpose, text);
+        let prepared = self
+            .ide
+            .with_ai(|ai, ide| ai.ask(ide, active, purpose, text));
         Ok(self.started(prepared))
     }
 
@@ -451,18 +451,20 @@ impl Owner {
             AiCommand::ExplainDebuggerState | AiCommand::ExplainPrediction | AiCommand::DebugFix
         );
         if debugger {
-            match self.ai.debugger_gate(&self.ide, command) {
+            match self.ide.with_ai(|ai, ide| ai.debugger_gate(ide, command)) {
                 DebuggerGate::NotPaused(message) => return Ok(AiStart::Refused { message }),
                 DebuggerGate::NeedsConsent => {
-                    return Ok(match self.ai.debugger_destinations(&self.ide) {
-                        Ok(destinations) => AiStart::NeedsDebuggerConsent { destinations },
-                        Err(message) => AiStart::Refused { message },
-                    });
+                    return Ok(
+                        match self.ide.with_ai(|ai, ide| ai.debugger_destinations(ide)) {
+                            Ok(destinations) => AiStart::NeedsDebuggerConsent { destinations },
+                            Err(message) => AiStart::Refused { message },
+                        },
+                    );
                 }
                 DebuggerGate::Ready => {}
             }
         }
-        let prepared = self.ai.command(&self.ide, active, command);
+        let prepared = self.ide.with_ai(|ai, ide| ai.command(ide, active, command));
         Ok(self.started(prepared))
     }
 
@@ -477,8 +479,8 @@ impl Owner {
         }
         let active = self.optional_doc(doc)?;
         let prepared = self
-            .ai
-            .edit_selection(&self.ide, active, instruction.trim().to_owned());
+            .ide
+            .with_ai(|ai, ide| ai.edit_selection(ide, active, instruction.trim().to_owned()));
         Ok(self.started(prepared))
     }
 
@@ -487,7 +489,8 @@ impl Owner {
     pub fn ai_send_summary(&self, id: &str) -> Result<String, BridgeError> {
         let id = preview_id(id)?;
         let preview = self
-            .ai
+            .ide
+            .ai()
             .preview()
             .filter(|p| p.id == id)
             .ok_or_else(|| BridgeError::NotFound("preview".into()))?;
@@ -528,20 +531,22 @@ impl Owner {
     /// core checks the request's seal, permissions and sources again.
     pub fn ai_send_approved(&mut self, id: &str) -> Result<(), BridgeError> {
         let id = preview_id(id)?;
-        self.ai.send(&self.ide, id).map_err(BridgeError::Refused)
+        self.ide
+            .with_ai(|ai, ide| ai.send(ide, id))
+            .map_err(BridgeError::Refused)
     }
 
     pub fn ai_dismiss(&mut self, id: &str) -> Result<(), BridgeError> {
-        self.ai.dismiss_preview(preview_id(id)?);
+        self.ide.ai_mut().dismiss_preview(preview_id(id)?);
         Ok(())
     }
 
     pub fn ai_cancel(&mut self) {
-        self.ai.cancel();
+        self.ide.ai_mut().cancel();
     }
 
     pub fn ai_retry(&mut self) -> AiStart {
-        match self.ai.retry(&self.ide) {
+        match self.ide.with_ai(|ai, ide| ai.retry(ide)) {
             Ok(Some(id)) => AiStart::Preview { id: id.to_string() },
             Ok(None) => AiStart::Refused {
                 message: "Nothing to retry".into(),
@@ -551,7 +556,9 @@ impl Owner {
     }
 
     pub fn ai_clear(&mut self) -> Result<(), BridgeError> {
-        self.ai.clear(&self.ide).map_err(BridgeError::Refused)
+        self.ide
+            .with_ai(|ai, ide| ai.clear(ide))
+            .map_err(BridgeError::Refused)
     }
 
     pub fn ai_attach(
@@ -566,8 +573,8 @@ impl Owner {
             WireAttachKind::Diagnostics => AttachKind::Diagnostics,
             WireAttachKind::Search => AttachKind::Search,
         };
-        self.ai
-            .attach(&self.ide, active, kind)
+        self.ide
+            .with_ai(|ai, ide| ai.attach(ide, active, kind))
             .map_err(BridgeError::Refused)
     }
 
@@ -578,13 +585,13 @@ impl Owner {
         // folders) or the primary root (one) itself.
         let path = self.workspace_path(path)?;
         let relative = self.relative_of(&path);
-        self.ai
-            .attach_file(&self.ide, &relative)
+        self.ide
+            .with_ai(|ai, ide| ai.attach_file(ide, &relative))
             .map_err(BridgeError::Refused)
     }
 
     pub fn ai_remove_attachment(&mut self, index: usize) {
-        self.ai.remove_attachment(index);
+        self.ide.ai_mut().remove_attachment(index);
     }
 
     // ---- inline -----------------------------------------------------------
@@ -593,26 +600,33 @@ impl Owner {
     pub fn ai_inline_request(&mut self, doc: &str) -> Result<InlineReply, BridgeError> {
         let id = self.document_id(doc)?;
         self.inline_doc = Some(id);
-        if let Err(message) = self.ai.ensure_service(&self.ide) {
+        if let Err(message) = self.ide.with_ai(|ai, ide| ai.ensure_service(ide)) {
             return Ok(InlineReply::Refused { message });
         }
-        Ok(match self.ai.request_inline(&self.ide, Some(id), true) {
-            Ok(()) => InlineReply::Requested,
-            Err(InlineRefused::NeedsOptIn) => match self.ai.inline_offer(&self.ide) {
-                Ok(offer) => InlineReply::NeedsOptIn {
-                    destination: offer.destination,
-                    remote: offer.remote,
-                },
-                Err(message) => InlineReply::Refused { message },
+        Ok(
+            match self
+                .ide
+                .with_ai(|ai, ide| ai.request_inline(ide, Some(id), true))
+            {
+                Ok(()) => InlineReply::Requested,
+                Err(InlineRefused::NeedsOptIn) => {
+                    match self.ide.with_ai(|ai, ide| ai.inline_offer(ide)) {
+                        Ok(offer) => InlineReply::NeedsOptIn {
+                            destination: offer.destination,
+                            remote: offer.remote,
+                        },
+                        Err(message) => InlineReply::Refused { message },
+                    }
+                }
+                Err(InlineRefused::Unavailable(message)) => InlineReply::Refused { message },
             },
-            Err(InlineRefused::Unavailable(message)) => InlineReply::Refused { message },
-        })
+        )
     }
 
     /// What the native inline opt-in says.
     pub fn ai_inline_offer(&mut self) -> Result<(String, bool), BridgeError> {
-        self.ai
-            .inline_offer(&self.ide)
+        self.ide
+            .with_ai(|ai, ide| ai.inline_offer(ide))
             .map(|o| (o.destination, o.remote))
             .map_err(BridgeError::Refused)
     }
@@ -620,15 +634,15 @@ impl Owner {
     /// The folder's inline opt-in, after the user confirmed it natively.
     pub fn ai_allow_inline_approved(&mut self) -> Result<(), BridgeError> {
         let message = self
-            .ai
-            .allow_inline(&self.ide)
+            .ide
+            .with_ai(|ai, ide| ai.allow_inline(ide))
             .map_err(BridgeError::Refused)?;
         self.emit_notice(&Notice::Info(message));
         Ok(())
     }
 
     pub fn ai_stop_inline(&mut self) {
-        self.ai.stop_inline();
+        self.ide.ai_mut().stop_inline();
         self.emit_notice(&Notice::Info(
             "Inline suggestions are off for this session".into(),
         ));
@@ -637,7 +651,8 @@ impl Owner {
     /// The current suggestion for `doc`, if any (stale ones are dropped).
     pub fn ai_ghost(&mut self, doc: &str) -> Result<Option<WireGhost>, BridgeError> {
         let id = self.document_id(doc)?;
-        let Some((caret, text)) = self.ai.current_ghost(&self.ide, Some(id)) else {
+        let Some((caret, text)) = self.ide.with_ai(|ai, ide| ai.current_ghost(ide, Some(id)))
+        else {
             return Ok(None);
         };
         let document = self.ide.document(id).expect("exists");
@@ -651,48 +666,48 @@ impl Owner {
     /// Insert the suggestion as one undoable change (nothing is saved).
     pub fn ai_accept_ghost(&mut self, doc: &str) -> Result<bool, BridgeError> {
         let id = self.document_id(doc)?;
-        match self.ai.accept_ghost(&mut self.ide, Some(id)) {
+        match self.ide.with_ai(|ai, ide| ai.accept_ghost(ide, Some(id))) {
             Ok(done) => Ok(done.is_some()),
             Err(message) => Err(BridgeError::Refused(message)),
         }
     }
 
     pub fn ai_dismiss_ghost(&mut self) {
-        self.ai.drop_ghost();
+        self.ide.ai_mut().drop_ghost();
     }
 
     /// The user typed in `doc`: schedule an automatic suggestion after the
     /// pause, where the folder allows it.
     pub(crate) fn ai_typed(&mut self, id: DocumentId) {
-        if self.ai.service().is_none() {
+        if self.ide.ai().service().is_none() {
             return;
         }
         self.inline_doc = Some(id);
-        self.ai
-            .after_typing(&self.ide, Some(id), true, std::time::Instant::now());
+        self.ide
+            .with_ai(|ai, ide| ai.after_typing(ide, Some(id), true, std::time::Instant::now()));
     }
 
     // ---- debugger sharing ---------------------------------------------------
 
     /// The routes debugger state could go to, for the native confirmation.
     pub fn ai_debugger_destinations(&mut self) -> Result<Vec<String>, BridgeError> {
-        self.ai
-            .debugger_destinations(&self.ide)
+        self.ide
+            .with_ai(|ai, ide| ai.debugger_destinations(ide))
             .map_err(BridgeError::Refused)
     }
 
     /// Debugger sharing, after the user confirmed it natively.
     pub fn ai_allow_debugger_approved(&mut self) -> Result<(), BridgeError> {
         let message = self
-            .ai
-            .allow_debugger(&self.ide)
+            .ide
+            .with_ai(|ai, ide| ai.allow_debugger(ide))
             .map_err(BridgeError::Refused)?;
         self.emit_notice(&Notice::Info(message));
         Ok(())
     }
 
     pub fn ai_stop_debugger(&mut self) {
-        self.ai.stop_debugger();
+        self.ide.ai_mut().stop_debugger();
         self.emit_notice(&Notice::Info(
             "Debugger state is no longer shared with AI".into(),
         ));
@@ -706,8 +721,8 @@ impl Owner {
         accept_unknown_cost: bool,
     ) -> Result<(), BridgeError> {
         input(objective, "objective")?;
-        self.ai
-            .agent_start(&self.ide, objective, accept_unknown_cost)
+        self.ide
+            .with_ai(|ai, ide| ai.agent_start(ide, objective, accept_unknown_cost))
             .map_err(BridgeError::Refused)
     }
 
@@ -715,7 +730,8 @@ impl Owner {
     pub fn ai_agent_approval(&self) -> Result<(String, String), BridgeError> {
         use ide_ai::agent::AgentState;
         let run = self
-            .ai
+            .ide
+            .ai()
             .agent
             .run
             .as_ref()
@@ -746,10 +762,14 @@ impl Owner {
     /// Approve the plan or the task waiting, after the native confirmation.
     pub fn ai_agent_approve_approved(&mut self) -> Result<(), BridgeError> {
         use ide_ai::agent::AgentState;
-        let state = self.ai.agent.run.as_ref().map(|r| r.state().clone());
+        let state = self.ide.ai().agent.run.as_ref().map(|r| r.state().clone());
         let result = match state {
-            Some(AgentState::PlanReady { .. }) => self.ai.agent_approve_plan(&mut self.ide),
-            Some(AgentState::NeedsApproval { .. }) => self.ai.agent_approve_task(&mut self.ide),
+            Some(AgentState::PlanReady { .. }) => {
+                self.ide.with_ai(|ai, ide| ai.agent_approve_plan(ide))
+            }
+            Some(AgentState::NeedsApproval { .. }) => {
+                self.ide.with_ai(|ai, ide| ai.agent_approve_task(ide))
+            }
             _ => return Err(BridgeError::Refused("nothing waits for approval".into())),
         };
         result.map_err(BridgeError::Refused)
@@ -758,14 +778,16 @@ impl Owner {
     pub fn ai_agent_action(&mut self, action: WireAgentAction) -> Result<(), BridgeError> {
         match action {
             WireAgentAction::DeclineTask => self
-                .ai
-                .agent_decline_task(&mut self.ide)
+                .ide
+                .with_ai(|ai, ide| ai.agent_decline_task(ide))
                 .map_err(BridgeError::Refused)?,
-            WireAgentAction::Stop => self.ai.agent_stop(&mut self.ide, "stopped by you"),
-            WireAgentAction::Revoke => self.ai.agent_revoke(&mut self.ide),
-            WireAgentAction::New => self.ai.agent_new(),
+            WireAgentAction::Stop => self
+                .ide
+                .with_ai(|ai, ide| ai.agent_stop(ide, "stopped by you")),
+            WireAgentAction::Revoke => self.ide.with_ai(|ai, ide| ai.agent_revoke(ide)),
+            WireAgentAction::New => self.ide.ai_mut().agent_new(),
             WireAgentAction::Review => {
-                if let Some((proposal, _)) = self.ai.agent_review(&self.ide) {
+                if let Some((proposal, _)) = self.ide.with_ai(|ai, ide| ai.agent_review(ide)) {
                     self.start_agent_review(proposal);
                 }
             }
@@ -776,24 +798,20 @@ impl Owner {
     /// Deliver AI events, advance the agent and announce changes.
     pub(crate) fn report_ai_changes(&mut self) {
         let now = std::time::Instant::now();
-        if self.ai.inline.due.is_some() {
+        if self.ide.ai().inline.due.is_some() {
             let doc = self.inline_doc;
-            self.ai.after_typing(&self.ide, doc, false, now);
+            self.ide
+                .with_ai(|ai, ide| ai.after_typing(ide, doc, false, now));
         }
-        for output in self.ai.poll(&mut self.ide, now) {
+        for output in self.ide.take_ai_outputs() {
             match output {
                 AiOutput::Notice(notice) => self.emit_notice(&notice),
                 AiOutput::Review(proposal) => self.start_review(proposal),
             }
         }
-        if self.ai.version() != self.ai_seen {
-            self.ai_seen = self.ai.version();
+        if self.ide.ai().version() != self.ai_seen {
+            self.ai_seen = self.ide.ai().version();
             self.emit(Event::AiChanged);
         }
     }
-}
-
-/// Created with the owner; `wake` reaches its thread.
-pub(crate) fn new_session(wake: impl Fn() + Send + Sync + 'static) -> AiSession {
-    AiSession::new(std::sync::Arc::new(wake))
 }

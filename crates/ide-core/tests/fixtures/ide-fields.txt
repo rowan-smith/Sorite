@@ -50,6 +50,10 @@ resources
 proposals
 # Subsystem: capability registry, per-caller limits and query calls (PF-009, ADR 0051).
 capabilities
+# Kernel-owned AI session (PF-015, ADR 0056): every AI run in one state machine.
+# It acts through the core's checked interfaces (capabilities, proposals,
+# the access check), so it is lent the whole core by `Ide::with_ai`.
+ai
 # Registry: views, activities, status items and settings sections (PF-010, ADR 0051).
 # Read-only data the frontends lay out; no background work, so not a subsystem.
 presentation

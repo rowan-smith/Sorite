@@ -676,7 +676,13 @@ impl AxiomApp {
                 .active
                 .and_then(|id| self.ide.terminal(id))
                 .is_some_and(|t| t.contents().contains(text)),
-            Until::AnswerShows(text) => self.ai.chat.turns.iter().any(|t| t.text.contains(text)),
+            Until::AnswerShows(text) => self
+                .ide
+                .ai()
+                .chat
+                .turns
+                .iter()
+                .any(|t| t.text.contains(text)),
             Until::PreviewOpen => matches!(self.dialog, Some(Dialog::AiPreview { .. })),
             Until::MoreDiagnostics(n) => {
                 self.active.is_some()

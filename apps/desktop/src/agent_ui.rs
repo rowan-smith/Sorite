@@ -220,9 +220,13 @@ impl AxiomApp {
     }
 
     pub(super) fn agent_panel(&mut self, ui: &mut egui::Ui) {
-        let cost_known = self.ai.agent_cost_known(&self.ide);
-        let Some(action) = panel(ui, &mut self.agent, self.ai.agent.run.as_ref(), cost_known)
-        else {
+        let cost_known = self.ide.with_ai(|ai, ide| ai.agent_cost_known(ide));
+        let Some(action) = panel(
+            ui,
+            &mut self.agent,
+            self.ide.ai().agent.run.as_ref(),
+            cost_known,
+        ) else {
             return;
         };
         self.agent_action(action);
@@ -236,27 +240,29 @@ impl AxiomApp {
                 Ok(())
             }
             AgentAction::New => {
-                self.ai.agent_new();
+                self.ide.ai_mut().agent_new();
                 Ok(())
             }
             AgentAction::Start => {
                 let objective = self.agent.objective.clone();
-                self.ai
-                    .agent_start(&self.ide, &objective, self.agent.accept_unknown_cost)
+                self.ide.with_ai(|ai, ide| {
+                    ai.agent_start(ide, &objective, self.agent.accept_unknown_cost)
+                })
             }
-            AgentAction::ApprovePlan => self.ai.agent_approve_plan(&mut self.ide),
-            AgentAction::ApproveTask => self.ai.agent_approve_task(&mut self.ide),
-            AgentAction::DeclineTask => self.ai.agent_decline_task(&mut self.ide),
+            AgentAction::ApprovePlan => self.ide.with_ai(|ai, ide| ai.agent_approve_plan(ide)),
+            AgentAction::ApproveTask => self.ide.with_ai(|ai, ide| ai.agent_approve_task(ide)),
+            AgentAction::DeclineTask => self.ide.with_ai(|ai, ide| ai.agent_decline_task(ide)),
             AgentAction::Stop => {
                 self.stop_agent("stopped by you");
                 Ok(())
             }
             AgentAction::Revoke => {
-                self.ai.agent_revoke(&mut self.ide);
+                self.ide.with_ai(|ai, ide| ai.agent_revoke(ide));
                 Ok(())
             }
             AgentAction::Review => {
-                if let Some((proposal, preview)) = self.ai.agent_review(&self.ide) {
+                if let Some((proposal, preview)) = self.ide.with_ai(|ai, ide| ai.agent_review(ide))
+                {
                     self.dialog = Some(Dialog::Review(Box::new(workflows::Review::new(
                         proposal, preview,
                     ))));
@@ -270,33 +276,33 @@ impl AxiomApp {
     }
 
     pub(super) fn stop_agent(&mut self, reason: &str) {
-        self.ai.agent_stop(&mut self.ide, reason);
+        self.ide.with_ai(|ai, ide| ai.agent_stop(ide, reason));
     }
 
     /// The user finished reviewing an agent proposal.
     pub(super) fn agent_review_done(&mut self, applied: Option<Vec<String>>) {
-        self.ai.agent_review_done(applied);
+        self.ide.ai_mut().agent_review_done(applied);
     }
 
     // ---- debugger sharing ------------------------------------------------------
 
     /// Ask before any debugger state is shared; `then` runs afterwards.
     pub(super) fn offer_debugger_sharing(&mut self, then: Option<AiCommand>) {
-        match self.ai.debugger_destinations(&self.ide) {
+        match self.ide.with_ai(|ai, ide| ai.debugger_destinations(ide)) {
             Ok(destinations) => self.dialog = Some(Dialog::AllowDebugger { destinations, then }),
             Err(message) => self.notify(Notice::Info(message)),
         }
     }
 
     pub(super) fn allow_debugger_sharing(&mut self) {
-        match self.ai.allow_debugger(&self.ide) {
+        match self.ide.with_ai(|ai, ide| ai.allow_debugger(ide)) {
             Ok(message) => self.notify(Notice::Info(message)),
             Err(message) => self.notify(Notice::Warning(message)),
         }
     }
 
     pub(super) fn stop_debugger_sharing(&mut self) {
-        self.ai.stop_debugger();
+        self.ide.ai_mut().stop_debugger();
         self.notify(Notice::Info(
             "Debugger state is no longer shared with AI".into(),
         ));
@@ -304,7 +310,7 @@ impl AxiomApp {
 
     /// A debugger command: ask for the separate permission first.
     pub(super) fn debugger_command(&mut self, command: AiCommand) {
-        match self.ai.debugger_gate(&self.ide, command) {
+        match self.ide.with_ai(|ai, ide| ai.debugger_gate(ide, command)) {
             DebuggerGate::NotPaused(message) => self.notify(Notice::Info(message)),
             DebuggerGate::NeedsConsent => self.offer_debugger_sharing(Some(command)),
             DebuggerGate::Ready => self.ai_command(command),

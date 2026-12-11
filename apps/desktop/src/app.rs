@@ -6,7 +6,6 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, RichText};
 use ide_ai::commands::AiCommand;
-use ide_core::ai_session::AiSession;
 use ide_core::commands::ids;
 use ide_core::config::ConfigPaths;
 use ide_core::documents::{DiskState, DocumentId, ExternalVersion, SaveError, Severity};
@@ -191,7 +190,6 @@ pub struct AxiomApp {
     /// Chat, previews, inline suggestions and the agent (the service is
     /// built on first use from the global settings; no provider is
     /// contacted until the user sends a previewed request).
-    ai: AiSession,
     show_problems: bool,
     tasks: TasksPanel,
     debug: DebugPanel,
@@ -227,7 +225,6 @@ impl AxiomApp {
             options.server_overrides = args.language_servers.clone();
         }
         let ide = Ide::new(options);
-        let repaint = cc.egui_ctx.clone();
         let mut app = Self {
             ide,
             tabs: Vec::new(),
@@ -238,7 +235,6 @@ impl AxiomApp {
             dialog: None,
             chat: ai_ui::ChatPanel::default(),
             agent: agent_ui::AgentPanel::default(),
-            ai: AiSession::new(std::sync::Arc::new(move || repaint.request_repaint())),
             show_problems: false,
             tasks: TasksPanel::default(),
             debug: DebugPanel::default(),
@@ -424,7 +420,7 @@ impl AxiomApp {
 
     /// Workspace-relative paths a proposal changes (for the agent).
     fn proposal_files(&self, proposal: &ide_core::transaction::EditProposal) -> Vec<String> {
-        AiSession::proposal_files(&self.ide, proposal)
+        ide_core::ai_session::AiSession::proposal_files(&self.ide, proposal)
     }
 
     /// Show a proposal for review, or say why it cannot apply.
@@ -2347,7 +2343,7 @@ impl AxiomApp {
             }
             Dialog::AiPreview { id } => {
                 // Gone when replaced, or dropped when AI was switched off.
-                let shown = self.ai.preview().filter(|p| p.id == id).map(|p| {
+                let shown = self.ide.ai().preview().filter(|p| p.id == id).map(|p| {
                     let prepared = &p.prepared;
                     (
                         prepared.destination(),
@@ -2399,7 +2395,7 @@ impl AxiomApp {
                 } else if keep_open && !escape {
                     next = Some(Dialog::AiPreview { id });
                 } else {
-                    self.ai.dismiss_preview(id);
+                    self.ide.ai_mut().dismiss_preview(id);
                 }
             }
             Dialog::AiInstruction { mut input } => {
