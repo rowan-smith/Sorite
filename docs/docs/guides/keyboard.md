@@ -90,6 +90,7 @@ These keys belong to the controls themselves, not to commands, so they cannot be
 |---|---|---|---|
 | Rerun | Ctrl+Shift+F5 | ⌘⇧F5 | `run.rerun` |
 | Run | Ctrl+F5 | ⌘F5 | `run.run` |
+| Stop | Ctrl+F2 | ⌘F2 | `run.stop` |
 | Run Build Task | Ctrl+Shift+B | ⌘⇧B | `tasks.build` |
 
 ## Search
