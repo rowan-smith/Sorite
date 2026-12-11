@@ -42,6 +42,17 @@ pub fn at_caret(ide: &Ide, id: DocumentId, caret: usize) -> Option<BracketMatch>
     let caret = caret.min(len);
     let from = caret.saturating_sub(MAX_SCAN);
     let to = (caret + MAX_SCAN).min(len);
+    // Most carets are not next to a bracket (typing, moving): those ask
+    // the core for no syntax at all. The spans of the scanned range are
+    // read once, when a bracket is found.
+    let candidates = [Some(caret), caret.checked_sub(1)];
+    if !candidates
+        .into_iter()
+        .flatten()
+        .any(|at| at < len && partner(rope.char(at)).is_some())
+    {
+        return None;
+    }
     let lines = rope.char_to_line(from)..rope.char_to_line(to) + 1;
     let mut skip: Vec<Range<usize>> = ide
         .syntax_spans(id, lines)
@@ -60,7 +71,6 @@ pub fn at_caret(ide: &Ide, id: DocumentId, caret: usize) -> Option<BracketMatch>
         skip.get(k).is_some_and(|r| r.start <= i)
     };
     // The bracket after the caret first, then the one before it.
-    let candidates = [Some(caret), caret.checked_sub(1)];
     for at in candidates.into_iter().flatten() {
         if at >= len || skipped(at) {
             continue;
