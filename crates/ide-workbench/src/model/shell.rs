@@ -146,8 +146,13 @@ pub const SHELL_COMMANDS: &[(&str, &str, &str, &[CommandContext])] = {
 
 /// Register [`SHELL_COMMANDS`] in the core's registry (frontend kind).
 pub fn register_commands(ide: &mut Ide) -> Vec<RegisterError> {
+    use crate::model::keymap::FRONTEND_DEFAULTS;
     ide.register_commands(SHELL_COMMANDS.iter().map(|(id, title, category, when)| {
-        CommandDescriptor::frontend(FRONTEND, id, title, category, when)
+        let command = CommandDescriptor::frontend(FRONTEND, id, title, category, when);
+        match FRONTEND_DEFAULTS.iter().find(|(c, _)| c == id) {
+            Some((_, chord)) => command.with_default_shortcut(chord),
+            None => command,
+        }
     }))
 }
 

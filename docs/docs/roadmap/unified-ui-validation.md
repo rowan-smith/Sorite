@@ -8,7 +8,7 @@ Evidence for the [unified UI integration](./unified-ui.md) queue (`next-impl/uni
 
 :::info[Status]
 
-UI-001 to UI-004 are done. UI-005 to UI-007 follow; the queue stops at UI-008 for the owner's review.
+UI-001 to UI-005 are done. UI-006 and UI-007 follow; the queue stops at UI-008 for the owner's review.
 
 :::
 
@@ -19,6 +19,7 @@ Rows here are added when a package cannot verify something on real hardware, wit
 | Id | What | Why not verified here | Evidence so far | How to verify | Cleared by |
 |---|---|---|---|---|---|
 | UV-2 | The UI-004 shell in a real window on Windows and macOS (bars, collapse, small windows, layout kept) | Only Linux under Xvfb here; CI runs the kittest suite on the three systems but not a real window | Linux Xvfb screenshots (see UI-004); kittest on three systems in CI | Open the app on each system, walk the bars by keyboard and pointer, shrink the window | UI-008 (real-window check in the deep tier) |
+| UV-3 | The UI-005 toolbar, Search Everywhere and branch operations in a real window on Windows and macOS, and the macOS key titles (⌘) in menus and tooltips | Only Linux under Xvfb here | Linux Xvfb screenshots (see UI-005); kittest on three systems in CI | Open the app on each system, use every toolbar item by keyboard and pointer, rebind a key | UI-008 (real-window check in the deep tier) |
 | UV-1 | The UI-001 baseline on physical machines of the three systems, cold start included | No physical hardware; cold start needs the page cache dropped, which this container cannot do | VM figures below (warm start only) | The [measurement kit](../development/native-benchmarks.md#native-application-and-the-measurement-kit) with `--machine physical` on each system, after a reboot for cold start | NF-027 (with PV-2) |
 
 ## UI-001: Audit, feature inventory and baseline measurements
@@ -312,3 +313,66 @@ Not re-run in this package. Panel switching and collapse are measured by the kit
 - In a small window, a narrow right tool window's header actions crowd its title (seen in the 760 by 520 screenshot); tool window headers move to toolbar overflow in UI-007.
 - The editor tab strip keeps its NF-011 height; its reference height and look are UI-007's view retrofit.
 
+## UI-005: Toolbar, application menu and Search Everywhere
+
+### Changed files
+
+- `crates/ide-workbench/src/model/toolbar.rs` (new): the items left to right, the command behind each, when each exists and its priority in a narrow window.
+- `crates/ide-workbench/src/model/run.rs` (new): run targets from the core's task list (at most 200, Run tasks first) and what Run, Stop and Restart act on.
+- `crates/ide-workbench/src/model/keymap.rs` (new): `FRONTEND_DEFAULTS` (Run Ctrl+F5, Restart Ctrl+Shift+F5, Stop Ctrl+F2, Search Everywhere Ctrl+Shift+A, Project Alt+1, Terminal Alt+F12) and `NativeKeymap`, a per-frame copy of the core's key map. `keys.rs`: `key_title` writes keys the platform's way (symbols, arrows, ⌘ ⌥ ⇧ ⌃ on macOS).
+- `crates/ide-workbench/src/model/palette.rs`: Search Everywhere (`Category`, `categories`, `handover`, `symbol_note`); the command palette and quick open constructors open it on Actions and Files.
+- `crates/ide-workbench/src/model/vcs_form.rs` (new): the branch selector's repository and groups (`FIRST_GROUPS`), and the operation form (defaults, required arguments, the request). `ide-workbench` now depends on `ide-vcs` for the operation value types, as the WebView session host does.
+- `crates/ide-workbench/src/model/shell.rs`: thirteen commands (`run.start`, `run.restart`, `run.stop`, `run.selectTarget`, `search.everywhere`, `app.menu`, `workspace.selectProject`, `vcs.branches`, `app.settings`, `app.keyboardShortcuts`, `app.openSettings`, `app.restart`, `app.exit`), registered with their default keys. `layouts.rs`: opening a folder records it in the recent list.
+- `apps/desktop/src/toolbar_ui.rs` (new): the toolbar, its popups, the operation dialog and Keyboard Shortcuts. `app.rs`: the application menu (replacing the menu bar), the new commands, Restart Sorite. `main.rs`: `start_again` (the same program, its window options, the open workspace). `shell_ui.rs`: Search Everywhere's categories, rows and hand-over. `components.rs`: a key binding reads Ctrl from egui's `command` too. `tasks_ui.rs`: the toolchain line wraps.
+- Tests: model tests in the files above; `shell_tests.rs` (`the_toolbar_runs_restarts_and_stops_the_selected_target`, `the_toolbar_popups_open_from_their_commands`, `a_narrow_toolbar_keeps_the_menu_and_run_controls`, `the_branch_selector_follows_the_repository`, `keyboard_shortcuts_edit_the_key_map`, Search Everywhere in `the_palette_and_quick_open_work_from_the_keyboard`, the toolbar in `the_shell_is_named_for_assistive_technology`), scene snapshots regenerated; `ui_tests.rs` waits for the Run tool window's toolchain line.
+- Docs: [toolbar guide](../guides/toolbar.md) (new), [tasks guide](../guides/tasks.md), [keyboard](../guides/keyboard.md) (regenerated), [native frontend shell](../architecture/native-frontend.md#shell), inventory.
+
+### Shared-crate requests
+
+- **NF-R6** (landed by the Phase 3 queue at `6641e8f`, merged here): `Ide::set_keybinding` (validates, saves, takes the chord from any other command, rebuilds the key map), and default shortcuts on frontend commands (`CommandDescriptor::with_default_shortcut`; they give way to built-in defaults). Until it landed, the defaults were passed to `Keymap::build_with` here; that adapter is gone.
+- **NF-R7** (landed at `aa88bc1`, merged here): the startup key map was built before the frontend registered its commands, so an override of a frontend command was reported as an unknown command on every start. The key map no longer warns; the application calls `Ide::check_keybindings` once its commands are registered.
+- Recent projects: the core's existing `WorkbenchState::recent`; no request. Restart: a frontend command (`main::start_again`); no request.
+
+### Decisions
+
+- **Run has its own key; F5 stays Debug** (Rowan, 02:10Z). Run is Ctrl+F5, Stop Ctrl+F2, Restart Ctrl+Shift+F5. No key is written in a view: menus, tooltips, the palette and the empty editor take them from the key map, written the platform's way.
+- **The key map feature** (Rowan, 02:10Z): Keyboard Shortcuts lists every command with its key and edits it through the core; the change is saved in `settings.toml` and shows at once.
+- **The application menu replaces the menu bar.** The everyday file and project entries first, then the old menus as submenus. An entry appears only when its command exists: no Close Project (the core has no way to close a workspace yet), no Power Save Mode or Invalidate Caches (P4-004, P4-003). The native macOS menu bar still needs `muda` (not approved).
+- **One search surface.** The command palette, quick open and Go to Symbol open Search Everywhere on their category; there is no second picker. No recent-files or settings category: no provider lists them yet.
+- **Branch selector, provider-neutral.** It shows the repository that owns the active file (else the workspace folder) from the core's repository views, the same ones the status bar reads. It lists what the provider offers; groups whose id ends in `branches` or `remote` come first, every other group is in a submenu, so a provider that names its groups otherwise still has every operation. Interactive rebase plans stay in the version-control views. Opening a workspace turns version control on (the selector is its consumer); its discovery runs in the background.
+- **Confirmation.** The review step shows the plan, the commands, repository code that may run, warnings and the core's approval text; an operation that needs confirmation runs only from **Confirm and Run** (the host's confirmation, which the core requires). A folder without execution permission cannot run an operation that needs it.
+- **Run controls are interim.** The selector lists tasks; Debug keeps the Debug panel's target. Phase 3 018 replaces both with run and debug configurations.
+- **Restart Sorite** closes through the unsaved-changes check (cancelling it cancels the restart), then starts the same program with its window options on the same workspace.
+
+### Requirement to evidence
+
+| Requirement | Evidence |
+|---|---|
+| Items left to right, existing only for what they act on, Stop and Restart while running | `items_exist_only_for_what_they_act_on`, `the_shell_is_named_for_assistive_technology`, scene snapshots |
+| Narrow window collapses by priority | `a_narrow_toolbar_keeps_the_menu_and_run_controls_longest` (model), `a_narrow_toolbar_keeps_the_menu_and_run_controls` (kittest, 420 wide) |
+| Every item is a registered command with a tooltip, shortcut and accessible name | `every_command_is_registered`, `the_shell_is_named_for_assistive_technology`, `the_toolbar_popups_open_from_their_commands` |
+| Keyboard-only use of every item | Run, Restart and Stop by key in `the_toolbar_runs_restarts_and_stops_the_selected_target`; each popup by its command and Escape in `the_toolbar_popups_open_from_their_commands`; Search Everywhere by key in `the_palette_and_quick_open_work_from_the_keyboard` |
+| Run, Stop and Restart against a real task | `the_toolbar_runs_restarts_and_stops_the_selected_target` (a real `sleep`/`ping` process, started, restarted, stopped) |
+| Branch selector and status bar show the same state after a change outside Sorite | `the_branch_selector_follows_the_repository` (real Git repository, `git checkout -b` outside Sorite) |
+| Search Everywhere categories, cancellation, absence, labelled partial results | `search_everywhere_has_categories_and_keeps_the_query`, `all_asks_symbols_after_a_pause_and_cancels_by_replacing`, `the_hand_over_and_partial_symbols_are_labelled`, kittest above |
+| Key map: defaults, overrides, edits, platform titles | `frontend_defaults_join_the_core_map_and_overrides_apply_to_them`, `an_edit_through_the_core_reaches_the_native_map`, `keys_are_written_with_their_titles`, `keyboard_shortcuts_edit_the_key_map` |
+| Restart keeps the window options and the workspace | `restart_keeps_the_window_options_and_opens_the_workspace` |
+| No language-specific field in the toolbar | Targets and their names come from `TaskConfig`; the branch selector reads labels and groups from the provider |
+
+Inventory: the thirteen commands added as working (toolbar); native entries that said "menu bar" now say "application menu".
+
+### Checks run
+
+`cargo clippy -p ide-workbench -p axiom-desktop --all-targets -- -D warnings` is clean; `cargo fmt --all --check` is clean. `xvfb-run -a cargo test -p axiom-desktop` and `cargo test -p ide-workbench` (library and each test target) pass. `python3 -m pytest tools/ci/test_selection.py` passes after the merge. Real window: Linux under Xvfb, debug build: the toolbar, the application menu, Search Everywhere on All and Actions (light theme), the branch selector and the Switch Branch form, and a 560 by 480 window, in `/mnt/project-files/unified-ui/ui-005-wip-*.png`, shared with the owner in the thread.
+
+### Measurements
+
+Not re-run in this package. Search Everywhere reuses the same core calls as the pickers it replaces (the command filter, the core's fuzzy file list, its symbol search), with fewer rows a category in All; the kit's workloads compare it with the [UI-001 baseline](#ui-001-baseline) at UI-008. The toolbar does no work while idle: it reads cached views (repositories, tasks, runs, the key map copy) each frame it is drawn.
+
+### Pending verification and limitations
+
+- UV-3: Windows and macOS real windows and macOS key titles (above).
+- Interim run controls: tasks only; Debug uses the Debug panel's target; no run configuration editor (Phase 3 018).
+- No Close Project entry until the core can close a workspace; no recent-files or settings category in Search Everywhere until providers exist; no native macOS menu bar (`muda` unapproved).
+- Keyboard Shortcuts shows chords as the key map stores them (`Ctrl+F5`) in the editing control and the platform's way in the toolbar and menus; a chord already used elsewhere is taken without asking first.
+- Operation progress is reported when the operation ends (a notification), not live; the version-control tool window (NF-016) shows runs in full.

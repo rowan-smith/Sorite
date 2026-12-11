@@ -12,9 +12,10 @@ Tasks run the project's own tools (Cargo, `dotnet`, Python) in a [trusted folder
 |---|---|
 | Build the active file's project | **Ctrl+Shift+B** (**Run → Run Build Task**) |
 | Test the active file's project | **Run → Run Test Task** |
-| Pick any task | **Run Task…** in the command palette (**Ctrl+Shift+P**) |
-| See tasks, output and results | **Ctrl+Shift+U** (Tasks panel) |
-| Stop a run | **Cancel** in the Tasks panel (the whole process tree stops) |
+| Run the toolbar's selected task (native workbench) | **Ctrl+F5**, or **Run** on the [toolbar](./toolbar.md) (pick the task in its run configuration selector) |
+| Pick any task | **Run Task…** in the command palette (**Ctrl+Shift+P**; Search Everywhere's Actions in the native workbench) |
+| See tasks, output and results | **Ctrl+Shift+U** (Tasks panel; the Run tool window in the native workbench) |
+| Stop a run | **Cancel** in the Tasks panel, or **Ctrl+F2** in the native workbench (the whole process tree stops) |
 
 In a folder with several projects, Build and Test pick the task of the innermost project that contains the active file; with no file open they use the first one listed.
 

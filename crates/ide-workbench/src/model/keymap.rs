@@ -2,15 +2,14 @@
 //! answers to and every shortcut it shows comes from here, so no key and
 //! no key title is written into a view.
 //!
-//! The core owns the default chords and the user's overrides (`settings
-//! [keybindings]`, [`ide_core::keybindings::Keymap`]). The native shell
-//! adds defaults for its own commands ([`FRONTEND_DEFAULTS`]: Run, Search
-//! Everywhere, tool windows); they give way to the core's defaults on a
-//! clash, and the user's overrides apply to them like to any other.
-//!
-//! Adapter (NF-R6): until the core takes frontend defaults on
-//! `CommandDescriptor`, they are passed to `Keymap::build_with` here next
-//! to the extensions' defaults, which gives them the same rules.
+//! The core owns the key map: its default chords, the defaults commands
+//! bring when they are registered, and the user's overrides (`settings
+//! [keybindings]`, [`ide_core::keybindings::Keymap`], edited with
+//! `Ide::set_keybinding`). The native shell registers its own commands
+//! with defaults ([`FRONTEND_DEFAULTS`]: Run, Search Everywhere, tool
+//! windows, NF-R6); they give way to the core's defaults on a clash, and
+//! the user's overrides apply to them like to any other. This module
+//! keeps a copy for the frame and writes chords the platform's way.
 
 use ide_core::Ide;
 use ide_core::keybindings::Keymap;
@@ -28,33 +27,27 @@ pub const FRONTEND_DEFAULTS: &[(&str, &str)] = &[
     ("view.toggleTerminal", "Alt+F12"),
 ];
 
-/// The key map in use, rebuilt when the core's key map or its commands
-/// change (both are cheap to compare: tens of entries).
+/// The key map in use: the core's, copied when it changes (a comparison
+/// of tens of entries a frame).
 #[derive(Debug, Default)]
 pub struct NativeKeymap {
     keymap: Keymap,
-    /// What it was built from.
-    core: Option<Keymap>,
-    commands: usize,
-    /// Times built (tests: not rebuilt every frame).
+    /// Times copied (tests: not every frame).
     pub builds: u64,
 }
 
 impl NativeKeymap {
     /// The key map for `ide` now.
     pub fn get(&mut self, ide: &Ide) -> &Keymap {
-        let commands = ide.commands().iter().count();
-        if self.core.as_ref() != Some(ide.keymap()) || self.commands != commands {
-            self.keymap = build(ide);
-            self.core = Some(ide.keymap().clone());
-            self.commands = commands;
+        if self.builds == 0 || &self.keymap != ide.keymap() {
+            self.keymap = ide.keymap().clone();
             self.builds += 1;
         }
         &self.keymap
     }
 
-    /// The key map as last built (call [`NativeKeymap::get`] once a frame
-    /// first).
+    /// The key map as last copied (call [`NativeKeymap::get`] once a
+    /// frame first).
     pub fn current(&self) -> &Keymap {
         &self.keymap
     }
@@ -63,24 +56,6 @@ impl NativeKeymap {
     pub fn label(&self, command: &str, platform: Platform) -> Option<String> {
         shortcut_label(&self.keymap, command, platform)
     }
-}
-
-/// The core's defaults and the user's overrides, with the frontend's own
-/// defaults for the commands that are registered. Problems in the user's
-/// overrides are the core's to report (it builds the same overrides).
-pub fn build(ide: &Ide) -> Keymap {
-    let registry = ide.commands();
-    let mut defaults = registry.extension_defaults();
-    defaults.extend(
-        FRONTEND_DEFAULTS
-            .iter()
-            .filter(|(id, _)| registry.get(id).is_some())
-            .map(|(id, chord)| ((*id).to_owned(), (*chord).to_owned())),
-    );
-    let (keymap, _) = Keymap::build_with(&ide.settings().keybindings, &defaults, |id| {
-        registry.get(id).is_some()
-    });
-    keymap
 }
 
 /// `command`'s shortcut as `platform` writes it.
@@ -157,6 +132,29 @@ mod tests {
             map.label("view.toggleProject", Platform::Other),
             None,
             "unbound"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_edit_through_the_core_reaches_the_native_map() {
+        let (mut ide, dir) = session("edit", "");
+        let mut map = NativeKeymap::default();
+        map.get(&ide);
+        ide.set_keybinding("run.start", Some("Ctrl+Alt+F5"))
+            .unwrap();
+        map.get(&ide);
+        assert_eq!(
+            map.label("run.start", Platform::Other).as_deref(),
+            Some("Ctrl+Alt+F5")
+        );
+        assert_eq!(map.builds, 2);
+        ide.set_keybinding("run.start", None).unwrap();
+        map.get(&ide);
+        assert_eq!(
+            map.label("run.start", Platform::Other).as_deref(),
+            Some("Ctrl+F5"),
+            "back to the default"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
