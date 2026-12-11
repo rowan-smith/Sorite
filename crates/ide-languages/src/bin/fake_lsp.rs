@@ -99,6 +99,10 @@ fn main() {
         .and_then(|v| v.parse::<u64>().ok())
         .map(std::time::Duration::from_millis);
     let semantic_enabled = args.iter().any(|a| a == "--semantic");
+    // `--indexing`: like a server still indexing, answer inlay hints, code
+    // lenses and semantic tokens with nothing until each has been asked
+    // once, then ask the client to refresh all three and answer normally.
+    let mut indexing: Option<Vec<&str>> = args.iter().any(|a| a == "--indexing").then(Vec::new);
     let delays: HashMap<String, std::time::Duration> = args
         .windows(2)
         .filter(|w| w[0] == "--delay")
@@ -189,6 +193,41 @@ fn main() {
                             std::thread::sleep(delay);
                         }
                         definition(&documents, &request.params)
+                    }
+                    method
+                        if semantic_enabled
+                            && let Some(waiting) = indexing.as_mut()
+                            && let Some(empty) = match method {
+                                "textDocument/inlayHint" => Some(Value::Null),
+                                "textDocument/codeLens" => Some(json!([])),
+                                "textDocument/semanticTokens/full" => Some(json!({ "data": [] })),
+                                _ => None,
+                            } =>
+                    {
+                        if !waiting.contains(&method) {
+                            waiting.push(match method {
+                                "textDocument/inlayHint" => "textDocument/inlayHint",
+                                "textDocument/codeLens" => "textDocument/codeLens",
+                                _ => "textDocument/semanticTokens/full",
+                            });
+                        }
+                        let _ = Message::Response(Response::new_ok(request.id, empty))
+                            .write(&mut stdout);
+                        if waiting.len() == 3 {
+                            indexing = None;
+                            for (i, kind) in ["inlayHint", "codeLens", "semanticTokens"]
+                                .iter()
+                                .enumerate()
+                            {
+                                let _ = Message::Request(lsp_server::Request::new(
+                                    format!("refresh-{i}").into(),
+                                    format!("workspace/{kind}/refresh"),
+                                    Value::Null,
+                                ))
+                                .write(&mut stdout);
+                            }
+                        }
+                        continue;
                     }
                     method
                         if semantic_enabled

@@ -1251,3 +1251,45 @@ fn inspection_levels_profiles_and_suppressions_follow_the_settings() {
     assert!(f.ide.set_inspection_profile("strict").is_err());
     f.ide.set_inspection_profile("").unwrap();
 }
+
+/// A server that is still indexing answers hints, lenses and tokens with
+/// nothing, then sends `workspace/*/refresh` (rust-analyzer does). The
+/// empty answers are dropped, the refresh is counted and marked, and the
+/// next request gets the real results without an edit (NF-R14).
+#[test]
+fn server_refresh_requests_drop_held_results_so_they_are_asked_again() {
+    let source = "fn helper() {}\nfn main() {\n    let x = 1;\n    helper();\n}\n";
+    let mut f = fixture(&["--semantic", "--indexing"], &[("src/main.rs", source)]);
+    let main = open(&mut f, "src/main.rs");
+    let end = source.chars().count();
+    assert_eq!(f.ide.semantic_refreshes(main), 0);
+    f.ide.request_inlay_hints(main, 0..end).unwrap();
+    f.ide.request_code_lenses(main).unwrap();
+    f.ide.request_semantic_tokens(main).unwrap();
+    f.ide.take_invalidations();
+    // One refresh each for hints, lenses and tokens.
+    poll_until(&mut f.ide, "the refreshes", |ide, _| {
+        ide.semantic_refreshes(main) == 3
+    });
+    let marks = f.ide.take_invalidations();
+    assert!(
+        marks
+            .iter()
+            .any(|m| matches!(m, ide_core::invalidations::Invalidation::Semantics { .. })),
+        "{marks:?}"
+    );
+    // Whatever was held from the indexing answers is gone.
+    assert!(f.ide.inlay_hints(main).is_none());
+    assert!(f.ide.code_lenses(main).is_none());
+    assert!(f.ide.semantic_tokens(main).is_none());
+    // Asked again at the same revision, the real results arrive.
+    f.ide.request_inlay_hints(main, 0..end).unwrap();
+    f.ide.request_code_lenses(main).unwrap();
+    f.ide.request_semantic_tokens(main).unwrap();
+    poll_until(&mut f.ide, "real results", |ide, _| {
+        ide.inlay_hints(main).is_some_and(|h| !h.hints.is_empty())
+            && ide.code_lenses(main).is_some_and(|l| !l.is_empty())
+            && ide.semantic_tokens(main).is_some()
+    });
+    assert_eq!(f.ide.semantic_refreshes(main), 3);
+}

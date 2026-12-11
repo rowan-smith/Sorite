@@ -14,7 +14,6 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use ide_languages::lsp::ServiceKey;
 use ide_languages::lsp::lsp_types::{
     self, CodeAction, CodeActionOrCommand, CompletionItem, CompletionItemKind, CompletionTextEdit,
     Documentation, HoverContents, InsertTextFormat, MarkedString, ParameterLabel,
@@ -24,6 +23,7 @@ use ide_languages::lsp::semantic::{
     CompletionTrigger, SemanticOp, SemanticRequest, SemanticResponse, expand_snippet_fields,
 };
 use ide_languages::lsp::uri_to_path;
+use ide_languages::lsp::{RefreshKind, ServiceKey};
 use ide_text::{Selection, Utf16Position};
 
 use super::transaction::{
@@ -487,6 +487,10 @@ pub(crate) struct SemanticState {
     /// Set where semantic state may change; turned into marks by
     /// [`Ide::flush_semantics`] before invalidations are drained.
     touched: bool,
+    /// Per open document: how many `workspace/*/refresh` requests of its
+    /// server dropped held results ([`Ide::semantic_refreshes`]). Only
+    /// grows while the document is open.
+    refreshes: HashMap<DocumentId, u64>,
 }
 
 /// Results that depend on where the caret is.
@@ -673,13 +677,86 @@ impl Ide {
         let diagnostics = std::mem::take(&mut self.semantic.diagnostics);
         let tool_locations = std::mem::take(&mut self.semantic.tool_locations);
         let shown = std::mem::take(&mut self.semantic.shown);
+        let refreshes = std::mem::take(&mut self.semantic.refreshes);
         self.semantic = super::SemanticState {
             diagnostics,
             tool_locations,
             shown,
+            refreshes,
             ..Default::default()
         };
         self.semantics_touched();
+    }
+
+    /// A server asked for results of `kind` to be fetched again
+    /// (`workspace/{semanticTokens,inlayHint,codeLens}/refresh`): drop what
+    /// is held or in flight of that kind for the documents it serves, count
+    /// a refresh for each and mark them, so frontends ask again once.
+    /// Diagnostics are pushed by servers here, so a diagnostics refresh
+    /// needs nothing.
+    pub(crate) fn semantic_refresh(&mut self, key: &ServiceKey, kind: RefreshKind) {
+        let ops: &[SemanticOp] = match kind {
+            RefreshKind::InlayHints => &[SemanticOp::InlayHints],
+            RefreshKind::CodeLenses => &[SemanticOp::CodeLens, SemanticOp::CodeLensResolve],
+            RefreshKind::SemanticTokens => {
+                &[SemanticOp::SemanticTokens, SemanticOp::SemanticTokensDelta]
+            }
+            RefreshKind::Diagnostics => return,
+        };
+        let docs: Vec<DocumentId> = self
+            .documents
+            .iter()
+            .filter(|(_, d)| d.service.as_ref() == Some(key))
+            .map(|(id, _)| *id)
+            .collect();
+        if docs.is_empty() {
+            return;
+        }
+        for op in ops {
+            if self
+                .semantic
+                .pending
+                .get(op)
+                .is_some_and(|p| docs.contains(&p.ticket.document))
+            {
+                self.cancel_semantic(*op);
+            }
+        }
+        let s = &mut self.semantic;
+        match kind {
+            RefreshKind::InlayHints => {
+                if s.hints.as_ref().is_some_and(|h| docs.contains(&h.doc)) {
+                    s.hints = None;
+                }
+                s.hints_asked = None;
+            }
+            RefreshKind::CodeLenses => {
+                if s.lenses.as_ref().is_some_and(|l| docs.contains(&l.doc)) {
+                    s.lenses = None;
+                }
+            }
+            RefreshKind::SemanticTokens => {
+                if s.tokens.as_ref().is_some_and(|t| docs.contains(&t.doc)) {
+                    s.tokens = None;
+                }
+            }
+            RefreshKind::Diagnostics => {}
+        }
+        for id in docs {
+            *self.semantic.refreshes.entry(id).or_default() += 1;
+            self.mark(crate::invalidations::Invalidation::Semantics {
+                doc: crate::invalidations::document(id),
+            });
+        }
+        self.semantic.touched = true;
+    }
+
+    /// How many server refresh requests have dropped results held for
+    /// `id` (inlay hints, code lenses, semantic tokens) since it opened.
+    /// A frontend that remembers asking for a revision asks again, once,
+    /// when this moves.
+    pub fn semantic_refreshes(&self, id: DocumentId) -> u64 {
+        self.semantic.refreshes.get(&id).copied().unwrap_or(0)
     }
 
     /// The documents that hold semantic state (popups, outline, folds,
@@ -780,6 +857,7 @@ impl Ide {
             self.semantic.rename = None;
         }
         if closed {
+            self.semantic.refreshes.remove(&id);
             if self
                 .semantic
                 .completion
