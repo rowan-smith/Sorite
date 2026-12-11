@@ -1653,46 +1653,99 @@ impl Session {
     /// the previous line of the same category and ends here masked in
     /// both.
     fn mask_console(&mut self, category: &str, text: String) -> String {
-        let masked = &self.masked;
-        let mut bytes = text.into_bytes();
-        if let Some(prev) = self.console.back_mut().filter(|l| l.category == category) {
-            // A split point k: the value's first k bytes end the previous
-            // line, the rest start this one.
-            let split = masked.iter().map(String::as_bytes).find_map(|value| {
-                (1..value.len())
-                    .find(|&k| {
-                        prev.text.as_bytes().ends_with(&value[..k])
-                            && bytes.starts_with(&value[k..])
-                    })
-                    .map(|k| (k, value.len() - k))
-            });
-            if let Some((before, after)) = split {
-                let keep = prev.text.len() - before;
-                let mut new_prev = prev.text.as_bytes()[..keep].to_vec();
-                new_prev.extend_from_slice(b"******");
-                prev.text = String::from_utf8_lossy(&new_prev).into_owned();
-                bytes.drain(..after);
+        let prev = self
+            .console
+            .back_mut()
+            .filter(|l| l.category == category)
+            .map(|l| &mut l.text);
+        mask_text(&self.masked, prev, text)
+    }
+}
+
+/// `text` with every `masked` value (longest first) replaced by `******`;
+/// a value whose start ends `prev` and whose rest starts `text` is masked
+/// in both.
+fn mask_text(masked: &[String], prev: Option<&mut String>, text: String) -> String {
+    let mut bytes = text.into_bytes();
+    if let Some(prev) = prev {
+        // A split point k: the value's first k bytes end the previous
+        // line, the rest start this one.
+        let split = masked.iter().map(String::as_bytes).find_map(|value| {
+            (1..value.len())
+                .find(|&k| prev.as_bytes().ends_with(&value[..k]) && bytes.starts_with(&value[k..]))
+                .map(|k| (k, value.len() - k))
+        });
+        if let Some((before, after)) = split {
+            let keep = prev.len() - before;
+            let mut new_prev = prev.as_bytes()[..keep].to_vec();
+            new_prev.extend_from_slice(b"******");
+            *prev = String::from_utf8_lossy(&new_prev).into_owned();
+            bytes.drain(..after);
+        }
+    }
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match masked
+            .iter()
+            .map(String::as_bytes)
+            .find(|v| bytes[i..].starts_with(v))
+        {
+            Some(v) => {
+                out.extend_from_slice(b"******");
+                i += v.len();
+            }
+            None => {
+                out.push(bytes[i]);
+                i += 1;
             }
         }
-        let mut out = Vec::with_capacity(bytes.len());
-        let mut i = 0;
-        while i < bytes.len() {
-            match masked
-                .iter()
-                .map(String::as_bytes)
-                .find(|v| bytes[i..].starts_with(v))
-            {
-                Some(v) => {
-                    out.extend_from_slice(b"******");
-                    i += v.len();
-                }
-                None => {
-                    out.push(bytes[i]);
-                    i += 1;
-                }
-            }
-        }
-        String::from_utf8_lossy(&out).into_owned()
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+#[cfg(test)]
+mod masking_tests {
+    use super::mask_text;
+
+    fn values(v: &[&str]) -> Vec<String> {
+        let mut v: Vec<String> = v.iter().map(|s| s.to_string()).collect();
+        v.sort_by_key(|s| std::cmp::Reverse(s.len()));
+        v
+    }
+
+    #[test]
+    fn every_length_is_masked_and_the_longest_value_wins() {
+        let masked = values(&["k", "k3y-value"]);
+        assert_eq!(
+            mask_text(&masked, None, "key=k3y-value k".into()),
+            "******ey=****** ******"
+        );
+    }
+
+    #[test]
+    fn a_value_split_between_two_lines_is_masked_in_both() {
+        let masked = values(&["s3cr3t"]);
+        let mut prev = "token: s3c".to_owned();
+        let next = mask_text(&masked, Some(&mut prev), "r3t done\n".into());
+        assert_eq!(prev, "token: ******");
+        assert_eq!(next, " done\n");
+        assert!(!format!("{prev}{next}").contains("s3"));
+    }
+
+    #[test]
+    fn text_without_values_and_partial_lookalikes_are_untouched() {
+        let masked = values(&["s3cr3t"]);
+        let mut prev = "nothing here s3".to_owned();
+        let next = mask_text(&masked, Some(&mut prev), "x s3cr3".into());
+        assert_eq!(prev, "nothing here s3");
+        assert_eq!(next, "x s3cr3");
+    }
+
+    #[test]
+    fn multibyte_values_are_masked_without_breaking_text() {
+        let masked = values(&["пароль"]);
+        assert_eq!(mask_text(&masked, None, "a пароль ü".into()), "a ****** ü");
     }
 }
 
