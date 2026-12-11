@@ -67,3 +67,7 @@ Prepared 2026-12-10 after the owner approved ADR 0044 and the migration specific
 - 027 — Production verification and default switch (owner approval required)
 - 028 — WebView workbench disposition; workspace contract kept
 - 029 — Hardening and final acceptance (checkpoint D)
+
+## Amendment 2026-12-11: unified UI integration
+
+Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md). The worker of this queue also works `/next-impl/unified-ui/` (UI-001 to UI-008): finish the NF package in progress, then UI-001 to UI-008, then 013 onward. UI-008 is an owner checkpoint; while it waits, 013 may proceed up to any decision the checkpoint could change, and no other view package starts. From 013 on every package builds its views on the unified shell, tokens and shared components, as its own amendment section says, and follows the rules for every package in unified-ui.md. Older egui panels are removed by the package that replaces them. Checkpoints 018 and 026 also present the unified-UI inventory, measurements against the UI-001 baseline and an interim report.

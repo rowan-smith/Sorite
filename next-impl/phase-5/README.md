@@ -47,3 +47,13 @@ Canonical requirements: /docs/docs/roadmap/phase-5.md. Evidence ledger: /docs/do
 - 019: Daily-driver dogfooding and experimental artefacts (`019-dogfooding-artifacts.md`; depends: P5-018)
 - 020: Independent Phase 5 acceptance (`020-acceptance.md`; depends: All Phase 5 packages complete, blocked with a recorded dependency, or deferred by the owner)
   - **Checkpoint: stop for owner review.** End of Phase 5. The final integrated acceptance follows only with the owner's approval.
+
+## Amendment 2026-12-11: Phase 5 is the polish phase of the unified UI
+
+Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md). The unified interface is now built earlier: foundation and retrofit in `/next-impl/unified-ui/` (UI-001 to UI-008), then view by view in the native frontend, Phase 3 and Phase 4 packages. Consequences for this queue:
+
+- The design reference is unified-ui.md and the prototype in /docs/static/design/. They replace the Architect values wherever a package names them (colours, sizes, rail contents, settings grouping).
+- The frontend is the native workbench (ADR 0044). The first paragraph of this README and package texts that name Tauri, React, CodeMirror, CSS or Vitest are superseded: read them as their native equivalents (`ide-workbench`, `apps/desktop`, tokens as data, kittest and scene snapshots).
+- Every package carries a section "Amendment 2026-12-11: unified UI integration" listing what was delivered earlier and what remains. A package verifies, finishes and polishes; it never rebuilds a complete area. If nothing remains, it records the evidence and closes.
+- P5-017 is the full accessibility verification (U21), P5-018 the final performance comparison (U20), P5-020 the acceptance against U23 with the implementation report of U24.
+- The order, dependencies and checkpoints below are unchanged.

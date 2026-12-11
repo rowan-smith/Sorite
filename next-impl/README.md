@@ -83,7 +83,17 @@ Within each directory the lowest-remaining-file rule still applies; this list sa
 - Shared crates belong to the Phase 3 queue within the decisions of the foundational architecture review; see the ownership rules in `native-frontend/README.md`.
 - NF checkpoints: 010, 018, 026, 027 (default switch, explicit owner approval and mandatory hardware, accessibility and input-method verification) and 029.
 
-Identifiers are unique across queues: Phase 3 keeps its bare numbers (inserted packages take a letter suffix, as 004A–004K did in Phase 2.5); later queues use the prefixes P4, P4H, P5 and FINAL; Phase 3A uses PF. The Phase 2.5 file `014-integration-handoff.md` was closed as superseded on 2026-12-10. The native frontend queue uses the prefix NF.
+### Unified UI integration (owner request 2026-12-11)
+
+The owner asked for the unified interface (/docs/docs/roadmap/unified-ui.md, prototype in /docs/static/design/) to be built as we go, for delivered work to be brought onto it, and for a polish pass at the end.
+
+- `unified-ui/` holds the foundation and retrofit packages UI-001 to UI-008. The native frontend queue's owner works them after the NF package in progress and **before NF-013**. UI-008 is an owner checkpoint; while it waits, only NF-013 may proceed.
+- Every remaining package that adds or changes a view (NF-013 on, Phase 3 018 on, Phase 4, Phase 4H 001, 002 and 017) carries a section "Amendment 2026-12-11: unified UI integration" naming its place in the shell. The rules for every package are in unified-ui.md.
+- Phase 5 is the polish phase: each P5 package starts from what was delivered earlier and never rebuilds a complete area. Its design reference is unified-ui.md, which replaces the Architect values.
+- The interface is built natively only (ADR 0044); the frozen WebView workbench is not restyled.
+- Database tooling stays gated (P4-028, P4-029): no Database entry exists before the owner approves and the capability is delivered.
+
+Identifiers are unique across queues: Phase 3 keeps its bare numbers (inserted packages take a letter suffix, as 004A–004K did in Phase 2.5); later queues use the prefixes P4, P4H, P5 and FINAL; Phase 3A uses PF. The Phase 2.5 file `014-integration-handoff.md` was closed as superseded on 2026-12-10. The native frontend queue uses the prefix NF. The unified UI queue uses the prefix UI.
 
 ### Checkpoint protocol
 
@@ -108,6 +118,7 @@ Do not continue until the owner approves. No critical correctness, security or d
 - 013E additionally: Phase 3A Stage A (PF-001 to PF-003) and the formal acceptance of ADRs 0055 to 0057.
 - PF-010: Phase 3A Stage B (events, access, ownership, execution-target foundation, commands, proposals, capabilities, presentation) against the PF-001 baseline, before 014 and before the native frontend packages that consume it rely on the shapes.
 - PF-016: end of Phase 3A, before 018.
+- UI-008: the unified frame (tokens, components, shell, toolbar, notifications, retrofitted views) against the reference and the UI-001 baseline, before more views are built on it.
 - P4-006: Indexing foundation (001–006): storage choice, coordinator behaviour under load, correctness of invalidation and measured cost on the corpus.
 - P4-010: Project model and lifecycle (007–010): evaluated-model security, cross-platform project discovery and updated compatibility matrices.
 - P4-015: Navigation and refactoring (011–015): data-safety of workspace transactions, provider coverage and honest capability reporting.

@@ -17,3 +17,7 @@ Run relevant locked Rust checks, WebView checks when affected, CI selection/clas
 ## Amendment 2026-12-09
 
 First-launch toolchain detection and guidance use the shared toolchain service and its consent rules: nothing is downloaded without approval. Whether any third-party tool is bundled inside Sorite's own archives is decided per tool from the 013C licence review and needs the owner's approval. Stripped binaries, installer architecture and the production distribution strategy are assessed in Phase 4H (P4H-012, P4H-015); keep this package to preview archives and the non-publishing packaging plan.
+
+## Amendment 2026-12-11: unified UI integration
+
+Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. The view is built once, natively, on the unified shell (after UI-008 and NF-018); the WebView workbench is not extended. **Place: splash and first launch carry the Sorite mark and "Intelligence by design" on the tokens (U3).** First-launch choices are real settings shown later in the settings dialog.

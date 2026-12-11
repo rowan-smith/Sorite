@@ -80,3 +80,7 @@ All phase ledgers, compatibility matrices, limitations, performance assessment, 
 - Append a section for FINAL-001 to the ledger /docs/docs/roadmap/final-acceptance.md: changed files, decisions, requirement-to-evidence trace, measurements with environment, limitations and unverified behaviour.
 - Update the language compatibility matrices and known limitations where this package changes them. Commit as `final(001): …` and delete this file in the same commit. A blocked package keeps its file with a blocker note; stop dependent work.
 - **Review checkpoint: stop after this package.** End of the planned programme. Further work is ticket-driven. Follow the checkpoint protocol in /next-impl/README.md and wait for the owner's approval before the next package.
+
+## Amendment 2026-12-11: unified UI integration
+
+Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. The final review includes the unified-UI implementation report of P5-020 (U24) and confirms the U23 acceptance criteria across Phases 3 to 5 together.

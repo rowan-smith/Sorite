@@ -77,3 +77,7 @@ The Phase 3 invariants in /docs/docs/roadmap/phase-3.md still hold: authoritativ
 - 042: Cross-platform validation and compatibility matrix verification (`042-cross-platform-validation.md`; depends: P4-041)
 - 043: Independent Phase 4 acceptance (`043-final-acceptance.md`; depends: All Phase 4 packages complete or explicitly deferred by the owner)
   - **Checkpoint: stop for owner review.** End of Phase 4. Phase 4H does not start without the owner's approval.
+
+## Amendment 2026-12-11: unified UI integration
+
+Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md). Every Phase 4 package with a user-interface part carries a section of this name that says where the view lives in the unified shell. Views are built natively on the shared shell, tokens and components and follow the rules for every package in unified-ui.md. P4-003 and P4-004 make "Invalidate caches", Power Save Mode and the indexing status real; P4-007 to P4-009 supply the focused project view; P4-028 and P4-029 (still gated) supply the Database tool window.

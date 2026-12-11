@@ -84,3 +84,7 @@ ide-ai context engine, tools and privacy (ADR 0024–0026); ai_exclusion; tool r
 ## Amendment 2026-12-10: platform foundations
 
 Approved by the owner on 2026-12-10 (Phase 3A; /docs/docs/roadmap/phase-3a.md; specification /docs/docs/architecture/platform/). Context sources are registry entries (PF-009) under the per-run context budget of PF-015; nothing here builds a mechanism. This package belongs to the separate semantic-intelligence and indexing work, which Phase 3A does not supersede.
+
+## Amendment 2026-12-11: unified UI integration
+
+Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. User-interface parts are built natively on the unified shell. **Place: the AI right tool window (U11);** context sources are shown to the user with the shared list components.
