@@ -5,7 +5,7 @@ sidebar_label: Phase 3A validation
 
 # Phase 3A validation
 
-:::info[All packages done; checkpoint awaiting the owner's review]
+:::info[All packages done; checkpoint approved 2026-12-11 subject to green extended CI]
 
 Evidence for [Phase 3A, platform foundations](./phase-3a.md). The [PF-016 checkpoint](#pf-016-phase-3a-checkpoint) compares everything with the baseline. Baseline commit `5c05155` on `claude/project-thread-yyz7ay` (Phase 3 013C complete plus its CI fixes). A package is marked done only with the evidence in its section below. Performance figures are advisory and never a CI, merge or release gate.
 
@@ -29,7 +29,7 @@ Evidence for [Phase 3A, platform foundations](./phase-3a.md). The [PF-016 checkp
 | PF-013 | Manifest format 4 | Done (limits listed) |
 | PF-014 | Declared protocol adapters | Done (limits listed) |
 | PF-015 | AI platform registries and the interoperability seam | Done (limits listed) |
-| PF-016 | Phase 3A checkpoint | Done; stopped for the owner's review |
+| PF-016 | Phase 3A checkpoint | Done; approved by the owner 2026-12-11, subject to green extended CI |
 
 ## Entry format
 
@@ -1238,7 +1238,7 @@ None taken. The flood test asserts each owner turn stays bounded (16 requests); 
 
 ## PF-016: Phase 3A checkpoint
 
-The checkpoint before Phase 3 018. Phase 3A delivered what the plan asked for, with one finding fixed here, one limitation carried forward as an amendment and two budgets still not met. Nothing critical for correctness, security or data loss is carried past it. **Phase 3 018 and the native frontend packages that depend on Phase 3A wait for the owner's review.**
+The checkpoint before Phase 3 018. Phase 3A delivered what the plan asked for, with one finding fixed here, one limitation carried forward as an amendment and two budgets still not met. Nothing critical for correctness, security or data loss is carried past it. **The owner approved the checkpoint on 2026-12-11, subject to green extended CI; see [owner decisions 2026-12-11](#owner-decisions-2026-12-11).**
 
 ### Summary for the owner
 
@@ -1375,9 +1375,21 @@ No new threat class was found. Containment for **executable** extensions stays o
 4. **Amendment F-2** to 036, P4-033 and P4-036.
 5. Still open and separately gated, unchanged: the executable extension runtime (P4-036), external AI protocols, remote transport, marketplace and signing, SDK licence and the seven licensing questions, database tooling (P4-028, P4-029, P5-011), and the Dependabot alerts in the reference hosts' lockfiles (since 005).
 
+### Owner decisions 2026-12-11
+
+The owner approved the checkpoint on 2026-12-11, subject to successful extended CI, with these decisions and amendments.
+
+1. **Progression.** Phase 3 018 and the following packages, in the approved order, are released once extended CI passes, as are the native frontend packages that depend on Phase 3A. All existing checkpoint and ownership requirements stay.
+2. **Architecture.** ADRs 0050 to 0058 remain accepted. No architectural decision is reopened.
+3. **Budgets.** B-2 confirmed (no more than 10% relative and 1 ms absolute). B-3 kept (2 MiB whole-tree idle). **B-4 reduced to 64 KiB per installed, inactive declarative extension** (measured here: about 5 KiB). B-5 kept; the remaining work that depends on the number of open documents is addressed in P4-040. All numeric budgets stay advisory, never CI, merge or release gates; structural invariants stay mandatory. Budgets are not relaxed to accommodate measured regressions. The extra core memory (F-4) moves to the dedicated efficiency investigation, which attributes executable mappings, read-only data, allocator overhead and retained heap.
+4. **F-2 accepted.** Amended in 036, P4-033 and P4-036: before any real external AI adapter, blocking work runs off the owner thread, communication uses bounded asynchronous channels, cancellation, deadlines, backpressure and late-result rejection are enforced, a stalled or hostile adapter cannot affect editing responsiveness, and regression tests show each property. The in-process traits are an internal seam, never a production boundary that permits blocking callbacks.
+5. **Security follow-ups, to be resolved explicitly before production acceptance** (recorded in the [security model](../architecture/platform/security-model.md#follow-ups-before-production-acceptance)): replace the size-and-modification-time executable identity check with stronger identity verification suited to the threat model; whole-package extension provenance verification; review provider compatibility across major contract versions instead of assuming older majors are compatible. Workspace trust, permission and approval boundaries are unchanged.
+6. **Outstanding verification** carried to the designated packages: physical-hardware measurements, platform-specific verification, idle semantic polling (F-3, NF-020) and every documented limitation. Figures from the virtual machine are never presented as definitive production performance.
+7. **Still separately gated:** executable extension runtimes, external AI protocols, remote transports, marketplace operation, signing, distribution and licensing.
+
 ### Amendments still needed in later queues
 
-- 036, P4-033, P4-036: F-2 (adapters never block the owner thread).
+- 036, P4-033, P4-036: F-2 (adapters never block the owner thread). **Applied 2026-12-11.**
 - P4-040: the remaining per-document reporters (B-5), the remaining subsystem migrations (R-13), and the remaining reporters listed under PF-004.
 - NF-020: idle semantic requests (F-3) should not be carried into the native workbench.
 - Already applied in earlier packages and still current: manifest-declared views (P4-035), new tools, context and workflows (036, P4-033, P4-034), the generated settings view (P5-009), application names (NF-001).

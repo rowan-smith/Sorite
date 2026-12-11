@@ -50,14 +50,14 @@ Existing objectives stay as they are. Phase 3A adds budgets for its own overhead
 | B-1 | Core keystroke time at 100 KB and 900 KB within run-to-run noise of the baseline | `tools/perf` keystroke workloads | Nothing was added to the path (I-1, I-2) |
 | B-2 | Session creation plus opening the 500-file sample: no more than 10% over the baseline, and no more than 1 ms absolute increase | `tools/perf` session workload | Registration is table inserts from static data |
 | B-3 | Whole-tree idle memory with only built-in contributions: no more than 2 MiB over the baseline | Idle memory driver | Registries hold descriptors, not state |
-| B-4 | Each installed, inactive Tier 0 extension: no more than 256 KiB retained | Idle memory with 0, 10 and 100 synthetic extensions | The manifest limit is 256 KiB (Existing) |
+| B-4 | Each installed, inactive declarative (Tier 0) extension: no more than 64 KiB retained (reduced from 256 KiB at PF-016) | Idle memory with 0, 10 and 100 synthetic extensions | The manifest limit is 256 KiB (Existing) |
 | B-5 | Owner-thread work per job after core invalidations replace fingerprinting: lower than the baseline for the bridge workloads, and independent of the number of open documents | WebView bridge workloads; a workload with 100 open documents with diagnostics | This is the one change expected to reduce work |
 | B-6 | Dispatch of a native command or capability: within noise of a direct method call for the same operation | Micro-benchmark, reported with variance | One indirect call plus an access check |
 | B-7 | Access check: constant time in the number of registered items and extensions | Micro-benchmark at 10, 1,000 and 10,000 entries | Lookup by id |
 | B-8 | Events delivered per owner turn stay within the existing cap of 64 | Storm workload | Existing bound |
 | B-9 | Clean and incremental build times for both workspaces recorded before and after `ide-contracts` and the ADR 0042 extraction | `cargo build --timings` in PF-001, 013D, 013E | No target: the numbers inform later decisions |
 
-The percentages and sizes in B-2 to B-4 are proposed starting points chosen to be clearly above measurement noise and clearly below anything a user would notice. They are for the owner to confirm or change when PF-001 reports the baseline and its variance.
+The owner set B-2 to B-4 at the PF-016 checkpoint (2026-12-11): B-2 and B-3 confirmed, B-4 reduced to 64 KiB, B-5 kept with the remaining document-count-dependent work in P4-040. Budgets are not relaxed to accommodate measured regressions.
 
 ### Budgets by layer
 
@@ -119,8 +119,8 @@ A Phase 3A package is acceptable on performance when:
 ## Hardware and the separate efficiency investigation
 
 - Physical hardware being unavailable does not block implementation (owner decision). A measurement that needs it is recorded as **pending verification** with what was measured instead and on what; it is never reported as taken.
-- B-2 to B-4 stay provisional until PF-001 establishes the baseline.
-- These budgets cover the overhead of the platform foundations only. Language-service memory, persistent semantic intelligence, indexing, background resource coordination and allocation efficiency belong to a separate investigation that this plan does not supersede.
+- B-2 to B-4 were confirmed or set at the PF-016 checkpoint. Figures from a virtual machine are never presented as definitive production performance.
+- These budgets cover the overhead of the platform foundations only. Language-service memory, persistent semantic intelligence, indexing, background resource coordination and allocation efficiency belong to a separate investigation that this plan does not supersede. That investigation also owns the extra core memory found at PF-016 (F-4): attribution of executable mappings, read-only data, allocator overhead and retained heap.
 
 ## What was not measured
 
