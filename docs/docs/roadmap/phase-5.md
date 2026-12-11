@@ -49,6 +49,10 @@ The specification refers to the agreed Architect V3 to V3.6 design direction. No
 | 9 | Accessibility, platform consistency, resource budgets | P5-014, P5-016, P5-017, P5-018 |
 | Owner brief, section 9 | Dogfooding and experimental artefacts | P5-019 |
 
+:::info Appearance packs (ADR 0065, accepted 2026-12-11)
+P5-002 completes the first-party icon family and high contrast, P5-003 provides visual regression before P5-010 adds the Appearance page and the importer. See the [appearance packs plan](./appearance-packs.md) for the order of work.
+:::
+
 ## Packages
 
 | Package | Title | Priority | Outcome |

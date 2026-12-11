@@ -98,3 +98,7 @@ Approved by the owner at the Phase 3 019 checkpoint. The review checks, on every
 ## Amendment 2026-12-11: Docker services and Services foundations
 
 Approved by the owner on 2026-12-11 (/docs/docs/roadmap/docker-services.md; ADRs 0067, 0068, 0069; queue /next-impl/docker-services/). The threat review covers the Services subsystem and the Docker provider: effect-based permission classes, effective-endpoint validation, redirection by environment, CLI configuration, plugins or workspace programs, elevated container options, destructive confirmations, revocation, credential handling, sensitive logs and metadata, and that third parties and AI have no engine or execution access.
+
+## Amendment 2026-12-11: appearance and icon packs
+
+Requested by the owner on 2026-12-11; ADR 0065 accepted with conditions the same day (/docs/docs/adr/0065-appearance-packs-and-semantic-icons.md). Specification /docs/docs/architecture/appearance-packs.md; order of work /docs/docs/roadmap/appearance-packs.md#4-order-of-work-in-the-queues. Include the appearance pipeline: exact-bytes integrity, the SVG allow-list and bounds, worker containment, the hostile-pack corpus, reserved safety icons and colour roles and their backing, and the rule that workspaces cannot set appearance.
