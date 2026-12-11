@@ -242,7 +242,19 @@ pub fn run(iterations: usize) -> Result<Baseline, String> {
         std::hint::black_box(ide.extensions().records().len());
     });
     results.push(summarize("extension_records", &mut samples));
-    notes.push("filtering: no extension query exists yet (EM-003); nothing to measure".into());
+    // The Extensions view's data (EM-004) and a filter (EM-003).
+    let mut samples = measure(iterations * 10, || {
+        std::hint::black_box(ide.extensions_view("").rows.len());
+    });
+    results.push(summarize("extensions_view_open", &mut samples));
+    let mut samples = measure(iterations * 10, || {
+        std::hint::black_box(
+            ide.extensions_view("@category:languages @enabled rust")
+                .rows
+                .len(),
+        );
+    });
+    results.push(summarize("extensions_view_filter", &mut samples));
 
     // Disabling and enabling a language extension (current path).
     let mut off = Vec::new();
