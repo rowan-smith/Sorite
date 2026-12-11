@@ -176,6 +176,12 @@
             }
           }
         },
+        "setting_groups": {
+          "type": "array",
+          "maxItems": 64,
+          "description": "Format 5: titled groups that order the settings.",
+          "items": {"type": "object", "additionalProperties": false, "required": ["id", "title"], "properties": {"id": {"$ref": "#/definitions/localId"}, "title": {"type": "string", "minLength": 1}, "order": {"type": "integer", "minimum": -2147483648, "maximum": 2147483647}}}
+        },
         "settings": {
           "type": "array",
           "maxItems": 64,
@@ -188,6 +194,10 @@
               "title": {"type": "string", "minLength": 1},
               "description": {"type": "string"},
               "scope": {"enum": ["user", "workspace", "language"], "description": "Format 4: where the setting may be set."},
+              "scopes": {"type": "array", "minItems": 1, "maxItems": 3, "uniqueItems": true, "items": {"enum": ["user", "workspace", "language"]}, "description": "Format 5: every scope the setting may be set in, instead of `scope`."},
+              "group": {"$ref": "#/definitions/localId", "description": "Format 5: a `setting_groups` id."},
+              "order": {"type": "integer", "minimum": -2147483648, "maximum": 2147483647, "description": "Format 5: lower first within the group."},
+              "visible_when": {"type": "object", "additionalProperties": false, "required": ["setting", "equals"], "description": "Format 5: shown only while another setting of this extension has this value.", "properties": {"setting": {"$ref": "#/definitions/localId"}, "equals": {"type": ["boolean", "integer", "string"]}}},
               "value": {
                 "type": "object",
                 "additionalProperties": false,
@@ -195,10 +205,12 @@
                 "maxProperties": 1,
                 "properties": {
                   "bool": {"type": "object", "additionalProperties": false, "required": ["default"], "properties": {"default": {"type": "boolean"}}},
-                  "integer": {"type": "object", "additionalProperties": false, "required": ["default", "min", "max"], "properties": {"default": {"type": "integer"}, "min": {"type": "integer"}, "max": {"type": "integer"}}},
+                  "integer": {"type": "object", "additionalProperties": false, "required": ["default", "min", "max"], "properties": {"default": {"type": "integer"}, "min": {"type": "integer"}, "max": {"type": "integer"}, "step": {"type": "integer", "minimum": 1, "description": "Format 5."}, "slider": {"type": "boolean", "description": "Format 5."}}},
                   "string": {"type": "object", "additionalProperties": false, "required": ["default", "max_length"], "properties": {"default": {"type": "string"}, "max_length": {"type": "integer", "minimum": 0, "maximum": 4096}}},
                   "enum": {"type": "object", "additionalProperties": false, "required": ["default", "values"], "description": "Format 4.", "properties": {"default": {"type": "string"}, "values": {"type": "array", "minItems": 1, "maxItems": 64, "uniqueItems": true, "items": {"type": "string"}}, "labels": {"type": "array", "items": {"type": "string"}}}},
-                  "list": {"type": "object", "additionalProperties": false, "required": ["max_items", "max_length"], "description": "Format 4.", "properties": {"default": {"type": "array", "items": {"type": "string"}}, "max_items": {"type": "integer", "minimum": 1, "maximum": 64}, "max_length": {"type": "integer", "minimum": 1, "maximum": 4096}}}
+                  "list": {"type": "object", "additionalProperties": false, "required": ["max_items", "max_length"], "description": "Format 4.", "properties": {"default": {"type": "array", "items": {"type": "string"}}, "max_items": {"type": "integer", "minimum": 1, "maximum": 64}, "max_length": {"type": "integer", "minimum": 1, "maximum": 4096}, "reorderable": {"type": "boolean", "description": "Format 5."}}},
+                  "colour": {"type": "object", "additionalProperties": false, "description": "Format 5: one colour; with `role`, the user's override of a colour role this extension owns.", "properties": {"default": {"$ref": "#/definitions/colour"}, "role": {"type": "string", "not": {"pattern": "^safety\\."}}}},
+                  "colour_sequence": {"type": "object", "additionalProperties": false, "description": "Format 5: 2 to 12 colours in order; with `role`, one per role of a sequence this extension owns.", "properties": {"default": {"type": "array", "minItems": 2, "maxItems": 12, "items": {"$ref": "#/definitions/colour"}}, "role": {"type": "string", "not": {"pattern": "^safety\\."}}}}
                 }
               }
             }
@@ -279,7 +291,30 @@
           "license": {"not": {}},
           "repository": {"not": {}},
           "homepage": {"not": {}},
-          "compatibility": {"not": {}}
+          "compatibility": {"not": {}},
+          "contributes": {
+            "properties": {
+              "setting_groups": {"not": {}},
+              "settings": {
+                "items": {
+                  "properties": {
+                    "scopes": {"not": {}},
+                    "group": {"not": {}},
+                    "order": {"not": {}},
+                    "visible_when": {"not": {}},
+                    "value": {
+                      "properties": {
+                        "integer": {"properties": {"step": {"not": {}}, "slider": {"not": {}}}},
+                        "list": {"properties": {"reorderable": {"not": {}}}},
+                        "colour": {"not": {}},
+                        "colour_sequence": {"not": {}}
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
         }
       }
     }
@@ -289,6 +324,7 @@
     "extensionId": {"type": "string", "maxLength": 64, "pattern": "^[a-z0-9]+([_-][a-z0-9]+)*(\\.[a-z0-9]+([_-][a-z0-9]+)*)+$"},
     "localId": {"type": "string", "maxLength": 64, "pattern": "^[a-z0-9]+([_-][a-z0-9]+)*$"},
     "providerId": {"type": "string", "maxLength": 128, "pattern": "^[a-z0-9]+([_-][a-z0-9]+)*(\\.[a-z0-9]+([_-][a-z0-9]+)*)+/[a-z0-9]+([_-][a-z0-9]+)*$"},
+    "colour": {"type": "string", "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"},
     "colours": {"type": "object", "additionalProperties": {"type": "string", "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"}}
   }
 }

@@ -60,6 +60,7 @@
 //! ```
 
 pub mod appearance;
+pub mod colour_roles;
 pub mod runtime;
 pub mod wire;
 

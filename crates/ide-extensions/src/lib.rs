@@ -32,7 +32,7 @@ mod manifest;
 pub mod metadata;
 pub mod permissions;
 pub mod query;
-mod settings;
+pub mod settings;
 mod status;
 pub mod view;
 
@@ -54,11 +54,16 @@ pub use manifest::{
     HOST_LIMITS, Host, LanguageContribution, Limits, MANIFEST_FORMAT, MAX_COMMAND_CATEGORY,
     MAX_COMMAND_DESCRIPTION, MAX_CONTRIBUTIONS_PER_KIND, MAX_REQUIRES, MIN_MANIFEST_FORMAT,
     Manifest, ManifestError, MenuLocation, PermissionRequest, Problem, ProviderRefs, RunsOn,
-    SettingContribution, SettingScope, SettingValue, ThemeContribution, ThemeKind, check,
+    SettingContribution, SettingGroup, SettingLiteral, SettingScope, SettingValue,
+    ThemeContribution, ThemeKind, VisibleWhen, check,
 };
 pub use permissions::Permission;
 pub use query::ExtensionQuery;
-pub use settings::{SettingControl, SettingField, setting_fields};
+pub use settings::{
+    Effective, ExtensionSettingValues, ExtensionSettingsView, SettingControl, SettingData,
+    SettingError, SettingField, SettingGroupView, SettingLayer, SettingView, SettingsContext,
+    setting_fields,
+};
 pub use status::{DisplayStatus, Status};
 pub use view::{ExtensionDetails, ExtensionRow, ExtensionsView, Facets, ListState};
 

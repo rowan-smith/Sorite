@@ -98,6 +98,8 @@ pub(crate) mod supporting;
 pub(crate) mod declared_adapters;
 #[path = "extension_host.rs"]
 pub(crate) mod extension_host;
+#[path = "extension_settings.rs"]
+pub(crate) mod extension_settings;
 
 #[path = "linefiles.rs"]
 pub(crate) mod linefiles;
@@ -3676,6 +3678,7 @@ impl Ide {
         &mut self,
         settings: crate::appearance::AppearanceSettings,
     ) -> Result<(), String> {
+        settings.overrides.check_colours()?;
         let theme = match &settings.color_theme {
             Some(id) => {
                 let id = ide_extensions::aliases::resolve(id).0;

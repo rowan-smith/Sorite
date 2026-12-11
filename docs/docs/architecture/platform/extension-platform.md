@@ -67,7 +67,7 @@ Views, activities, status items and settings sections now register in the core (
 Format 4 adds what any model beyond pure data needs. Formats 1 to 3 keep loading, upgraded in memory to format 4 with no permissions and start-up activation. Unknown fields stay errors.
 
 :::note[What PF-013 implemented]
-Everything in the example below except `[[contributes.views]]`, which stays an unknown field (an error) until its package, and the `onContract`, `onDebug` and `onTask` events, which need an executable runtime. The [extensions reference](../extensions.md#manifest-reference-format-4) is the authoritative field list. The lifecycle below is the target; today an extension moves through Installed, Resolved, Inactive, Activating, Active, Deactivating, Failed and Disabled, and the idle and crash states arrive with a runtime.
+Everything in the example below except `[[contributes.views]]`, which stays an unknown field (an error) until its package, and the `onContract`, `onDebug` and `onTask` events, which need an executable runtime. The [extensions reference](../extensions.md#manifest-reference-format-5) is the authoritative field list. The lifecycle below is the target; today an extension moves through Installed, Resolved, Inactive, Activating, Active, Deactivating, Failed and Disabled, and the idle and crash states arrive with a runtime.
 :::
 
 ```toml

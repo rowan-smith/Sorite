@@ -311,6 +311,38 @@ pub struct Contributes {
     /// Named base keymaps (format 4; EM-010 brought forward).
     #[serde(default)]
     pub keymaps: Vec<KeymapContribution>,
+    /// Groups that order an extension's settings (format 5, EM-004A).
+    #[serde(default)]
+    pub setting_groups: Vec<SettingGroup>,
+}
+
+/// A titled group of settings (format 5).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SettingGroup {
+    pub id: String,
+    pub title: String,
+    /// Lower first; ties keep declaration order.
+    #[serde(default)]
+    pub order: i32,
+}
+
+/// A setting shown only while another setting of the same extension has
+/// one value (format 5): one equality, no expressions.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VisibleWhen {
+    pub setting: String,
+    pub equals: SettingLiteral,
+}
+
+/// A literal compared by [`VisibleWhen`].
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum SettingLiteral {
+    Bool(bool),
+    Integer(i64),
+    String(String),
 }
 
 /// Most bindings one keymap may list.
@@ -498,11 +530,57 @@ pub struct SettingContribution {
     /// Where the setting may be set (format 4); default: user settings.
     #[serde(default)]
     pub scope: Option<SettingScope>,
+    /// Every scope the setting may be set in (format 5), instead of
+    /// `scope`: `["workspace", "language"]` also offers the workspace's
+    /// value per language. User settings are always offered.
+    #[serde(default)]
+    pub scopes: Vec<SettingScope>,
+    /// A [`SettingGroup`] id (format 5).
+    #[serde(default)]
+    pub group: Option<String>,
+    /// Lower first within its group; ties keep declaration order (format 5).
+    #[serde(default)]
+    pub order: Option<i32>,
+    /// Shown only while another setting has a value (format 5).
+    #[serde(default)]
+    pub visible_when: Option<VisibleWhen>,
 }
 
 impl SettingContribution {
+    /// The widest single scope declared (the format 4 view).
     pub fn scope(&self) -> SettingScope {
-        self.scope.unwrap_or_default()
+        self.scope
+            .or_else(|| self.scopes.iter().copied().max())
+            .unwrap_or_default()
+    }
+
+    /// Whether values may be stored in `scope`.
+    pub fn allows(&self, scope: SettingScope) -> bool {
+        scope == SettingScope::User || self.scope == Some(scope) || self.scopes.contains(&scope)
+    }
+
+    /// The appearance role (or role prefix) a colour setting edits.
+    pub fn role(&self) -> Option<&str> {
+        match &self.value {
+            SettingValue::Colour { role, .. } | SettingValue::ColourSequence { role, .. } => {
+                role.as_deref()
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether the setting uses anything introduced by format 5.
+    fn uses_format5(&self) -> bool {
+        !self.scopes.is_empty()
+            || self.group.is_some()
+            || self.order.is_some()
+            || self.visible_when.is_some()
+            || match &self.value {
+                SettingValue::Integer { step, slider, .. } => step.is_some() || *slider,
+                SettingValue::List { reorderable, .. } => *reorderable,
+                SettingValue::Colour { .. } | SettingValue::ColourSequence { .. } => true,
+                _ => false,
+            }
     }
 }
 
@@ -529,6 +607,12 @@ pub enum SettingValue {
         default: i64,
         min: i64,
         max: i64,
+        /// Increment for the control (format 5).
+        #[serde(default)]
+        step: Option<i64>,
+        /// Draw as a slider (format 5).
+        #[serde(default)]
+        slider: bool,
     },
     String {
         default: String,
@@ -548,6 +632,25 @@ pub enum SettingValue {
         default: Vec<String>,
         max_items: usize,
         max_length: usize,
+        /// The person may reorder items (format 5).
+        #[serde(default)]
+        reorderable: bool,
+    },
+    /// `#rrggbb` or `#rrggbbaa` (format 5). With `role`, the value is the
+    /// user's ADR 0065 override of that role and the default the theme's.
+    Colour {
+        #[serde(default)]
+        default: Option<String>,
+        #[serde(default)]
+        role: Option<String>,
+    },
+    /// 2 to 12 colours in order (format 5). With `role` (a role sequence
+    /// prefix), one colour per role of the sequence.
+    ColourSequence {
+        #[serde(default)]
+        default: Vec<String>,
+        #[serde(default)]
+        role: Option<String>,
     },
 }
 
@@ -917,6 +1020,22 @@ impl RawManifest {
         if format < 5 {
             for field in metadata.used() {
                 p.error(field, ManifestError::NeedsFormat5(field));
+            }
+            if !self.contributes.setting_groups.is_empty() {
+                p.error(
+                    "contributes.setting_groups",
+                    ManifestError::NeedsFormat5("contributes.setting_groups"),
+                );
+            }
+            for (i, setting) in self.contributes.settings.iter().enumerate() {
+                if setting.uses_format5() {
+                    p.error(
+                        format!("contributes.settings.{i}"),
+                        ManifestError::NeedsFormat5(
+                            "setting scopes, group, order, visible_when, step, slider, reorderable and colours",
+                        ),
+                    );
+                }
             }
         }
         let metadata = metadata.validate(p);
@@ -1636,11 +1755,25 @@ impl Manifest {
             }
             match &setting.value {
                 SettingValue::Bool { .. } => {}
-                SettingValue::Integer { default, min, max } => {
+                SettingValue::Integer {
+                    default,
+                    min,
+                    max,
+                    step,
+                    ..
+                } => {
                     if !(min <= default && default <= max) {
                         bad(
                             "value",
                             format!("default {default} is outside {min}..={max}"),
+                        );
+                    }
+                    if let Some(step) = step
+                        && (*step < 1 || i128::from(*step) > i128::from(*max) - i128::from(*min))
+                    {
+                        bad(
+                            "value",
+                            format!("step {step} must be at least 1 and fit {min}..={max}"),
                         );
                     }
                 }
@@ -1688,6 +1821,7 @@ impl Manifest {
                     default,
                     max_items,
                     max_length,
+                    ..
                 } => {
                     if *max_items == 0
                         || *max_items > MAX_SETTING_ITEMS
@@ -1709,6 +1843,174 @@ impl Manifest {
                         );
                     }
                 }
+                SettingValue::Colour { default, role } => match (default, role) {
+                    (Some(_), Some(_)) => bad(
+                        "value",
+                        "a colour bound to a role takes its default from the theme".into(),
+                    ),
+                    (Some(colour), None) if !valid_color(colour) => bad(
+                        "value",
+                        format!("default `{colour}` is not #rrggbb or #rrggbbaa"),
+                    ),
+                    (None, None) => bad("value", "give a default or a role".into()),
+                    (_, Some(role)) => match ide_contracts::colour_roles::role(role) {
+                        Some((sequence, _)) if sequence.owner == self.id => {}
+                        _ => bad(
+                            "value",
+                            format!("`{role}` is not a colour role this extension owns"),
+                        ),
+                    },
+                    _ => {}
+                },
+                SettingValue::ColourSequence { default, role } => {
+                    use ide_contracts::colour_roles::{MAX_SEQUENCE, MIN_SEQUENCE, sequence};
+                    match role {
+                        Some(prefix) => {
+                            if !default.is_empty() {
+                                bad(
+                                    "value",
+                                    "a sequence bound to roles takes its default from the theme"
+                                        .into(),
+                                );
+                            }
+                            if !sequence(prefix).is_some_and(|s| s.owner == self.id) {
+                                bad(
+                                    "value",
+                                    format!(
+                                        "`{prefix}` is not a role sequence this extension owns"
+                                    ),
+                                );
+                            }
+                        }
+                        None => {
+                            if !(MIN_SEQUENCE..=MAX_SEQUENCE).contains(&default.len()) {
+                                bad(
+                                    "value",
+                                    format!(
+                                        "a colour sequence has {MIN_SEQUENCE} to {MAX_SEQUENCE} colours"
+                                    ),
+                                );
+                            }
+                            if let Some(colour) = default.iter().find(|c| !valid_color(c)) {
+                                bad("value", format!("`{colour}` is not #rrggbb or #rrggbbaa"));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        self.validate_setting_structure(p);
+    }
+
+    /// Groups, scopes, conditional visibility, role binding and the
+    /// refusal of credential-like settings (format 5, EM-004A).
+    fn validate_setting_structure(&self, p: &mut Problems) {
+        let c = &self.contributes;
+        if c.setting_groups.len() > MAX_CONTRIBUTIONS_PER_KIND {
+            p.error(
+                "contributes.setting_groups",
+                ManifestError::TooManyContributions("setting group"),
+            );
+        }
+        let mut groups = BTreeSet::new();
+        for (i, group) in c.setting_groups.iter().enumerate() {
+            let path = format!("contributes.setting_groups.{i}");
+            if !valid_local_id(&group.id) {
+                p.error(
+                    &path,
+                    invalid("setting group", &group.id, "invalid id".into()),
+                );
+            }
+            if group.title.trim().is_empty() || group.title.len() > MAX_TEXT {
+                p.error(
+                    format!("{path}.title"),
+                    invalid(
+                        "setting group",
+                        &group.id,
+                        "title is empty or too long".into(),
+                    ),
+                );
+            }
+            if !groups.insert(group.id.as_str()) {
+                p.error(
+                    &path,
+                    ManifestError::DuplicateContribution {
+                        kind: "setting group",
+                        id: group.id.clone(),
+                    },
+                );
+            }
+        }
+        for (i, setting) in c.settings.iter().enumerate() {
+            let path = format!("contributes.settings.{i}");
+            let mut bad = |field: &str, message: String| {
+                p.error(
+                    format!("{path}.{field}"),
+                    invalid("setting", &setting.id, message),
+                );
+            };
+            if let Some(group) = &setting.group
+                && !groups.contains(group.as_str())
+            {
+                bad("group", format!("no setting group `{group}`"));
+            }
+            if setting.scope.is_some() && !setting.scopes.is_empty() {
+                bad("scopes", "give `scope` or `scopes`, not both".into());
+            }
+            if duplicate_of(&{
+                let mut scopes = setting.scopes.clone();
+                scopes.sort();
+                scopes
+            })
+            .is_some()
+            {
+                bad("scopes", "a scope is listed twice".into());
+            }
+            if setting.role().is_some() && setting.scope() != SettingScope::User {
+                bad(
+                    "scope",
+                    "a setting bound to appearance roles is a user setting only".into(),
+                );
+            }
+            if let Some(when) = &setting.visible_when {
+                let target = c.settings.iter().find(|s| s.id == when.setting);
+                let fits = match (target.map(|t| &t.value), &when.equals) {
+                    (Some(SettingValue::Bool { .. }), SettingLiteral::Bool(_)) => true,
+                    (Some(SettingValue::Integer { .. }), SettingLiteral::Integer(_)) => true,
+                    (Some(SettingValue::String { .. }), SettingLiteral::String(_)) => true,
+                    (Some(SettingValue::Enum { values, .. }), SettingLiteral::String(v)) => {
+                        values.contains(v)
+                    }
+                    _ => false,
+                };
+                if target.is_some_and(|t| t.visible_when.is_some()) {
+                    bad(
+                        "visible_when",
+                        format!(
+                            "`{}` is itself conditional; name a setting that is always shown",
+                            when.setting
+                        ),
+                    );
+                }
+                if when.setting == setting.id || !fits {
+                    bad(
+                        "visible_when",
+                        format!(
+                            "`{}` must be another toggle, number, text or choice setting of this extension, compared with a value of its type",
+                            when.setting
+                        ),
+                    );
+                }
+            }
+            if matches!(
+                setting.value,
+                SettingValue::String { .. } | SettingValue::List { .. }
+            ) && looks_like_credential(&setting.id, &setting.title)
+            {
+                bad(
+                    "id",
+                    "settings cannot hold passwords, API keys, tokens or other credentials; use the credential store".into(),
+                );
             }
         }
     }
@@ -1757,6 +2059,30 @@ fn valid_provider_id(id: &str) -> bool {
 fn duplicate_of<T: Ord>(items: &[T]) -> Option<&T> {
     let mut seen = BTreeSet::new();
     items.iter().find(|item| !seen.insert(*item))
+}
+
+/// Whether a text setting's id or title names a credential (ADR 0074:
+/// ordinary settings never store secrets).
+fn looks_like_credential(id: &str, title: &str) -> bool {
+    const WORDS: &[&str] = &[
+        "password",
+        "passwd",
+        "passphrase",
+        "secret",
+        "token",
+        "apikey",
+        "credential",
+        "privatekey",
+        "accesskey",
+    ];
+    [id, title].iter().any(|text| {
+        let squashed: String = text
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .map(|c| c.to_ascii_lowercase())
+            .collect();
+        WORDS.iter().any(|w| squashed.contains(w))
+    })
 }
 
 fn duplicate<'a>(mut items: impl Iterator<Item = &'a str>) -> Option<&'a str> {
@@ -1965,7 +2291,9 @@ value = { integer = { default = 3, min = 0, max = 10 } }
             SettingValue::Integer {
                 default: 3,
                 min: 0,
-                max: 10
+                max: 10,
+                step: None,
+                slider: false
             }
         );
         let as_v1 = V2.replace("manifest_version = 2", "manifest_version = 1");

@@ -94,6 +94,35 @@ pub struct Overrides {
     pub folders: BTreeMap<String, AssetSpec>,
     pub map: BTreeMap<String, AssetSpec>,
     pub overlays: BTreeMap<String, AssetSpec>,
+    /// Colour role overrides (`editor.bracketNesting.1 = "#ff0000"`), the
+    /// one store for user colours of roles (ADR 0065, ADR 0074). Only
+    /// roles in [`ide_contracts::colour_roles`]; never `safety.*`. Edited
+    /// through the owning extension's colour settings.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub colours: BTreeMap<String, String>,
+}
+
+/// Most colour role overrides kept.
+pub const MAX_COLOUR_OVERRIDES: usize = 256;
+
+impl Overrides {
+    /// Why the colour overrides cannot be applied, if they cannot.
+    pub fn check_colours(&self) -> Result<(), String> {
+        if self.colours.len() > MAX_COLOUR_OVERRIDES {
+            return Err(format!("at most {MAX_COLOUR_OVERRIDES} colour overrides"));
+        }
+        for (role, colour) in &self.colours {
+            if !ide_contracts::colour_roles::is_overridable(role) {
+                return Err(format!(
+                    "`{role}` is not a colour role that can be overridden"
+                ));
+            }
+            if !ide_extensions::settings::is_colour(colour) {
+                return Err(format!("`{colour}` is not #rrggbb or #rrggbbaa"));
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Overrides {

@@ -169,6 +169,79 @@ fn broken_files_get_real_problems() {
 }
 
 #[test]
+fn format_5_settings_validate_in_format_5_only() {
+    // EM-004A: groups, order, visible_when, scopes, step and slider,
+    // reorderable lists, colours and colour sequences.
+    let settings = r##"
+[[contributes.setting_groups]]
+id = "guides"
+title = "Guides"
+order = 1
+
+[[contributes.settings]]
+id = "style"
+title = "Style"
+group = "guides"
+order = 1
+scopes = ["workspace", "language"]
+value = { enum = { default = "line", values = ["line", "band"] } }
+
+[[contributes.settings]]
+id = "opacity"
+title = "Opacity"
+group = "guides"
+visible_when = { setting = "style", equals = "band" }
+value = { integer = { default = 40, min = 10, max = 100, step = 10, slider = true } }
+
+[[contributes.settings]]
+id = "palette"
+title = "Palette"
+value = { colour_sequence = { default = ["#ff0000", "#00ff00"] } }
+
+[[contributes.settings]]
+id = "words"
+title = "Words"
+value = { list = { max_items = 4, max_length = 8, reorderable = true } }
+"##;
+    let header = |v: u32| {
+        format!(
+            "manifest_version = {v}\nid = \"acme.guides\"\nname = \"Guides\"\nversion = \"1.0.0\"\n[host]\napi = \"^0.1\"\n"
+        )
+    };
+    let v5 = format!("{}{settings}", header(5));
+    assert_eq!(
+        problems("sorite-extension", Format::Toml, &v5),
+        Vec::<String>::new()
+    );
+    let v4 = format!("{}{settings}", header(4));
+    assert!(!problems("sorite-extension", Format::Toml, &v4).is_empty());
+    // One colour too few, a bad colour, and a safety role.
+    for bad in [
+        "value = { colour_sequence = { default = [\"#ff0000\"] } }",
+        "value = { colour_sequence = { default = [\"red\", \"#00ff00\"] } }",
+        "value = { colour = { role = \"safety.trust\" } }",
+    ] {
+        let text = v5.replace(
+            "value = { colour_sequence = { default = [\"#ff0000\", \"#00ff00\"] } }",
+            bad,
+        );
+        assert!(
+            !problems("sorite-extension", Format::Toml, &text).is_empty(),
+            "{bad}"
+        );
+    }
+    // Format 4 settings stay valid in format 4.
+    let plain = format!(
+        "{}[[contributes.settings]]\nid = \"n\"\ntitle = \"N\"\nscope = \"workspace\"\nvalue = {{ integer = {{ default = 1, min = 0, max = 3 }} }}\n",
+        header(4)
+    );
+    assert_eq!(
+        problems("sorite-extension", Format::Toml, &plain),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
 fn github_actions_completion_offers_job_keys_and_values() {
     let set = set("github-workflow");
     let top: Vec<String> = property_completions(&set, &[], &["on"])

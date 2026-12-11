@@ -1,6 +1,6 @@
 # 0074: Declarative extension settings: values, groups, richer controls and navigation
 
-- Status: Accepted by the owner on 2026-12-11 with the clarifications below. Before: Proposed (2026-12-11).
+- Status: Accepted by the owner on 2026-12-11 with the clarifications below. Before: Proposed (2026-12-11). Model and host implemented in EM-004A (2026-12-12); frontends draw it from EM-005.
 - Date: 2026-12-11
 - Builds on [0055](./0055-extension-platform.md), [0070](./0070-extension-metadata-classification-and-discovery.md), [0072](./0072-extension-deactivation-enablement-and-resource-attribution.md) and [0073](./0073-editor-decoration-providers-and-nesting-colour-roles.md), and on ADR 0065 (appearance packs, accepted); specification: [Extension management, extension settings](../architecture/platform/extension-management.md#extension-settings); plan: [amendment: extension-specific settings](../roadmap/extension-management.md#amendment-extension-specific-settings)
 
