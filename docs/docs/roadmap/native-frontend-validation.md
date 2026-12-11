@@ -24,7 +24,9 @@ Evidence for the [native frontend migration](./native-frontend-migration.md) ([A
 | NF-009 | Test and measurement harness; budget instrumentation | Done (external measurement X11 only, PV-7) |
 | NF-010 | Checkpoint A | Approved by the owner 2026-12-11 (after the checkpoint CI fixes) |
 | NF-011 | Shell: rails, docks, tabs, splits, status bar, palette, quick open, menus | Done (gaps and pending verification listed; ADR 0040 amendment proposed) |
-| NF-012 to NF-029 | Views, parity, switch, hardening | Pending |
+| NF-012 | Explorer, file operations, local history | Done (real window pending, PV-9) |
+| NF-013 | Editor features and multi-caret correctness | In progress: typing rules at every caret wait for NF-R12 |
+| NF-014 to NF-029 | Views, parity, switch, hardening | Pending |
 
 ## Entry format
 
@@ -54,6 +56,7 @@ Changes the native frontend needs in crates owned by the Phase 3 queue (`ide-cor
 |---|---|---|---|---|
 | NF-R1 | `ide-contracts` (test only) | The dependency test of ADR 0050 refuses any `ide-*` library that depends on `ide-core`. `ide-workbench` sits above the core by ADR 0044, with the applications. Add it to an explicit allow-list of frontend-layer crates in `tests/dependencies.rs`; the rule stays for everything below the core | NF-001 | Agreed with the Phase 3 owner; approved by the owner 2026-12-10 (only `ide-workbench`; any new entry needs the owner's approval). Done in NF-001 |
 | NF-R3 | `ide-core` | Mark core invalidations the workbench model needs: (1) `DocumentClosed` when a document closes (`close_document`, a removed folder, a deleted file); the contract variant exists but nothing marks it. (2) An invalidation for toolchain discovery and installs. (3) One for output channels. Until then the workbench forgets tabs of documents it closed itself, and the Development Environment and Output views pull when shown (`events::WITHOUT_EVENTS`) | NF-007 (adapters), NF-016 and NF-023 (views) | Agreed 2026-12-10. (1) Done in the Phase 3 queue's PF-010 commit (a83e919): `close_document` marks it, and the workbench's own-close adapter is gone (`workbench_model` now requires the mark). (2) and (3) done in PF-011 (3603ee7: `Invalidation::Toolchains`, `Output { channel }`, `RegistryKind::OutputChannels`, contract version 1.1). Consumed in NF-011 (7bcf161); the pull-on-show adapters are removed. **Done** |
+| NF-R12 | `ide-core`, `ide-text` | The core's typing rules (auto-indent, closing brackets and quotes, deleting a pair, comment continuation) applied at every selection in one transaction, one undo step, with the WebView editor's behaviour as the reference where it differs from the one-caret rule. Reference: `apps/desktop-web/tests/typing-vectors-multicaret.json` (generated from the WebView's code by `tools/native-frontend/multicaret_vectors.mjs`) | NF-013 | Agreed with the Phase 3 owner 2026-12-11, to land after its 019 stop; the vector file's format was sent to that thread |
 
 Known future requests, from the specification: typed core events to views (PF-004, consumed by NF-007), presentation registry shapes (PF-010) and execution-target places (PF-006A, consumed by NF-008); terminal snapshot colours and core multi-caret typing rules (backlog candidates recorded in Stage C).
 
@@ -1073,6 +1076,74 @@ PV-9 added (Explorer and Local History in a real window on three systems; the la
 - Move To… and Copy To… preview synchronously on the interface thread (the core's `preview_resources` reads the disk); a slow disk delays the dialog's frame.
 - A reviewed change with file operations does not list them in the native review dialog yet (NF-020).
 - Nothing here was seen in a real window or on hardware.
+
+## NF-013: Editor features and multi-caret correctness
+
+The native editor has the WebView editor's editing features. Typing rules at every caret wait for the core change NF-R12; everything else in the package is done. Guide: [editing in the native editor](../guides/editor.md).
+
+### Changed files
+
+- `crates/ide-editor-view`: `lines.rs` (new: line operations as one computed edit, CodeMirror's semantics), `structure.rs` (new: indentation folds and sticky headers, bounded scans), `view.rs` (folds, sticky headers, column selection on Alt+drag, gutter mark shapes `Chevron`, `Bar`, `Wedge` and the `EDGE_COLUMN` between line numbers and text, `set_affinity`), `lib.rs` (`Intent::Replace`, `Action::Lines`, `Source::line_break`, `Guides`).
+- `crates/ide-workbench/src/model/`: `folding` (server ranges, else indentation; folds carried through edits), `snippets` (tab stops through the change feed, live templates), `changes` (change marks from the core's hunks, carried through edits), `brackets` (bracket matching), and the commands in `shell`, `keymap` and `app_menu`. `doc.rs`: `Intent::Replace`, `map_offsets`, `select_chars`, `Affinity`, `rainbow_spans`.
+- `apps/desktop/src/editor_host.rs`: fold column and keys, guides, rainbow brackets, sticky scroll, Tab and Escape for snippets, Surround With, change marks, find marks, bracket marks, caret affinity. `app.rs`: line, fold and surround commands, format on save, the find bar's matches and count, the core's diff notifications. `workflows.rs`: the find bar's *n of m*.
+- `tools/native-frontend/multicaret_vectors.mjs` (new) and `apps/desktop-web/tests/typing-vectors-multicaret.json` (new, generated data; the WebView workbench's code is unchanged).
+- Tests: `ide-editor-view` `features.rs` and unit tests; `ide-workbench` `editing.rs`, `change_marks.rs` (new); `apps/desktop` `editor_tests.rs`, `ui_tests.rs`.
+- Docs: [editing guide](../guides/editor.md) (new), [limitations](./limitations.md#egui-fallback), the [UI inventory](./unified-ui-inventory.md), this section.
+
+### Decisions
+
+- **Typing rules stay in the core.** The view computes only edits that are not typing rules: line operations, column selection and folds. Line operations reach the core as one replacement with the selections afterwards (`Intent::Replace`), one undo step.
+- **Multi-caret reference from the WebView's own code.** The 1,650 cases are generated by running the WebView's `conveniences.ts` and CodeMirror rather than written by hand. The part the WebView does not export is mirrored, and checked against the core's 1,150 single-caret cases. They are in a file of their own: the core's file is regenerated from the core.
+- **Presentation state follows the text through the core's change feed.** Folds, snippet stops and change marks are kept as UTF-16 offsets and moved with `doc::map_offsets`: a start keeps left of an insert at it and an end takes it. When the feed no longer reaches back, they are dropped. The text is never touched.
+- **Caret affinity is the view's.** The core keeps positions only. The view remembers affinity for the last 32 selection sets, so undo and redo get it back, and carets carried through an edit keep theirs.
+- **Change marks are drawn here; acting on them belongs to version control.** The preview with Revert, Alt+F5 and the annotations gutter come with NF-019, which owns `changes.ts` and `annotations.ts`. A click on a change mark never sets a breakpoint.
+- **Fold keys are the editor's own.** The key map cannot hold bracket keys yet, so Ctrl+Shift+[ and ] and Ctrl+Alt+[ and ] are handled in the editor. The fold commands are in the palette and the View menu.
+
+### Requirement to evidence
+
+| Requirement | Evidence |
+|---|---|
+| Find and replace with the core's search | Existing find bar (`ui_tests` find and replace); every match marked and *n of m*: `find_marks_every_match_and_counts_the_selected_one` |
+| Folding (server ranges, else indentation) with persistence | `folds_follow_their_block_through_edits`; `blocks_fold_by_key_and_gutter_and_stay_folded_through_edits` |
+| Indent guides; rainbow brackets | `indent_guides_follow_the_setting`; `rainbow_brackets_count_depth_and_skip_strings_and_comments` |
+| Sticky scroll | `sticky_scroll_pins_the_enclosing_headers_and_goes_to_them`; `sticky_scroll_is_on_and_toggles_for_every_editor` |
+| Snippets with tab stops; templates and surround | `templates_expand_and_tab_stops_follow_typing`; `surround_templates_wrap_the_selection`; `tab_expands_live_templates_and_walks_their_stops`; `escape_ends_a_snippet_session`; `surround_with_wraps_the_selection_with_the_picked_template`; `live_templates_match_whole_words_and_prefer_the_longest` |
+| Line operations | `line_operations_go_through_the_core_as_one_undo_step`; `line_keys_move_copy_and_delete_lines_as_the_webview_editor`; `lines` unit tests |
+| Format on save and range | `save_formats_first_when_format_on_save_is_on`; Format Document and Format Selection are core commands (inventory) |
+| Gutter: numbers, folds, breakpoints, change marks, annotations | Folds and breakpoints above; `marks_come_from_the_core_and_follow_edits_until_it_diffs_again`; `change_marks_show_beside_lines_changed_since_the_index`. The annotations gutter belongs to NF-019 |
+| Decorations: diagnostics, highlights, inlays, ghost text, lens anchors | Diagnostics and highlights (the core's decorations) and ghost text were drawn before this package (NF-003) and are unchanged. The view draws inlays, which carry the predictions' notes and ghost text today; inlay hints and code lenses come with NF-014, which owns them (its task lists both). Bracket matching added: `brackets_match_around_the_caret_and_skip_strings`, `the_bracket_at_the_caret_and_its_partner_are_marked` |
+| Multi-caret typing rules in the core | **Waiting for NF-R12.** Reference cases: `typing-vectors-multicaret.json` |
+| Caret affinity survives undo, redo, external edits | `caret_affinity_survives_undo_redo_and_edits_made_elsewhere` |
+| Column selection and add-caret commands | `alt_drag_selects_a_column_on_every_line`; Ctrl+Alt+Up and Down and Alt+click from NF-003 |
+| Property test: several carets with undo and redo | `several_carets_undo_and_redo_through_the_core` (8 seeds, 120 edits each); `view_and_core_never_diverge` (NF-003) |
+| Tool windows keep the editor's state (unified UI) | `tool_windows_shown_hidden_and_resized_keep_the_editor_state`: every tool window shown and hidden, the three docks resized; text, selections, scroll, view, focus and undo unchanged |
+| Port the editor modules' tests | `snippets.test.ts` (3 of 3), `sticky.test.ts` (indentation and bounds; the outline case is NF-014's), `conveniences.test.ts` (the vectors). `find.ts`, `folding.ts`, `guides.ts` and `split.ts` have no tests of their own in the WebView; `changes.ts` and `annotations.ts` belong to NF-019 |
+
+### Unified UI
+
+The editor chrome from UI-007 is extended, not redrawn. Every colour comes from the theme or the shared tones: guides from the foreground, rainbow brackets from the six tones, change marks green, information and error, and find, snippet and bracket marks from the highlight colour. Find and Surround use the shared picker and find bar, and every command is in the registry, the key map and the application menu. Showing, hiding and resizing tool windows keeps the editor's state (test above).
+
+### Commands and outcomes
+
+Ubuntu 24.04.5 container, Linux 6.18 x86_64, rustc 1.97.0, Node 22.23, Xvfb for the UI tests.
+
+| Command | Outcome |
+|---|---|
+| `cargo fmt --all -- --check`; `cargo clippy -p ide-editor-view -p ide-workbench -p axiom-desktop --all-targets -- -D warnings` | Pass |
+| `cargo test -p ide-editor-view`; `cargo test -p ide-workbench` | Pass |
+| `xvfb-run -a cargo test -p axiom-desktop` | Pass: 131, 4 ignored (the real-tool acceptance tests, as before) |
+| `node --experimental-strip-types tools/native-frontend/multicaret_vectors.mjs --check` | 1,650 cases up to date; 1,150 single-caret cases agree with the core |
+
+### Pending verification
+
+None added. The editor's features were checked headless (egui_kittest) and are covered by PV-3, PV-6 and PV-8 for real windows, input methods and screen readers.
+
+### Limitations and unverified behaviour
+
+- Several carets type plainly until NF-R12 lands (the limitations page says so).
+- Change marks have no preview, Revert or navigation, and there is no annotations gutter (NF-019).
+- There is no editor context menu yet; Surround With Template… is in the Edit menu and the palette.
+- Fold keys are not in the key map, so they cannot be rebound.
 
 ## Test inventory
 
