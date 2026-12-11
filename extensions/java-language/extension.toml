@@ -17,6 +17,7 @@ api = "^0.1"
 [[contributes.languages]]
 id = "java"
 name = "Java"
+icon = { badge = "J", tone = "red" }
 extensions = ["java"]
 grammar = "java"
 provider_contract = 3

@@ -16,6 +16,7 @@ api = "^0.1"
 [[contributes.languages]]
 id = "rust"
 name = "Rust"
+icon = { badge = "RS", tone = "orange" }
 extensions = ["rs"]
 grammar = "rust"
 provider_contract = 3

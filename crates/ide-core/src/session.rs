@@ -3756,6 +3756,7 @@ impl Ide {
                 server,
                 providers,
                 source: DefinitionSource::Extension(contributed.extension_id.clone()),
+                icon: item.icon(),
             };
             if let Err(err) = languages.register(definition) {
                 self.notices.push(Notice::Warning(format!(
