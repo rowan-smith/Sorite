@@ -79,6 +79,9 @@ enum Action {
     ShowView(&'static str),
     /// Search the workspace for this text, as the Search view does.
     Search(&'static str),
+    /// Post this many notifications at once through the core, as busy
+    /// subsystems would (levels in turn; NF-018).
+    Notify(usize),
 }
 
 /// Views the `panels` workload switches between, in its order: one per
@@ -440,6 +443,26 @@ fn script(name: &str) -> Option<VecDeque<Op>> {
             }
             ops.push_back(mark("end"));
         }
+        "notifications" => {
+            // NF-018 (deferred from UI-006): bursts of notifications while
+            // typing, 600 in all (past the core's bound of 500, so the
+            // oldest are dropped), then the centre opened over them.
+            ops.push_back(op(Action::Open("main.rs"), Until::Active("main.rs"), None));
+            ops.push_back(op(Action::CaretDown(3), Until::Drawn, None));
+            ops.push_back(mark("start"));
+            ops.push_back(op(Action::Frames(true), Until::Drawn, None));
+            for _ in 0..12 {
+                ops.push_back(op(Action::Notify(50), Until::Drawn, Some("burst")));
+                typing(&mut ops, 10, "typing_under_load");
+            }
+            ops.push_back(op(
+                Action::ShowView("notifications"),
+                Until::Drawn,
+                Some("open_centre"),
+            ));
+            ops.push_back(op(Action::Frames(false), Until::Drawn, None));
+            ops.push_back(mark("end"));
+        }
         "idle" => {
             // A settled file for 10 s: what still happens (frames drawn).
             ops.push_back(op(Action::Open("main.rs"), Until::Active("main.rs"), None));
@@ -753,6 +776,25 @@ impl AxiomApp {
                 }
             }
             Action::ShowView(view) => self.show_view(view),
+            Action::Notify(count) => {
+                use ide_core::notifications::{
+                    NotificationLevel, NotificationSource, NotificationSpec,
+                };
+                let levels = [
+                    NotificationLevel::Info,
+                    NotificationLevel::Success,
+                    NotificationLevel::Warning,
+                    NotificationLevel::Error,
+                ];
+                for i in 0..*count {
+                    self.ide.notify(NotificationSpec::new(
+                        levels[i % levels.len()],
+                        NotificationSource::Subsystem("perf"),
+                        format!("Load notification {i}"),
+                        "Posted by the notifications workload.",
+                    ));
+                }
+            }
             Action::Search(text) => {
                 if let Err(err) = self.search.search_for(&mut self.ide, text) {
                     error = Some(err);
@@ -953,7 +995,15 @@ mod tests {
         }
         // NF-009: the native editor has split panes and several carets, so
         // the matrix runs these too.
-        for name in ["split", "multiselect", "idle"] {
+        // UI-001 and NF-018: native-only workloads.
+        for name in [
+            "split",
+            "multiselect",
+            "idle",
+            "panels",
+            "search",
+            "notifications",
+        ] {
             let ops = script(name).unwrap_or_else(|| panic!("{name}"));
             assert!(
                 ops.iter().any(|o| o.label.is_some()),
