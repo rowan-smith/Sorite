@@ -99,6 +99,16 @@ impl ConfigPaths {
         self.dir.join("server-data")
     }
 
+    /// The person's run and debug configurations per workspace (018).
+    pub fn run_configurations(&self) -> PathBuf {
+        self.dir.join("run-configurations.toml")
+    }
+
+    /// Secret values run configurations refer to (owner-only file).
+    pub fn run_secrets(&self) -> PathBuf {
+        self.dir.join("run-secrets.toml")
+    }
+
     pub fn workbench_state(&self) -> PathBuf {
         self.dir.join("workbench.toml")
     }

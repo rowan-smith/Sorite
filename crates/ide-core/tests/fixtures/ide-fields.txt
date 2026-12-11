@@ -62,6 +62,9 @@ output
 # Store: notifications with actions, targets and operation progress (NF-R8,
 # unified UI U13). Data only, no worker; operations are synced by the root.
 notifications
+# Subsystem: run and debug configurations, their files, selection and
+# secrets (Phase 3 018).
+run_configs
 waker
 syntax
 supporting
