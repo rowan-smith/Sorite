@@ -18,6 +18,7 @@ use ide_language_api::prelude::{LanguageProvider, ServerConfig};
 
 pub mod debug;
 mod model;
+mod predict;
 mod providers;
 mod requirements;
 pub mod sourcemap;
@@ -53,6 +54,7 @@ pub fn providers() -> Vec<Arc<dyn LanguageProvider>> {
         Arc::new(providers::TsSemantic::new()),
         Arc::new(tasks::JsTasks::new()),
         Arc::new(debug::NodeDebug::new()),
+        Arc::new(predict::JsPrediction::new()),
     ]
 }
 

@@ -616,3 +616,151 @@ main(process.argv.slice(2));
         .collect();
     assert!(console.contains("answer 42 one two"), "{console}");
 }
+
+const JS_PREDICT: &str = "function classify(a, b) {
+  const c = a * 2 - b;
+  if (c > 10) {
+    return c / 4;
+  }
+  const d = c % 4;
+  return d;
+}
+function size(s) {
+  return s.length;
+}
+const r = classify(9, 2);
+console.log(`r=${r}`);
+console.log(`n=${size(null)}`);
+";
+
+/// Task 020: predictions made at a js-debug stop match the steps and the
+/// failure that follow.
+#[test]
+#[ignore = "requires Node.js 22 and js-debug (the js-debug-dap release) in $JS_DEBUG_HOME"]
+fn js_debug_predictions_match_the_run() {
+    use ide_core::debug::SessionState;
+    use ide_core::languages::predict::{PredictEnd, PredictKind, PredictResult};
+    use ide_core::prediction::PredictionView;
+
+    fn predicted(ide: &mut Ide, line: u32) -> std::sync::Arc<PredictResult> {
+        poll_for(ide, "a prediction", |ide| {
+            // Prediction waits for Locals to be opened (js-debug may run
+            // getters to show values).
+            // js-debug names the scope "Local: <function>".
+            let scopes = ide.debug_session().unwrap().scopes().to_vec();
+            if let Some(scope) = scopes.iter().find(|s| !s.expensive)
+                && ide
+                    .debug_session()
+                    .unwrap()
+                    .children(scope.reference)
+                    .is_none()
+            {
+                ide.debug_expand(scope.reference).unwrap();
+            }
+            matches!(ide.prediction(), PredictionView::Ready { result, .. } if result.path.first() == Some(&line))
+                || matches!(ide.prediction(), PredictionView::Unavailable(why) if !why.contains("in the Debug panel to predict"))
+        });
+        match ide.prediction() {
+            PredictionView::Ready { result, .. } => std::sync::Arc::clone(result),
+            other => panic!("no prediction at line {line}: {other:?}"),
+        }
+    }
+    fn stopped_at(ide: &Ide, line: u32) -> bool {
+        ide.debug_session().is_some_and(|s| {
+            *s.state() == SessionState::Stopped
+                && s.frames().first().is_some_and(|f| f.line == line)
+                && !s.scopes().is_empty()
+        })
+    }
+
+    let f = Fixture::new("predict");
+    f.write(
+        "package.json",
+        "{ \"name\": \"predict\", \"type\": \"module\" }\n",
+    );
+    f.write("main.mjs", JS_PREDICT);
+    let main = f.root.join("main.mjs");
+    let mut ide = ide(&f, true);
+    ide.toggle_breakpoint(&main, 2).unwrap();
+    ide.toggle_breakpoint(&main, 10).unwrap();
+    ide.debug_program_with(PROJECT, &main, Vec::new()).unwrap();
+    poll_for(&mut ide, "the stop in classify", |ide| stopped_at(ide, 2));
+
+    let result = predicted(&mut ide, 2);
+    let assigned: Vec<_> = result
+        .items
+        .iter()
+        .filter_map(|i| match &i.kind {
+            PredictKind::Assigned { name, value } => Some((name.as_str(), value.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(assigned, [("c", "16")], "{result:?}");
+    assert_eq!(result.path, [2, 3, 4], "{result:?}");
+    assert!(
+        matches!(&result.end, PredictEnd::Returns { line: 4, value: Some(v) } if v == "4"),
+        "{result:?}"
+    );
+    assert!(
+        result
+            .evidence
+            .iter()
+            .any(|e| e.starts_with("a = 9 (observed")),
+        "{result:?}"
+    );
+
+    // Step for real: the lines run are the predicted ones.
+    let mut visited = vec![2];
+    for _ in 0..6 {
+        let suspend = ide.debug_session().unwrap().suspend_generation();
+        ide.debug_step_over().unwrap();
+        poll_for(&mut ide, "a step", |ide| {
+            ide.debug_session().is_some_and(|s| {
+                *s.state() == SessionState::Stopped && s.suspend_generation() > suspend
+            }) && ide.debug_position().is_some()
+        });
+        let (path, line) = ide.debug_position().unwrap();
+        if path != main || !(2..=8).contains(&line) {
+            break;
+        }
+        if visited.last() != Some(&line) {
+            visited.push(line);
+        }
+    }
+    assert_eq!(&visited[..3], [2, 3, 4], "ran {visited:?}");
+    assert!(!visited.contains(&6), "ran {visited:?}");
+
+    // A certain failure, predicted, then observed.
+    ide.debug_continue().unwrap();
+    poll_for(&mut ide, "the stop in size", |ide| stopped_at(ide, 10));
+    let result = predicted(&mut ide, 10);
+    let failure = "Cannot read properties of null (reading 'length')";
+    assert!(
+        matches!(&result.end, PredictEnd::Fails { line: 10, message } if message.contains(failure)),
+        "{result:?}"
+    );
+    ide.toggle_breakpoint(&main, 2).unwrap();
+    ide.toggle_breakpoint(&main, 10).unwrap();
+    ide.debug_continue().unwrap();
+    poll_for(&mut ide, "the end", |ide| {
+        ide.debug_sessions().iter().all(|s| !s.state.is_live())
+            || ide.debug_session().is_some_and(|s| {
+                *s.state() == SessionState::Stopped
+                    && s.stop_info().is_some_and(|i| i.reason == "exception")
+            })
+    });
+    let mut text: String = ide
+        .debug_sessions()
+        .iter()
+        .filter_map(|s| ide.debug_session_by_id(s.id))
+        .flat_map(|s| s.console().map(|l| format!("{}\n", l.text)))
+        .collect();
+    if let Some(stop) = ide.debug_session().and_then(|s| s.stop_info()) {
+        text.extend(stop.text.clone());
+        text.extend(stop.description.clone());
+    }
+    assert!(text.contains("r=4"), "{text}");
+    assert!(text.contains(failure), "{text}");
+    assert!(!text.contains("n="), "{text}");
+    ide.debug_stop();
+}

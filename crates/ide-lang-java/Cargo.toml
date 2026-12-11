@@ -1,6 +1,6 @@
 [package]
 name = "ide-lang-java"
-description = "Java ecosystem: Maven, Gradle and standalone projects, JDK selection, build/run/test tasks, JDT LS settings, JVM launch plans."
+description = "Java ecosystem: Maven, Gradle and standalone projects, JDK selection, build/run/test tasks, JDT LS settings, JVM launch plans, debugger prediction."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,14 +9,16 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-ide-language-api.workspace = true
+ide-language-api = { workspace = true, features = ["tree-sitter"] }
 ide-toolchains.workspace = true
 serde_json.workspace = true
 roxmltree.workspace = true
 regex.workspace = true
+tree-sitter.workspace = true
+tree-sitter-java.workspace = true
 
 [dev-dependencies]
-ide-language-api = { workspace = true, features = ["testing"] }
+ide-language-api = { workspace = true, features = ["tree-sitter", "testing"] }
 tempfile.workspace = true
 
 [lints]

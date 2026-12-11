@@ -565,15 +565,27 @@ impl LspClient {
         lock(&self.pending).values().map(|(_, sent)| *sent).min()
     }
 
-    /// Remove and return requests older than `timeout`, telling the server
-    /// to cancel them. Each request times out at most once; a late
-    /// response is ignored.
-    pub fn take_expired(&self, now: Instant, timeout: Duration) -> Vec<(RequestId, PendingKind)> {
+    /// When the next pending request expires, given each kind's timeout.
+    pub fn next_expiry(&self, timeout: impl Fn(&PendingKind) -> Duration) -> Option<Instant> {
+        lock(&self.pending)
+            .values()
+            .map(|(kind, sent)| *sent + timeout(kind))
+            .min()
+    }
+
+    /// Remove and return requests older than their kind's `timeout`,
+    /// telling the server to cancel them. Each request times out at most
+    /// once; a late response is ignored.
+    pub fn take_expired(
+        &self,
+        now: Instant,
+        timeout: impl Fn(&PendingKind) -> Duration,
+    ) -> Vec<(RequestId, PendingKind)> {
         let expired: Vec<_> = {
             let mut pending = lock(&self.pending);
             let expired: Vec<_> = pending
                 .iter()
-                .filter(|(_, (_, sent))| now.duration_since(*sent) >= timeout)
+                .filter(|(_, (kind, sent))| now.duration_since(*sent) >= timeout(kind))
                 .map(|(id, (kind, _))| (id.clone(), *kind))
                 .collect();
             for (id, _) in &expired {

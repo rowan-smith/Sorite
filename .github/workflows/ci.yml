@@ -407,9 +407,12 @@ jobs:
         run: |
           cargo test --locked -p ide-core --test java_real -- --ignored --test-threads=1
           cargo test --locked -p ide-lang-java --test jvm_real -- --ignored
+          cargo test --locked -p ide-lang-java --test predict_real -- --ignored
       - name: JavaScript and TypeScript vertical slice against Node.js, pnpm and typescript-language-server
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p ide-core --test javascript_real -- --ignored --test-threads=1
+        run: |
+          cargo test --locked -p ide-core --test javascript_real -- --ignored --test-threads=1
+          cargo test --locked -p ide-lang-javascript --test predict_real -- --ignored
       - name: Run configurations against .NET and Node.js (API + TypeScript frontend compound)
         if: ${{ !cancelled() }}
         env:
@@ -418,7 +421,9 @@ jobs:
         run: cargo test --locked -p ide-core --test run_configs_real -- --ignored --test-threads=1
       - name: C and C++ vertical slice against GCC, CMake, Meson, Make, GoogleTest and clangd
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p ide-core --test cpp_real -- --ignored --test-threads=1
+        run: |
+          cargo test --locked -p ide-core --test cpp_real -- --ignored --test-threads=1
+          cargo test --locked -p ide-lang-cpp --test predict_real -- --ignored
       - name: Managed installs from the bundled catalogue (Node.js, .NET SDK)
         # Real downloads from the vendors, verified, then discovered (013C).
         if: ${{ !cancelled() }}

@@ -176,6 +176,8 @@ fn start_at(f: &mut Fixture, adapter_id: &str, safe: bool, line: u32) {
 #[test]
 fn prediction_follows_the_stop_and_asks_the_debugger_nothing() {
     let mut f = fixture("main.py", PROGRAM, |_| {});
+    // Prediction needs no AI: none is configured here.
+    assert!(!f.ide.ai_enabled());
     start_at(&mut f, "debugpy", true, 2);
     poll_until(&mut f.ide, "a prediction", |ide| ready(ide).is_some());
     let result = ready(&f.ide).unwrap();
