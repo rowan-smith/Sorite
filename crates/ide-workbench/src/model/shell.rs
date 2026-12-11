@@ -39,6 +39,12 @@ pub const SHELL_COMMANDS: &[(&str, &str, &str, &[CommandContext])] = {
         ("editor.duplicateLine", "Duplicate Line", "Edit", &[Editor]),
         ("editor.deleteLine", "Delete Line", "Edit", &[Editor]),
         (
+            "editor.surroundWith",
+            "Surround With Template…",
+            "Edit",
+            &[Editor],
+        ),
+        (
             "view.toggleStickyScroll",
             "Toggle Sticky Scroll",
             "View",

@@ -430,6 +430,22 @@ pub fn pull_selections(ide: &Ide, id: DocumentId, view: &mut View) {
     view.set_selections(core_sels(ide, id));
 }
 
+/// Select char ranges `(anchor, head)` in the view, primary first, and
+/// make them the selections of record (snippet stops).
+pub fn select_chars(ide: &mut Ide, id: DocumentId, view: &mut View, sels: &[(usize, usize)]) {
+    let Some(doc) = ide.document(id) else {
+        return;
+    };
+    if sels.is_empty() {
+        return;
+    }
+    let t = &doc.text;
+    let len = t.len_chars();
+    let at = |c: usize| char_to_pos(t, c.min(len));
+    view.set_selections(sels.iter().map(|&(a, h)| Sel::new(at(a), at(h))).collect());
+    push_selections(ide, id, view);
+}
+
 fn to_selection(text: &Document, s: &Sel) -> Selection {
     Selection {
         anchor: pos_to_char(text, s.anchor),

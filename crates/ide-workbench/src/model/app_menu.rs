@@ -83,6 +83,7 @@ pub fn structure() -> Vec<Node> {
                 C("editor.copyLineUp"),
                 C("editor.duplicateLine"),
                 C("editor.deleteLine"),
+                C("editor.surroundWith"),
             ],
         ),
         M(

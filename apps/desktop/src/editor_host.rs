@@ -28,6 +28,7 @@ use ide_editor_view::{
 };
 use ide_workbench::doc::{self, CoreSource, DecoCache};
 use ide_workbench::model::folding::{self, FoldCommand, Folding};
+use ide_workbench::model::snippets::{self, Snippet};
 
 use crate::present::{self, Presenter, Target};
 use crate::style::color;
@@ -182,6 +183,14 @@ pub struct ViewState {
     /// Folding commands for the focused pane, on the next frame.
     pub fold_commands: Vec<FoldCommand>,
     folding: Folding,
+    /// The tab-stop session of a snippet or template, and the core
+    /// revision of the last expansion it was started for (Escape ends a
+    /// session; it is not started again for the same expansion).
+    snippet: Option<Snippet>,
+    snippet_seen: Option<u64>,
+    /// Surround template to wrap the focused pane's selection with, on the
+    /// next frame (Surround With).
+    pub surround: Option<usize>,
 }
 
 #[derive(Debug, Default)]
@@ -279,6 +288,8 @@ struct Extras {
     /// Indentation guides when the setting is on: the indent unit in
     /// columns and the guide colour.
     guides: Option<(u8, Rgba)>,
+    /// Snippet tab stops (chars) to mark.
+    snippet: Vec<Range<usize>>,
     /// Core decorations by block of lines, for this frame only.
     blocks: RefCell<HashMap<usize, Rc<Vec<Decoration>>>>,
     /// The decorations of a line in its byte offsets, sorted by start, for
@@ -301,6 +312,7 @@ impl Extras {
             unreachable: Vec::new(),
             notes: BTreeMap::new(),
             guides: None,
+            snippet: Vec::new(),
             blocks: RefCell::default(),
             lines: RefCell::default(),
         };
@@ -445,6 +457,30 @@ impl Source for AppSource<'_> {
                 }
             }
         }
+        if !self.extras.snippet.is_empty()
+            && let Some(doc) = self.core.ide.document(self.core.id)
+        {
+            // Snippet stops, tinted like highlights (the WebView marks them
+            // with the accent).
+            let rope = doc.text.rope();
+            let start = rope.line_to_char(line);
+            let lb = rope.line_to_byte(line);
+            let end_char = rope.byte_to_char(lb + self.core.line_len(line));
+            let mut fill = rgba(theme.highlight);
+            if fill[3] == 255 {
+                fill = tint(fill, 0.25); // not a size: a tint
+            }
+            for r in &self.extras.snippet {
+                if r.end <= start || r.start >= end_char {
+                    continue;
+                }
+                let a = rope.char_to_byte(r.start.max(start)) - lb;
+                let b = rope.char_to_byte(r.end.min(end_char)) - lb;
+                if a < b && b > range.start && a < range.end {
+                    out.backgrounds.push((a..b, fill));
+                }
+            }
+        }
         let number = line as u32 + 1;
         let len = self.core.line_len(line);
         if self.extras.unreachable.iter().any(|r| r.contains(&number)) && len > 0 {
@@ -565,7 +601,7 @@ pub fn show(
         .shared
         .get_or_insert_with(|| Shared::new(style.clone(), Colors::default()));
     shared.set_style(style);
-    let extras = Extras::read(ide, id);
+    let mut extras = Extras::read(ide, id);
     shared.set_colors(colors_of(&extras.theme));
     {
         let mut cache = state.cache.borrow_mut();
@@ -700,6 +736,8 @@ pub fn show(
 
     // Input. Keyboard only while focused.
     let mut actions: Vec<Action> = Vec::new();
+    // Tab and Escape, after how many of `actions`.
+    let mut keys_at: Vec<(usize, Key, Modifiers)> = Vec::new();
     let mut copy = None;
     if has_focus {
         // While a popup is open, Escape closes it instead of leaving the
@@ -710,6 +748,7 @@ pub fn show(
             || ide.signature_help().is_some_and(|s| s.doc == id)
             || ide.hover().is_some_and(|h| h.doc == id)
             || ghost.is_some()
+            || state.snippet.as_ref().is_some_and(|s| s.doc == id)
             || view.selections().len() > 1
             || !view.selections()[0].is_empty();
         ctx.memory_mut(|m| {
@@ -781,6 +820,12 @@ pub fn show(
                             output.ghost_dismiss = true;
                             continue;
                         }
+                    }
+                    if matches!(key, Key::Tab | Key::Escape) {
+                        // Snippet stops and live templates decide in order
+                        // with the other input.
+                        keys_at.push((actions.len(), key, modifiers));
+                        continue;
                     }
                     actions.extend(key_action(key, modifiers));
                 }
@@ -993,9 +1038,57 @@ pub fn show(
         }
     }
 
+    // Surround With: the focused pane's selection.
+    if main && let Some(index) = state.surround.take() {
+        let range = ide.document(id).map(|d| {
+            let s = &view.selections()[0];
+            let (a, b) = (
+                doc::pos_to_char(&d.text, s.anchor),
+                doc::pos_to_char(&d.text, s.head),
+            );
+            a.min(b)..a.max(b)
+        });
+        if let Some(range) = range.filter(|r| !r.is_empty()) {
+            match snippets::expand(ide, id, &mut view, index, range) {
+                Ok(s) => {
+                    state.snippet_seen = s.as_ref().map(|s| s.started);
+                    state.snippet = s;
+                }
+                Err(err) => output.notice = Some(Notice::Warning(err)),
+            }
+            view.reveal(shared, &src!());
+        }
+    }
+
     // Apply: each action is one view step; each intent one core
-    // transaction; selections of record come back.
-    for action in actions {
+    // transaction; selections of record come back. Tab and Escape go to
+    // the snippet stops and live templates first.
+    let mut steps: Vec<Step> = Vec::with_capacity(actions.len() + keys_at.len());
+    let mut keys = keys_at.into_iter().peekable();
+    for (i, action) in actions.into_iter().enumerate() {
+        while let Some((_, key, m)) = keys.next_if(|k| k.0 <= i) {
+            steps.push(Step::Key(key, m));
+        }
+        steps.push(Step::Act(action));
+    }
+    steps.extend(keys.map(|(_, key, m)| Step::Key(key, m)));
+    for step in steps {
+        let action = match step {
+            Step::Act(action) => action,
+            Step::Key(key, m) => {
+                let snippet = SnippetState {
+                    session: &mut state.snippet,
+                    seen: &mut state.snippet_seen,
+                };
+                match snippet_key(ide, id, &mut view, snippet, key, m, &mut output) {
+                    Some(action) => action,
+                    None => {
+                        view.reveal(shared, &src!());
+                        continue;
+                    }
+                }
+            }
+        };
         let quiet = matches!(
             action,
             Action::Scroll { .. } | Action::Press { .. } | Action::Drag { .. }
@@ -1016,6 +1109,27 @@ pub fn show(
         }
         if !quiet {
             view.reveal(shared, &src!());
+        }
+    }
+    // A snippet the core just expanded (a completion) starts a session;
+    // a session ends when the carets leave its current stop.
+    if main {
+        if let Some(s) = Snippet::from_core(ide, id)
+            && state.snippet_seen != Some(s.started)
+        {
+            state.snippet_seen = Some(s.started);
+            state.snippet = Some(s);
+        }
+        if let Some(s) = state.snippet.as_mut().filter(|s| s.doc == id) {
+            let carets: Vec<usize> = ide.document(id).map_or_else(Vec::new, |d| {
+                std::iter::once(&d.selection)
+                    .chain(&d.secondary_selections)
+                    .map(|s| s.head)
+                    .collect()
+            });
+            if !s.follow(ide) || !s.holds(ide, &carets) {
+                state.snippet = None;
+            }
         }
     }
     if let Some(cut) = copy {
@@ -1067,6 +1181,11 @@ pub fn show(
     if has_focus && let Some(next) = next_phase {
         ctx.request_repaint_after(next);
     }
+    extras.snippet = state
+        .snippet
+        .as_ref()
+        .filter(|s| s.doc == id)
+        .map_or_else(Vec::new, |s| s.fields(ide));
     state.folding.show_folded(view.folds());
     view.paint(shared, &src!(), &mut host.scene);
     host.paints += 1;
@@ -1381,6 +1500,78 @@ fn fold_key(key: Key, m: Modifiers) -> Option<FoldCommand> {
         (false, true, false) => FoldCommand::UnfoldAll,
         _ => return None,
     })
+}
+
+/// One input step of a frame, in order: a view action, or Tab or Escape
+/// (which snippet stops and live templates see first).
+enum Step {
+    Act(Action),
+    Key(Key, Modifiers),
+}
+
+/// A view's snippet session, lent to [`snippet_key`].
+struct SnippetState<'a> {
+    session: &'a mut Option<Snippet>,
+    seen: &'a mut Option<u64>,
+}
+
+/// Longest stretch before the caret searched for a live template prefix,
+/// in chars (prefixes are at most 64, see the core's `MAX_PREFIX`).
+const TEMPLATE_LOOKBACK: usize = 128;
+
+/// Tab and Escape for snippets, as the WebView editor: Tab and Shift+Tab
+/// select the next or previous stop of the session; without one, Tab after
+/// a live template prefix expands it; Escape ends the session. `None` when
+/// the key was used, otherwise the editor's own action for it.
+fn snippet_key(
+    ide: &mut Ide,
+    id: DocumentId,
+    view: &mut View,
+    snippet: SnippetState<'_>,
+    key: Key,
+    m: Modifiers,
+    output: &mut EditorOutput,
+) -> Option<Action> {
+    let plain = !m.command && !m.ctrl && !m.alt;
+    if plain && key == Key::Tab {
+        if let Some(s) = snippet.session.as_mut() {
+            if s.doc == id && s.follow(ide) {
+                let (sels, exit) = s.step(ide, if m.shift { -1 } else { 1 });
+                doc::select_chars(ide, id, view, &sels);
+                if exit {
+                    *snippet.session = None;
+                }
+                return None;
+            }
+            *snippet.session = None;
+        }
+        if !m.shift
+            && let [sel] = view.selections()
+            && sel.is_empty()
+            && let Some(d) = ide.document(id)
+        {
+            let head = doc::pos_to_char(&d.text, sel.head);
+            let line_start = d.text.line_to_char(sel.head.line);
+            let from = line_start.max(head.saturating_sub(TEMPLATE_LOOKBACK));
+            let before = d.text.slice_to_string(from..head);
+            let list = ide.templates_for(id);
+            if let Some(t) = snippets::live_template_at(&before, &list) {
+                let range = head - t.prefix.chars().count()..head;
+                match snippets::expand(ide, id, view, t.index, range) {
+                    Ok(s) => {
+                        *snippet.seen = s.as_ref().map(|s| s.started);
+                        *snippet.session = s;
+                    }
+                    Err(err) => output.notice = Some(Notice::Warning(err)),
+                }
+                return None;
+            }
+        }
+    }
+    if key == Key::Escape && snippet.session.take().is_some() {
+        return None;
+    }
+    key_action(key, m)
 }
 
 fn key_action(key: Key, m: Modifiers) -> Option<Action> {

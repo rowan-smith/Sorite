@@ -359,8 +359,8 @@
    "note": ""
   },
   "editor.surroundWith": {
-   "native": "missing",
-   "native_entry": "none",
+   "native": "working",
+   "native_entry": "palette, application menu",
    "place": "Editor: context menu and keys",
    "package": "NF-013",
    "note": ""

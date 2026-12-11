@@ -33,6 +33,7 @@ pub mod roots;
 pub mod run;
 pub mod service;
 pub mod shell;
+pub mod snippets;
 pub mod status;
 pub mod tabs;
 pub mod tokens;

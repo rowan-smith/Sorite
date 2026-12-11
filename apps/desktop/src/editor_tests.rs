@@ -1159,3 +1159,77 @@ fn sticky_scroll_is_on_and_toggles_for_every_editor() {
     frames(&mut h, 2);
     assert_eq!(pinned(&h), vec![0]);
 }
+
+#[test]
+fn tab_expands_live_templates_and_walks_their_stops() {
+    let settings = "[[template]]\nprefix = \"pair\"\nbody = \"(${1:a}, ${2:b})$0\"\n";
+    let (_dir, mut h) = editor_with("x pair\n", settings);
+    caret(&mut h, 6);
+    h.key_press(Key::Tab);
+    frames(&mut h, 2);
+    assert_eq!(active_text(h.state()), "x (a, b)\n");
+    assert_eq!(core_selection(&h), (3, 4), "the first stop is selected");
+    h.event(egui::Event::Text("one".into()));
+    frames(&mut h, 2);
+    assert_eq!(active_text(h.state()), "x (one, b)\n");
+    h.key_press(Key::Tab);
+    frames(&mut h, 2);
+    assert_eq!(core_selection(&h), (8, 9), "Tab selects the next stop");
+    h.key_press_modifiers(Modifiers::SHIFT, Key::Tab);
+    frames(&mut h, 2);
+    assert_eq!(core_selection(&h), (3, 6), "Shift+Tab the previous one");
+    h.key_press(Key::Tab);
+    h.key_press(Key::Tab);
+    frames(&mut h, 2);
+    assert_eq!(core_selection(&h), (10, 10), "the exit ends the session");
+    // With no session and no prefix, Tab indents as before.
+    h.key_press(Key::Tab);
+    frames(&mut h, 2);
+    assert_ne!(active_text(h.state()), "x (one, b)\n");
+    // The expansion is one undo step.
+    for _ in 0..3 {
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+        frames(&mut h, 2);
+    }
+    assert_eq!(active_text(h.state()), "x pair\n");
+}
+
+#[test]
+fn escape_ends_a_snippet_session() {
+    let settings = "[[template]]\nprefix = \"pair\"\nbody = \"(${1:a}, ${2:b})$0\"\n";
+    let (_dir, mut h) = editor_with("pair\n", settings);
+    caret(&mut h, 4);
+    h.key_press(Key::Tab);
+    frames(&mut h, 2);
+    assert_eq!(core_selection(&h), (1, 2));
+    h.key_press(Key::Escape);
+    frames(&mut h, 2);
+    // Tab no longer moves between stops: it replaces the selection with
+    // the editor's own Tab.
+    h.key_press(Key::Tab);
+    frames(&mut h, 2);
+    assert_ne!(core_selection(&h), (4, 5));
+}
+
+#[test]
+fn surround_with_wraps_the_selection_with_the_picked_template() {
+    let (_dir, mut h) = editor_with("let v = value;\n", "");
+    let id = doc_id(&h);
+    h.state_mut().ide.set_selection(
+        id,
+        Selection {
+            anchor: 8,
+            head: 13,
+        },
+    );
+    frames(&mut h, 1);
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command("editor.surroundWith", &ctx);
+    frames(&mut h, 2);
+    h.get_by_label("Filter templates").type_text("brackets");
+    frames(&mut h, 2);
+    h.key_press(Key::Enter);
+    frames(&mut h, 3);
+    assert_eq!(active_text(h.state()), "let v = [value];\n");
+    assert_eq!(core_selection(&h), (15, 15));
+}

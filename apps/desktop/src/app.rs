@@ -120,6 +120,8 @@ enum Dialog {
         input: String,
     },
     CodeActions(Picker),
+    /// Surround With: the surround templates of the document's language.
+    Surround(DocumentId, Picker),
     Definitions(Picker),
     /// The core's open preview, approved by its id.
     AiPreview {
@@ -698,6 +700,29 @@ impl AxiomApp {
         }
     }
 
+    /// Surround With: pick a surround template for the active editor's
+    /// selection (the editor wraps it on the next frame).
+    fn surround_with(&mut self) {
+        let Some(doc) = self.active() else {
+            return;
+        };
+        if self
+            .ide
+            .document(doc)
+            .is_none_or(|d| d.selection.is_empty())
+        {
+            self.notify(Notice::Info("Select the text to surround first".into()));
+            return;
+        }
+        if !self.ide.templates_for(doc).iter().any(|t| t.surround) {
+            self.notify(Notice::Info(
+                "No surround templates for this language".into(),
+            ));
+            return;
+        }
+        self.dialog = Some(Dialog::Surround(doc, Picker::default()));
+    }
+
     fn run_command(&mut self, id: &str, ctx: &egui::Context) {
         if let Some(op) = ide_workbench::model::shell::line_command(id) {
             // The focused editor computes the edit from its own text, on
@@ -707,6 +732,11 @@ impl AxiomApp {
                 view.scripted.push(ide_editor_view::Action::Lines(op));
                 view.request_focus = true;
             }
+            ctx.request_repaint();
+            return;
+        }
+        if id == "editor.surroundWith" {
+            self.surround_with();
             ctx.request_repaint();
             return;
         }
@@ -2354,6 +2384,49 @@ impl AxiomApp {
                     self.ide.cancel_rename();
                 } else {
                     next = Some(Dialog::RenameSymbol { input });
+                }
+            }
+            Dialog::Surround(doc, mut picker) => {
+                let list: Vec<(usize, String)> = self
+                    .ide
+                    .templates_for(doc)
+                    .into_iter()
+                    .filter(|t| t.surround)
+                    .map(|t| {
+                        let label = if t.description.is_empty() {
+                            t.prefix
+                        } else {
+                            t.description
+                        };
+                        (t.index, label)
+                    })
+                    .collect();
+                let filtered: Vec<usize> = list
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (_, l))| {
+                        picker.query.is_empty()
+                            || ide_core::search::fuzzy_score(&picker.query, l).is_some()
+                    })
+                    .map(|(i, _)| i)
+                    .collect();
+                let shown: Vec<String> = filtered.iter().map(|&i| list[i].1.clone()).collect();
+                let mut picked = Picked::Nothing;
+                modal.show(ctx, |ui| {
+                    ui.set_width(crate::style::sizes(ui.ctx()).dialog);
+                    ui.strong("Surround With");
+                    picked = workflows::picker(ui, &mut picker, "Filter templates", &shown);
+                });
+                match picked {
+                    Picked::Chosen(i) => {
+                        let view = self.views.entry(doc).or_default();
+                        view.surround = Some(list[filtered[i]].0);
+                        view.request_focus = true;
+                    }
+                    Picked::Cancelled => {
+                        self.views.entry(doc).or_default().request_focus = true;
+                    }
+                    Picked::Nothing => next = Some(Dialog::Surround(doc, picker)),
                 }
             }
             Dialog::CodeActions(mut picker) => {
