@@ -23,6 +23,7 @@ use ide_core::text::{EditCommand, Movement, Selection, TextPosition};
 use ide_core::{Ide, IdeOptions, SemanticStatus};
 use serde_json::{Value, json};
 
+mod decoration_workload;
 mod extension_baseline;
 mod polyglot;
 
@@ -37,6 +38,8 @@ struct Options {
     extensions: Option<usize>,
     /// The extension management baseline (EM-001) instead.
     extension_baseline: bool,
+    /// The rainbow decoration workload (EM-005B) instead.
+    decorations: bool,
 }
 
 fn parse_options() -> Result<Options, String> {
@@ -47,6 +50,7 @@ fn parse_options() -> Result<Options, String> {
         polyglot: None,
         extensions: None,
         extension_baseline: false,
+        decorations: false,
     };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -60,6 +64,7 @@ fn parse_options() -> Result<Options, String> {
             }
             "--json" => options.json = true,
             "--extension-baseline" => options.extension_baseline = true,
+            "--decorations" => options.decorations = true,
             "--rust-analyzer" => options.rust_analyzer = true,
             "--polyglot" => {
                 options.polyglot = Some(
@@ -77,7 +82,7 @@ fn parse_options() -> Result<Options, String> {
             }
             "-h" | "--help" => {
                 println!(
-                    "axiom-perf [--iterations N] [--json] [--rust-analyzer] [--polyglot fixtures/polyglot] [--extensions N] [--extension-baseline]"
+                    "axiom-perf [--iterations N] [--json] [--rust-analyzer] [--polyglot fixtures/polyglot] [--extensions N] [--extension-baseline] [--decorations]"
                 );
                 std::process::exit(0);
             }
@@ -304,6 +309,10 @@ fn main() -> Result<(), String> {
     }
     if options.extension_baseline {
         let (results, memory, notes) = extension_baseline::run(n)?;
+        return report(&options, results, memory, notes);
+    }
+    if options.decorations {
+        let (results, memory, notes) = decoration_workload::run(n)?;
         return report(&options, results, memory, notes);
     }
     if let Some(count) = options.extensions {

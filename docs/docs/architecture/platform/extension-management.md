@@ -240,12 +240,14 @@ Rainbow brackets (`sorite.rainbow-brackets`) and rainbow indentation guides (`so
 | Colours | brackets by nesting depth, skipping strings and comments (the provider's lexical rules) | guides by indentation depth |
 | Default | disabled | disabled |
 | Roles | `editor.bracketNesting.1-6` | `editor.indentNesting.1-6`, user-customisable in appearance settings |
-| Input | the document text, scanned from checkpoints with the provider's lexical rules | `Ide::indent_unit_of`, language tab size and spaces/tabs settings; mixed indentation measured in visual columns |
-| Options | none | highlight the active indentation scope (off by default) |
+| Input | the document text, scanned from checkpoints with the provider's lexical rules | the document text and the language's tab size; guides at the indentation columns of the enclosing lines, so mixed and irregular indentation need no indent unit |
+| Options | bracket pairs, unmatched brackets in the error colour | highlight the active indentation scope (off by default), line or band style, band opacity |
 | When disabled | brackets use the base text style; generic bracket matching is unaffected | ordinary guides return if `editor.indent_guides` is on |
 | Migration | `editor.rainbow_brackets` initialises enablement only if no explicit extension preference exists; idempotent; never overrides a later choice; the old key is read as a deprecated alias, never written | new |
 
 Both compute only visible lines from valid incremental checkpoints (the contract and the cache are described in [themes and decorations](../theming.md#computed-decorations-and-nesting-roles); EM-005A); where the correct depth is not known yet, they omit the affected colouring rather than guess. Each keeps one generation-checked cache that is dropped on disable, and does no work while disabled. Colours follow theme roles, user overrides and high-contrast themes (ADR 0065 layering) and never carry meaning on their own. The Rust providers are authoritative; a frozen WebView TypeScript copy may remain only as a documented transitional exception.
+
+**Implementation (EM-005B).** Manifests `extensions/rainbow-brackets` and `extensions/rainbow-indents` (format 5, category `editor`, tags `editor` and `appearance`) bind the providers in `ide-editor-decorations`. "Off by default" is a host table (`config::DEFAULT_DISABLED_EXTENSIONS`); turning one on is stored in `enabled_extensions`, which with `disabled_extensions` is the explicit preference the migration respects (`Settings::migrate_legacy`). `editor.rainbow_brackets` is read, never written, and reads as the extension's enablement, so the WebView's TypeScript copy is now gated by enablement: that copy is the documented transitional exception, not maintained or extended, removed at NF-028. Settings previews come from `Ide::decoration_preview`. Native rendering of the computed kinds and retiring `rainbow_spans` belong to the native frontend thread. User guide: [editor appearance extensions](../../guides/editor-appearance.md).
 
 Markdown preview is a bundled extension enabled by default; future spell checking is an independently manageable bundled extension. Ordinary guides, bracket matching, folding and the minimap stay core settings.
 
@@ -304,3 +306,5 @@ flowchart LR
 ## VCS change markers
 
 The gutter marks for added, modified and deleted lines are named **VCS change markers** in editor features, settings and documentation. `Ide::vcs_document_changes()` is unchanged. Markers are provider-neutral; the provider chooses the baseline (Git: the index) and declares change actions. Revert, annotations, staging and navigation are offered only when the provider declares the capability; no Git-style index or staging is assumed. Disabling a VCS provider removes its markers and contributions. Synthetic-provider tests prove independence from Git (EM-005C); the regression test for disabling the real Git extension is in EM-009 and the Stage B checkpoint.
+
+**Implementation (EM-005C).** `ide_vcs::diff::Hunk::marker()` gives the marker kind (`ChangeMarker::Added`, `Modified`, `Deleted`) from the diff alone. The AI context source is `ContextRequest::VcsChanges` / `SourceKind::VcsChanges` (label `vcs-changes`); neither type is stored or serialised, so no alias is needed. Per-provider disabling does not exist before the disable contract (EM-008) and Git as a bundled extension (EM-009): until then the tests prove markers without Git and that turning version control off drops them.

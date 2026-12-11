@@ -480,7 +480,7 @@ fn symbols_windows_and_other_sources_come_from_core_state() {
         ),
         (ContextRequest::SearchResults, "Find in Files"),
         (ContextRequest::DebugSnapshot, "not paused"),
-        (ContextRequest::GitChanges, "version-control"),
+        (ContextRequest::VcsChanges, "version-control"),
     ] {
         assert!(
             matches!(ide.ai_context(&request), Err(HostError::Unavailable(m)) if m.contains(why)),

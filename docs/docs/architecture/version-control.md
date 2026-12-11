@@ -42,7 +42,7 @@ flowchart TB
 | **Provider contract** | `sorite.vcs.provider`, `.diff`, `.operations`, `.history`, `.conflicts`, each versioned. A provider declares which it supports and at which version (capability negotiation); consumers hide what is missing. |
 | **Repository registry** | Asks every enabled provider to discover repositories in each workspace root. Records the provider and repository that own each path; the deepest repository wins, across providers, so a workspace can mix Git and other systems, even nested. |
 | **Status model** | Common states: modified, added, deleted, renamed, untracked, ignored, conflicted. A provider may add its own states with labels (for example Git's staged/unstaged split). |
-| **Diff** | A provider returns the base content of a file; the core computes diffs, gutter marks and navigation the same way for every provider. |
+| **Diff** | A provider returns the base content of a file; the core computes diffs, VCS change markers and navigation the same way for every provider. |
 | **History and annotation** | Paged revision lists, revision details, content at a revision and per-line annotation, all keyed by opaque provider revision ids. |
 | **Conflicts** | Base, ours and theirs with provider-supplied labels, an editable result and a provider call to mark it resolved. |
 | **Operations** | Descriptors with target repository, arguments, affected objects and network or destructive impact; preview and confirmation; ownership and trust re-checked at start; supervised processes with cancellation and redaction. |
@@ -83,7 +83,7 @@ sequenceDiagram
 | Status bar | The repository owning the active file: revision and number of changes; click to refresh |
 | Command registry | *Refresh Version Control*, *Version Control Operations…*, *Open Changes*, *Compare with Revision…*, *Go to Next/Previous Change* |
 | Operations dialog | The operations a provider offers for a path (Explorer *Version Control…*), forms built from their parameters, the core's plan, runs with progress, cancel, conflicts and inspection results |
-| Editor | Change marks in the gutter (added, modified, deleted) against the provider's base, an inline preview with *Revert*, Alt+F5 / Shift+Alt+F5 |
+| Editor | VCS change markers in the gutter (added, modified, deleted) against the provider's base, an inline preview with *Revert*, Alt+F5 / Shift+Alt+F5 |
 | Diff view | Side by side or unified, the core's hunks, binary and size summaries, provider actions |
 | Exclusions | Each provider's ignore rules, bounded by the registry's repositories |
 | Watcher | Each repository's metadata folders |
@@ -97,13 +97,14 @@ flowchart LR
   B[Editor buffer] --> C
   D[File on disk] --> C
   P["Provider revision<br/>(Git: index, HEAD, a commit)"] --> C
-  C["Core: bounded line diff<br/>on a thread, cancellable"] --> G[Gutter marks]
+  C["Core: bounded line diff<br/>on a thread, cancellable"] --> G[VCS change markers]
   C --> V[Diff view]
   C --> A["Provider actions<br/>(Git: stage, unstage)"]
 ```
 
 - **Three kinds of content, always labelled**: the editor buffer (which may hold unsaved changes), the file on disk, and a provider revision. A comparison that does not show the buffer says when the editor has unsaved changes.
-- **Gutter marks** compare each open editor with the provider's base (Git: the index), 150 ms after typing stops, at most two reads or diffs at a time. Marks move with edits until the core sends new ones; the page draws only marks for the revision the core diffed.
+- **VCS change markers** compare each open editor with the provider's base (Git: the index), 150 ms after typing stops, at most two reads or diffs at a time. Marks move with edits until the core sends new ones; the page draws only marks for the revision the core diffed.
+- **Provider-neutral.** A marker's kind comes from the diff (`ide_vcs::diff::Hunk::marker`: added, modified or deleted), never from the provider; the baseline and its label are the provider's. Change actions (Git: stage) are offered only when the provider declares them, so a provider without actions gets markers and *Revert* of the buffer, nothing else. Turning version control off drops every marker.
 - **Comparisons** are read on a thread; at most 8 stay open; a later read drops an earlier one. Content over 8 MiB, binary content and missing files are summarised, not diffed. A diff beyond its bounds shows the changed part as one change and says so.
 - **Actions** belong to the provider. Each names the two sides it applies to and whether it applies in part. A selection is the changed lines chosen on either side; a cursor picks its whole hunk. The request carries the tokens of what was shown: if the index or the file changed since, it is refused and the view is read again.
 
@@ -236,7 +237,7 @@ Git's index and staging, HEAD and refs, branches, rebase, stash, reflog, bisect,
 
 ## Validation
 
-A small **synthetic provider** used only in tests proves the contract is not Git-shaped. It discovers repositories, reports status, offers no ignore rules and no provider capabilities (so no staging or branch UI), and runs beside Git in a mixed workspace with a synthetic repository inside a Git one and a Git repository inside that. Since 007 it also supplies content: its files get gutter marks and comparisons through the same path as Git's, with no actions. Since 008 it offers one destructive operation, which runs only after confirmation, through the same plan and run path. Since 009 its linear history and annotations appear in the same views, without a graph. A provider written for a newer contract version is refused with a notice. Since 010 it reports a conflict that is resolved through the same merge editor, with its own labels and no Git concepts. No other real VCS is integrated in Phase 3.
+A small **synthetic provider** used only in tests proves the contract is not Git-shaped. It discovers repositories, reports status, offers no ignore rules and no provider capabilities (so no staging or branch UI), and runs beside Git in a mixed workspace with a synthetic repository inside a Git one and a Git repository inside that. Since 007 it also supplies content: its files get VCS change markers and comparisons through the same path as Git's, with no actions. Since EM-005C a second synthetic provider (`ide-core/tests/vcs_markers.rs`) gets added, modified and deleted markers with Git absent. Since 008 it offers one destructive operation, which runs only after confirmation, through the same plan and run path. Since 009 its linear history and annotations appear in the same views, without a graph. A provider written for a newer contract version is refused with a notice. Since 010 it reports a conflict that is resolved through the same merge editor, with its own labels and no Git concepts. No other real VCS is integrated in Phase 3.
 
 ## Hosted services
 

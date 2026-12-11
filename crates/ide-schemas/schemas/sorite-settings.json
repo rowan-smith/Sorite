@@ -37,6 +37,7 @@
     },
     "font_size": {"type": "number", "minimum": 6, "maximum": 72, "description": "Editor font size in points.", "default": 14},
     "disabled_extensions": {"type": "array", "items": {"type": "string"}, "uniqueItems": true, "description": "Ids of extensions that are turned off."},
+    "enabled_extensions": {"type": "array", "items": {"type": "string"}, "uniqueItems": true, "description": "Ids of bundled extensions that are off by default (Rainbow Brackets, Rainbow Indents) and turned on."},
     "extensions": {
       "type": "object",
       "description": "Values of extension settings (`[extensions.\"<id>\"]`), by extension id. Workspace and language values are kept here too, keyed by workspace identity and language id; nothing is read from workspace files.",
@@ -62,7 +63,7 @@
         "auto_completion": {"type": "boolean", "default": true, "description": "Ask for completions while typing."},
         "completion_delay_ms": {"type": "integer", "minimum": 0, "maximum": 2000, "description": "Typing pause before automatic completion."},
         "indent_guides": {"type": "boolean", "description": "Vertical guides at each indentation level."},
-        "rainbow_brackets": {"type": "boolean", "description": "Brackets coloured by nesting depth."},
+        "rainbow_brackets": {"type": "boolean", "deprecated": true, "description": "Deprecated: enable the Rainbow Brackets extension instead. Read once to initialise its enablement when there is no explicit choice; never written."},
         "format_on_save": {"type": "boolean", "default": false, "description": "Format with the language server before saving."},
         "tab_size": {"type": "integer", "minimum": 1, "maximum": 16, "default": 4, "description": "Indentation width in columns."},
         "insert_spaces": {"type": "boolean", "default": true, "description": "Indent with spaces instead of tabs."}

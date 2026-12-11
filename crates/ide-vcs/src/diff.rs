@@ -136,7 +136,28 @@ pub struct Hunk {
     pub new_len: usize,
 }
 
+/// What a VCS change marker in the gutter shows for a hunk. The same for
+/// every provider: the baseline is the provider's, the kind is the diff's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ChangeMarker {
+    /// Lines that are not in the base.
+    Added,
+    /// Lines that replace base lines.
+    Modified,
+    /// Base lines removed before line `new_start` (no lines to mark).
+    Deleted,
+}
+
 impl Hunk {
+    /// The change marker this hunk shows.
+    pub fn marker(&self) -> ChangeMarker {
+        match (self.old_len, self.new_len) {
+            (0, _) => ChangeMarker::Added,
+            (_, 0) => ChangeMarker::Deleted,
+            _ => ChangeMarker::Modified,
+        }
+    }
+
     pub fn old_end(&self) -> usize {
         self.old_start + self.old_len
     }

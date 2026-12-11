@@ -41,26 +41,6 @@ visible_when = { setting = "style", equals = "band" }
 value = { integer = { default = 40, min = 10, max = 100, step = 10, slider = true } }
 "##;
 
-const INDENTS: &str = r##"manifest_version = 5
-id = "sorite.rainbow-indents"
-name = "Rainbow Indents"
-version = "1.0.0"
-activation = ["onLanguage:rust"]
-
-[host]
-api = "^0.1"
-
-[[contributes.settings]]
-id = "colours"
-title = "Nesting colours"
-value = { colour_sequence = { role = "editor.indentNesting" } }
-
-[[contributes.settings]]
-id = "first"
-title = "First level"
-value = { colour = { role = "editor.indentNesting.1" } }
-"##;
-
 const GENERIC: &str = r##"manifest_version = 5
 id = "sorite.generic"
 name = "Generic"
@@ -98,7 +78,7 @@ fn fixture(settings: &str) -> Fixture {
 
 fn ide(f: &Fixture) -> Ide {
     let mut options = IdeOptions::new(ConfigPaths::at(&f.config));
-    options.extra_extensions = vec![GUIDES.into(), INDENTS.into(), GENERIC.into()];
+    options.extra_extensions = vec![GUIDES.into(), GENERIC.into()];
     let mut ide = Ide::new(options);
     ide.open_workspace(&f.work).unwrap();
     ide
@@ -382,19 +362,20 @@ fn bound_colours_are_appearance_overrides_and_reset_all_is_scoped() {
     let field = view.field("colours").unwrap();
     assert_eq!(field.source, SettingLayer::User);
     assert_eq!(field.preview, colours);
-    assert_eq!(
-        view.field("first").unwrap().value,
-        SettingData::Text("#000001".into())
-    );
-    // Resetting the single colour removes only its override; the theme's
-    // colour is never copied in.
+    // Resetting the sequence removes its overrides; the theme's colours
+    // are never copied in.
     assert!(
-        ide.reset_extension_setting("sorite.rainbow-indents", "first", SettingLayer::User)
+        ide.reset_extension_setting("sorite.rainbow-indents", "colours", SettingLayer::User)
             .unwrap()
     );
-    let overrides = &ide.settings().appearance.overrides.colours;
-    assert_eq!(overrides.len(), 5);
-    assert!(!overrides.contains_key("editor.indentNesting.1"));
+    assert!(ide.settings().appearance.overrides.colours.is_empty());
+    ide.set_extension_setting(
+        "sorite.rainbow-indents",
+        "colours",
+        SettingLayer::User,
+        SettingData::List(colours.clone()),
+    )
+    .unwrap();
 
     // Reset all removes this extension's values (including values of
     // settings it no longer declares) and its roles, nothing else.
