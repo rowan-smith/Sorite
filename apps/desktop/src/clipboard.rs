@@ -126,6 +126,8 @@ mod tests {
         assert_eq!(p.wants("abc"), on);
         assert!(!p.wants(""));
         assert!(!p.wants(&"x".repeat(MAX_PRIMARY_BYTES + 1)));
+        // Only Linux has the other fields; elsewhere the update is needless.
+        #[cfg_attr(not(target_os = "linux"), allow(clippy::needless_update))]
         let mut p = Primary {
             last: "abc".into(),
             ..Primary::default()
