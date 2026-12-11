@@ -54,6 +54,9 @@ CONDITIONS = [
 ]
 # The WebView matrix's workloads that measure only its page or bridge.
 WEB_ONLY = {"lifecycle", "ipc"}
+# Workloads only the native app has (UI-001: the frozen WebView workbench
+# gains no new workloads); their WebView figures are recorded as missing.
+NATIVE_ONLY = {"panels", "search"}
 
 
 def sh(*cmd: str, timeout: float = 20) -> str | None:
@@ -344,7 +347,7 @@ def workloads(apps: dict, names: list[str], runs: int, fake_lsp: str | None, tmp
     rows = []
     for name in names:
         for kind, binary in apps.items():
-            if kind == "native" and name in WEB_ONLY:
+            if (kind == "native" and name in WEB_ONLY) or (kind == "web" and name in NATIVE_ONLY):
                 continue
             # The driver knows the native app by its old label, "egui".
             frontend = "egui" if kind == "native" else "web"

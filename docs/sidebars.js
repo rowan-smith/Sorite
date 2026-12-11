@@ -116,6 +116,8 @@ module.exports = {
         'roadmap/phase-4h',
         'roadmap/phase-5',
         'roadmap/unified-ui',
+        'roadmap/unified-ui-inventory',
+        'roadmap/unified-ui-validation',
         'roadmap/language-compatibility',
         'roadmap/differentiation',
         'roadmap/frontend-architecture-review',
