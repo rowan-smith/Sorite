@@ -26,6 +26,7 @@ pub mod inspections;
 pub mod invalidations;
 pub mod keybindings;
 pub mod metrics;
+pub mod output;
 pub mod pool;
 pub mod presentation;
 pub mod profile;
