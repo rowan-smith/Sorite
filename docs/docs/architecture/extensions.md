@@ -142,6 +142,23 @@ description = "How markers are found"
 scope = "workspace"                 # user | workspace | language
 value = { enum = { default = "fast", values = ["fast", "exact"], labels = ["Fast", "Exact"] } }
 # or bool / integer (min, max) / string (max_length) / list (max_items, max_length)
+
+[[contributes.setting_groups]]      # format 5: titled, ordered groups
+id = "guides"
+title = "Guides"
+order = 1
+
+[[contributes.settings]]
+id = "opacity"
+title = "Band opacity"
+group = "guides"                    # format 5
+order = 2                           # format 5: within the group
+scopes = ["workspace", "language"]  # format 5: instead of `scope`
+visible_when = { setting = "mode", equals = "exact" }  # format 5: one equality
+value = { integer = { default = 40, min = 10, max = 100, step = 10, slider = true } }
+# format 5 also: list { ..., reorderable = true }, colour { default = "#rrggbb" },
+# colour_sequence { default = [2 to 12 colours] }, and colour or colour_sequence
+# with `role` bound to appearance roles the extension owns (user scope only)
 ```
 
 | Field | Rules |
@@ -150,7 +167,7 @@ value = { enum = { default = "fast", values = ["fast", "exact"], labels = ["Fast
 | `permissions` | Names from the [permissions table](./platform/extension-platform.md#permissions): `workspace.read`, `process.launch:<tool>`, `network:<host>`, … Each needs a reason of 1 to 200 bytes. `ui.customView` is reserved |
 | `requires` | Up to 16; a plain id, or `{ id, version }` with a semver range |
 | Language `icon` | `badge`: 1 to 3 visible characters (no spaces, control or invisible characters), such as `RS`, `C#`, `M↓`. `tone`: `green`, `blue`, `yellow`, `orange`, `purple`, `red`, `teal` or `muted`, a role the theme colours, never a colour. Read as `LanguageDefinition::icon` (`ide.languages().detect(path).icon`); without one, frontends draw a generic icon. Supporting formats (JSON, YAML, TOML, Markdown, Git files) have built-in icons |
-| Settings | Integer ranges must hold the default; enumerations have 1 to 64 distinct values with optional labels; lists bound items and length. A settings view is generated from them (`ide_extensions::setting_fields`) |
+| Settings | Integer ranges must hold the default and a `step` must fit them; enumerations have 1 to 64 distinct values with optional labels; lists bound items and length; colours are `#rrggbb` or `#rrggbbaa`, sequences 2 to 12. Groups must exist, `visible_when` names another setting of the extension with a value of its type, role-bound colours bind only roles the extension owns and are user scope. Text settings that name credentials are refused. Values, scopes, reset and the settings view: [extension settings](./platform/extension-management.md#extension-settings) |
 
 Formats 1 to 3 are upgraded in memory: `engine` becomes `host.api`, no permissions, `onStartup` activation (how they behaved before). Using a field in a format older than the one that introduced it is an error, and formats 4 and 5 refuse `engine`. Formats 1 to 4 have no discovery metadata; EM-003 derives their categories from what they contribute.
 

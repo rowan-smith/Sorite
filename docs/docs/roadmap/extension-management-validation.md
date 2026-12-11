@@ -204,3 +204,36 @@ The package asked for the WebView list to send the query through the bridge. The
   - `cargo test -p ide-extensions` passes in full: lib 35, metadata 10, query 7, registry 12, view 4, fuzz 1.
   - `cargo test -p ide-core --test extensions` passes.
   - `cargo clippy -p ide-extensions -p ide-core --all-targets -D warnings`, `cargo fmt --check` and `selection.py check-tiers` pass, as does the docs build.
+
+## EM-004A — Extension settings model
+
+**Result:** done in the shared model and the host; the frontends draw it from EM-005. Design: [Extension management, extension settings](../architecture/platform/extension-management.md#extension-settings) and [ADR 0074](../adr/0074-declarative-extension-settings.md).
+
+### What was built
+
+- **Format 5 declarations** (`ide-extensions` manifest): setting groups with order, `group`, `order`, `visible_when` (one equality with a setting of the same extension that is always shown), `scopes`, integer `step` and `slider`, reorderable lists, `colour` and `colour_sequence`. Formats 1 to 4 refuse every one of them. The extension schema has the same additions and gates.
+- **Role ownership in the host.** `ide_contracts::colour_roles` lists the role sequences and their owners (`editor.bracketNesting` for `sorite.rainbow-brackets`, `editor.indentNesting` for `sorite.rainbow-indents`, six roles each, dark and light fallbacks). Bound colour settings take their length from the sequence, are user scope only, and cannot name `safety.*`.
+- **Credential refusal.** Text and list settings whose id or title names a password, passphrase, secret, token, API key, access key, private key or credential are refused, with a message pointing to the credential store.
+- **Values and resolution** (`ide_extensions::settings`): `ExtensionSettingValues` (user, per language, per workspace identity, per workspace and language; bounded at 256 values per layer, 64 workspaces or languages, 512 extensions), `validate` with typed `SettingError` messages, `effective` with the source layer, and `ExtensionSettingsView` with groups in order, search, visibility, writable and stored layers, notes and colour previews.
+- **Host** (`ide-core/src/extension_settings.rs`, methods on `Ide`, no field and no state): the view, the provider read API, set, reset one and reset all. Writes save a changed copy atomically before replacing the running settings. `[extensions."<id>"]` and `[appearance.overrides.colours]` are new tables in `settings.toml`, and the settings schema covers both.
+- **Invalidation** `ExtensionSettings { extension, keys }` (vocabulary 1.6) names only the changed setting ids (an empty list past 32 keys means all). Role-bound writes also mark `Appearance { slot: None }`.
+- **Aliases.** Values stored under an old extension id are read for the new id and moved to it on the next write.
+- **The cog.** `has_settings` stays "declares at least one setting". Because a `visible_when` target must itself be unconditional, an extension with settings always has a visible one.
+
+### Not covered here, and where it is
+
+- No provider reads extension settings yet, so "a provider re-reads only the changed keys" is shown only by the invalidation carrying those keys. The rainbow providers in EM-005B are the first readers and get that test.
+- Themes do not define the nesting roles yet (EM-005A), so bound colours use the fallbacks. The resolution takes theme colours from the context, so EM-005A only has to supply them.
+- The role-bound write is tested through the host with test manifests named after the rainbow extensions (`IdeOptions::extra_extensions`). The real bundled extensions arrive in EM-005B.
+
+### Tests
+
+- `ide-extensions` `tests/settings.rs` (9 tests): format 4 against 5 gates; 15 bad declarations with their messages; ownership and user scope of bound colours; typed value errors; scope precedence (workspace language, workspace, language, user, default) and undeclared scopes; upgrades (out-of-range and retyped values ignored with a note, removed settings listed and kept); group and field order, search over titles, descriptions and ids, `visible_when` following the effective value; bound colours from overrides, theme and fallbacks for a disabled extension; store bounds and a TOML round trip.
+- `ide-contracts` `colour_roles` unit test. `ide-schemas` `real_files`: `format_5_settings_validate_in_format_5_only`. The fuzz dictionary has the new value types.
+- `ide-core` `tests/extension_settings.rs` (9 tests): a disabled extension read, written and reset with no activation and no `Extensions` invalidation; refused writes leave the file and the marks unchanged; a failed save (the settings path is a directory) changes neither the file nor the running state; a written value survives a restart (a crash after the write); two sessions writing leave one complete file; bound colours write and reset only appearance overrides, user scope only; reset all removes only that extension's values and roles; `safety.*` and unknown roles are refused in `set_appearance`; old-id values are read and moved; an out-of-range stored value is ignored with a note and the file is left alone.
+- Commands, with these results:
+  - `cargo test -p ide-extensions` and `cargo test -p ide-contracts` pass in full.
+  - `cargo test -p ide-schemas --test real_files` passes.
+  - `cargo test -p ide-core` for `extension_settings`, `appearance`, `supporting_files`, `extensions`, `contracts`, `session`, `languages`, `subsystems` and `capabilities` passes.
+  - `cargo check --workspace --all-targets`, `cargo clippy` with `-D warnings` on the four changed crates, `cargo fmt --check`, `selection.py check-tiers`, the `tools/ci` unit tests and the docs build pass.
+  - The WebView workspaces were not built locally. They use no new type, and push CI builds them.

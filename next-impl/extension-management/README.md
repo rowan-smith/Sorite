@@ -31,7 +31,6 @@
 
 ## Order
 
-- 004A — Extension settings model (`004A-extension-settings-model.md`)
 - 005 — Native Extensions view (amendment to NF-022) (`005-native-extensions-view.md`)
 - 005A — Decoration provider contract version 2 and nesting colour roles (`005A-decoration-contract-v2.md`)
 - 005B — Bundled extensions Rainbow Brackets and Rainbow Indents (`005B-rainbow-extensions.md`)
