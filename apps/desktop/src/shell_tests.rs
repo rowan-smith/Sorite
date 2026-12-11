@@ -1115,10 +1115,19 @@ fn keyboard_shortcuts_edit_the_key_map() {
     let mut h = opened(&ws);
     command(&mut h, "app.keyboardShortcuts");
     frames(&mut h, 2);
-    type_text(&mut h, "ctrl+f5");
+    // The default chord as this platform's key map has it (Ctrl+F5; ⌘F5
+    // on macOS).
+    let chord = h
+        .state()
+        .keymap
+        .current()
+        .chord_for("run.start")
+        .map(|k| k.to_string())
+        .unwrap();
+    type_text(&mut h, &chord.to_lowercase());
     frames(&mut h, 2);
     // The control names the chord as the key map stores it.
-    h.get_by_label("Run (Run): Ctrl+F5").click();
+    h.get_by_label(&format!("Run (Run): {chord}")).click();
     frames(&mut h, 2);
     press(&mut h, Modifiers::COMMAND | Modifiers::ALT, Key::F6);
     frames(&mut h, 3);
