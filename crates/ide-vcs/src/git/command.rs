@@ -68,7 +68,20 @@ pub fn hardening_args(filters: &[String]) -> Vec<OsString> {
 
 /// A location that holds no hooks.
 /// Toolchain variables passed to consented operations (their hooks).
-const HOOK_TOOLCHAIN_PREFIXES: &[&str] = &["CARGO_", "RUSTUP_", "RUST", "DOTNET_", "NUGET_"];
+/// Toolchain variables hooks keep (they often run a build tool): the
+/// ecosystems' own, which the generic allowlist no longer carries.
+const HOOK_TOOLCHAIN_PREFIXES: &[&str] = &[
+    "CARGO_",
+    "RUSTUP_",
+    "RUST",
+    "DOTNET_",
+    "NUGET_",
+    "JAVA_HOME",
+    "VIRTUAL_ENV",
+    "CONDA_PREFIX",
+    "GOPATH",
+    "GOROOT",
+];
 
 fn empty_hooks_path() -> String {
     if cfg!(windows) {

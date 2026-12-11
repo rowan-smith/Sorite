@@ -53,6 +53,8 @@ capabilities
 # Registry: views, activities, status items and settings sections (PF-010, ADR 0051).
 # Read-only data the frontends lay out; no background work, so not a subsystem.
 presentation
+# Subsystem: output channels, notices and language-server logs (PF-011).
+output
 waker
 syntax
 supporting

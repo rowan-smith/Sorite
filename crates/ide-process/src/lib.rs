@@ -30,8 +30,9 @@ mod output;
 mod platform;
 pub mod session;
 mod stats;
+pub mod supervision;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 use std::process::{ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
@@ -40,8 +41,10 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
+pub use ide_contracts::wire::ExecutionTarget;
 pub use output::redact;
 pub use stats::{LaunchStats, ProviderCounts, launch_stats};
+pub use supervision::{Decision, ServicePolicy, Stop, Supervision};
 
 /// Who a process belongs to, for status, logs and clean-up.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -114,6 +117,10 @@ pub struct ProcessSpec {
     /// Kill the tree if it is still running after this long.
     pub deadline: Option<Duration>,
     pub owner: Owner,
+    /// Where the process runs. Only [`ExecutionTarget::Local`] can be
+    /// launched: there is no remote transport (PF-011); any other target
+    /// is refused with [`SpawnError::Target`], never run here instead.
+    pub target: ExecutionTarget,
 }
 
 impl ProcessSpec {
@@ -132,6 +139,7 @@ impl ProcessSpec {
             max_line_bytes: 4096,
             deadline: None,
             owner,
+            target: ExecutionTarget::Local,
         }
     }
 
@@ -151,6 +159,27 @@ impl ProcessSpec {
     }
 }
 
+/// Synthetic targets whose processes run on this machine (tests only).
+static EMULATED: Mutex<Vec<ExecutionTarget>> = Mutex::new(Vec::new());
+
+/// Run processes of `target` on this machine. Only for the synthetic test
+/// target (ide-core's `testing` feature), which stands in for a remote one
+/// that has no transport yet; nothing a workspace contains can call it.
+pub fn emulate_target_locally(target: ExecutionTarget) {
+    let mut emulated = EMULATED.lock().unwrap_or_else(|e| e.into_inner());
+    if !emulated.contains(&target) {
+        emulated.push(target);
+    }
+}
+
+fn launchable(target: &ExecutionTarget) -> bool {
+    *target == ExecutionTarget::Local
+        || EMULATED
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(target)
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum SpawnError {
     #[error("`{program}` was not found")]
@@ -165,6 +194,12 @@ pub enum SpawnError {
     Containment { program: String, message: String },
     #[error("the supervisor is shutting down")]
     ShuttingDown,
+    /// The spec names a target this build cannot launch on.
+    #[error("`{program}` cannot run on {target:?}: no transport for that target")]
+    Target {
+        program: String,
+        target: ExecutionTarget,
+    },
 }
 
 /// Why a process ended.
@@ -212,7 +247,7 @@ struct Shared {
     state: Mutex<State>,
     changed: Condvar,
     tree: platform::Tree,
-    stderr: Arc<Mutex<VecDeque<String>>>,
+    stderr: Arc<Mutex<output::Tail>>,
     waker: Option<Waker>,
 }
 
@@ -286,6 +321,12 @@ impl Supervisor {
             return Err(SpawnError::ShuttingDown);
         }
         let program = spec.program.display().to_string();
+        if !launchable(&spec.target) {
+            return Err(SpawnError::Target {
+                program,
+                target: spec.target,
+            });
+        }
         #[cfg(windows)]
         let resolved = {
             let path_var = spec
@@ -350,7 +391,7 @@ impl Supervisor {
         let stdin = child.stdin.take();
         let mut stdout = child.stdout.take();
         let mut stderr = child.stderr.take();
-        let stderr_tail = Arc::new(Mutex::new(VecDeque::new()));
+        let stderr_tail = Arc::new(Mutex::new(output::Tail::default()));
         let shared = Arc::new(Shared {
             pid: child.id(),
             owner: spec.owner.clone(),
@@ -421,7 +462,7 @@ impl Supervisor {
                     }
                 }
                 let (stdout, stdout_truncated) = std::mem::take(&mut *lock(&capture));
-                let stderr_tail = lock(&shared.stderr).iter().cloned().collect();
+                let stderr_tail = lock(&shared.stderr).lines.iter().cloned().collect();
                 // Leave the registry before publishing the report, so anyone
                 // who has seen the report also sees the process as gone.
                 lock(&registry).live.remove(&id);
@@ -637,7 +678,14 @@ impl ProcessHandle {
 
     /// Redacted stderr tail so far.
     pub fn stderr_tail(&self) -> Vec<String> {
-        lock(&self.shared.stderr).iter().cloned().collect()
+        lock(&self.shared.stderr).lines.iter().cloned().collect()
+    }
+
+    /// Redacted stderr lines after the first `seen` the process wrote, and
+    /// the new count to pass next time. Lines that already left the tail
+    /// are not returned.
+    pub fn stderr_since(&self, seen: u64) -> (Vec<String>, u64) {
+        lock(&self.shared.stderr).since(seen)
     }
 
     /// A read-only view for background threads that need to wait for the

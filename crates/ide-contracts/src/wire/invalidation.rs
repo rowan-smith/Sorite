@@ -1,6 +1,13 @@
 use serde::{Deserialize, Serialize};
 
-use super::{DocumentId, ExecutionTarget, RootId};
+use super::{ContractVersion, DocumentId, ExecutionTarget, RootId};
+
+/// Version of the invalidation vocabulary. 1.1 added `Toolchains`,
+/// `Output` and `RegistryKind::OutputChannels` (PF-011).
+pub const INVALIDATION_VERSION: ContractVersion = ContractVersion::new(1, 1);
+
+/// Longest output channel id an `Output` value carries.
+pub const MAX_CHANNEL_ID: usize = 128;
 
 /// Something changed; consumers fetch it again. Closed, coarse and
 /// content-free: an invalidation names what changed, never what it now
@@ -59,6 +66,13 @@ pub enum Invalidation {
     Target {
         target: ExecutionTarget,
     },
+    /// Discovered or managed toolchains, overrides or the tools resolved
+    /// from them changed (since 1.1).
+    Toolchains,
+    /// New lines in one output channel (since 1.1).
+    Output {
+        channel: String,
+    },
 }
 
 /// Which registry changed.
@@ -70,4 +84,6 @@ pub enum RegistryKind {
     Providers,
     Capabilities,
     Presentation,
+    /// An output channel appeared or went away (since 1.1).
+    OutputChannels,
 }

@@ -287,3 +287,104 @@ fn a_disconnection_interrupts_work_in_flight_and_its_late_reply_is_dropped() {
     assert!(f.dirty());
     assert_eq!(f.text(), "xone\n");
 }
+
+fn fake_server() -> PathBuf {
+    let exe = std::env::current_exe().unwrap();
+    let dir = exe.parent().unwrap().parent().unwrap();
+    let path = dir.join(format!("ide-fake-lsp{}", std::env::consts::EXE_SUFFIX));
+    if !path.exists() {
+        let status = std::process::Command::new(env!("CARGO"))
+            .args(["build", "-p", "ide-languages", "--bin", "ide-fake-lsp"])
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+    path
+}
+
+/// PF-011: a language server of a root on a target is keyed by that
+/// target; while the target is away it is unavailable and never restarted
+/// in a loop, and it starts again when the target is back.
+#[test]
+fn language_servers_follow_their_target_without_restart_loops() {
+    use ide_core::SemanticStatus;
+    use ide_core::languages::LanguageId;
+    use ide_core::languages::lsp::{ServerConfig, ServiceState};
+
+    let dir = tempfile::tempdir().unwrap();
+    let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
+    let root = base.join("ws");
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("src/main.rs"), "fn main() {}\n").unwrap();
+    let mut options = IdeOptions::new(ConfigPaths::at(base.join("config")));
+    options.server_overrides = vec![(
+        LanguageId::new("rust"),
+        Some(ServerConfig {
+            id: "rust-analyzer".into(),
+            command: fake_server(),
+            args: Vec::new(),
+            settings: None,
+            inherit_env: Vec::new(),
+            runtimes: Vec::new(),
+            env: Vec::new(),
+        }),
+    )];
+    let mut ide = Ide::new(options);
+    ide.open_workspace(&root).unwrap();
+    ide.set_workspace_trust(true).unwrap();
+    ide.wait_for_background(Duration::from_secs(5));
+    ide.poll(Instant::now());
+    let id = ide.workspace().unwrap().id();
+    let remote = TestTarget::attach(&mut ide, id, "box");
+    let doc = ide.open_file(&root.join("src/main.rs")).unwrap();
+    let state = |ide: &Ide| match ide.language_status(doc).semantic {
+        SemanticStatus::Service { state, .. } => Some(state),
+        _ => None,
+    };
+    let wait = |ide: &mut Ide, what: &str, done: &dyn Fn(&Ide) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !done(ide) {
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for {what}: {:?}",
+                state(ide)
+            );
+            ide.poll(Instant::now());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    wait(&mut ide, "running", &|ide| {
+        state(ide) == Some(ServiceState::Running)
+    });
+    let status = ide.service_statuses();
+    assert_eq!(status.len(), 1);
+    assert_eq!(&status[0].key.target, remote.target());
+    let spawned = ide.services_spawned();
+
+    remote.disconnect(&mut ide);
+    wait(&mut ide, "unavailable", &|ide| {
+        matches!(state(ide), Some(ServiceState::Failed { .. }))
+    });
+    // Well past every restart backoff: nothing is started while away.
+    let end = Instant::now() + Duration::from_millis(300);
+    let mut later = Instant::now();
+    while Instant::now() < end {
+        later += Duration::from_secs(30);
+        ide.poll(later);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+        ide.services_spawned(),
+        spawned,
+        "no restart while disconnected"
+    );
+    assert!(
+        matches!(state(&ide), Some(ServiceState::Failed { message }) if message.contains("target"))
+    );
+
+    remote.reconnect(&mut ide);
+    wait(&mut ide, "running again", &|ide| {
+        state(ide) == Some(ServiceState::Running)
+    });
+    assert_eq!(ide.services_spawned(), spawned + 1);
+}

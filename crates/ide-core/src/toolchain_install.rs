@@ -340,6 +340,7 @@ impl Ide {
         ide_toolchains::install::store::write_text(&self.managed.consent_path, &text)
             .map_err(|e| format!("{}: {e}", self.managed.consent_path.display()))?;
         self.managed.version += 1;
+        self.mark(crate::invalidations::Invalidation::Toolchains);
         Ok(())
     }
 
@@ -458,6 +459,7 @@ impl Ide {
             cancel,
         });
         self.managed.version += 1;
+        self.mark(crate::invalidations::Invalidation::Toolchains);
         Ok(id)
     }
 
@@ -492,6 +494,7 @@ impl Ide {
         }
         if changed {
             self.managed.version += 1;
+            self.mark(crate::invalidations::Invalidation::Toolchains);
         }
         if finished {
             self.toolchains_refresh();
