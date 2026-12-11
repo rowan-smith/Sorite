@@ -292,3 +292,42 @@ The package asked for the WebView list to send the query through the bridge. The
   - `cargo clippy -D warnings` passes on the changed crates, and on `ide-core` with `--no-default-features`.
   - `cargo fmt --check`, `selection.py check-tiers`, the `tools/ci` unit tests and the docs build pass.
 - Advisory, not measured here: visible-range time on a 900 KB file. EM-005B measures it with the real providers, with neither, either and both rainbow extensions enabled (ADR 0073 clarification 7).
+
+## EM-005B — Rainbow Brackets and Rainbow Indents
+
+**Result:** done in the core and the provider crate. Native rendering of the computed kinds, retiring `rainbow_spans` and the appearance settings page are the native frontend thread's (NF package in progress, NF-023). User guide: [editor appearance extensions](../guides/editor.md).
+
+### What was built
+
+- **Manifests** `extensions/rainbow-brackets` and `extensions/rainbow-indents`: format 5, author Sorite (organisation), category `editor`, tags `editor` and `appearance`, one `sorite.decorations` version 2 binding each. Data only.
+- **Off by default, independent.** A host table (`config::DEFAULT_DISABLED_EXTENSIONS`) starts both disabled. Turning one on is stored in the new `enabled_extensions`; turning it off in `disabled_extensions`. Neither depends on the other.
+- **Providers** in `ide-editor-decorations`:
+  - `brackets`: lexical rules per language, a stack of open bracket kinds (at most 254, then unresolved), pair toggles (state settings) and unmatched closing brackets as `Error`.
+  - `indents`: visual columns (tabs to the language's tab size), guides at the enclosing lines' columns (at most 128 levels), line or band style and band opacity.
+- **Active scope** (off by default): the host marks the innermost guide run through the caret's line, over scanned lines within 512 lines of the caret, and marks `Decorations { doc }` on caret moves only while a provider asks for it.
+- **Migration.** `Settings::migrate_legacy`: a legacy `editor.rainbow_brackets = true` enables Rainbow Brackets only when neither list names it. It runs in memory at start, is idempotent, and never overrides a choice. The old key is `skip_serializing` and reads as the extension's enablement, which also gates the WebView's TypeScript copy (the documented transitional exception, removed at NF-028).
+- **Previews.** `Ide::decoration_preview(extension)` decorates the provider's fixed sample with the extension's settings, also while disabled, without activating it.
+- **Core changes found by measuring.** Setting reads are memoised per request (a provider asks per line; the first measurement was 2 ms per request for brackets, now about 0.2 ms). Filling is capped at about 2 ms a turn as well as 8 192 lines, keeping the state at each gap's end.
+
+### Measurements (advisory)
+
+`AXIOM_DECORATIONS_ONLY=<config> axiom-perf --decorations --iterations 5`, release build, one process per configuration, Linux container, 4 CPUs, kernel 6.18. A 900 KB Rust file of 37 329 lines; a view is 60 lines. "neither" is the EM-001 state (no rainbow extension).
+
+| | neither | brackets | indents | both |
+|---|---|---|---|---|
+| visible-range request while scrolling, median / p95 ms | 0.034 / 0.060 | 0.226 / 0.391 | 0.151 / 0.230 | 0.335 / 0.512 |
+| owner turn while scrolling, max ms | 0.03 | 2.18 | 0.03 | 0.04 |
+| jump to the end with nothing cached, until drawn, median ms | 0.06 | 32.7 | 20.9 | 35.3 |
+| edit above the view, then its request, median ms | 0.049 | 0.287 | 0.205 | 0.318 |
+| PSS after scrolling, MiB | 60.7 | 60.7 | 61.0 | 61.2 |
+| checkpoints kept | 0 | 74 | 74 | 89 |
+
+The jump is spread over owner turns of at most about 2 ms each. A first run without waiting for the syntax parse showed +30 MiB in one configuration; massif attributed it to the tree-sitter parse of the file landing in that sample, so the workload now waits for the parse first.
+
+### Tests
+
+- `ide-editor-decorations` unit tests (12): lexical rules (comments, nested comments, strings across lines, Rust characters, lifetimes and raw strings, C# verbatim strings, C++ digit separators), bracket depth across lines, unmatched and recovery, pair toggles, too deep is unresolved; guides for spaces, tabs and mixed indentation, irregular indentation, blank lines, too deep.
+- `ide-core` `tests/rainbow.rs` (6): bundled and off by default with no work while off; independence, and disabling one drops only its provider and cache with one mark; visual columns, the active run following the caret, an edit before the guides; settings reaching the providers without a restart (a state setting drops only that cache); previews while disabled; the migration (legacy true enables once, twice changes nothing, either explicit preference wins, a later choice survives a restart, the old key is never written).
+- Updated: `tests/extensions.rs` (bundled count, both listed as disabled), `tests/extension_settings.rs` (uses the bundled Rainbow Indents manifest), `tests/decorations.rs` (more fill turns, now bounded by time too), `ide-extensions` `query.rs` and `view.rs` counts.
+- Commands: `cargo test -p ide-core --lib --tests` (all pass), `cargo test` for `ide-extensions`, `ide-schemas`, `ide-contracts` and `ide-editor-decorations`, `cargo clippy -D warnings` on the changed crates and `axiom-perf`, `cargo fmt --check`, `selection.py check-tiers`, the `tools/ci` unit tests and the docs build.
+- Not done here: native drawing (native frontend thread); the WebView was not changed beyond the alias, so its TypeScript copy draws as before when the extension is on. Physical hardware and macOS and Windows runs come from CI.

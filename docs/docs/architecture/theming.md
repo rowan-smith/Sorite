@@ -48,10 +48,19 @@ Today the providers are extension pattern rules (`sorite.decorations` 1), LSP di
 | `Error` | the range's text in the theme's error colour (an unmatched bracket) |
 | `Guide { column, level, role, active, style, opacity }` | an indentation guide segment, `line` or `band`, 10 to 100 % opacity |
 
-The core's decorations subsystem keeps the scan state every 256 lines per document and provider. A request scans at most a checkpoint gap plus the visible lines. An edit keeps the checkpoints before it and drops the rest. When no checkpoint is near the visible lines, the provider's decorations are **left out**, and the next owner turns fill checkpoints 8 192 lines at a time and mark `Invalidation::Decorations { doc }` when they can be drawn. A line the provider cannot resolve (too deep, an over-long line) ends its decorations there. At most 128 document and provider caches are kept, 4 096 checkpoints each; the least recently used is dropped. A provider and its caches exist only while its extension is active.
+The core's decorations subsystem keeps the scan state every 256 lines per document and provider. A request scans at most a checkpoint gap plus the visible lines. An edit keeps the checkpoints before it and drops the rest. When no checkpoint is near the visible lines, the provider's decorations are **left out**, and the next owner turns fill checkpoints, at most 8 192 lines and about 2 ms a turn, and mark `Invalidation::Decorations { doc }` when they can be drawn. A line the provider cannot resolve (too deep, an over-long line) ends its decorations there. At most 128 document and provider caches are kept, 4 096 checkpoints each; the least recently used is dropped. A provider and its caches exist only while its extension is active.
 
 :::note[Text, not syntax spans]
 Providers scan the text with their own lexical rules. Syntax highlighting is computed for a window around the view and arrives asynchronously, so checkpoints built on it would not be a pure function of the text.
 :::
+
+**Bundled providers.** `ide-editor-decorations` has two, each bound by its own bundled extension, both off by default ([guide](../guides/editor.md)):
+
+| Provider | State per checkpoint | Unresolved when |
+|---|---|---|
+| `sorite.rainbow-brackets/brackets` | lexical mode (comment, string, raw string) and the stack of open bracket kinds | more than 254 brackets open |
+| `sorite.rainbow-indents/indents` | the indentation columns of the enclosing lines | more than 128 levels, or a column past 65 535 |
+
+A provider that answers `marks_active` (Rainbow Indents, when its `active_scope` setting is on) has the host mark the innermost guide run through the caret's line as active. The host follows the run only over lines it scanned, at most 512 lines (`ACTIVE_REACH`) from the caret, so a run is never extended by guessing; a caret move marks `Invalidation::Decorations { doc }`. `Ide::decoration_preview(extension)` decorates the provider's fixed sample with the extension's current settings, without activating it.
 
 **Nesting roles.** Colours are theme roles in role sequences (`ide_contracts::colour_roles`): `editor.bracketNesting.1` to `.6` and `editor.indentNesting.1` to `.6`. Every bundled theme defines all twelve. `Ide::colour_role(role)` resolves a role: the user's override in `[appearance.overrides.colours]`, then the active theme, then the sequence's light or dark fallback. Only roles in the table can be overridden, never `safety.*`. No high-contrast colour theme is bundled yet; the high-contrast appearance switch affects icons only.

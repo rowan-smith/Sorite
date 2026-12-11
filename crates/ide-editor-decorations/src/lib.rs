@@ -16,9 +16,13 @@ use std::sync::Arc;
 
 pub use ide_contracts::decorations::ScanProvider;
 
+pub mod brackets;
+pub mod indents;
+mod lexical;
+
 /// Every provider compiled into this build.
 pub fn providers() -> Vec<Arc<dyn ScanProvider>> {
-    Vec::new()
+    vec![Arc::new(brackets::Brackets), Arc::new(indents::Indents)]
 }
 
 #[cfg(test)]

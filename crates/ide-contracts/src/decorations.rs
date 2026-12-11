@@ -21,6 +21,8 @@ pub const DECORATIONS_VERSION: u32 = 2;
 pub const MAX_STATE_BYTES: usize = 256;
 /// Most decorations one line may produce.
 pub const MAX_PER_LINE: usize = 256;
+/// Lines either side of the caret the host follows an active guide run.
+pub const ACTIVE_REACH: usize = 512;
 
 /// One colour role of a role sequence: `editor.bracketNesting.3`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -195,6 +197,21 @@ pub trait ScanProvider: Send + Sync + std::fmt::Debug {
     /// output.
     fn state_settings(&self) -> &[&str] {
         &[]
+    }
+
+    /// Whether the host marks the active guide run (ADR 0073 active
+    /// scope). The guides a provider emits form vertical runs at one
+    /// column; with this on, the host marks the innermost run through the
+    /// caret's line as `active`, within [`ACTIVE_REACH`] lines of the
+    /// caret, and marks none when the run cannot be followed that far.
+    fn marks_active(&self, _cx: &ScanContext) -> bool {
+        false
+    }
+
+    /// A fixed sample `(language, text)` the host decorates for settings
+    /// previews, also while the extension is disabled.
+    fn preview(&self) -> Option<(&'static str, &'static str)> {
+        None
     }
 
     /// The state at the start of the document.

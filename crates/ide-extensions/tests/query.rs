@@ -132,7 +132,7 @@ fn golden_queries() {
     assert_eq!(sorted(ids(&r, "@bundled @tag:languages")), LANGUAGES);
     assert_eq!(sorted(ids(&r, "@bundled @category:languages")), LANGUAGES);
     let sorite = ids(&r, "@author:Sorite");
-    assert_eq!(sorite.len(), 9, "{sorite:?}");
+    assert_eq!(sorite.len(), 11, "{sorite:?}");
     assert!(sorite.iter().all(|id| id.starts_with("sorite.")));
     assert_eq!(ids(&r, "@author:\"acme ltd\""), ["acme.midnight"]);
     let themes = ids(&r, "@category:languages @category:themes");
@@ -152,7 +152,7 @@ fn golden_queries() {
             "example.tools"
         ]
     );
-    assert_eq!(ids(&r, "@official").len(), 9);
+    assert_eq!(ids(&r, "@official").len(), 11);
     assert_eq!(ids(&r, "@verified"), Vec::<String>::new());
     assert_eq!(ids(&r, "@disabled"), ["acme.off"]);
     assert_eq!(ids(&r, "@incompatible"), ["acme.elsewhere"]);
@@ -172,8 +172,16 @@ fn golden_queries() {
     assert_eq!(ids(&r, "@tag:keymaps"), ["sorite.keymap-intellij"]);
     assert_eq!(ids(&r, "@category:keymaps"), ["sorite.keymap-intellij"]);
     assert_eq!(
-        ids(&r, "@category:editor @bundled"),
-        ["sorite.todo-highlights"]
+        sorted(ids(&r, "@category:editor @bundled")),
+        [
+            "sorite.rainbow-brackets",
+            "sorite.rainbow-indents",
+            "sorite.todo-highlights"
+        ]
+    );
+    assert_eq!(
+        sorted(ids(&r, "@tag:appearance")),
+        ["sorite.rainbow-brackets", "sorite.rainbow-indents"]
     );
 }
 

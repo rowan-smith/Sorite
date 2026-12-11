@@ -618,6 +618,11 @@ pub struct Settings {
     pub theme: Option<String>,
     pub font_size: f32,
     pub disabled_extensions: BTreeSet<String>,
+    /// Extensions the user turned on that are off by default
+    /// ([`DEFAULT_DISABLED_EXTENSIONS`]). Being listed here or in
+    /// `disabled_extensions` is an explicit preference.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub enabled_extensions: BTreeSet<String>,
     pub ai: Option<AiSettings>,
     pub editor: EditorSettings,
     /// Shortcut overrides: command id → key chord such as `"Ctrl+Shift+F"`.
@@ -798,6 +803,14 @@ impl Associations {
     }
 }
 
+/// The Rainbow Brackets extension, the successor of
+/// `editor.rainbow_brackets`.
+pub const RAINBOW_BRACKETS: &str = "sorite.rainbow-brackets";
+
+/// Bundled extensions that are off until the user enables them
+/// (ADR 0073: both rainbow extensions).
+pub const DEFAULT_DISABLED_EXTENSIONS: &[&str] = &[RAINBOW_BRACKETS, "sorite.rainbow-indents"];
+
 /// Typing conveniences; both default to on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -813,7 +826,11 @@ pub struct EditorSettings {
     /// Vertical guides at each indentation level (drawn by the WebView
     /// editor; the egui editor does not draw them yet).
     pub indent_guides: bool,
-    /// Brackets coloured by nesting depth (WebView editor only, as above).
+    /// Deprecated alias of the Rainbow Brackets extension's enablement
+    /// (ADR 0073). Read from older files to initialise that enablement
+    /// once ([`Settings::migrate_legacy`]), then kept equal to it by the
+    /// session for readers; never written.
+    #[serde(skip_serializing)]
     pub rainbow_brackets: bool,
     /// Format with the language server before saving (when it can).
     pub format_on_save: bool,
@@ -878,6 +895,7 @@ impl Default for Settings {
             theme: None,
             font_size: 14.0,
             disabled_extensions: BTreeSet::new(),
+            enabled_extensions: BTreeSet::new(),
             ai: None,
             editor: EditorSettings::default(),
             keybindings: BTreeMap::new(),
@@ -924,6 +942,36 @@ impl Settings {
             .color_theme
             .as_deref()
             .or(self.theme.as_deref())
+    }
+
+    /// Whether the user chose to enable or disable `id`.
+    pub fn has_extension_preference(&self, id: &str) -> bool {
+        self.enabled_extensions.contains(id) || self.disabled_extensions.contains(id)
+    }
+
+    /// The extensions that start disabled: the user's choices, and the
+    /// bundled extensions that are off by default unless enabled.
+    pub fn initially_disabled(&self) -> BTreeSet<String> {
+        let mut disabled = self.disabled_extensions.clone();
+        disabled.extend(
+            DEFAULT_DISABLED_EXTENSIONS
+                .iter()
+                .filter(|id| !self.enabled_extensions.contains(**id))
+                .map(|id| (*id).to_owned()),
+        );
+        disabled
+    }
+
+    /// Initialise enablement from deprecated settings: a legacy
+    /// `editor.rainbow_brackets = true` enables Rainbow Brackets only when
+    /// there is no explicit preference for it. Idempotent, and never
+    /// overrides a choice; whether it changed anything.
+    pub fn migrate_legacy(&mut self) -> bool {
+        if self.editor.rainbow_brackets && !self.has_extension_preference(RAINBOW_BRACKETS) {
+            self.enabled_extensions.insert(RAINBOW_BRACKETS.to_owned());
+            return true;
+        }
+        false
     }
 
     /// Load settings; a missing file yields defaults.

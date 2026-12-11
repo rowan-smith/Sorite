@@ -249,7 +249,8 @@ fn computed(ide: &Ide, doc: DocumentId, lines: std::ops::Range<usize>) -> Vec<(u
 
 /// Poll until `doc`'s decorations are marked drawable (bounded).
 fn fill(ide: &mut Ide, doc: DocumentId) -> usize {
-    for turn in 1..=64 {
+    // Turns are bounded by lines and by time, so a slow build needs more.
+    for turn in 1..=100_000 {
         ide.poll(Instant::now());
         let marked = ide.take_invalidations().iter().any(
             |i| matches!(i, Invalidation::Decorations { doc: Some(d) } if d.0 == doc_number(doc)),
@@ -355,6 +356,8 @@ fn an_edit_before_the_viewport_drops_later_checkpoints_only() {
     let window = 5_000..5_030;
     let _ = computed(&ide, doc, window.clone());
     fill(&mut ide, doc);
+    // Drawn after the mark, which records the checkpoints up to it.
+    assert!(!computed(&ide, doc, window.clone()).is_empty());
     let before = ide.decoration_caches()[0].2;
     assert!(before > 5_000 / CHECKPOINT_LINES);
     // Open a bracket on line 300: every depth after it changes.

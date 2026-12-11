@@ -284,7 +284,7 @@ fn the_extensions_view_is_built_on_request_and_follows_changes() {
     let mut ide = ide(&f);
     ide.open_workspace(&f.work).unwrap();
     let view = ide.extensions_view("@bundled");
-    assert_eq!(view.rows.len(), 9);
+    assert_eq!(view.rows.len(), ide_core::BUNDLED_EXTENSIONS.len());
     assert!(view.rows.iter().all(|r| r.trust == Trust::Bundled));
     let all = ide.extensions_view("");
     assert!(
@@ -299,10 +299,23 @@ fn the_extensions_view_is_built_on_request_and_follows_changes() {
     ide.set_extension_enabled("sorite.solarized", false)
         .unwrap();
     assert!(ide.take_invalidations().contains(&Invalidation::Extensions));
+    // The two rainbow extensions are off by default (ADR 0073).
     let disabled = ide.extensions_view("@disabled");
-    assert_eq!(disabled.rows.len(), 1);
-    assert_eq!(disabled.rows[0].id, "sorite.solarized");
-    assert_eq!(disabled.rows[0].status.status, Status::Disabled);
+    let ids: Vec<&str> = disabled.rows.iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "sorite.rainbow-brackets",
+            "sorite.rainbow-indents",
+            "sorite.solarized"
+        ]
+    );
+    assert!(
+        disabled
+            .rows
+            .iter()
+            .all(|r| r.status.status == Status::Disabled)
+    );
     let details = ide.extension_details("sorite.rust").unwrap();
     assert_eq!(details.license.as_deref(), Some("AGPL-3.0-or-later"));
     assert!(details.contributions.iter().any(|(k, _)| *k == "languages"));

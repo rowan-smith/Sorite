@@ -137,6 +137,8 @@ pub const BUNDLED_EXTENSIONS: &[&str] = &[
     include_str!("../../../extensions/java-language/extension.toml"),
     include_str!("../../../extensions/javascript-language/extension.toml"),
     include_str!("../../../extensions/cpp-language/extension.toml"),
+    include_str!("../../../extensions/rainbow-brackets/extension.toml"),
+    include_str!("../../../extensions/rainbow-indents/extension.toml"),
 ];
 
 /// Longest key chord text [`Ide::set_keybinding`] accepts.
@@ -613,10 +615,13 @@ impl Ide {
         let paths = options.config;
         let recovery = recovery::RecoveryState::new(paths.recovery(), options.recovery);
         let mut notices = Vec::new();
-        let settings = Settings::load(&paths.settings()).unwrap_or_else(|err| {
+        let mut settings = Settings::load(&paths.settings()).unwrap_or_else(|err| {
             notices.push(Notice::Error(format!("{err}; using default settings")));
             Settings::default()
         });
+        // In memory only: saved with the next change, and harmless to
+        // repeat until then.
+        settings.migrate_legacy();
         let (profiles, profile_errors) = Profile::load_all(&paths.profiles());
         notices.extend(
             profile_errors
@@ -659,7 +664,7 @@ impl Ide {
             }
         }
 
-        let mut disabled = settings.disabled_extensions.clone();
+        let mut disabled = settings.initially_disabled();
         disabled.extend(profile.extensions.disabled.iter().cloned());
         let (installs, installs_error) =
             ide_extensions::Installations::load(&paths.extension_installs());
@@ -1707,6 +1712,18 @@ impl Ide {
 
     fn caret_moved(&mut self, id: DocumentId) {
         self.semantics_caret_moved(id);
+        // The active guide run follows the caret.
+        let follows = self.documents.get(&id).is_some_and(|doc| {
+            let language = doc.language.as_str();
+            self.decorations.follows_caret(language, &|extension, key| {
+                self.decoration_setting(extension, key, language)
+            })
+        });
+        if follows {
+            self.mark(crate::invalidations::Invalidation::Decorations {
+                doc: Some(crate::invalidations::document(id)),
+            });
+        }
     }
 
     fn cancel_jobs(&mut self, matches: impl Fn(&PendingJob) -> bool) {
@@ -2363,7 +2380,34 @@ impl Ide {
             revision: doc.revision().0,
             language: doc.language.as_str(),
             tab_size: self.settings.formatting_for(doc.language.as_str()).tab_size,
+            caret_line: Some(
+                doc.text
+                    .char_to_line(doc.selection.head.min(doc.text.len_chars())),
+            ),
         }
+    }
+
+    /// A computed provider's decorations of its fixed settings sample,
+    /// with the extension's current settings: `(language, text,
+    /// decorations)`. Works while the extension is disabled and never
+    /// activates it; `None` for an extension without a previewable
+    /// provider.
+    pub fn decoration_preview(
+        &self,
+        extension: &str,
+    ) -> Option<(
+        &'static str,
+        &'static str,
+        Vec<ide_contracts::decorations::ComputedDecoration>,
+    )> {
+        let id = ide_extensions::aliases::resolve(extension).0;
+        let provider = self.decorations.preview_provider(&id)?;
+        let (language, text) = provider.preview()?;
+        let lookup = |key: &str| self.decoration_setting(&id, key, language);
+        let tab_size = self.settings.formatting_for(language).tab_size;
+        let found =
+            crate::decorations::preview(provider.as_ref(), language, text, tab_size, &lookup);
+        Some((language, text, found))
     }
 
     /// An extension setting as a decoration provider reads it, for the
@@ -3893,6 +3937,9 @@ impl Ide {
         if self.extensions.set_enabled(&id, enabled)? {
             if enabled {
                 self.settings.disabled_extensions.remove(&id);
+                if crate::config::DEFAULT_DISABLED_EXTENSIONS.contains(&id.as_str()) {
+                    self.settings.enabled_extensions.insert(id.clone());
+                }
                 if let Some(old) = self
                     .settings
                     .disabled_extensions
@@ -3903,6 +3950,7 @@ impl Ide {
                     self.settings.disabled_extensions.remove(&old);
                 }
             } else {
+                self.settings.enabled_extensions.remove(&id);
                 self.settings.disabled_extensions.insert(id.clone());
             }
             self.persist_settings();
@@ -3921,6 +3969,11 @@ impl Ide {
     /// the active extensions, then move open documents to their new
     /// languages and stop language work no active language owns.
     fn rebuild_contributions(&mut self) {
+        // The deprecated alias reads as the extension's enablement.
+        self.settings.editor.rainbow_brackets = self
+            .extensions
+            .get(crate::config::RAINBOW_BRACKETS)
+            .is_some_and(ide_extensions::ExtensionRecord::is_enabled);
         let contributions = self.extensions.active_contributions();
         let declared = self.register_declared_adapters(&contributions);
 

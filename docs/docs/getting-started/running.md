@@ -97,14 +97,16 @@ profile = "generic"
 theme = "sorite.solarized/dark"
 font_size = 14.0
 disabled_extensions = []
+enabled_extensions = []     # bundled extensions that are off by default, turned on
 
 [editor]
 auto_indent = true          # indent after an opener on Enter
 auto_close_brackets = true  # pair (), [], {} and ""
 auto_completion = true      # suggestions while typing (Ctrl+Space always works)
 completion_delay_ms = 150   # pause before automatic suggestions (max 2000)
-indent_guides = true        # indentation guides (WebView editor only for now)
-rainbow_brackets = false    # brackets coloured by depth (WebView editor only)
+indent_guides = true        # single-colour indentation guides
+# rainbow_brackets is deprecated: enable the Rainbow Brackets extension
+# (see guides/editor). An old `true` enables it once; never written.
 
 [history]                   # local history, for folders where it is on
 max_age_days = 30
