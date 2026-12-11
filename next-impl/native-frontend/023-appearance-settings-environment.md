@@ -104,3 +104,7 @@ Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundati
 ## Amendment 2026-12-11: rainbow extensions
 
 Owner request after NF-013 (/docs/docs/roadmap/extension-management.md#amendment-after-nf-013; ADR 0073 accepted with clarifications; package EM-005B; both rainbow extensions disabled by default). Once EM-005B has landed, the appearance settings page lets the user customise the colour sequence of Rainbow Indents (`editor.indentNesting.1-6`, and the bracket roles if the owner wants them editable), within ADR 0065 layering and contrast checks. The editor renders the core's `Foreground` and `Guide` decorations; the frontend copy of the rainbow bracket algorithm (`ide-workbench` `rainbow_spans`) is retired in EM-005B.
+
+## Amendment 2026-12-11: extension-specific settings (ADR 0074, proposed)
+
+Settings > Extensions > [name] embeds the same extension settings component and `ExtensionSettingsView` model as the Extensions tool window (NF-022, EM-005): groups, search, scopes, reset one, reset all with confirmation, validation messages, colour and colour-sequence controls bound to appearance roles (ADR 0065 overrides, not a second store) and host previews. The Settings > Extensions page lists extensions with visible settings.

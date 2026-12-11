@@ -5,7 +5,7 @@ title: Extension management
 # Extension management
 
 :::info[Status]
-**Accepted direction, not implemented.** The owner accepted ADRs [0070](../../adr/0070-extension-metadata-classification-and-discovery.md), [0071](../../adr/0071-first-party-functionality-as-bundled-extensions.md) and [0072](../../adr/0072-extension-deactivation-enablement-and-resource-attribution.md) on 2026-12-11 with amendments, which this page includes. [ADR 0073](../../adr/0073-editor-decoration-providers-and-nesting-colour-roles.md) (decoration providers) was accepted the same day with clarifications. Plan, audit and placement: [Extension management and modularity](../../roadmap/extension-management.md).
+**Accepted direction, not implemented.** The owner accepted ADRs [0070](../../adr/0070-extension-metadata-classification-and-discovery.md), [0071](../../adr/0071-first-party-functionality-as-bundled-extensions.md) and [0072](../../adr/0072-extension-deactivation-enablement-and-resource-attribution.md) on 2026-12-11 with amendments, which this page includes. [ADR 0073](../../adr/0073-editor-decoration-providers-and-nesting-colour-roles.md) (decoration providers) was accepted the same day with clarifications; [ADR 0074](../../adr/0074-declarative-extension-settings.md) (extension settings) is proposed. Plan, audit and placement: [Extension management and modularity](../../roadmap/extension-management.md).
 :::
 
 Sorite is the platform; languages, version control systems, services, themes and other specialised capabilities are extensions to it, including Sorite's own. This page defines what an extension tells the manager about itself, what the manager derives from trusted data, how the user finds and filters extensions, what "disabled" guarantees and what the manager can honestly measure.
@@ -237,6 +237,45 @@ Rainbow brackets (`sorite.rainbow-brackets`) and rainbow indentation guides (`so
 Both compute only visible lines from valid incremental checkpoints or syntax nesting; where the correct depth is not known yet, they omit the affected colouring rather than guess. Each keeps one generation-checked cache that is dropped on disable, and does no work while disabled. Colours follow theme roles, user overrides and high-contrast themes (ADR 0065 layering) and never carry meaning on their own. The Rust providers are authoritative; a frozen WebView TypeScript copy may remain only as a documented transitional exception.
 
 Markdown preview is a bundled extension enabled by default; future spell checking is an independently manageable bundled extension. Ordinary guides, bracket matching, folding and the minimap stay core settings.
+
+## Extension settings
+
+:::note[Proposed]
+This section follows [ADR 0074](../../adr/0074-declarative-extension-settings.md), proposed on 2026-12-11.
+:::
+
+Extension settings extend the existing `SettingContribution`, `SettingValue`, `SettingControl` and generated view. The host validates, stores, resolves and renders them; no extension ships frontend code for ordinary settings.
+
+| Topic | Rule |
+|---|---|
+| Storage | `[extensions."<id>".settings]` in user settings; workspace and language values in user-owned tables keyed by workspace identity and language id; never from workspace files |
+| Effective value | language, then workspace, then user, then default, within the setting's declared scope |
+| Disabled extensions | declarations of every resolved extension are shown; editing stores values and activates nothing |
+| Groups | `[[contributes.setting_groups]]` with order; `group` and `order` on settings |
+| Visibility | `visible_when = { setting, equals }`, one equality within the same extension |
+| New controls | slider and step on bounded integers; reorderable lists; `colour`; `colour_sequence` (2 to 12) |
+| Appearance | a colour setting with `role = "<prefix>"` edits the ADR 0065 user override of a role the extension contributes; default = theme; reset = remove override; user scope only |
+| Validation | typed error per field on write; removed settings' stored values kept but ignored; invalid stored values fall back to default with a visible note |
+| Changes | one `Settings { extension, keys }` invalidation; providers re-read only their keys; no restart |
+| Permissions | settings never change grants, trust or access |
+
+**Navigation.** A cog beside Enable/Disable, only for extensions with a visible setting, replaces the Extensions tool window's frame with that extension's settings. The frame header shows *Extensions > [name] > Settings*; choosing *Extensions* restores the list with its query, filters, sort, selection and scroll position. The tool window keeps its size; the settings view scrolls independently; changes apply immediately where supported. Settings > Extensions > [name] embeds the same component and model. Quick settings may use anchored popovers. The frame-replacement navigation is a shared workbench component.
+
+```mermaid
+flowchart LR
+  L[Extensions list] -- cog --> S[Extension settings]
+  S -- breadcrumb Extensions --> L
+  D[Settings dialog: Extensions > name] --> S2[Same settings component]
+```
+
+**First users.**
+
+| Rainbow Brackets | Rainbow Indents |
+|---|---|
+| Colour sequence bound to `editor.bracketNesting` (reorder, per-colour override, reset to theme) | Colour sequence bound to `editor.indentNesting` (reorder, per-colour override, reset to theme) |
+| Bracket pairs coloured: `()`, `[]`, `{}` (toggles) | Highlight active indentation scope (toggle) |
+| Unmatched brackets in the error role (toggle) | Guide style `line` or `band`, opacity slider (ADR 0073 addition) |
+| Live preview on a fixed nested sample | Live preview on a fixed indented sample |
 
 ## VCS change markers
 

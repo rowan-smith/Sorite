@@ -80,3 +80,8 @@ Plan and audit: /docs/docs/roadmap/extension-management.md (approved 2026-12-11 
 - Correctness: depth from valid checkpoints or the syntax tree's nesting; where correct context is unavailable, omit the affected decorations until it is resolved. Tests: large documents, deep nesting, multi-line strings and comments, edits before the viewport, rapid scrolling, stale generation results.
 - Roles `editor.bracketNesting.1-6` and `editor.indentNesting.1-6` defined by every bundled theme including high-contrast ones, overridable by the user, following ADR 0065 layering.
 - The `editor` category is approved (format 5 vocabulary from EM-002/EM-003).
+
+## Amendment 2026-12-11: extension-specific settings (ADR 0074, proposed)
+
+- `Guide` gains `style` (`line` or `band`) and `opacity` (10 to 100) if ADR 0074 is accepted (ADR 0073 proposed addition).
+- Providers read their settings through the EM-004A API and invalidate only the state the changed keys affect.

@@ -74,3 +74,7 @@ Plan and audit: /docs/docs/roadmap/extension-management.md (approved 2026-12-11 
 - Run the checks in the queue README for every affected crate, plus the docs build. Report exact commands and real outcomes; disclose anything not run.
 - Append a section for this package to /docs/docs/roadmap/extension-management-validation.md (created by EM-001).
 - Commit as `em(002): …` and delete this file and its README line in the same commit. A blocked package keeps its file with a blocker note.
+
+## Amendment 2026-12-11: extension-specific settings (ADR 0074, proposed)
+
+- Format 5 also carries the settings additions of ADR 0074 (groups, `visible_when`, slider and step, reorderable lists, `colour`, `colour_sequence`, role binding); EM-004A implements them. Keep one format 5 schema shared with ADR 0065 and ADR 0070.
