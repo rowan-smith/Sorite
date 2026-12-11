@@ -32,6 +32,10 @@ use std::time::Duration;
 use ide_process::session::{Reaped, SessionTree};
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 
+/// Bytes parsed under one hold of the parser lock: a frame never waits
+/// longer than one slice takes (NF-R18).
+const PARSE_SLICE: usize = 4 * 1024;
+
 /// Limits of one terminal.
 #[derive(Debug, Clone)]
 pub struct TerminalLimits {
@@ -520,17 +524,25 @@ impl Terminal {
                         Ok(0) | Err(_) => break,
                         Ok(n) => n,
                     };
-                    let mut parser = lock(&shared.parser);
+                    // Parse in bounded slices, taking the lock for each, so
+                    // a frame's snapshot or resize waits for one slice at
+                    // most, never a whole read (NF-R18). Only this thread
+                    // parses, so the state between slices is consistent.
+                    let process = |bytes: &[u8]| {
+                        for slice in bytes.chunks(PARSE_SLICE) {
+                            lock(&shared.parser).process(slice);
+                        }
+                    };
                     // Answer status queries in order, each with the state
                     // at the point it was asked. Windows ConPTY waits for
                     // the cursor report before it shows any output.
                     let mut start = 0;
                     for (end, query) in queries.scan(&buf[..n]) {
-                        parser.process(&buf[start..end]);
+                        process(&buf[start..end]);
                         start = end;
                         let reply = match query {
                             Query::Cursor => {
-                                let (row, col) = parser.screen().cursor_position();
+                                let (row, col) = lock(&shared.parser).screen().cursor_position();
                                 format!("\x1b[{};{}R", row + 1, col + 1)
                             }
                             Query::Status => "\x1b[0n".to_owned(),
@@ -538,8 +550,7 @@ impl Terminal {
                         // A full queue drops the reply rather than block output.
                         let _ = replies.try_send(reply.into_bytes());
                     }
-                    parser.process(&buf[start..n]);
-                    drop(parser);
+                    process(&buf[start..n]);
                     shared
                         .version
                         .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
