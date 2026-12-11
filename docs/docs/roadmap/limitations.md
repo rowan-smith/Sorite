@@ -34,6 +34,9 @@ The egui app now edits through the native editor view (NF-003), so it has severa
 - Code lenses are drawn at the end of their line, not above it (JetBrains' *right of the declaration* placement). The WebView draws them above the line.
 - rust-analyzer's *Run* and *Debug* code lenses are not shown: the language client announces only the command behind its *implementations* and *references* lenses. Running from lenses is a separate Phase 3 package.
 - Diagnostics are not marked in the gutter (neither workbench marks them); the text is underlined and the Problems view lists them.
+- Find in Files replaces only matches within the first 400 characters of a line (the core keeps that much of each line); later matches on a long line are listed but left alone. The WebView has the same limit.
+- Search results are marked out of date when an open file is edited after the search, but not when a file changes on disk; search again to refresh them.
+- Problems does not list the development environment's missing or incompatible tools as the WebView does; they come with the Development Environment view (NF-023).
 - Inline AI suggestions: the first line is drawn in the text, further lines in a box below it.
 - No soft wrap toggle.
 - The caret does not blink when the window is drawn in software (Linux without a GPU device), and elsewhere it blinks only for 10 s after input. Both editors blink for 10 s after input or a focus change; the WebView's also blinks with software rendering. Set `[native] caret = "blink"` or `"steady"` to choose ([native rendering](../architecture/native-rendering.md#caret)).
