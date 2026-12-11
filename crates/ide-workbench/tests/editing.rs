@@ -47,8 +47,13 @@ impl Rig {
             id: self.id,
             cache: &self.cache,
         };
-        if let Some(intent) = view.act(&mut self.shared, &src, action) {
-            doc::apply_shared(&mut self.ide, self.id, view, intent, others);
+        // As the host: an intent is one core transaction; a move makes the
+        // view's selections the selections of record.
+        match view.act(&mut self.shared, &src, action) {
+            Some(intent) => {
+                doc::apply_shared(&mut self.ide, self.id, view, intent, others);
+            }
+            None => doc::push_selections(&mut self.ide, self.id, view),
         }
     }
 
@@ -519,4 +524,100 @@ fn caret_affinity_survives_undo_redo_and_edits_made_elsewhere() {
     doc::rebase_selections(&mut rig.ide, rig.id, base, offsets, &mut view);
     assert_eq!(view.selections()[0].head, Pos::new(1, 3));
     assert!(view.selections()[0].upstream, "carried with the edit");
+}
+
+/// Several carets against the core with undo and redo (NF-013): random
+/// edits at several carets, then undo to the start and redo to the end.
+/// Undo brings back the original text and the carets the first edit was
+/// made with; redo brings back the final text and carets; every step in
+/// between changes the text and leaves the view's carets inside it.
+#[test]
+fn several_carets_undo_and_redo_through_the_core() {
+    use ide_editor_view::LineOp;
+    let texts = ["a", "(", "\"", "}", "é", "😀", "xy", " "];
+    for seed in 1..=8u64 {
+        let mut rig = rig(&format!("undo-{seed}"), SAMPLE, "");
+        let mut rng = Rng(seed.wrapping_mul(0x2545_F491_4F6C_DD1D));
+        let mut view = View::new();
+        view.set_size(700.0, 320.0);
+        let original = rig.text();
+        // Carets on three lines.
+        view.set_selections(vec![
+            Sel::caret(Pos::new(0, 3)),
+            Sel::caret(Pos::new(4, 4)),
+            Sel::caret(Pos::new(5, 1)),
+        ]);
+        doc::push_selections(&mut rig.ide, rig.id, &view);
+        let mut first: Option<Vec<(usize, usize)>> = None;
+        let mut last = Vec::new();
+        for step in 0..120 {
+            // Sometimes move the carets or add one first.
+            match rng.below(6) {
+                0 => rig.act(&mut view, Action::Move(Motion::Left, false), &mut []),
+                1 => rig.act(&mut view, Action::Move(Motion::Down, false), &mut []),
+                2 => rig.act(&mut view, Action::AddCaret(rng.below(2) == 0), &mut []),
+                _ => {}
+            }
+            let action = match rng.below(9) {
+                0..=3 => Action::Text(texts[rng.below(texts.len() as u64) as usize].into()),
+                4 => Action::Newline,
+                5 => Action::Backspace,
+                6 => Action::Delete,
+                7 => Action::Tab,
+                _ => Action::Lines(
+                    [LineOp::Move(true), LineOp::Copy(false), LineOp::Delete]
+                        [rng.below(3) as usize],
+                ),
+            };
+            let sels = rig.chars(&view);
+            let before = rig.text();
+            rig.act(&mut view, action.clone(), &mut []);
+            if rig.text() != before {
+                first.get_or_insert(sels);
+                last = rig.chars(&view);
+            }
+            assert!(
+                !view.selections().is_empty(),
+                "seed {seed} step {step} {action:?}"
+            );
+        }
+        let Some(first) = first else { continue };
+        let fin = rig.text();
+        // Undo to the start. (A step can leave the text as it was: moving
+        // a line past an identical one is still an edit.)
+        let can = |rig: &Rig, undo: bool| {
+            let t = &rig.ide.document(rig.id).unwrap().text;
+            if undo { t.can_undo() } else { t.can_redo() }
+        };
+        let mut undos = 0;
+        while can(&rig, true) {
+            rig.act(&mut view, Action::Undo, &mut []);
+            undos += 1;
+            assert!(undos <= 1000, "seed {seed}: undo never ends");
+        }
+        assert_eq!(rig.text(), original, "seed {seed}: undo to the start");
+        assert_eq!(
+            rig.chars(&view),
+            first,
+            "seed {seed}: the first edit's carets"
+        );
+        // Redo to the end, the same number of steps, the carets always
+        // inside the text.
+        let mut redos = 0;
+        while can(&rig, false) {
+            rig.act(&mut view, Action::Redo, &mut []);
+            redos += 1;
+            let t = &rig.ide.document(rig.id).unwrap().text;
+            for s in view.selections() {
+                assert!(doc::pos_to_char(t, s.head) <= t.len_chars());
+            }
+        }
+        assert_eq!(redos, undos, "seed {seed}");
+        assert_eq!(rig.text(), fin, "seed {seed}: redo to the end");
+        assert_eq!(
+            rig.chars(&view),
+            last,
+            "seed {seed}: the last edit's carets"
+        );
+    }
 }
