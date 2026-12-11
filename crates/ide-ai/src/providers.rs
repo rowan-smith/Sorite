@@ -225,7 +225,7 @@ impl ModelProviders {
     pub fn entry(&self, kind: &ProviderKindId) -> Result<&Arc<dyn ModelProviderEntry>, AiError> {
         self.get(kind).ok_or_else(|| {
             AiError::NotConfigured(format!(
-                "unknown provider kind `{kind}` (registered: {})",
+                "unknown kind `{kind}` (registered: {})",
                 self.kinds()
                     .iter()
                     .map(ProviderKindId::as_str)
