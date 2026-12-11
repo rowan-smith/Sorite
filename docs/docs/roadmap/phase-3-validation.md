@@ -2054,3 +2054,36 @@ Local runs: `ide-lang-dotnet` (`assembly` 7, unit tests), `ide-artifacts`, `ide-
 - A rewritten `.pdb` alone does not mark the artifact stale; inspecting it again reads it.
 - Search in decompiled and IL documents is the shared `artifact_document_search`.
 - **Unified UI:** IL and C# open as read-only tabs in the editor workspace (U8) with the shared read-only indicator and the provenance label. The entry points are the registered `artifact.inspect` command (Explorer context menu, Search Everywhere) and go-to-definition. Decompiling reports progress in the notification service and can be cancelled. The native view is built after NF-018; the WebView workbench is not extended.
+
+**Extended CI** [48813612808](https://github.com/rowan-smith/sorite/actions/runs/48813612808) on `1121b51`: Plan, the unsafe boundary check, licences and the documentation build passed (021's Plan failure is fixed). Two defects failed jobs, both fixed in the 023 commit. Rust on Linux and Windows failed `writers_are_enumerated_and_agents_only_propose`, because `artifacts.rs` now writes the tool's private temporary copy. It was reviewed and listed in `writers.txt` (the workspace file is never written). The .NET SDK 10 and 11 jobs failed `ilspycmd_decompiles_an_inspected_assembly`, because they run `dotnet_real` but only the real-toolchains job installed `ilspycmd`. Every job that runs `dotnet_real` now installs it (ilspycmd is a self-contained executable, so it needs no matching runtime). The remaining jobs are recorded with the 023 run.
+
+## 023 — Java bytecode viewer and Java decompiler
+
+**Result:** done in the core and the Java module, through the 021 artifact contract and the 022 external-tool path. The native viewer comes with the native workbench after NF-018. Design: [Artifact inspection, Java classes and JARs](../architecture/artifact-inspection.md#java-classes-and-jars).
+
+### What was built
+
+- **`ide-lang-java::bytecode`**: a bounded class file reader (constant pool with long/double slots and modified UTF-8, header, fields, methods, `Code`, `LineNumberTable`, `LocalVariableTable`, `SourceFile`, `Signature`, `Exceptions`, `ConstantValue`), every JVM opcode with operand decoding (switches, `wide`, branch targets checked against the method), descriptors as Java types, and the `ClassProvider` (`sorite.java/bytecode`) for `.class`, `.jar` and `.war`. For JARs it builds on the archive inspector, so members, the manifest and bundled sources stay.
+- **Navigation:** bytecode lines map to the source recorded at build time (package and `SourceFile`), or to the source member the JAR carries. Source anchors map back. `find_artifact_symbol` (022) finds classes and methods for go-to-definition.
+- **Decompiled Java** through Vineflower 1.12.0 (Apache-2.0), found as a `vineflower` command by the toolchain service (tool kind `decompiler`, Java probes), run with `--only=<class>` on the host's private copy, in trusted folders only. The bytecode view never needs it.
+- **Core:** the bundled language modules' inspectors are asked before the generic archive inspector, so JARs reach the Java one. Tool processes also inherit `JAVA_` variables.
+- **Tool evaluation:** Vineflower for currency with Java versions and its licence. CFR (MIT) has had no release since 2021, Procyon (Apache-2.0) is rarely updated, and JD-Core is GPL. Sorite has its own class reader, since no Rust crate offers a bounded one and the format is small.
+
+### Tests
+
+| Requirement | Evidence |
+|---|---|
+| Real compiled JAR with multiple classes, exceptions and debug data | `ide-lang-java/tests/fixtures/bytecode`: `Cart.java` (try/catch/finally, switch, nested interface and class, `long` constant) and `Main.java` (lambda) built with JDK 25 `javac -g --release 17`; `bytecode.rs` `a_jar_lists_classes_members_and_documents`, `bytecode_shows_pool_constants_offsets_locals_and_exception_tables` |
+| Instructions correct | `bytecode_real` `instructions_match_javap`: every instruction `javap -c -p` lists for the four classes appears at the same offset (passed locally with JDK 25.0.5; CI real-toolchains job) |
+| Inspect, decompile and navigate a dependency | core `a_jar_navigates_bytecode_to_source_and_back` (`idiv` to `Cart.java:20` under `src/main/java`, back from line 20, `Cart.safeDivide` to its method header, decompiled Java refused while untrusted); `bytecode.rs` `lines_map_to_the_recorded_source_or_the_bundled_one`; `java_real` `vineflower_decompiles_a_class_of_an_inspected_jar` (CI only: running the downloaded Vineflower here was refused by the session's safety classifier, as js-debug was) |
+| Missing source mapping | `Cart-nodebug.class` (`-g:none`): unmapped with the reason, no anchors (`bytecode.rs`, core `a_class_without_debug_data_is_unmapped_with_the_reason`); without the tool, the install hint and the resolver's reason (checked locally: the real test fails with that message when `vineflower` is absent) |
+| Malformed class and oversized JAR | `damaged_classes_never_panic_and_cancellation_stops_work` (1,500 corruptions and truncations), `an_oversized_jar_is_refused_before_reading`; header-only classes in a JAR stay listed with a warning (core JAR test) |
+| Cancellation | the same test: a cancelled budget and an expired deadline stop inspection; the core cancel, deadline and kill-on-cancel paths of 021 and 022 apply |
+
+Local runs: `ide-lang-java` (all non-ignored tests, `bytecode` 7, `bytecode_real` 1), `ide-languages`, `ide-toolchains`, and `ide-core` `artifacts` (15), `proposals`, `tool_discovery`, `toolchains`, `capabilities` and `subsystems` all pass. Clippy `-D warnings` and `cargo fmt` are clean, the `tools/ci` tests and `check-tiers` pass, and the documentation build passes.
+
+### Limits
+
+- Decompiled Java has no line mappings, and needs a trusted folder and a `vineflower` command. `--only` matches by prefix, so a sibling class whose name starts the same is printed too.
+- Generic signatures are shown for the class, not applied to member types. Classes of nested archives stay listed, not decoded. `.ear` and `.aar` are left to the archive inspector.
+- **Unified UI:** bytecode and Java open as read-only tabs in the editor workspace (U8) with the shared read-only indicator and the provenance label. The entry points are the registered `artifact.inspect` command (Explorer context menu, Search Everywhere) and go-to-definition. Decompiling reports progress through the notification service and can be cancelled. The native view is built after NF-018; the WebView workbench is not extended.

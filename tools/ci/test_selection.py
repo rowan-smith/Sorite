@@ -151,11 +151,11 @@ class Impact(unittest.TestCase):
                          ["axiom-desktop", "axiom-perf", "ide-core", "ide-lang-cpp", "ide-lang-dotnet",
                           "ide-lang-java", "ide-lang-javascript", "ide-lang-python", "ide-lang-rust", "ide-language-api",
                           "ide-languages", "ide-schemas"])
-        # The artifact contract sits under the .NET module (its assembly
-        # inspector), the registry and the core.
+        # The artifact contract sits under the .NET and Java modules (their
+        # inspectors), the registry and the core.
         self.assertEqual(sorted(ci.dependants(WS, {"ide-artifacts"})),
                          ["axiom-desktop", "axiom-perf", "ide-artifacts", "ide-core", "ide-lang-dotnet",
-                          "ide-languages", "ide-schemas"])
+                          "ide-lang-java", "ide-languages", "ide-schemas"])
         # An ecosystem crate affects only the registry and what sits above it.
         self.assertEqual(sorted(ci.dependants(WS, {"ide-lang-rust"})),
                          ["axiom-desktop", "axiom-perf", "ide-core", "ide-lang-rust",

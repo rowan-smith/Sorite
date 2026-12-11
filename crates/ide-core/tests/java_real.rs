@@ -871,3 +871,58 @@ fn java_debug_version() -> Option<Vec<u64>> {
         })
         .next()
 }
+
+/// Phase 3 023: decompiled Java of an inspected JAR, made by Vineflower
+/// (Apache-2.0) found as a `vineflower` command through the toolchain
+/// service and run on a private copy. CI installs Vineflower 1.12.0 with
+/// a wrapper script.
+#[test]
+#[ignore = "requires a JDK and a `vineflower` command"]
+fn vineflower_decompiles_a_class_of_an_inspected_jar() {
+    use ide_core::artifacts::{ArtifactView, DocumentView, Provenance};
+    let f = maven_shop();
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../ide-lang-java/tests/fixtures/bytecode/shop.jar");
+    let jar = f.root.join("libs/shop.jar");
+    fs::create_dir_all(jar.parent().unwrap()).unwrap();
+    fs::copy(&fixture, &jar).unwrap();
+    let before = fs::read(&jar).unwrap();
+
+    let mut ide = ide(&f, true);
+    let id = ide.inspect_artifact(&jar).unwrap();
+    wait(&mut ide, "inspection", Duration::from_secs(20), |ide| {
+        matches!(
+            ide.artifact(id).map(|e| &e.view),
+            Some(ArtifactView::Ready(_))
+        )
+    });
+    let key = "java/com/acme/shop/Cart.class";
+    ide.open_artifact_document(id, key).unwrap();
+    wait(&mut ide, "the decompiler", Duration::from_secs(60), |ide| {
+        !matches!(
+            ide.artifact(id).and_then(|e| e.document(key)),
+            Some(DocumentView::Loading)
+        )
+    });
+    let document = match ide.artifact(id).and_then(|e| e.document(key)) {
+        Some(DocumentView::Ready(d)) => std::sync::Arc::clone(d),
+        other => panic!("vineflower did not decompile: {other:?}"),
+    };
+    assert_eq!(document.provenance, Provenance::Decompiled);
+    assert_eq!(document.language.as_deref(), Some("java"));
+    for expected in [
+        "class Cart",
+        "public int add(String item, int price)",
+        "ArithmeticException",
+        "interface Visitor",
+    ] {
+        assert!(
+            document.text.contains(expected),
+            "{expected} not in\n{}",
+            document.text
+        );
+    }
+    // Only the requested class (and its nested ones).
+    assert!(!document.text.contains("class Main"), "{}", document.text);
+    assert_eq!(fs::read(&jar).unwrap(), before);
+}

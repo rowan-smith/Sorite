@@ -57,6 +57,12 @@ pub fn bundled_artifact_providers() -> Vec<(&'static str, Arc<dyn ide_artifacts:
             .into_iter()
             .map(|p| ("sorite.csharp", p)),
     );
+    #[cfg(feature = "java")]
+    providers.extend(
+        ide_lang_java::artifact_providers()
+            .into_iter()
+            .map(|p| ("sorite.java", p)),
+    );
     providers
 }
 

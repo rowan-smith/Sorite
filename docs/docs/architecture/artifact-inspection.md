@@ -12,7 +12,7 @@ Sorite can open a compiled artifact, such as a JAR, a NuGet package, a Python wh
 - navigation from a line or a symbol to another virtual document or to a source file in the workspace;
 - a comparison of two versions.
 
-Phase 3 021 built the shared machinery and the archive inspector. Phase 3 022 added the [.NET assembly inspector](#net-assemblies) (IL, PDB source lines and decompiled C#). Other inspectors plug into the same contract.
+Phase 3 021 built the shared machinery and the archive inspector. Phase 3 022 added the [.NET assembly inspector](#net-assemblies) (IL, PDB source lines and decompiled C#), and 023 the [Java class inspector](#java-classes-and-jars) (bytecode, line tables and decompiled Java). Other inspectors plug into the same contract.
 
 :::warning Inspected files are untrusted
 An artifact can be damaged or built to attack the reader: a zip bomb, `../` paths, millions of entries, nested archives, huge members. Sorite reads it as data within fixed limits. Nothing it inspects is executed, loaded as a library or imported. The one exception to "nothing runs" is an optional external tool, such as a decompiler. It runs on a private copy, under supervision, only in trusted folders (see [External tools](#external-tools)).
@@ -27,6 +27,7 @@ flowchart LR
   Worker --> Reg["provider registry<br/>sorite.artifact.provider 1.0"]
   Reg --> Archive["built-in archive inspector"]
   Reg --> Assembly[".NET assembly inspector<br/>(sorite.csharp)"]
+  Reg --> Class["Java class inspector<br/>(sorite.java)"]
   Reg --> Other["other registered inspectors"]
   Core -- "tool documents" --> Tool["external tool<br/>(supervised, private copy)"]
   Core -- "Invalidation::Artifacts" --> UI
@@ -35,7 +36,7 @@ flowchart LR
 - **`ide-artifacts`** holds the contract (`ArtifactProvider`: `sniff`, `inspect`, `document`), the limits, the bounded ZIP reader, the archive inspector, search and compare. It never reads files.
 - **The `artifacts` subsystem** in `ide-core` owns the registry, the open artifacts, their documents and a cache. It reads the file itself, checks access and runs providers in the background.
 
-A provider is admitted through `ProviderHeader::admit` like every other contract (ADR 0051). The first provider whose `sniff` accepts the first 512 bytes reads the artifact. Built-in inspectors register through the same path, `Ide::register_artifact_provider`, that tests use for synthetic ones. A bundled language module contributes its inspectors under its own id (`ide_languages::provider::bundled_artifact_providers`), so the .NET inspector is `sorite.csharp/assembly`.
+A provider is admitted through `ProviderHeader::admit` like every other contract (ADR 0051). The first provider whose `sniff` accepts the first 512 bytes reads the artifact. The bundled language modules' inspectors are asked first, then the generic archive inspector, then any other registered ones. So a JAR goes to the Java inspector, which also shows the archive's members. Built-in inspectors register through the same path, `Ide::register_artifact_provider`, that tests use for synthetic ones. A bundled language module contributes its inspectors under its own id (`ide_languages::provider::bundled_artifact_providers`), so the .NET inspector is `sorite.csharp/assembly` and the Java one `sorite.java/bytecode`.
 
 A provider can also name **companion files** (`ArtifactProvider::companions`), such as the `.pdb` beside a `.dll`. The core reads the ones that exist, bare names in the same folder only, at most 4, under the same rules and limits as the artifact. Their bytes count as part of the artifact's content, so a new `.pdb` beside the same `.dll` is new content.
 
@@ -86,7 +87,7 @@ An inspector can offer a document that an external tool makes (`DocumentEntry.to
 
 1. The folder must allow `WorkspaceExecution`. Otherwise the document fails with the reason, and nothing runs.
 2. The tool is resolved by id through the shared toolchain service (probes, overrides and selection, `Role::Service`), with the environment its toolchain needs. When it is not found, the document shows the provider's install hint, followed by the resolver's explanation.
-3. The artifact and its companions are copied to a new private temporary folder. The tool runs there through `ide_process::Supervisor`, never on the workspace file. It gets the minimal environment plus `DOTNET_` variables, its standard output is captured up to the document limit (cut at a line end and marked truncated), and its standard error keeps a short tail.
+3. The artifact and its companions are copied to a new private temporary folder. The tool runs there through `ide_process::Supervisor`, never on the workspace file. It gets the minimal environment plus `DOTNET_` and `JAVA_` variables, its standard output is captured up to the document limit (cut at a line end and marked truncated), and its standard error keeps a short tail.
 4. The time limit is 30 s, or the inspection limit if that is longer, because the tool starts a runtime first. Cancelling kills the process tree. Running past the deadline is a time-out, and a failure shows the tool's first error line.
 
 The document has the provenance the inspector gave it (decompiled) and no line mappings: the tool does not say where each line came from.
@@ -102,6 +103,18 @@ The document has the provenance the inspector gave it (decompiled) and no line m
 
 **Choice of tools.** Sorite does not implement a decompiler (the task says not to). For reading metadata and IL, the existing Rust crates were evaluated. `dotscope` (0.8, Apache-2.0) reads metadata and IL, but it is large and also includes emulation and deobfuscation that an IDE has no use for. A small reader of its own, with explicit limits and fuzzed by tests, is easier to bound and review. For C#, ILSpy is the reference open-source decompiler. Its MIT licence allows redistribution, but bundling it would add a .NET runtime dependency to every build. Sorite runs it only when it is installed.
 
+## Java classes and JARs
+
+`ide-lang-java` contributes the class inspector (`sorite.java/bytecode`). It accepts `.class` files (starting with `CAFEBABE`) and `.jar` and `.war` archives. Its class file reader is Sorite's own: the constant pool (including the two slots of `long` and `double`, and modified UTF-8), the class header, fields, methods, and the attributes an IDE shows (`Code`, `LineNumberTable`, `LocalVariableTable`, `SourceFile`, `Signature`, `Exceptions`, `ConstantValue`). It decodes every JVM instruction, including `tableswitch`, `lookupswitch` and `wide`. Classes are never loaded or run.
+
+- **The archive view stays.** For a JAR, the inspection starts from the archive inspector's (members, manifest, text documents and nested archives). The decoded classes replace its class entries. A class that cannot be decoded stays listed as the archive lists it, with a warning.
+- **Metadata and symbols.** Each class has its kind (class, interface, enum, record, annotation), Java version, fields with types and methods with signatures. Classes and methods are searchable symbols (`com.acme.shop.Cart.add`), and nested classes are written with a dot.
+- **Bytecode documents** (`bytecode/<member>`, disassembled), one per class. Each method has its header, `max_stack` and `max_locals`, its local variables with their ranges, and every instruction at its offset. Operands are resolved through the constant pool (`getfield com/acme/shop/Cart.total:I`, `ldc "text"`), branch targets are shown as offsets, and the exception table is listed with the caught class, or `any (finally)`. A test compares every instruction with the JDK's `javap`.
+- **Source lines.** The line table maps instructions to lines of the source the compiler recorded (package folder plus `SourceFile`, such as `com/acme/shop/Cart.java`). When the JAR carries that source, as a sources JAR does, lines map to that member's document instead. Source anchors give the way back. A class compiled without debug data (`-g:none`) shows its bytecode unmapped, with the reason.
+- **Decompiled Java** (`java/<member>`, for outer classes; nested classes are decompiled inside them) comes from [Vineflower](https://vineflower.org/) (Apache-2.0), run as an [external tool](#external-tools). It is found as a `vineflower` command: one from a package manager, or a script on PATH that runs `java -jar vineflower.jar "$@"`. For a JAR, Sorite passes `--only=<class path>`, so only that class and its nested classes are printed.
+
+**Choice of tools.** Sorite does not implement a decompiler. Of the maintained open-source Java decompilers, Vineflower (a Fernflower fork, Apache-2.0) follows current Java versions. CFR (MIT) has had no release since 2021. Procyon (Apache-2.0) is updated rarely. JD-Core is GPL. No Rust crate covers class files with the bounds an inspector needs, and the class file format is small, so Sorite reads it itself.
+
 ## Commands, progress and AI
 
 - `artifact.inspect` (Explorer context menu, palette) and `artifact.compare` are carried out by a frontend that picks the files. `artifact.cancel` cancels every running inspection.
@@ -110,8 +123,9 @@ The document has the provenance the inspector gave it (decompiled) and no line m
 
 ## Limitations
 
-- ZIP-based archives and .NET assemblies are read so far. Class files and native binaries are listed, not decoded. Native machine code is never decompiled.
+- ZIP-based archives, .NET assemblies and Java class files are read so far. Native binaries are listed, not decoded. Native machine code is never decompiled.
 - .NET: only portable PDBs are read. A Windows (MSF) PDB is not used, and a warning says that source lines are not shown. Assemblies with uncompressed metadata tables (the `#-` stream of edit-and-continue builds) are refused as unsupported. Decompiled C# has no line mappings, and needs a trusted folder and `ilspycmd`.
+- Java: decompiled Java has no line mappings, and needs a trusted folder and a `vineflower` command. `--only` matches by prefix, so `Cart` also prints a sibling class named, for example, `CartItem`. Generic signatures are noted but not applied to field and parameter types. Classes in nested archives (a JAR inside a WAR) stay listed, not decoded.
 - Staleness is checked on the artifact itself. A companion (`.pdb`) rewritten on its own is noticed only when the artifact is inspected again.
 - A provider that never checks its budget keeps its thread until it returns. Only built-in, compiled-in inspectors exist; there is no executable extension runtime.
 - Staleness is noticed from metadata. A rewrite that keeps the same size and timestamp is caught when a document is next opened.
