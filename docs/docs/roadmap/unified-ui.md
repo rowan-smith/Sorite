@@ -92,7 +92,7 @@ Default logical sizes (not fixed constraints): toolbar 44, activity bars 43, lef
 ### U7 Project explorer
 
 - Default: a focused, language-aware project view of logical projects, modules, packages, dependencies and source files (a .NET solution shows its projects, not the raw folder tree).
-- Compact toolbar: focused project view, all files view, Follow Active File (a persistent toggle with a visible selected state), reveal active file, collapse all, more actions. No large view drop-down and no duplicate follow control under the tree.
+- Compact toolbar: focused project view, all files view, open files view (owner decision 2026-12-11: open documents, grouped by project where possible), Follow Active File (a persistent toggle with a visible selected state), reveal active file, collapse all, more actions. No large view drop-down and no duplicate follow control under the tree.
 - Existing file operations, project operations, context menus, dependency management and navigation stay. Large trees expand lazily and are virtualised.
 
 ### U8 Editor workspace
@@ -289,7 +289,7 @@ While UI-008 waits for the owner, NF-013 may proceed up to the point where it ne
 | Right bar | AI Assistant, Databases, Structure, Dependencies, Resources | Database and Notifications first; others contextual and configurable | |
 | Status bar | Trusted and Index Ready on the left; branch shown | Minimal; no branch; only real state | "Index ready" appears only when an indexing subsystem reports it (P4-004) |
 | Settings hub | Preferences, Personalisation, Development, System | The fifteen categories of U16 | |
-| Explorer views | Project View, All Files, Open Files | Focused project view and All Files as toolbar toggles; no view drop-down | Open Files is dropped unless the owner wants it kept |
+| Explorer views | Project View, All Files, Open Files | Focused project view, All Files and Open Files as toolbar toggles; no view drop-down | Open Files is kept by owner decision of 2026-12-11, although the prototype does not show it |
 | Application menu on macOS | Native menu bar (NF-011 gap: needs the `muda` dependency) | Toolbar application menu on every platform; the native macOS menu bar stays a platform convention | Dependency approval still open |
 
 ## Owner decisions, 2026-12-11
@@ -300,8 +300,9 @@ While UI-008 waits for the owner, NF-013 may proceed up to the point where it ne
 4. **The HTML prototype is the design reference.** No whiteboard sketches are needed.
 5. **Fonts and icons.** Keep the existing fonts: no interface font is added. Implement the prototype's icon set (outline icons, one stroke weight). UI-002 records the icons' origin and licence in dependencies.md; no further approval is needed for the icons.
 6. **Experiments page.** Settings ends with an Experiments page for experimental and not-yet-implemented features (U16).
+7. **Open Files view.** Kept: the project tool window has a third view listing the open documents, grouped by project where possible (UI-007).
 
-Still open: the Open Files explorer view of the earlier Architect direction is dropped by this plan because the prototype does not have it; say so if it should stay. The native macOS menu bar still needs the `muda` dependency approval (an NF-011 gap).
+Still open: The native macOS menu bar still needs the `muda` dependency approval (an NF-011 gap).
 
 ## Evidence
 
