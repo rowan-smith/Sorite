@@ -62,8 +62,16 @@ pub enum FindAction {
     Close,
 }
 
-/// The find (and replace) bar above the editor. `status` is the match
-/// count or the pattern error.
+/// What the find bar says about its matches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FindStatus {
+    pub count: usize,
+    /// The selected match, from 0, when the selection is one.
+    pub current: Option<usize>,
+}
+
+/// The find (and replace) bar above the editor. `status` is the matches
+/// or the pattern error.
 /// Give a text field an accessible name. A hint is only placeholder text, so
 /// screen readers (and UI tests) need the name set explicitly.
 pub fn named(response: egui::Response, name: &str) -> egui::Response {
@@ -76,7 +84,7 @@ pub fn named(response: egui::Response, name: &str) -> egui::Response {
 pub fn find_bar(
     ui: &mut egui::Ui,
     bar: &mut FindBar,
-    status: &Result<usize, String>,
+    status: &Result<FindStatus, String>,
 ) -> Option<FindAction> {
     let mut action = None;
     bar.fields_ids.clear();
@@ -115,11 +123,17 @@ pub fn find_bar(
                 }
                 bar.fields.options(ui);
                 match status {
-                    Ok(0) if !bar.fields.pattern.is_empty() => {
+                    Ok(s) if s.count == 0 && !bar.fields.pattern.is_empty() => {
                         ui.label(RichText::new("No results").weak());
                     }
-                    Ok(n) if *n > 0 => {
-                        ui.label(RichText::new(format!("{n} found")).weak());
+                    Ok(FindStatus {
+                        count,
+                        current: Some(i),
+                    }) => {
+                        ui.label(RichText::new(format!("{} of {count}", i + 1)).weak());
+                    }
+                    Ok(s) if s.count > 0 => {
+                        ui.label(RichText::new(format!("{} found", s.count)).weak());
                     }
                     Err(err) if !bar.fields.pattern.is_empty() => {
                         ui.label(RichText::new(err).color(ui.visuals().warn_fg_color));

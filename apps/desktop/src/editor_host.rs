@@ -191,6 +191,9 @@ pub struct ViewState {
     snippet_seen: Option<u64>,
     /// Version control change marks of the document.
     changes: Changes,
+    /// The find bar's matches (char ranges, sorted) and the revision they
+    /// were found at; set by the app while the bar is open.
+    pub find_matches: Option<(u64, Rc<Vec<Range<usize>>>)>,
     /// Surround template to wrap the focused pane's selection with, on the
     /// next frame (Surround With).
     pub surround: Option<usize>,
@@ -304,6 +307,8 @@ struct Extras {
     guides: Option<(u8, Rgba)>,
     /// Snippet tab stops (chars) to mark.
     snippet: Vec<Range<usize>>,
+    /// Find matches (chars, sorted) to mark.
+    found: Option<Rc<Vec<Range<usize>>>>,
     /// Version control change marks, sorted by line, and the colours of
     /// added, modified and deleted lines.
     changes: Vec<ChangeMark>,
@@ -331,6 +336,7 @@ impl Extras {
             notes: BTreeMap::new(),
             guides: None,
             snippet: Vec::new(),
+            found: None,
             changes: Vec::new(),
             change_colors: [[0; 4]; 3],
             blocks: RefCell::default(),
@@ -474,6 +480,31 @@ impl Source for AppSource<'_> {
                     let end = bytes.end.max(bytes.start + 1);
                     out.squiggles
                         .push((bytes.start..end, rgba(theme.decoration_color(style))));
+                }
+            }
+        }
+        if let Some(found) = &self.extras.found
+            && let Some(doc) = self.core.ide.document(self.core.id)
+        {
+            // Every find match, tinted like highlights (the selected one is
+            // the selection).
+            let rope = doc.text.rope();
+            let start = rope.line_to_char(line);
+            let lb = rope.line_to_byte(line);
+            let end_char = rope.byte_to_char(lb + self.core.line_len(line));
+            let mut fill = rgba(theme.highlight);
+            if fill[3] == 255 {
+                fill = tint(fill, 0.25); // not a size: a tint
+            }
+            let first = found.partition_point(|r| r.end <= start);
+            for r in found[first..]
+                .iter()
+                .take_while(|r| r.start < end_char.max(start + 1))
+            {
+                let a = rope.char_to_byte(r.start.max(start)) - lb;
+                let b = rope.char_to_byte(r.end.min(end_char)) - lb;
+                if a < b && b > range.start && a < range.end {
+                    out.backgrounds.push((a..b, fill));
                 }
             }
         }
@@ -639,6 +670,12 @@ pub fn show(
     let mut extras = Extras::read(ide, id);
     shared.set_colors(colors_of(&extras.theme));
     state.changes.update(ide, id);
+    let revision = ide.document(id).map(|d| d.revision().0);
+    extras.found = state
+        .find_matches
+        .as_ref()
+        .filter(|(r, _)| Some(*r) == revision)
+        .map(|(_, m)| m.clone());
     extras.changes = state.changes.marks().to_vec();
     extras.change_colors = [
         crate::style::tokens(&ctx)

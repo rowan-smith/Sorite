@@ -236,13 +236,9 @@ pub struct AxiomApp {
     debug: DebugPanel,
     terminal: TerminalPanel,
     find: FindBar,
-    /// Match count for the find bar, recomputed only when it can change.
-    find_count: Option<(
-        ide_core::search::SearchQuery,
-        DocumentId,
-        u64,
-        Result<usize, String>,
-    )>,
+    /// The find bar's matches (char ranges, at most the core's
+    /// `MAX_DOCUMENT_MATCHES`), recomputed only when they can change.
+    find_count: Option<(ide_core::search::SearchQuery, DocumentId, u64, Found)>,
     search: SearchPanel,
     applied_theme: String,
     was_focused: bool,
@@ -1916,19 +1912,47 @@ impl AxiomApp {
                 self.open_save_as(active);
             }
         }
+        // Find marks belong to the active editor while the bar is open.
+        for (doc, view) in self.views.iter_mut() {
+            if !self.find.open || *doc != active {
+                view.find_matches = None;
+            }
+        }
         if self.find.open {
             let query = self.find.fields.query();
             let revision = self.ide.document(active).map(|d| d.revision().0);
-            let status = match &self.find_count {
-                Some((q, d, r, status)) if *q == query && *d == active && Some(*r) == revision => {
-                    status.clone()
+            let found = match &self.find_count {
+                Some((q, d, r, found)) if *q == query && *d == active && Some(*r) == revision => {
+                    found.clone()
                 }
                 _ => {
-                    let status = self.ide.find_in_document(active, &query).map(|m| m.len());
-                    self.find_count = revision.map(|r| (query, active, r, status.clone()));
-                    status
+                    let found = self
+                        .ide
+                        .find_in_document(active, &query)
+                        .map(std::rc::Rc::new);
+                    self.find_count = revision.map(|r| (query, active, r, found.clone()));
+                    found
                 }
             };
+            // Every match is marked in the editor; the selected one is
+            // counted ("3 of 12").
+            let selected = self
+                .ide
+                .document(active)
+                .map(|d| d.selection.start()..d.selection.end());
+            let status = found.as_ref().map(|m| workflows::FindStatus {
+                count: m.len(),
+                current: selected.and_then(|s| {
+                    m.binary_search_by_key(&s.start, |r| r.start)
+                        .ok()
+                        .filter(|&i| m[i] == s)
+                }),
+            });
+            if let (Ok(m), Some(r)) = (&found, revision) {
+                self.views.entry(active).or_default().find_matches =
+                    (!self.find.fields.pattern.is_empty()).then(|| (r, m.clone()));
+            }
+            let status = status.map_err(|e| e.clone());
             if let Some(action) = workflows::find_bar(ui, &mut self.find, &status) {
                 self.find_action(action);
             }
@@ -3489,6 +3513,9 @@ fn explorer_for(
     explorer.load_options(options);
     explorer
 }
+
+/// The find bar's matches in a document, or the pattern's error.
+type Found = Result<std::rc::Rc<Vec<std::ops::Range<usize>>>, String>;
 
 /// What the application menu chose, carried out after drawing.
 #[derive(Debug, Default)]
