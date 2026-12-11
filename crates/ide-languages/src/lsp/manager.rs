@@ -178,6 +178,35 @@ pub enum ManagerEvent {
     },
     /// `window/showMessage` from the server.
     Message { key: ServiceKey, message: String },
+    /// A line for the server's output log: `window/logMessage`, or a
+    /// (redacted) line the server wrote to stderr.
+    Log {
+        key: ServiceKey,
+        level: LogLevel,
+        message: String,
+    },
+}
+
+/// Where a server log line came from, and its severity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogLevel {
+    Error,
+    Warning,
+    Info,
+    Log,
+    Stderr,
+}
+
+impl LogLevel {
+    /// The `window/logMessage` `type` (1 error .. 4 log, 5 debug).
+    fn from_lsp(kind: Option<u64>) -> Self {
+        match kind {
+            Some(1) => LogLevel::Error,
+            Some(2) => LogLevel::Warning,
+            Some(3) => LogLevel::Info,
+            _ => LogLevel::Log,
+        }
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -216,6 +245,8 @@ struct Service {
     idle_since: Option<Instant>,
     /// Crash budget and scheduled restart (the shared policy).
     supervision: Supervision,
+    /// Stderr lines of this connection already reported as `Log`.
+    stderr_seen: u64,
     started_at: Instant,
     stop_deadline: Option<Instant>,
     capabilities: Option<ServerCapabilities>,
@@ -824,6 +855,21 @@ impl LanguageServiceManager {
         let started = Instant::now();
         let mut keys: Vec<ServiceKey> = self.services.keys().cloned().collect();
         keys.sort();
+        // New stderr lines (bounded by the client's stderr tail), before a
+        // terminal state retires the connection.
+        for key in &keys {
+            if let Some(service) = self.services.get_mut(key)
+                && let Some(client) = &service.client
+            {
+                let (lines, seen) = client.stderr_since(service.stderr_seen);
+                service.stderr_seen = seen;
+                events.extend(lines.into_iter().map(|message| ManagerEvent::Log {
+                    key: key.clone(),
+                    level: LogLevel::Stderr,
+                    message,
+                }));
+            }
+        }
         // Terminal states first, outside the queues: a full queue cannot
         // hide a dead connection.
         for key in &keys {
@@ -1018,6 +1064,7 @@ impl LanguageServiceManager {
                         documents: HashMap::new(),
                         idle_since: None,
                         supervision: Supervision::new(),
+                        stderr_seen: 0,
                         started_at: Instant::now(),
                         stop_deadline: None,
                         capabilities: None,
@@ -1050,6 +1097,7 @@ impl LanguageServiceManager {
                 supervision.started(Instant::now());
                 supervision
             },
+            stderr_seen: 0,
             started_at: Instant::now(),
             stop_deadline: None,
             capabilities: None,
@@ -1218,6 +1266,16 @@ impl LanguageServiceManager {
                 {
                     events.push(ManagerEvent::Message {
                         key: key.clone(),
+                        message: message.to_owned(),
+                    });
+                } else if notification.method == "window/logMessage"
+                    && let Some(message) =
+                        notification.params.get("message").and_then(Value::as_str)
+                {
+                    let kind = notification.params.get("type").and_then(Value::as_u64);
+                    events.push(ManagerEvent::Log {
+                        key: key.clone(),
+                        level: LogLevel::from_lsp(kind),
                         message: message.to_owned(),
                     });
                 }

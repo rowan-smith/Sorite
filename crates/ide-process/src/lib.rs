@@ -32,7 +32,7 @@ pub mod session;
 mod stats;
 pub mod supervision;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 use std::process::{ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
@@ -247,7 +247,7 @@ struct Shared {
     state: Mutex<State>,
     changed: Condvar,
     tree: platform::Tree,
-    stderr: Arc<Mutex<VecDeque<String>>>,
+    stderr: Arc<Mutex<output::Tail>>,
     waker: Option<Waker>,
 }
 
@@ -391,7 +391,7 @@ impl Supervisor {
         let stdin = child.stdin.take();
         let mut stdout = child.stdout.take();
         let mut stderr = child.stderr.take();
-        let stderr_tail = Arc::new(Mutex::new(VecDeque::new()));
+        let stderr_tail = Arc::new(Mutex::new(output::Tail::default()));
         let shared = Arc::new(Shared {
             pid: child.id(),
             owner: spec.owner.clone(),
@@ -462,7 +462,7 @@ impl Supervisor {
                     }
                 }
                 let (stdout, stdout_truncated) = std::mem::take(&mut *lock(&capture));
-                let stderr_tail = lock(&shared.stderr).iter().cloned().collect();
+                let stderr_tail = lock(&shared.stderr).lines.iter().cloned().collect();
                 // Leave the registry before publishing the report, so anyone
                 // who has seen the report also sees the process as gone.
                 lock(&registry).live.remove(&id);
@@ -678,7 +678,14 @@ impl ProcessHandle {
 
     /// Redacted stderr tail so far.
     pub fn stderr_tail(&self) -> Vec<String> {
-        lock(&self.shared.stderr).iter().cloned().collect()
+        lock(&self.shared.stderr).lines.iter().cloned().collect()
+    }
+
+    /// Redacted stderr lines after the first `seen` the process wrote, and
+    /// the new count to pass next time. Lines that already left the tail
+    /// are not returned.
+    pub fn stderr_since(&self, seen: u64) -> (Vec<String>, u64) {
+        lock(&self.shared.stderr).since(seen)
     }
 
     /// A read-only view for background threads that need to wait for the

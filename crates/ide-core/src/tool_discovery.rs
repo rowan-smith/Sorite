@@ -343,6 +343,7 @@ impl Ide {
             self.tools.running = None;
         }
         self.tools.version += 1;
+        self.mark(crate::invalidations::Invalidation::Toolchains);
     }
 
     /// Take finished runs (owner thread, bounded bookkeeping).
@@ -375,6 +376,7 @@ impl Ide {
             self.tools.running = None;
             self.tools.snapshot = Some(Arc::new(snapshot));
             self.tools.version += 1;
+            self.mark(crate::invalidations::Invalidation::Toolchains);
             changed = true;
         }
         if changed {
@@ -430,6 +432,7 @@ impl Ide {
     /// a choice made) without rediscovering.
     pub(crate) fn toolchains_bump(&mut self) {
         self.tools.version += 1;
+        self.mark(crate::invalidations::Invalidation::Toolchains);
     }
 
     /// The latest snapshot (`None` before the first run finishes).

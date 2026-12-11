@@ -582,6 +582,13 @@ impl LspClient {
             .with(ProcessHandle::stderr_tail)
             .unwrap_or_default()
     }
+
+    /// Stderr lines after the first `seen`, and the new count.
+    pub fn stderr_since(&self, seen: u64) -> (Vec<String>, u64) {
+        self.process
+            .with(|p| p.stderr_since(seen))
+            .unwrap_or((Vec::new(), seen))
+    }
 }
 
 fn write_loop(mut stdin: ChildStdin, outgoing: &Receiver<Vec<u8>>, bytes: &AtomicUsize) {

@@ -399,6 +399,15 @@ fn publish(stdout: &mut io::Stdout, documents: &HashMap<String, Open>, uri: &str
             "message": "lint warning",
         }));
     }
+    if text.contains("LOG_NOW") {
+        // Output channel tests: one log line and one stderr line.
+        let _ = Message::Notification(Notification::new(
+            "window/logMessage".into(),
+            json!({ "type": 2, "message": "fake log line" }),
+        ))
+        .write(stdout);
+        eprintln!("fake stderr line");
+    }
     if text.contains("BAD_RANGE") {
         diagnostics.push(json!({
             "range": {

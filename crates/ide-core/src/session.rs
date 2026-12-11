@@ -509,6 +509,7 @@ pub struct Ide {
     pub(crate) capabilities: crate::capabilities::CapabilityState,
     /// Views, activities, status items and settings sections (PF-010).
     pub(crate) presentation: crate::presentation::PresentationRegistry,
+    pub(crate) output: crate::output::OutputLog,
     /// Wakes the UI from background threads.
     waker: Arc<dyn Fn() + Send + Sync>,
     syntax: SyntaxService,
@@ -711,6 +712,7 @@ impl Ide {
             proposals: crate::proposals::ProposalStore::default(),
             capabilities: crate::capabilities::CapabilityState::builtin(),
             presentation: crate::presentation::PresentationRegistry::builtin(),
+            output: crate::output::OutputLog::default(),
             tools: tool_discovery::ToolDiscovery::new(
                 Arc::clone(&waker),
                 options.toolchain_host.clone(),
@@ -1010,7 +1012,11 @@ impl Ide {
 
     /// Notices produced outside `poll` (startup, command errors).
     pub fn take_notices(&mut self) -> Vec<Notice> {
-        std::mem::take(&mut self.notices)
+        let notices = std::mem::take(&mut self.notices);
+        for notice in &notices {
+            self.log_notice(notice);
+        }
+        notices
     }
 
     // ---- workspace ------------------------------------------------------------
@@ -2002,6 +2008,12 @@ impl Ide {
     /// dirty ones are flagged and left untouched. Reads on the calling
     /// thread; the UI uses [`Ide::check_external_changes_async`].
     pub fn check_external_changes(&mut self) -> Vec<IdeEvent> {
+        let events = self.external_change_events();
+        self.log_notice_events(&events);
+        events
+    }
+
+    fn external_change_events(&mut self) -> Vec<IdeEvent> {
         let mut events = Vec::new();
         let ids: Vec<_> = self.documents.keys().copied().collect();
         for id in ids {
@@ -2464,8 +2476,13 @@ impl Ide {
 
     /// Process language-service events and timers.
     pub fn poll(&mut self, now: Instant) -> Vec<IdeEvent> {
-        let mut events: Vec<IdeEvent> = self
-            .take_notices()
+        let events = self.poll_events(now);
+        self.log_notice_events(&events);
+        events
+    }
+
+    fn poll_events(&mut self, now: Instant) -> Vec<IdeEvent> {
+        let mut events: Vec<IdeEvent> = std::mem::take(&mut self.notices)
             .into_iter()
             .map(IdeEvent::Notice)
             .collect();
@@ -2558,6 +2575,11 @@ impl Ide {
                 } => {
                     self.finish_semantic(tag, op, generation, result, &mut events);
                 }
+                ManagerEvent::Log {
+                    key,
+                    level,
+                    message,
+                } => self.log_language(&key.server_id, level, &message),
                 ManagerEvent::Message { key, message } => {
                     events.push(IdeEvent::Notice(Notice::Info(format!(
                         "{}: {message}",
@@ -3056,6 +3078,12 @@ impl Ide {
     /// Block until every background file job has finished, applying the
     /// results (tests and headless tools). Returns the resulting events.
     pub fn wait_for_background(&mut self, timeout: Duration) -> Vec<IdeEvent> {
+        let events = self.wait_for_background_events(timeout);
+        self.log_notice_events(&events);
+        events
+    }
+
+    fn wait_for_background_events(&mut self, timeout: Duration) -> Vec<IdeEvent> {
         let deadline = Instant::now() + timeout;
         let mut events = Vec::new();
         while self.background.in_flight() > 0 {
@@ -3778,6 +3806,7 @@ pub(crate) struct Parts<'a> {
     pub(crate) vcs: &'a mut vcs::VcsState,
     pub(crate) proposals: &'a mut crate::proposals::ProposalStore,
     pub(crate) capabilities: &'a mut crate::capabilities::CapabilityState,
+    pub(crate) output: &'a mut crate::output::OutputLog,
 }
 
 impl Ide {
@@ -3799,6 +3828,7 @@ impl Ide {
             vcs: &mut self.vcs,
             proposals: &mut self.proposals,
             capabilities: &mut self.capabilities,
+            output: &mut self.output,
         }
     }
 
@@ -3816,8 +3846,9 @@ impl Ide {
             vcs,
             proposals,
             capabilities,
+            output,
         } = self.parts(now);
-        let all: [&mut dyn Subsystem; 5] = [tasks, terminals, vcs, proposals, capabilities];
+        let all: [&mut dyn Subsystem; 6] = [tasks, terminals, vcs, proposals, capabilities, output];
         for subsystem in all {
             step(subsystem, &mut cx);
         }
