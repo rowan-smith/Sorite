@@ -88,7 +88,7 @@ impl Fixture {
             &self.supervisor,
             limits,
             None,
-            &initial,
+            &(&initial).into(),
         )
     }
 

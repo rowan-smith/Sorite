@@ -22,6 +22,11 @@ use ide_process::framing::FrameLimits;
 use ide_process::{Decision, ExecutionTarget, Owner, ServicePolicy, Stop, Supervision, Supervisor};
 use serde_json::{Value, json};
 
+use crate::breakpoints::{
+    BreakpointOptions, DataAccess, DataBreakpoint, FunctionBreakpoint, FunctionBreakpointStatus,
+    InitialBreakpoints, MAX_DATA_BREAKPOINTS, MAX_FUNCTION_BREAKPOINTS, SourceBreakpoint,
+};
+
 use crate::connection::{AdapterCommand, Connection, ConnectionError, Incoming, Waker};
 use crate::protocol::Message;
 
@@ -144,6 +149,11 @@ pub struct Capabilities {
     /// Exception filters, with whether each is on by default.
     pub exception_filters: Vec<(String, String, bool)>,
     pub delayed_stack_trace_loading: bool,
+    pub conditional_breakpoints: bool,
+    pub hit_conditional_breakpoints: bool,
+    pub log_points: bool,
+    pub function_breakpoints: bool,
+    pub data_breakpoints: bool,
 }
 
 impl Capabilities {
@@ -155,6 +165,11 @@ impl Capabilities {
             exception_info: flag("supportsExceptionInfoRequest"),
             evaluate_for_hovers: flag("supportsEvaluateForHovers"),
             delayed_stack_trace_loading: flag("supportsDelayedStackTraceLoading"),
+            conditional_breakpoints: flag("supportsConditionalBreakpoints"),
+            hit_conditional_breakpoints: flag("supportsHitConditionalBreakpoints"),
+            log_points: flag("supportsLogPoints"),
+            function_breakpoints: flag("supportsFunctionBreakpoints"),
+            data_breakpoints: flag("supportsDataBreakpoints"),
             exception_filters: body
                 .get("exceptionBreakpointFilters")
                 .and_then(Value::as_array)
@@ -182,12 +197,27 @@ impl Capabilities {
 pub struct Breakpoint {
     /// The line asked for (1-based).
     pub line: u32,
+    /// Its condition, hit count and log message.
+    pub options: BreakpointOptions,
     /// The adapter's id, for later `breakpoint` events.
     pub id: Option<i64>,
     pub verified: bool,
     /// Where the adapter actually put it, if elsewhere.
     pub actual_line: Option<u32>,
     pub message: Option<String>,
+}
+
+impl Breakpoint {
+    pub(crate) fn new(spec: &SourceBreakpoint) -> Self {
+        Self {
+            line: spec.line,
+            options: spec.options.clone(),
+            id: None,
+            verified: false,
+            actual_line: None,
+            message: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -337,6 +367,9 @@ enum Pending {
     Initialize,
     Start,
     SetBreakpoints { path: PathBuf, lines: Vec<u32> },
+    SetFunctionBreakpoints { names: Vec<String> },
+    DataBreakpointInfo { name: String, access: DataAccess },
+    SetDataBreakpoints { count: usize },
     SetExceptionBreakpoints,
     ConfigurationDone,
     Threads,
@@ -381,6 +414,10 @@ pub struct Session {
     disconnect_at: Option<Instant>,
     suspend: u64,
     breakpoints: BTreeMap<PathBuf, Vec<Breakpoint>>,
+    functions: Vec<FunctionBreakpointStatus>,
+    data: Vec<DataBreakpoint>,
+    /// Exception filters turned on; `None` for the adapter's defaults.
+    exception_filters: Option<Vec<String>>,
     threads: Vec<Thread>,
     stop: Option<StopInfo>,
     frames: Vec<Frame>,
@@ -445,7 +482,7 @@ impl Session {
         supervisor: &Supervisor,
         limits: Limits,
         waker: Option<Waker>,
-        breakpoints: &BTreeMap<PathBuf, Vec<u32>>,
+        breakpoints: &InitialBreakpoints,
     ) -> Result<Self, SessionError> {
         let connection = Connection::spawn(
             &spec.adapter,
@@ -475,24 +512,32 @@ impl Session {
             disconnect_at: None,
             suspend: 0,
             breakpoints: breakpoints
+                .sources
                 .iter()
-                .map(|(path, lines)| {
+                .map(|(path, specs)| {
                     (
                         path.clone(),
-                        lines
+                        specs
                             .iter()
                             .take(limits.max_breakpoints_per_source)
-                            .map(|&line| Breakpoint {
-                                line,
-                                id: None,
-                                verified: false,
-                                actual_line: None,
-                                message: None,
-                            })
+                            .map(Breakpoint::new)
                             .collect(),
                     )
                 })
                 .collect(),
+            functions: breakpoints
+                .functions
+                .iter()
+                .take(MAX_FUNCTION_BREAKPOINTS)
+                .map(|f| FunctionBreakpointStatus {
+                    breakpoint: f.clone(),
+                    id: None,
+                    verified: false,
+                    message: None,
+                })
+                .collect(),
+            data: Vec::new(),
+            exception_filters: breakpoints.exception_filters.clone(),
             limits,
             threads: Vec::new(),
             stop: None,
@@ -729,24 +774,33 @@ impl Session {
 
     /// Replace the breakpoints of one source (1-based lines).
     pub fn set_breakpoints(&mut self, path: &Path, lines: &[u32]) -> Result<(), SessionError> {
-        let mut lines: Vec<u32> = lines.to_vec();
-        lines.sort_unstable();
-        lines.dedup();
-        lines.truncate(self.limits.max_breakpoints_per_source);
-        let entries: Vec<Breakpoint> = lines
+        let specs: Vec<SourceBreakpoint> = lines.iter().map(|&l| SourceBreakpoint::at(l)).collect();
+        self.set_source_breakpoints(path, &specs)
+    }
+
+    /// Replace the breakpoints of one source, with their options. Options
+    /// the adapter cannot take leave that breakpoint unset, with a message.
+    pub fn set_source_breakpoints(
+        &mut self,
+        path: &Path,
+        specs: &[SourceBreakpoint],
+    ) -> Result<(), SessionError> {
+        let mut specs: Vec<SourceBreakpoint> = specs.to_vec();
+        specs.sort_by_key(|s| s.line);
+        specs.dedup_by_key(|s| s.line);
+        specs.truncate(self.limits.max_breakpoints_per_source);
+        let entries: Vec<Breakpoint> = specs
             .iter()
-            .map(|&line| {
-                // Keep what the adapter said about lines that stay.
+            .map(|spec| {
+                // Keep what the adapter said about breakpoints that stay.
                 self.breakpoints
                     .get(path)
-                    .and_then(|old| old.iter().find(|b| b.line == line).cloned())
-                    .unwrap_or(Breakpoint {
-                        line,
-                        id: None,
-                        verified: false,
-                        actual_line: None,
-                        message: None,
+                    .and_then(|old| {
+                        old.iter()
+                            .find(|b| b.line == spec.line && b.options == spec.options)
+                            .cloned()
                     })
+                    .unwrap_or_else(|| Breakpoint::new(spec))
             })
             .collect();
         if entries.is_empty() {
@@ -754,25 +808,235 @@ impl Session {
         } else {
             self.breakpoints.insert(path.to_owned(), entries);
         }
-        if self.initialized && self.state.is_live() && self.state != SessionState::Terminating {
-            self.send_breakpoints(path.to_owned(), lines)?;
+        if self.can_configure() {
+            self.send_breakpoints(path.to_owned())?;
         }
         Ok(())
     }
 
-    fn send_breakpoints(&mut self, path: PathBuf, lines: Vec<u32>) -> Result<(), SessionError> {
+    fn can_configure(&self) -> bool {
+        self.initialized && self.state.is_live() && self.state != SessionState::Terminating
+    }
+
+    /// Send one source's breakpoints: those the adapter can take.
+    fn send_breakpoints(&mut self, path: PathBuf) -> Result<(), SessionError> {
+        let capabilities = self.capabilities.clone();
+        let entries = self.breakpoints.entry(path.clone()).or_default();
+        let mut sent = Vec::new();
+        for entry in entries.iter_mut() {
+            match crate::breakpoints::unsupported(&capabilities, &entry.options) {
+                Some(why) => {
+                    entry.verified = false;
+                    entry.id = None;
+                    entry.message = Some(why);
+                }
+                None => sent.push(SourceBreakpoint {
+                    line: entry.line,
+                    options: entry.options.clone(),
+                }),
+            }
+        }
+        if entries.is_empty() {
+            self.breakpoints.remove(&path);
+        }
         let arguments = json!({
             "source": {
                 "path": path.to_string_lossy(),
                 "name": path.file_name().map(|n| n.to_string_lossy().into_owned()),
             },
-            "breakpoints": lines.iter().map(|l| json!({ "line": l })).collect::<Vec<_>>(),
+            "breakpoints": sent.iter().map(SourceBreakpoint::to_dap).collect::<Vec<_>>(),
             "sourceModified": false,
         });
+        let lines = sent.iter().map(|s| s.line).collect();
         self.send(
             "setBreakpoints",
             arguments,
             Pending::SetBreakpoints { path, lines },
+        )
+    }
+
+    // ---- function, data and exception breakpoints ------------------------
+
+    pub fn function_breakpoints(&self) -> &[FunctionBreakpointStatus] {
+        &self.functions
+    }
+
+    /// Replace the function breakpoints. Refused when the adapter has none.
+    pub fn set_function_breakpoints(
+        &mut self,
+        breakpoints: &[FunctionBreakpoint],
+    ) -> Result<(), SessionError> {
+        if self.initialized && !self.capabilities.function_breakpoints {
+            return Err(SessionError::Invalid(
+                "this debugger does not support function breakpoints".into(),
+            ));
+        }
+        if breakpoints.len() > MAX_FUNCTION_BREAKPOINTS {
+            return Err(SessionError::Invalid(format!(
+                "at most {MAX_FUNCTION_BREAKPOINTS} function breakpoints"
+            )));
+        }
+        for b in breakpoints {
+            b.check().map_err(SessionError::Invalid)?;
+        }
+        self.functions = breakpoints
+            .iter()
+            .map(|b| {
+                self.functions
+                    .iter()
+                    .find(|old| &old.breakpoint == b)
+                    .cloned()
+                    .unwrap_or(FunctionBreakpointStatus {
+                        breakpoint: b.clone(),
+                        id: None,
+                        verified: false,
+                        message: None,
+                    })
+            })
+            .collect();
+        if self.can_configure() {
+            self.send_function_breakpoints()?;
+        }
+        Ok(())
+    }
+
+    fn send_function_breakpoints(&mut self) -> Result<(), SessionError> {
+        if !self.capabilities.function_breakpoints {
+            for f in &mut self.functions {
+                f.verified = false;
+                f.message = Some("this debugger does not support function breakpoints".into());
+            }
+            return Ok(());
+        }
+        let entries: Vec<Value> = self
+            .functions
+            .iter()
+            .map(|f| f.breakpoint.to_dap(&self.capabilities))
+            .collect();
+        let names = self
+            .functions
+            .iter()
+            .map(|f| f.breakpoint.name.clone())
+            .collect();
+        self.send(
+            "setFunctionBreakpoints",
+            json!({ "breakpoints": entries }),
+            Pending::SetFunctionBreakpoints { names },
+        )
+    }
+
+    pub fn data_breakpoints(&self) -> &[DataBreakpoint] {
+        &self.data
+    }
+
+    /// Watch a variable (by its container's reference and its name) for
+    /// `access`. The adapter is asked whether it can, then the whole set is
+    /// sent; see [`Self::data_breakpoints`] for the outcome.
+    pub fn add_data_breakpoint(
+        &mut self,
+        container: i64,
+        name: &str,
+        access: DataAccess,
+    ) -> Result<(), SessionError> {
+        if !self.capabilities.data_breakpoints {
+            return Err(SessionError::Invalid(
+                "this debugger does not support data breakpoints".into(),
+            ));
+        }
+        if self.data.len() >= MAX_DATA_BREAKPOINTS {
+            return Err(SessionError::Invalid(format!(
+                "at most {MAX_DATA_BREAKPOINTS} data breakpoints"
+            )));
+        }
+        if !self.can_configure() {
+            return Err(SessionError::Invalid("the session is not running".into()));
+        }
+        self.send(
+            "dataBreakpointInfo",
+            json!({ "variablesReference": container, "name": name }),
+            Pending::DataBreakpointInfo {
+                name: name.to_owned(),
+                access,
+            },
+        )
+    }
+
+    pub fn remove_data_breakpoint(&mut self, index: usize) -> Result<(), SessionError> {
+        if index >= self.data.len() {
+            return Err(SessionError::Invalid("no such data breakpoint".into()));
+        }
+        self.data.remove(index);
+        if self.can_configure() {
+            self.send_data_breakpoints()?;
+        }
+        Ok(())
+    }
+
+    fn send_data_breakpoints(&mut self) -> Result<(), SessionError> {
+        let entries: Vec<Value> = self
+            .data
+            .iter()
+            .filter_map(|d| {
+                Some(json!({ "dataId": d.data_id.as_ref()?, "accessType": d.access.as_dap() }))
+            })
+            .collect();
+        let count = entries.len();
+        self.send(
+            "setDataBreakpoints",
+            json!({ "breakpoints": entries }),
+            Pending::SetDataBreakpoints { count },
+        )
+    }
+
+    /// Exception filters turned on, and whether each is the adapter's own
+    /// default: `(filter, label, on)`.
+    pub fn exception_filters(&self) -> Vec<(String, String, bool)> {
+        self.capabilities
+            .exception_filters
+            .iter()
+            .map(|(filter, label, default)| {
+                let on = match &self.exception_filters {
+                    Some(chosen) => chosen.contains(filter),
+                    None => *default,
+                };
+                (filter.clone(), label.clone(), on)
+            })
+            .collect()
+    }
+
+    /// Choose the exception filters (unknown ones are refused).
+    pub fn set_exception_filters(&mut self, filters: &[String]) -> Result<(), SessionError> {
+        if self.initialized
+            && let Some(unknown) = filters.iter().find(|f| {
+                !self
+                    .capabilities
+                    .exception_filters
+                    .iter()
+                    .any(|(id, _, _)| id == *f)
+            })
+        {
+            return Err(SessionError::Invalid(format!(
+                "this debugger has no exception filter `{unknown}`"
+            )));
+        }
+        self.exception_filters = Some(filters.to_vec());
+        if self.can_configure() {
+            self.send_exception_filters()?;
+        }
+        Ok(())
+    }
+
+    fn send_exception_filters(&mut self) -> Result<(), SessionError> {
+        let filters: Vec<String> = self
+            .exception_filters()
+            .into_iter()
+            .filter(|(_, _, on)| *on)
+            .map(|(f, _, _)| f)
+            .collect();
+        self.send(
+            "setExceptionBreakpoints",
+            json!({ "filters": filters }),
+            Pending::SetExceptionBreakpoints,
         )
     }
 
@@ -1229,8 +1493,13 @@ impl Session {
                 let Some(entries) = self.breakpoints.get_mut(&path) else {
                     return;
                 };
+                let capabilities = &self.capabilities;
+                let mut sent: Vec<&mut Breakpoint> = entries
+                    .iter_mut()
+                    .filter(|b| crate::breakpoints::unsupported(capabilities, &b.options).is_none())
+                    .collect();
                 // Only apply the answer if these are still the lines asked.
-                if entries.iter().map(|b| b.line).ne(lines.iter().copied()) {
+                if sent.iter().map(|b| b.line).ne(lines.iter().copied()) {
                     return;
                 }
                 let reported = body
@@ -1238,7 +1507,7 @@ impl Session {
                     .and_then(Value::as_array)
                     .cloned()
                     .unwrap_or_default();
-                for (i, entry) in entries.iter_mut().enumerate() {
+                for (i, entry) in sent.iter_mut().enumerate() {
                     match (&error, reported.get(i)) {
                         (Some(error), _) => {
                             entry.verified = false;
@@ -1443,7 +1712,111 @@ impl Session {
                     self.disconnect();
                 }
             }
-            Pending::SetExceptionBreakpoints => {}
+            Pending::SetExceptionBreakpoints => {
+                if let Some(error) = error {
+                    self.push_console(
+                        "console",
+                        format!("The exception filters were not set: {error}"),
+                    );
+                }
+            }
+            Pending::SetFunctionBreakpoints { names } => {
+                if self
+                    .functions
+                    .iter()
+                    .map(|f| &f.breakpoint.name)
+                    .ne(names.iter())
+                {
+                    return;
+                }
+                let reported = body
+                    .get("breakpoints")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                for (i, f) in self.functions.iter_mut().enumerate() {
+                    match (&error, reported.get(i)) {
+                        (Some(error), _) => {
+                            f.verified = false;
+                            f.message = Some(error.clone());
+                        }
+                        (None, Some(b)) => {
+                            f.id = b.get("id").and_then(Value::as_i64);
+                            f.verified =
+                                b.get("verified").and_then(Value::as_bool).unwrap_or(false);
+                            f.message = s(b, "message");
+                        }
+                        (None, None) => {
+                            f.verified = false;
+                            f.message = Some("the adapter did not report it".into());
+                        }
+                    }
+                }
+            }
+            Pending::DataBreakpointInfo { name, access } => {
+                let data_id = if error.is_none() {
+                    s(body, "dataId")
+                } else {
+                    None
+                };
+                let description = s(body, "description").unwrap_or_else(|| name.clone());
+                let can = data_id.is_some()
+                    && body
+                        .get("accessTypes")
+                        .and_then(Value::as_array)
+                        .is_none_or(|types| {
+                            types.iter().any(|t| t.as_str() == Some(access.as_dap()))
+                        });
+                let message = match (&error, &data_id, can) {
+                    (Some(e), _, _) => Some(e.clone()),
+                    (None, None, _) => Some(format!("{description}: this value cannot be watched")),
+                    (None, Some(_), false) => Some(format!(
+                        "{description}: this debugger cannot stop on {} of it",
+                        access.as_dap()
+                    )),
+                    _ => None,
+                };
+                if self.data.len() >= MAX_DATA_BREAKPOINTS {
+                    return;
+                }
+                self.data.push(DataBreakpoint {
+                    name,
+                    access,
+                    data_id: data_id.filter(|_| can),
+                    description,
+                    verified: false,
+                    message,
+                });
+                if can && self.can_configure() {
+                    let _ = self.send_data_breakpoints();
+                }
+            }
+            Pending::SetDataBreakpoints { count } => {
+                let reported = body
+                    .get("breakpoints")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                let mut sent = self.data.iter_mut().filter(|d| d.data_id.is_some());
+                if reported.len() != count && error.is_none() {
+                    return;
+                }
+                for i in 0..count {
+                    let Some(d) = sent.next() else { break };
+                    match (&error, reported.get(i)) {
+                        (Some(e), _) => {
+                            d.verified = false;
+                            d.message = Some(e.clone());
+                        }
+                        (None, Some(b)) => {
+                            d.verified =
+                                b.get("verified").and_then(Value::as_bool).unwrap_or(false);
+                            d.message = s(b, "message");
+                        }
+                        (None, None) => {}
+                    }
+                }
+            }
             Pending::Disconnect => {
                 // The adapter should now exit; give it the grace period.
                 self.connection.terminate(self.limits.stop_grace);
@@ -1473,29 +1846,22 @@ impl Session {
 
     fn configure(&mut self) {
         self.state = SessionState::Configuring;
-        let sources: Vec<(PathBuf, Vec<u32>)> = self
-            .breakpoints
-            .iter()
-            .map(|(path, entries)| (path.clone(), entries.iter().map(|b| b.line).collect()))
-            .collect();
-        for (path, lines) in sources {
-            if self.send_breakpoints(path, lines).is_err() {
+        let sources: Vec<PathBuf> = self.breakpoints.keys().cloned().collect();
+        for path in sources {
+            if self.send_breakpoints(path).is_err() {
                 return;
             }
         }
+        if !self.functions.is_empty() && self.send_function_breakpoints().is_err() {
+            return;
+        }
         if !self.capabilities.exception_filters.is_empty() {
-            let filters: Vec<&str> = self
-                .capabilities
-                .exception_filters
-                .iter()
-                .filter(|(_, _, default)| *default)
-                .map(|(f, _, _)| f.as_str())
-                .collect();
-            let _ = self.send(
-                "setExceptionBreakpoints",
-                json!({ "filters": filters }),
-                Pending::SetExceptionBreakpoints,
-            );
+            // Filters the adapter does not offer are dropped, not sent.
+            if let Some(chosen) = &mut self.exception_filters {
+                let offered = &self.capabilities.exception_filters;
+                chosen.retain(|f| offered.iter().any(|(id, _, _)| id == f));
+            }
+            let _ = self.send_exception_filters();
         }
         if self.capabilities.configuration_done {
             let _ = self.send("configurationDone", Value::Null, Pending::ConfigurationDone);

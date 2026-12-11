@@ -528,6 +528,7 @@ pub struct Ide {
     pub(crate) output: crate::output::OutputLog,
     pub(crate) notifications: crate::notifications::Notifications,
     pub(crate) run_configs: crate::run_configs::RunConfigState,
+    pub(crate) breakpoints: crate::breakpoints::BreakpointStore,
     /// Wakes the UI from background threads.
     waker: Arc<dyn Fn() + Send + Sync>,
     syntax: SyntaxService,
@@ -758,6 +759,7 @@ impl Ide {
             output: crate::output::OutputLog::default(),
             notifications: crate::notifications::Notifications::default(),
             run_configs: crate::run_configs::RunConfigState::new(&paths),
+            breakpoints: crate::breakpoints::BreakpointStore::new(&paths),
             tools: tool_discovery::ToolDiscovery::new(
                 Arc::clone(&waker),
                 options.toolchain_host.clone(),
@@ -4052,6 +4054,7 @@ pub(crate) struct Parts<'a> {
     pub(crate) capabilities: &'a mut crate::capabilities::CapabilityState,
     pub(crate) output: &'a mut crate::output::OutputLog,
     pub(crate) run_configs: &'a mut crate::run_configs::RunConfigState,
+    pub(crate) breakpoints: &'a mut crate::breakpoints::BreakpointStore,
 }
 
 impl Ide {
@@ -4076,6 +4079,7 @@ impl Ide {
             capabilities: &mut self.capabilities,
             output: &mut self.output,
             run_configs: &mut self.run_configs,
+            breakpoints: &mut self.breakpoints,
         }
     }
 
@@ -4095,8 +4099,9 @@ impl Ide {
             capabilities,
             output,
             run_configs,
+            breakpoints,
         } = self.parts(now);
-        let all: [&mut dyn Subsystem; 7] = [
+        let all: [&mut dyn Subsystem; 8] = [
             tasks,
             terminals,
             vcs,
@@ -4104,6 +4109,7 @@ impl Ide {
             capabilities,
             output,
             run_configs,
+            breakpoints,
         ];
         for subsystem in all {
             step(subsystem, &mut cx);
