@@ -3,6 +3,7 @@
 //! the run toolbar, driven by keys, the pointer and the accessibility
 //! tree; plus a slow and a disconnecting workspace target.
 
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use eframe::egui::accesskit::Role;
@@ -421,4 +422,83 @@ fn tab_titles_are_laid_out_by_the_editor_layout() {
         "a long title is cut: {:?}",
         tab.rect()
     );
+}
+
+/// The shell in a dark and a light theme as a scene summary: the tree a
+/// screen reader walks (font-independent) and the large filled areas
+/// (panels, bars, the editor) with their colours, in 4-point steps. Text
+/// widths of user labels depend on the system's fonts and are left out.
+/// Snapshots live in `apps/desktop/snapshots/`; after an intended change:
+/// `UPDATE_SNAPSHOTS=1 xvfb-run -a cargo test -p axiom-desktop shell::the_shell_scene`.
+#[test]
+fn the_shell_scene_in_both_themes() {
+    for theme in ["dark", "light"] {
+        let ws = workspace().settings(&format!("theme = \"builtin.{theme}\"\n"));
+        let mut h = opened(&ws);
+        open(&mut h, &ws, "src/main.rs");
+        command(&mut h, "view.togglePanel");
+        frames(&mut h, 3);
+        let root_name = ws.root.file_name().unwrap().to_string_lossy().into_owned();
+        let mut scene = String::from("# tree\n");
+        for line in super::kit::outline(h.root().accesskit_node()) {
+            // Shortcut labels differ per platform (Ctrl+ or Cmd symbols).
+            let line = match line.rfind(" (") {
+                Some(i) if line.ends_with(")\"") => format!("{}\"", &line[..i]),
+                _ => line,
+            };
+            let line = line
+                .replace(&root_name, "<root>")
+                .replace("Sharing on", "Sharing <state>")
+                .replace("Sharing off", "Sharing <state>");
+            scene.push_str(&line);
+            scene.push('\n');
+        }
+        scene.push_str("# fills\n");
+        let snap = |v: f32| (v / 4.0).round() as i32 * 4;
+        let mut fills = Vec::new();
+        fn rects(shape: &egui::Shape, out: &mut Vec<(egui::Rect, egui::Color32)>) {
+            match shape {
+                egui::Shape::Rect(r) if r.fill.a() > 0 => out.push((r.rect, r.fill)),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| rects(s, out)),
+                _ => {}
+            }
+        }
+        for clipped in &h.output().shapes {
+            rects(&clipped.shape, &mut fills);
+        }
+        for (r, c) in fills {
+            let r = r.intersect(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                h.ctx.content_rect().size(),
+            ));
+            if r.width() * r.height() < 4000.0 {
+                continue;
+            }
+            scene.push_str(&format!(
+                "{} {} {} {} #{:02x}{:02x}{:02x}{:02x}\n",
+                snap(r.min.x),
+                snap(r.min.y),
+                snap(r.width()),
+                snap(r.height()),
+                c.r(),
+                c.g(),
+                c.b(),
+                c.a()
+            ));
+        }
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("snapshots")
+            .join(format!("shell-{theme}.scene"));
+        if std::env::var_os("UPDATE_SNAPSHOTS").is_some() {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, &scene).unwrap();
+            continue;
+        }
+        let expected = std::fs::read_to_string(&path).unwrap_or_else(|e| {
+            panic!("{}: {e}; write it with UPDATE_SNAPSHOTS=1", path.display())
+        });
+        if let Err(diff) = super::kit::compare_scenes(&expected, &scene) {
+            panic!("the {theme} shell differs from {}:\n{diff}", path.display());
+        }
+    }
 }
