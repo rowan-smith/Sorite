@@ -905,10 +905,50 @@ impl AxiomApp {
             .collect();
         let mut close = escape;
         let mut edit: Option<(String, Option<String>)> = None;
+        // Base keymaps come from extensions (sorite.keymap-intellij);
+        // the person's own keys stay on top of the chosen one.
+        let keymaps: Vec<(String, String)> = self
+            .ide
+            .keymaps()
+            .iter()
+            .map(|k| (k.id.clone(), k.label.clone()))
+            .collect();
+        let selected = self.ide.selected_keymap().map(str::to_owned);
+        let active = self.ide.active_keymap().map(|k| k.id.clone());
+        let mut chosen: Option<Option<String>> = None;
         let sizes = style::sizes(ctx);
         modal.show(ctx, |ui| {
             ui.set_width(sizes.dialog_wide);
             ui.heading("Keyboard Shortcuts");
+            ui.horizontal(|ui| {
+                let label = ui.label("Keymap");
+                let shown = match (&selected, &active) {
+                    (None, _) => "Sorite (default)".to_owned(),
+                    (Some(id), Some(_)) => keymaps
+                        .iter()
+                        .find(|(k, _)| k == id)
+                        .map_or_else(|| id.clone(), |(_, l)| l.clone()),
+                    (Some(id), None) => format!("{id} (its extension is off: Sorite keys)"),
+                };
+                egui::ComboBox::from_id_salt("keymap")
+                    .selected_text(shown)
+                    .show_ui(ui, |ui| {
+                        if ui
+                            .selectable_label(selected.is_none(), "Sorite (default)")
+                            .clicked()
+                        {
+                            chosen = Some(None);
+                        }
+                        for (id, title) in &keymaps {
+                            let on = selected.as_deref() == Some(id.as_str());
+                            if ui.selectable_label(on, title).clicked() {
+                                chosen = Some(Some(id.clone()));
+                            }
+                        }
+                    })
+                    .response
+                    .labelled_by(label.id);
+            });
             let l = ui.label("Filter by command, category or key");
             let field = ui
                 .add(egui::TextEdit::singleline(&mut filter).desired_width(f32::INFINITY))
@@ -948,6 +988,11 @@ impl AxiomApp {
                 close = true;
             }
         });
+        if let Some(keymap) = chosen
+            && let Err(err) = self.ide.set_keymap(keymap.as_deref())
+        {
+            self.notify(ide_core::Notice::Error(err));
+        }
         if let Some((id, chord)) = edit
             && let Err(err) = self.ide.set_keybinding(&id, chord.as_deref())
         {
