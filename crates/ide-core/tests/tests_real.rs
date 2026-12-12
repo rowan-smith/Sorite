@@ -937,6 +937,21 @@ test("slow", () => {{
     let suite = finish(&mut ide, run, 120);
     assert_eq!((suite.passed, suite.failed), (1, 0), "{suite:?}");
 
+    // Debug one test: js-debug runs the Jest script (CI installs it in
+    // $JS_DEBUG_HOME).
+    if std::env::var_os("JS_DEBUG_HOME").is_some() {
+        let run = ide
+            .debug_tests(
+                &project,
+                TestSelection::Items(vec![TestRef::test("src/cart.test.js::Cart > adds")]),
+            )
+            .unwrap();
+        let debug = finish(&mut ide, run, 300);
+        assert!(debug.debug_session.is_some(), "{debug:?}");
+    } else {
+        eprintln!("JS_DEBUG_HOME not set; JavaScript test debugging skipped");
+    }
+
     // Vitest: the same ids from its Jest-compatible report.
     let g = Fixture::new("calc");
     g.write(
