@@ -169,13 +169,7 @@ mod linux {
     pub fn prepare_engine(args: &mut Args) -> Result<(), String> {
         let disabled =
             std::env::var_os(sandbox::DISABLE_ENV).is_some_and(|v| !v.is_empty() && v != "0");
-        let state = sandbox::preflight(
-            Path::new(sandbox::BWRAP),
-            std::env::var_os("PATH").as_deref(),
-            Path::new("/.flatpak-info"),
-            disabled,
-        )
-        .map_err(|p| p.diagnostics())?;
+        let state = sandbox::preflight_current(disabled).map_err(|p| p.diagnostics())?;
         if state == SandboxState::OffByUser {
             eprintln!(
                 "warning: WebKit's sandbox is off ({}=1); web content runs with your full permissions",
