@@ -8,7 +8,7 @@ Stop for the owner's review of Stage A and the decision on ADR 0077.
 
 ## Relevant architectural context
 
-Plan: /docs/docs/roadmap/agentic-operation.md. Specification: /docs/docs/architecture/platform/agentic-operation.md. Threat model: /docs/docs/roadmap/agentic-operation-security.md. ADRs 0076 and 0077 (proposed; bind this package only once accepted). Builds on ADRs 0023, 0026, 0051 to 0054, 0056, 0057, 0063, 0066 and the F-2 amendment of 036.
+Plan: /docs/docs/roadmap/agentic-operation.md. Specification: /docs/docs/architecture/platform/agentic-operation.md. Threat model: /docs/docs/roadmap/agentic-operation-security.md. Owner decision 2026-12-12 (plan section Owner decision, D1 to D12 and security amendments 1 to 7) binds this package. ADR 0076 accepted in principle; ADR 0077 direction accepted in principle; formal acceptance and the access-policy decision at AG-006; agentic debugging in normal sessions only after AG-012. Builds on ADRs 0023, 0026, 0051 to 0054, 0056, 0057, 0063, 0066 and the F-2 amendment of 036.
 
 ## Dependencies and prerequisites
 
@@ -22,8 +22,8 @@ Plan: /docs/docs/roadmap/agentic-operation.md. Specification: /docs/docs/archite
 ## Functional requirements
 
 - Record evidence against every mandatory test in the security assessment that Stage A covers, measurements against the baseline, and open findings.
-- Ask the owner to accept, amend or reject ADRs 0076 and 0077.
-- Only if ADR 0077 is accepted: change caller_rule to admit the agent debugger classes through AllowCharter, update the deny test into the new decision table, and in the same commit update ADRs 0026, 0056 (status notes), the AI platform and debugging architecture pages, the 036 amendment text, NF-020 and P4-026 wording, and the backlog row.
+- Ask the owner for formal acceptance, amendment or rejection of ADRs 0076 and 0077. This is the architecture and access-policy decision only (amendment 2).
+- Only if ADR 0077 is accepted: change caller_rule to admit the agent debugger classes through AllowCharter behind a compile-time or test-only switch that release builds cannot enable (normal sessions get it only at AG-012), update the deny test into the new decision table, and in the same commit update ADRs 0026, 0056 (status notes), the AI platform and debugging architecture pages, the 036 amendment text, NF-020 and P4-026 wording, and the backlog row.
 - If rejected: keep the exclusion; Stage A stays as infrastructure for Stage C non-debugger classes only.
 
 ## Architectural and integration requirements
@@ -42,6 +42,8 @@ Plan: /docs/docs/roadmap/agentic-operation.md. Specification: /docs/docs/archite
 - Caller, agent session, generation and class are established by the host, never by request data, model output or protocol messages.
 - An agent changes only resources its session owns; cleanup never touches a person-owned breakpoint, session, run, terminal, process or file.
 - Changes to code are reviewed proposals only; no unreviewed write.
+- Caller, charter restrictions, ownership and generation are carried through every nested subsystem call; no existing agent tool (run_task included) is a path around the charter (amendment 3).
+- Until AG-012 acceptance, agent debugger access is reachable only from controlled implementation and test paths that release builds cannot enable (amendment 2).
 - Values leaving the computer stay governed by the existing sharing grants, sealed previews and redaction.
 
 ## Platform compatibility requirements
@@ -51,7 +53,8 @@ Plan: /docs/docs/roadmap/agentic-operation.md. Specification: /docs/docs/archite
 ## Exclusions and scope boundaries
 
 - No UI automation, simulated input, unrestricted command dispatch, shell, or AI-specific backend.
-- No expression or function evaluation, attach, sensitive memory reads, or runtime memory modification for agents.
+- No expression or function evaluation (including breakpoint conditions, expression hit conditions and interpolated logpoints), attach, sensitive memory reads, or runtime memory modification for agents.
+- No implementation before the approved placement (start of Phase 4, after Phase 3 039).
 - No external AI protocol, real external adapter or remote target.
 
 ## Required automated and manual tests

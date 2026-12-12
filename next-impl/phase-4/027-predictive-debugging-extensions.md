@@ -85,3 +85,7 @@ Prediction engine and per-language evaluators; architecture/prediction.md.
 ## Amendment 2026-12-11: unified UI integration
 
 Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. User-interface parts are built natively on the unified shell. **Place: the prediction section of the Debugger workspace and inline in the editor (U14).** Observed, static and speculative stay distinct.
+
+## Amendment 2026-12-12: agentic operation (ADRs 0076, 0077)
+
+Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-operation.md, queue /next-impl/agentic/). This package runs after AG-012. Exception and nullability forecasts, warnings and breakpoint suggestions are Predicted evidence records in the AG-009 evidence model (observed, predicted, hypothesis), not a second evidence type. Breakpoint suggestions are offered to the person; an agent may set one only as an agent-owned, unconditional breakpoint within its charter.
