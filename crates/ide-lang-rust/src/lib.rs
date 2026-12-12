@@ -12,6 +12,7 @@ use ide_language_api::support::ServerProvider;
 mod predict;
 mod providers;
 mod requirements;
+mod testing;
 
 pub use requirements::{REQUIREMENT_FILES, read_version_files};
 

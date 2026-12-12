@@ -73,8 +73,12 @@ pub struct TaskDiagnostic {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TestOutcome {
     Passed,
+    /// An assertion failed.
     Failed,
     Skipped,
+    /// The test could not run to an assertion (an error in setup, an
+    /// uncaught exception the tool reports as an error, not a failure).
+    Errored,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,6 +89,25 @@ pub struct TestResult {
     pub message: Option<String>,
     /// Where the failure was reported, if the tool printed it.
     pub location: Option<(PathBuf, u32)>,
+    /// How long it took, if the tool printed it.
+    pub duration: Option<std::time::Duration>,
+    /// The failure's stack trace or captured output, as printed (the host
+    /// bounds it).
+    pub details: Option<String>,
+}
+
+impl TestResult {
+    /// A result with only a name and an outcome.
+    pub fn new(name: impl Into<String>, outcome: TestOutcome) -> Self {
+        Self {
+            name: name.into(),
+            outcome,
+            message: None,
+            location: None,
+            duration: None,
+            details: None,
+        }
+    }
 }
 
 /// Results a parser produced for one line (or at the end).
@@ -98,6 +121,8 @@ pub enum ParsedItem {
     /// A file the tool reported building (for example a test or binary
     /// executable), for debugging and running without guessing paths.
     Artifact(BuildArtifact),
+    /// A test the tool listed (a test listing task, Phase 3 026).
+    Discovered(crate::testing::TestItem),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -853,6 +853,8 @@ impl OutputParser for CppParser {
                     };
                     let failed = outcome == TestOutcome::Failed;
                     out.push(ParsedItem::Test(TestResult {
+                        duration: None,
+                        details: None,
                         name: c[2].to_owned(),
                         outcome,
                         message: failure
@@ -1070,6 +1072,8 @@ pub(crate) fn parse_junit(text: &str, cwd: &Path) -> Result<Vec<TestResult>, Str
             None
         };
         out.push(TestResult {
+            duration: None,
+            details: None,
             name: name.to_owned(),
             outcome,
             message,

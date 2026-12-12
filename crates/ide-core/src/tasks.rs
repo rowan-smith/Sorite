@@ -263,6 +263,18 @@ pub struct TaskTest {
     pub location: Option<PathBuf>,
 }
 
+/// What a finished test task left (Phase 3 026).
+#[derive(Debug, Clone)]
+pub(crate) struct FinishedTests {
+    pub(crate) state: RunState,
+    pub(crate) results: Vec<TaskTest>,
+    pub(crate) discovered: Vec<ide_languages::testing::TestItem>,
+    pub(crate) dropped: usize,
+    pub(crate) problems: usize,
+    pub(crate) malformed: usize,
+    pub(crate) duration: Option<Duration>,
+}
+
 /// Bounded byte ring keeping the newest output.
 #[derive(Debug)]
 struct ByteRing {
@@ -373,6 +385,9 @@ struct RunInner {
     artifacts: Vec<BuildArtifact>,
     /// Results not kept because of [`TaskLimits::max_items`].
     dropped_items: usize,
+    /// Tests a listing task reported (Phase 3 026), bounded by
+    /// [`ide_languages::testing::MAX_TEST_ITEMS`].
+    discovered: Vec<ide_languages::testing::TestItem>,
     handle: Option<ide_process::ProcessHandle>,
     program: Option<PathBuf>,
     cwd: Option<PathBuf>,
@@ -393,6 +408,9 @@ struct RunShared {
     revoked: AtomicBool,
     parser: Mutex<Box<dyn OutputParser>>,
     limits: TaskLimits,
+    /// A test listing or run (Phase 3 026): resolved with the provider's
+    /// `resolve_tests` instead of `resolve_task`.
+    tests: Option<ide_languages::testing::TestRequest>,
     waker: Arc<dyn Fn() + Send + Sync>,
     /// [`TaskState::changed`].
     changed: Arc<AtomicBool>,
@@ -584,6 +602,26 @@ impl TaskState {
     }
 
     /// The project a run belongs to, if any.
+    /// A finished test task's results and listed tests (Phase 3 026):
+    /// `None` while it runs or when it is gone.
+    pub(crate) fn finished_tests(&self, id: RunId) -> Option<FinishedTests> {
+        let shared = self.run(id)?;
+        let inner = lock(&shared.inner);
+        inner.finished?;
+        Some(FinishedTests {
+            state: inner.state.clone(),
+            results: inner.tests.clone(),
+            discovered: inner.discovered.clone(),
+            dropped: inner.dropped_items,
+            problems: inner.problems.len(),
+            malformed: inner.malformed.len(),
+            duration: inner
+                .started
+                .zip(inner.finished)
+                .map(|(a, b)| b.saturating_duration_since(a)),
+        })
+    }
+
     pub(crate) fn run_project(&self, id: RunId) -> Option<String> {
         self.run(id)
             .and_then(|shared| shared.config.project.clone())
@@ -723,6 +761,7 @@ impl Ide {
         configs.extend(old.into_iter().filter(TaskConfig::is_custom));
         self.tasks.configs = configs;
         self.mark(Invalidation::Tasks);
+        self.tests_projects_changed();
     }
 
     // ---- running ----------------------------------------------------------
@@ -750,6 +789,66 @@ impl Ide {
         &mut self,
         config: TaskConfig,
         folder: Option<&Path>,
+    ) -> Result<RunId, String> {
+        self.queue_task(config, folder, None)
+    }
+
+    /// Queue a test listing or run of `project` (Phase 3 026) as a task,
+    /// with every check a task has.
+    pub(crate) fn run_tests_task(
+        &mut self,
+        project: &str,
+        label: String,
+        request: ide_languages::testing::TestRequest,
+    ) -> Result<RunId, String> {
+        let provider = self
+            .tests_provider_of(project)
+            .ok_or_else(|| "this project has no tests provider".to_string())?;
+        let config = TaskConfig {
+            id: TaskId(format!("tests:{project}")),
+            label,
+            action: TaskAction::Test,
+            project: Some(project.to_owned()),
+            target: None,
+            command: TaskCommand::Provider {
+                provider: provider.id().clone(),
+                project: project.to_owned(),
+                task: "tests".into(),
+            },
+            extra_args: Vec::new(),
+            cwd: None,
+            env: Vec::new(),
+        };
+        self.queue_task(config, None, Some(request))
+    }
+
+    /// The tasks provider id of `project`'s language.
+    pub(crate) fn tasks_provider_id_of(&self, project: &str) -> Option<ProviderId> {
+        let report = self.current_or_stale_projects()?;
+        let project = report.projects.iter().find(|p| p.id == project)?;
+        self.languages
+            .get(&project.language)
+            .and_then(|l| l.providers.get(ProviderRole::Tasks))
+            .cloned()
+    }
+
+    /// The tests provider of `project`'s language, if it has the role.
+    pub(crate) fn tests_provider_of(&self, project: &str) -> Option<Arc<dyn LanguageProvider>> {
+        let report = self.current_or_stale_projects()?;
+        let project = report.projects.iter().find(|p| p.id == project)?;
+        self.languages
+            .get(&project.language)
+            .and_then(|l| l.providers.get(ProviderRole::Tests))
+            .and_then(|id| self.providers.get(id))
+            .filter(|p| p.roles().contains(&ProviderRole::Tests))
+            .cloned()
+    }
+
+    fn queue_task(
+        &mut self,
+        config: TaskConfig,
+        folder: Option<&Path>,
+        tests: Option<ide_languages::testing::TestRequest>,
     ) -> Result<RunId, String> {
         // A project's task runs in (and is authorised by) the root that owns
         // the project; a custom task is relative to the folder it was given,
@@ -817,6 +916,7 @@ impl Ide {
                 malformed: Vec::new(),
                 artifacts: Vec::new(),
                 dropped_items: 0,
+                discovered: Vec::new(),
                 handle: None,
                 program: None,
                 cwd: None,
@@ -827,6 +927,7 @@ impl Ide {
             revoked: AtomicBool::new(false),
             parser: Mutex::new(Box::new(RawOutput)),
             limits,
+            tests,
             waker: Arc::clone(&self.waker),
             changed: Arc::clone(&self.tasks.changed),
         });
@@ -1673,11 +1774,13 @@ fn prepare(
                 target: config.target.clone(),
                 action: config.action,
             };
-            let plan = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                provider.resolve_task(&project, &descriptor)
-            }))
-            .map_err(|_| "the task provider panicked".to_string())?
-            .map_err(|e| e.to_string())?;
+            let plan =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match &run.tests {
+                    Some(request) => provider.resolve_tests(&project, request),
+                    None => provider.resolve_task(&project, &descriptor),
+                }))
+                .map_err(|_| "the task provider panicked".to_string())?
+                .map_err(|e| e.to_string())?;
             let TaskPlan { invocation, parser } = plan;
             (
                 invocation.program.to_string_lossy().into_owned(),
@@ -1890,7 +1993,7 @@ fn launch(
         let mut inner = lock(&run.inner);
         let cwd = inner.cwd.clone().unwrap_or_else(|| run.root.clone());
         for item in items {
-            keep_item(&mut inner, item, &run.root, &cwd, run.limits.max_items);
+            keep_item(&mut inner, item, &run.root, &cwd, item_limit(run));
         }
     }
     let state = if run.revoked.load(Ordering::SeqCst) {
@@ -2062,11 +2165,47 @@ fn parse_line(run: &RunShared, stream: OutputStream, line: &[u8]) {
     let mut inner = lock(&run.inner);
     let cwd = inner.cwd.clone().unwrap_or_else(|| run.root.clone());
     for item in items {
-        keep_item(&mut inner, item, &run.root, &cwd, run.limits.max_items);
+        keep_item(&mut inner, item, &run.root, &cwd, item_limit(run));
+    }
+}
+
+/// Results a run keeps: a test run keeps a whole project's tests.
+fn item_limit(run: &RunShared) -> usize {
+    if run.tests.is_some() {
+        run.limits
+            .max_items
+            .max(ide_languages::testing::MAX_TEST_ITEMS)
+    } else {
+        run.limits.max_items
+    }
+}
+
+/// Longest test failure message and details kept, in bytes.
+const MAX_TEST_MESSAGE: usize = 4 * 1024;
+const MAX_TEST_DETAILS: usize = 16 * 1024;
+
+fn cut(text: &mut String, max: usize) {
+    if text.len() > max {
+        let mut end = max;
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        text.truncate(end);
+        text.push('…');
     }
 }
 
 fn keep_item(inner: &mut RunInner, item: ParsedItem, root: &Path, cwd: &Path, max: usize) {
+    if let ParsedItem::Discovered(mut found) = item {
+        if inner.discovered.len() >= ide_languages::testing::MAX_TEST_ITEMS {
+            inner.dropped_items += 1;
+        } else {
+            found.id = ide_languages::testing::bounded(&found.id);
+            found.label = ide_languages::testing::bounded(&found.label);
+            inner.discovered.push(found);
+        }
+        return;
+    }
     if let ParsedItem::Artifact(artifact) = item {
         // Only what the tool says it wrote, as an absolute path; a rebuild
         // replaces the earlier entry for the same file.
@@ -2100,7 +2239,14 @@ fn keep_item(inner: &mut RunInner, item: ParsedItem, root: &Path, cwd: &Path, ma
                 .problems
                 .sort_by_key(|p| p.diagnostic.severity != TaskSeverity::Error);
         }
-        ParsedItem::Test(result) => {
+        ParsedItem::Test(mut result) => {
+            result.name = ide_languages::testing::bounded(&result.name);
+            if let Some(m) = &mut result.message {
+                cut(m, MAX_TEST_MESSAGE);
+            }
+            if let Some(d) = &mut result.details {
+                cut(d, MAX_TEST_DETAILS);
+            }
             let location = result
                 .location
                 .as_ref()
@@ -2108,7 +2254,7 @@ fn keep_item(inner: &mut RunInner, item: ParsedItem, root: &Path, cwd: &Path, ma
                 .and_then(|(path, _)| inside(root, cwd, path));
             inner.tests.push(TaskTest { result, location });
         }
-        ParsedItem::Artifact(_) => {}
+        ParsedItem::Artifact(_) | ParsedItem::Discovered(_) => {}
         ParsedItem::Malformed(text) => {
             let mut text = text;
             if text.len() > 512 {

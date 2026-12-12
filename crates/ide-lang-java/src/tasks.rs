@@ -729,6 +729,8 @@ pub(crate) fn parse_junit(
             .and_then(|n| n.text())
             .and_then(|body| body.lines().find_map(|l| frame(l.trim())));
         results.push(TestResult {
+            duration: None,
+            details: None,
             name,
             outcome,
             message,

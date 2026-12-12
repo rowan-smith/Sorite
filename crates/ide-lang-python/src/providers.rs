@@ -987,6 +987,8 @@ impl OutputParser for PythonParser {
         for (name, outcome) in std::mem::take(&mut self.results) {
             let (message, location) = self.details.remove(&name).unwrap_or_default();
             out.push(ParsedItem::Test(TestResult {
+                duration: None,
+                details: None,
                 name,
                 outcome,
                 message,
@@ -1064,6 +1066,8 @@ pub(crate) fn parse_junit(text: &str) -> Result<Vec<TestResult>, String> {
                 })
             });
         results.push(TestResult {
+            duration: None,
+            details: None,
             name,
             outcome,
             message,

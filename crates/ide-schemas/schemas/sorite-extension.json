@@ -149,7 +149,8 @@
                   "tasks": {"$ref": "#/definitions/providerId"},
                   "debug": {"$ref": "#/definitions/providerId"},
                   "prediction": {"$ref": "#/definitions/providerId"},
-                  "ai_context": {"$ref": "#/definitions/providerId"}
+                  "ai_context": {"$ref": "#/definitions/providerId"},
+                  "tests": {"$ref": "#/definitions/providerId"}
                 }
               }
             }

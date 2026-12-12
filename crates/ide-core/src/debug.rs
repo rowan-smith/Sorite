@@ -1084,7 +1084,10 @@ impl Ide {
     }
 
     /// The debug provider of a discovered project.
-    fn debug_provider_of(&self, project: &str) -> Option<ide_languages::provider::ProviderId> {
+    pub(crate) fn debug_provider_of(
+        &self,
+        project: &str,
+    ) -> Option<ide_languages::provider::ProviderId> {
         let language = self
             .current_or_stale_projects()?
             .projects

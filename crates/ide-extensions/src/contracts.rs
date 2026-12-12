@@ -47,6 +47,7 @@ pub const LANGUAGE_ROLE_CONTRACTS: &[(&str, &str)] = &[
     ("debug", "sorite.language.debug"),
     ("prediction", "sorite.language.prediction"),
     ("ai_context", "sorite.ai.context"),
+    ("tests", "sorite.language.tests"),
 ];
 
 /// Version of the language role contracts (equal to the language provider
@@ -105,6 +106,14 @@ pub const CONTRACTS: &[ContractSpec] = &[
         title: "Predictive debugging",
         owner: "ide-language-api provider (predict, prediction_value)",
         consumers: &["ide-core prediction", "editor decorations"],
+        status: ContractStatus::Implemented,
+    },
+    ContractSpec {
+        id: "sorite.language.tests",
+        version: LANGUAGE_CONTRACT_VERSION,
+        title: "Test discovery and runs",
+        owner: "ide-language-api provider (test_files, discover_tests, resolve_tests, debug_tests)",
+        consumers: &["ide-core tests", "Tests view", "editor gutter"],
         status: ContractStatus::Implemented,
     },
     ContractSpec {

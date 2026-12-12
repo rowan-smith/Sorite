@@ -373,6 +373,7 @@ pub fn tasks_panel(ui: &mut egui::Ui, ide: &Ide, panel: &mut TasksPanel) -> Vec<
                             TestOutcome::Passed => "PASS",
                             TestOutcome::Failed => "FAIL",
                             TestOutcome::Skipped => "SKIP",
+                            TestOutcome::Errored => "ERROR",
                         };
                         let text = format!(
                             "{outcome} {}{}",
