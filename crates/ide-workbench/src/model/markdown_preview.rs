@@ -226,7 +226,11 @@ impl Preview {
 
     /// Whether this revision and theme need a new page.
     pub fn wants(&self, revision: u64, theme: &Theme) -> bool {
-        self.accepting() && self.sent.as_ref().is_none_or(|(r, t)| *r != revision || t != theme)
+        self.accepting()
+            && self
+                .sent
+                .as_ref()
+                .is_none_or(|(r, t)| *r != revision || t != theme)
     }
 
     /// The page to send for this revision of the document, if it or the

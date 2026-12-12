@@ -24,10 +24,18 @@ fn main() {
     match mode.as_str() {
         "refuse" => say(&FromHost::Hello {
             version: VERSION,
-            sandbox: Sandbox::Refused { reason: "bubblewrap is not installed (fake).".into() },
+            sandbox: Sandbox::Refused {
+                reason: "bubblewrap is not installed (fake).".into(),
+            },
         }),
-        "wrong-version" => say(&FromHost::Hello { version: VERSION + 1, sandbox: enforced }),
-        _ => say(&FromHost::Hello { version: VERSION, sandbox: enforced }),
+        "wrong-version" => say(&FromHost::Hello {
+            version: VERSION + 1,
+            sandbox: enforced,
+        }),
+        _ => say(&FromHost::Hello {
+            version: VERSION,
+            sandbox: enforced,
+        }),
     }
     match mode.as_str() {
         "oversize" => {
@@ -42,15 +50,25 @@ fn main() {
     }
     let mut stdin = std::io::stdin().lock();
     while let Ok(Some(line)) = read_line(&mut stdin, Limits::MAX_TO_HOST_LINE) {
-        let Ok(message) = ToHost::decode(&line) else { std::process::exit(2) };
+        let Ok(message) = ToHost::decode(&line) else {
+            std::process::exit(2)
+        };
         if let Some(log) = &log {
-            let tag = line.split("\"t\":\"").nth(1).and_then(|r| r.split('"').next()).unwrap_or("?");
+            let tag = line
+                .split("\"t\":\"")
+                .nth(1)
+                .and_then(|r| r.split('"').next())
+                .unwrap_or("?");
             let detail = match &message {
                 ToHost::Visible { shown } => format!(" {shown}"),
                 ToHost::Show { generation, .. } => format!(" {generation}"),
                 _ => String::new(),
             };
-            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(log) {
+            if let Ok(mut f) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(log)
+            {
                 let _ = writeln!(f, "{tag}{detail}");
             }
         }
@@ -64,7 +82,9 @@ fn main() {
                 }
                 say(&FromHost::Ready { generation });
                 if let Some(src) = mode.strip_prefix("click:") {
-                    say(&FromHost::Clicked { src: src.parse().unwrap_or(0) });
+                    say(&FromHost::Clicked {
+                        src: src.parse().unwrap_or(0),
+                    });
                 } else if let Some(dest) = mode.strip_prefix("link:") {
                     say(&FromHost::Link { dest: dest.into() });
                 } else if mode == "escape" {
