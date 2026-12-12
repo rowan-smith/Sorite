@@ -102,3 +102,7 @@ Approved by the owner on 2026-12-11 (/docs/docs/roadmap/docker-services.md; ADRs
 ## Amendment 2026-12-11: appearance and icon packs
 
 Requested by the owner on 2026-12-11; ADR 0065 accepted with conditions the same day (/docs/docs/adr/0065-appearance-packs-and-semantic-icons.md). Specification /docs/docs/architecture/appearance-packs.md; order of work /docs/docs/roadmap/appearance-packs.md#4-order-of-work-in-the-queues. Include the appearance pipeline: exact-bytes integrity, the SVG allow-list and bounds, worker containment, the hostile-pack corpus, reserved safety icons and colour roles and their backing, and the rule that workspaces cannot set appearance.
+
+## Amendment 2026-12-12: agentic operation (ADRs 0076, 0077)
+
+Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-operation.md, queue /next-impl/agentic/). Review agentic operation against /docs/docs/roadmap/agentic-operation-security.md (threats T1 to T23, mandatory tests 1 to 18): the charter rule, the DAP allow-list, the verified adapter inspection policy, breakpoint evaluation exclusions, alternative paths through existing agent tools, effective fingerprints, aggregate budgets, audit storage and fail-closed behaviour, HTTP destination binding and Docker ownership.
