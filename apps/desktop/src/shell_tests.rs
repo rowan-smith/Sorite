@@ -1729,3 +1729,87 @@ fn the_history_tab_lists_revisions_and_opens_their_changes() {
     h.state_mut().close_history_tab(group, history);
     assert!(h.state().ide.vcs_history(history).is_none());
 }
+
+#[test]
+fn line_annotations_label_each_run_and_open_its_revision() {
+    let ws = Workspace::new().file("a.txt", "x\n");
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(args)
+            .current_dir(&ws.root)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+    };
+    if git(&["init", "-q", "-b", "main"]).is_none() {
+        eprintln!("git is not available: skipped");
+        return;
+    }
+    git(&["config", "user.name", "Test"]).unwrap();
+    git(&["config", "user.email", "test@example.invalid"]).unwrap();
+    for (text, subject) in [("one\n", "First"), ("one\ntwo\n", "Second")] {
+        std::fs::write(ws.root.join("a.txt"), text).unwrap();
+        git(&["add", "a.txt"]).unwrap();
+        git(&["commit", "-q", "-m", subject]).unwrap();
+    }
+    // A saved change not yet committed.
+    std::fs::write(ws.root.join("a.txt"), "one\ntwo\nthree\n").unwrap();
+    let mut h = opened(&ws);
+    wait_until(&mut h, "the repository", |app| {
+        app.ide.vcs_repositories().iter().any(|r| r.initialised)
+    });
+    open(&mut h, &ws, "a.txt");
+    let doc = h.state().active().unwrap();
+    command(&mut h, "vcs.annotate");
+    wait_until(&mut h, "the annotation", move |app| {
+        matches!(
+            app.ide.vcs_document_annotation(doc),
+            Some(ide_core::vcs::history::AnnotationState::Ready(_))
+        )
+    });
+    frames(&mut h, 3);
+    h.get_by_label("Line annotations");
+    // One label per run: First, Second, then the saved change.
+    let labels = h.state().annotation_texts(doc);
+    assert_eq!(labels.len(), 3, "{labels:?}");
+    assert!(labels[0].contains("Test"), "{labels:?}");
+    assert!(labels[1].contains("Test"), "{labels:?}");
+    assert_eq!(labels[2], "Not committed");
+    // A click on a revision opens the history with it selected.
+    let b = h
+        .get_by_label("Line annotations")
+        .accesskit_node()
+        .bounding_box()
+        .unwrap();
+    let at = egui::pos2(b.x0 as f32 + 10.0, b.y0 as f32 + 5.0);
+    h.event(egui::Event::PointerMoved(at));
+    frames(&mut h, 2);
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+    }
+    wait_until(&mut h, "the history at the revision", |app| {
+        let Some(TabKey::History(id)) = app.shell.active_tab() else {
+            return false;
+        };
+        app.history_selected(id).as_deref() == Some("First")
+    });
+    // The file's history and annotations off.
+    h.state_mut().shell.open(TabKey::Document(doc));
+    frames(&mut h, 2);
+    command(&mut h, "vcs.fileHistory");
+    wait_until(&mut h, "the file history", |app| {
+        matches!(app.shell.active_tab(), Some(TabKey::History(id))
+            if app.ide.vcs_history(id).is_some_and(|v| !v.loading && v.revisions.len() == 2))
+    });
+    h.state_mut().shell.open(TabKey::Document(doc));
+    frames(&mut h, 2);
+    command(&mut h, "vcs.annotate");
+    frames(&mut h, 3);
+    assert!(h.state().ide.vcs_document_annotation(doc).is_none());
+    assert!(h.query_by_label("Line annotations").is_none());
+}

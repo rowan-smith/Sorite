@@ -10,7 +10,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 **Native state:** *working* means the native application reaches it from the model or the core; *partial* means it is reached but drawn by the egui application's own older view or only part of it is there; *missing* means the native application has no entry point yet. Every registered command is also reached from the command palette, which becomes Search Everywhere's actions (UI-005).
 
-Totals: 178 working, 17 partial, 21 missing.
+Totals: 183 working, 16 partial, 17 missing.
 
 ## Commands
 
@@ -173,11 +173,11 @@ Totals: 178 working, 17 partial, 21 missing.
 
 | Command | Id | Native today | WebView today | State | Unified place | Package |
 |---|---|---|---|---|---|---|
-| Toggle Line Annotations (Blame) | `vcs.annotate` | none | page command (palette) | missing | Editor gutter: context menu | NF-019 |
+| Toggle Line Annotations (Blame) | `vcs.annotate` | palette, editor context menu | page command (palette) | working | Editor gutter: context menu | NF-019 |
 | Branches… | `vcs.branches` | toolbar | none (native shell only) | working | Toolbar: branch selector | UI-005 |
 | Compare with Revision… | `vcs.compareWithRevision` | none | page command (palette) | missing | Editor tab menu; Git tool window | NF-019 |
-| Show File History | `vcs.fileHistory` | none | page command (palette) | missing | Project tool window and editor: context menu | NF-019 |
-| Show Repository History | `vcs.history` | none | page command (palette) | missing | Git tool window: History | NF-019 |
+| Show File History | `vcs.fileHistory` | palette, editor context menu, Project and Version Control tool window menus | page command (palette) | working | Project tool window and editor: context menu | NF-019 |
+| Show Repository History | `vcs.history` | palette, Version Control tool window History button | page command (palette) | working | Git tool window: History | NF-019 |
 | Open in Merge Editor | `vcs.merge` | none | page command (palette) | missing | Editor workspace: merge editor tab | NF-019 |
 | Go to Next Change | `vcs.nextChange` | none | page command (palette) | missing | Editor: keys; gutter | NF-019 |
 | Go to Next Conflict | `vcs.nextConflict` | none | page command (palette) | missing | Merge editor: keys | NF-019 |
@@ -298,7 +298,7 @@ Totals: 178 working, 17 partial, 21 missing.
 | `ContextMenu` | A small context menu: opens at the pointer (or under the focused element for the keyboard's menu key), moves with the arrow keys, runs with Enter and closes with Escape or a click elsewhere. | working | Shared context menu component | UI-003 | Secondary click at the pointer; Shift+F10 and the menu key below the focused control (rail buttons, editor and panel tabs, Explorer rows) |
 | `DebugPanel` | The Debug view: what can be debugged, the session's controls and state, the call stack, variables, watches, the debug console and predictions. | working | Debugger dock | NF-017 | debug_ui.rs on model::debug (NF-017) |
 | `DeclarativeView` | A contributed view drawn by the page's own components from a capability's data (PF-010). | missing | Tool window drawn from a capability's data | NF-022 |  |
-| `DiffView` | Read-only comparisons, side by side or unified. | partial | Editor workspace: diff tab | NF-019 | Native compare dialog for disk and local-history copies only |
+| `DiffView` | Read-only comparisons, side by side or unified. | working | Editor workspace: diff tab | NF-019 | Comparison tab: side-by-side and unified, staging of selected lines and changes, editing the working side, revision changes from history |
 | `Explorer` | The explorer: the core's file tree, read one folder at a time when it is expanded (`list_folder`). | working | Project tool window | UI-007 | NF-012; three views and Follow Active File in UI-007 |
 | `Extensions` | Extension management, as in the egui app: the installed extensions with an enable switch (persisted; contributions are rebuilt by the core). | working | Extensions tool window (left dock) | EM-005 | List with query, chips, pickers and sort; details; native consent prompt; settings in the same frame (Extensions > Name > Settings) |
 | `FindBar` | Find and replace in the active document, through the core's search (the same matching as the egui editor). | partial | Editor: find bar | NF-013 | The egui app's own find bar |
@@ -317,7 +317,7 @@ Totals: 178 working, 17 partial, 21 missing.
 | `TasksPanel` | The Tasks panel: the folder's tasks (from project discovery and the user's own commands), runs with their output, problems and test results, and the toolchain a project uses. | partial | Bottom dock: Run | NF-016 | Run window (tasks_ui.rs, text_view.rs) on model::tasks; problem and test lists use toolkit labels |
 | `TerminalPanel` | The Terminal panel. | working | Bottom dock: Terminal | NF-016 | terminal_ui.rs on model::terminal (NF-016) |
 | `Toolchains` | Development Environment (Phase 3 tasks 013A–013D): what each project needs and what it resolves to, what discovery found, the user's overrides, and the tools Sorite can install. | partial | Settings: Build, execution and deployment | NF-023 | The egui app's plain Dev Environment list |
-| `VcsHistory` | Version control history (Phase 3 task 009): a repository's, folder's or file's revisions read a page at a time, with graph lanes when the provider draws them (Git), a filter, the selected revision's details and changed files (opened in the shared diff view), and a file annotated as it was in a revision. | missing | Git tool window: History | NF-019 |  |
+| `VcsHistory` | Version control history (Phase 3 task 009): a repository's, folder's or file's revisions read a page at a time, with graph lanes when the provider draws them (Git), a filter, the selected revision's details and changed files (opened in the shared diff view), and a file annotated as it was in a revision. | working | Git tool window: History | NF-019 | History tab (NF-019 slice 3) |
 | `VcsOperations` | Version control operations (Phase 3 task 008): pick an operation the provider offers, fill in its arguments (values come from the provider), review the core's plan, run it, and follow its progress. | missing | Git tool window: actions | NF-019 |  |
 
 ## Planned controls without a service yet
