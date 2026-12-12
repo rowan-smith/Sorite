@@ -2603,7 +2603,12 @@ fn chat_previews_exactly_streams_cancels_retries_and_links_only_real_files() {
     wait_until(&mut h, "the answer", |app| chat_status(app) == "Done");
     assert!(last_answer(h.state()).contains("fn old() {}"));
 
-    h.get_by_label("Copy code block 1");
+    // The answer is a document laid out by the editor view, code and all.
+    let conversation = h.state().ai.view().unwrap().conversation.text().to_owned();
+    assert!(
+        conversation.contains("```rust\nfn old() {}\n```"),
+        "{conversation}"
+    );
     // Only the real workspace file is a link; it opens at the line.
     assert!(h.query_by_label("../secret.rs").is_none());
     assert!(h.query_by_label("https://example.invalid/x.rs").is_none());
@@ -2853,8 +2858,10 @@ fn ghost_text_needs_the_opt_in_yields_to_completion_and_is_invalidated() {
     command(&mut h, ids::AI_INLINE_SUGGEST);
     frames(&mut h, 2);
     assert!(matches!(
-        h.state().dialog,
-        Some(Dialog::AllowInline { remote: false, .. })
+        &h.state().dialog,
+        Some(Dialog::AiApproval { confirmation, .. })
+            if confirmation.title == "Allow inline suggestions in this folder?"
+                && !confirmation.body.contains("auto_remote")
     ));
     assert!(ai.requests.lock().unwrap().is_empty());
     h.get_by_label("Allow").click();
@@ -3027,7 +3034,7 @@ fn the_agent_plans_reads_proposes_for_review_and_stops_on_request() {
     });
     command(&mut h, ids::AI_AGENT);
     frames(&mut h, 2);
-    h.state_mut().agent.objective = "Rename old to renamed".into();
+    h.state_mut().ai.inputs.objective = "Rename old to renamed".into();
     h.get_by_label("I accept that the cost of this run cannot be calculated (no prices configured, or usage not reported)").click();
     frames(&mut h, 2);
     h.get_by_label("Start").click();
@@ -3044,12 +3051,14 @@ fn the_agent_plans_reads_proposes_for_review_and_stops_on_request() {
         "no tools offered for the plan"
     );
 
-    h.get_by_label("Approve plan").click();
+    h.get_by_label("Approve Plan…").click();
+    frames(&mut h, 4);
+    h.get_by_label("Approve").click();
     wait_until(&mut h, "the proposal", |app| {
         agent_state(app) == "waiting for proposal review"
     });
     assert!(ai.requests.lock().unwrap()[1].contains("sorite__run_task__v1"));
-    h.get_by_label("Review proposal").click();
+    h.get_by_label("Review Proposal").click();
     wait_until(&mut h, "the review", |app| {
         matches!(app.dialog, Some(Dialog::Review(_)))
     });
@@ -3084,14 +3093,16 @@ fn the_agent_plans_reads_proposes_for_review_and_stops_on_request() {
     assert_eq!(audit, vec!["sorite.read_range@1", "sorite.propose_edit@1"]);
 
     // A second run, stopped while the model is answering.
-    h.get_by_label("New run").click();
+    h.get_by_label("New Run").click();
     frames(&mut h, 3);
-    h.state_mut().agent.objective = "Something".into();
+    h.state_mut().ai.inputs.objective = "Something".into();
     h.get_by_label("Start").click();
     wait_until(&mut h, "the plan", |app| {
         agent_state(app) == "waiting for plan approval"
     });
-    h.get_by_label("Approve plan").click();
+    h.get_by_label("Approve Plan…").click();
+    frames(&mut h, 4);
+    h.get_by_label("Approve").click();
     wait_until(&mut h, "the request", |_| {
         ai.requests.lock().unwrap().len() == 6
     });
@@ -3119,10 +3130,7 @@ fn debugger_state_is_shared_only_after_its_own_permission() {
 
     command(&mut h, ids::AI_ALLOW_DEBUGGER);
     frames(&mut h, 2);
-    assert!(matches!(
-        h.state().dialog,
-        Some(Dialog::AllowDebugger { .. })
-    ));
+    assert!(matches!(h.state().dialog, Some(Dialog::AiApproval { .. })));
     h.get_by_label("Cancel").click();
     frames(&mut h, 2);
     assert!(!h.state().ide.ai().debugger_shared(&h.state().ide));
@@ -3292,27 +3300,9 @@ mod project_window;
 #[test]
 fn views_reach_files_only_through_the_core() {
     use ide_workbench::lint::{Allowed, check};
-    const AI_LINKS: &str = "AI answer links are checked against the folder on disk";
-    const ALLOWED: &[Allowed] = &[
-        Allowed {
-            file: "ai_ui.rs",
-            token: "std::fs",
-            reason: AI_LINKS,
-            removed_by: "NF-020 (AI views over the core's resources)",
-        },
-        Allowed {
-            file: "ai_ui.rs",
-            token: "canonicalize",
-            reason: AI_LINKS,
-            removed_by: "NF-020 (AI views over the core's resources)",
-        },
-        Allowed {
-            file: "ai_ui.rs",
-            token: "replace('\\\\'",
-            reason: AI_LINKS,
-            removed_by: "NF-020 (AI views over the core's resources)",
-        },
-    ];
+    // NF-020 removed the last allowance (AI answer links): views reach
+    // files only through the core.
+    const ALLOWED: &[Allowed] = &[];
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     // Not views: the process entry point (exit codes, command line), the
     // GPU device probe, and test-only files.
@@ -3337,7 +3327,6 @@ fn views_reach_files_only_through_the_core() {
 #[test]
 fn views_use_tokens_only() {
     const VIEWS: &[&str] = &[
-        "agent_ui.rs",
         "ai_ui.rs",
         "app.rs",
         "components.rs",

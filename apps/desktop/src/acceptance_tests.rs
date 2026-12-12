@@ -1004,10 +1004,7 @@ fn language_acceptance(lang: &'static Lang) {
     let suspend = h.state().ide.debug_session().unwrap().suspend_generation();
     command(&mut h, ids::AI_EXPLAIN_PREDICTION);
     frames(&mut h, 2);
-    assert!(matches!(
-        h.state().dialog,
-        Some(Dialog::AllowDebugger { .. })
-    ));
+    assert!(matches!(h.state().dialog, Some(Dialog::AiApproval { .. })));
     h.get_by_label("Allow").click();
     send_preview(&mut h);
     wait_for(&mut h, "the debugger explanation", STEP, |app| {
@@ -1496,7 +1493,7 @@ fn the_mixed_workspace_through_the_desktop_app() {
     }
     command(&mut h, ids::AI_AGENT);
     frames(&mut h, 2);
-    h.state_mut().agent.objective =
+    h.state_mut().ai.inputs.objective =
         "Compute VAT without multiplying, in Rust and Python, and run the Rust tests".into();
     h.get_by_label("I accept that the cost of this run cannot be calculated (no prices configured, or usage not reported)").click();
     frames(&mut h, 2);
@@ -1505,7 +1502,9 @@ fn the_mixed_workspace_through_the_desktop_app() {
         agent_state(app) == "waiting for plan approval"
     });
     assert!(!ai.requests.lock().unwrap()[0].contains("net * 12"));
-    h.get_by_label("Approve plan").click();
+    h.get_by_label("Approve Plan…").click();
+    frames(&mut h, 4);
+    h.get_by_label("Approve").click();
     wait_for(&mut h, "the proposal", STEP, |app| {
         agent_state(app) == "waiting for proposal review"
     });
@@ -1515,7 +1514,7 @@ fn the_mixed_workspace_through_the_desktop_app() {
         assert!(!all.contains("do-not-share-4242"), "the secret never left");
         assert!(all.contains("net * 12 / 10") && all.contains("net * 1.2"));
     }
-    h.get_by_label("Review proposal").click();
+    h.get_by_label("Review Proposal").click();
     wait_for(&mut h, "the review", STEP, |app| {
         matches!(app.dialog, Some(Dialog::Review(_)))
     });
@@ -1539,7 +1538,9 @@ fn the_mixed_workspace_through_the_desktop_app() {
         save(&mut h);
     }
     frames(&mut h, 2);
-    h.get_by_label("Run task").click();
+    h.get_by_label("Run Task…").click();
+    frames(&mut h, 4);
+    h.get_by_label("Run").click();
     wait_for(&mut h, "the agent to finish", SLOW, |app| {
         agent_state(app) == "finished"
     });

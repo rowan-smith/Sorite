@@ -544,13 +544,7 @@ impl AxiomApp {
             "explorer" => self.explorer_view(ui),
             "search" => self.search_panel(ui),
             "debug" => self.debug_panel(ui),
-            "ai" => {
-                if self.agent.open {
-                    self.agent_panel(ui);
-                } else {
-                    self.ai_panel(ui);
-                }
-            }
+            "ai" => self.ai_panel(ui),
             "problems" => self.problems_panel(ui),
             "locations" => self.references_panel(ui),
             "tasks" => self.tasks_panel(ui),

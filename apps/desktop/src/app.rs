@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, RichText};
+use eframe::egui::{self, Key, KeyboardShortcut, Modifiers};
 use ide_ai::commands::AiCommand;
 use ide_core::commands::ids;
 use ide_core::config::ConfigPaths;
@@ -144,16 +144,11 @@ enum Dialog {
     AiInstruction {
         input: String,
     },
-    /// The per-folder opt-in for inline suggestions.
-    AllowInline {
-        destination: String,
-        remote: bool,
-    },
-    /// The separate permission to share the paused debugger's state; the
-    /// command that asked for it runs once allowed.
-    AllowDebugger {
-        destinations: Vec<String>,
-        then: Option<ide_ai::commands::AiCommand>,
+    /// A first-party AI approval: the agent's plan or task, the folder's
+    /// inline opt-in, or debugger sharing (NF-020).
+    AiApproval {
+        what: ai_ui::Approval,
+        confirmation: Box<ide_workbench::model::ai::Confirmation>,
     },
     /// The development environment as a plain list (013D; the WebView
     /// has the full view): rebuilt when the toolchain state changes.
@@ -238,8 +233,8 @@ pub struct AxiomApp {
     /// Give the centre's selected row the keyboard next frame.
     notifications_focus: bool,
     dialog: Option<Dialog>,
-    chat: ai_ui::ChatPanel,
-    agent: agent_ui::AgentPanel,
+    pub(crate) ai: ide_workbench::model::ai::Panel,
+    ai_texts: ai_ui::AiTexts,
     /// Chat, previews, inline suggestions and the agent (the service is
     /// built on first use from the global settings; no provider is
     /// contacted until the user sends a previewed request).
@@ -348,8 +343,8 @@ impl AxiomApp {
             toasts: Vec::new(),
             notifications_focus: false,
             dialog: None,
-            chat: ai_ui::ChatPanel::default(),
-            agent: agent_ui::AgentPanel::default(),
+            ai: ide_workbench::model::ai::Panel::default(),
+            ai_texts: ai_ui::AiTexts::default(),
             output: Default::default(),
             history: Default::default(),
             dialog_focus: Default::default(),
@@ -1169,9 +1164,9 @@ impl AxiomApp {
             ids::AI_REVIEW_CHANGES => self.ai_command(AiCommand::ReviewChanges),
             ids::AI_EXPLAIN_BUILD_FAILURE => self.ai_command(AiCommand::ExplainBuildFailure),
             ids::AI_EXPLAIN_TEST_FAILURE => self.ai_command(AiCommand::ExplainTestFailure),
-            ids::AI_EXPLAIN_DEBUGGER => self.debugger_command(AiCommand::ExplainDebuggerState),
-            ids::AI_EXPLAIN_PREDICTION => self.debugger_command(AiCommand::ExplainPrediction),
-            ids::AI_DEBUG_FIX => self.debugger_command(AiCommand::DebugFix),
+            ids::AI_EXPLAIN_DEBUGGER => self.ai_command(AiCommand::ExplainDebuggerState),
+            ids::AI_EXPLAIN_PREDICTION => self.ai_command(AiCommand::ExplainPrediction),
+            ids::AI_DEBUG_FIX => self.ai_command(AiCommand::DebugFix),
             ids::AI_ALLOW_DEBUGGER => self.offer_debugger_sharing(None),
             ids::AI_STOP_DEBUGGER => self.stop_debugger_sharing(),
             ids::AI_AGENT => self.toggle_agent(),
@@ -3350,60 +3345,7 @@ impl AxiomApp {
             }
             Dialog::AiPreview { id } => {
                 // Gone when replaced, or dropped when AI was switched off.
-                let shown = self.ide.ai().preview().filter(|p| p.id == id).map(|p| {
-                    let prepared = &p.prepared;
-                    (
-                        prepared.destination(),
-                        prepared.bundle.redactions(),
-                        prepared.request.messages.len().saturating_sub(1),
-                        prepared.title.clone(),
-                        prepared.preview(),
-                    )
-                });
-                let mut send = false;
-                let mut send_at = None;
-                if let Some((destination, redactions, history, title, text)) = shown {
-                    modal.show(ctx, |ui| {
-                    ui.set_width(crate::style::sizes(ui.ctx()).dialog);
-                    ui.heading(title.as_str());
-                    ui.label(format!(
-                        "The request below is sent to {destination}, exactly as shown. Nothing else from your workspace is sent, and no file will be changed without your review."
-                    ));
-                    if history > 0 {
-                        ui.label(format!("It includes {history} earlier message(s) of this conversation."));
-                    }
-                    if redactions > 0 {
-                        ui.colored_label(
-                            ui.visuals().warn_fg_color,
-                            format!("{redactions} secret-looking value(s) were replaced with [REDACTED] before sending."),
-                        );
-                    }
-                    egui::ScrollArea::vertical().max_height(crate::style::sizes(ui.ctx()).list).show(ui, |ui| {
-                        ui.add(egui::Label::new(RichText::new(text.as_str()).monospace()).selectable(true).wrap());
-                    });
-                    ui.horizontal(|ui| {
-                        let button = ui.button("Send");
-                        send = button.clicked();
-                        send_at = Some(button.rect.center() * ui.ctx().pixels_per_point());
-                        if ui.button("Cancel").clicked() {
-                            keep_open = false;
-                        }
-                    });
-                });
-                } else {
-                    keep_open = false;
-                }
-                if let (Some(at), Some(w)) = (send_at, self.perf.workload.as_mut()) {
-                    // Where a benchmark driver clicks, as a person would.
-                    w.send_button = Some(at);
-                }
-                if send {
-                    self.send_prepared(id);
-                } else if keep_open && !escape {
-                    next = Some(Dialog::AiPreview { id });
-                } else {
-                    self.ide.ai_mut().dismiss_preview(id);
-                }
+                next = self.preview_dialog(ctx, id);
             }
             Dialog::AiInstruction { mut input } => {
                 let mut submit = false;
@@ -3431,66 +3373,8 @@ impl AxiomApp {
                     next = Some(Dialog::AiInstruction { input });
                 }
             }
-            Dialog::AllowInline {
-                destination,
-                remote,
-            } => {
-                let mut allow = false;
-                modal.show(ctx, |ui| {
-                    ui.set_width(crate::style::sizes(ui.ctx()).dialog);
-                    ui.heading("Allow inline suggestions in this folder?");
-                    ui.label(format!(
-                        "Each suggestion sends about 50 lines around the caret of the file you are editing to {destination}. Ignored and secret files are never sent, and nothing is saved."
-                    ));
-                    if remote {
-                        ui.colored_label(
-                            ui.visuals().warn_fg_color,
-                            "This provider is not on this computer. Automatic suggestions also need `auto_remote = true` under [ai.inline].",
-                        );
-                    }
-                    ui.label("Ends when you close Sorite, switch folders, change permissions or choose AI: Stop Inline Suggestions.");
-                    ui.horizontal(|ui| {
-                        allow = ui.button("Allow").clicked();
-                        if ui.button("Cancel").clicked() {
-                            keep_open = false;
-                        }
-                    });
-                });
-                if allow {
-                    self.allow_inline();
-                } else if keep_open && !escape {
-                    next = Some(Dialog::AllowInline {
-                        destination,
-                        remote,
-                    });
-                }
-            }
-            Dialog::AllowDebugger { destinations, then } => {
-                let mut allow = false;
-                modal.show(ctx, |ui| {
-                    ui.set_width(crate::style::sizes(ui.ctx()).dialog);
-                    ui.heading("Allow sharing debugger state with AI?");
-                    ui.label("When you ask a debugger question, the paused program's stack, the values of the selected frame that were read without running program code, and Sorite's prediction may be sent to:");
-                    for destination in &destinations {
-                        ui.label(format!("• {destination}"));
-                    }
-                    ui.label("Each request is still previewed before it is sent. The AI cannot evaluate expressions, step, pause, resume, change variables or set breakpoints.");
-                    ui.label("Ends when you close Sorite, switch folders, change permissions or choose AI: Stop Sharing Debugger State.");
-                    ui.horizontal(|ui| {
-                        allow = ui.button("Allow").clicked();
-                        if ui.button("Cancel").clicked() {
-                            keep_open = false;
-                        }
-                    });
-                });
-                if allow {
-                    self.allow_debugger_sharing();
-                    if let Some(command) = then {
-                        self.ai_command(command);
-                    }
-                } else if keep_open && !escape {
-                    next = Some(Dialog::AllowDebugger { destinations, then });
-                }
+            Dialog::AiApproval { what, confirmation } => {
+                next = self.approval_dialog(ctx, what, confirmation);
             }
             Dialog::DevEnvironment { version, mut lines } => {
                 let now = self.ide.toolchains_version();
@@ -3814,9 +3698,6 @@ mod tests {
 
 #[path = "ai_ui.rs"]
 mod ai_ui;
-
-#[path = "agent_ui.rs"]
-mod agent_ui;
 
 #[path = "shell_ui.rs"]
 mod shell_ui;
