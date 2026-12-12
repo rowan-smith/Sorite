@@ -9,11 +9,11 @@ mod common;
 use std::path::{Path, PathBuf};
 
 use common::{ctx, git, repo, temp, write};
-use ide_vcs::git::{GitProvider, GlobalExcludes};
 use ide_vcs::{
     AnnotateTarget, Capability, Change, HistoryFilter, HistoryPage, HistoryQuery, HistoryScope,
     Repository, VcsError, VcsProvider,
 };
+use ide_vcs_git::{GitProvider, GlobalExcludes};
 
 fn setup() -> (tempfile::TempDir, PathBuf, GitProvider) {
     let (t, base) = temp();
@@ -23,7 +23,7 @@ fn setup() -> (tempfile::TempDir, PathBuf, GitProvider) {
 }
 
 fn probe(ws: &Path) -> Repository {
-    ide_vcs::git::probe(ws).remove(0)
+    ide_vcs_git::probe(ws).remove(0)
 }
 
 fn commit(ws: &Path, file: &str, text: &str, message: &str) {

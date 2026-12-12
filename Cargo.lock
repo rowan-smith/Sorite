@@ -1810,6 +1810,7 @@ dependencies = [
  "ide-text",
  "ide-toolchains",
  "ide-vcs",
+ "ide-vcs-git",
  "ignore",
  "log",
  "notify",
@@ -2088,10 +2089,20 @@ dependencies = [
 name = "ide-vcs"
 version = "0.1.0"
 dependencies = [
+ "ide-contracts",
+ "ide-process",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "ide-vcs-git"
+version = "0.1.0"
+dependencies = [
  "dirs",
  "ide-contracts",
  "ide-process",
  "ide-toolchains",
+ "ide-vcs",
  "ignore",
  "log",
  "tempfile",

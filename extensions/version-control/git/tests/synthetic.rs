@@ -12,12 +12,12 @@ use std::sync::Arc;
 
 use common::{ctx, repo, temp, write};
 use ide_contracts::ContractVersion;
-use ide_vcs::git::{GitProvider, GlobalExcludes};
 use ide_vcs::model::capabilities;
 use ide_vcs::{
     CONTRACT_VERSION, Capability, Change, FileStatus, Label, Limits, Offer, Registry, Repository,
     StatusContext, StatusReport, VcsError, VcsProvider,
 };
+use ide_vcs_git::{GitProvider, GlobalExcludes};
 
 /// Repositories are folders holding `.synthetic/`; status is read from
 /// `.synthetic/status`, one `<M|A|D|?> <relative path>` per line.

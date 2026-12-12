@@ -19,6 +19,7 @@ ide-process = { workspace = true, features = ["outbound"] }
 # Owner-only secrets file (ADR 0063; the one crate allowed unsafe, Windows).
 ide-private-file.workspace = true
 ide-vcs.workspace = true
+ide-vcs-git.workspace = true
 ide-terminal.workspace = true
 ide-debug.workspace = true
 ide-extensions.workspace = true

@@ -138,14 +138,14 @@ class Impact(unittest.TestCase):
         self.assertEqual(sorted(ci.dependants(WS, {"ide-process"})),
                          ["axiom-desktop", "axiom-perf", "ide-ai", "ide-core", "ide-debug", "ide-lang-cpp", "ide-lang-dotnet",
                           "ide-lang-java", "ide-lang-javascript", "ide-lang-python", "ide-lang-rust", "ide-languages", "ide-process",
-                          "ide-schemas", "ide-terminal", "ide-toolchains", "ide-vcs"])
+                          "ide-schemas", "ide-terminal", "ide-toolchains", "ide-vcs", "ide-vcs-git"])
         self.assertEqual(sorted(ci.dependants(WS, {"axiom-perf"})), ["axiom-perf"])
         # The shared contract crate is a leaf under most of the workspace.
         self.assertEqual(sorted(ci.dependants(WS, {"ide-contracts"})),
                          ["axiom-desktop", "axiom-perf", "ide-ai", "ide-artifacts", "ide-artifacts-native", "ide-contracts", "ide-core", "ide-debug",
                           "ide-editor-decorations", "ide-extensions", "ide-lang-cpp", "ide-lang-dotnet", "ide-lang-java", "ide-lang-javascript", "ide-lang-python", "ide-lang-rust",
                           "ide-language-api", "ide-languages", "ide-process", "ide-schemas", "ide-terminal",
-                          "ide-toolchains", "ide-vcs"])
+                          "ide-toolchains", "ide-vcs", "ide-vcs-git"])
         # The language provider contract sits under the language registry.
         self.assertEqual(sorted(ci.dependants(WS, {"ide-language-api"})),
                          ["axiom-desktop", "axiom-perf", "ide-core", "ide-lang-cpp", "ide-lang-dotnet",

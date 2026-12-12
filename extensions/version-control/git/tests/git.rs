@@ -11,8 +11,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use common::{ctx, git, repo, temp, write};
-use ide_vcs::git::{self, GitProvider, GlobalExcludes};
 use ide_vcs::{Change, Limits, Registry, VcsError, VcsProvider};
+use ide_vcs_git::{self as git, GitProvider, GlobalExcludes};
 
 fn provider() -> Arc<GitProvider> {
     Arc::new(GitProvider::discovered(GlobalExcludes::None))
