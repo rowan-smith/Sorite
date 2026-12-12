@@ -2,7 +2,7 @@
 resolver = "3"
 # The WebView candidate (Phase 2.5 feasibility) is its own workspace so the
 # existing builds and CI do not need WebKitGTK. See ADR 0027.
-exclude = ["apps/desktop-web"]
+exclude = ["apps/desktop-web", "apps/preview-host"]
 members = [
     "crates/ide-contracts",
     "crates/ide-language-api",
@@ -19,6 +19,7 @@ members = [
     "crates/ide-extensions",
     "crates/ide-ai",
     "crates/ide-terminal",
+    "crates/ide-preview-channel",
     "crates/ide-debug",
     "crates/ide-vcs",
     "extensions/version-control/git",
@@ -49,6 +50,7 @@ default-members = [
     "crates/ide-extensions",
     "crates/ide-ai",
     "crates/ide-terminal",
+    "crates/ide-preview-channel",
     "crates/ide-debug",
     "crates/ide-vcs",
     "extensions/version-control/git",
@@ -91,6 +93,7 @@ ide-core = { path = "crates/ide-core" }
 ide-editor-view = { path = "crates/ide-editor-view" }
 ide-workbench = { path = "crates/ide-workbench" }
 ide-terminal = { path = "crates/ide-terminal" }
+ide-preview-channel = { path = "crates/ide-preview-channel" }
 ide-debug = { path = "crates/ide-debug" }
 ide-vcs = { path = "crates/ide-vcs" }
 ide-vcs-git = { path = "extensions/version-control/git" }

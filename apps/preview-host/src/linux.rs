@@ -1,0 +1,329 @@
+//! The preview host on Linux: GTK and WebKitGTK through the patched Wry.
+
+use std::borrow::Cow;
+use std::cell::RefCell;
+use std::io::Write;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use gtk::prelude::*;
+use ide_preview_channel::page::{self, PageEvent, Theme};
+use ide_preview_channel::{FromHost, Limits, RateLimit, Sandbox, Target, ToHost, VERSION, read_line};
+use wry::WebViewBuilderExtUnix;
+
+use crate::sandbox;
+
+/// The page being served, shared with the engine's scheme handler.
+type Served = Arc<Mutex<String>>;
+
+struct Host {
+    window: gtk::Window,
+    view: wry::WebView,
+    served: Served,
+    /// The theme of the loaded page; a new theme reloads it.
+    theme: Option<Theme>,
+    /// The generation the page is loading, reported once loaded.
+    loading: Option<u64>,
+    /// What to bring into view once the page has loaded.
+    pending: Option<Target>,
+    loaded: bool,
+    shown: bool,
+    embedded: Option<u64>,
+    page_limit: RateLimit,
+}
+
+thread_local! {
+    static HOST: RefCell<Option<Host>> = const { RefCell::new(None) };
+}
+
+/// Write one message to the workbench. Messages are short and checked.
+fn say(message: &FromHost) {
+    let mut out = std::io::stdout().lock();
+    if out.write_all(message.encode().as_bytes()).and_then(|()| out.flush()).is_err() {
+        // The workbench is gone.
+        std::process::exit(0);
+    }
+}
+
+fn sandbox_state() -> Sandbox {
+    let state = sandbox::preflight(
+        Path::new(sandbox::BWRAP),
+        std::env::var_os("PATH").as_deref(),
+        Path::new("/.flatpak-info"),
+        std::env::var_os(sandbox::DISABLE_ENV).is_some(),
+    );
+    match state {
+        Ok(sandbox::SandboxState::On) => Sandbox::Enforced { how: "bubblewrap and seccomp for every web process".into() },
+        Ok(sandbox::SandboxState::Flatpak) => Sandbox::Enforced { how: "the Flatpak portal's sub-sandbox".into() },
+        Ok(sandbox::SandboxState::OffByUser) => Sandbox::Refused {
+            reason: format!(
+                "Previews need the web process sandbox, and {} turns it off.\nUnset it to show previews.",
+                sandbox::DISABLE_ENV
+            ),
+        },
+        Ok(sandbox::SandboxState::NotApplicable) => Sandbox::Refused { reason: "No sandbox for this engine.".into() },
+        Err(problem) => {
+            let mut reason = problem.diagnostics();
+            reason.truncate(Limits::MAX_REASON);
+            while !reason.is_char_boundary(reason.len()) {
+                reason.pop();
+            }
+            Sandbox::Refused { reason }
+        }
+    }
+}
+
+pub fn run() {
+    let sandbox = sandbox_state();
+    let refused = matches!(sandbox, Sandbox::Refused { .. });
+    say(&FromHost::Hello { version: VERSION, sandbox });
+    if refused {
+        // Load nothing; wait to be ended.
+        let mut stdin = std::io::stdin().lock();
+        while let Ok(Some(_)) = read_line(&mut stdin, Limits::MAX_TO_HOST_LINE) {}
+        return;
+    }
+    let _ = wry::set_engine_options(wry::EngineOptions {
+        sandbox: true,
+        // Previews are light; software compositing keeps them working on
+        // machines and virtual displays without a GPU.
+        disable_hardware_acceleration: true,
+    });
+    if gtk::init().is_err() {
+        eprintln!("preview host: no display");
+        std::process::exit(3);
+    }
+    if let Err(e) = build() {
+        eprintln!("preview host: {e}");
+        std::process::exit(4);
+    }
+    // Messages from the workbench, read on their own thread and handed
+    // to the main loop. Nothing polls.
+    std::thread::spawn(|| {
+        let mut stdin = std::io::stdin().lock();
+        loop {
+            let message = match read_line(&mut stdin, Limits::MAX_TO_HOST_LINE) {
+                Ok(Some(line)) => ToHost::decode(&line),
+                Ok(None) => break,
+                Err(e) => Err(e),
+            };
+            match message {
+                Ok(m) => gtk::glib::MainContext::default().invoke(move || handle(m)),
+                Err(e) => {
+                    eprintln!("preview host: ended for {e}");
+                    std::process::exit(2);
+                }
+            }
+        }
+        gtk::glib::MainContext::default().invoke(gtk::main_quit);
+    });
+    gtk::main();
+}
+
+fn build() -> Result<(), String> {
+    let window = gtk::Window::new(gtk::WindowType::Toplevel);
+    window.set_title("Markdown Preview");
+    window.set_default_size(640, 720);
+    window.connect_delete_event(|window, _| {
+        // Closing the separate window hides it; the workbench decides
+        // when the host ends.
+        window.hide();
+        gtk::glib::Propagation::Stop
+    });
+    let container = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    window.add(&container);
+    let served: Served = Arc::new(Mutex::new(String::new()));
+    let serving = served.clone();
+    let view = wry::WebViewBuilder::new()
+        .with_incognito(true)
+        .with_devtools(false)
+        .with_hotkeys_zoom(false)
+        .with_clipboard(false)
+        .with_back_forward_navigation_gestures(false)
+        .with_initialization_script(page::SCRIPT)
+        .with_custom_protocol(page::SCHEME.into(), move |_, request| {
+            let url = request.uri().to_string();
+            let (status, body) = if url == page::PAGE_URL {
+                (200, serving.lock().map(|s| s.clone()).unwrap_or_default())
+            } else {
+                (404, String::new())
+            };
+            wry::http::Response::builder()
+                .status(status)
+                .header("Content-Type", "text/html; charset=utf-8")
+                .header("Content-Security-Policy", page::CONTENT_POLICY)
+                .header("Cache-Control", "no-store")
+                .body(Cow::Owned(body.into_bytes()))
+                .unwrap_or_else(|_| wry::http::Response::new(Cow::Borrowed(&[][..])))
+        })
+        .with_navigation_handler(|url| page::navigation_allowed(&url))
+        .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
+        .with_ipc_handler(|request| page_message(request.body()))
+        .with_on_page_load_handler(|event, url| {
+            if matches!(event, wry::PageLoadEvent::Finished) && url == page::PAGE_URL {
+                with_host(loaded);
+            }
+        })
+        .build_gtk(&container)
+        .map_err(|e| e.to_string())?;
+    HOST.with(|h| {
+        *h.borrow_mut() = Some(Host {
+            window,
+            view,
+            served,
+            theme: None,
+            loading: None,
+            pending: None,
+            loaded: false,
+            shown: false,
+            embedded: None,
+            page_limit: RateLimit::new(Instant::now()),
+        });
+    });
+    Ok(())
+}
+
+fn with_host(f: impl FnOnce(&mut Host)) {
+    HOST.with(|h| {
+        if let Some(host) = h.borrow_mut().as_mut() {
+            f(host);
+        }
+    });
+}
+
+fn loaded(host: &mut Host) {
+    host.loaded = true;
+    if let Some(target) = host.pending.take() {
+        reveal(host, &target);
+    }
+    if let Some(generation) = host.loading.take() {
+        say(&FromHost::Ready { generation });
+    }
+}
+
+fn reveal(host: &Host, target: &Target) {
+    let script = match target {
+        Target::Block { src } => page::reveal_block(*src),
+        Target::Anchor { id } => page::reveal_anchor(id),
+    };
+    let _ = host.view.evaluate_script(&script);
+}
+
+/// A message from the untrusted page: read, limited, passed on.
+fn page_message(body: &str) {
+    let Some(event) = page::page_event(body) else { return };
+    let mut allowed = false;
+    with_host(|host| allowed = host.page_limit.take(Instant::now()).is_ok());
+    if !allowed {
+        // The page speaks too fast: drop it, never the channel.
+        return;
+    }
+    say(&match event {
+        PageEvent::Clicked(src) => FromHost::Clicked { src },
+        PageEvent::Link(dest) => FromHost::Link { dest },
+        PageEvent::Missing(id) => FromHost::NoAnchor { id },
+        PageEvent::Escape => FromHost::FocusReturn,
+    });
+}
+
+fn handle(message: ToHost) {
+    with_host(|host| match message {
+        ToHost::Show { generation, html, theme, reveal: wanted } => show(host, generation, &html, theme, wanted),
+        ToHost::Reveal { target } => {
+            if host.loaded {
+                reveal(host, &target);
+            } else {
+                host.pending = Some(target);
+            }
+        }
+        ToHost::Place { parent, x, y, width, height } => place(host, parent, x, y, width, height),
+        ToHost::Visible { shown } => {
+            host.shown = shown;
+            if shown {
+                host.window.show_all();
+            } else {
+                host.window.hide();
+            }
+        }
+        ToHost::Focus => {
+            host.window.present();
+            let _ = host.view.focus();
+        }
+        ToHost::Ping { n } => say(&FromHost::Pong { n }),
+    });
+}
+
+fn show(host: &mut Host, generation: u64, html: &str, theme: Theme, wanted: Option<u64>) {
+    let same_theme = host.theme.as_ref() == Some(&theme);
+    if same_theme && host.loaded {
+        // Same page, new body: replace it in place so the scroll position
+        // stays. The body is inert (the core escapes every character) and
+        // the content policy refuses scripts in it either way.
+        let body = serde_json::to_string(html).unwrap_or_else(|_| "\"\"".into());
+        let _ = host.view.evaluate_script(&format!(
+            "(function(){{var m=document.querySelector('main');if(m)m.innerHTML={body};}})()"
+        ));
+        if let Some(src) = wanted {
+            reveal(host, &Target::Block { src });
+        }
+        say(&FromHost::Ready { generation });
+        return;
+    }
+    if let Ok(mut served) = host.served.lock() {
+        *served = page::document(html, &theme);
+    }
+    let background = page_background(&theme);
+    let _ = host.view.set_background_color(background);
+    host.theme = Some(theme);
+    host.loaded = false;
+    host.loading = Some(generation);
+    host.pending = wanted.map(|src| Target::Block { src });
+    let _ = host.view.load_url(page::PAGE_URL);
+}
+
+fn page_background(theme: &Theme) -> wry::RGBA {
+    let hex = |i: usize| u8::from_str_radix(theme.background.get(i..i + 2).unwrap_or("00"), 16).unwrap_or(0);
+    (hex(1), hex(3), hex(5), 255)
+}
+
+fn place(host: &mut Host, parent: Option<u64>, x: i32, y: i32, width: u32, height: u32) {
+    let scale = host.window.scale_factor().max(1);
+    let logical = |v: i32| v / scale;
+    let (w, h) = (logical(width as i32).max(1), logical(height as i32).max(1));
+    match parent {
+        Some(xid) if host.embedded != Some(xid) => {
+            if embed(host, xid) {
+                host.embedded = Some(xid);
+            }
+        }
+        None if host.embedded.is_some() => {
+            // Leaving an embedding is not supported; the workbench starts
+            // a new host for a separate window.
+        }
+        _ => {}
+    }
+    host.window.resize(w, h);
+    if host.embedded.is_some()
+        && let Some(gdk) = host.window.window()
+    {
+        gdk.move_resize(logical(x), logical(y), w, h);
+    }
+}
+
+/// Put the preview's window inside the workbench's X11 window.
+fn embed(host: &Host, xid: u64) -> bool {
+    let Some(display) = gtk::gdk::Display::default() else { return false };
+    let Ok(display) = display.downcast::<gdkx11::X11Display>() else {
+        // Not X11 (Wayland): the preview stays a window of its own.
+        return false;
+    };
+    host.window.set_decorated(false);
+    host.window.set_skip_taskbar_hint(true);
+    host.window.set_skip_pager_hint(true);
+    host.window.realize();
+    let Some(own) = host.window.window() else { return false };
+    let parent = gdkx11::X11Window::foreign_new_for_display(&display, xid);
+    own.reparent(parent.upcast_ref::<gtk::gdk::Window>(), 0, 0);
+    true
+}

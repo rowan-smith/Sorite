@@ -1,0 +1,49 @@
+[package]
+name = "axiom-preview-host"
+description = "The isolated preview host (ADR 0044 section 5): a separate process that owns one WebView, speaks only the preview channel and can always be ended."
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "AGPL-3.0-or-later"
+publish = false
+
+# Outside the root workspace on purpose: the browser engine's bindings
+# (WebKitGTK, GTK) must never be linked into the workbench, and the
+# workspace builds without them. CI builds and tests this package in the
+# jobs that install WebKitGTK.
+[workspace]
+
+[[bin]]
+name = "axiom-preview-host"
+path = "src/main.rs"
+
+[dependencies]
+ide-preview-channel = { path = "../../crates/ide-preview-channel" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# The product's patched Wry (sandbox and renderer options, ADR 0028).
+wry = { path = "../desktop-web/vendor/wry", default-features = false, features = ["os-webview", "x11"] }
+gtk = "0.19"
+gdkx11 = "0.19"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+debug = "line-tables-only"
+
+# The unsafe policy lints (ADR 0064); keep in step with the root Cargo.toml.
+[lints.rust]
+unsafe_code = "forbid"
+unsafe_op_in_unsafe_fn = "deny"
+# The shared sandbox preflight is also built with the WebView contract types.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(contract_types)"] }
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+missing_safety_doc = "deny"
+multiple_unsafe_ops_per_block = "deny"
+unnecessary_safety_comment = "deny"
+unnecessary_safety_doc = "deny"
