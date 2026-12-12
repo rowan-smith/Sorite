@@ -180,6 +180,13 @@ impl AxiomApp {
         }
     }
 
+    /// Show a comparison the core already opened (from history) in the
+    /// active editor group.
+    pub(super) fn show_fixed_comparison(&mut self, id: u64, page: Page) {
+        self.diff_tabs.pages.insert(id, page);
+        self.shell.open(TabKey::Comparison(id));
+    }
+
     /// Show comparison `to` of the same file in place of `id`.
     fn switch_comparison(&mut self, id: u64, to: usize, auto: bool) {
         let Some(page) = self.diff_tabs.pages.get_mut(id) else {
@@ -517,12 +524,10 @@ impl AxiomApp {
                         && v.left.token == v.right.token;
                     let mut lines = vec![format!(
                         "Left: {}. Right: {}.{}",
-                        v.left.label,
-                        v.right.label,
+                        model::short_ids(&v.left.label),
+                        model::short_ids(&v.right.label),
                         if same { " They are the same." } else { "" }
                     )];
-                    lines.extend(model::side_summary(&v.left));
-                    lines.extend(model::side_summary(&v.right));
                     lines.extend(model::notes(v));
                     if v.unsaved && !v.actions.is_empty() {
                         lines.push("Save the file to stage or unstage parts of it.".into());

@@ -12,6 +12,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable, by};
 use ide_core::commands::ids;
 use ide_workbench::model::layouts::Layouts;
+use ide_workbench::model::shell::TabKey;
 use ide_workbench::model::views::{Dock, dock_of};
 
 use super::super::AxiomApp;
@@ -1613,4 +1614,118 @@ fn the_working_side_of_a_comparison_is_edited_in_place() {
     assert_eq!(h.state().shell.groups.groups[0].tabs.len(), 1);
     wait_until(&mut h, "the disk comparison", ready(2));
     h.get_by_label("Stage Selection");
+}
+
+#[test]
+fn the_history_tab_lists_revisions_and_opens_their_changes() {
+    let ws = Workspace::new().file("a.txt", "x\n");
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(args)
+            .current_dir(&ws.root)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+    };
+    if git(&["init", "-q", "-b", "main"]).is_none() {
+        eprintln!("git is not available: skipped");
+        return;
+    }
+    git(&["config", "user.name", "Test"]).unwrap();
+    git(&["config", "user.email", "test@example.invalid"]).unwrap();
+    for (text, subject) in [
+        ("one\n", "First"),
+        ("one\ntwo\n", "Second"),
+        ("one\ntwo\nthree\n", "Third"),
+    ] {
+        std::fs::write(ws.root.join("a.txt"), text).unwrap();
+        git(&["add", "a.txt"]).unwrap();
+        git(&["commit", "-q", "-m", subject]).unwrap();
+    }
+    let mut h = opened(&ws);
+    h.state_mut().show_view("vcs");
+    wait_until(&mut h, "the repository", |app| {
+        app.ide
+            .vcs_repositories()
+            .iter()
+            .any(|r| r.changes == 0 && r.initialised)
+    });
+    frames(&mut h, 3);
+    h.get_by_label("History").click();
+    let loaded = |app: &AxiomApp| {
+        app.shell.active_tab().and_then(|t| match t {
+            TabKey::History(id) => app
+                .ide
+                .vcs_history(id)
+                .filter(|v| !v.loading)
+                .map(|v| v.revisions.len()),
+            _ => None,
+        })
+    };
+    wait_until(&mut h, "the history", move |app| loaded(app) == Some(3));
+    frames(&mut h, 3);
+    h.get_by_label_contains("3 revisions");
+    // The newest first; choose the second.
+    h.get(by().label_contains("Second, Test").role(Role::TreeItem))
+        .click();
+    frames(&mut h, 2);
+    wait_until(&mut h, "the details", |app| {
+        let Some(TabKey::History(id)) = app.shell.active_tab() else {
+            return false;
+        };
+        let v = app.ide.vcs_history(id).unwrap();
+        let rev = &v.revisions[1].id;
+        matches!(
+            app.ide.vcs_revision_detail(&v.repo_root, rev),
+            Some(ide_core::vcs::history::DetailState::Ready(_))
+        )
+    });
+    frames(&mut h, 3);
+    h.get_by_label_contains("1 changed file");
+    // Annotated at that revision: two lines, one per revision.
+    h.get_by_label("Annotate").click();
+    wait_until(&mut h, "the annotation", |app| app.history_tabs_annotated());
+    frames(&mut h, 3);
+    h.get_by_label_contains("Annotation: a.txt at");
+    h.get_by_label("Back to Details").click();
+    frames(&mut h, 3);
+    // The change opens in a comparison tab.
+    h.get_by_label("Show Change").click();
+    wait_until(&mut h, "the comparison", |app| {
+        app.shell
+            .active_tab()
+            .and_then(|t| t.comparison())
+            .is_some_and(|id| {
+                matches!(
+                    app.ide.vcs_comparison(id),
+                    Some(ide_core::vcs::diff::ComparisonState::Ready(v))
+                        if v.diff.as_ref().is_some_and(|d| d.hunks.len() == 1)
+                )
+            })
+    });
+    // A filter narrows the list in the core.
+    let history = h.state().shell.groups.groups[0]
+        .tabs
+        .iter()
+        .find_map(|t| match t {
+            TabKey::History(id) => Some(*id),
+            _ => None,
+        })
+        .unwrap();
+    h.state_mut().shell.open(TabKey::History(history));
+    frames(&mut h, 3);
+    h.get_by_label("Filter by message").click();
+    frames(&mut h, 1);
+    h.event(egui::Event::Text("Third".into()));
+    h.key_press(egui::Key::Enter);
+    wait_until(&mut h, "the filtered history", move |app| {
+        app.ide.vcs_history(history).is_some_and(|v| {
+            !v.loading && v.revisions.len() == 1 && v.revisions[0].subject == "Third"
+        })
+    });
+    // Closing the tab closes the view in the core.
+    let group = h.state().shell.groups.active;
+    h.state_mut().close_history_tab(group, history);
+    assert!(h.state().ide.vcs_history(history).is_none());
 }

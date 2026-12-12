@@ -52,6 +52,9 @@ impl AxiomApp {
                                 Intent::Compare { path, choice } => {
                                     self.open_comparison(&path, choice);
                                 }
+                                Intent::History { path, is_dir } => {
+                                    self.open_history(&path, is_dir);
+                                }
                                 _ => {}
                             }
                         }
@@ -102,6 +105,18 @@ fn draw(
             && icons::button(ui, Icon::Restart, "Refresh version control status").clicked()
         {
             asks.push(Ask::Intent(Intent::Refresh));
+        }
+        if view.history
+            && let Some(root) = &view.root
+            && ui
+                .button("History")
+                .on_hover_text("Show the repository's history")
+                .clicked()
+        {
+            asks.push(Ask::Intent(Intent::History {
+                path: root.clone(),
+                is_dir: true,
+            }));
         }
         if let Some((text, hover)) = &view.header {
             let r = ui.label(text).on_hover_text(hover);
@@ -244,6 +259,13 @@ fn draw(
                                         }));
                                         ui.close();
                                     }
+                                }
+                                if view.history && ui.button("Show History").clicked() {
+                                    asks.push(Ask::Intent(Intent::History {
+                                        path: row.path.clone(),
+                                        is_dir: false,
+                                    }));
+                                    ui.close();
                                 }
                                 if ui.button("Open File").clicked() {
                                     asks.push(Ask::Intent(Intent::Open(row.path.clone())));

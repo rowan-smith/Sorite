@@ -214,14 +214,14 @@ pub fn spans_of_rows(
 
 /// What a side holds, for people (`sideSummary`), when it is not text.
 pub fn side_summary(side: &SideView) -> Option<String> {
+    let label = short_ids(&side.label);
     match side.content {
-        Content::Binary { size } => Some(format!("{}: binary, {}", side.label, format_size(size))),
+        Content::Binary { size } => Some(format!("{label}: binary, {}", format_size(size))),
         Content::TooLarge { size } => Some(format!(
-            "{}: too large to compare ({})",
-            side.label,
+            "{label}: too large to compare ({})",
             format_size(size)
         )),
-        Content::Missing => Some(format!("{}: no such file", side.label)),
+        Content::Missing => Some(format!("{label}: no such file")),
         Content::Text(_) => None,
     }
 }
@@ -236,6 +236,31 @@ pub fn format_size(bytes: u64) -> String {
     } else {
         format!("{:.1} MiB", b / KIB / KIB)
     }
+}
+
+/// A side's label with full revision ids (40 or 64 hexadecimal digits,
+/// whatever the provider) cut to their first seven.
+pub fn short_ids(label: &str) -> String {
+    let mut out = String::with_capacity(label.len());
+    let mut word = String::new();
+    let flush = |word: &mut String, out: &mut String| {
+        if matches!(word.len(), 40 | 64) && word.bytes().all(|b| b.is_ascii_hexdigit()) {
+            out.push_str(&word[..7]);
+        } else {
+            out.push_str(word);
+        }
+        word.clear();
+    };
+    for ch in label.chars() {
+        if ch.is_ascii_alphanumeric() {
+            word.push(ch);
+        } else {
+            flush(&mut word, &mut out);
+            out.push(ch);
+        }
+    }
+    flush(&mut word, &mut out);
+    out
 }
 
 /// Notes shown above a comparison (`comparisonNotes`).
@@ -579,6 +604,10 @@ pub struct Page {
     /// The working side is shown in an editor and can be changed (then
     /// the comparison reads the editor's text, not the file on disk).
     pub editing: bool,
+    /// Opened by the core for a caller (a revision's change, a revision
+    /// against the current file): its one choice only names it, and it is
+    /// never asked for again with other sides.
+    pub fixed: bool,
 }
 
 impl Page {
@@ -591,18 +620,39 @@ impl Page {
             layout: Layout::default(),
             notice: None,
             editing: false,
+            fixed: false,
         }
+    }
+
+    /// A page for a comparison the core already opened, named `label`.
+    pub fn fixed(path: PathBuf, label: String) -> Self {
+        let mut page = Self::new(
+            path,
+            vec![Choice {
+                id: String::new(),
+                label,
+                left: DiffSide::Disk,
+                right: DiffSide::Disk,
+            }],
+            0,
+            false,
+        );
+        page.fixed = true;
+        page
     }
 
     /// Whether the right side is the working copy, which an editor can
     /// change.
     pub fn can_edit(&self) -> bool {
-        self.choice().is_some_and(|c| c.right == DiffSide::Disk)
+        !self.fixed && self.choice().is_some_and(|c| c.right == DiffSide::Disk)
     }
 
     /// The sides to ask the core for now: while editing, the editor's
     /// text in place of the file on disk.
     pub fn sides(&self) -> Option<(DiffSide, DiffSide)> {
+        if self.fixed {
+            return None;
+        }
         let c = self.choice()?;
         let right = if self.editing && c.right == DiffSide::Disk {
             DiffSide::Buffer
@@ -938,5 +988,22 @@ mod tests {
         page.chosen = 1;
         assert!(!page.can_edit());
         assert_eq!(page.sides().unwrap().1, DiffSide::Revision(":index".into()));
+    }
+
+    #[test]
+    fn a_fixed_page_is_never_asked_for_again() {
+        let page = Page::fixed(PathBuf::from("/w/a.rs"), "c1 change".into());
+        assert_eq!(page.title(), "a.rs (c1 change)");
+        assert!(page.sides().is_none());
+        assert!(!page.can_edit());
+    }
+
+    #[test]
+    fn full_revision_ids_in_labels_are_shortened() {
+        let sha = "d84e3b15da3cd2b810aeb834d4b6509bdbb32287";
+        assert_eq!(short_ids(sha), "d84e3b1");
+        assert_eq!(short_ids(&format!("{sha}: src/a.rs")), "d84e3b1: src/a.rs");
+        assert_eq!(short_ids("Working tree"), "Working tree");
+        assert_eq!(short_ids("deadbeef"), "deadbeef");
     }
 }

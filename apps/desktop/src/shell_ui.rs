@@ -881,6 +881,12 @@ impl AxiomApp {
                     Some(path) => self.inspect_artifact_path(&path),
                     None => self.notify(Notice::Info("Only local files can be inspected.".into())),
                 },
+                ExplorerAction::History(key, is_dir) => match key.to_local(&self.ide) {
+                    Some(path) => self.open_history(&path, is_dir),
+                    None => self.notify(Notice::Info(
+                        "Only local files have version control history.".into(),
+                    )),
+                },
                 ExplorerAction::CopyPath(key) => {
                     let text = ide_workbench::model::files::place_text(&self.ide, &key);
                     ui.ctx().copy_text(text);
@@ -1343,6 +1349,10 @@ impl AxiomApp {
                 let (name, hover) = self.comparison_tab_info(id)?;
                 Some((name, FileIcon::File, false, hover))
             }
+            TabKey::History(id) => {
+                let (name, hover) = self.history_tab_info(id);
+                Some((name, FileIcon::File, false, hover))
+            }
         }
     }
 
@@ -1373,6 +1383,7 @@ impl AxiomApp {
             TabAction::Close(group, TabKey::Document(doc)) => self.close_tab(group, doc, false),
             TabAction::Close(group, TabKey::Artifact(id)) => self.close_artifact_tab(group, id),
             TabAction::Close(group, TabKey::Comparison(id)) => self.close_comparison_tab(group, id),
+            TabAction::Close(group, TabKey::History(id)) => self.close_history_tab(group, id),
             TabAction::Pin(group, doc, pinned) => self.shell.groups.pin(group, &doc, pinned),
             TabAction::Split(doc) => {
                 if self.shell.groups.split(doc) {

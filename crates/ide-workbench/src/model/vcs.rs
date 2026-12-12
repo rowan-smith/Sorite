@@ -95,6 +95,9 @@ pub struct VcsView {
     /// failed read).
     pub note: Option<String>,
     pub actions: Vec<ActionButton>,
+    /// The provider reads history (the History button and each file's
+    /// Show History).
+    pub history: bool,
     /// The comparisons the provider offers for its files, by label, in
     /// its order ([`Intent::Compare`] names one by index).
     pub comparisons: Vec<String>,
@@ -120,6 +123,12 @@ pub enum Intent {
     Compare {
         path: PathBuf,
         choice: Option<usize>,
+    },
+    /// Open the history of a file or folder, or of the repository at its
+    /// root, in the editor area (the host does it).
+    History {
+        path: PathBuf,
+        is_dir: bool,
     },
     /// Run a change action on one file.
     Apply {
@@ -213,6 +222,7 @@ impl VcsPane {
             })
             .collect();
         view.provider_label = repo.provider_label.clone();
+        view.history = repo.capabilities.contains(&"history");
         view.header = Some(repository_summary(repo));
         match &repo.status {
             RepoStatus::Loading => view.note = Some("Reading the status…".into()),
@@ -364,6 +374,7 @@ impl VcsPane {
                 self.selected = Some(path.clone());
                 Ok(vec![Intent::Compare { path, choice }])
             }
+            Intent::History { path, is_dir } => Ok(vec![Intent::History { path, is_dir }]),
             Intent::Apply { path, action } => {
                 ide.vcs_apply_change(&path, &action, None, None)?;
                 Ok(Vec::new())
