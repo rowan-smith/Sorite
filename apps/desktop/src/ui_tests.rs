@@ -662,6 +662,76 @@ fn code_lens_actions_run_a_lens_the_client_allows() {
 }
 
 #[test]
+fn the_references_window_groups_by_file_and_opens_from_the_keyboard() {
+    let f = fixture();
+    fs::write(
+        f.root.join("src/main.rs"),
+        "fn helper() {}\nfn main() {\n    helper();\n    helper();\n}\n",
+    )
+    .unwrap();
+    let mut h = launch_with_server(&f);
+    open_from_explorer(&mut h, &f, "src/main.rs");
+    let id = h.state().active().unwrap();
+    h.state_mut()
+        .ide
+        .set_selection(id, ide_core::text::Selection::caret(31));
+    h.step();
+    let ctx = h.ctx.clone();
+    h.state_mut()
+        .run_command(ide_core::commands::ids::FIND_REFERENCES, &ctx);
+    wait_until(&mut h, "the references of `helper`", |app| {
+        app.ide.locations().is_some_and(|l| l.items.len() >= 2)
+    });
+    h.state_mut().show_view("locations");
+    for _ in 0..4 {
+        h.step();
+    }
+    let line_of = |h: &Harness<'static, AxiomApp>| {
+        let doc = h.state().ide.document(id).unwrap();
+        doc.text.char_to_line(doc.selection.head)
+    };
+    let n = h.state().ide.locations().unwrap().items.len();
+    let file = format!("src/main.rs {n} references");
+    h.get_by_role_and_label(egui::accesskit::Role::TreeItem, &file);
+    h.get_by_label(&format!("{n} references in 1 file"));
+    assert!(h.query_by_label_contains("Line 3: helper();").is_some());
+    assert_eq!(line_of(&h), 2);
+    // Left folds the file, Right opens it again.
+    h.get_by_role_and_label(egui::accesskit::Role::TreeItem, &file)
+        .click();
+    h.step();
+    h.get_by_role_and_label(egui::accesskit::Role::TreeItem, &file)
+        .focus();
+    h.step();
+    h.key_press(Key::ArrowLeft);
+    h.step();
+    h.step();
+    assert!(
+        h.query_by_label_contains("Line 3:").is_none(),
+        "the folded file hides its references"
+    );
+    h.key_press(Key::ArrowRight);
+    h.step();
+    h.step();
+    // Down to the reference on line 3, Enter goes there.
+    h.key_press(Key::ArrowDown);
+    h.step();
+    h.step();
+    h.key_press(Key::Enter);
+    h.step();
+    h.step();
+    let first = h.state().ide.locations().unwrap().items[0].position.line as usize;
+    assert_ne!(first, 2, "the first reference is elsewhere");
+    let line = move |app: &AxiomApp| {
+        let doc = app.ide.document(id).unwrap();
+        doc.text.char_to_line(doc.selection.head)
+    };
+    wait_until(&mut h, "the caret at the first reference", |app| {
+        line(app) == first
+    });
+}
+
+#[test]
 fn structure_lists_the_outline_follows_the_caret_and_moves_it() {
     let f = fixture();
     fs::write(
