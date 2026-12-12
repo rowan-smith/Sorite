@@ -734,7 +734,7 @@ fn a_tool_document_needs_trust_and_the_tool() {
 fn dotnet_fixture(name: &str) -> Vec<u8> {
     fs::read(
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../ide-lang-dotnet/tests/fixtures/assembly")
+            .join("../../extensions/languages/dotnet/tests/fixtures/assembly")
             .join(name),
     )
     .unwrap()

@@ -10,7 +10,7 @@ members = [
     "crates/ide-process",
     "crates/ide-private-file",
     "extensions/languages/rust",
-    "crates/ide-lang-dotnet",
+    "extensions/languages/dotnet",
     "crates/ide-lang-python",
     "crates/ide-lang-cpp",
     "crates/ide-lang-java",
@@ -37,7 +37,7 @@ default-members = [
     "crates/ide-process",
     "crates/ide-private-file",
     "extensions/languages/rust",
-    "crates/ide-lang-dotnet",
+    "extensions/languages/dotnet",
     "crates/ide-lang-python",
     "crates/ide-lang-cpp",
     "crates/ide-lang-java",
@@ -70,7 +70,7 @@ publish = false
 ide-contracts = { path = "crates/ide-contracts" }
 ide-language-api = { path = "crates/ide-language-api" }
 ide-lang-rust = { path = "extensions/languages/rust" }
-ide-lang-dotnet = { path = "crates/ide-lang-dotnet" }
+ide-lang-dotnet = { path = "extensions/languages/dotnet" }
 ide-lang-python = { path = "crates/ide-lang-python" }
 ide-lang-cpp = { path = "crates/ide-lang-cpp" }
 ide-lang-java = { path = "crates/ide-lang-java" }
