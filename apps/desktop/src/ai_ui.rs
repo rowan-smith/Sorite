@@ -36,14 +36,26 @@ use crate::text_view;
 use crate::workflows;
 
 /// The window's text views (the conversation, the agent's log, the open
-/// dialog's text), made when first shown.
-#[derive(Default)]
+/// dialog's text), made when first shown. The conversation and the log
+/// keep their end in view until the person scrolls up.
 pub(crate) struct AiTexts {
     conversation: Option<View>,
     log: Option<View>,
     dialog: Option<(u64, View)>,
     follow_conversation: bool,
     follow_log: bool,
+}
+
+impl Default for AiTexts {
+    fn default() -> Self {
+        Self {
+            conversation: None,
+            log: None,
+            dialog: None,
+            follow_conversation: true,
+            follow_log: true,
+        }
+    }
 }
 
 /// What an approval dialog approves. Each is checked again when confirmed:
@@ -133,6 +145,8 @@ fn transcript(
         heading: t.palette.text_strong.0,
         muted: t.palette.text_muted.0,
         code: t.palette.accent.0,
+        added: t.palette.success.0,
+        removed: t.palette.error.0,
     };
     let view = view.get_or_insert_with(|| {
         let mut v = text_view::new_view();
@@ -813,6 +827,7 @@ impl AxiomApp {
             hash(&confirmation.body),
             &confirmation.confirm,
             "Approval",
+            true,
         );
         if confirm {
             self.approve(what, &confirmation);
@@ -848,6 +863,7 @@ impl AxiomApp {
             id,
             "Send",
             "Request as sent",
+            false,
         );
         if send {
             self.send_prepared(id);
@@ -872,6 +888,7 @@ impl AxiomApp {
         key: u64,
         confirm: &str,
         name: &str,
+        short: bool,
     ) -> (bool, bool) {
         let theme = self.ide.theme().clone();
         let font_size = self.ide.settings().font_size;
@@ -892,7 +909,12 @@ impl AxiomApp {
             |ui| {
                 let sizes = style::sizes(ui.ctx());
                 ui.set_width(sizes.dialog_wide);
-                ui.allocate_ui(egui::vec2(sizes.dialog_wide, sizes.list_max), |ui| {
+                let height = if short {
+                    sizes.list_short
+                } else {
+                    sizes.list_max
+                };
+                ui.allocate_ui(egui::vec2(sizes.dialog_wide, height), |ui| {
                     let mut view = texts.dialog.take().map(|(_, v)| v);
                     let mut follow = false;
                     let _ = transcript(
@@ -931,6 +953,137 @@ impl AxiomApp {
             w.send_button = Some(at);
         }
         (yes, no || shown.escape)
+    }
+
+    // ---- reviews -----------------------------------------------------------------
+
+    /// A proposal's review (the reviewed-edit flow every proposal takes):
+    /// each file and edit can be left out; the proposal itself is a
+    /// document the editor view lays out. Nothing changes until Apply.
+    pub(super) fn review_dialog(
+        &mut self,
+        ctx: &egui::Context,
+        review: &mut workflows::Review,
+    ) -> Option<workflows::ReviewAction> {
+        use workflows::ReviewAction;
+        let root = self.ide.workspace().map(|w| w.root().to_path_buf());
+        let shown = |p: &std::path::Path| {
+            root.as_deref()
+                .and_then(|r| p.strip_prefix(r).ok())
+                .unwrap_or(p)
+                .display()
+                .to_string()
+        };
+        if review.text.is_none() {
+            review.text = Some(model::review_text(
+                &review.proposal.explanation,
+                &review.proposal.evidence,
+                &review.preview,
+                shown,
+            ));
+        }
+        let theme = self.ide.theme().clone();
+        let font_size = self.ide.settings().font_size;
+        let host = &mut self.editor;
+        let labels = &mut self.labels;
+        let mut action = None;
+        let mut reveal = None;
+        let title = review.proposal.title.clone();
+        // As the last frame left it: the footer cannot borrow the review.
+        let any = review.accepted.iter().flatten().any(|a| *a);
+        let response = components::dialog(
+            ctx,
+            egui::Id::unique("review"),
+            &title,
+            |ui| {
+                let sizes = style::sizes(ui.ctx());
+                let c = style::colors(ui.ctx());
+                ui.set_width(sizes.dialog_wide);
+                ui.horizontal_top(|ui| {
+                    ui.vertical(|ui| {
+                        ui.set_width(sizes.field_narrow);
+                        egui::ScrollArea::vertical()
+                            .id_salt("review-files")
+                            .max_height(sizes.list_max)
+                            .show(ui, |ui| {
+                                for (i, file) in review.preview.iter().enumerate() {
+                                    let name = shown(&file.path);
+                                    let all = review.accepted[file.change].iter().all(|a| *a);
+                                    let mut toggle = all;
+                                    ui.horizontal(|ui| {
+                                        let r = ui.checkbox(&mut toggle, "");
+                                        let name = if file.is_new {
+                                            format!("{name} (new file)")
+                                        } else {
+                                            name.clone()
+                                        };
+                                        if workflows::named(r, &name).changed() {
+                                            for a in &mut review.accepted[file.change] {
+                                                *a = toggle;
+                                            }
+                                        }
+                                        text_line(ui, labels, &name, c.strong);
+                                    });
+                                    for (j, edit) in file.edits.iter().enumerate() {
+                                        ui.horizontal(|ui| {
+                                            ui.add_space(style::spacing(ui.ctx()).xl);
+                                            let line = format!("line {}", edit.line + 1);
+                                            let r = ui.checkbox(
+                                                &mut review.accepted[file.change][edit.edit],
+                                                "",
+                                            );
+                                            workflows::named(r, &format!("{line} of {name}"));
+                                            if ui.link(&line).clicked() {
+                                                reveal = Some((i, j));
+                                            }
+                                        });
+                                    }
+                                }
+                            });
+                    });
+                    let room = egui::vec2(
+                        (ui.available_width()).max(sizes.field_narrow),
+                        sizes.list_max,
+                    );
+                    ui.allocate_ui(room, |ui| {
+                        if let Some((text, starts)) = &review.text {
+                            if let Some(line) = reveal.and_then(|(i, j)| starts.get(i)?.get(j))
+                                && let Some(v) = review.view.as_mut()
+                            {
+                                v.scroll_to_line(*line);
+                            }
+                            let mut follow = false;
+                            let _ = transcript(
+                                ui,
+                                host,
+                                &mut review.view,
+                                text,
+                                "Proposed changes",
+                                AI_DIALOG_SLOT,
+                                &mut follow,
+                                &theme,
+                                font_size,
+                            );
+                        }
+                    });
+                });
+            },
+            |ui| {
+                if ui
+                    .add_enabled(any, egui::Button::new("Apply selected"))
+                    .clicked()
+                {
+                    action = Some(ReviewAction::Apply);
+                }
+                if ui.button("Cancel").clicked() {
+                    action = Some(ReviewAction::Cancel);
+                }
+            },
+        );
+        if response.escape {
+            action = Some(ReviewAction::Cancel);
+        }
+        action
     }
 
     // ---- events ------------------------------------------------------------------

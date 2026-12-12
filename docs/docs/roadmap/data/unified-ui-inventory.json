@@ -1215,11 +1215,11 @@
    "note": ""
   },
   "ai": {
-   "native": "partial",
-   "native_entry": "right bar (AI Assistant) (the egui app's own view)",
+   "native": "working",
+   "native_entry": "right bar (AI Assistant): Chat and Agent tabs",
    "place": "Right bar: AI assistance",
    "package": "NF-020",
-   "note": ""
+   "note": "model::ai, ai_ui.rs (NF-020)"
   },
   "preview": {
    "native": "missing",
@@ -1273,17 +1273,17 @@
  },
  "components": {
   "AiPanel": {
-   "native": "partial",
+   "native": "working",
    "place": "Right bar: AI assistance",
    "package": "NF-020",
-   "note": "The egui app's own AI and agent views",
+   "note": "model::ai Panel/AiView; ai_ui.rs (NF-020)",
    "native_entry": ""
   },
   "AiPreview": {
-   "native": "partial",
+   "native": "working",
    "place": "Modal dialog: request preview",
    "package": "NF-020",
-   "note": "The egui app's own preview dialog",
+   "note": "The exact request and the send confirmation in one first-party dialog (NF-020)",
    "native_entry": ""
   },
   "App": {
@@ -1406,10 +1406,10 @@
    "native_entry": ""
   },
   "Review": {
-   "native": "partial",
+   "native": "working",
    "place": "Modal dialog: review a change",
-   "package": "NF-020, NF-024",
-   "note": "The egui app's own review dialog; file operations are not listed yet",
+   "package": "NF-020",
+   "note": "The proposal laid out by the editor view, per-file and per-edit choices, new files listed (NF-020)",
    "native_entry": ""
   },
   "SearchView": {

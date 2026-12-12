@@ -207,6 +207,9 @@ pub enum Look {
     Muted,
     /// Inside a fenced code block.
     Code,
+    /// A line a proposal adds, or removes.
+    Added,
+    Removed,
 }
 
 /// Read-only text with a look per line: the conversation, the agent's
@@ -287,6 +290,8 @@ pub struct TranscriptSource<'a> {
     pub heading: Rgba,
     pub muted: Rgba,
     pub code: Rgba,
+    pub added: Rgba,
+    pub removed: Rgba,
 }
 
 impl Source for TranscriptSource<'_> {
@@ -321,8 +326,61 @@ impl Source for TranscriptSource<'_> {
             Look::Heading => out.spans.push((range, self.heading)),
             Look::Muted => out.spans.push((range, self.muted)),
             Look::Code => out.spans.push((range, self.code)),
+            Look::Added => out.spans.push((range, self.added)),
+            Look::Removed => out.spans.push((range, self.removed)),
         }
     }
+}
+
+// ---- reviews ---------------------------------------------------------------
+
+/// A proposal under review as one document: its explanation and evidence
+/// (the model's words), then each file and each edit's lines before and
+/// after. Returns the first line of each `(file, edit)` too, so the list
+/// beside it can bring an edit into view.
+pub fn review_text(
+    explanation: &str,
+    evidence: &[String],
+    files: &[ide_core::transaction::FilePreview],
+    shown: impl Fn(&Path) -> String,
+) -> (Transcript, Vec<Vec<usize>>) {
+    let mut t = Transcript::default();
+    if !explanation.is_empty() {
+        t.push(&cut(explanation, MAX_TURN_BYTES), Look::Plain);
+    }
+    for e in evidence {
+        t.push(&cut(e, MAX_TURN_BYTES), Look::Muted);
+    }
+    t.push(
+        "Changes go into editor buffers. Nothing is saved until you save.",
+        Look::Muted,
+    );
+    let mut starts = Vec::with_capacity(files.len());
+    for file in files {
+        t.push("", Look::Plain);
+        let name = shown(&file.path);
+        t.push(
+            &if file.is_new {
+                format!("{name} (new file)")
+            } else {
+                name
+            },
+            Look::Heading,
+        );
+        let mut lines = Vec::with_capacity(file.edits.len());
+        for edit in &file.edits {
+            lines.push(t.starts.len());
+            t.push(&format!("line {}", edit.line + 1), Look::Muted);
+            for line in cut(&edit.before, MAX_TURN_BYTES).lines() {
+                t.push(&format!("- {line}"), Look::Removed);
+            }
+            for line in cut(&edit.after, MAX_TURN_BYTES).lines() {
+                t.push(&format!("+ {line}"), Look::Added);
+            }
+        }
+        starts.push(lines);
+    }
+    (t, starts)
 }
 
 // ---- confirmations ------------------------------------------------------------
@@ -584,7 +642,8 @@ impl AiView {
                                 Some(l) => format!("{rel}:{l}"),
                                 None => rel.clone(),
                             };
-                            if known && links.len() < MAX_LINKS * 4 {
+                            let seen = links.iter().any(|l: &AnswerLink| l.label == label);
+                            if known && !seen && links.len() < MAX_LINKS * 4 {
                                 links.push(AnswerLink { label, path, line });
                             }
                         }
@@ -911,6 +970,63 @@ mod tests {
                 ("src/main.rs".to_owned(), None),
             ]
         );
+    }
+
+    #[test]
+    fn a_review_is_one_document_with_each_edits_first_line() {
+        use ide_core::transaction::{Basis, EditPreview, FilePreview};
+        let file = |path: &str, is_new, edits: Vec<EditPreview>| FilePreview {
+            change: 0,
+            path: PathBuf::from(path),
+            is_new,
+            edits,
+            basis: Basis::New,
+        };
+        let edit = |line, before: &str, after: &str| EditPreview {
+            edit: 0,
+            line,
+            before: before.into(),
+            after: after.into(),
+        };
+        let (t, starts) = review_text(
+            "Rename the call",
+            &["old is renamed".into()],
+            &[
+                file(
+                    "/p/src/main.rs",
+                    false,
+                    vec![edit(1, "    old();\n", "    renamed();\n")],
+                ),
+                file(
+                    "/p/src/new.rs",
+                    true,
+                    vec![edit(0, "", "pub fn renamed() {}\n")],
+                ),
+            ],
+            |p| p.strip_prefix("/p").unwrap().display().to_string(),
+        );
+        let lines: Vec<_> = (0..t.lines()).map(|i| (t.line(i), t.look(i))).collect();
+        assert_eq!(
+            lines,
+            [
+                ("Rename the call", Look::Plain),
+                ("old is renamed", Look::Muted),
+                (
+                    "Changes go into editor buffers. Nothing is saved until you save.",
+                    Look::Muted
+                ),
+                ("", Look::Plain),
+                ("src/main.rs", Look::Heading),
+                ("line 2", Look::Muted),
+                ("-     old();", Look::Removed),
+                ("+     renamed();", Look::Added),
+                ("", Look::Plain),
+                ("src/new.rs (new file)", Look::Heading),
+                ("line 1", Look::Muted),
+                ("+ pub fn renamed() {}", Look::Added),
+            ]
+        );
+        assert_eq!(starts, vec![vec![5], vec![10]]);
     }
 
     #[test]
