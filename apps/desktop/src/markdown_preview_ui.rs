@@ -22,7 +22,7 @@ use ide_workbench::model::shell::TabKey;
 
 use super::{AxiomApp, Notice};
 use crate::labels::Labels;
-use crate::preview_host::{HIDDEN_END, HostEvent, PreviewHost, host_program};
+use crate::preview_host::{HIDDEN_END, HostEvent, HostTiming, PreviewHost, host_program};
 
 /// Wait after the last edit before sending a new page (the WebView
 /// preview's refresh pause).
@@ -79,6 +79,7 @@ pub(crate) struct Previews {
     /// Where transient notifications were drawn last frame: an embedded
     /// preview's window would cover them, so it stops above them.
     pub(crate) toasts: Option<egui::Rect>,
+    pub(crate) timing: HostTiming,
 }
 
 impl Drop for Previews {
@@ -249,7 +250,13 @@ impl AxiomApp {
                 Some((program, args)) => {
                     let ctx = ui.ctx().clone();
                     let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || ctx.request_repaint());
-                    match PreviewHost::start(&self.previews.supervisor, &program, &args, wake) {
+                    match PreviewHost::start(
+                        &self.previews.supervisor,
+                        &program,
+                        &args,
+                        self.previews.timing,
+                        wake,
+                    ) {
                         Ok(host) => {
                             tab.host = Some(host);
                             self.previews.started += 1;
