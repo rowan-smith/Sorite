@@ -181,6 +181,24 @@ pub const SHELL_COMMANDS: &[(&str, &str, &str, &[CommandContext])] = {
             &[Editor],
         ),
         (
+            "vcs.merge",
+            "Open in Merge Editor",
+            "Version Control",
+            &[Editor],
+        ),
+        (
+            "vcs.nextConflict",
+            "Go to Next Conflict",
+            "Version Control",
+            &[Editor],
+        ),
+        (
+            "vcs.previousConflict",
+            "Go to Previous Conflict",
+            "Version Control",
+            &[Editor],
+        ),
+        (
             "vcs.annotate",
             "Toggle Line Annotations (Blame)",
             "Version Control",

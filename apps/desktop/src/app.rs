@@ -245,6 +245,7 @@ pub struct AxiomApp {
     artifact_tabs: artifacts_ui::ArtifactTabs,
     diff_tabs: diff_ui::DiffTabs,
     history_tabs: vcs_history_ui::HistoryTabs,
+    merge_panes: merge_ui::MergePanes,
     /// Start again once the window has closed (Restart Sorite).
     restart: bool,
     /// A toolbar popup its command asked to open (a key, the palette).
@@ -338,6 +339,7 @@ impl AxiomApp {
             artifact_tabs: Default::default(),
             diff_tabs: Default::default(),
             history_tabs: Default::default(),
+            merge_panes: Default::default(),
             restart: false,
             toolbar_open: None,
             vcs_pending: Vec::new(),
@@ -1060,6 +1062,17 @@ impl AxiomApp {
                 }
             }
             "vcs.annotate" => self.toggle_annotations(),
+            "vcs.merge" => {
+                if let Some(path) = self
+                    .active()
+                    .and_then(|d| self.ide.document(d))
+                    .map(|d| d.path.clone())
+                {
+                    self.open_merge(&path);
+                }
+            }
+            "vcs.nextConflict" => self.step_conflict(true),
+            "vcs.previousConflict" => self.step_conflict(false),
             toolbar::SETTINGS => self.toolbar_open = Some(Slot::Settings),
             "run.selectTarget" => self.toolbar_open = Some(Slot::Target),
             "app.openSettings" => {
@@ -2110,6 +2123,7 @@ impl AxiomApp {
         let area = ui.available_rect_before_wrap();
         let panes = self.tab_strips(ui);
         self.diff_frame_start();
+        self.merge_frame_start();
         let mut output = editor_host::EditorOutput::default();
         let mut lens_click = None;
         let mut menus = Vec::new();
@@ -2138,16 +2152,23 @@ impl AxiomApp {
                 }
             };
             let focused_before = self.editor.focused_widget;
-            // Line annotations (NF-019) take a column before the editor.
+            // A merge (NF-019) puts its sides above the result, and line
+            // annotations take a column before the editor.
+            let whole = pane_ui.available_rect_before_wrap();
+            let below = self.merge_area(&mut pane_ui, doc, pane, whole);
             let annotations = self.annotation_width(&pane_ui, doc).map(|w| {
-                let full = pane_ui.available_rect_before_wrap();
+                let full = below;
                 let split = (full.min.x + w).min(full.max.x);
                 (
                     egui::Rect::from_min_max(full.min, egui::pos2(split, full.max.y)),
                     egui::Rect::from_min_max(egui::pos2(split, full.min.y), full.max),
                 )
             });
-            let mut editor_ui = annotations.map(|(_, rest)| {
+            let rest = match annotations {
+                Some((_, rest)) => Some(rest),
+                None => (below != whole).then_some(below),
+            };
+            let mut editor_ui = rest.map(|rest| {
                 pane_ui.new_child(
                     egui::UiBuilder::new()
                         .max_rect(rest)
@@ -3729,6 +3750,8 @@ mod extensions_ui;
 mod artifacts_ui;
 #[path = "diff_ui.rs"]
 mod diff_ui;
+#[path = "merge_ui.rs"]
+mod merge_ui;
 #[path = "vcs_history_ui.rs"]
 mod vcs_history_ui;
 

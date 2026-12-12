@@ -55,6 +55,7 @@ impl AxiomApp {
                                 Intent::History { path, is_dir } => {
                                     let _ = self.open_history(&path, is_dir);
                                 }
+                                Intent::Merge(path) => self.open_merge(&path),
                                 _ => {}
                             }
                         }
@@ -231,7 +232,9 @@ fn draw(
                                 || r.key == Some(components::TreeKey::Enter)
                                 || (r.response.has_focus()
                                     && ui.input(|i| i.key_pressed(Key::Enter)));
-                            if open {
+                            if open && row.conflict {
+                                asks.push(Ask::Intent(Intent::Merge(row.path.clone())));
+                            } else if open {
                                 asks.push(Ask::Intent(Intent::Compare {
                                     path: row.path.clone(),
                                     choice: None,
@@ -240,6 +243,10 @@ fn draw(
                                 asks.push(Ask::Intent(Intent::Select(row.path.clone())));
                             }
                             r.response.on_hover_text(&row.words).context_menu(|ui| {
+                                if row.conflict && ui.button("Open in Merge Editor").clicked() {
+                                    asks.push(Ask::Intent(Intent::Merge(row.path.clone())));
+                                    ui.close();
+                                }
                                 if ui.button("Show Changes").clicked() {
                                     asks.push(Ask::Intent(Intent::Compare {
                                         path: row.path.clone(),

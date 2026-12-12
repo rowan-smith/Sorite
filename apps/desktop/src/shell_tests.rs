@@ -1813,3 +1813,90 @@ fn line_annotations_label_each_run_and_open_its_revision() {
     assert!(h.state().ide.vcs_document_annotation(doc).is_none());
     assert!(h.query_by_label("Line annotations").is_none());
 }
+
+#[test]
+fn the_merge_pane_takes_sides_and_marks_the_file_resolved() {
+    let ws = Workspace::new().file("lib.rs", "a\n");
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(args)
+            .current_dir(&ws.root)
+            .output()
+            .ok()
+    };
+    if git(&["init", "-q", "-b", "main"]).is_none_or(|o| !o.status.success()) {
+        eprintln!("git is not available: skipped");
+        return;
+    }
+    git(&["config", "user.name", "Test"]).unwrap();
+    git(&["config", "user.email", "test@example.invalid"]).unwrap();
+    let base = "one\n10\nthree\nfour\nfive\nsix\nname\nend\n";
+    let write = |text: &str| std::fs::write(ws.root.join("lib.rs"), text).unwrap();
+    write(base);
+    git(&["add", "lib.rs"]).unwrap();
+    git(&["commit", "-q", "-m", "base"]).unwrap();
+    git(&["checkout", "-q", "-b", "topic"]).unwrap();
+    write(&base.replace("10", "12").replace("name", "corner"));
+    git(&["commit", "-q", "-am", "topic"]).unwrap();
+    git(&["checkout", "-q", "main"]).unwrap();
+    write(&base.replace("10", "9").replace("name", "the shop"));
+    git(&["commit", "-q", "-am", "main"]).unwrap();
+    let _ = git(&["merge", "topic"]);
+    assert!(
+        std::fs::read_to_string(ws.root.join("lib.rs"))
+            .unwrap()
+            .contains("<<<<<<<")
+    );
+    let mut h = opened(&ws);
+    h.state_mut().ide.set_workspace_trust(true).unwrap();
+    h.state_mut().show_view("vcs");
+    wait_until(&mut h, "the conflict", |app| {
+        app.ide.vcs_repositories().iter().any(|r| r.changes == 1)
+    });
+    frames(&mut h, 3);
+    // A conflicted file opens with its merge pane.
+    h.get(by().label_contains("lib.rs").role(Role::TreeItem))
+        .click_secondary();
+    frames(&mut h, 4);
+    h.get_by_label("Open in Merge Editor").click();
+    wait_until(&mut h, "the sides", |app| {
+        app.active()
+            .and_then(|d| app.ide.document(d))
+            .is_some_and(|d| d.path.ends_with("lib.rs"))
+            && app.ide.vcs_merges().len() == 1
+    });
+    frames(&mut h, 4);
+    wait_until(&mut h, "the merge to load", |app| {
+        app.merge_ready_blocks() == Some(2)
+    });
+    frames(&mut h, 4);
+    h.get_by_label_contains("Ours side: main");
+    h.get_by_label_contains("Base side");
+    h.get_by_label_contains("Theirs side: topic");
+    h.get_by_label_contains("conflict marker lines left");
+    // Next goes to the first block; take theirs there, then ours in the
+    // second.
+    h.get_by_label("Next Conflict").click();
+    frames(&mut h, 3);
+    h.get_by_label("Conflict 1 of 2");
+    h.get_by_label("Accept Theirs").click();
+    frames(&mut h, 3);
+    h.get_by_label("Conflict 1 of 1");
+    h.get_by_label("Accept Ours").click();
+    frames(&mut h, 3);
+    h.get_by_label("No conflicts left");
+    h.get_by_label_contains("Save the result first");
+    let doc = h.state().active().unwrap();
+    assert_eq!(
+        h.state().ide.document(doc).unwrap().text.text(),
+        "one\n12\nthree\nfour\nfive\nsix\nthe shop\nend\n"
+    );
+    h.state_mut().ide.save(doc).unwrap();
+    frames(&mut h, 3);
+    h.get_by_label("Mark Resolved").click();
+    wait_until(&mut h, "the file resolved", |app| {
+        app.ide.vcs_merges().is_empty()
+    });
+    let staged = git(&["diff", "--cached", "--name-only"]).unwrap();
+    assert_eq!(String::from_utf8_lossy(&staged.stdout).trim(), "lib.rs");
+}
