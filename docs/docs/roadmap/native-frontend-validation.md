@@ -53,6 +53,7 @@ One row per claim that could not be verified where it should have been. Every ro
 | PV-8 | The native shell in a real window: docks, splitter drags, tab drag between groups, the picker, the status bar, at 100 %, 150 % (fractional) and 200 % scale | No physical machine; NF-011 was checked headless only (egui_kittest), with no real-window run | `shell_tests.rs` (10 tests) and the scene snapshots on the CI runners of the three systems; used in a real window on Linux under Xvfb at scale 1 at checkpoint B ([dogfooding script](#dogfooding-script-week-equivalent-by-hand)) | The [native measurement kit](../development/native-benchmarks.md#native-application-and-the-measurement-kit) and a manual pass on each system at the three scales | NF-027 |
 | PV-9 | The native Explorer and Local History in a real window on the three systems: pointer and keyboard, file choosers for workspace folders, a large tree on real disks | No physical machine; NF-012 was checked headless only | `explorer_tests.rs` (7 tests) on the CI runners of the three systems; `explorer_scale` on the VM; used in a real window on Linux under Xvfb at checkpoint B | A manual pass on each system; `explorer_scale` on physical machines | NF-027 |
 | PV-10 | The native version control views (NF-019) in a real window on Windows and macOS, at 150 % and 200 %, and with a screen reader: changes list, comparison and merge editors, history graph, line annotations, operation forms | No physical machine, tester or assistive technology; Linux under Xvfb only | kittest tests on three systems in CI (names, roles, keyboard); real-window screenshots on Linux | A person on each system, and NVDA, VoiceOver and Orca | NF-027 |
+| PV-11 | The native AI window (NF-020) in a real window on Windows and macOS, at 150 % and 200 %, and with a screen reader: the conversation, the preview and approval dialogs, the review dialog, the agent's steps, inline suggestions | No physical machine, tester or assistive technology; Linux under Xvfb only, with a local fake provider | kittest tests on three systems in CI (names, roles, keyboard, slow and lost provider); real-window screenshots on Linux | A person on each system, and NVDA, VoiceOver and Orca, against a real provider | NF-027 |
 
 ## Requests for shared-crate changes
 
@@ -2026,6 +2027,64 @@ The native workbench's version control: the Version Control tool window, compari
 - The References window shows line text only where the core has it.
 - Checked in a real window on Linux under Xvfb only (screenshots `unified-ui/nf019-*`); nothing was verified with a screen reader.
 
+## NF-020: AI views {#nf-020-ai-views}
+
+The native workbench's AI: a registered tool window on the right bar with Chat and Agent tabs, the request preview, edit proposals through a review dialog, inline ghost text, and the approvals for the agent's plan and tasks, inline suggestions and debugger sharing. Everything comes from the core's AI session (`ide_core::ai_session`); the model in `ide-workbench` is toolkit-free and reads no files. The old `ai_ui.rs` chat panel and `agent_ui.rs` were replaced at parity and `agent_ui.rs` deleted. User guide: [use AI](../guides/ai.md#the-ai-window).
+
+**Commits** (`nf(020)`): b136880 tool window, model and approvals; 2c970ba window tests and scenes; 8c2ffd4 review dialog and short approvals; and the close-out commit.
+
+**Changed files.**
+
+- **Model** (`crates/ide-workbench/src/model/ai.rs`, new): the command map (`AI_REQUESTS`), role and step names, transcripts with looks (heading, plain, muted, code, added, removed) as an editor-view `Source`, answer link candidates, first-party confirmations (`send_confirmation`, `agent_confirmation`, `inline_confirmation`, `debugger_confirmation`), `AiView` (conversation, attachments, statuses, agent steps, cost and limits), bounded `Inputs` and the `Panel` that rebuilds only when the session's version or the file list changes.
+- **Views** (`apps/desktop/src/`): `ai_ui.rs` (rewritten: tabs, chat, agent, preview, approval and review dialogs, inline and debugger flows), `agent_ui.rs` (deleted), `app.rs` (one `Dialog::AiApproval` replaces `AllowInline` and `AllowDebugger`), `workflows.rs` (review keeps its transcript and view), `present.rs` (14 surfaces: conversation, agent log, dialog text), `style.rs` (chat syntax colours removed), `shell_ui.rs`.
+- **Scenes:** `apps/desktop/snapshots/ai-{dark,light}-{chat,preview}.scene`; `shell-{dark,light}-small.scene` regenerated (the AI window's header).
+
+**Decisions.**
+
+- Approval chrome is fixed and first-party: titles, bodies and buttons come from the model's confirmation functions, never from the provider. The dialog re-checks the confirmation on approve and refuses if what was asked changed while it was open. Focus starts on Cancel; Escape declines.
+- The request preview and its confirmation are one dialog (the WebView shows the page's preview and then the host's native confirmation with the same wording).
+- Answer links are checked against the core's quick-open file list instead of the disk, so the views keep no file access (the last two allowances in `views_reach_files_only_through_the_core` were removed).
+- Code in answers is monospace with muted fences, without syntax colours (the WebView's answers are plain text too).
+- The window is always registered on the right bar and explains provider setup when none is configured; when hidden, the model is not rebuilt.
+- No debugger control by AI: the debugger commands only explain; sharing state needs its own approval.
+
+**Requirement to evidence** (`axiom-desktop` tests unless named):
+
+| Requirement | Evidence |
+|---|---|
+| Chat, context selection, preview, cancel, retry, links | `chat_previews_exactly_streams_cancels_retries_and_links_only_real_files` |
+| Proposals through the reviewed-edit flow | `ai_edit_proposals_are_reviewed_partially_or_fully_and_undone_together`; model `a_review_is_one_document_with_each_edits_first_line` |
+| Inline ghost text: opt-in, accept, dismiss | `ghost_text_needs_the_opt_in_yields_to_completion_and_is_invalidated` |
+| Agent plan and task approvals | `the_agent_plans_reads_proposes_for_review_and_stops_on_request`; model `confirmations_keep_the_first_party_wording` |
+| Debugger sharing through its own approval, no AI control | `debugger_state_is_shared_only_after_its_own_permission`; model `commands_know_which_need_the_debugger_permission` |
+| Sharing rules shown as today | `confirmations_keep_the_first_party_wording` (the WebView host's wording) |
+| Keyboard reachable and named | `the_ai_window_is_named_works_from_the_keyboard_and_idles_while_hidden` (every control named; tabs, Ctrl+Enter, Escape, Enter on Cancel) |
+| No work while hidden | the same test (`builds` stays 0 while hidden) |
+| Slow or disconnecting provider | `the_ai_window_shows_a_slow_or_lost_provider_and_never_blocks_typing` |
+| User text laid out by the editor view | Conversation, agent log, preview and review text are editor-view text views (`text_view::show`); `views_use_tokens_only` |
+| No std::fs or polling in models or views | `views_reach_files_only_through_the_core` with no allowances |
+| Scenes in both themes | `the_ai_scenes_in_both_themes` |
+
+**Ported WebView tests.**
+
+- `ai.test.ts` "AI commands" (4 of 4): `commands_map_the_cores_ids_to_requests`, `commands_know_which_need_the_debugger_permission`, `confirmations_keep_the_first_party_wording` (preview, consent or refusal), `roles_and_agent_steps_are_named`.
+- `ai.test.ts` "inline ghost placement" (4): not ported. They test the page's replica of the document (revision, caret, unconfirmed edits, length checks); the native editor has no replica, the core owns the caret and the revision, and placement and invalidation are covered by `ghost_text_needs_the_opt_in_yields_to_completion_and_is_invalidated`.
+- `src-tauri/tests/ai.rs` (host flows): each is covered by the window test of the same flow above.
+
+**Measurements.** None claimed. The slow-provider test bounds frames while a request hangs and then fails; the window's cost was not measured separately.
+
+**Parity lines closed.** View `ai` and components `AiPanel`, `AiPreview` and `Review` are working in the inventory (totals: 201 working, 9 partial, 13 missing). The checkpoint B list *Still the egui application's own* no longer applies to the AI and agent views or to the review and request preview dialogs.
+
+**Pending verification.** PV-11 added (real windows on Windows and macOS, high DPI, screen readers, a real provider). No row is cleared.
+
+**Limitations and unverified behaviour.** See [limitations](./limitations.md#extensions-profiles-ai):
+
+- No syntax colours in answers.
+- Links follow the core's file list.
+- The review dialog lists edits beside one document of the proposed text.
+- An unchecked checkbox is faint on some backgrounds.
+- Checked in a real window on Linux under Xvfb only, with a fake local provider, up to the agent's plan approval (screenshots `unified-ui/nf020-ai-0[1-5]-*`); nothing was verified with a screen reader.
+
 ## Test inventory
 
 The WebView frontend's tests at the NF-001 commit, by group, with the package that ports each one. Counts are generated (see the full list at the end of the [parity list](#parity-list)). Rule 10 of the specification applies: a test is ported, replaced by a native test of the same behaviour, or its removal is justified here.
@@ -2042,7 +2101,7 @@ The WebView frontend's tests at the NF-001 commit, by group, with the package th
 | Tasks and terminal | `tasks`, `terminal`; `src-tauri/tests/tasks.rs`, `terminal.rs` | NF-016 |
 | Debugger | `debug`; `src-tauri/tests/debug.rs` | **NF-017** (model `ide_workbench::model::debug` and `tests/debugger.rs`; see [NF-017](#nf-017-debugger-and-prediction)) |
 | Version control | `vcs`, `vcsHistory`, `vcsOps`, `diff`, `merge`; `src-tauri/tests/vcs.rs` | **NF-019** (see [NF-019](#nf-019-version-control-views)) |
-| AI | `ai`; `src-tauri/tests/ai.rs` | NF-020 |
+| AI | `ai`; `src-tauri/tests/ai.rs` | **NF-020**: `model/ai.rs` (10); `axiom-desktop` AI window tests (7) and `the_ai_scenes_in_both_themes` |
 | Markdown preview, sandbox | `markdownPreviewModel`; `src-tauri/src/sandbox.rs`, `src-tauri/tests/capabilities.rs`; script `sandbox_check.py` | NF-021 (preview host), NF-025 (review) |
 | Extensions | `src-tauri/tests/extensions.rs` | **EM-005** (list, details, settings and native consent: `tests/extensions_view.rs` and the desktop flow test; see [native Extensions view](#native-extensions-view)), NF-022 (the rest) |
 | Appearance, toolchains | `appearance`, `toolchains`; `src-tauri/tests/appearance.rs`, `toolchains.rs` | NF-023 |

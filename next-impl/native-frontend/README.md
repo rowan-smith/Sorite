@@ -56,7 +56,6 @@ Prepared 2026-12-10 after the owner approved ADR 0044 and the migration specific
 - 016 — Terminal and tasks
 - 017 — Debugger and prediction
 - 018 — Checkpoint B: daily editing
-- 020 — AI panel, preview, inline suggestions, agent approvals
 - 021 — Preview host and Markdown preview
 - 022 — Extensions view, declarative contributions, web panels
 - 023 — Appearance, settings, supporting files, development-environment settings
