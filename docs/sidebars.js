@@ -121,6 +121,7 @@ module.exports = {
         'roadmap/docker-services',
         'roadmap/extension-management',
         'roadmap/extension-management-validation',
+        'roadmap/extension-modularisation',
         'roadmap/agentic-operation',
         'roadmap/agentic-operation-security',
         'roadmap/phase-4h',
