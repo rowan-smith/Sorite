@@ -1,0 +1,16 @@
+[package]
+name = "ide-preview-channel"
+description = "The typed, versioned, bounded channel between the native workbench and an isolated preview host (ADR 0044 section 5), and the preview page it serves. UI-free and engine-free."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

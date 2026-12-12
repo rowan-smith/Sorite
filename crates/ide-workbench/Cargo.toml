@@ -14,6 +14,8 @@ ide-core.workspace = true
 ide-vcs.workspace = true
 # Terminal cell styles (`TermColor`, `CellStyle`), which ide-core does not re-export.
 ide-terminal.workspace = true
+# The preview channel (NF-021): messages to and from an isolated preview host.
+ide-preview-channel.workspace = true
 
 [dev-dependencies]
 # The synthetic execution target (PF-006A) for the workspace boundary tests.

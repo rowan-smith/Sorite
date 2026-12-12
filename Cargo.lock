@@ -2256,6 +2256,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ide-preview-channel"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "ide-private-file"
 version = "0.1.0"
 dependencies = [
@@ -2360,6 +2368,7 @@ version = "0.1.0"
 dependencies = [
  "ide-core",
  "ide-editor-view",
+ "ide-preview-channel",
  "ide-terminal",
  "ide-vcs",
  "serde_json",
