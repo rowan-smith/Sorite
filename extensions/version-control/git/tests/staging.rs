@@ -11,9 +11,9 @@ use std::path::Path;
 
 use common::{ctx, git, repo, temp, write};
 use ide_vcs::diff::{self, Content, DiffLimits, Selection, Snapshot};
-use ide_vcs::git::changes::{HEAD, INDEX, STAGE, UNSTAGE};
-use ide_vcs::git::{GitProvider, GlobalExcludes};
 use ide_vcs::{Cancel, ChangeRequest, PartialChange, Repository, VcsError, VcsProvider};
+use ide_vcs_git::changes::{HEAD, INDEX, STAGE, UNSTAGE};
+use ide_vcs_git::{GitProvider, GlobalExcludes};
 
 fn setup(
     files: &[(&str, &str)],
@@ -32,7 +32,7 @@ fn setup(
     git(&ws, &["add", "."]);
     git(&ws, &["commit", "-q", "-m", "files"]);
     let provider = GitProvider::discovered(GlobalExcludes::None);
-    let repo = ide_vcs::git::probe(&ws).remove(0);
+    let repo = ide_vcs_git::probe(&ws).remove(0);
     (t, ws, provider, repo)
 }
 
@@ -342,7 +342,7 @@ fn an_unborn_branch_has_no_head_content() {
     git(&ws, &["init", "-q"]);
     write(&ws.join("f.txt"), "a\nb\n");
     let provider = GitProvider::discovered(GlobalExcludes::None);
-    let repo = ide_vcs::git::probe(&ws).remove(0);
+    let repo = ide_vcs_git::probe(&ws).remove(0);
     let ctx = ctx(&ws);
     assert_eq!(
         provider

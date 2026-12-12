@@ -81,7 +81,7 @@ pub fn all_probes() -> &'static [Probes] {
     static ALL: OnceLock<Vec<Probes>> = OnceLock::new();
     ALL.get_or_init(|| {
         let mut all: Vec<Probes> = ide_languages::provider::toolchain_probes().to_vec();
-        match Probes::parse(ide_vcs::git::TOOLCHAIN_PROBES) {
+        match Probes::parse(ide_vcs_git::TOOLCHAIN_PROBES) {
             Ok(git) => all.push(git),
             Err(e) => log::error!("Git toolchain probes: {e}"),
         }

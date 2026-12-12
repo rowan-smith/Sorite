@@ -5,7 +5,7 @@
 //!
 //! - **Version control ignore rules.** Asked of the ignore rules of every
 //!   enabled version control provider (`ide_vcs::IgnoreRules`; Git's are
-//!   `ide_vcs::git::GitIgnore`). The repository with the deepest root
+//!   `ide_vcs_git::GitIgnore`). The repository with the deepest root
 //!   decides, across providers: once the repository registry is known
 //!   ([`Exclusions::set_boundaries`]), a nested repository of another
 //!   provider is its own boundary, and one whose provider has no ignore
@@ -30,7 +30,7 @@ use std::time::SystemTime;
 
 use ide_vcs::{IgnoreExplanation, IgnoreProposal, IgnoreRules, IgnoreStatus};
 
-pub use ide_vcs::git::GlobalExcludes;
+pub use ide_vcs_git::GlobalExcludes;
 
 /// What the service knows about one path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -125,8 +125,8 @@ impl Exclusions {
         Self::new(
             excluded_names,
             vec![(
-                ide_vcs::git::ID.to_owned(),
-                Arc::new(ide_vcs::git::GitIgnore::new(global)) as Arc<dyn IgnoreRules>,
+                ide_vcs_git::ID.to_owned(),
+                Arc::new(ide_vcs_git::GitIgnore::new(global)) as Arc<dyn IgnoreRules>,
             )],
         )
     }

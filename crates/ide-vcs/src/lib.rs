@@ -6,7 +6,8 @@
 //! providers ([`registry`]), the common status model ([`model`]) and the
 //! ignore rules interface consumed by the exclusion service, and the diff
 //! infrastructure ([`diff`]) that turns provider content into hunks. Providers plug
-//! in behind [`VcsProvider`]; Git ([`git`]) is the first. Git concepts
+//! in behind [`VcsProvider`]; Git (the `ide-vcs-git` extension crate) is the
+//! first. Git concepts
 //! (index, HEAD, refs, submodules, worktrees) stay inside the Git provider
 //! and reach consumers only as provider-defined labels and capabilities.
 //!
@@ -18,7 +19,6 @@
 //! refresh, caching and cancellation for every provider.
 
 pub mod diff;
-pub mod git;
 pub mod history;
 pub mod merge;
 pub mod model;

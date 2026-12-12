@@ -10,9 +10,9 @@ use std::process::Command;
 
 use common::{ctx, git, temp, write};
 use ide_vcs::diff::{Content, DiffLimits};
-use ide_vcs::git::{GitProvider, GlobalExcludes};
 use ide_vcs::merge::{self, MarkerLabels, Role, Take};
 use ide_vcs::{Cancel, Capability, Repository, VcsError, VcsProvider};
+use ide_vcs_git::{GitProvider, GlobalExcludes};
 
 fn local_config(dir: &Path) {
     for (k, v) in [
@@ -63,7 +63,7 @@ fn diverged() -> (tempfile::TempDir, PathBuf) {
 }
 
 fn repo(ws: &Path) -> Repository {
-    ide_vcs::git::probe(ws).remove(0)
+    ide_vcs_git::probe(ws).remove(0)
 }
 
 fn text(info: &ide_vcs::ConflictInfo, role: Role) -> String {
