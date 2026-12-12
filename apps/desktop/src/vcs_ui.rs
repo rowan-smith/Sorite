@@ -53,7 +53,7 @@ impl AxiomApp {
                                     self.open_comparison(&path, choice);
                                 }
                                 Intent::History { path, is_dir } => {
-                                    self.open_history(&path, is_dir);
+                                    let _ = self.open_history(&path, is_dir);
                                 }
                                 _ => {}
                             }

@@ -751,11 +751,11 @@
    "note": ""
   },
   "vcs.annotate": {
-   "native": "missing",
-   "native_entry": "none",
+   "native": "working",
+   "native_entry": "palette, editor context menu",
    "place": "Editor gutter: context menu",
    "package": "NF-019",
-   "note": ""
+   "note": "A column beside the editor labels each run of lines with its revision, author and age (or Not committed / Unsaved); hover shows the revision, a click opens the history at it"
   },
   "vcs.branches": {
    "native": "working",
@@ -772,18 +772,18 @@
    "note": ""
   },
   "vcs.fileHistory": {
-   "native": "missing",
-   "native_entry": "none",
+   "native": "working",
+   "native_entry": "palette, editor context menu, Project and Version Control tool window menus",
    "place": "Project tool window and editor: context menu",
    "package": "NF-019",
-   "note": ""
+   "note": "The history tab of one file or folder"
   },
   "vcs.history": {
-   "native": "missing",
-   "native_entry": "none",
+   "native": "working",
+   "native_entry": "palette, Version Control tool window History button",
    "place": "Git tool window: History",
    "package": "NF-019",
-   "note": ""
+   "note": "A history tab: graph lanes, refs, message/author/all-branches filters, paging, revision details with Show Change, Compare with Current and Annotate"
   },
   "vcs.merge": {
    "native": "missing",
@@ -1273,10 +1273,10 @@
    "native_entry": ""
   },
   "DiffView": {
-   "native": "partial",
+   "native": "working",
    "place": "Editor workspace: diff tab",
    "package": "NF-019",
-   "note": "Native compare dialog for disk and local-history copies only",
+   "note": "Comparison tab: side-by-side and unified, staging of selected lines and changes, editing the working side, revision changes from history",
    "native_entry": ""
   },
   "Explorer": {
@@ -1406,10 +1406,10 @@
    "native_entry": ""
   },
   "VcsHistory": {
-   "native": "missing",
+   "native": "working",
    "place": "Git tool window: History",
    "package": "NF-019",
-   "note": "",
+   "note": "History tab (NF-019 slice 3)",
    "native_entry": ""
   },
   "VcsOperations": {

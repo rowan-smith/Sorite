@@ -12,7 +12,8 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use eframe::egui::{self, Role, WidgetInfo};
-use ide_core::vcs::history::{DetailState, RevisionAnnotationState};
+use ide_core::documents::DocumentId;
+use ide_core::vcs::history::{AnnotationState, DetailState, RevisionAnnotationState};
 use ide_editor_view::View;
 use ide_workbench::model::diff::Page as DiffPage;
 use ide_workbench::model::explorer::change_mark;
@@ -33,7 +34,22 @@ pub(super) struct HistoryTabs {
     pub pages: model::Pages,
     /// The revision annotation shown in a tab, in place of its details.
     annotations: HashMap<u64, Annotated>,
+    /// Labels of annotated documents, by the annotation's buffer
+    /// revision and the minute they were worded in ("5 min ago").
+    gutter: HashMap<DocumentId, Gutter>,
 }
+
+/// The annotation column of a document, worded.
+struct Gutter {
+    revision: u64,
+    minute: i64,
+    labels: Vec<model::AnnotationLabel>,
+}
+
+/// Share of the left panel's width the annotation column takes.
+const GUTTER_SHARE: f32 = 0.8; // not a size: a share
+/// Height of a label's row, in label heights, where a line is wrapped.
+const ROW_SHARE: f32 = 1.5; // not a size: a ratio
 
 /// A file as it was in a revision, with its labels.
 struct Annotated {
@@ -101,6 +117,31 @@ fn text_line(
 }
 
 impl AxiomApp {
+    /// The labels the annotation column of `doc` shows, one per run.
+    #[cfg(test)]
+    pub(super) fn annotation_texts(&self, doc: DocumentId) -> Vec<String> {
+        self.history_tabs
+            .gutter
+            .get(&doc)
+            .map_or_else(Vec::new, |g| {
+                g.labels
+                    .iter()
+                    .filter(|l| l.start)
+                    .map(|l| l.text.clone())
+                    .collect()
+            })
+    }
+
+    /// The subject of the revision selected in history tab `id`.
+    #[cfg(test)]
+    pub(super) fn history_selected(&self, id: u64) -> Option<String> {
+        let page = self.history_tabs.pages.get(id)?;
+        let view = self.ide.vcs_history(id)?;
+        (page.wanted.is_none())
+            .then(|| view.revisions.get(page.selected).map(|r| r.subject.clone()))
+            .flatten()
+    }
+
     /// Whether a tab shows a revision annotation that has arrived.
     #[cfg(test)]
     pub(super) fn history_tabs_annotated(&self) -> bool {
@@ -114,10 +155,211 @@ impl AxiomApp {
 
     /// Open the history of `path` (a repository root: its whole history)
     /// in the editor area.
-    pub(super) fn open_history(&mut self, path: &Path, is_dir: bool) {
+    pub(super) fn open_history(&mut self, path: &Path, is_dir: bool) -> Option<u64> {
         match self.ide.vcs_open_history(path, is_dir) {
-            Ok(id) => self.shell.open(TabKey::History(id)),
-            Err(e) => self.notify(Notice::Warning(format!("Could not show history: {e}"))),
+            Ok(id) => {
+                self.shell.open(TabKey::History(id));
+                Some(id)
+            }
+            Err(e) => {
+                self.notify(Notice::Warning(format!("Could not show history: {e}")));
+                None
+            }
+        }
+    }
+
+    /// `vcs.history`: the history of the repository of the active
+    /// document, else of the first repository.
+    pub(super) fn show_repository_history(&mut self) {
+        let path = self
+            .active()
+            .and_then(|d| self.ide.document(d))
+            .map(|d| d.path.clone());
+        let repos = self.ide.vcs_repositories();
+        let root = path
+            .as_ref()
+            .and_then(|p| {
+                repos
+                    .iter()
+                    .filter(|r| p.starts_with(&r.root))
+                    .max_by_key(|r| r.root.components().count())
+            })
+            .or(repos.first())
+            .map(|r| r.root.clone());
+        match root {
+            Some(root) => {
+                self.open_history(&root, true);
+            }
+            None => self.notify(Notice::Info(
+                "No repository here to show the history of.".into(),
+            )),
+        }
+    }
+
+    /// `vcs.annotate`: line annotations of the active document on or off.
+    pub(super) fn toggle_annotations(&mut self) {
+        let Some(doc) = self.active() else {
+            return;
+        };
+        let on = self.ide.vcs_document_annotation(doc).is_none();
+        if let Err(e) = self.ide.vcs_set_annotate(doc, on) {
+            self.notify(Notice::Warning(format!("Could not annotate: {e}")));
+        }
+        if !on {
+            self.history_tabs.gutter.remove(&doc);
+        }
+    }
+
+    /// The width of the annotation column beside document `doc`, when its
+    /// annotations are on.
+    pub(super) fn annotation_width(&self, ui: &egui::Ui, doc: DocumentId) -> Option<f32> {
+        self.ide.vcs_document_annotation(doc)?;
+        Some((crate::style::tokens(ui.ctx()).sizes.left_panel * GUTTER_SHARE).round())
+    }
+
+    /// Paint the annotation column of `doc` in `strip`, beside the editor
+    /// at `editor` (whose view in pane `pane` was just drawn): each run of
+    /// lines from one origin is labelled on its first line. Hover shows the
+    /// revision; a click opens the repository history at it.
+    pub(super) fn annotation_column(
+        &mut self,
+        ui: &mut egui::Ui,
+        doc: DocumentId,
+        pane: usize,
+        strip: egui::Rect,
+        editor: egui::Rect,
+    ) {
+        let c = crate::style::colors(ui.ctx());
+        let t = crate::style::tokens(ui.ctx());
+        ui.painter().rect_filled(strip, 0.0, c.panel);
+        let response = ui.interact(
+            strip,
+            egui::Id::unique(("sorite-annotations", doc, pane)),
+            egui::Sense::click(),
+        );
+        response.widget_info(|| WidgetInfo::labeled(Role::Label, true, "Line annotations"));
+        let annotation = match self.ide.vcs_document_annotation(doc) {
+            Some(AnnotationState::Ready(a)) => a,
+            Some(AnnotationState::Loading) => {
+                let laid = self
+                    .labels
+                    .lay(ui.ctx(), "Annotating…", c.muted, strip.width());
+                self.labels.paint(
+                    ui.painter(),
+                    strip.min + egui::vec2(t.spacing.s, t.spacing.xs),
+                    &laid,
+                );
+                return;
+            }
+            Some(AnnotationState::Failed(e)) => {
+                let text = format!("Could not annotate: {e}");
+                let laid = self.labels.lay(ui.ctx(), &text, c.warning, strip.width());
+                self.labels.paint(
+                    ui.painter(),
+                    strip.min + egui::vec2(t.spacing.s, t.spacing.xs),
+                    &laid,
+                );
+                return;
+            }
+            None => return,
+        };
+        let now = now();
+        let minute = now / 60;
+        let stale = self
+            .history_tabs
+            .gutter
+            .get(&doc)
+            .is_none_or(|g| g.revision != annotation.revision || g.minute != minute);
+        if stale {
+            let labels = model::annotation_labels(&annotation.lines, &annotation.revisions, now);
+            self.history_tabs.gutter.insert(
+                doc,
+                Gutter {
+                    revision: annotation.revision,
+                    minute,
+                    labels,
+                },
+            );
+        }
+        let repo_root = annotation.repo_root.clone();
+        let revisions: Vec<String> = annotation.revisions.iter().map(|r| r.id.clone()).collect();
+        let Some(view) = self.views.get(&doc).and_then(|v| v.view(pane)) else {
+            return;
+        };
+        let ppp = ui.ctx().pixels_per_point();
+        let origin = (editor.min.y * ppp).round();
+        let rows: Vec<(usize, f32, f32)> = view
+            .painted()
+            .map(|(line, y, h)| (line, (origin + y) / ppp, h / ppp))
+            .collect();
+        let gutter = &self.history_tabs.gutter[&doc];
+        let painter = ui.painter_at(strip);
+        let room = strip.width() - 2.0 * t.spacing.s;
+        let mut hovered = None;
+        let pointer = response.hover_pos();
+        for (i, &(line, top, h)) in rows.iter().enumerate() {
+            let Some(label) = gutter.labels.get(line) else {
+                continue;
+            };
+            if pointer.is_some_and(|p| p.y >= top && p.y < top + h) {
+                hovered = Some(line);
+            }
+            if !label.start && i != 0 {
+                continue;
+            }
+            if label.start && i != 0 {
+                painter.hline(
+                    strip.x_range(),
+                    top,
+                    egui::Stroke::new(t.shape.border, c.border),
+                );
+            }
+            // The first painted line of a run carries its label, even
+            // when the run started above.
+            let text = if label.start {
+                label.text.clone()
+            } else {
+                gutter.labels[..line]
+                    .iter()
+                    .rev()
+                    .find(|l| l.start)
+                    .map(|l| l.text.clone())
+                    .unwrap_or_default()
+            };
+            if text.is_empty() {
+                continue;
+            }
+            let color = match label.kind {
+                model::LabelKind::Revision => c.muted,
+                model::LabelKind::Uncommitted | model::LabelKind::Unsaved => c.warning,
+            };
+            let laid = self.labels.lay(ui.ctx(), &text, color, room);
+            let size = Labels::size(ui.ctx(), &laid);
+            let row = h.min(size.y * ROW_SHARE);
+            let y = top + ((row - size.y) / 2.0).max(0.0);
+            self.labels
+                .paint(&painter, egui::pos2(strip.min.x + t.spacing.s, y), &laid);
+        }
+        let Some(line) = hovered else {
+            return;
+        };
+        let gutter = &self.history_tabs.gutter[&doc];
+        let Some(label) = gutter.labels.get(line) else {
+            return;
+        };
+        let title = label.title.clone();
+        let revision = label.revision.and_then(|i| revisions.get(i)).cloned();
+        if !title.is_empty() {
+            let labels = &mut self.labels;
+            response.clone().on_hover_ui_at_pointer(|ui| {
+                text_line(ui, labels, &title, c.text);
+            });
+        }
+        if response.clicked()
+            && let Some(rev) = revision
+            && let Some(id) = self.open_history(&repo_root, true)
+        {
+            self.history_tabs.pages.page(id).wanted = Some(rev);
         }
     }
 

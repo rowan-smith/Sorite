@@ -882,7 +882,9 @@ impl AxiomApp {
                     None => self.notify(Notice::Info("Only local files can be inspected.".into())),
                 },
                 ExplorerAction::History(key, is_dir) => match key.to_local(&self.ide) {
-                    Some(path) => self.open_history(&path, is_dir),
+                    Some(path) => {
+                        let _ = self.open_history(&path, is_dir);
+                    }
                     None => self.notify(Notice::Info(
                         "Only local files have version control history.".into(),
                     )),

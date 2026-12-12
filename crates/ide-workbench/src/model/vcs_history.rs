@@ -309,6 +309,9 @@ pub struct Page {
     pub generation: u64,
     /// Keep the selected row in view on the next frame.
     pub reveal: bool,
+    /// A revision to select once the list holds it (opened from an
+    /// annotation); given up when the list has loaded without it.
+    pub wanted: Option<String>,
 }
 
 impl Page {
@@ -327,6 +330,15 @@ impl Page {
         if view.generation != self.generation {
             self.generation = view.generation;
             self.selected = 0;
+        }
+        if let Some(want) = &self.wanted {
+            if let Some(i) = view.revisions.iter().position(|r| &r.id == want) {
+                self.selected = i;
+                self.reveal = true;
+                self.wanted = None;
+            } else if !view.loading {
+                self.wanted = None;
+            }
         }
         self.selected = self.selected.min(view.revisions.len().saturating_sub(1));
     }

@@ -1049,6 +1049,17 @@ impl AxiomApp {
             toolbar::MENU => self.toolbar_open = Some(Slot::Menu),
             toolbar::PROJECTS => self.toolbar_open = Some(Slot::Project),
             toolbar::BRANCHES => self.toolbar_open = Some(Slot::Branch),
+            "vcs.history" => self.show_repository_history(),
+            "vcs.fileHistory" => {
+                if let Some(path) = self
+                    .active()
+                    .and_then(|d| self.ide.document(d))
+                    .map(|d| d.path.clone())
+                {
+                    let _ = self.open_history(&path, false);
+                }
+            }
+            "vcs.annotate" => self.toggle_annotations(),
             toolbar::SETTINGS => self.toolbar_open = Some(Slot::Settings),
             "run.selectTarget" => self.toolbar_open = Some(Slot::Target),
             "app.openSettings" => {
@@ -2127,8 +2138,24 @@ impl AxiomApp {
                 }
             };
             let focused_before = self.editor.focused_widget;
+            // Line annotations (NF-019) take a column before the editor.
+            let annotations = self.annotation_width(&pane_ui, doc).map(|w| {
+                let full = pane_ui.available_rect_before_wrap();
+                let split = (full.min.x + w).min(full.max.x);
+                (
+                    egui::Rect::from_min_max(full.min, egui::pos2(split, full.max.y)),
+                    egui::Rect::from_min_max(egui::pos2(split, full.min.y), full.max),
+                )
+            });
+            let mut editor_ui = annotations.map(|(_, rest)| {
+                pane_ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(rest)
+                        .id_salt(("pane-editor", pane)),
+                )
+            });
             let out = editor_host::show(
-                &mut pane_ui,
+                editor_ui.as_mut().unwrap_or(&mut pane_ui),
                 &mut self.ide,
                 doc,
                 &mut self.editor,
@@ -2141,6 +2168,9 @@ impl AxiomApp {
                     None
                 },
             );
+            if let Some((strip, editor)) = annotations {
+                self.annotation_column(&mut pane_ui, doc, pane, strip, editor);
+            }
             // Typing or clicking in a group makes it the active one.
             if self.editor.focused_widget != focused_before
                 && pane_ui.ctx().memory(|m| m.focused()) == self.editor.focused_widget

@@ -167,6 +167,25 @@ pub const SHELL_COMMANDS: &[(&str, &str, &str, &[CommandContext])] = {
             &[],
         ),
         ("vcs.branches", "Branches…", "Version Control", &[Workspace]),
+        // NF-019: history and line annotations.
+        (
+            "vcs.history",
+            "Show Repository History",
+            "Version Control",
+            &[Workspace],
+        ),
+        (
+            "vcs.fileHistory",
+            "Show File History",
+            "Version Control",
+            &[Editor],
+        ),
+        (
+            "vcs.annotate",
+            "Toggle Line Annotations (Blame)",
+            "Version Control",
+            &[Editor],
+        ),
         ("app.settings", "Settings…", "Preferences", &[]),
         (
             "app.keyboardShortcuts",
@@ -202,6 +221,8 @@ pub const EDITOR_CONTEXT: &[&str] = &[
     "edit.cut",
     "edit.copy",
     "edit.paste",
+    "vcs.annotate",
+    "vcs.fileHistory",
 ];
 
 pub fn register_commands(ide: &mut Ide) -> Vec<RegisterError> {

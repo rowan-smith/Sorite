@@ -605,6 +605,12 @@ impl View {
         self.gutter
     }
 
+    /// The lines painted by the last frame, each with its top and height
+    /// in view pixels (a wrapped line once, with all its rows).
+    pub fn painted(&self) -> impl Iterator<Item = (usize, f32, f32)> + '_ {
+        self.slots.iter().map(|s| (s.line, s.y, s.h))
+    }
+
     /// The line painted at `y` (view pixels) by the last frame.
     pub fn line_at(&self, y: f32) -> Option<usize> {
         self.slots
