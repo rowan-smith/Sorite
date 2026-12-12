@@ -1127,6 +1127,48 @@
    "place": "Toolbar: run configuration selector",
    "package": "Native run configurations",
    "note": "Favourites first; a configuration that cannot run says why"
+  },
+  "test.cancel": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Left bar: Tests tool window; editor gutter",
+   "package": "Phase 3 026 (native view to follow)",
+   "note": "Phase 3 026 core command; the native Tests tool window is not built yet"
+  },
+  "test.debugAtCursor": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Left bar: Tests tool window; editor gutter",
+   "package": "Phase 3 026 (native view to follow)",
+   "note": "Phase 3 026 core command; the native Tests tool window is not built yet"
+  },
+  "test.discover": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Left bar: Tests tool window; editor gutter",
+   "package": "Phase 3 026 (native view to follow)",
+   "note": "Phase 3 026 core command; the native Tests tool window is not built yet"
+  },
+  "test.rerunFailed": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Left bar: Tests tool window; editor gutter",
+   "package": "Phase 3 026 (native view to follow)",
+   "note": "Phase 3 026 core command; the native Tests tool window is not built yet"
+  },
+  "test.runAll": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Left bar: Tests tool window; editor gutter",
+   "package": "Phase 3 026 (native view to follow)",
+   "note": "Phase 3 026 core command; the native Tests tool window is not built yet"
+  },
+  "test.runAtCursor": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Left bar: Tests tool window; editor gutter",
+   "package": "Phase 3 026 (native view to follow)",
+   "note": "Phase 3 026 core command; the native Tests tool window is not built yet"
   }
  },
  "views": {
@@ -1220,6 +1262,13 @@
    "place": "Bottom dock: Output",
    "package": "UI-007",
    "note": ""
+  },
+  "tests": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Left bar: Tests tool window",
+   "package": "Phase 3 026 (native view to follow)",
+   "note": "core view registered by Phase 3 026"
   }
  },
  "components": {
