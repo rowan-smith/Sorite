@@ -23,7 +23,7 @@ on:
         type: boolean
         default: false
       dev_builds:
-        description: Also build experimental, unsigned WebView archives for Linux, Windows and macOS
+        description: Also build experimental, unsigned WebView and native archives for Linux, Windows and macOS
         type: boolean
         default: false
 
@@ -776,7 +776,7 @@ jobs:
   web-dev-builds:
     # Experimental, unsigned builds of the WebView workbench for testing on
     # real hardware. Built after every push whose CI result passed and that
-    # touched the WebView app, and in a manual run with dev_builds ticked
+    # affected either desktop frontend, and in a manual run with dev_builds ticked
     # (after its CI result passes too). The archives are this run's
     # artifacts (14 days): no release, no tag, no signing credentials, not
     # part of CI result. See docs/docs/development/web-dev-builds.md.
@@ -784,7 +784,7 @@ jobs:
     needs: [plan, result]
     if: >-
       always() && needs.result.result == 'success' &&
-      ((github.event_name == 'push' && needs.plan.outputs.web == 'true') ||
+      ((github.event_name == 'push' && (needs.plan.outputs.web == 'true' || contains(format(' {0} ', needs.plan.outputs.packages), ' axiom-desktop '))) ||
        (github.event_name == 'workflow_dispatch' && inputs.dev_builds))
     strategy:
       fail-fast: false
@@ -867,6 +867,86 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: sorite-web-experimental-${{ matrix.target }}
+          path: ${{ runner.temp }}/dev-build/*
+          retention-days: 14
+          if-no-files-found: error
+      - name: A failed smoke test fails the job (the archive is still uploaded)
+        if: steps.smoke.outputs.result == 'failed'
+        run: exit 1
+
+  native-dev-builds:
+    # Experimental, unsigned builds of the native workbench (ADR 0044),
+    # beside the WebView builds and on the same rules: after a push whose
+    # CI result passed and that affected either desktop frontend, or in a manual run
+    # with dev_builds ticked. Run artifacts only (14 days): no release, no
+    # tag, no signing. See docs/docs/development/native-benchmarks.md.
+    name: Native dev build (${{ matrix.target }})
+    needs: [plan, result]
+    if: >-
+      always() && needs.result.result == 'success' &&
+      ((github.event_name == 'push' && (needs.plan.outputs.web == 'true' || contains(format(' {0} ', needs.plan.outputs.packages), ' axiom-desktop '))) ||
+       (github.event_name == 'workflow_dispatch' && inputs.dev_builds))
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, target: x86_64-unknown-linux-gnu }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { os: macos-latest, target: aarch64-apple-darwin }
+          - { os: macos-latest, target: x86_64-apple-darwin }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      BIN: target/${{ matrix.target }}/release/axiom${{ contains(matrix.target, 'windows') && '.exe' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the toolchain pinned in rust-toolchain.toml
+        run: |
+          rustup toolchain install
+          rustup target add ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: native-dev-build-${{ matrix.target }}
+      - name: Runtime libraries for a headless launch
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb libxkbcommon-x11-0 libgl1 libegl1 libgl1-mesa-dri
+      - name: Release build
+        run: cargo build --release --locked -p axiom-desktop --target ${{ matrix.target }}
+      - name: Smoke test (first frame presented)
+        id: smoke
+        env:
+          AXIOM_CONFIG_DIR: ${{ runner.temp }}/axiom-config
+        run: |
+          if [ "${{ matrix.target }}" = x86_64-apple-darwin ] && ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+            echo "result=not-run" >> "$GITHUB_OUTPUT"
+            echo "note=this runner cannot execute x86_64 binaries (no Rosetta)" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$RUNNER_OS" = Linux ]; then
+            cmd=(timeout 120 xvfb-run -a -s "-screen 0 1280x800x24" "$BIN" --perf-startup README.md)
+          else
+            cmd=(perl -e 'alarm shift; exec @ARGV' 120 "$BIN" --perf-startup README.md)
+          fi
+          if "${cmd[@]}"; then
+            echo "result=passed" >> "$GITHUB_OUTPUT"
+          else
+            echo "result=failed" >> "$GITHUB_OUTPUT"
+            echo "note=the first-frame smoke test failed on the CI runner; see the run log" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Package (README, licence, third-party notices, build info)
+        run: |
+          py="$(command -v python3 || command -v python)"
+          "$py" tools/native-frontend/package_dev_build.py --binary "$BIN" --target ${{ matrix.target }} \
+            --out "$RUNNER_TEMP/dev-build" --smoke "${{ steps.smoke.outputs.result }}" \
+            --smoke-note "${{ steps.smoke.outputs.note }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sorite-native-experimental-${{ matrix.target }}
           path: ${{ runner.temp }}/dev-build/*
           retention-days: 14
           if-no-files-found: error
