@@ -36,7 +36,7 @@ Use release builds for anything you measure. Debug builds optimise dependencies 
 | `crates/ide-extensions` | Extension manifests and registry. |
 | `crates/ide-ai` | AI request model and providers. |
 | `tools/perf` | `axiom-perf` benchmark tool. |
-| `extensions/` | Example extensions bundled into the app. |
+| `extensions/<category>/<name>` | First-party extensions bundled into the app: each manifest with its crate, resources and tests (`languages/rust`, `version-control/git`, `editor/rainbow`, `themes/solarized`, ...). |
 
 See [components](../architecture/components.md) for ownership and dependency rules.
 

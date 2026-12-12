@@ -16,7 +16,7 @@ P5-001.
 
 ## Existing implementation to inspect or reuse
 
-Theme model in ide-core and its WebView application; custom CSS; extensions/solarized-themes; existing reusable React components.
+Theme model in ide-core and its WebView application; custom CSS; extensions/themes/solarized; existing reusable React components.
 
 ## Functional requirements
 

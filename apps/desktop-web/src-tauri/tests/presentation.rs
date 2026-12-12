@@ -181,6 +181,9 @@ fn the_page_reads_the_core_list() {
             "search",
             "debug",
             "history",
+            // Offered only where the frontend reports the `tests`
+            // capability; this page never does (Phase 3 026).
+            "tests",
             "outline",
             "toolchains",
             "ai",
