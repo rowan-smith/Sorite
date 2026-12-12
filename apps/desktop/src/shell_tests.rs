@@ -2514,3 +2514,66 @@ fn the_explorer_says_why_a_file_is_ignored_and_results_lead_on() {
         Some(TabKey::History(_))
     ));
 }
+
+/// NF-020: the AI window after an answer, and the request preview, in
+/// both themes. The provider's address is the only line that changes per
+/// run; it is replaced.
+#[test]
+fn the_ai_scenes_in_both_themes() {
+    use super::Reply;
+    for theme in ["dark", "light"] {
+        for page in ["chat", "preview"] {
+            let ai = super::fake_ai(vec![Reply::Stream(
+                vec!["It lists the plan. See notes.txt:1.\n```rust\nfn plan() {}\n```".into()],
+                Duration::ZERO,
+            )]);
+            let ws = Workspace::new().file("notes.txt", "plan\n").settings(&format!(
+                "theme = \"builtin.{theme}\"\n[ai]\n[[ai.providers]]\nid = \"local\"\nkind = \"local\"\nbase_url = \"{}\"\nmodels = [\"m\"]\n\n[ai.routes]\nchat = \"local/m\"\n",
+                ai.url
+            ));
+            let mut h = opened(&ws);
+            h.state_mut().show_view("ai");
+            frames(&mut h, 3);
+            h.get_by_label("Message to AI").click();
+            h.step();
+            h.get_by_label("Message to AI")
+                .type_text("What is in the notes?");
+            h.step();
+            h.get_by_label("Preview and Send…").click();
+            wait_until(&mut h, "the preview", |app| {
+                app.ide.ai().preview().is_some()
+            });
+            frames(&mut h, 6);
+            if page == "chat" {
+                h.get_by_label("Send").click();
+                wait_until(&mut h, "the answer", |app| {
+                    app.ide.ai().chat.status == "Done"
+                        && app.ai.view().is_some_and(|v| !v.links.is_empty())
+                });
+                frames(&mut h, 6);
+            }
+            let scene: String = scene_summary(&h, &ws)
+                .replace(&ai.url, "<provider>")
+                .lines()
+                .filter(|l| !l.trim_start().starts_with("TextRun "))
+                .map(|l| format!("{l}\n"))
+                .collect();
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("snapshots")
+                .join(format!("ai-{theme}-{page}.scene"));
+            if std::env::var_os("UPDATE_SNAPSHOTS").is_some() {
+                std::fs::write(&path, &scene).unwrap();
+                continue;
+            }
+            let expected = std::fs::read_to_string(&path).unwrap_or_else(|e| {
+                panic!("{}: {e}; write it with UPDATE_SNAPSHOTS=1", path.display())
+            });
+            if let Err(diff) = super::kit::compare_scenes(&expected, &scene) {
+                panic!(
+                    "the {theme} AI {page} differs from {}:\n{diff}",
+                    path.display()
+                );
+            }
+        }
+    }
+}
