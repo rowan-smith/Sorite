@@ -44,6 +44,10 @@ enum Until {
     Folder(&'static str),
     /// The workspace search finished (done or failed).
     SearchDone,
+    /// The lines around the caret carry the computed decorations of every
+    /// bound decoration provider (EM-006: rainbow extensions measured in
+    /// the window); at once when none is bound.
+    Decorated,
 }
 
 #[derive(Debug, Clone)]
@@ -82,7 +86,14 @@ enum Action {
     /// Post this many notifications at once through the core, as busy
     /// subsystems would (levels in turn; NF-018).
     Notify(usize),
+    /// Caret to this many thousandths of the active document's lines, as
+    /// Go to Line would.
+    GotoLine(usize),
 }
+
+/// Go-to-line targets of the `decorations` workload, in thousandths of
+/// the file: spread over it, never in order.
+const JUMPS: [usize; 12] = [500, 120, 910, 330, 760, 50, 640, 280, 990, 430, 850, 200];
 
 /// Views the `panels` workload switches between, in its order: one per
 /// dock change, so each step builds or shows a different view.
@@ -443,6 +454,48 @@ fn script(name: &str) -> Option<VecDeque<Op>> {
             }
             ops.push_back(mark("end"));
         }
+        "decorations" => {
+            // EM-006 owner review: the computed decoration providers (the
+            // rainbow extensions, as settings enable them) in the window,
+            // on the 900 KB Rust file. Steps that move end when the lines
+            // around the caret are decorated, so filling counts.
+            ops.push_back(op(Action::Open("big.rs"), Until::Active("big.rs"), None));
+            ops.push_back(op(Action::None, Until::Decorated, Some("open_decorated")));
+            ops.push_back(mark("start"));
+            ops.push_back(op(Action::Frames(true), Until::Drawn, None));
+            ops.push_back(op(
+                Action::CaretToEnd,
+                Until::Decorated,
+                Some("to_end_cold"),
+            ));
+            ops.push_back(op(Action::GotoLine(0), Until::Decorated, None));
+            for _ in 0..60 {
+                ops.push_back(op(
+                    Action::CaretDown(40),
+                    Until::Decorated,
+                    Some("scroll_page"),
+                ));
+            }
+            for at in JUMPS {
+                ops.push_back(op(
+                    Action::GotoLine(at),
+                    Until::Decorated,
+                    Some("goto_line"),
+                ));
+            }
+            ops.push_back(op(Action::GotoLine(500), Until::Decorated, None));
+            typing(&mut ops, 60, "type");
+            for i in 0..100 {
+                let ch = if i % 10 == 9 { "\n" } else { "y" };
+                ops.push_back(op(
+                    Action::ViewType(ch),
+                    Until::Decorated,
+                    Some("rapid_edit"),
+                ));
+            }
+            ops.push_back(op(Action::Frames(false), Until::Drawn, None));
+            ops.push_back(mark("end"));
+        }
         "notifications" => {
             // NF-018 (deferred from UI-006): bursts of notifications while
             // typing, 600 in all (past the core's bound of 500, so the
@@ -680,6 +733,17 @@ impl AxiomApp {
                     self.views.entry(id).or_default().scroll_to_caret = true;
                 }
             }
+            Action::GotoLine(at) => {
+                if let Some(id) = self.active()
+                    && let Some(doc) = self.ide.document(id)
+                {
+                    let lines = doc.text.len_lines();
+                    let line = (lines.saturating_sub(1) * at / 1000).min(lines.saturating_sub(1));
+                    let at = doc.text.line_to_char(line);
+                    self.ide.set_selection(id, Selection::caret(at));
+                    self.views.entry(id).or_default().scroll_to_caret = true;
+                }
+            }
             Action::CaretToEnd => {
                 if let Some(id) = self.active()
                     && let Some(doc) = self.ide.document(id)
@@ -821,9 +885,51 @@ impl AxiomApp {
         });
     }
 
+    /// Whether the lines around the caret carry each bound provider's
+    /// computed decorations (a Rust file has brackets and indented lines
+    /// on every screen). Measurement only: the editor draws whatever the
+    /// core returns.
+    fn decorated_around_caret(&self) -> bool {
+        use ide_core::contracts::decorations::ComputedKind;
+        use ide_core::decorations::DecorationKind;
+        let providers = self.ide.decoration_providers();
+        if providers.is_empty() {
+            return true;
+        }
+        let Some(id) = self.active() else {
+            return false;
+        };
+        let Some(doc) = self.ide.document(id) else {
+            return false;
+        };
+        let line = doc
+            .text
+            .char_to_line(doc.selection.head.min(doc.text.len_chars()));
+        let lines = line.saturating_sub(20)..(line + 20).min(doc.text.len_lines());
+        let found = self.ide.decorations(id, lines);
+        let (mut fg, mut guide) = (false, false);
+        for d in &found {
+            match &d.kind {
+                DecorationKind::Computed(ComputedKind::Foreground(_)) => fg = true,
+                DecorationKind::Computed(ComputedKind::Guide { .. }) => guide = true,
+                _ => {}
+            }
+        }
+        providers.iter().all(|p| {
+            if p.contains("bracket") {
+                fg
+            } else if p.contains("indent") {
+                guide
+            } else {
+                fg || guide
+            }
+        })
+    }
+
     fn workload_done(&self, running: &Running) -> bool {
         match &running.op.until {
             Until::Drawn => true,
+            Until::Decorated => self.decorated_around_caret(),
             Until::Elapsed(d) => running.applied.elapsed() >= *d,
             Until::Active(path) => {
                 let want = self.relative(path);
@@ -899,7 +1005,8 @@ impl AxiomApp {
                     Until::Elapsed(d) => {
                         ctx.request_repaint_after(d.saturating_sub(r.applied.elapsed()));
                     }
-                    Until::Drawn => ctx.request_repaint(),
+                    // Filling runs in the core's turns, one per frame.
+                    Until::Drawn | Until::Decorated => ctx.request_repaint(),
                     _ => ctx.request_repaint_after(Duration::from_millis(100)),
                 },
                 _ => ctx.request_repaint(),
@@ -1005,6 +1112,7 @@ mod tests {
             "panels",
             "search",
             "notifications",
+            "decorations",
         ] {
             let ops = script(name).unwrap_or_else(|| panic!("{name}"));
             assert!(

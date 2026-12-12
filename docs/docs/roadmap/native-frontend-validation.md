@@ -1928,6 +1928,30 @@ The second part of the native adoption: what the core's advanced debugger (Phase
 - **Real window, lldb-dap 18 on a Rust program (debug build):** exception filters (C++, Objective-C and Swift filters as lldb offers them), a function breakpoint `names` *set* and stopped in `Stock::names`, `inventory::stock::Stock::names` reported *not set* by lldb, disassembly at the paused instruction with source lines. lldb-dap 18 advertises no data breakpoints, loaded sources or instruction stepping, and gives variables no memory reference; the Debugger says so. Data breakpoints, memory, loaded sources and instruction steps were therefore checked only against the fake adapter here. Screenshots: `dbg-01-variable-menu-lldb`, `dbg-02-disassembly-lldb`, `dbg-03-breakpoints-lldb`, `dbg-04-function-breakpoint-hit-lldb`, `dbg-05-disassembly-light`.
 - Not yet: conditions and hit counts on function breakpoints from the dock (the core takes them), editing memory (the core reads only), and the artifact view at the paused instruction.
 
+## After checkpoint B: rainbow extensions in the native window (EM-006 owner review) {#native-em006-measurements}
+
+The owner's EM-006 review asked for editing, scrolling, large-document navigation and rapid edits with neither, either and both rainbow extensions, measured in the native window. The core-side figures are in the [extension management ledger](extension-management-validation.md#em-006-amendment-measurements); these are the window's. Advisory; no gate.
+
+**Conditions.** Virtual machine: cloud container, 4 vCPUs (Intel Xeon 2.10 GHz), 15 GiB, Xvfb 1600 × 1000 × 24 at scale 1, glow on Mesa software GL (no GPU, no physical display). Release build of `9473aa3` plus the workload below. File: the workload folder's `big.rs` (615 KB, 17 723 lines of Rust). Three runs per setting, settings in turn; medians of the per-run medians and p95s. Raw data: `data/native-frontend-em006-decorations.json`.
+
+**Workload.** `--perf-workload decorations` (new): open `big.rs`, jump to its end with nothing cached, 60 page moves of 40 lines, 12 go-to-line jumps around the file, 60 typed characters, then 100 rapid edits (a key per step, every tenth a new line). A step ends at the frame after the one that drew its result **and**, for every step but typing, once the lines around the caret carry each enabled provider's computed decorations, so filling counts. Typing steps end when drawn.
+
+| ms, median / p95 | neither | brackets | indents | both |
+|---|---|---|---|---|
+| page move (scroll) until decorated | 12.5 / 15.2 | 13.4 / 16.0 | 13.5 / 15.7 | 13.7 / 16.2 |
+| go-to-line until decorated | 12.2 / 13.7 | 12.9 / 14.0 | 13.5 / 15.0 | 12.9 / 15.6 |
+| typing, until drawn | 12.1 / 14.7 | 13.0 / 15.4 | 12.4 / 14.9 | 13.7 / 15.8 |
+| rapid edit until decorated | 13.3 / 16.8 | 14.0 / 16.4 | 13.2 / 15.8 | 13.3 / 16.3 |
+| frame interval over the whole workload (max) | 12.5 / 15.6 (22) | 13.4 / 16.2 (22) | 13.2 / 15.7 (20) | 13.6 / 16.3 (21) |
+| jump to the end, nothing cached, until decorated | 13.3 | 136.5 | 82.3 | 211.2 |
+
+- **Editing, scrolling and navigation:** every step is one frame (about 12 to 14 ms here, the software renderer's frame at this size), with or without the extensions; the extensions add about 1 ms to the median frame. No frame took longer than 22 ms.
+- **The cold jump to the end** takes 136 ms with Rainbow Brackets, 82 ms with Rainbow Indents and 211 ms with both, against the core's 36, 23 and 43 ms. The core's figures run fill turns back to back; the window runs **one fill turn per frame**, so the fill's wall time is its turns times the frame time (the app polls the core once a frame). Input is not held up meanwhile: the frames in that time are ordinary frames, the text is drawn at once and the colours arrive when filled (lines not yet filled keep the ordinary guides). With both, the fill took about as long as the two alone added together (211 against 219 ms), where the core's back-to-back turns took less than the sum.
+- The go-to-line jumps come after the cold jump, so their checkpoints are already filled; the cold jump is the uncached case.
+- **Memory:** process-tree PSS at the end of the workload was 263 to 301 MiB in every setting (the 100 edits and their undo history included); the spread between runs of one setting (up to 38 MiB) is larger than any difference between settings, so this workload shows no memory cost of the extensions. The core's figure (2 MiB more with both) stands.
+- **Conclusion:** nothing here asks for moving the work off the owner thread. If the cold fill's wall time matters, the native app could run more than one fill turn per frame while idle; that is a scheduling choice in the frontend, not a provider change, and it is not made here.
+- Not measured: a physical display and GPU, high-DPI, other platforms (pending verification rows stay open).
+
 ## Test inventory
 
 The WebView frontend's tests at the NF-001 commit, by group, with the package that ports each one. Counts are generated (see the full list at the end of the [parity list](#parity-list)). Rule 10 of the specification applies: a test is ported, replaced by a native test of the same behaviour, or its removal is justified here.

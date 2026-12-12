@@ -1,0 +1,758 @@
+[
+ {
+  "metric": "workload",
+  "frontend": "egui",
+  "name": "decorations",
+  "ok": true,
+  "error": null,
+  "total_ms": 4241,
+  "steps": {
+   "goto_line": {
+    "median_ms": 11.8,
+    "p95_ms": 13.496,
+    "p99_ms": null,
+    "max_ms": 13.537,
+    "samples": 12
+   },
+   "open_decorated": {
+    "median_ms": 12.804,
+    "p95_ms": 12.804,
+    "p99_ms": null,
+    "max_ms": 12.804,
+    "samples": 1
+   },
+   "rapid_edit": {
+    "median_ms": 13.178,
+    "p95_ms": 16.105,
+    "p99_ms": 18.191,
+    "max_ms": 22.476,
+    "samples": 100
+   },
+   "scroll_page": {
+    "median_ms": 12.547,
+    "p95_ms": 14.688,
+    "p99_ms": null,
+    "max_ms": 15.157,
+    "samples": 60
+   },
+   "to_end_cold": {
+    "median_ms": 11.826,
+    "p95_ms": 11.826,
+    "p99_ms": null,
+    "max_ms": 11.826,
+    "samples": 1
+   },
+   "type": {
+    "median_ms": 11.324,
+    "p95_ms": 13.392,
+    "p99_ms": null,
+    "max_ms": 14.097,
+    "samples": 60
+   }
+  },
+  "frame_interval": {
+   "median_ms": 12.471,
+   "p95_ms": 15.157,
+   "p99_ms": 16.39,
+   "max_ms": 22.476,
+   "samples": 236
+  },
+  "set": "neither",
+  "run": 0,
+  "pss_end": 263.7,
+  "pss_start": 140.2
+ },
+ {
+  "metric": "workload",
+  "frontend": "egui",
+  "name": "decorations",
+  "ok": true,
+  "error": null,
+  "total_ms": 4512,
+  "steps": {
+   "goto_line": {
+    "median_ms": 13.31,
+    "p95_ms": 14.38,
+    "p99_ms": null,
+    "max_ms": 15.51,
+    "samples": 12
+   },
+   "open_decorated": {
+    "median_ms": 19.775,
+    "p95_ms": 19.775,
+    "p99_ms": null,
+    "max_ms": 19.775,
+    "samples": 1
+   },
+   "rapid_edit": {
+    "median_ms": 13.628,
+    "p95_ms": 17.88,
+    "p99_ms": 18.867,
+    "max_ms": 19.162,
+    "samples": 100
+   },
+   "scroll_page": {
+    "median_ms": 13.17,
+    "p95_ms": 15.565,
+    "p99_ms": null,
+    "max_ms": 17.923,
+    "samples": 60
+   },
+   "to_end_cold": {
+    "median_ms": 117.122,
+    "p95_ms": 117.122,
+    "p99_ms": null,
+    "max_ms": 117.122,
+    "samples": 1
+   },
+   "type": {
+    "median_ms": 12.518,
+    "p95_ms": 15.378,
+    "p99_ms": null,
+    "max_ms": 18.647,
+    "samples": 60
+   }
+  },
+  "frame_interval": {
+   "median_ms": 13.075,
+   "p95_ms": 16.355,
+   "p99_ms": 18.79,
+   "max_ms": 19.162,
+   "samples": 244
+  },
+  "set": "brackets",
+  "run": 0,
+  "pss_end": 278.2,
+  "pss_start": 150.4
+ },
+ {
+  "metric": "workload",
+  "frontend": "egui",
+  "name": "decorations",
+  "ok": true,
+  "error": null,
+  "total_ms": 4456,
+  "steps": {
+   "goto_line": {
+    "median_ms": 14.403,
+    "p95_ms": 15.238,
+    "p99_ms": null,
+    "max_ms": 15.477,
+    "samples": 12
+   },
+   "open_decorated": {
+    "median_ms": 14.644,
+    "p95_ms": 14.644,
+    "p99_ms": null,
+    "max_ms": 14.644,
+    "samples": 1
+   },
+   "rapid_edit": {
+    "median_ms": 13.159,
+    "p95_ms": 15.482,
+    "p99_ms": 16.555,
+    "max_ms": 17.263,
+    "samples": 100
+   },
+   "scroll_page": {
+    "median_ms": 13.521,
+    "p95_ms": 15.682,
+    "p99_ms": null,
+    "max_ms": 17.433,
+    "samples": 60
+   },
+   "to_end_cold": {
+    "median_ms": 82.328,
+    "p95_ms": 82.328,
+    "p99_ms": null,
+    "max_ms": 82.328,
+    "samples": 1
+   },
+   "type": {
+    "median_ms": 12.696,
+    "p95_ms": 15.637,
+    "p99_ms": null,
+    "max_ms": 18.666,
+    "samples": 60
+   }
+  },
+  "frame_interval": {
+   "median_ms": 13.262,
+   "p95_ms": 15.573,
+   "p99_ms": 17.263,
+   "max_ms": 18.666,
+   "samples": 241
+  },
+  "set": "indents",
+  "run": 0,
+  "pss_end": 264.3,
+  "pss_start": 153.0
+ },
+ {
+  "metric": "workload",
+  "frontend": "egui",
+  "name": "decorations",
+  "ok": true,
+  "error": null,
+  "total_ms": 4625,
+  "steps": {
+   "goto_line": {
+    "median_ms": 12.878,
+    "p95_ms": 15.004,
+    "p99_ms": null,
+    "max_ms": 15.011,
+    "samples": 12
+   },
+   "open_decorated": {
+    "median_ms": 14.639,
+    "p95_ms": 14.639,
+    "p99_ms": null,
+    "max_ms": 14.639,
+    "samples": 1
+   },
+   "rapid_edit": {
+    "median_ms": 13.34,
+    "p95_ms": 15.907,
+    "p99_ms": 18.049,
+    "max_ms": 18.249,
+    "samples": 100
+   },
+   "scroll_page": {
+    "median_ms": 13.844,
+    "p95_ms": 16.184,
+    "p99_ms": null,
+    "max_ms": 18.01,
+    "samples": 60
+   },
+   "to_end_cold": {
+    "median_ms": 193.004,
+    "p95_ms": 193.004,
+    "p99_ms": null,
+    "max_ms": 193.004,
+    "samples": 1
+   },
+   "type": {
+    "median_ms": 13.675,
+    "p95_ms": 15.831,
+    "p99_ms": null,
+    "max_ms": 17.103,
+    "samples": 60
+   }
+  },
+  "frame_interval": {
+   "median_ms": 13.38,
+   "p95_ms": 16.069,
+   "p99_ms": 18.01,
+   "max_ms": 18.249,
+   "samples": 250
+  },
+  "set": "both",
+  "run": 0,
+  "pss_end": 293.3,
+  "pss_start": 158.1
+ },
+ {
+  "metric": "workload",
+  "frontend": "egui",
+  "name": "decorations",
+  "ok": true,
+  "error": null,
+  "total_ms": 4334,
+  "steps": {
+   "goto_line": {
+    "median_ms": 12.481,
+    "p95_ms": 14.304,
+    "p99_ms": null,
+    "max_ms": 14.815,
+    "samples": 12
+   },
+   "open_decorated": {
+    "median_ms": 19.043,
+    "p95_ms": 19.043,
+    "p99_ms": null,
+    "max_ms": 19.043,
+    "samples": 1
+   },
+   "rapid_edit": {
+    "median_ms": 13.728,
+    "p95_ms": 16.751,
+    "p99_ms": 17.966,
+    "max_ms": 18.516,
+    "samples": 100
+   },
+   "scroll_page": {
+    "median_ms": 12.362,
+    "p95_ms": 15.188,
+    "p99_ms": null,
+    "max_ms": 16.046,
+    "samples": 60
+   },
+   "to_end_cold": {
+    "median_ms": 16.346,
+    "p95_ms": 16.346,
+    "p99_ms": null,
+    "max_ms": 16.346,
+    "samples": 1
+   },
+   "type": {
+    "median_ms": 12.235,
+    "p95_ms": 14.693,
+    "p99_ms": null,
+    "max_ms": 15.763,
+    "samples": 60
+   }
+  },
+  "frame_interval": {
+   "median_ms": 12.781,
+   "p95_ms": 16.046,
+   "p99_ms": 17.803,
+   "max_ms": 18.516,
+   "samples": 236
+  },
+  "set": "neither",
+  "run": 1,
+  "pss_end": 274.7,
+  "pss_start": 154.7
+ },
+ {
+  "metric": "workload",
+  "frontend": "egui",
+  "name": "decorations",
+  "ok": true,
+  "error": null,
+  "total_ms": 4614,
+  "steps": {
+   "goto_line": {
+    "median_ms": 12.892,
+    "p95_ms": 13.305,
+    "p99_ms": null,
+    "max_ms": 13.538,
+    "samples": 12
+   },
+   "open_decorated": {
+    "median_ms": 14.394,
+    "p95_ms": 14.394,
+    "p99_ms": null,
+    "max_ms": 14.394,
+    "samples": 1
+   },
+   "rapid_edit": {
+    "median_ms": 14.229,
+    "p95_ms": 15.598,
+    "p99_ms": 16.523,
+    "max_ms": 17.69,
+    "samples": 100
+   },
+   "scroll_page": {
+    "median_ms": 14.153,
+    "p95_ms": 16.643,
+    "p99_ms": null,
+    "max_ms": 17.508,
+    "samples": 60
+   },
+   "to_end_cold": {
+    "median_ms": 146.573,
+    "p95_ms": 146.573,
+    "p99_ms": null,
+    "max_ms": 146.573,
+    "samples": 1
+   },
+   "type": {
+    "median_ms": 12.974,
+    "p95_ms": 14.946,
+    "p99_ms": null,
+    "max_ms": 18.348,
+    "samples": 60
+   }
+  },
+  "frame_interval": {
+   "median_ms": 13.655,
+   "p95_ms": 16.153,
+   "p99_ms": 17.69,
+   "max_ms": 18.787,
+   "samples": 245
+  },
+  "set": "brackets",
+  "run": 1,
+  "pss_end": 300.9,
+  "pss_start": 155.8
+ },
+ {
+  "metric": "workload",
+  "frontend": "egui",
+  "name": "decorations",
+  "ok": true,
+  "error": null,
+  "total_ms": 4486,
+  "steps": {
+   "goto_line": {
+    "median_ms": 13.456,
+    "p95_ms": 14.996,
+    "p99_ms": null,
+    "max_ms": 15.459,
+    "samples": 12
+   },
+   "open_decorated": {
+    "median_ms": 19.445,
+    "p95_ms": 19.445,
+    "p99_ms": null,
+    "max_ms": 19.445,
+    "samples": 1
+   },
+   "rapid_edit": {
+    "median_ms": 13.275,
+    "p95_ms": 16.169,
+    "p99_ms": 18.03,
+    "max_ms": 18.333,
+    "samples": 100
+   },
+   "scroll_page": {
+    "median_ms": 13.897,
+    "p95_ms": 17.05,
+    "p99_ms": null,
+    "max_ms": 19.548,
+    "samples": 60
+   },
+   "to_end_cold": {
+    "median_ms": 80.208,
+    "p95_ms": 80.208,
+    "p99_ms": null,
+    "max_ms": 80.208,
+    "samples": 1
+   },
+   "type": {
+    "median_ms": 12.385,
+    "p95_ms": 14.941,
+    "p99_ms": null,
+    "max_ms": 15.771,
+    "samples": 60
+   }
+  },
+  "frame_interval": {
+   "median_ms": 13.209,
+   "p95_ms": 15.954,
+   "p99_ms": 18.03,
+   "max_ms": 19.548,
+   "samples": 241
+  },
+  "set": "indents",
+  "run": 1,
+  "pss_end": 277.5,
+  "pss_start": 158.3
+ },
+ {
+  "metric": "workload",
+  "frontend": "egui",
+  "name": "decorations",
+  "ok": true,
+  "error": null,
+  "total_ms": 4742,
+  "steps": {
+   "goto_line": {
+    "median_ms": 15.036,
+    "p95_ms": 16.135,
+    "p99_ms": null,
+    "max_ms": 16.762,
+    "samples": 12
+   },
+   "open_decorated": {
+    "median_ms": 17.247,
+    "p95_ms": 17.247,
+    "p99_ms": null,
+    "max_ms": 17.247,
+    "samples": 1
+   },
+   "rapid_edit": {
+    "median_ms": 13.637,
+    "p95_ms": 16.312,
+    "p99_ms": 17.982,
+    "max_ms": 20.32,
+    "samples": 100
+   },
+   "scroll_page": {
+    "median_ms": 13.541,
+    "p95_ms": 15.894,
+    "p99_ms": null,
+    "max_ms": 16.036,
+    "samples": 60
+   },
+   "to_end_cold": {
+    "median_ms": 211.164,
+    "p95_ms": 211.164,
+    "p99_ms": null,
+    "max_ms": 211.164,
+    "samples": 1
+   },
+   "type": {
+    "median_ms": 14.539,
+    "p95_ms": 16.516,
+    "p99_ms": null,
+    "max_ms": 18.767,
+    "samples": 60
+   }
+  },
+  "frame_interval": {
+   "median_ms": 13.798,
+   "p95_ms": 16.312,
+   "p99_ms": 18.767,
+   "max_ms": 20.742,
+   "samples": 250
+  },
+  "set": "both",
+  "run": 1,
+  "pss_end": 263.0,
+  "pss_start": 153.6
+ },
+ {
+  "metric": "workload",
+  "frontend": "egui",
+  "name": "decorations",
+  "ok": true,
+  "error": null,
+  "total_ms": 4282,
+  "steps": {
+   "goto_line": {
+    "median_ms": 12.176,
+    "p95_ms": 13.66,
+    "p99_ms": null,
+    "max_ms": 14.821,
+    "samples": 12
+   },
+   "open_decorated": {
+    "median_ms": 14.209,
+    "p95_ms": 14.209,
+    "p99_ms": null,
+    "max_ms": 14.209,
+    "samples": 1
+   },
+   "rapid_edit": {
+    "median_ms": 13.253,
+    "p95_ms": 16.904,
+    "p99_ms": 18.443,
+    "max_ms": 18.865,
+    "samples": 100
+   },
+   "scroll_page": {
+    "median_ms": 12.521,
+    "p95_ms": 15.299,
+    "p99_ms": null,
+    "max_ms": 15.587,
+    "samples": 60
+   },
+   "to_end_cold": {
+    "median_ms": 13.343,
+    "p95_ms": 13.343,
+    "p99_ms": null,
+    "max_ms": 13.343,
+    "samples": 1
+   },
+   "type": {
+    "median_ms": 12.067,
+    "p95_ms": 15.409,
+    "p99_ms": null,
+    "max_ms": 16.581,
+    "samples": 60
+   }
+  },
+  "frame_interval": {
+   "median_ms": 12.521,
+   "p95_ms": 15.561,
+   "p99_ms": 17.554,
+   "max_ms": 18.865,
+   "samples": 236
+  },
+  "set": "neither",
+  "run": 2,
+  "pss_end": 264.9,
+  "pss_start": 153.1
+ },
+ {
+  "metric": "workload",
+  "frontend": "egui",
+  "name": "decorations",
+  "ok": true,
+  "error": null,
+  "total_ms": 4585,
+  "steps": {
+   "goto_line": {
+    "median_ms": 12.804,
+    "p95_ms": 13.971,
+    "p99_ms": null,
+    "max_ms": 14.357,
+    "samples": 12
+   },
+   "open_decorated": {
+    "median_ms": 17.647,
+    "p95_ms": 17.647,
+    "p99_ms": null,
+    "max_ms": 17.647,
+    "samples": 1
+   },
+   "rapid_edit": {
+    "median_ms": 13.955,
+    "p95_ms": 16.436,
+    "p99_ms": 20.214,
+    "max_ms": 22.499,
+    "samples": 100
+   },
+   "scroll_page": {
+    "median_ms": 13.357,
+    "p95_ms": 15.968,
+    "p99_ms": null,
+    "max_ms": 17.138,
+    "samples": 60
+   },
+   "to_end_cold": {
+    "median_ms": 136.469,
+    "p95_ms": 136.469,
+    "p99_ms": null,
+    "max_ms": 136.469,
+    "samples": 1
+   },
+   "type": {
+    "median_ms": 13.01,
+    "p95_ms": 15.408,
+    "p99_ms": null,
+    "max_ms": 18.866,
+    "samples": 60
+   }
+  },
+  "frame_interval": {
+   "median_ms": 13.435,
+   "p95_ms": 15.971,
+   "p99_ms": 18.866,
+   "max_ms": 22.499,
+   "samples": 245
+  },
+  "set": "brackets",
+  "run": 2,
+  "pss_end": 266.0,
+  "pss_start": 153.3
+ },
+ {
+  "metric": "workload",
+  "frontend": "egui",
+  "name": "decorations",
+  "ok": true,
+  "error": null,
+  "total_ms": 4371,
+  "steps": {
+   "goto_line": {
+    "median_ms": 12.589,
+    "p95_ms": 13.161,
+    "p99_ms": null,
+    "max_ms": 13.267,
+    "samples": 12
+   },
+   "open_decorated": {
+    "median_ms": 16.958,
+    "p95_ms": 16.958,
+    "p99_ms": null,
+    "max_ms": 16.958,
+    "samples": 1
+   },
+   "rapid_edit": {
+    "median_ms": 13.093,
+    "p95_ms": 15.841,
+    "p99_ms": 16.463,
+    "max_ms": 18.445,
+    "samples": 100
+   },
+   "scroll_page": {
+    "median_ms": 12.968,
+    "p95_ms": 15.657,
+    "p99_ms": null,
+    "max_ms": 16.305,
+    "samples": 60
+   },
+   "to_end_cold": {
+    "median_ms": 83.277,
+    "p95_ms": 83.277,
+    "p99_ms": null,
+    "max_ms": 83.277,
+    "samples": 1
+   },
+   "type": {
+    "median_ms": 12.329,
+    "p95_ms": 14.334,
+    "p99_ms": null,
+    "max_ms": 15.566,
+    "samples": 60
+   }
+  },
+  "frame_interval": {
+   "median_ms": 12.631,
+   "p95_ms": 15.657,
+   "p99_ms": 16.305,
+   "max_ms": 18.445,
+   "samples": 241
+  },
+  "set": "indents",
+  "run": 2,
+  "pss_end": 277.0,
+  "pss_start": 156.6
+ },
+ {
+  "metric": "workload",
+  "frontend": "egui",
+  "name": "decorations",
+  "ok": true,
+  "error": null,
+  "total_ms": 4720,
+  "steps": {
+   "goto_line": {
+    "median_ms": 12.907,
+    "p95_ms": 15.639,
+    "p99_ms": null,
+    "max_ms": 16.61,
+    "samples": 12
+   },
+   "open_decorated": {
+    "median_ms": 19.857,
+    "p95_ms": 19.857,
+    "p99_ms": null,
+    "max_ms": 19.857,
+    "samples": 1
+   },
+   "rapid_edit": {
+    "median_ms": 13.33,
+    "p95_ms": 18.543,
+    "p99_ms": 21.12,
+    "max_ms": 21.295,
+    "samples": 100
+   },
+   "scroll_page": {
+    "median_ms": 13.688,
+    "p95_ms": 16.632,
+    "p99_ms": null,
+    "max_ms": 17.269,
+    "samples": 60
+   },
+   "to_end_cold": {
+    "median_ms": 212.946,
+    "p95_ms": 212.946,
+    "p99_ms": null,
+    "max_ms": 212.946,
+    "samples": 1
+   },
+   "type": {
+    "median_ms": 13.432,
+    "p95_ms": 15.835,
+    "p99_ms": null,
+    "max_ms": 17.271,
+    "samples": 60
+   }
+  },
+  "frame_interval": {
+   "median_ms": 13.562,
+   "p95_ms": 16.747,
+   "p99_ms": 19.936,
+   "max_ms": 21.295,
+   "samples": 250
+  },
+  "set": "both",
+  "run": 2,
+  "pss_end": 293.7,
+  "pss_start": 160.0
+ }
+]
