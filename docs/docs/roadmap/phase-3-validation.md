@@ -2195,7 +2195,7 @@ The owner approved the Phase 3 025 checkpoint and the progression, and accepted 
 |---|---|
 | Real tests per ecosystem: pass, fail, skip | `tests_real` slices `rust_tests_through_cargo`, `dotnet_tests_through_vstest_and_the_testing_platform`, `python_tests_through_pytest_and_unittest`, `java_tests_through_maven_surefire` (and Gradle), `javascript_tests_through_jest_and_vitest`, `cpp_tests_through_ctest`. Each runs everything and checks each test's own outcome and a failure's message and line |
 | Discover, run single | each slice: static discovery untrusted, listing (or its refusal with nothing lost), one test run with the others unchanged, a suite run |
-| Debug representative | Rust through lldb-dap after the build; Python through debugpy; .NET Testing Platform through netcoredbg and JavaScript through js-debug where installed (CI); refusals for VSTest, Java and C/C++ checked |
+| Debug representative | Rust through lldb-dap after the build; Python through debugpy; .NET Testing Platform through netcoredbg and Jest through js-debug where installed (the real-toolchains job installs both); refusals for VSTest, Java and C/C++ checked |
 | Cancel and failed rerun | each slice cancels a slow test (run cancelled, test unknown) and reruns failures; `test_explorer` `a_cancelled_run_leaves_its_tests_unknown` |
 | Stale source | each slice edits a test file and checks stale marking; `editing_marks_results_stale_and_rescans_the_file` (rescan from the editor's text) |
 | Nested root | nested crate (Rust), modules (Java, Gradle `app`), nested folder test (`test_explorer`) |

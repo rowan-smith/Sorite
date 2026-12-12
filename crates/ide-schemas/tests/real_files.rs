@@ -85,12 +85,27 @@ fn repository_files_validate_cleanly() {
         ),
         Vec::<String>::new()
     );
-    // Every bundled manifest (format 4) and every older-format manifest
+    // Every bundled manifest (format 5) and every older-format manifest
     // the extension crate keeps as a corpus.
+    // Bundled extensions sit in category folders (ADR 0078), so walk
+    // the whole tree for manifests.
     let mut manifests = Vec::new();
-    for entry in std::fs::read_dir(repo().join("extensions")).unwrap() {
-        manifests.push(entry.unwrap().path().join("extension.toml"));
+    let mut folders = vec![repo().join("extensions")];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if path
+                .file_name()
+                .is_some_and(|name| name == "extension.toml")
+            {
+                manifests.push(path);
+            }
+        }
     }
+    let bundled = manifests.len();
+    assert!(bundled >= 11, "only {bundled} bundled manifests found");
     for corpus in ["corpus", "corpus4"] {
         let dir = repo().join("crates/ide-extensions/tests").join(corpus);
         for entry in std::fs::read_dir(dir).unwrap() {
