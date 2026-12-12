@@ -2216,4 +2216,25 @@ Local runs: `tests_real` with `--ignored`, all six slices together, passed (66 s
 
 ### Extended CI {#026-ci}
 
-To be recorded.
+Run [48913178670](https://github.com/rowan-smith/Sorite/actions/runs/48913178670)
+on 0bc5904 (extended tier, no dev builds):
+
+| Job | Result |
+| --- | --- |
+| Rust (Linux, macOS, Windows) | passed |
+| Real toolchains, including all six `tests_real` slices (62.5 s) | passed |
+| .NET SDK 10.0 and 11.0 | passed |
+| Documentation, licences and advisories, unsafe boundary | passed |
+| WebView candidate (Linux, macOS, Windows) | failed |
+
+The WebView failure was ours: the frozen WebView's presentation test
+lists every registered view and did not yet know the new `tests` view.
+6ff29ef adds it (the WebView only lists the view; it gains no test UI).
+macOS also failed
+`typing_triggers_completion_signature_help_and_hover_answers` once: the
+fake language server was not ready within 20 s. That test does not
+touch the test explorer, and it passed on Linux and Windows in the same
+run, so it is recorded as a runner timing failure to watch, not as
+fixed. The confirming run is the extension modularisation's extended
+run, recorded in
+[its ledger section](extension-management-validation.md#modularisation).
