@@ -91,6 +91,7 @@ impl Drop for Previews {
 }
 
 /// The X11 window id of the workbench window, if it is one.
+#[cfg(target_os = "linux")]
 pub(crate) fn x11_window(frame: &eframe::Frame) -> Option<u64> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     match frame.window_handle().ok()?.as_raw() {
@@ -98,6 +99,12 @@ pub(crate) fn x11_window(frame: &eframe::Frame) -> Option<u64> {
         RawWindowHandle::Xcb(h) => Some(u64::from(h.window.get())),
         _ => None,
     }
+}
+
+/// Native Windows and macOS previews do not use X11 embedding.
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn x11_window(_frame: &eframe::Frame) -> Option<u64> {
+    None
 }
 
 fn user_text(
