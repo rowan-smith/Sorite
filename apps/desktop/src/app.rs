@@ -243,6 +243,7 @@ pub struct AxiomApp {
     vcs: ide_workbench::model::vcs::VcsPane,
     /// Inspected artifacts shown in editor tabs (Phase 3 021 to 025).
     artifact_tabs: artifacts_ui::ArtifactTabs,
+    diff_tabs: diff_ui::DiffTabs,
     /// Start again once the window has closed (Restart Sorite).
     restart: bool,
     /// A toolbar popup its command asked to open (a key, the palette).
@@ -334,6 +335,7 @@ impl AxiomApp {
             extensions: Default::default(),
             vcs: Default::default(),
             artifact_tabs: Default::default(),
+            diff_tabs: Default::default(),
             restart: false,
             toolbar_open: None,
             vcs_pending: Vec::new(),
@@ -2089,6 +2091,7 @@ impl AxiomApp {
         // its own view (scroll position and carets) of that document.
         let area = ui.available_rect_before_wrap();
         let panes = self.tab_strips(ui);
+        self.diff_frame_start();
         let mut output = editor_host::EditorOutput::default();
         let mut lens_click = None;
         let mut menus = Vec::new();
@@ -2105,6 +2108,10 @@ impl AxiomApp {
                 TabKey::Document(doc) => doc,
                 TabKey::Artifact(id) => {
                     self.artifact_pane(&mut pane_ui, id, pane);
+                    continue;
+                }
+                TabKey::Comparison(id) => {
+                    self.comparison_pane(&mut pane_ui, id, pane);
                     continue;
                 }
             };
@@ -3679,6 +3686,8 @@ mod extensions_ui;
 
 #[path = "artifacts_ui.rs"]
 mod artifacts_ui;
+#[path = "diff_ui.rs"]
+mod diff_ui;
 
 #[path = "notifications_ui.rs"]
 mod notifications_ui;

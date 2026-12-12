@@ -95,6 +95,9 @@ pub struct VcsView {
     /// failed read).
     pub note: Option<String>,
     pub actions: Vec<ActionButton>,
+    /// The comparisons the provider offers for its files, by label, in
+    /// its order ([`Intent::Compare`] names one by index).
+    pub comparisons: Vec<String>,
     pub offer: Option<OperationsOffer>,
     pub message_operations: Vec<MessageOperation>,
     /// The offer's other operations, grouped as the provider groups them.
@@ -111,6 +114,13 @@ pub enum Intent {
     Select(PathBuf),
     /// Open the file (the host does it).
     Open(PathBuf),
+    /// Open a comparison of the file in the editor area (the host does
+    /// it): the provider's comparison `choice`, or with `None` the first
+    /// that shows a change.
+    Compare {
+        path: PathBuf,
+        choice: Option<usize>,
+    },
     /// Run a change action on one file.
     Apply {
         path: PathBuf,
@@ -155,6 +165,7 @@ struct Cache {
     key: (PathBuf, u64, u64),
     offer: Option<OperationsOffer>,
     actions: Vec<ActionButton>,
+    comparisons: Vec<String>,
 }
 
 impl VcsPane {
@@ -230,8 +241,12 @@ impl VcsPane {
                 .vcs_operations(&root)
                 .into_iter()
                 .find(|o| o.target.repository);
-            let actions = ide
-                .vcs_file_offer(&root)
+            let file = ide.vcs_file_offer(&root);
+            let comparisons = file
+                .as_ref()
+                .map(|o| o.comparisons.iter().map(|c| c.label.clone()).collect())
+                .unwrap_or_default();
+            let actions = file
                 .map(|o| {
                     o.actions
                         .into_iter()
@@ -246,10 +261,12 @@ impl VcsPane {
                 key,
                 offer,
                 actions,
+                comparisons,
             });
         }
         let cache = self.cache.as_ref().expect("filled above");
         view.actions = cache.actions.clone();
+        view.comparisons = cache.comparisons.clone();
         if let Some(offer) = &cache.offer {
             view.message_operations = message_operations(offer);
             view.operation_groups = vcs_form::groups(offer)
@@ -342,6 +359,10 @@ impl VcsPane {
             Intent::Open(path) => {
                 self.selected = Some(path.clone());
                 Ok(vec![Intent::Open(path)])
+            }
+            Intent::Compare { path, choice } => {
+                self.selected = Some(path.clone());
+                Ok(vec![Intent::Compare { path, choice }])
             }
             Intent::Apply { path, action } => {
                 ide.vcs_apply_change(&path, &action, None, None)?;

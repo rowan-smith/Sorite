@@ -179,6 +179,22 @@ impl<K: Clone + PartialEq> Groups<K> {
         self.groups.iter().any(|g| g.tabs.contains(doc))
     }
 
+    /// Show `new` in place of `old` wherever `old` is open: same place,
+    /// pinned state and active state (a tab whose content was swapped,
+    /// such as a comparison switched to another one).
+    pub fn replace(&mut self, old: &K, new: K) {
+        for g in &mut self.groups {
+            for t in g.tabs.iter_mut().chain(g.pinned.iter_mut()) {
+                if t == old {
+                    *t = new.clone();
+                }
+            }
+            if g.active.as_ref() == Some(old) {
+                g.active = Some(new.clone());
+            }
+        }
+    }
+
     pub fn pin(&mut self, group: usize, doc: &K, pinned: bool) {
         let Some(g) = self.groups.get_mut(group) else {
             return;
@@ -357,5 +373,20 @@ mod tests {
         }
         assert!(!g.split(99));
         assert_eq!(g.groups.len(), MAX_GROUPS);
+    }
+
+    #[test]
+    fn a_replaced_tab_keeps_its_place_pin_and_focus() {
+        let mut g: Groups<u32> = Groups::default();
+        g.open(1);
+        g.open(2);
+        g.open(3);
+        g.pin(0, &2, true);
+        g.open(2);
+        g.replace(&2, 9);
+        assert_eq!(g.groups[0].tabs, [9, 1, 3]);
+        assert_eq!(g.groups[0].pinned, [9]);
+        assert_eq!(g.active_doc(), Some(&9));
+        assert!(!g.is_open(&2));
     }
 }

@@ -1339,6 +1339,10 @@ impl AxiomApp {
                 let path = format!("{} (read-only)", a.path.display());
                 Some((a.name.clone(), FileIcon::File, false, path))
             }
+            TabKey::Comparison(id) => {
+                let (name, hover) = self.comparison_tab_info(id)?;
+                Some((name, FileIcon::File, false, hover))
+            }
         }
     }
 
@@ -1368,6 +1372,7 @@ impl AxiomApp {
             }
             TabAction::Close(group, TabKey::Document(doc)) => self.close_tab(group, doc, false),
             TabAction::Close(group, TabKey::Artifact(id)) => self.close_artifact_tab(group, id),
+            TabAction::Close(group, TabKey::Comparison(id)) => self.close_comparison_tab(group, id),
             TabAction::Pin(group, doc, pinned) => self.shell.groups.pin(group, &doc, pinned),
             TabAction::Split(doc) => {
                 if self.shell.groups.split(doc) {

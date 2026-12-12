@@ -1432,3 +1432,105 @@ fn keyboard_shortcuts_choose_the_intellij_keymap() {
     assert_eq!(h.state().ide.selected_keymap(), None);
     assert_ne!(chord(&h).as_deref(), Some("Ctrl+D"));
 }
+
+#[test]
+fn a_comparison_tab_stages_one_change_of_a_file() {
+    let ws = Workspace::new().file("a.txt", "x\n");
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(args)
+            .current_dir(&ws.root)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+    };
+    if git(&["init", "-q", "-b", "main"]).is_none() {
+        eprintln!("git is not available: skipped");
+        return;
+    }
+    git(&["config", "user.name", "Test"]).unwrap();
+    git(&["config", "user.email", "test@example.invalid"]).unwrap();
+    let lines: Vec<String> = (1..=10).map(|i| format!("line {i}\n")).collect();
+    std::fs::write(ws.root.join("a.txt"), lines.concat()).unwrap();
+    git(&["add", "a.txt"]).unwrap();
+    git(&["commit", "-q", "-m", "start"]).unwrap();
+    let mut changed = lines.clone();
+    changed[1] = "line two\n".into();
+    changed[7] = "line eight\n".into();
+    std::fs::write(ws.root.join("a.txt"), changed.concat()).unwrap();
+    let mut h = opened(&ws);
+    h.state_mut().show_view("vcs");
+    wait_until(&mut h, "the change", |app| {
+        app.ide.vcs_repositories().iter().any(|r| r.changes == 1)
+    });
+    frames(&mut h, 3);
+    h.get(by().label("a.txt, Modified").role(Role::TreeItem))
+        .click_secondary();
+    frames(&mut h, 4);
+    h.get_by_label("Show Changes").click();
+    wait_until(&mut h, "the comparison", |app| {
+        app.shell
+            .active_tab()
+            .and_then(|t| t.comparison())
+            .is_some_and(|id| {
+                matches!(
+                    app.ide.vcs_comparison(id),
+                    Some(ide_core::vcs::diff::ComparisonState::Ready(_))
+                )
+            })
+    });
+    frames(&mut h, 3);
+    // Side by side: two columns, each an editor-view text view.
+    h.get_by_label_contains("Comparison left: a.txt");
+    h.get_by_label_contains("Comparison right: a.txt");
+    // To the second change, and stage only it.
+    h.get_by_label("Next Change").click();
+    frames(&mut h, 2);
+    h.get_by_label("Next Change").click();
+    frames(&mut h, 2);
+    h.get_by_label("Stage Selection").click();
+    let root = ws.root.clone();
+    wait_until(&mut h, "the staged change", move |_| {
+        std::process::Command::new("git")
+            .args(["diff", "--cached", "--numstat"])
+            .current_dir(&root)
+            .output()
+            .is_ok_and(|o| o.stdout == b"1\t1\ta.txt\n")
+    });
+    let staged = git(&["diff", "--cached"]).unwrap();
+    assert!(staged.contains("+line eight"), "{staged}");
+    assert!(!staged.contains("line two"), "{staged}");
+    let unstaged = git(&["diff"]).unwrap();
+    assert!(unstaged.contains("+line two"), "{unstaged}");
+    assert!(!unstaged.contains("line eight"), "{unstaged}");
+    // The comparison reads both sides again after the change.
+    wait_until(&mut h, "the comparison again", |app| {
+        app.shell
+            .active_tab()
+            .and_then(|t| t.comparison())
+            .is_some_and(|id| {
+                matches!(
+                    app.ide.vcs_comparison(id),
+                    Some(ide_core::vcs::diff::ComparisonState::Ready(v))
+                        if v.diff.as_ref().is_some_and(|d| d.hunks.len() == 1)
+                )
+            })
+    });
+    frames(&mut h, 3);
+    // One column.
+    h.get_by_label("Unified").click();
+    frames(&mut h, 3);
+    h.get_by_label_contains("Comparison: a.txt");
+    assert!(h.query_by_label_contains("Comparison left").is_none());
+    // Closing the tab closes the comparison in the core.
+    let id = h
+        .state()
+        .shell
+        .active_tab()
+        .and_then(|t| t.comparison())
+        .unwrap();
+    let group = h.state().shell.groups.active;
+    h.state_mut().close_comparison_tab(group, id);
+    assert!(h.state().ide.vcs_comparison(id).is_none());
+}
