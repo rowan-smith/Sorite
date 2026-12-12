@@ -1,0 +1,332 @@
+---
+title: Agentic IDE operation and controlled agentic debugging
+sidebar_label: Agentic operation
+---
+
+# Agentic IDE operation and controlled agentic debugging
+
+:::caution[Status: proposed, planning only]
+
+Proposed on 2026-12-11 for the owner's review, with [ADR 0076](../../adr/0076-bounded-agent-sessions.md) (bounded agent sessions) and [ADR 0077](../../adr/0077-controlled-agentic-debugging.md) (controlled agentic debugging). **Nothing here is built, and nothing here is in force.** Until the owner explicitly approves ADR 0077 and its replacement security and ownership model, the existing rule stands unchanged: AI cannot control the debugger ([ADR 0026](../../adr/0026-ai-tools-and-agent.md), [ADR 0056](../../adr/0056-ai-platform-and-interoperability.md), the Phase 3A decision of 2026-12-10, and `caller_rule` in `crates/ide-core/src/access.rs`). Plan, placement and owner decisions: [Agentic operation plan](../../roadmap/agentic-operation.md). Threat model: [Agentic operation security assessment](../../roadmap/agentic-operation-security.md). Queue: `/next-impl/agentic/`.
+
+:::
+
+## 1. Purpose
+
+Sorite's AI can read, explain and propose today. It cannot *operate* the IDE: it cannot start a debug session, set a breakpoint, step, or run the verification tests that would confirm a fix, except for one approved task at a time. This specification extends the [AI platform](./ai-platform.md) so that an agent can carry out a bounded piece of IDE work, debugging first, under an explicit charter the person approved, with every operation going through the same core subsystems, registries and access check a person's own actions use.
+
+It is a design for **operation, not automation of the interface**. There is no UI automation, no simulated input, no general command dispatch and no AI-specific backend. An agent sees exactly the authoritative subsystem state a person sees, and changes it only through typed, classified, audited operations.
+
+## 2. Principles
+
+1. **One backend.** Agent operations are registry entries (capabilities and commands, [ADR 0051](../../adr/0051-contribution-registries.md)) whose handlers call the same subsystem methods the native frontend calls. No subsystem has an agent-only path, and no agent-only copy of state exists.
+2. **One access check.** Every agent operation passes the core's access check ([ADR 0053](../../adr/0053-caller-identity-and-access-classes.md)) with a caller established by the AI host and a call context naming the agent session. Nothing in a request, a model output or a protocol message can name or widen the session.
+3. **Charter, not standing power.** An agent operates only inside an *agent session* whose charter (scope, operation classes, budgets, expiry) the person approved in fixed native chrome. Without a live session, an agent keeps exactly today's rights.
+4. **Ownership is explicit.** Every resource an agent creates (a debug session, a temporary breakpoint, a test run, a profile capture, a temporary file) is tagged with the owning agent session. An agent can change only what it owns. Cleanup removes only what it owns.
+5. **The person stays in charge.** The person can interrupt, take over, revoke or end an agent session at any time, and that takes effect on the owner thread before any further agent operation is admitted.
+6. **Evidence is typed.** Observed runtime facts, deterministic predictions and AI hypotheses are different types with different provenance, and the interface never presents one as another.
+7. **Changes stay reviewed.** Code changes are proposals reviewed by the person through the transaction engine (Existing). An agent session never applies one.
+8. **Zero cost when off.** With AI disabled, or with no agent session ever started, nothing in this design runs, allocates per-frame state, holds a thread or a timer, or adds work to the typing path.
+
+## 3. What exists today (reconciliation)
+
+Verified on `claude/project-thread-yyz7ay` at 9bf766b (2026-12-11).
+
+| Area | Existing | Relevance |
+|---|---|---|
+| Caller identity | `Caller::Agent { run, provider, model }` built by the AI host (`ide-contracts/src/runtime.rs`); call context with delegate chain (ADR 0053 clarifications) | The agent session is added to the host-established call context, not to `Caller` fields a request could carry. |
+| Access classes | `AccessClass::{Event, Query(Sensitivity), Command, Proposal, Privileged(Privilege)}`; `Privilege::DebuggerControl` exists | The vocabulary already names debugger control; ADR 0077 subdivides it. |
+| Agent rule | `caller_rule`: agents get events, queries and proposals under sharing; `Privileged(Process)` with confirmation; **every other privileged class and every command is denied** | The single enforcement point to change, only after approval. |
+| Agent runs | `ide_ai::run` run table owned by the core session; `AgentLimits` (iterations, tool calls, tokens, bytes, wall, files, cost); grant bound to root, epoch, provider, model | An agent session is attached to one run and adds IDE-side budgets to the model-side limits. |
+| Debugger | Multi-session (four live), parent and child sessions, focus, breakpoint store, function, data and exception breakpoints, memory and disassembly reads, instruction stepping, attach policy (`ide_core::attach`), `debug_snapshot` (read-only, observed vs predicted) | The operations exist. They act on the **focused** session, so an agent path needs session-addressed variants that never move focus. |
+| Breakpoints | `BreakpointStore` persists the person's breakpoints to `breakpoints.toml`; data breakpoints are per session | No owner field. Agent breakpoints must be a separate, never-persisted layer. |
+| Run configurations | ADR 0063: typed configurations, fingerprints, compound runs, secrets kept out of previews | "Approved run/debug configuration" is a configuration id plus its fingerprint. |
+| Processes | `ide-process` supervisor with `Owner` attribution, process trees, termination | Agent-owned processes are supervisor-owned with an agent-session owner; termination by ownership, never by process id. |
+| Prediction | `ide_core::prediction`, six ecosystems (Phase 3 020); snapshot separates observed values and predictions | Comparison of prediction and observation becomes a core-computed record. |
+| Artifacts | Read-only listings and disassembly (Phase 3 021 to 025) | Read-only inspection maps directly. |
+| Tasks and tests | `run_task` with an approved `ExecutionPlan` bound to fingerprint and epoch (ADR 0026); test discovery and runs (Phase 3 026, 027 when built) | Verification runs reuse these plans. |
+| Interop seam | `ExternalAgent`, `ExternalToolSource` (PF-015), F-2 rules for real adapters | External agents get the same sessions, only after a real adapter is separately approved. |
+
+## 4. The agent session model
+
+### 4.1 Shape
+
+An **agent session** is a core subsystem record (ADR 0054), created only when a person approves a charter, and attached to exactly one agent run (`ide_ai::run`). It is not a thread, a process or a background service; it is state the owner thread consults when an agent call arrives.
+
+```mermaid
+flowchart LR
+  run[Agent run: model limits] --- as[Agent session: charter, budgets, generation, owned resources, audit]
+  as --> acc[Access check]
+  acc --> dbg[Debugger subsystem]
+  acc --> bp[Agent breakpoint layer]
+  acc --> rc[Run configurations and tasks]
+  acc --> tests[Testing]
+  acc --> pred[Prediction]
+  acc --> art[Artifacts]
+  dbg & rc & tests --> sup[Process supervisor: owner = agent session]
+```
+
+### 4.2 Charter
+
+The charter is the exact grant the person approves. It is shown in fixed first-party native chrome (never a WebView, never model-authored text without framing), fingerprinted, and bound once.
+
+| Field | Meaning | Bound to |
+|---|---|---|
+| Workspace scope | One or more workspace roots (`RootId`) | Each root's trust and permission epoch at approval |
+| Targets | Execution targets (ADR 0057): local only until remote is separately approved | Target identity |
+| Run configurations | Configuration ids the agent may start, each with its fingerprint at approval | ADR 0063 fingerprint; any edit to the configuration invalidates that entry |
+| Test scope | Test configurations, or a discovered test selector within them (never free arguments) | Test configuration fingerprint |
+| Operation classes | The classes in section 5 the agent may use, each opt-in | Class identifiers and contract version |
+| Budgets | Section 4.4 | Enforced by the core |
+| Expiry | Absolute wall-clock end, default 30 minutes, maximum set by the person | Clock |
+| Sharing | Which sensitivities may leave the computer to the model provider (existing sharing grants) | Provider, model, endpoint (existing grant binding) |
+| Purpose | The person's stated goal, shown in the audit | Audit only; grants nothing |
+
+The charter is **not** model-authored. An agent may *request* a charter (a typed request listing classes, configurations and budgets it wants); Sorite renders the request in its own words, the person edits or declines it, and only the approved version exists. A request that names a configuration, root or class the agent could not have learned through authorised queries is shown as such.
+
+### 4.3 Lifecycle
+
+```mermaid
+stateDiagram-v2
+  [*] --> Requested: agent run asks for a charter
+  Requested --> Active: person approves (fingerprint, epochs)
+  Requested --> [*]: declined
+  Active --> Paused: person interrupts
+  Paused --> Active: person resumes
+  Active --> Draining: completed, budget exhausted, expired, revoked, epoch or fingerprint change, run cancelled
+  Paused --> Draining: person ends or revokes
+  Active --> TakenOver: person takes over
+  Paused --> TakenOver: person takes over
+  TakenOver --> Draining
+  Draining --> Closed: cleanup done (section 7), audit sealed
+  Closed --> [*]
+```
+
+- **Generation.** The session holds a generation counter, incremented on every transition and on every revocation of part of the charter. Each agent call carries the generation it was issued under; the access check rejects a mismatch as `Stale`.
+- **Paused** admits no operation that changes state (launch, step, continue, breakpoints, runs). Queries continue only if the person chose "pause actions, keep reading".
+- **TakenOver** transfers the debug sessions, runs and captures the agent owns to the person (section 7.3). The agent loses every right on them at once.
+- **Draining** admits nothing from the agent; only cleanup runs.
+
+### 4.4 Budgets
+
+Model-side limits stay in `AgentLimits`. The agent session adds IDE-side budgets, all enforced by the core on admission, never trusted from the agent:
+
+| Budget | Default (proposed) | Notes |
+|---|---|---|
+| Wall-clock expiry | 30 minutes | Hard end; Draining at expiry |
+| Operations | 500 | Every admitted call counts, queries included |
+| State-changing operations | 200 | Launch, step, continue, pause, breakpoint, run |
+| Live agent debug sessions | 1 | Out of the four the debugger allows; the person always keeps at least three (owner decision D4) |
+| Agent breakpoints | 16 | Source and function breakpoints together |
+| Launches and test runs | 10 | Each needs an approved configuration |
+| Steps between stops | No limit per step, 100 stops per session | Prevents step loops |
+| Inspection output | 4 MiB to the model in total, 64 KiB per call | Bounded, truncated with a marker |
+| Process resources | Supervisor limits where the platform has them (CPU time, memory) | Job objects on Windows depend on ADR 0064 E-02; recorded as a limitation where unavailable |
+| Concurrency | One state-changing agent operation in flight per agent session | Same rule as the existing agent loop (ADR 0026) |
+
+Exhausting a budget is a typed result the model sees and moves the session to Draining for wall clock and operations; for counted resources it refuses the next acquisition only.
+
+### 4.5 Interruption, takeover, cancellation and revocation
+
+All four act on the owner thread, synchronously, before the next agent operation is admitted:
+
+1. Set the session state and bump the generation. From this point every queued or in-flight agent call is stale.
+2. Cancel the run's `CancelToken` where the action ends the session (existing).
+3. Late responses (DAP replies, test results, tool output) for calls issued under an older generation are dropped and recorded, never published to the agent (F-2 late-result rejection).
+4. Then cleanup or transfer proceeds asynchronously and boundedly (section 7).
+
+Revocation is also automatic on: permission epoch change of any root in scope, trust withdrawal, workspace switch, a change to an approved configuration's fingerprint (that configuration only), provider, model or endpoint change (existing grant binding), AI being disabled, and Sorite shutting down.
+
+The interrupt control is fixed first-party chrome, always visible while a session is active (status bar item and the debugger toolbar), reachable by keyboard, and never obscurable by agent output. Interrupt latency target: the next agent operation is refused within one owner-thread turn; the debuggee itself is paused only if the person chooses "interrupt and pause".
+
+### 4.6 Audit trail
+
+Every agent session keeps an append-only, bounded audit log, owned by the core:
+
+- One record per admitted, refused, stale or cancelled operation: time, session generation, caller chain, operation id and class, target resource ids, outcome, budget counters after the call.
+- Values are **not** recorded by default (variable values, memory, test output). The record holds sizes and a hash so the person can match what the model saw against the sealed sharing preview. Recording values is a per-session opt-in (owner decision D6).
+- Session start (the approved charter and its fingerprint), every transition and the cleanup report are records.
+- Kept in memory while the session lives; persisted on close to the per-workspace configuration area with a retention limit (proposed 30 days, 256 sessions) and never into the workspace or version control.
+- Viewable in the agent session view; exportable as JSON by the person.
+
+The audit trail is the same mechanism as `ide_core::access::AuditEntry`, extended with the agent session id; it is not a second logging system.
+
+## 5. Operation classes
+
+`Privilege::DebuggerControl` is today a single class that agents never get. ADR 0077 replaces it, for agent callers, with fine-grained operation classes. For the person (`Caller::User`) nothing changes.
+
+| Class | Operations | Default for agents | Gate |
+|---|---|---|---|
+| `debug.observe` | Session list, threads, stack frames, scopes, variables (bounded, paged), loaded sources, stop reasons, output events of **agent-owned** sessions | Off | Charter; `Query(Debugger)` sharing for what leaves the computer |
+| `debug.observe.user` | The same reads on a session the person started | Off | Charter plus the existing `ShareDebuggerState` grant naming that session |
+| `debug.launch` | Start an approved run or debug configuration in debug mode | Off | Charter lists the configuration id and fingerprint; root trusted |
+| `debug.breakpoints` | Add, change and remove **agent-owned** source and function breakpoints (condition and hit count allowed; log messages allowed) | Off | Charter |
+| `debug.execution` | Continue, pause, step over, step into, step out on an agent-owned session, addressed by session and thread | Off | Charter |
+| `debug.disassembly` | Read-only disassembly and instruction-level stack positions of an agent-owned session | Off | Charter and adapter capability |
+| `debug.terminate` | Stop an agent-owned session; terminate the debuggee only if the agent launched it | Implied by `debug.launch` | Ownership |
+| `prediction.compare` | Retrieve Sorite's deterministic prediction and the core's comparison with observed values | Off | Charter; prediction exists for the language |
+| `tests.run` | Run approved test configurations or discovered tests within them | Off | Charter |
+
+Separately considered, **not part of this proposal**, each needing its own ADR and the owner's approval before any agent may use it:
+
+| Capability | Why it is separate |
+|---|---|
+| Expression evaluation (`evaluate` in watch, hover or REPL context) | Adapters run arbitrary code in the debuggee; side effects are unbounded and unverifiable. |
+| Function evaluation (property getters, `toString`, implicit calls during variable expansion) | Same as above, and implicit: adapters may evaluate while expanding a variable. Agent variable reads request adapters' "no side effects" options where offered (for example `evaluateName` is never evaluated, `supportsSuspendDebuggee` honoured) and refuse to expand where the adapter cannot promise it. |
+| Attaching to existing processes | The process was not started under the charter; ADR 0066 makes attach a person-only action. |
+| Sensitive memory inspection (`readMemory`, data breakpoints on raw addresses, registers) | May expose secrets, keys and other processes' data mapped in; redaction is not possible on raw bytes. |
+| Exception filter changes, data breakpoints, instruction stepping, restart frame, set next statement (`goto`) | Change what the program does or where it resumes. Proposed as later, individually approved extensions. |
+
+**Prohibited, not representable:** runtime memory modification. `setVariable`, `setExpression`, `writeMemory`, hot reload and hot swap, and any adapter custom request are never sent on behalf of an agent caller. There is no operation class for them; the debugger's agent path is a closed allow-list of DAP requests, checked by a test that enumerates every request the agent path can emit.
+
+## 6. Agentic debugging
+
+### 6.1 Session-addressed operations
+
+Every agent debugger operation names its target explicitly: `(agent session id, generation, debug session id, thread id, stop generation)` for execution control, plus `frame id` for inspection. The core resolves them against the debugger subsystem's authoritative state; it never uses the person's focus. Agent operations never move focus, never open or scroll editors, never move the caret and never select a frame or thread in the person's view (the existing tool purpose that "never moves the caret" generalises to the debugger).
+
+This needs a small, behaviour-preserving refactor of `ide_core::debug`: each focused-session method gains a session-addressed form, and the person's commands call it with the focused session. Package AG-002 does that, before any agent exposure.
+
+### 6.2 Launching approved configurations
+
+- The agent names a run configuration id from the charter. The core checks the current fingerprint equals the approved one, the root is trusted at the approved epoch, and the launch and debug session budgets allow it.
+- The launch goes through the same `start_run_configuration` path the person uses (ADR 0063), in debug mode, with the session tagged `owner = AgentSession(id)`. Environment, working folder and secrets are resolved by the core; the agent never sees secret values and cannot supply arguments, environment or a program path.
+- Compound configurations are allowed only if every component is itself in the charter.
+- Child sessions (ADR 0066) inherit the agent owner and the parent's scope; they never widen it, and they count against the agent's session budget.
+- `runInTerminal` stays refused (ADR 0066).
+
+### 6.3 Agent-owned temporary breakpoints
+
+Agent breakpoints are a **separate layer** in the debugger subsystem, never in `BreakpointStore` and never written to `breakpoints.toml`.
+
+- Each agent breakpoint has an id, the owning agent session, location (source line or function), optional condition and hit count, and an optional log message (a logpoint, which does not stop).
+- DAP's `setBreakpoints` replaces a source's whole set. The debugger computes each source's set as *person's breakpoints ∪ agent breakpoints for sessions that agent owns*, so:
+  - Agent breakpoints are sent **only to agent-owned debug sessions**. A person's session never receives them.
+  - Person's breakpoints are sent to agent-owned sessions too (they are the person's intent for any run of their code). A stop on a person's breakpoint inside an agent-owned session is reported to the agent as `stopped(reason: user_breakpoint)`; the agent may continue from it, but cannot change or remove it.
+  - On a line where the person has a breakpoint, an agent breakpoint is refused with a typed reason (one breakpoint per line is what adapters honour); the agent still sees stops there.
+- Agent breakpoints are drawn distinctly in the gutter (a role and an icon from the shared tokens, with an accessible name naming the agent session), and listed in the Breakpoints view under their own group, so the person can always see and remove them.
+- The person can remove or disable an agent breakpoint at any time; the agent sees `removed_by_user` and cannot re-add it in that session (owner decision D5).
+
+### 6.4 Execution control
+
+Continue, pause, step over, step into and step out on an agent-owned session, addressed by thread. Each is admitted only if:
+
+- the session is agent-owned and not taken over;
+- the thread is in the expected state (stopped for steps and continue; running for pause) at the given stop generation;
+- the stop budget allows it.
+
+Responses and the resulting `stopped` event are reported as observed evidence with the new stop generation.
+
+### 6.5 Inspection with capability negotiation
+
+- Stack frames, scopes and variables are read through the same bounded, paged calls the native Debugger view uses, with the agent's per-call and total output budgets.
+- Capabilities are negotiated per adapter: the agent receives the adapter's capability summary (what it can read and how) and is refused, with a reason, what the adapter does not support. No emulation.
+- Variable expansion requests adapter options that avoid side effects where offered; where an adapter may run code to show a value (getters, `toString`), that variable is returned unexpanded with `requires_function_evaluation` (section 5).
+- Values pass the existing outbound redaction and secret detection before any sharing preview, and the run's sharing grant for the `Debugger` sensitivity must cover them.
+- Read-only disassembly uses `debug_disassemble` for agent-owned sessions; instruction stepping is not included.
+
+### 6.6 Prediction retrieval and comparison
+
+- `prediction.compare` returns, for a stop: Sorite's deterministic prediction for the frame (Phase 3 020, ADR 0023), the observed values at that stop, and a **core-computed comparison** per variable: `agrees`, `differs (predicted, observed)`, `predicted_unknown`, `not_observed`.
+- The model does not compute agreement; it receives the core's result. A divergence is a fact about the run, not a diagnosis.
+
+### 6.7 Termination and cleanup of agent-owned sessions
+
+- `debug.terminate` stops an agent-owned session: `disconnect` with `terminateDebuggee: true` only when the agent launched the debuggee, then supervisor termination of the process tree it owns after a grace period.
+- Never by process id; never a session, process or terminal the agent does not own.
+
+### 6.8 Evidence, diagnosis and reviewed changes
+
+Evidence is a typed record in the core, not prose:
+
+| Kind | Source | Carries |
+|---|---|---|
+| **Observed** | Debugger stops and values, test results, profiler samples, compiler diagnostics, process exit codes | Subsystem, resource id, stop or run generation, time, value hash |
+| **Predicted** | Sorite's deterministic prediction and static analysis | Method, language provider, revision of the source, `unknown` where it could not decide |
+| **Hypothesis** | Model output | Run, turn, and the evidence ids it cites |
+
+- A diagnosis is a structured report: a list of claims, each a hypothesis that cites evidence ids. The core resolves the citations; a claim citing no evidence, or evidence from a stale generation, is shown as unsupported.
+- The interface renders the three kinds differently (shared tokens: observed, predicted, hypothesis roles; never colour alone), and never upgrades a hypothesis because it agrees with a prediction.
+- A proposed fix is an ordinary reviewed proposal (Existing transaction engine) with the diagnosis attached. The agent cannot apply it.
+- **Verification:** after the person applies a proposal (there is no scratch copy or shadow workspace in this proposal), the agent may run approved verification tests (`tests.run`) and re-run the approved debug configuration; results are observed evidence linked to the proposal.
+
+## 7. Ownership and cleanup
+
+### 7.1 Owned resources
+
+The agent session holds a ledger of every resource it created: debug sessions (and their children), agent breakpoints, supervisor process trees, test runs, profile captures, temporary files under the agent session's own temporary folder, and language-server holds taken for its sessions (ADR 0066).
+
+### 7.2 Cleanup
+
+Cleanup runs on Draining, deterministically, idempotently and boundedly (per-step deadline, then forced termination of owned processes after a grace period):
+
+1. Refuse new agent work (already true in Draining).
+2. Remove agent breakpoints; recompute and resend affected sources' sets to agent-owned sessions only.
+3. Stop agent-owned debug sessions (children first), terminating debuggees the agent launched.
+4. Stop agent-owned test runs and profile captures through their subsystems.
+5. Release language-server holds.
+6. Delete the agent session's temporary folder.
+7. Seal the audit with the cleanup report (what was removed, what failed and why).
+
+Invariants, each with a test:
+
+- Cleanup **never** removes, disables or changes a person's breakpoint, configuration, session, run, terminal or file.
+- Cleanup **never** terminates a process not in the agent session's ledger; termination is by supervisor ownership, never by process id or name.
+- Cleanup after a crash: agent breakpoints and sessions are not persisted, so a restart has none; agent-owned processes are in supervisor-owned process groups or job objects and end with Sorite where the platform allows (recorded per platform).
+
+### 7.3 Takeover
+
+On takeover the person receives the agent's debug sessions, runs and captures as their own (owner becomes the person; the agent's rights end at once). Agent breakpoints in those sessions are kept and relabelled "from agent session N", so the program's behaviour does not change under the person's hands; the person keeps or removes them. They are still never persisted unless the person converts one to an ordinary breakpoint.
+
+## 8. Broader IDE orchestration
+
+The same session model applies to other subsystems. Each row reuses that subsystem's existing commands, plans and providers; each action class is a separate charter opt-in.
+
+| Subsystem | Agent reads (queries, under sharing) | Agent actions under a charter | Excluded or separately gated | Depends on |
+|---|---|---|---|---|
+| Testing | Discovered tests, results, failures, durations | Run approved test configurations or discovered tests within them; cancel own runs | Free-form test arguments; editing test configurations except by proposal | Phase 3 026 |
+| Coverage | Coverage summary and per-file data of own and the person's runs | Run an approved configuration with coverage | Continuous testing toggles | Phase 3 027 |
+| Profiling | Profile summaries, hot paths, flame graph data | Start a bounded capture of an approved configuration launched by the agent; stop own captures | Attaching a profiler to an existing process; system-wide profilers needing elevation | Phase 3 031 to 033 |
+| Compiler listings and artifacts | Listings, disassembly, IL and bytecode views (read-only) | Produce a listing through an approved listing provider (ADR 0075) for an approved configuration's output | Running arbitrary listing tools | Phase 3 021 to 025 (done) |
+| Language intelligence | Definitions, references, hierarchies, diagnostics, inspections (Existing) | Proposals: rename, code actions, format (Existing direction, ADR 0056) | Anything that writes without review | Existing, P4-033 |
+| Version control | Status, diff, history, annotation (provider-neutral) | Proposals: staged change sets, commit messages | Commit, push, rebase, reset, checkout, stash drop, branch deletion | Existing, 036 |
+| Package management | Dependencies, versions, vulnerability information | Proposals: manifest edits | Install, update, publish, registry changes (person runs them after review) | Phase 3 028, 029 |
+| Docker Services | Inventory, state, bounded logs of permitted connections (`Runtime` sensitivity) | Start, stop and restart containers or Compose services **created by an agent-owned approved configuration** | Exec into containers; images, volumes and networks removal; registry login; remote endpoints (P4-039) | DS queue, ADR 0067 to 0069 |
+| Database tooling | Schema and metadata of an approved connection | None in this proposal | Query execution (even read-only) needs the database tooling approval and its own ADR | P4-028, P4-029 (gated) |
+| HTTP client | Saved request definitions and past responses (redacted) | Send a saved, approved request to a loopback target of an agent-launched configuration | Arbitrary URLs, external hosts, credential use | Phase 3 034 |
+| Terminals and tasks | Bounded output of shared terminals (Existing) | Run an approved task (Existing, ADR 0026) | Shell input, new terminals, arbitrary commands | Existing |
+
+**Commands.** Agents still cannot run arbitrary commands (`AccessClass::Command` stays denied for agents). Instead, a command registration may declare an *agent operation* descriptor: its operation class, the resource it targets, and how ownership is checked. Only commands with a descriptor are reachable from an agent session, and only those whose class is in the charter. Purely presentational commands (layout, focus, scrolling, theme) never get a descriptor. A test enumerates every descriptor against the class table.
+
+## 9. Integration with existing infrastructure
+
+| Mechanism | Use |
+|---|---|
+| Capability registry (PF-009) | Agent debugging and orchestration tools are capability entries with JSON Schemas, classes assigned by the host, budgets and origin First party |
+| Command registry | Agent operation descriptors on existing commands (section 8) |
+| Access check (ADR 0053) | New rule `AllowCharter` for `Caller::Agent` with a live agent session in the call context whose charter has the class and whose ledger owns the target |
+| Provider registry (ADR 0051) | Debug providers, test providers, listing providers unchanged; capability negotiation comes from the providers' declared capabilities |
+| Invalidations (ADR 0052) | `Invalidation::AgentSession` added; agent sessions observe `Debug`, `Tests` and others filtered by charter |
+| Proposals and review | Unchanged |
+| Run table and `AgentLimits` | Unchanged; the agent session is attached to a run |
+| Process supervisor | `Owner` gains an agent-session attribution; termination by ownership |
+| Interop seam (PF-015, F-2) | An external agent driver gets the same sessions after a real adapter ADR; all F-2 properties apply |
+| Notifications and native UI | Agent session banner, charter dialog, takeover, audit view, agent breakpoint rendering: native, fixed first-party chrome (NF queue owns views) |
+
+## 10. Performance and AI-disabled behaviour
+
+- The agent session subsystem is created lazily on the first approved charter; with AI disabled it is never created and its registry entries are not registered (the AI host registers them).
+- The breakpoint merge for agent breakpoints is a branch on an empty set when no agent session exists.
+- The ownership tag on supervisor processes and debug sessions is an enum with the person as the default; no allocation.
+- No timer, thread or poll: expiry is checked when an agent call is admitted and by the existing owner-thread clock tick used for run limits.
+- Advisory budget: zero measurable change in idle memory, thread count and typing latency with AI disabled (recorded with the PF-016 benchmark set); with an agent session active, owner-thread work per agent call within the B-2 budget (10 % / 1 ms).
+
+## 11. Non-goals
+
+- No UI automation, simulated input, screen reading or accessibility-tree driving.
+- No unrestricted command dispatch, shell, or arbitrary process start.
+- No separate AI backend, AI-only state or shadow subsystem.
+- No external AI protocol selection; no real external adapter.
+- No remote targets (ADR 0057, P4-039).
+- No automatic application of proposals, commits, pushes, installs or publishing.
+- No change for the person's own debugging.
