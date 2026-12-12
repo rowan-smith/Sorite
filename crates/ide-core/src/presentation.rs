@@ -58,6 +58,7 @@ pub const REFRESH_KINDS: &[&str] = &[
     "vcs",
     "ai",
     "extensions",
+    "tests",
 ];
 
 pub const RESERVED_IDS: &[&str] = &[
@@ -543,6 +544,9 @@ fn builtin_entries() -> Vec<Presentation> {
         view("search", "Search", Left, ws()),
         view("debug", "Run and Debug", Left, ws()),
         view("history", "Local History", Left, cap("localHistory")),
+        // Offered by a frontend once a project has a tests provider
+        // (Phase 3 026).
+        view("tests", "Tests", Left, cap("tests")),
         view("outline", "Outline", Left, Vec::new()),
         view(
             "toolchains",
@@ -574,6 +578,7 @@ fn builtin_entries() -> Vec<Presentation> {
             "search",
             "debug",
             "history",
+            "tests",
             "outline",
             "toolchains",
         ],

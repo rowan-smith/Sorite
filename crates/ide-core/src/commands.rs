@@ -135,6 +135,18 @@ pub mod ids {
     /// Compile the current Rust, C or C++ file to a listing (assembly,
     /// LLVM IR or MIR; a frontend picks the kind and profile; Phase 3 024).
     pub const SHOW_LISTING: &str = "artifact.showListing";
+    /// Run every test of every project with a tests provider (Phase 3 026).
+    pub const TEST_RUN_ALL: &str = "test.runAll";
+    /// Run again the tests whose latest result failed or errored.
+    pub const TEST_RERUN_FAILED: &str = "test.rerunFailed";
+    /// Ask each project's test tool for its tests.
+    pub const TEST_DISCOVER: &str = "test.discover";
+    /// Cancel every running test run.
+    pub const TEST_CANCEL: &str = "test.cancel";
+    /// Run the test or suite declared at the cursor.
+    pub const TEST_RUN_AT_CURSOR: &str = "test.runAtCursor";
+    /// Debug the test or suite declared at the cursor.
+    pub const TEST_DEBUG_AT_CURSOR: &str = "test.debugAtCursor";
 }
 
 /// Who registered a command.
@@ -410,6 +422,7 @@ fn builtin_category(id: &str) -> &'static str {
         "workspace" => "Workspace",
         "extensions" => "Extensions",
         "artifact" => "View",
+        "test" => "Run",
         _ => "Other",
     }
 }
@@ -496,8 +509,21 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::RUN_RERUN,
         // Runs the compiler.
         ids::SHOW_LISTING,
+        // Run the workspace's test tools.
+        ids::TEST_RUN_ALL,
+        ids::TEST_RERUN_FAILED,
+        ids::TEST_DISCOVER,
+        ids::TEST_RUN_AT_CURSOR,
+        ids::TEST_DEBUG_AT_CURSOR,
     ];
-    if editor.contains(&id) || id == ids::SHOW_LISTING {
+    if editor.contains(&id)
+        || [
+            ids::SHOW_LISTING,
+            ids::TEST_RUN_AT_CURSOR,
+            ids::TEST_DEBUG_AT_CURSOR,
+        ]
+        .contains(&id)
+    {
         meta.when.push(C::Editor);
     }
     if workspace.contains(&id) || trusted.contains(&id) {
@@ -537,6 +563,8 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::EXPLAIN_SELECTION,
         ids::AI_EDIT_SELECTION,
         ids::SHOW_LISTING,
+        ids::TEST_RUN_AT_CURSOR,
+        ids::TEST_DEBUG_AT_CURSOR,
     ]
     .contains(&id)
     {
@@ -577,7 +605,10 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::RUN_TASK | ids::BUILD_TASK | ids::TEST_TASK | ids::RUN_SELECTED => Some("play"),
         ids::DEBUG_START | ids::DEBUG_SELECTED => Some("debug"),
         ids::DEBUG_STOP | ids::DEBUG_STOP_ALL | ids::RUN_STOP => Some("stop"),
-        ids::RUN_RERUN => Some("refresh"),
+        ids::RUN_RERUN | ids::TEST_RERUN_FAILED => Some("refresh"),
+        ids::TEST_RUN_ALL | ids::TEST_RUN_AT_CURSOR => Some("play"),
+        ids::TEST_DEBUG_AT_CURSOR => Some("debug"),
+        ids::TEST_CANCEL => Some("stop"),
         ids::EDIT_CONFIGURATIONS => Some("settings"),
         ids::NEW_TERMINAL => Some("terminal"),
         _ if id.starts_with("ai.") => Some("sparkle"),
@@ -594,6 +625,11 @@ fn builtin_meta(id: &str) -> CommandMeta {
             vec!["sorite.language.tasks"]
         }
         ids::DEBUG_START | ids::DEBUG_SELECTED => vec!["sorite.language.debug"],
+        ids::TEST_RUN_ALL
+        | ids::TEST_RERUN_FAILED
+        | ids::TEST_DISCOVER
+        | ids::TEST_RUN_AT_CURSOR
+        | ids::TEST_DEBUG_AT_CURSOR => vec!["sorite.language.tests"],
         ids::GOTO_DEFINITION
         | ids::FIND_REFERENCES
         | ids::GOTO_IMPLEMENTATIONS
@@ -712,6 +748,12 @@ impl CommandRegistry {
             (ids::COMPARE_ARTIFACTS, "Compare Artifacts…"),
             (ids::CANCEL_ARTIFACTS, "Cancel Artifact Inspection"),
             (ids::SHOW_LISTING, "Show Compiler Listing…"),
+            (ids::TEST_RUN_ALL, "Run All Tests"),
+            (ids::TEST_RERUN_FAILED, "Rerun Failed Tests"),
+            (ids::TEST_DISCOVER, "Discover Tests"),
+            (ids::TEST_CANCEL, "Cancel Test Runs"),
+            (ids::TEST_RUN_AT_CURSOR, "Run Test at Cursor"),
+            (ids::TEST_DEBUG_AT_CURSOR, "Debug Test at Cursor"),
             (ids::FOCUS_EDITOR, "Focus Editor"),
             (ids::EXPLAIN_SELECTION, "AI: Explain Selection"),
             (ids::AI_CHAT, "AI: Toggle Chat"),
