@@ -22,8 +22,8 @@
       "status": "partial",
       "summary": "Toolchain channel from rust-toolchain(.toml); each package's edition and rust-version shown (workspace inheritance resolved), not checked against the toolchain.",
       "evidence": [
-        "test:crates/ide-lang-rust/src/providers.rs::toolchain_selection_is_read_not_run",
-        "test:crates/ide-lang-rust/src/providers.rs::package_facts_features_and_their_tasks",
+        "test:extensions/languages/rust/src/providers.rs::toolchain_selection_is_read_not_run",
+        "test:extensions/languages/rust/src/providers.rs::package_facts_features_and_their_tasks",
         "test:crates/ide-core/tests/rust_real.rs::features_examples_and_package_facts_from_the_manifest"
       ]
     },
@@ -53,7 +53,7 @@
       "summary": "Static Cargo discovery of members, targets, features, editions and build scripts; examples run; cargo metadata deliberately not run.",
       "evidence": [
         "test:crates/ide-core/tests/rust_real.rs::cargo_workspace_is_discovered_statically_with_its_targets",
-        "test:crates/ide-lang-rust/src/providers.rs::members_group_packages_and_targets_follow_cargo_conventions",
+        "test:extensions/languages/rust/src/providers.rs::members_group_packages_and_targets_follow_cargo_conventions",
         "test:crates/ide-core/tests/rust_real.rs::features_examples_and_package_facts_from_the_manifest",
         "doc:docs/docs/roadmap/phase-3-validation.md#017--rust-net-and-python-integration-improvements"
       ],
