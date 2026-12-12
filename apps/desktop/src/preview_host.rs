@@ -1,0 +1,327 @@
+//! `PreviewHost`: one isolated preview host process (ADR 0044 section 5).
+//!
+//! The arrangement is hidden here. On every platform the preview runs in
+//! a separate host process (`axiom-preview-host`) that owns the WebView;
+//! the workbench never loads a browser engine. On X11 the host's window is
+//! placed inside the workbench window; elsewhere it is a window of its own
+//! beside the workbench (the accepted fallback).
+//!
+//! Life: started when a preview is first shown; ended when it closes or
+//! has been hidden for [`Timing::HIDDEN`]; never kept warm. While shown,
+//! the host is pinged every [`Timing::PING_EVERY`] and is ended as hung if
+//! it does not answer within [`Timing::PONG`]. A host that exits unasked,
+//! or breaks the channel's rules, is ended and reported; the view offers a
+//! reload. Nothing runs while the preview is hidden except one timer
+//! waiting for the hidden limit; nothing runs at all without a preview.
+
+use std::io::{BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use ide_preview_channel::{
+    FromHost, Limits, Outbox, RateLimit, Sandbox, Timing, ToHost, Violation, accept_hello,
+    read_line,
+};
+use ide_process::{EnvPolicy, Input, OutputMode, Owner, ProcessHandle, ProcessSpec, Supervisor};
+
+/// The host program's name, beside the workbench's own executable.
+pub(crate) const HOST_PROGRAM: &str = "axiom-preview-host";
+
+/// Overrides where the host program is (tests use a fake host).
+pub(crate) const HOST_ENV: &str = "AXIOM_PREVIEW_HOST";
+
+/// What happened to a host, delivered to the view.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum HostEvent {
+    Greeted(Sandbox),
+    Message(FromHost),
+    /// The host ended without being asked: why, in words.
+    Ended(String),
+}
+
+/// What the supervising thread shares with the workbench.
+#[derive(Default)]
+struct Shared {
+    outbox: Outbox,
+    /// The workbench asked the host to end.
+    ending: bool,
+    /// The last ping sent and not yet answered.
+    ping: Option<(u64, Instant)>,
+    /// Whether the preview is shown (pings run only then).
+    shown: bool,
+    /// When the preview was hidden.
+    hidden_since: Option<Instant>,
+}
+
+pub(crate) struct PreviewHost {
+    shared: Arc<(Mutex<Shared>, Condvar)>,
+    events: Receiver<HostEvent>,
+    handle: Arc<ProcessHandle>,
+}
+
+fn lock(m: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
+    m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// Where the host program is: the override, else beside this executable.
+pub(crate) fn host_program() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os(HOST_ENV) {
+        return Some(PathBuf::from(path));
+    }
+    let exe = std::env::current_exe().ok()?;
+    let name = format!("{HOST_PROGRAM}{}", std::env::consts::EXE_SUFFIX);
+    let path = exe.with_file_name(name);
+    path.exists().then_some(path)
+}
+
+impl PreviewHost {
+    /// Start a host. Never blocks on it: the greeting arrives as an event.
+    /// `wake` is called from a background thread whenever an event waits.
+    pub(crate) fn start(
+        supervisor: &Supervisor,
+        program: &Path,
+        args: &[String],
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> Result<Self, String> {
+        let owner = Owner {
+            workspace: PathBuf::new(),
+            provider: "sorite.preview-host".into(),
+            operation: 0,
+        };
+        let mut spec = ProcessSpec::new(program, std::env::temp_dir(), owner).args(args);
+        // A window needs the display variables; secrets never reach it.
+        spec.env_policy = EnvPolicy::InheritWithoutSecrets;
+        spec.stdin = Input::Piped;
+        spec.stdout = OutputMode::Piped;
+        let waker = wake.clone();
+        let mut handle = supervisor
+            .spawn(spec, Some(waker))
+            .map_err(|e| e.to_string())?;
+        let stdin = handle.take_stdin().ok_or("the preview host has no input")?;
+        let stdout = handle
+            .take_stdout()
+            .ok_or("the preview host has no output")?;
+        let handle = Arc::new(handle);
+        let shared = Arc::new((Mutex::new(Shared::default()), Condvar::new()));
+        let (tx, events) = channel();
+        {
+            let (shared, handle, tx, wake) =
+                (shared.clone(), handle.clone(), tx.clone(), wake.clone());
+            std::thread::Builder::new()
+                .name("preview-host-out".into())
+                .spawn(move || read_host(stdout, &shared, &handle, &tx, &*wake))
+                .map_err(|e| e.to_string())?;
+        }
+        {
+            let (shared, handle) = (shared.clone(), handle.clone());
+            std::thread::Builder::new()
+                .name("preview-host-in".into())
+                .spawn(move || supervise(stdin, &shared, &handle, &tx, &*wake))
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(Self {
+            shared,
+            events,
+            handle,
+        })
+    }
+
+    /// Queue a message. Never blocks; a waiting message of the same kind
+    /// is replaced ([`Outbox`]).
+    pub(crate) fn send(&self, message: ToHost) {
+        if message.encode().is_err() {
+            // The workbench's own mistake (an oversized page): never sent.
+            return;
+        }
+        let (m, cv) = &*self.shared;
+        let mut s = lock(m);
+        if let ToHost::Visible { shown } = message {
+            s.shown = shown;
+            s.hidden_since = (!shown).then(Instant::now);
+        }
+        s.outbox.push(message);
+        cv.notify_all();
+    }
+
+    /// Events since the last call.
+    pub(crate) fn events(&self) -> Vec<HostEvent> {
+        self.events.try_iter().collect()
+    }
+
+    /// End the host: its input closes (it quits), and it is killed after
+    /// [`Timing::END`] if it has not. Does not wait.
+    pub(crate) fn end(&self) {
+        let (m, cv) = &*self.shared;
+        lock(m).ending = true;
+        cv.notify_all();
+        self.handle.terminate(Timing::END);
+    }
+}
+
+impl Drop for PreviewHost {
+    fn drop(&mut self) {
+        self.end();
+    }
+}
+
+/// Read the host's messages: the greeting first, then only listed
+/// messages, within the rate limit. Anything else ends the host.
+fn read_host(
+    stdout: std::process::ChildStdout,
+    shared: &(Mutex<Shared>, Condvar),
+    handle: &ProcessHandle,
+    tx: &Sender<HostEvent>,
+    wake: &(dyn Fn() + Send + Sync),
+) {
+    let mut input = BufReader::new(stdout);
+    let mut greeted = false;
+    let mut limit = RateLimit::new(Instant::now());
+    let ended = loop {
+        let message = match read_line(&mut input, Limits::MAX_FROM_HOST_LINE) {
+            Ok(Some(line)) => FromHost::decode(&line),
+            Ok(None) => break None,
+            Err(e) => Err(e),
+        };
+        let checked = message.and_then(|m| {
+            limit.take(Instant::now())?;
+            if greeted {
+                Ok(HostEvent::Message(m))
+            } else {
+                greeted = true;
+                accept_hello(&m).map(|s| HostEvent::Greeted(s.clone()))
+            }
+        });
+        match checked {
+            Ok(HostEvent::Message(FromHost::Pong { n })) => {
+                let (m, _) = shared;
+                let mut s = lock(m);
+                if s.ping.is_some_and(|(sent, _)| sent == n) {
+                    s.ping = None;
+                }
+            }
+            Ok(event) => {
+                if tx.send(event).is_err() {
+                    return;
+                }
+                wake();
+            }
+            Err(violation) => break Some(violation),
+        }
+    };
+    let (m, cv) = shared;
+    let asked = lock(m).ending;
+    if asked {
+        return;
+    }
+    let why = match ended {
+        Some(violation) => {
+            handle.kill();
+            broke(&violation)
+        }
+        None => {
+            let report = handle.wait_timeout(Duration::from_secs(2));
+            match report {
+                Some(r) if r.success => "the preview host quit".to_owned(),
+                Some(r) => format!("the preview host crashed ({})", r.status),
+                None => "the preview host closed its channel".to_owned(),
+            }
+        }
+    };
+    lock(m).ending = true;
+    cv.notify_all();
+    let _ = tx.send(HostEvent::Ended(why));
+    wake();
+}
+
+fn broke(violation: &Violation) -> String {
+    format!("the preview host broke the channel's rules: {violation}")
+}
+
+/// Write queued messages, ping while shown, and end the host when it
+/// hangs or stays hidden too long. Waits on a condition variable: no work
+/// while nothing is queued, except the timers that are due.
+fn supervise(
+    mut stdin: std::process::ChildStdin,
+    shared: &(Mutex<Shared>, Condvar),
+    handle: &ProcessHandle,
+    tx: &Sender<HostEvent>,
+    wake: &(dyn Fn() + Send + Sync),
+) {
+    let (m, cv) = shared;
+    let mut next_ping = Instant::now() + Timing::PING_EVERY;
+    let mut pings = 0;
+    loop {
+        let mut s = lock(m);
+        if s.ending {
+            return;
+        }
+        let now = Instant::now();
+        // Timers that are due.
+        let hung = s
+            .ping
+            .is_some_and(|(_, at)| now.duration_since(at) > Timing::PONG);
+        let hidden_too_long = s
+            .hidden_since
+            .is_some_and(|at| now.duration_since(at) > Timing::HIDDEN);
+        if hung || hidden_too_long {
+            s.ending = true;
+            drop(s);
+            if hung {
+                handle.kill();
+                let _ = tx.send(HostEvent::Ended(
+                    "the preview host stopped responding".into(),
+                ));
+            } else {
+                handle.terminate(Timing::END);
+                let _ = tx.send(HostEvent::Ended(HIDDEN_END.into()));
+            }
+            wake();
+            return;
+        }
+        if s.shown && s.ping.is_none() && now >= next_ping {
+            pings += 1;
+            s.ping = Some((pings, now));
+            s.outbox.push(ToHost::Ping { n: pings });
+            next_ping = now + Timing::PING_EVERY;
+        }
+        let Some(message) = s.outbox.pop() else {
+            // Sleep until the next timer, or until woken.
+            let until = [
+                s.shown.then_some(if s.ping.is_some() {
+                    now + Timing::PONG
+                } else {
+                    next_ping
+                }),
+                s.ping.map(|(_, at)| at + Timing::PONG),
+                s.hidden_since.map(|at| at + Timing::HIDDEN),
+            ]
+            .into_iter()
+            .flatten()
+            .min();
+            match until {
+                Some(at) => drop(cv.wait_timeout(
+                    s,
+                    at.saturating_duration_since(now) + Duration::from_millis(1),
+                )),
+                None => drop(cv.wait(s)),
+            }
+            continue;
+        };
+        drop(s);
+        let Ok(line) = message.encode() else { continue };
+        if stdin
+            .write_all(line.as_bytes())
+            .and_then(|()| stdin.flush())
+            .is_err()
+        {
+            // The reader reports why the host is gone.
+            return;
+        }
+    }
+}
+
+/// Why a host ended after being hidden: not a failure, the view starts a
+/// new one when shown again.
+pub(crate) const HIDDEN_END: &str = "hidden";

@@ -167,6 +167,13 @@ pub const SHELL_COMMANDS: &[(&str, &str, &str, &[CommandContext])] = {
             &[],
         ),
         ("vcs.branches", "Branches…", "Version Control", &[Workspace]),
+        // NF-021: the Markdown preview, a tab beside the document.
+        (
+            "markdown.preview",
+            "Open Markdown Preview",
+            "View",
+            &[Editor],
+        ),
         // NF-019: history and line annotations.
         (
             "vcs.history",
@@ -343,27 +350,29 @@ pub enum TabKey {
     Comparison(u64),
     /// A version control history view (the core's view id).
     History(u64),
+    /// The Markdown preview of a document (NF-021).
+    Preview(DocumentId),
 }
 
 impl TabKey {
     pub fn document(self) -> Option<DocumentId> {
         match self {
             Self::Document(doc) => Some(doc),
-            Self::Artifact(_) | Self::Comparison(_) | Self::History(_) => None,
+            Self::Artifact(_) | Self::Comparison(_) | Self::History(_) | Self::Preview(_) => None,
         }
     }
 
     pub fn artifact(self) -> Option<ArtifactId> {
         match self {
             Self::Artifact(id) => Some(id),
-            Self::Document(_) | Self::Comparison(_) | Self::History(_) => None,
+            Self::Document(_) | Self::Comparison(_) | Self::History(_) | Self::Preview(_) => None,
         }
     }
 
     pub fn comparison(self) -> Option<u64> {
         match self {
             Self::Comparison(id) => Some(id),
-            Self::Document(_) | Self::Artifact(_) | Self::History(_) => None,
+            Self::Document(_) | Self::Artifact(_) | Self::History(_) | Self::Preview(_) => None,
         }
     }
 }

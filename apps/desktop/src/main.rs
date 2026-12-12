@@ -16,6 +16,7 @@ mod icons;
 mod labels;
 mod macos_menu;
 mod present;
+mod preview_host;
 mod problems_ui;
 mod references_ui;
 mod renderer;

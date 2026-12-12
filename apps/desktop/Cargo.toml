@@ -24,6 +24,12 @@ ide-ai.workspace = true
 ide-editor-view.workspace = true
 ide-workbench.workspace = true
 ide-vcs.workspace = true
+# The preview host (NF-021): the channel, and supervised processes for the host.
+ide-preview-channel.workspace = true
+ide-process.workspace = true
+# The workbench window's X11 id, to place a preview inside it (already in
+# the tree through eframe and winit).
+raw-window-handle = "0.6"
 eframe.workspace = true
 rfd.workspace = true
 log.workspace = true

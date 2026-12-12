@@ -178,11 +178,12 @@ impl AxiomApp {
 
     /// Transient notifications above the status bar's right end.
     pub(crate) fn transient_notifications(&mut self, ctx: &egui::Context) {
+        self.previews.toasts = None;
         if self.toasts.is_empty() {
             return;
         }
         let mut chosen = None;
-        egui::Area::new(egui::Id::unique("sorite-transient-notifications"))
+        let shown = egui::Area::new(egui::Id::unique("sorite-transient-notifications"))
             .anchor(egui::Align2::RIGHT_BOTTOM, {
                 let t = style::tokens(ctx);
                 -egui::vec2(t.spacing.l, t.sizes.status_bar + t.spacing.l)
@@ -211,6 +212,8 @@ impl AxiomApp {
                     });
                 }
             });
+        // A preview's window would cover them: previews keep clear.
+        self.previews.toasts = Some(shown.response.rect);
         match chosen {
             // Dismissing a transient notification hides it; it stays in
             // the centre.

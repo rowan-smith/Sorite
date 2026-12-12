@@ -8,7 +8,10 @@
 //!
 //! Ported from the WebView workbench's `markdownPreviewModel.ts`.
 
+use ide_core::theme::{Rgba, ThemeVariant};
 use ide_preview_channel::{FromHost, Sandbox, Target, ToHost, page::Theme};
+
+use super::tokens::{Tokens, over};
 
 /// The source offsets of a preview's blocks, ascending, from their
 /// `data-src` attributes.
@@ -114,6 +117,29 @@ pub fn utf16_to_chars(text: &str, units: usize) -> usize {
     chars
 }
 
+fn hex(c: Rgba) -> String {
+    let [r, g, b, _] = c.0;
+    format!("#{r:02x}{g:02x}{b:02x}")
+}
+
+/// The page's theme from the workbench's tokens, so a preview follows
+/// light and dark and the editor's surface.
+pub fn theme(tokens: &Tokens) -> Theme {
+    let p = &tokens.palette;
+    Theme {
+        background: hex(p.editor),
+        foreground: hex(p.text),
+        muted: hex(p.text_muted),
+        link: hex(p.accent),
+        code_background: hex(over(p.hover, p.editor)),
+        border: hex(over(p.border, p.editor)),
+        current: hex(over(p.selection, p.editor)),
+        // Interface points from pixels at 96 dpi.
+        font_size: (tokens.text.ui * 0.75).clamp(8.0, 48.0), // not a size: px to pt
+        dark: tokens.variant == ThemeVariant::Dark,
+    }
+}
+
 /// Where a preview is in its life.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Stage {
@@ -196,6 +222,11 @@ impl Preview {
             self.stage,
             Stage::Loading | Stage::Shown | Stage::NoDocument
         )
+    }
+
+    /// Whether this revision and theme need a new page.
+    pub fn wants(&self, revision: u64, theme: &Theme) -> bool {
+        self.accepting() && self.sent.as_ref().is_none_or(|(r, t)| *r != revision || t != theme)
     }
 
     /// The page to send for this revision of the document, if it or the
@@ -371,6 +402,25 @@ mod tests {
         assert_eq!(chars_to_utf16(text, 2), 3);
         assert_eq!(utf16_to_chars(text, 3), 2);
         assert_eq!(chars_to_utf16(text, 0), 0);
+    }
+
+    #[test]
+    fn the_page_theme_comes_from_the_tokens_in_both_variants() {
+        for (tokens, dark) in [
+            (super::super::tokens::sorite_dark(), true),
+            (super::super::tokens::sorite_light(), false),
+        ] {
+            let t = super::theme(&tokens);
+            assert_eq!(t.dark, dark);
+            let line = ToHost::Show {
+                generation: 1,
+                html: String::new(),
+                theme: t.clone(),
+                reveal: None,
+            };
+            assert!(line.encode().is_ok(), "every colour is #rrggbb: {t:?}");
+            assert_ne!(t.background, t.foreground);
+        }
     }
 
     #[test]
