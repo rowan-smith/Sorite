@@ -61,7 +61,6 @@ const HOSTS: &[(&str, &[&str])] = &[
 /// this list as the moves land.
 const LEGACY_DIRS: &[&str] = &[
     "cpp-language",
-    "javascript-language",
     "rainbow-brackets",
     "rainbow-indents",
 ];
@@ -214,7 +213,6 @@ fn dependency_violations(packages: &[Package]) -> Vec<String> {
 /// Extension crates not yet moved under `/extensions` (removed from this
 /// list as the moves land).
 const LEGACY_CRATES: &[&str] = &[
-    "ide-lang-javascript",
     "ide-lang-cpp",
     "ide-editor-decorations",
 ];

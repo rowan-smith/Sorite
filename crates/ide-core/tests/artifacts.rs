@@ -1289,7 +1289,7 @@ fn a_pyc_of_another_python_version_is_refused_with_the_reason() {
 fn generated_fixture(name: &str) -> Vec<u8> {
     fs::read(
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../ide-lang-javascript/tests/fixtures/generated")
+            .join("../../extensions/languages/javascript/tests/fixtures/generated")
             .join(name),
     )
     .unwrap()

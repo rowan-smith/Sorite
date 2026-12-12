@@ -14,7 +14,7 @@ members = [
     "extensions/languages/python",
     "crates/ide-lang-cpp",
     "extensions/languages/java",
-    "crates/ide-lang-javascript",
+    "extensions/languages/javascript",
     "crates/ide-languages",
     "crates/ide-extensions",
     "crates/ide-ai",
@@ -41,7 +41,7 @@ default-members = [
     "extensions/languages/python",
     "crates/ide-lang-cpp",
     "extensions/languages/java",
-    "crates/ide-lang-javascript",
+    "extensions/languages/javascript",
     "crates/ide-languages",
     "crates/ide-extensions",
     "crates/ide-ai",
@@ -74,7 +74,7 @@ ide-lang-dotnet = { path = "extensions/languages/dotnet" }
 ide-lang-python = { path = "extensions/languages/python" }
 ide-lang-cpp = { path = "crates/ide-lang-cpp" }
 ide-lang-java = { path = "extensions/languages/java" }
-ide-lang-javascript = { path = "crates/ide-lang-javascript" }
+ide-lang-javascript = { path = "extensions/languages/javascript" }
 ide-text = { path = "crates/ide-text" }
 ide-process = { path = "crates/ide-process" }
 ide-private-file = { path = "crates/ide-private-file" }
