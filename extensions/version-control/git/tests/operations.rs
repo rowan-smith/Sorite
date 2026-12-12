@@ -15,11 +15,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use common::{ctx, git, temp, write};
-use ide_vcs::git::{GitProvider, GlobalExcludes};
 use ide_vcs::{
     Consent, OperationContext, OperationOutcome, OperationRequest, Repository, Target, VcsError,
     VcsProvider,
 };
+use ide_vcs_git::{GitProvider, GlobalExcludes};
 
 struct Fixture {
     _t: tempfile::TempDir,
@@ -69,7 +69,7 @@ fn fixture() -> Fixture {
 
 impl Fixture {
     fn repo(&self) -> Repository {
-        ide_vcs::git::probe(&self.ws).remove(0)
+        ide_vcs_git::probe(&self.ws).remove(0)
     }
 
     fn run(&self, request: OperationRequest) -> Result<OperationOutcome, VcsError> {

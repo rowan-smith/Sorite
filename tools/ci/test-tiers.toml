@@ -27,7 +27,7 @@ ide-terminal = ["pty"]
 ide-text = ["multi_cursor"]
 ide-toolchains = ["discovery", "path_lookups"]
 ide-workbench = ["boundary", "change_marks", "debugger", "design_tokens", "editing", "explorer", "extensions_view", "files", "keyboard_reference", "project_views", "run_configurations", "search_problems", "semantics", "terminal_tasks", "ui_inventory", "workbench_model", "workspace_boundary"]
-ide-vcs = ["conflicts", "git", "history", "modules", "operations", "staging", "synthetic"]
+ide-vcs-git = ["conflicts", "git", "history", "modules", "operations", "staging", "synthetic"]
 
 [deep]
 # generated_real, native_real, rust_real, dotnet_real, python_real, java_real, javascript_real, cpp_real, jvm_real, debug_real, bytecode_real, tests_real,

@@ -9,8 +9,8 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Instant;
 
-use ide_vcs::git::{GitProvider, GlobalExcludes};
 use ide_vcs::{Cancel, StatusContext, VcsProvider};
+use ide_vcs_git::{GitProvider, GlobalExcludes};
 
 fn git(dir: &Path, args: &[&str]) {
     let ok = Command::new("git")
@@ -67,7 +67,7 @@ fn main() {
         std::fs::write(p, format!("changed {i}\n")).unwrap();
     }
     let provider = GitProvider::discovered(GlobalExcludes::None);
-    let repo = ide_vcs::git::probe(&ws).remove(0);
+    let repo = ide_vcs_git::probe(&ws).remove(0);
     let ctx = StatusContext {
         supervisor: ide_process::Supervisor::new(),
         workspace: ws.clone(),

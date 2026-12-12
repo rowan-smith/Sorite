@@ -140,8 +140,8 @@ pub const BUNDLED_EXTENSIONS: &[&str] = &[
     include_str!("../../../extensions/languages/java/extension.toml"),
     include_str!("../../../extensions/languages/javascript/extension.toml"),
     include_str!("../../../extensions/languages/cpp/extension.toml"),
-    include_str!("../../../extensions/rainbow-brackets/extension.toml"),
-    include_str!("../../../extensions/rainbow-indents/extension.toml"),
+    include_str!("../../../extensions/editor/rainbow/brackets/extension.toml"),
+    include_str!("../../../extensions/editor/rainbow/indents/extension.toml"),
 ];
 
 /// Longest key chord text [`Ide::set_keybinding`] accepts.
@@ -717,7 +717,7 @@ impl Ide {
         let waker: Arc<dyn Fn() + Send + Sync> = Arc::from(options.waker);
         let manager_waker = Arc::clone(&waker);
         let git_provider = match options.git.clone() {
-            Some(git) => ide_vcs::git::GitProvider::new(Some(git), options.global_excludes.clone()),
+            Some(git) => ide_vcs_git::GitProvider::new(Some(git), options.global_excludes.clone()),
             // Through the toolchain service's Git probes (a quick discovery
             // that runs nothing), the first time version control needs Git:
             // not at session creation (R-23).
@@ -727,8 +727,8 @@ impl Ide {
                     .clone()
                     .unwrap_or_else(ide_toolchains::Host::current);
                 let overrides = toolchains::user_overrides(&settings, &saved_overrides);
-                ide_vcs::git::GitProvider::lazy(
-                    move || ide_vcs::git::command::find_git(&host, &overrides),
+                ide_vcs_git::GitProvider::lazy(
+                    move || ide_vcs_git::command::find_git(&host, &overrides),
                     options.global_excludes.clone(),
                 )
             }
