@@ -62,6 +62,19 @@ impl Changes {
         &self.marks
     }
 
+    /// The change on `line` with the base's lines it replaced and the
+    /// base's name (`Index (staged)`), for the inline preview.
+    pub fn preview(&self, line: usize) -> Option<ChangePreview> {
+        let i = self.marks.partition_point(|m| m.lines.end <= line);
+        let mark = self.marks.get(i).filter(|m| m.lines.start <= line)?;
+        let seen = self.seen.as_ref()?;
+        Some(ChangePreview {
+            mark: mark.clone(),
+            base: seen.base_lines.get(i).cloned().unwrap_or_default(),
+            base_label: seen.base_label.clone(),
+        })
+    }
+
     /// The first line of the next change after `line` (or the previous
     /// one before it), wrapping at the ends (`gotoChange`).
     pub fn step(&self, line: usize, forward: bool) -> Option<usize> {
@@ -164,6 +177,72 @@ impl Changes {
     }
 }
 
+/// A change with what it replaced.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangePreview {
+    pub mark: ChangeMark,
+    /// The base's lines the change replaced (none for added lines).
+    pub base: Vec<String>,
+    pub base_label: String,
+}
+
+impl ChangePreview {
+    /// "Index (staged): 2 lines" / "Added lines: not in Index (staged)".
+    pub fn title(&self) -> String {
+        match self.mark.kind {
+            ChangeKind::Added => format!("Added lines: not in {}", self.base_label),
+            _ => {
+                let n = self.base.len();
+                format!(
+                    "{}: {n} line{}",
+                    self.base_label,
+                    if n == 1 { "" } else { "s" }
+                )
+            }
+        }
+    }
+}
+
+/// The edit that puts the base's lines back in place of `mark` in `text`
+/// (`revertSpec`): the char range to replace and its new text. Deleted
+/// lines come back below the marked line (above the first line when the
+/// mark says so); added lines go with one line break.
+pub fn revert_edit(text: &str, mark: &ChangeMark, base: &[String]) -> (Range<usize>, String) {
+    // Char offsets of each line's start and end (without its break).
+    let mut starts = vec![0];
+    let mut ends = Vec::new();
+    let mut at = 0;
+    for c in text.chars() {
+        if c == '\n' {
+            ends.push(at);
+            starts.push(at + 1);
+        }
+        at += 1;
+    }
+    ends.push(at);
+    let lines = starts.len();
+    let base_text = base.join("\n");
+    let first = mark.lines.start.min(lines - 1);
+    match mark.kind {
+        ChangeKind::Deleted if mark.above => (0..0, format!("{base_text}\n")),
+        ChangeKind::Deleted => (ends[first]..ends[first], format!("\n{base_text}")),
+        ChangeKind::Added => {
+            let last = mark.lines.end.saturating_sub(1).clamp(first, lines - 1);
+            if last + 1 < lines {
+                (starts[first]..starts[last + 1], String::new())
+            } else if first > 0 {
+                (ends[first - 1]..ends[last], String::new())
+            } else {
+                (starts[first]..ends[last], String::new())
+            }
+        }
+        ChangeKind::Modified => {
+            let last = mark.lines.end.saturating_sub(1).clamp(first, lines - 1);
+            (starts[first]..ends[last], base_text)
+        }
+    }
+}
+
 /// [`Changes::step`] over `marks` (sorted by line).
 pub fn step_mark(marks: &[ChangeMark], line: usize, forward: bool) -> Option<usize> {
     let starts = marks.iter().map(|m| m.lines.start);
@@ -207,5 +286,47 @@ mod step_tests {
         assert_eq!(step_mark(&marks, 13, false), Some(7), "not its own change");
         assert_eq!(step_mark(&marks, 1, false), Some(12), "wraps");
         assert_eq!(step_mark(&[], 3, true), None);
+    }
+
+    /// `diff.test.ts`: a change goes back to the base's lines.
+    #[test]
+    fn reverts_a_change_to_the_bases_lines() {
+        let apply = |text: &str, kind, lines: Range<usize>, above, base: &[&str]| {
+            let mark = ChangeMark { lines, kind, above };
+            let base: Vec<String> = base.iter().map(|s| (*s).to_owned()).collect();
+            let (range, insert) = revert_edit(text, &mark, &base);
+            let chars: Vec<char> = text.chars().collect();
+            let mut out: String = chars[..range.start].iter().collect();
+            out.push_str(&insert);
+            out.extend(&chars[range.end..]);
+            out
+        };
+        let doc = "one\nTWO\nnew\nfour\n";
+        // Base: one, two, four. Line 1 modified, line 2 added.
+        assert_eq!(
+            apply(doc, ChangeKind::Modified, 1..2, false, &["two"]),
+            "one\ntwo\nnew\nfour\n"
+        );
+        assert_eq!(
+            apply(doc, ChangeKind::Added, 2..3, false, &[]),
+            "one\nTWO\nfour\n"
+        );
+        // Deleted lines come back below the marked line, or at the top.
+        assert_eq!(
+            apply(
+                "one\nfour\n",
+                ChangeKind::Deleted,
+                0..1,
+                false,
+                &["two", "three"]
+            ),
+            "one\ntwo\nthree\nfour\n"
+        );
+        assert_eq!(
+            apply("b\n", ChangeKind::Deleted, 0..1, true, &["a"]),
+            "a\nb\n"
+        );
+        // An added last line without a newline after it.
+        assert_eq!(apply("a\nb", ChangeKind::Added, 1..2, false, &[]), "a");
     }
 }

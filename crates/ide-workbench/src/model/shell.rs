@@ -277,6 +277,7 @@ pub const EDITOR_CONTEXT: &[&str] = &[
     "edit.paste",
     "vcs.annotate",
     "vcs.fileHistory",
+    "vcs.revertChange",
 ];
 
 pub fn register_commands(ide: &mut Ide) -> Vec<RegisterError> {
