@@ -1,6 +1,6 @@
 [package]
 name = "ide-vcs"
-description = "Provider-neutral version control: provider contract, repository registry and ownership, status model, and the Git provider. UI-free."
+description = "Provider-neutral version control: provider contract, repository registry and ownership, status model, diff, history and merge models. UI-free; Git is the ide-vcs-git extension crate."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,13 +11,7 @@ publish.workspace = true
 [dependencies]
 ide-contracts.workspace = true
 ide-process.workspace = true
-ide-toolchains.workspace = true
-ignore.workspace = true
-dirs.workspace = true
 thiserror.workspace = true
-log.workspace = true
-# Interactive rebase plans are written to a private temporary folder.
-tempfile.workspace = true
 
 [lints]
 workspace = true

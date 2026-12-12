@@ -46,7 +46,7 @@ pub fn write(path: &Path, text: &str) {
 /// A canonical temporary folder.
 pub fn temp() -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
-    let base = ide_vcs::git::canonicalize(dir.path()).unwrap();
+    let base = ide_vcs_git::canonicalize(dir.path()).unwrap();
     (dir, base)
 }
 

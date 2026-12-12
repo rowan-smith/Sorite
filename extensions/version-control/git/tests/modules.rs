@@ -12,11 +12,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use common::{ctx, git, temp, write};
-use ide_vcs::git::{GitProvider, GlobalExcludes};
 use ide_vcs::{
     Change, ChangeRequest, Consent, OperationContext, OperationOutcome, OperationRequest,
     Repository, Target, VcsError, VcsProvider,
 };
+use ide_vcs_git::{GitProvider, GlobalExcludes};
 
 fn local_config(dir: &Path) {
     for (k, v) in [
@@ -46,7 +46,7 @@ fn provider() -> GitProvider {
 }
 
 fn repo_at(dir: &Path) -> Repository {
-    ide_vcs::git::probe(dir)
+    ide_vcs_git::probe(dir)
         .into_iter()
         .find(|r| r.root == dir)
         .unwrap()
@@ -131,7 +131,7 @@ fn submodules_are_inspected_and_updated_only_when_asked() {
     let n = nested();
     let p = provider();
     // Discovery only reads files: the submodule is declared, not set up.
-    let found = ide_vcs::git::probe(&n.clone);
+    let found = ide_vcs_git::probe(&n.clone);
     let lib = found
         .iter()
         .find(|r| r.root == n.clone.join("lib"))

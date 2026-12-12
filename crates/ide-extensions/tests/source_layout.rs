@@ -59,10 +59,7 @@ const HOSTS: &[(&str, &[&str])] = &[
 
 /// Top-level folders of `/extensions` from before ADR 0078, removed from
 /// this list as the moves land.
-const LEGACY_DIRS: &[&str] = &[
-    "rainbow-brackets",
-    "rainbow-indents",
-];
+const LEGACY_DIRS: &[&str] = &[];
 
 #[derive(Debug, Clone)]
 struct Package {
@@ -211,9 +208,7 @@ fn dependency_violations(packages: &[Package]) -> Vec<String> {
 
 /// Extension crates not yet moved under `/extensions` (removed from this
 /// list as the moves land).
-const LEGACY_CRATES: &[&str] = &[
-    "ide-editor-decorations",
-];
+const LEGACY_CRATES: &[&str] = &[];
 
 fn forbidden_for_extensions(dep: &str) -> bool {
     matches!(
