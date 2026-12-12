@@ -67,7 +67,6 @@ const LEGACY_DIRS: &[&str] = &[
     "python-language",
     "rainbow-brackets",
     "rainbow-indents",
-    "rust-language",
 ];
 
 #[derive(Debug, Clone)]
@@ -218,7 +217,6 @@ fn dependency_violations(packages: &[Package]) -> Vec<String> {
 /// Extension crates not yet moved under `/extensions` (removed from this
 /// list as the moves land).
 const LEGACY_CRATES: &[&str] = &[
-    "ide-lang-rust",
     "ide-lang-dotnet",
     "ide-lang-python",
     "ide-lang-java",
@@ -354,7 +352,12 @@ fn seeded_breaks_are_found() {
         .collect();
     let mut packages = shared.clone();
     for name in EXTENSION_CRATES.iter().filter(|n| **n != "ide-vcs-git") {
-        packages.push(pkg(name, &format!("crates/{name}"), &[]));
+        let dir = if LEGACY_CRATES.contains(name) {
+            format!("crates/{name}")
+        } else {
+            format!("extensions/moved/{name}")
+        };
+        packages.push(pkg(name, &dir, &[]));
     }
     packages.push(pkg(
         "ide-lang-ok",
