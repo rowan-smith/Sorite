@@ -69,3 +69,7 @@ Plan and audit: /docs/docs/roadmap/extension-management.md (approved 2026-12-11 
 - Run the checks in the queue README for every affected crate, plus the docs build. Report exact commands and real outcomes; disclose anything not run.
 - Append a section for this package to /docs/docs/roadmap/extension-management-validation.md (created by EM-001).
 - Commit as `em(011): …` and delete this file and its README line in the same commit. A blocked package keeps its file with a blocker note.
+
+## Amendment 2026-12-12: agentic operation (ADRs 0076, 0077)
+
+Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-operation.md, queue /next-impl/agentic/). Disabling AI (or the AI provider kind an agent run uses) ends every agent session through AG-005 cleanup and leaves no agent subsystem, registry entry, thread or timer (the AI-disabled guarantee). Debug and test bindings stay person-owned; agent access to them is decided by ADR 0077 at AG-006 and AG-012, not here.

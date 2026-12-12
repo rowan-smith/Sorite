@@ -36,6 +36,7 @@ The Phase 3 invariants in /docs/docs/roadmap/phase-3.md still hold: authoritativ
 ## Order
 
 - 001: Phase 3 reconciliation, architecture review and dogfooding corpus (`001-phase3-reconciliation-dogfood-corpus.md`; depends: Phase 3 package 039 accepted by the owner)
+- AG Stages A and B: `../agentic/` AG-001 to AG-012 (agent sessions, ownership, access integration, cleanup; then controlled agentic debugging); checkpoints at AG-006 (architecture and access-policy decision) and AG-012 (agentic debugging accepted for normal sessions). While a checkpoint waits, P4-002 to P4-025 may continue; P4-026, P4-027, P4-033 and P4-034 wait for AG-012 unless the owner decides otherwise
 - 002: Semantic fact model: authoritative and approximate knowledge (`002-semantic-fact-model.md`; depends: P4-001)
 - 003: Persistent index store, schema versioning and corruption recovery (`003-persistent-index-store.md`; depends: P4-002)
 - 004: Indexing coordinator: scheduling, invalidation, recovery and status (`004-indexing-coordinator.md`; depends: P4-003)
@@ -76,15 +77,18 @@ The Phase 3 invariants in /docs/docs/roadmap/phase-3.md still hold: authoritativ
 - 033: Repository-aware AI: semantic context and native tools (`033-repository-aware-ai-context.md`; depends: P4-006, P4-007, P4-011, P4-016, P4-024; Phase 3 036)
 - 034: AI workflows grounded in deterministic evidence (`034-ai-workflows-evidence.md`; depends: P4-033, P4-030)
   - **Checkpoint: stop for owner review.** Database (if approved), differentiation features and AI (028–034): security review of new data flows and owner confirmation of which experimental features stay enabled.
+- AG Stage C (part): `../agentic/` AG-013, AG-014, AG-015, AG-017 (testing and coverage, profiling and listings, language intelligence and VCS and package proposals, HTTP client)
 - EM Stages B and C: `../extension-management/` EM-007 to EM-016 (first-party modularity, disable contract, scopes, diagnostics); checkpoints at EM-013 and EM-016
 - 035: Extension API maturity (`035-extension-api-maturity.md`; depends: P4-001; EM-016)
 - DS Stage A (if it did not run before 028): `../docker-services/` DS-001 to DS-006; checkpoint at DS-006
 - 036: Executable extension runtime: evaluation and isolated prototype (`036-executable-extension-runtime-evaluation.md`; depends: P4-035)
 - DS Stages B and C: `../docker-services/` DS-007 to DS-016; checkpoints at DS-010 and DS-016
+- AG-016: Docker Services orchestration (`../agentic/`; after DS-016; deferred with a blocker note otherwise)
 - 037: Toolchain and environment maturity (`037-toolchain-maturity.md`; depends: Phase 3 013A–013E; P4-008, P4-009)
 - 038: Containers, development containers and multi-service execution (`038-containers-multi-service.md`; depends: Phase 3 018; P4-037)
 - 039: Remote, SSH and WSL development: contract and assessment (`039-remote-development-assessment.md`; depends: P4-037, P4-038)
 - DS Stages D and E: `../docker-services/` DS-017 to DS-022; checkpoint at DS-022 (DS-023 waits for a runtime decision)
+- AG-018 (only if database tooling is approved and P4-029 is complete; otherwise deferred explicitly), then AG-019 final agentic checkpoint. Gated or optional AG packages unfinished here move behind P4-043 with the owner's agreement and never block P4-040 to P4-043
 - 040: Reliability, recovery and failure isolation (`040-reliability-recovery.md`; depends: P4-001 to P4-037 as delivered)
 - 041: Security and privacy review of Phase 4 (`041-security-privacy-review.md`; depends: P4-040)
 - 042: Cross-platform validation and compatibility matrix verification (`042-cross-platform-validation.md`; depends: P4-041)
@@ -94,3 +98,7 @@ The Phase 3 invariants in /docs/docs/roadmap/phase-3.md still hold: authoritativ
 ## Amendment 2026-12-11: unified UI integration
 
 Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md). Every Phase 4 package with a user-interface part carries a section of this name that says where the view lives in the unified shell. Views are built natively on the shared shell, tokens and components and follow the rules for every package in unified-ui.md. P4-003 and P4-004 make "Invalidate caches", Power Save Mode and the indexing status real; P4-007 to P4-009 supply the focused project view; P4-028 and P4-029 (still gated) supply the Database tool window.
+
+## Amendment 2026-12-12: agentic operation (ADRs 0076, 0077)
+
+Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-operation.md, queue /next-impl/agentic/). Agentic operation packages live in `../agentic/` (AG-001 to AG-019) and are taken at the points marked "AG" in the order above, lowest remaining AG file first, by the Phase 4 queue owner; commits `agentic(AG-NNN): …`. Stages A and B start after P4-001 and before P4-026, P4-027, P4-033 and P4-034. The AI debugger-control exclusion stays in force until AG-006, and agentic debugging is not available in normal sessions until AG-012. Optional or gated AG packages (AG-016, AG-018) never block approved work. AG-002's session-addressed debugger refactor may already have landed in Phase 3 with the Phase 3 queue owner's agreement; AG-001 checks.

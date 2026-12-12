@@ -100,3 +100,7 @@ Accepted by the owner at the PF-016 checkpoint (/docs/docs/roadmap/phase-3a-vali
 - regression tests demonstrate each of these properties (a stalled adapter, a flooding adapter, a late result after cancellation, typing latency while an adapter hangs).
 
 A real adapter still needs its own ADR and the owner's separate approval; no external AI protocol is selected.
+
+## Amendment 2026-12-12: agentic operation (ADRs 0076, 0077)
+
+Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-operation.md, queue /next-impl/agentic/). This package runs after AG-012. Native tools added here are capability entries reachable inside an agent session only through its charter, with caller, charter, ownership and generation propagated through nested calls; no tool may become a path around a charter (amendment 3). Index-backed context is read-only and keeps existing sharing and sensitivity rules.

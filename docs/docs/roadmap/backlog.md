@@ -215,7 +215,7 @@ Items the [Phase 3A plan](./phase-3a.md) deferred, superseded or left for a sepa
 | First real external AI agent or tool protocol adapter | Needs separate approval and its own ADR | The seam is PF-015 |
 | Remote transport and remote development | Needs separate approval | P4-039 decides the architecture; pending local edits are already settled (ADR 0057) |
 | SDK and its licence; the seven licensing questions | For the owner or counsel | [Security model](../architecture/platform/security-model.md#licensing-questions-for-the-owner-or-counsel); design objective only |
-| AI control of the debugger | Excluded for now | Owner decision 2026-12-10 |
+| AI control of the debugger | Excluded until the AG-006 access-policy decision; replacement model approved in principle 2026-12-12 ([plan](./agentic-operation.md), ADRs 0076, 0077); normal sessions only after AG-012 | Owner decisions 2026-12-10 and 2026-12-12 |
 | Migrating the remaining core subsystems to the ownership rule | Deferred | Each when next changed; P4-040 finishes |
 | Declarative view kinds beyond the first | Deferred | NF-022, P4-035 |
 | Language-service memory, persistent semantic intelligence, indexing, background resource coordination, allocation efficiency | Separate investigation, not superseded by Phase 3A | Phase 4 indexing and project-model packages; Phase 4H measurement and efficiency packages |

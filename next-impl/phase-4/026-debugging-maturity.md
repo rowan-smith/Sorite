@@ -99,3 +99,7 @@ Approved by the owner at the Phase 3 019 checkpoint. These were left out of 019 
 - **Python module launch** (`python -m <module>`) for debug and run configurations.
 - **java-debug's token handshake** (releases after 0.53.1): the host already sends the token from `{host, port, authToken}`; verify it against the first release that has it, and confirm Java debugging works again (0.53.1 listens on every interface and is refused).
 - **Platform verification** of the 019 security checks on Windows and macOS hardware: loopback-only listeners, the attach policy (`tasklist` owner on Windows, `ps` user ids on macOS) and that detaching (or ending an adapter that is attached) never ends the attached process, including Windows native debugging, where a debugger's exit can end its debuggee.
+
+## Amendment 2026-12-12: agentic operation (ADRs 0076, 0077)
+
+Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-operation.md, queue /next-impl/agentic/). This package runs after AG-012. Build on the session-addressed debugger operations, ownership tags and agent breakpoint layer (AG-002, AG-007) rather than the focused-session API; new debugger features (tracepoints, multi-process and remote attach, visualisers) declare whether agents may use them. None is agent-reachable without its own class in ADR 0077's vocabulary and the owner's approval; attach, expression and function evaluation and memory reads stay person-only. The person's debugging behaviour must not change for agent support.
