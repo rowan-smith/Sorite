@@ -4,6 +4,8 @@
 //! provider's other operations. This draws it and forwards the choices;
 //! operations open the shared operation form (plan, review, run).
 
+use std::path::Path;
+
 use eframe::egui::{self, Key, Role, WidgetInfo};
 use ide_core::Notice;
 use ide_workbench::model::icons::Icon;
@@ -63,6 +65,59 @@ impl AxiomApp {
                     Err(e) => self.notify(Notice::Warning(e)),
                 },
             }
+        }
+    }
+}
+
+impl AxiomApp {
+    /// What the explorer asks version control about `path` (NF-019).
+    pub(super) fn explorer_vcs(&mut self, path: &Path, is_dir: bool, ask: crate::explorer::VcsAsk) {
+        use crate::explorer::VcsAsk;
+        match ask {
+            VcsAsk::Changes => self.open_comparison(path, None),
+            VcsAsk::Merge => self.open_merge(path),
+            VcsAsk::WhyIgnored => {
+                let why = self.ide.vcs_explain_ignore(path, is_dir);
+                let tracked = self.ide.exclusions().status(path, is_dir).tracked;
+                let shown = |p: &Path| -> String {
+                    match self.ide.owner_root(p) {
+                        Some(w) => p
+                            .strip_prefix(w.root())
+                            .unwrap_or(p)
+                            .to_string_lossy()
+                            .into_owned(),
+                        None => p.display().to_string(),
+                    }
+                };
+                let name = shown(path);
+                let source = why.as_ref().map(|w| shown(&w.source)).unwrap_or_default();
+                let via = why
+                    .as_ref()
+                    .and_then(|w| w.via_parent.as_deref())
+                    .map(shown);
+                let text = ide_workbench::model::vcs::explain_ignore(
+                    &name,
+                    why.as_ref(),
+                    tracked,
+                    &source,
+                    via.as_deref(),
+                );
+                self.notify(Notice::Info(text));
+                if let Some(w) = why
+                    && self.ide.owner_root(&w.source).is_some()
+                {
+                    let at = ide_core::text::Utf16Position {
+                        line: w.line.saturating_sub(1) as u32,
+                        character: 0,
+                    };
+                    let events = self.ide.open_problem(&w.source, at);
+                    self.handle_ide_events(events);
+                }
+            }
+            VcsAsk::Ignore => match self.ide.vcs_propose_ignore(path, is_dir) {
+                Ok(proposal) => self.review(proposal),
+                Err(e) => self.notify(Notice::Warning(e)),
+            },
         }
     }
 }

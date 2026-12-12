@@ -1900,3 +1900,69 @@ fn the_merge_pane_takes_sides_and_marks_the_file_resolved() {
     let staged = git(&["diff", "--cached", "--name-only"]).unwrap();
     assert_eq!(String::from_utf8_lossy(&staged.stdout).trim(), "lib.rs");
 }
+
+#[test]
+fn the_explorer_says_why_a_file_is_ignored_and_results_lead_on() {
+    let ws = Workspace::new()
+        .file(".gitignore", "# logs\n*.log\n")
+        .file("a.log", "x\n")
+        .file("a.txt", "x\n");
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(args)
+            .current_dir(&ws.root)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+    };
+    if git(&["init", "-q", "-b", "main"]).is_none() {
+        eprintln!("git is not available: skipped");
+        return;
+    }
+    let mut h = opened(&ws);
+    wait_until(&mut h, "the repository", |app| {
+        app.ide.vcs_repositories().iter().any(|r| r.initialised)
+    });
+    frames(&mut h, 3);
+    h.get(by().label_contains("a.log").role(Role::TreeItem))
+        .click_secondary();
+    frames(&mut h, 3);
+    // Already ignored: the rule is explained, and Ignore is not offered.
+    assert!(
+        h.get_by_label("Ignore in Version Control")
+            .accesskit_node()
+            .is_disabled()
+    );
+    h.get_by_label("Why Is This Ignored?").click();
+    wait_until(&mut h, "the rule file", |app| {
+        app.active()
+            .and_then(|d| app.ide.document(d))
+            .is_some_and(|d| d.path.ends_with(".gitignore"))
+    });
+    frames(&mut h, 2);
+    h.get_by_label_contains("a.log is ignored by \u{201c}*.log\u{201d} in .gitignore line 2.");
+
+    // An inspection's results: a folder inside leads to its history.
+    let results = ide_workbench::model::vcs::RunResults {
+        title: "List Submodules".into(),
+        message: "1 item(s)".into(),
+        items: vec![ide_workbench::model::vcs::ResultItem {
+            label: "src".into(),
+            detail: Some("recorded abc".into()),
+            action: Some(ide_workbench::model::vcs::ItemAction::History(
+                ws.root.clone(),
+            )),
+        }],
+        more: 0,
+    };
+    h.state_mut().dialog = Some(super::super::Dialog::VcsResults(Box::new(results)));
+    frames(&mut h, 4);
+    h.get_by_label_contains("src · recorded abc");
+    h.get_by_label("Show History").click();
+    frames(&mut h, 3);
+    assert!(h.state().dialog.is_none());
+    assert!(matches!(
+        h.state().shell.active_tab(),
+        Some(TabKey::History(_))
+    ));
+}

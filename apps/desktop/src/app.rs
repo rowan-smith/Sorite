@@ -167,6 +167,8 @@ enum Dialog {
     RunConfigurations(Box<ide_workbench::model::run_configs::Editor>),
     /// An operation from the branch selector (UI-005).
     VcsOperation(Box<ide_workbench::model::vcs_form::OperationForm>),
+    /// What a finished version control operation listed or left.
+    VcsResults(Box<ide_workbench::model::vcs::RunResults>),
     /// The key map: every command's shortcut, filterable and editable.
     KeyboardShortcuts {
         filter: String,
@@ -2967,6 +2969,11 @@ impl AxiomApp {
                 next = self
                     .operation_dialog(ctx, modal, form, escape)
                     .map(Dialog::VcsOperation);
+            }
+            Dialog::VcsResults(results) => {
+                next = self
+                    .results_dialog(ctx, modal, results, escape)
+                    .map(Dialog::VcsResults);
             }
             Dialog::KeyboardShortcuts { filter } => {
                 next = self

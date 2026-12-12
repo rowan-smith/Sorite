@@ -512,6 +512,141 @@ pub fn change_groups(
     (out.into_iter().map(|(_, _, _, g)| g).collect(), more)
 }
 
+/// One line explaining an ignore decision (`explainIgnore`): `name` is
+/// the entry as the person sees it; `source` the rule file as shown
+/// (inside the workspace: relative), `via` the folder the rule matched.
+pub fn explain_ignore(
+    name: &str,
+    why: Option<&ide_vcs::IgnoreExplanation>,
+    tracked: bool,
+    source: &str,
+    via: Option<&str>,
+) -> String {
+    let Some(why) = why else {
+        return format!("{name} is not matched by any ignore rule.");
+    };
+    let rule = format!(
+        "\u{201c}{}\u{201d} in {source} line {}",
+        why.pattern, why.line
+    );
+    let via = via
+        .map(|v| format!(" (it applies to the folder {v})"))
+        .unwrap_or_default();
+    if why.negated {
+        format!("{name} is re-included by {rule}{via}.")
+    } else if tracked {
+        format!("{name} matches {rule}{via}, but it is tracked, so it is not ignored.")
+    } else {
+        format!("{name} is ignored by {rule}{via}.")
+    }
+}
+
+/// Whether the repository owning `path` lets its provider ignore paths.
+pub fn can_ignore(ide: &Ide, path: &Path) -> bool {
+    owning(ide, path).is_some_and(|r| r.capabilities.contains(&"ignore"))
+}
+
+/// The innermost repository owning `path`.
+pub fn owning(ide: &Ide, path: &Path) -> Option<VcsRepositoryView> {
+    ide.vcs_repositories()
+        .into_iter()
+        .filter(|r| path.starts_with(&r.root))
+        .max_by_key(|r| r.root.components().count())
+}
+
+/// Results of an inspection shown at most (the provider bounds them too).
+pub const MAX_RESULT_ITEMS: usize = 500;
+
+/// What a listed result leads to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ItemAction {
+    /// A folder inside the workspace (a submodule): its history.
+    History(PathBuf),
+    /// A working folder of the repository outside the workspace (a
+    /// worktree): add it as a workspace folder.
+    AddFolder { repo: PathBuf, folder: PathBuf },
+    /// A file the operation left with conflicts: the merge pane.
+    Merge(PathBuf),
+}
+
+/// One listed result of a finished operation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResultItem {
+    pub label: String,
+    pub detail: Option<String>,
+    pub action: Option<ItemAction>,
+}
+
+/// What a finished operation found (stash entries, tags, submodules,
+/// worktrees) or left (conflicts), for the results dialog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunResults {
+    pub title: String,
+    pub message: String,
+    pub items: Vec<ResultItem>,
+    /// Items past [`MAX_RESULT_ITEMS`] not shown.
+    pub more: usize,
+}
+
+/// The results of finished run `run`, when it listed or left something;
+/// `owned` says whether a path is inside the workspace.
+pub fn run_results(
+    run: &ide_core::vcs::ops::RunView,
+    owned: &dyn Fn(&Path) -> bool,
+) -> Option<RunResults> {
+    let ide_core::vcs::ops::RunState::Done(o) = &run.state else {
+        return None;
+    };
+    if o.items.is_empty() && o.conflicts.is_empty() {
+        return None;
+    }
+    let root = &run.target.path;
+    let mut items: Vec<ResultItem> = o
+        .conflicts
+        .iter()
+        .map(|p| ResultItem {
+            label: p
+                .strip_prefix(root)
+                .unwrap_or(p)
+                .to_string_lossy()
+                .into_owned(),
+            detail: Some("Conflicts to resolve".into()),
+            action: Some(ItemAction::Merge(p.clone())),
+        })
+        .collect();
+    items.extend(o.items.iter().map(|c| ResultItem {
+        label: c.label.clone(),
+        detail: c.detail.clone(),
+        action: c.path.as_ref().map(|p| {
+            if owned(p) {
+                ItemAction::History(p.clone())
+            } else {
+                ItemAction::AddFolder {
+                    repo: root.clone(),
+                    folder: p.clone(),
+                }
+            }
+        }),
+    }));
+    let more = items.len().saturating_sub(MAX_RESULT_ITEMS);
+    items.truncate(MAX_RESULT_ITEMS);
+    Some(RunResults {
+        title: run.label.clone(),
+        message: o.message.clone(),
+        items,
+        more,
+    })
+}
+
+/// The words of an item's button.
+pub fn action_words(action: &ItemAction) -> &'static str {
+    match action {
+        ItemAction::History(_) => "Show History",
+        ItemAction::AddFolder { .. } => "Add Folder to Workspace",
+        ItemAction::Merge(_) => "Open in Merge Editor",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -618,5 +753,115 @@ mod tests {
         let form = message_form(&view, &ops[0], "Fix it").unwrap();
         assert_eq!(form.values["message"], "Fix it");
         assert_eq!(form.request().operation, "t.record");
+    }
+
+    #[test]
+    fn a_finished_inspection_lists_its_folders_and_conflicts() {
+        use ide_core::vcs::ops::{RunState, RunView};
+        use ide_vcs::{Choice, OperationOutcome};
+        let mut sub = Choice::new("lib", "lib (submodule)");
+        sub.path = Some(PathBuf::from("/r/lib"));
+        let mut tree = Choice::new("wt", "../wt [topic]");
+        tree.path = Some(PathBuf::from("/elsewhere/wt"));
+        let plain = Choice::new("stash@{0}", "WIP on main");
+        let run = RunView {
+            id: 1,
+            target: OperationTarget {
+                provider: "git".into(),
+                path: PathBuf::from("/r"),
+                repository: true,
+            },
+            label: "Submodules".into(),
+            summary: String::new(),
+            state: RunState::Done(OperationOutcome {
+                message: "3 found".into(),
+                output: Vec::new(),
+                items: vec![sub, tree, plain],
+                interrupted: None,
+                conflicts: vec![PathBuf::from("/r/a.txt")],
+            }),
+        };
+        let r = run_results(&run, &|p| p.starts_with("/r")).unwrap();
+        assert_eq!(r.title, "Submodules");
+        assert_eq!(r.items.len(), 4);
+        assert_eq!(r.items[0].label, "a.txt");
+        assert_eq!(
+            r.items[0].action,
+            Some(ItemAction::Merge(PathBuf::from("/r/a.txt")))
+        );
+        assert_eq!(
+            r.items[1].action,
+            Some(ItemAction::History(PathBuf::from("/r/lib")))
+        );
+        assert_eq!(
+            r.items[2].action,
+            Some(ItemAction::AddFolder {
+                repo: PathBuf::from("/r"),
+                folder: PathBuf::from("/elsewhere/wt")
+            })
+        );
+        assert_eq!(r.items[3].action, None);
+        assert_eq!(
+            action_words(r.items[2].action.as_ref().unwrap()),
+            "Add Folder to Workspace"
+        );
+        // Nothing listed: no results dialog.
+        let quiet = RunView {
+            state: RunState::Done(OperationOutcome {
+                message: "Fetched".into(),
+                output: vec!["line".into()],
+                items: Vec::new(),
+                interrupted: None,
+                conflicts: Vec::new(),
+            }),
+            ..run
+        };
+        assert!(run_results(&quiet, &|_| true).is_none());
+    }
+
+    #[test]
+    fn explains_ignore_decisions_in_one_line() {
+        assert_eq!(
+            explain_ignore("a.log", None, false, "", None),
+            "a.log is not matched by any ignore rule."
+        );
+        let why = ide_vcs::IgnoreExplanation {
+            source: PathBuf::from("/ws/.gitignore"),
+            line: 2,
+            pattern: "*.log".into(),
+            negated: false,
+            via_parent: None,
+        };
+        assert_eq!(
+            explain_ignore("a.log", Some(&why), false, ".gitignore", None),
+            "a.log is ignored by \u{201c}*.log\u{201d} in .gitignore line 2."
+        );
+        assert!(
+            explain_ignore("a.log", Some(&why), true, ".gitignore", None)
+                .contains("tracked, so it is not ignored")
+        );
+        let keep = ide_vcs::IgnoreExplanation {
+            pattern: "!keep.log".into(),
+            negated: true,
+            ..why.clone()
+        };
+        assert!(
+            explain_ignore("keep.log", Some(&keep), false, ".gitignore", None)
+                .contains("re-included")
+        );
+        let build = ide_vcs::IgnoreExplanation {
+            pattern: "build/".into(),
+            ..why
+        };
+        assert_eq!(
+            explain_ignore(
+                "build/x",
+                Some(&build),
+                false,
+                "/home/u/.config/git/ignore",
+                Some("build")
+            ),
+            "build/x is ignored by \u{201c}build/\u{201d} in /home/u/.config/git/ignore line 2 (it applies to the folder build)."
+        );
     }
 }
