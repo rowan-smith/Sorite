@@ -963,3 +963,134 @@ test("slow", () => {{
     let one = finish(&mut ide, run, 120);
     assert_eq!((one.passed, one.failed, one.skipped), (1, 0, 0), "{one:?}");
 }
+
+// ---- C and C++ ----------------------------------------------------------------------------
+
+/// Runs one of the project's tasks to success (CTest runs need a build).
+fn build_task(ide: &mut Ide, suffix: &str) {
+    let configs = ide.task_configs();
+    let id = configs
+        .iter()
+        .find(|c| c.id.0.ends_with(&format!("#{suffix}")))
+        .unwrap_or_else(|| panic!("no task {suffix}"))
+        .id
+        .clone();
+    let run = ide.run_task(&id).unwrap();
+    wait(ide, suffix, 600, |ide| {
+        !ide.task_run(run).unwrap().state.is_active()
+    });
+    let state = ide.task_run(run).unwrap().state;
+    assert!(
+        matches!(
+            state,
+            ide_core::tasks::RunState::Exited { success: true, .. }
+        ),
+        "{suffix}: {state:?}\n{}",
+        ide.task_output(run, ide_core::languages::provider::OutputStream::Stdout)
+            .unwrap()
+    );
+}
+
+#[test]
+#[ignore = "needs CMake, a C++ compiler, GoogleTest and Catch2"]
+fn cpp_tests_through_ctest() {
+    if !have("cmake") || !have("ctest") {
+        eprintln!("cmake not found; skipped");
+        return;
+    }
+    let f = Fixture::new("shop");
+    f.write(
+        "CMakeLists.txt",
+        "cmake_minimum_required(VERSION 3.20)\nproject(shop CXX)\nset(CMAKE_CXX_STANDARD 17)\nenable_testing()\nfind_package(GTest REQUIRED)\nfind_package(Catch2 3 REQUIRED)\ninclude(GoogleTest)\ninclude(Catch)\nadd_executable(cart_test tests/cart_test.cpp)\ntarget_link_libraries(cart_test PRIVATE GTest::gtest_main)\ngtest_discover_tests(cart_test)\nadd_executable(catch_test tests/catch_test.cpp)\ntarget_link_libraries(catch_test PRIVATE Catch2::Catch2WithMain)\ncatch_discover_tests(catch_test)\nadd_test(NAME smoke COMMAND cart_test --gtest_filter=Cart.Adds)\n",
+    );
+    let flag = f.root.join("slow.flag");
+    f.write(
+        "tests/cart_test.cpp",
+        &format!(
+            r#"#include <gtest/gtest.h>
+
+#include <chrono>
+#include <filesystem>
+#include <thread>
+
+TEST(Cart, Adds) {{
+  EXPECT_EQ(2 + 2, 4);
+}}
+
+TEST(Cart, Wrong) {{
+  EXPECT_EQ(2 + 2, 5) << "two and two";
+}}
+
+TEST(Cart, Later) {{
+  GTEST_SKIP() << "later";
+}}
+
+TEST(Cart, Slow) {{
+  while (std::filesystem::exists("{}")) {{
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  }}
+}}
+"#,
+            flag.display()
+        ),
+    );
+    f.write(
+        "tests/catch_test.cpp",
+        "#include <catch2/catch_test_macros.hpp>\n\nTEST_CASE(\"adds two numbers\", \"[cart]\") {\n  REQUIRE(1 + 1 == 2);\n}\n",
+    );
+    {
+        let mut ide = f.open(true);
+        build_task(&mut ide, "cmake:configure:Debug");
+        build_task(&mut ide, "cmake:build:Debug");
+        // The shared checks start untrusted.
+        ide.set_workspace_trust(false).unwrap();
+    }
+    let (mut ide, project) = shared_checks(Slice {
+        fixture: &f,
+        tests: &[
+            ("Cart.Adds", TestStatus::Passed),
+            ("Cart.Wrong", TestStatus::Failed),
+            ("Cart.Later", TestStatus::Skipped),
+            ("Cart.Slow", TestStatus::Passed),
+            ("adds two numbers", TestStatus::Passed),
+            ("smoke", TestStatus::Passed),
+        ],
+        single: "Cart.Adds",
+        slow: Some("Cart.Slow"),
+        slow_flag: "slow.flag",
+        edit: "tests/cart_test.cpp",
+        seconds: 120,
+        listing: true,
+    });
+    let node = ide.test_node(&project, "Cart.Wrong").unwrap();
+    assert!(
+        node.message
+            .as_deref()
+            .is_some_and(|m| m.contains("Failure")),
+        "{node:?}"
+    );
+    assert!(
+        node.details
+            .as_deref()
+            .is_some_and(|d| d.contains("two and two")),
+        "{node:?}"
+    );
+    assert_eq!(node.failure_line, Some(12), "{node:?}");
+    // A GoogleTest suite runs every test in it.
+    let run = ide
+        .run_tests(
+            &project,
+            TestSelection::Items(vec![TestRef::suite("tests/cart_test.cpp::Cart")]),
+        )
+        .unwrap();
+    let suite = finish(&mut ide, run, 120);
+    assert_eq!((suite.passed, suite.failed), (2, 1), "{suite:?}");
+    // Debugging is refused with a reason.
+    let refused = ide
+        .debug_tests(
+            &project,
+            TestSelection::Items(vec![TestRef::test("Cart.Adds")]),
+        )
+        .unwrap_err();
+    assert!(refused.contains("not supported"), "{refused}");
+}

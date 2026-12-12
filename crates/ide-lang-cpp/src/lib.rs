@@ -25,6 +25,7 @@ mod predict;
 mod providers;
 mod requirements;
 mod tasks;
+mod testing;
 
 pub use requirements::{REQUIREMENT_FILES, read_manifests};
 
