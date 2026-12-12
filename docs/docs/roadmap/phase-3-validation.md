@@ -2174,3 +2174,46 @@ The owner approved the Phase 3 025 checkpoint and the progression, and accepted 
 - **Limitations stay as documented,** including the Java debugger security restriction (java-debug 0.53.1 binds all interfaces, so Java debugging is refused), the unsupported artifact formats and the deferred native artifact views.
 - **Native integration:** the advanced debugger (019), predictive debugging (020) and the artifact viewers (021 to 025) are integrated natively after NF-018, by the native frontend queue.
 - **Next:** extension management Stage A (EM-001 to EM-006, with EM-004A and EM-005A to EM-005C) in the approved order, by this queue's owner, with evidence in the [extension management ledger](./extension-management-validation.md). Stop at EM-006 for owner review before Phase 3 026.
+
+## 026 — Shared test discovery and explorer
+
+**Result:** done in the core and the six language modules. The native Tests view, gutter icons and Run-tool results come with the native workbench, as the unified-UI amendment says. Design: [Test explorer](../architecture/testing.md); proposed [ADR 0079](../adr/0079-test-providers.md).
+
+**Commits:** `cc85329` (contract, subsystem, Cargo), `ac51f5f` (.NET), `ffea2f9` (Python), `996bc33` (Java), `487c135` (JavaScript), `2c6909c` (C and C++), `82dfc9a` (commands, view, fast tests), then the close-out (this change).
+
+### What was built
+
+- **Contract** (`ide-language-api` 3.3, module `testing`): the tests role and its four methods (`test_files`, `discover_tests`, `resolve_tests`, `debug_tests`), test items, references, selections and requests, three debug forms, bounds, and a shared `code_only` lexer that blanks comments and strings for static discovery. `TestOutcome::Errored`, and durations and details on `TestResult`. `ParsedItem::Discovered` carries listed tests.
+- **Subsystem** (`ide-core/src/test_explorer.rs`): trees per project, a static-discovery worker, rescans of edited files from the editor's text, results with history, stale marking, runs as tasks, debug through the debugger (after a build where needed), gutter marks, filters, and `Invalidation::Tests` (vocabulary 1.8). Several results for one id merge to the worst; skipped results for unselected tests are ignored; covered tests without a result become unknown.
+- **Providers:** Cargo (libtest, ids `<crate>::<path>`), .NET (VSTest and Microsoft.Testing.Platform; xUnit, xunit.v3, NUnit, MSTest; ids `<csproj>::<full name>`), pytest and unittest, Maven Surefire and Gradle (JUnit 4 and Jupiter; ids `<module>::<class>.<method>`), Jest and Vitest (one Jest-format JSON report for both), CTest with GoogleTest, Catch2 and `add_test`. Each reuses its module's task parser and report readers.
+- **Commands** `test.runAll`, `test.rerunFailed`, `test.discover`, `test.cancel`, `test.runAtCursor`, `test.debugAtCursor` (native handlers; the running ones need a trusted folder). The Tests view is registered as `tests` in the primary side bar, offered when a frontend reports the `tests` capability.
+- **CI:** the real-toolchains job runs `tests_real` (Catch2 added to its packages; the Gradle part asks for JDK 17).
+
+### Tests
+
+| Requirement | Evidence |
+|---|---|
+| Real tests per ecosystem: pass, fail, skip | `tests_real` slices `rust_tests_through_cargo`, `dotnet_tests_through_vstest_and_the_testing_platform`, `python_tests_through_pytest_and_unittest`, `java_tests_through_maven_surefire` (and Gradle), `javascript_tests_through_jest_and_vitest`, `cpp_tests_through_ctest`. Each runs everything and checks each test's own outcome and a failure's message and line |
+| Discover, run single | each slice: static discovery untrusted, listing (or its refusal with nothing lost), one test run with the others unchanged, a suite run |
+| Debug representative | Rust through lldb-dap after the build; Python through debugpy; .NET Testing Platform through netcoredbg and JavaScript through js-debug where installed (CI); refusals for VSTest, Java and C/C++ checked |
+| Cancel and failed rerun | each slice cancels a slow test (run cancelled, test unknown) and reruns failures; `test_explorer` `a_cancelled_run_leaves_its_tests_unknown` |
+| Stale source | each slice edits a test file and checks stale marking; `editing_marks_results_stale_and_rescans_the_file` (rescan from the editor's text) |
+| Nested root | nested crate (Rust), modules (Java, Gradle `app`), nested folder test (`test_explorer`) |
+| Trust refusal | each slice and `static_discovery_marks_and_filters_need_no_trust_and_runs_do` (runs, listings and commands refused untrusted) |
+| Bounded history | `results_take_the_worst_ignore_filtered_skips_and_never_guess` (10 entries kept after 12 runs; runs at most 32) |
+| Second registrant | `tests/test_explorer.rs` uses two synthetic providers (`test.spec/p`, `test.spek/p`); `the_commands_run_all_projects_and_the_test_at_the_cursor` |
+
+Local runs: `tests_real` with `--ignored`, all six slices together, passed (66 s) with Rust 1.97.0, .NET SDK 10.0.115, Python 3.13.18 with pytest 9.1.1 and debugpy 1.8.22, Maven 3.9.11 and Gradle 8.14.3 on JDK 21, Node.js 22 with Jest 30.2.0 and Vitest 3.2.4, CMake 3.28.3 with GoogleTest 1.14.0 and Catch2 3.4.0. `test_explorer` (6), the language modules' unit tests, `ide-core` lib, `commands`, `access`, `presentation`, `capabilities` and `subsystems` pass. Clippy `-D warnings` and `cargo fmt` are clean, the session host checks, the `tools/ci` tests and `check-tiers` pass, and the documentation build passes. Not run here: .NET test debugging (netcoredbg is not installed) and JavaScript test debugging (js-debug may not be run here); both run in CI.
+
+### Limits
+
+- Listings are refused where the tool cannot list the ids its results carry: .NET (display names), Java (Maven and Gradle list only by running), JavaScript and unittest (listing would import the modules as a run does). Static discovery covers them.
+- Debugging is refused for VSTest projects, Java (the build tool starts the test JVM; the java-debug restriction of 019 also applies) and C/C++ (CTest starts the processes).
+- C and C++ runs need the Debug CMake folder configured and built; CTest does not build.
+- An NUnit parametrised case selected on its own reports no result, so it ends unknown.
+- **Finding (existing behaviour, not changed here):** a project's requirement files, such as `.java-version`, are read only once project toolchains are first asked for (`Ide::project_toolchains`). Before that, tasks and test runs get the newest installed JDK as `JAVA_HOME`. The Gradle slice asks for toolchains first. Reading requirements at project discovery is proposed for a later package.
+- **Unified UI:** the Tests view is a registered left tool window, offered only when a project has a tests provider. Results and output go to the bottom dock, with test runs as sessions in the Run tool, and outcomes are reported through the notification service. Run and debug icons go in the editor gutter from `test_marks` (U6, U14), and the commands are in the palette and editor context menu. The native view is built by the native frontend queue on the shared tree component; the WebView workbench is not extended.
+
+### Extended CI {#026-ci}
+
+To be recorded.

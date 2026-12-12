@@ -774,25 +774,28 @@ class CartTest {{
 
     // The same tests through Gradle: `--tests` filters per module.
     if have("gradle") {
+        // A JDK the installed Gradle runs on, not the newest installed
+        // (CI: 17; here 21, as Gradle 8 cannot run on 25).
+        let jdk = std::env::var("TESTS_GRADLE_JDK").unwrap_or_else(|_| "21".into());
         let g = Fixture::new("store");
         g.write(
             "settings.gradle",
             "rootProject.name = 'store'\ninclude 'app'\n",
         );
-        g.write(".java-version", "21\n");
+        g.write(".java-version", &format!("{jdk}\n"));
         g.write(
             "app/build.gradle",
-            "plugins { id 'java' }
-// A JDK every Gradle in use runs on: the newest installed JDK may be
-// newer than the installed Gradle supports.
-java { toolchain { languageVersion = JavaLanguageVersion.of(21) } }
-repositories { mavenCentral() }
-dependencies {
+            &format!(
+                "plugins {{ id 'java' }}
+java {{ toolchain {{ languageVersion = JavaLanguageVersion.of({jdk}) }} }}
+repositories {{ mavenCentral() }}
+dependencies {{
     testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.11.4'
-}
-test { useJUnitPlatform() }
-",
+}}
+test {{ useJUnitPlatform() }}
+"
+            ),
         );
         g.write(
             "app/src/main/java/shop/Cart.java",
@@ -815,7 +818,7 @@ test { useJUnitPlatform() }
             ide.task_environment(descriptor.as_ref())
                 .homes
                 .iter()
-                .any(|(_, home)| home.to_string_lossy().contains("21"))
+                .any(|(_, home)| home.to_string_lossy().contains(jdk.as_str()))
         });
         let run = ide.run_tests(&project, TestSelection::All).unwrap();
         let all = finish(&mut ide, run, 600);

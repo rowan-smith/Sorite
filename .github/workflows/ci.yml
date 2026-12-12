@@ -235,7 +235,7 @@ jobs:
       - name: Install pnpm and typescript-language-server
         run: npm install --global pnpm@10.34.10 typescript-language-server@5.3.0 typescript@5.9.3
       - name: Install C and C++ tools (CMake, Ninja, Meson, GoogleTest, clangd)
-        run: sudo apt-get install --yes cmake ninja-build meson libgtest-dev clangd-18 clang-18 llvm-18
+        run: sudo apt-get install --yes cmake ninja-build meson libgtest-dev catch2 clangd-18 clang-18 llvm-18
       - name: Install debug adapters (lldb-dap, netcoredbg)
         run: |
           sudo apt-get install --yes lldb-18
@@ -383,6 +383,17 @@ jobs:
         run: |
           cargo test --locked -p ide-core --test cpp_real -- --ignored --test-threads=1
           cargo test --locked -p ide-lang-cpp --test predict_real -- --ignored
+      - name: Test explorer against each ecosystem's test tools (Phase 3 026)
+        # Cargo, VSTest and the Testing Platform, pytest and unittest,
+        # Maven and Gradle, Jest and Vitest, CTest with GoogleTest and
+        # Catch2. The Gradle project asks for JDK 17 (.java-version), not
+        # the newest installed, and the test checks that it gets it.
+        if: ${{ !cancelled() }}
+        env:
+          DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+          DOTNET_NOLOGO: "1"
+          TESTS_GRADLE_JDK: "17"
+        run: cargo test --locked -p ide-core --test tests_real -- --ignored --test-threads=1
       - name: Native binaries and compiler listings against llvm-objdump, clang and GCC
         if: ${{ !cancelled() }}
         env:

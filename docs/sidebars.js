@@ -48,6 +48,7 @@ module.exports = {
         'architecture/debugging',
         'architecture/prediction',
         'architecture/artifact-inspection',
+        'architecture/testing',
         'architecture/lazy-loading',
         'architecture/profiles',
         'architecture/extensions',
