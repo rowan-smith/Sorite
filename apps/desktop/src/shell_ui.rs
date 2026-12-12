@@ -889,6 +889,12 @@ impl AxiomApp {
                         "Only local files have version control history.".into(),
                     )),
                 },
+                ExplorerAction::Vcs(key, is_dir, ask) => match key.to_local(&self.ide) {
+                    Some(path) => self.explorer_vcs(&path, is_dir, ask),
+                    None => self.notify(Notice::Info(
+                        "Only local files are under version control.".into(),
+                    )),
+                },
                 ExplorerAction::CopyPath(key) => {
                     let text = ide_workbench::model::files::place_text(&self.ide, &key);
                     ui.ctx().copy_text(text);

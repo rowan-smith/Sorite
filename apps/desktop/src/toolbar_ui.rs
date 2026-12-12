@@ -872,7 +872,18 @@ impl AxiomApp {
             let notice = match self.ide.vcs_operation_run(id).map(|r| (&r.state, &r.label)) {
                 Some((RunState::Running { .. }, _)) => continue,
                 Some((RunState::Done(outcome), _)) => {
-                    ide_core::Notice::Info(outcome.message.clone())
+                    let notice = ide_core::Notice::Info(outcome.message.clone());
+                    let run = self.ide.vcs_operation_run(id).cloned();
+                    let ide = &self.ide;
+                    let results = run.as_ref().and_then(|r| {
+                        ide_workbench::model::vcs::run_results(r, &|p| ide.owner_root(p).is_some())
+                    });
+                    if let Some(results) = results
+                        && self.dialog.is_none()
+                    {
+                        self.dialog = Some(super::Dialog::VcsResults(Box::new(results)));
+                    }
+                    notice
                 }
                 Some((RunState::Failed(err), label)) => {
                     ide_core::Notice::Error(format!("{label} failed: {err}"))
@@ -893,6 +904,88 @@ impl AxiomApp {
 }
 
 impl AxiomApp {
+    /// The results of a finished operation: each listed item, with what
+    /// it leads to (a submodule's history, a worktree added as a folder,
+    /// a conflicted file's merge pane). Returns the dialog while open.
+    pub(super) fn results_dialog(
+        &mut self,
+        ctx: &egui::Context,
+        modal: egui::Modal,
+        results: Box<ide_workbench::model::vcs::RunResults>,
+        escape: bool,
+    ) -> Option<Box<ide_workbench::model::vcs::RunResults>> {
+        use ide_workbench::model::vcs::{ItemAction, action_words};
+        let sizes = style::sizes(ctx);
+        let c = style::colors(ctx);
+        let mut chosen: Option<ItemAction> = None;
+        let mut close = escape;
+        modal.show(ctx, |ui| {
+            ui.set_width(sizes.dialog);
+            ui.heading(&results.title);
+            let room = ui.available_width();
+            let laid = self.labels.lay(ui.ctx(), &results.message, c.muted, room);
+            let size = crate::labels::Labels::size(ui.ctx(), &laid);
+            let (rect, r) = ui.allocate_exact_size(size, egui::Sense::hover());
+            self.labels.paint(ui.painter(), rect.min, &laid);
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Status, true, &results.message));
+            ui.separator();
+            egui::ScrollArea::vertical()
+                .max_height(sizes.dialog * 0.8) // not a size: a share of the dialog
+                .show(ui, |ui| {
+                    for (i, item) in results.items.iter().enumerate() {
+                        ui.push_id(("vcs-result", i), |ui| {
+                            ui.horizontal(|ui| {
+                                let text = match &item.detail {
+                                    Some(d) => format!("{} · {d}", item.label),
+                                    None => item.label.clone(),
+                                };
+                                if let Some(a) = &item.action
+                                    && ui.button(action_words(a)).clicked()
+                                {
+                                    chosen = Some(a.clone());
+                                }
+                                let room = ui.available_width();
+                                let laid = self.labels.lay(ui.ctx(), &text, c.text, room);
+                                let size = crate::labels::Labels::size(ui.ctx(), &laid);
+                                let (rect, r) = ui.allocate_exact_size(size, egui::Sense::hover());
+                                self.labels.paint(ui.painter(), rect.min, &laid);
+                                r.widget_info(|| {
+                                    egui::WidgetInfo::labeled(egui::Role::Label, true, &text)
+                                });
+                            });
+                        });
+                    }
+                    if results.more > 0 {
+                        ui.weak(format!("{} more not shown.", results.more));
+                    }
+                });
+            ui.separator();
+            if ui.button("Close").clicked() {
+                close = true;
+            }
+        });
+        match chosen {
+            Some(ItemAction::History(path)) => {
+                let _ = self.open_history(&path, true);
+                None
+            }
+            Some(ItemAction::AddFolder { repo, folder }) => {
+                if let Err(e) = self.ide.vcs_open_related_folder(&repo, &folder) {
+                    self.notify(ide_core::Notice::Warning(format!(
+                        "Could not add the folder: {e}"
+                    )));
+                }
+                None
+            }
+            Some(ItemAction::Merge(path)) => {
+                self.open_merge(&path);
+                None
+            }
+            None if close => None,
+            None => Some(results),
+        }
+    }
+
     /// Keyboard Shortcuts: every command the palette lists with its key,
     /// filtered by title, category or key. Focus a key and press the new
     /// chord; Delete unbinds it; Reset goes back to the default. Edits go

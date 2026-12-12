@@ -39,6 +39,21 @@ pub enum ExplorerAction {
     Inspect(Key),
     /// Show the version control history of a file or folder (NF-019).
     History(Key, bool),
+    /// A version control ask about an entry (NF-019).
+    Vcs(Key, bool, VcsAsk),
+}
+
+/// What the explorer asks version control about an entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VcsAsk {
+    /// Open the file's changes in a comparison tab.
+    Changes,
+    /// Open a conflicted file with its merge pane.
+    Merge,
+    /// Say which rule decides whether it is ignored, and open the rule.
+    WhyIgnored,
+    /// Propose a rule that ignores it, through the review.
+    Ignore,
 }
 
 /// The icon of a row that is not a file.
@@ -165,6 +180,36 @@ fn row_menu(ui: &mut egui::Ui, ide: &Ide, row: &Row, actions: &mut Vec<ExplorerA
     if history && ui.button("Show History").clicked() {
         actions.push(ExplorerAction::History(row.key.clone(), row.folder));
         ui.close();
+    }
+    let vcs = |ask| ExplorerAction::Vcs(row.key.clone(), row.folder, ask);
+    let change = row.vcs.as_ref().filter(|b| !b.inherited);
+    if !row.folder && change.is_some() && ui.button("Show Changes").clicked() {
+        actions.push(vcs(VcsAsk::Changes));
+        ui.close();
+    }
+    if !row.folder
+        && change.is_some_and(|b| b.change == "conflicted")
+        && ui.button("Open in Merge Editor").clicked()
+    {
+        actions.push(vcs(VcsAsk::Merge));
+        ui.close();
+    }
+    let ignore = row
+        .key
+        .to_local(ide)
+        .is_some_and(|p| ide_workbench::model::vcs::can_ignore(ide, &p));
+    if ignore {
+        if ui.button("Why Is This Ignored?").clicked() {
+            actions.push(vcs(VcsAsk::WhyIgnored));
+            ui.close();
+        }
+        if ui
+            .add_enabled(!row.ignored, egui::Button::new("Ignore in Version Control"))
+            .clicked()
+        {
+            actions.push(vcs(VcsAsk::Ignore));
+            ui.close();
+        }
     }
     if row.kind == Kind::File && ui.button("Inspect Artifact").clicked() {
         actions.push(ExplorerAction::Inspect(row.key.clone()));
