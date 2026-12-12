@@ -19,7 +19,7 @@ use crate::lexical::{self, Event, Reading};
 pub const ID: &str = "sorite.rainbow-brackets/brackets";
 const ROLE: &str = "editor.bracketNesting";
 
-/// Setting ids, as `extensions/rainbow-brackets/extension.toml` declares.
+/// Setting ids, as `extensions/editor/rainbow/brackets/extension.toml` declares.
 const PAIRS: [(char, char, &str); 3] = [
     ('(', ')', "round"),
     ('[', ']', "square"),
