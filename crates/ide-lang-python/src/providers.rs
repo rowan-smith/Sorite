@@ -26,10 +26,10 @@ use ide_language_api::prelude::{
 };
 
 /// Conventional environment folders, in order of preference.
-const VENV_DIRS: &[&str] = &[".venv", "venv", "env"];
+pub(crate) const VENV_DIRS: &[&str] = &[".venv", "venv", "env"];
 /// Largest JUnit XML read.
-const MAX_JUNIT: u64 = 16 * 1024 * 1024;
-const MAX_XML_NODES: u32 = 500_000;
+pub(crate) const MAX_JUNIT: u64 = 16 * 1024 * 1024;
+pub(crate) const MAX_XML_NODES: u32 = 500_000;
 /// Largest `pyvenv.cfg` read.
 const MAX_CFG: u64 = 64 * 1024;
 const MAX_TASKS: usize = 100;
@@ -700,7 +700,7 @@ impl PythonTasks {
 
 static RESULTS: AtomicU64 = AtomicU64::new(0);
 
-fn results_file() -> PathBuf {
+pub(crate) fn results_file() -> PathBuf {
     std::env::temp_dir().join(format!(
         "axiom-junit-{}-{}.xml",
         std::process::id(),
@@ -710,7 +710,7 @@ fn results_file() -> PathBuf {
 
 /// Unbuffered output, no bytecode files written into the project, and the
 /// `src` layout on the import path.
-fn python_env(project: &ProjectDescriptor) -> BTreeMap<String, String> {
+pub(crate) fn python_env(project: &ProjectDescriptor) -> BTreeMap<String, String> {
     let mut env = BTreeMap::from([
         ("PYTHONUNBUFFERED".to_owned(), "1".to_owned()),
         ("PYTHONDONTWRITEBYTECODE".to_owned(), "1".to_owned()),
@@ -731,7 +731,35 @@ impl LanguageProvider for PythonTasks {
         &self.id
     }
     fn roles(&self) -> &[ProviderRole] {
-        &[ProviderRole::Tasks]
+        &[ProviderRole::Tasks, ProviderRole::Tests]
+    }
+    fn test_files(
+        &self,
+        project: &ProjectDescriptor,
+        snapshot: &WorkspaceSnapshot,
+    ) -> Vec<ide_language_api::testing::TestFile> {
+        crate::testing::test_files(project, snapshot)
+    }
+    fn discover_tests(
+        &self,
+        _project: &ProjectDescriptor,
+        source: &ide_language_api::testing::TestSource,
+    ) -> Vec<ide_language_api::testing::TestItem> {
+        crate::testing::discover(source.path, source.context, source.text)
+    }
+    fn resolve_tests(
+        &self,
+        project: &ProjectDescriptor,
+        request: &ide_language_api::testing::TestRequest,
+    ) -> Result<TaskPlan, ProviderError> {
+        crate::testing::plan(project, request)
+    }
+    fn debug_tests(
+        &self,
+        project: &ProjectDescriptor,
+        selection: &ide_language_api::testing::TestSelection,
+    ) -> Result<ide_language_api::testing::TestDebug, ProviderError> {
+        crate::testing::debug_plan(project, selection)
     }
     fn tasks(&self, project: &ProjectDescriptor) -> Result<Vec<TaskDescriptor>, ProviderError> {
         let task = |id: String, label: String, target: Option<String>, action| TaskDescriptor {
@@ -883,7 +911,7 @@ pub struct PythonParser {
 }
 
 /// `  File "/path/x.py", line 12, in name`
-fn traceback_frame(line: &str) -> Option<(PathBuf, u32)> {
+pub(crate) fn traceback_frame(line: &str) -> Option<(PathBuf, u32)> {
     let rest = line.trim_start().strip_prefix("File \"")?;
     let (path, rest) = rest.split_once("\", line ")?;
     let number: u32 = rest
@@ -895,7 +923,7 @@ fn traceback_frame(line: &str) -> Option<(PathBuf, u32)> {
 }
 
 /// `test_name (module.Class.test_name) ... ok`
-fn unittest_line(line: &str) -> Option<(String, TestOutcome)> {
+pub(crate) fn unittest_line(line: &str) -> Option<(String, TestOutcome)> {
     let (head, status) = line.rsplit_once(" ... ")?;
     let name = head
         .rsplit_once(" (")
@@ -1082,7 +1110,7 @@ pub(crate) fn parse_junit(text: &str) -> Result<Vec<TestResult>, String> {
 /// The `src` folder above `program` when it belongs to a `src`-layout
 /// project (`src` next to `pyproject.toml`, `setup.py` or `setup.cfg`) and
 /// sits in a package below it.
-fn src_layout_root(program: &Path) -> Option<PathBuf> {
+pub(crate) fn src_layout_root(program: &Path) -> Option<PathBuf> {
     let src = program
         .ancestors()
         .skip(2)
@@ -1166,6 +1194,86 @@ impl LanguageProvider for PythonDebug {
     /// A Python source file runs as a program under the interpreter.
     fn debugs_single_files(&self) -> bool {
         true
+    }
+    /// A module of the selected interpreter (`python -m pytest …`), for
+    /// debugging tests: the same launch as a program, by module name.
+    fn debug_module_plan(
+        &self,
+        config: &DebugConfig,
+        module: &str,
+        args: &[String],
+    ) -> Result<LaunchPlan, ProviderError> {
+        if module.is_empty()
+            || !module
+                .chars()
+                .all(|c| c.is_alphanumeric() || c == '_' || c == '.')
+        {
+            return Err(ProviderError::Invalid(format!(
+                "{module} is not a module name"
+            )));
+        }
+        let interpreter = config
+            .toolchain
+            .clone()
+            .or_else(|| config.tools.get("python").map(Path::to_path_buf))
+            .ok_or_else(|| {
+                ProviderError::Failed("no Python interpreter is selected or found".into())
+            })?;
+        if let Some(venv) = venv_of(&interpreter)
+            && venv_has(&venv, "debugpy") == Some(false)
+        {
+            return Err(ProviderError::Failed(
+                "debugpy is not installed in the selected environment. Install it yourself (`python -m pip install debugpy`); Sorite never installs packages.".into(),
+            ));
+        }
+        let cwd = config
+            .cwd
+            .clone()
+            .ok_or_else(|| ProviderError::Invalid("a module runs in its project folder".into()))?;
+        let mut arguments = json!({
+            "name": config.name,
+            "type": "debugpy",
+            "request": "launch",
+            "module": module,
+            "args": args,
+            "cwd": cwd,
+            "python": [interpreter.clone()],
+            "console": "internalConsole",
+            "redirectOutput": true,
+            "justMyCode": true,
+            "showReturnValue": false,
+            "env": config.env,
+        });
+        // A `src`-layout project imports its package from `src`, as its
+        // tasks do.
+        let src = cwd.join("src");
+        if src.is_dir()
+            && ["pyproject.toml", "setup.py", "setup.cfg"]
+                .iter()
+                .any(|m| cwd.join(m).is_file())
+            && !config.env.contains_key("PYTHONPATH")
+        {
+            arguments["env"]["PYTHONPATH"] = json!(src);
+        }
+        if arguments["env"].as_object().is_some_and(|e| e.is_empty())
+            && let Some(object) = arguments.as_object_mut()
+        {
+            object.remove("env");
+        }
+        Ok(LaunchPlan {
+            adapter: Invocation {
+                program: interpreter,
+                args: vec!["-m".into(), "debugpy.adapter".into()],
+                cwd: cwd.clone(),
+                env: BTreeMap::new(),
+            },
+            adapter_id: "debugpy".into(),
+            request: config.request.clone(),
+            arguments,
+            cwd,
+            locals_without_side_effects: false,
+            transport: ide_language_api::provider::AdapterTransport::Stdio,
+        })
     }
     /// debugpy's adapter speaking DAP over stdio (`python -m
     /// debugpy.adapter`), run by the selected interpreter. The adapter
