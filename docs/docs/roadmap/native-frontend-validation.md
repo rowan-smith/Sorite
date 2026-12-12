@@ -52,6 +52,7 @@ One row per claim that could not be verified where it should have been. Every ro
 | PV-7 | Start-up readiness and key-to-pixels measured from outside the process on Windows, macOS and Wayland | `xready` and `xlatency` use X11 screen capture and XTEST; no equivalent tool exists yet for the other systems | The app's own start-up and typing figures on all three CI systems (`kit.py --only self`); external figures on X11 under Xvfb | An external tool per system (or a high-speed camera on physical hardware), run with the kit | NF-027 |
 | PV-8 | The native shell in a real window: docks, splitter drags, tab drag between groups, the picker, the status bar, at 100 %, 150 % (fractional) and 200 % scale | No physical machine; NF-011 was checked headless only (egui_kittest), with no real-window run | `shell_tests.rs` (10 tests) and the scene snapshots on the CI runners of the three systems; used in a real window on Linux under Xvfb at scale 1 at checkpoint B ([dogfooding script](#dogfooding-script-week-equivalent-by-hand)) | The [native measurement kit](../development/native-benchmarks.md#native-application-and-the-measurement-kit) and a manual pass on each system at the three scales | NF-027 |
 | PV-9 | The native Explorer and Local History in a real window on the three systems: pointer and keyboard, file choosers for workspace folders, a large tree on real disks | No physical machine; NF-012 was checked headless only | `explorer_tests.rs` (7 tests) on the CI runners of the three systems; `explorer_scale` on the VM; used in a real window on Linux under Xvfb at checkpoint B | A manual pass on each system; `explorer_scale` on physical machines | NF-027 |
+| PV-10 | The native version control views (NF-019) in a real window on Windows and macOS, at 150 % and 200 %, and with a screen reader: changes list, comparison and merge editors, history graph, line annotations, operation forms | No physical machine, tester or assistive technology; Linux under Xvfb only | kittest tests on three systems in CI (names, roles, keyboard); real-window screenshots on Linux | A person on each system, and NVDA, VoiceOver and Orca | NF-027 |
 
 ## Requests for shared-crate changes
 
@@ -1952,6 +1953,79 @@ The owner's EM-006 review asked for editing, scrolling, large-document navigatio
 - **Conclusion:** nothing here asks for moving the work off the owner thread. If the cold fill's wall time matters, the native app could run more than one fill turn per frame while idle; that is a scheduling choice in the frontend, not a provider change, and it is not made here.
 - Not measured: a physical display and GPU, high-DPI, other platforms (pending verification rows stay open).
 
+## NF-019: Version control views {#nf-019-version-control-views}
+
+The native workbench's version control: the Version Control tool window, comparison tabs with staging of hunks and lines, history with the graph, line annotations, the three-way merge pane, operations with plan, review and progress, ignore explanations, submodules and worktrees, and the change marks' preview with Revert. With them, the references list and the find bar moved to the shared components (owner decision 5 at checkpoint B). Everything comes from the core's version control subsystem and the provider's offers; no Git word is written in the frontend. User guide: [version control](../guides/version-control.md).
+
+**Commits** (`nf(019)`): fbe509e tool window, 363749e comparison tab, 871282f editing in a comparison, cc65286 history, ae6455b line annotations, 456ff37 merge pane, bfd94d3 operation results and Explorer entries, 0d48d6e references, 823415a find bar, f683b9a scenes and the slow or lost connection test, 22f5d63 plan editor and run progress, 87616e8 the remaining commands, ec7e129 change mark preview, and the close-out commit.
+
+**Changed files.**
+
+- **Models** (`crates/ide-workbench/src/model/`, toolkit-free):
+  - `vcs.rs` (new): repositories, changes grouped by the provider's states, actions, pending, stale and failed reads, running operations, ignore explanations, results of inspections.
+  - `diff.rs` (new): rows, layouts, line selection for staging, editing sides.
+  - `vcs_history.rs` (new): graph lanes, pages, filters, annotation labels.
+  - `merge.rs` (new): blocks, sides, resolve blocker.
+  - `references.rs` (new): references grouped by file.
+  - Extended: `vcs_form.rs` (plan items, plan notes, run summary), `changes.rs` (stepping, preview, revert), `status.rs` (bare repositories own no files), `shell.rs` (tab keys `Comparison` and `History`; 13 version control commands), `keymap.rs` (Alt+F5, Shift+Alt+F5).
+- **Views** (`apps/desktop/src/`): `vcs_ui.rs`, `diff_ui.rs`, `vcs_history_ui.rs`, `merge_ui.rs`, `references_ui.rs` (new); `workflows.rs` (find bar), `toolbar_ui.rs` (operation form, plan editor, results dialog), `explorer.rs`, `editor_host.rs` (change mark click), `present.rs` (11 surfaces: diff and three merge sides), `app.rs`.
+- **Editor view:** `View::painted()` (the drawn lines, for the annotation column).
+- **Scenes:** `apps/desktop/snapshots/vcs-{dark,light}-{diff,history,merge}.scene`.
+
+**Decisions.**
+
+- Comparisons, history and merges are editor tabs (`TabKey::Comparison`, `TabKey::History`; the merge pane sits above the file's own editor), so splitting, pinning and closing work as for documents.
+- The working side of a comparison is the real editor (the WebView's was read-only); the comparison follows after a 300 ms pause.
+- A plan's items offer a new message on every item, not only for the provider's *reword*: the provider ignores a message where its action takes none, and no action name is written in the frontend.
+- A change mark's preview opens where the mark was clicked, in a small window above the editor.
+- Pending, stale and failed reads are shown in the tool window itself (a status line, the list kept while re-read, Try Again).
+
+**Requirement to evidence** (`axiom-desktop` tests unless named):
+
+| Requirement | Evidence |
+|---|---|
+| Changes view, stage and commit | `the_version_control_tool_window_stages_and_commits` (real Git) |
+| Status bar, Explorer badges, ignore explanations | `the_explorer_says_why_a_file_is_ignored_and_results_lead_on`; model `explains_ignore_decisions_in_one_line`, `summarises_status_for_the_status_bar` |
+| Comparison side by side and unified, staging hunks and lines | `a_comparison_tab_stages_one_change_of_a_file` |
+| Editing the working side | `the_working_side_of_a_comparison_is_edited_in_place` |
+| Operations with plan, confirmation and progress | `an_interactive_plan_is_edited_reviewed_and_run` (real Git rebase); model `explains_a_plan_most_serious_first`, `summarises_runs` |
+| History graph, file history, revision details | `the_history_tab_lists_revisions_and_opens_their_changes`; `vcs_history` model tests (7) |
+| Annotations | `line_annotations_label_each_run_and_open_its_revision` |
+| Three-way merge: take, edit, resolve | `the_merge_pane_takes_sides_and_marks_the_file_resolved`; `merge` model tests (6) |
+| Submodules and worktrees | `the_explorer_says_why_a_file_is_ignored_and_results_lead_on` (results lead to Add Folder and Merge); real window with a submodule and a linked worktree |
+| Change marks: preview, Revert, moving between changes | `the_editors_version_control_commands` (also Open Changes, Compare with Revision, Operations…, Refresh) |
+| Slow and disconnecting workspace never blocks input | `version_control_on_a_slow_or_lost_connection_never_blocks_input`: a synthetic provider (1.5 s status, then a lost connection); pending, stale and failed states shown, every frame under 500 ms, typing goes on |
+| Provider-neutral | The slow test's provider is not Git; nothing in the views names Git |
+| Keyboard and accessibility | Every test above drives the window through names and roles (`Role::Status` counts, toggle states, tree items); arrow keys and Enter in the references and change lists |
+| Scenes in both themes | `the_version_control_scenes_in_both_themes` (fixed Git dates, so ids repeat) |
+| References list and find bar on shared components | `the_references_window_groups_by_file_and_opens_from_the_keyboard`, `the_find_bar_speaks_its_options_and_count_and_steps_with_its_buttons` |
+
+**Ported WebView tests.**
+
+- `vcs.test.ts` (3 of 3): `status.rs` `finds_the_deepest_repository_across_providers` and `summarises_status_for_the_status_bar`, and `vcs.rs` `explains_ignore_decisions_in_one_line`.
+- `vcsHistory.test.ts` (7 of 7): `vcs_history.rs`.
+- `merge.test.ts` (5 of 5): `merge.rs`.
+- `vcsOps.test.ts` (5 of 5): `vcs_form.rs`.
+- `diff.test.ts`, 4 of 6 ported (`diff.rs`; `changes.rs` `finds_each_change_and_wraps` and `reverts_a_change_to_the_bases_lines`). The other 2 are replaced:
+  - *Turns line hunks into character ranges* is CodeMirror decoration work; the editor's marks from hunks are tested by `change_marks_show_beside_lines_changed_since_the_index`.
+  - *Marks added, modified and deleted lines* is replaced by that same test.
+- `src-tauri/tests/vcs.rs` (7 host flows): each is covered by the window test of the same flow (status, ignore, staging, operations, history and annotations, merge, worktree).
+
+**Measurements.** None claimed beyond the slow test's bound (no frame over 500 ms while a 1.5 s status read runs). The views read the core's state once a frame and cache what the core reports as changed; their cost was not measured separately.
+
+**Parity lines closed.** In the inventory every NF-019 line is now working: the version control commands, `DiffView`, `MergePane`, `VcsHistory`, `VcsOperations`, `locations` and `FindBar`. Totals: 197 working, 13 partial, 6 missing. The checkpoint B rows *Editor* (change marks without Revert, no annotations, the find bar) and *Language features* (the references list) and the list *Still the egui application's own* no longer apply to these items.
+
+**Pending verification.** PV-10 added (real windows on Windows and macOS, high DPI, screen readers). PV-8 still covers the shell. No row is cleared.
+
+**Limitations and unverified behaviour.** See [limitations](./limitations.md#version-control):
+
+- The merge sides and the read-only comparison side have no syntax colours.
+- The change preview opens at the click, not inline under the line.
+- Line annotations are a single accessible element.
+- The results dialog cuts long messages.
+- The References window shows line text only where the core has it.
+- Checked in a real window on Linux under Xvfb only (screenshots `unified-ui/nf019-*`); nothing was verified with a screen reader.
+
 ## Test inventory
 
 The WebView frontend's tests at the NF-001 commit, by group, with the package that ports each one. Counts are generated (see the full list at the end of the [parity list](#parity-list)). Rule 10 of the specification applies: a test is ported, replaced by a native test of the same behaviour, or its removal is justified here.
@@ -1967,7 +2041,7 @@ The WebView frontend's tests at the NF-001 commit, by group, with the package th
 | Language services | `languageStatus`; `src-tauri/tests/language.rs`; `session-host/src/semantics.rs` | NF-014 (language status: NF-023) |
 | Tasks and terminal | `tasks`, `terminal`; `src-tauri/tests/tasks.rs`, `terminal.rs` | NF-016 |
 | Debugger | `debug`; `src-tauri/tests/debug.rs` | **NF-017** (model `ide_workbench::model::debug` and `tests/debugger.rs`; see [NF-017](#nf-017-debugger-and-prediction)) |
-| Version control | `vcs`, `vcsHistory`, `vcsOps`, `diff`, `merge`; `src-tauri/tests/vcs.rs` | NF-019 |
+| Version control | `vcs`, `vcsHistory`, `vcsOps`, `diff`, `merge`; `src-tauri/tests/vcs.rs` | **NF-019** (see [NF-019](#nf-019-version-control-views)) |
 | AI | `ai`; `src-tauri/tests/ai.rs` | NF-020 |
 | Markdown preview, sandbox | `markdownPreviewModel`; `src-tauri/src/sandbox.rs`, `src-tauri/tests/capabilities.rs`; script `sandbox_check.py` | NF-021 (preview host), NF-025 (review) |
 | Extensions | `src-tauri/tests/extensions.rs` | **EM-005** (list, details, settings and native consent: `tests/extensions_view.rs` and the desktop flow test; see [native Extensions view](#native-extensions-view)), NF-022 (the rest) |
