@@ -23,7 +23,7 @@ members = [
     "crates/ide-vcs",
     "crates/ide-artifacts",
     "crates/ide-artifacts-native",
-    "crates/ide-editor-decorations",
+    "extensions/editor/rainbow",
     "crates/ide-schemas",
     "crates/ide-toolchains",
     "crates/ide-core",
@@ -50,7 +50,7 @@ default-members = [
     "crates/ide-vcs",
     "crates/ide-artifacts",
     "crates/ide-artifacts-native",
-    "crates/ide-editor-decorations",
+    "extensions/editor/rainbow",
     "crates/ide-schemas",
     "crates/ide-toolchains",
     "crates/ide-core",
@@ -87,7 +87,7 @@ ide-debug = { path = "crates/ide-debug" }
 ide-vcs = { path = "crates/ide-vcs" }
 ide-artifacts = { path = "crates/ide-artifacts" }
 ide-artifacts-native = { path = "crates/ide-artifacts-native" }
-ide-editor-decorations = { path = "crates/ide-editor-decorations" }
+ide-editor-decorations = { path = "extensions/editor/rainbow" }
 ide-schemas = { path = "crates/ide-schemas" }
 ide-toolchains = { path = "crates/ide-toolchains" }
 
