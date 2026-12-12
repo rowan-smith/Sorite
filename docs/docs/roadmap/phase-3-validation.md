@@ -2195,7 +2195,7 @@ The owner approved the Phase 3 025 checkpoint and the progression, and accepted 
 |---|---|
 | Real tests per ecosystem: pass, fail, skip | `tests_real` slices `rust_tests_through_cargo`, `dotnet_tests_through_vstest_and_the_testing_platform`, `python_tests_through_pytest_and_unittest`, `java_tests_through_maven_surefire` (and Gradle), `javascript_tests_through_jest_and_vitest`, `cpp_tests_through_ctest`. Each runs everything and checks each test's own outcome and a failure's message and line |
 | Discover, run single | each slice: static discovery untrusted, listing (or its refusal with nothing lost), one test run with the others unchanged, a suite run |
-| Debug representative | Rust through lldb-dap after the build; Python through debugpy; .NET Testing Platform through netcoredbg and JavaScript through js-debug where installed (CI); refusals for VSTest, Java and C/C++ checked |
+| Debug representative | Rust through lldb-dap after the build; Python through debugpy; .NET Testing Platform through netcoredbg and Jest through js-debug where installed (the real-toolchains job installs both); refusals for VSTest, Java and C/C++ checked |
 | Cancel and failed rerun | each slice cancels a slow test (run cancelled, test unknown) and reruns failures; `test_explorer` `a_cancelled_run_leaves_its_tests_unknown` |
 | Stale source | each slice edits a test file and checks stale marking; `editing_marks_results_stale_and_rescans_the_file` (rescan from the editor's text) |
 | Nested root | nested crate (Rust), modules (Java, Gradle `app`), nested folder test (`test_explorer`) |
@@ -2216,4 +2216,25 @@ Local runs: `tests_real` with `--ignored`, all six slices together, passed (66 s
 
 ### Extended CI {#026-ci}
 
-To be recorded.
+Run [48913178670](https://github.com/rowan-smith/Sorite/actions/runs/48913178670)
+on 0bc5904 (extended tier, no dev builds):
+
+| Job | Result |
+| --- | --- |
+| Rust (Linux, macOS, Windows) | passed |
+| Real toolchains, including all six `tests_real` slices (62.5 s) | passed |
+| .NET SDK 10.0 and 11.0 | passed |
+| Documentation, licences and advisories, unsafe boundary | passed |
+| WebView candidate (Linux, macOS, Windows) | failed |
+
+The WebView failure was ours: the frozen WebView's presentation test
+lists every registered view and did not yet know the new `tests` view.
+6ff29ef adds it (the WebView only lists the view; it gains no test UI).
+macOS also failed
+`typing_triggers_completion_signature_help_and_hover_answers` once: the
+fake language server was not ready within 20 s. That test does not
+touch the test explorer, and it passed on Linux and Windows in the same
+run, so it is recorded as a runner timing failure to watch, not as
+fixed. The confirming run is the extension modularisation's extended
+run, recorded in
+[its ledger section](extension-management-validation.md#modularisation).

@@ -1,0 +1,38 @@
+# 0081: Conversations, agent runs and execution authority
+
+- Status: **Proposed** (2026-12-12), awaiting the owner's review. Not in force; nothing is implemented.
+- Date: 2026-12-12
+- Builds on [0026](./0026-ai-tools-and-agent.md) (AI tools and agent), [0053](./0053-caller-identity-and-access-classes.md), [0054](./0054-subsystem-ownership.md), [0056](./0056-ai-platform-and-interoperability.md), [0058](./0058-unified-proposals.md) and [0076](./0076-bounded-agent-sessions.md) (bounded agent sessions, accepted in principle); specification: [Unified agentic workbench, sections 3 and 4](../architecture/platform/agentic-workbench.md#3-entities-and-terms)
+
+## Context
+
+Today the core's AI session holds one chat and at most one agent run per window, and chat history is written to one file only when the opt-in `[ai] keep_history` setting is on. The owner asked for many persistent conversations, listed, searched, archived and reopened, each opening as a tab, with agents that keep running when their tab closes and a resumed conversation that never inherits expired or revoked permissions. ADR 0076 already defines the authority side (agent sessions under charters). What is missing is the persistent record, its relation to runs and authority, and who owns each lifecycle.
+
+## Decision
+
+1. **Five distinct entities**: conversation (persistent history), agent run (one model loop, `ide_ai::run`), agent session (ADR 0076 authority, one per run), delegated task (a child run under its parent's charter and budgets) and workspace resources (owned by their subsystems). Views display them and own none of them.
+2. **A conversation store subsystem** (ADR 0054) in the core's AI host owns conversations: created lazily on first use, never when AI is disabled; private per-user storage outside every workspace; append-only turn chunks with per-conversation and total size bounds; archive, delete, retention and export. It is not a field on `Ide` outside the subsystem allow-list rules.
+3. **Persistence carries no authority.** A conversation stores turns, references, the model choice and run summaries, never a charter, grant or token. Reopening or restoring a conversation starts nothing.
+4. **Resume is a new run.** Continuing a conversation starts a new agent run with bounded history as context, previewed and shared under the existing grants. Any authority needs a new charter approved in first-party chrome (ADR 0076 D10: no reusable charters).
+5. **Lifecycles are owned by services.** The AI host owns runs; the agent session subsystem owns authority; subsystems own resources. Closing a tab, hiding a window or restoring a layout never starts, stops or changes a run. Runs end by outcome, explicit action, ADR 0076 revocation triggers, AI being disabled, or shutdown (then shown as interrupted, never resumed).
+6. **Bounded concurrency.** The AI host holds a bounded set of runs keyed by `RunId` (proposed defaults: 2 live runs per workspace, 4 in total, 1 delegated child per run), and **at most one run per root may hold state-changing classes**. ADR 0076 aggregate budgets and the global limit of one agent-owned debug session apply across all runs.
+7. **Changes stay proposals.** Agent changes are proposals bound to base revisions and file versions (ADR 0058); stale proposals are shown as stale and never rebased silently. Each run records the workspace revision vector it read so views can show when it is out of date.
+8. **Indicators are derived** from run and agent session state, never stored as truth in the conversation.
+
+## Alternatives considered
+
+- **Persist the agent session with the conversation** so work resumes after restart. Convenient; carries authority across time and restarts, against ADR 0076 and the brief.
+- **Keep one global chat history file.** Already exists; cannot list, archive or associate conversations.
+- **Store conversations in the workspace** (`.sorite/`). Shareable through the repository; a cloned repository could inject history that looks like the person's own. Rejected.
+- **Let tabs own their runs.** Simple mental model; closing a tab would kill work and restoring would restart it.
+- **Unbounded parallel agents.** Matches some tools; multiplies resource use and conflicts without a demonstrated need.
+
+## Consequences
+
+- `ide_core::ai_session` moves from a single `Agent.run` to a bounded run set, and gains a conversation store; NF-020's single-chat model is generalised (AW-005, AW-006).
+- The existing history file is migrated into one conversation on first use.
+- Whether conversations persist by default is a privacy decision for the owner (plan decision D5); the existing opt-in default stays until decided.
+
+## Validation
+
+AW-005 and AW-006: store tests (bounds, corruption, retention, owner-only permissions, migration), concurrency tests (limits, one state-changing run per root), authority tests (resumed and restored conversations hold no rights; charter required again), lifecycle tests (closing views never stops runs; shutdown marks interrupted), and AI-disabled tests (no store, no thread, no file opened).
