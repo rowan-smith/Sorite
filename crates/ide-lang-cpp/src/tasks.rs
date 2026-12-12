@@ -75,7 +75,35 @@ impl LanguageProvider for CppTasks {
         &self.id
     }
     fn roles(&self) -> &[ProviderRole] {
-        &[ProviderRole::Tasks]
+        &[ProviderRole::Tasks, ProviderRole::Tests]
+    }
+    fn test_files(
+        &self,
+        project: &ProjectDescriptor,
+        snapshot: &ide_language_api::prelude::WorkspaceSnapshot,
+    ) -> Vec<ide_language_api::testing::TestFile> {
+        crate::testing::test_files(project, snapshot)
+    }
+    fn discover_tests(
+        &self,
+        _project: &ProjectDescriptor,
+        source: &ide_language_api::testing::TestSource,
+    ) -> Vec<ide_language_api::testing::TestItem> {
+        crate::testing::discover(source.path, source.text)
+    }
+    fn resolve_tests(
+        &self,
+        project: &ProjectDescriptor,
+        request: &ide_language_api::testing::TestRequest,
+    ) -> Result<TaskPlan, ProviderError> {
+        crate::testing::plan(project, request)
+    }
+    fn debug_tests(
+        &self,
+        project: &ProjectDescriptor,
+        selection: &ide_language_api::testing::TestSelection,
+    ) -> Result<ide_language_api::testing::TestDebug, ProviderError> {
+        crate::testing::debug_plan(project, selection)
     }
 
     fn tasks(&self, project: &ProjectDescriptor) -> Result<Vec<TaskDescriptor>, ProviderError> {
@@ -632,7 +660,7 @@ pub(crate) fn standalone_output(root: &Path, file: &str, sanitize: bool) -> Path
 
 static REPORTS: AtomicU64 = AtomicU64::new(0);
 
-fn report_path(tool: &str) -> PathBuf {
+pub(crate) fn report_path(tool: &str) -> PathBuf {
     let n = REPORTS.fetch_add(1, Ordering::Relaxed);
     let stamp = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
@@ -641,6 +669,15 @@ fn report_path(tool: &str) -> PathBuf {
         "sorite-{tool}-{}-{stamp}-{n}.xml",
         std::process::id()
     ))
+}
+
+/// A CTest report of ours, removed once read.
+pub(crate) fn ctest_report(path: PathBuf) -> Report {
+    Report {
+        path,
+        remove: true,
+        since: None,
+    }
 }
 
 #[derive(Debug)]
@@ -1072,7 +1109,7 @@ pub(crate) fn parse_junit(text: &str, cwd: &Path) -> Result<Vec<TestResult>, Str
             None
         };
         out.push(TestResult {
-            duration: None,
+            duration: case.attribute("time").and_then(crate::testing::seconds),
             details: None,
             name: name.to_owned(),
             outcome,
