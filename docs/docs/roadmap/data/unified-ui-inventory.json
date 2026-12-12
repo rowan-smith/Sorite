@@ -1194,11 +1194,11 @@
    "note": "model::problems, problems_ui.rs (NF-015)"
   },
   "locations": {
-   "native": "partial",
-   "native_entry": "bottom dock tab; off the bar by default (the egui app's own view)",
+   "native": "working",
+   "native_entry": "bottom dock tab; off the bar by default",
    "place": "Bottom dock: usages",
-   "package": "NF-014",
-   "note": "Not converted in NF-014: the egui app's own list; found at NF-018"
+   "package": "NF-019",
+   "note": "model::references, references_ui.rs (NF-019): grouped by file on the shared tree rows"
   },
   "tasks": {
    "native": "partial",
@@ -1308,10 +1308,10 @@
    "native_entry": ""
   },
   "Locations": {
-   "native": "partial",
+   "native": "working",
    "place": "Bottom dock: usages",
-   "package": "NF-014",
-   "note": "The egui app's own list; not converted in NF-014 (found at NF-018)",
+   "package": "NF-019",
+   "note": "model::references, references_ui.rs (NF-019)",
    "native_entry": ""
   },
   "MarkdownPreview": {

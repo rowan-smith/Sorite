@@ -269,6 +269,7 @@ pub struct AxiomApp {
     find_count: Option<(ide_core::search::SearchQuery, DocumentId, u64, Found)>,
     pub(crate) search: ide_workbench::model::search::Search,
     pub(crate) problems: ide_workbench::model::problems::Problems,
+    pub(crate) references: ide_workbench::model::references::References,
     applied_theme: String,
     was_focused: bool,
     allow_close: bool,
@@ -356,6 +357,7 @@ impl AxiomApp {
             find_count: None,
             search: Default::default(),
             problems: Default::default(),
+            references: Default::default(),
             applied_theme: String::new(),
             was_focused: true,
             allow_close: false,
@@ -1908,43 +1910,16 @@ impl AxiomApp {
 
     /// Definitions and references from the language server.
     fn references_panel(&mut self, ui: &mut egui::Ui) {
-        let Some(list) = self.ide.locations().filter(|l| l.references).cloned() else {
-            ui.weak("No references. Use Find References on a symbol.");
-            return;
-        };
-        let mut open = None;
-        ui.horizontal(|ui| {
-            ui.strong(&list.title);
-            if ui.small_button("×").on_hover_text("Close").clicked() {
+        match crate::references_ui::show(ui, &mut self.references, &mut self.labels, &self.ide) {
+            Some(crate::references_ui::ReferencesAction::Open(index)) => {
+                let events = self.ide.open_location(index);
+                self.handle_ide_events(events);
+            }
+            Some(crate::references_ui::ReferencesAction::Close) => {
                 self.ide.close_locations();
                 self.hide_view("locations");
             }
-        });
-        let root = self.ide.workspace().map(|w| w.root().to_path_buf());
-        egui::ScrollArea::vertical()
-            .id_salt("references")
-            .show(ui, |ui| {
-                for (index, item) in list.items.iter().enumerate() {
-                    let shown = root
-                        .as_ref()
-                        .and_then(|r| item.path.strip_prefix(r).ok())
-                        .unwrap_or(&item.path)
-                        .display()
-                        .to_string();
-                    let text = format!(
-                        "{shown}:{}:{}  {}",
-                        item.position.line + 1,
-                        item.position.character + 1,
-                        item.preview.as_deref().unwrap_or("")
-                    );
-                    if ui.selectable_label(false, text).clicked() {
-                        open = Some(index);
-                    }
-                }
-            });
-        if let Some(index) = open {
-            let events = self.ide.open_location(index);
-            self.handle_ide_events(events);
+            None => {}
         }
     }
 

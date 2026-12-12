@@ -10,7 +10,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 **Native state:** *working* means the native application reaches it from the model or the core; *partial* means it is reached but drawn by the egui application's own older view or only part of it is there; *missing* means the native application has no entry point yet. Every registered command is also reached from the command palette, which becomes Search Everywhere's actions (UI-005).
 
-Totals: 187 working, 16 partial, 13 missing.
+Totals: 189 working, 14 partial, 13 missing.
 
 ## Commands
 
@@ -258,7 +258,7 @@ Totals: 187 working, 16 partial, 13 missing.
 | AI | `ai` | right bar (AI Assistant) (the egui app's own view) | partial | Right bar: AI assistance | NF-020 |  |
 | Markdown Preview | `preview` | none | missing | Editor workspace: Markdown preview tab | NF-021 |  |
 | Problems | `problems` | left bar, bottom group (bottom dock) | working | Bottom dock: Problems | NF-015 | model::problems, problems_ui.rs (NF-015) |
-| References | `locations` | bottom dock tab; off the bar by default (the egui app's own view) | partial | Bottom dock: usages | NF-014 | Not converted in NF-014: the egui app's own list; found at NF-018 |
+| References | `locations` | bottom dock tab; off the bar by default | working | Bottom dock: usages | NF-019 | model::references, references_ui.rs (NF-019): grouped by file on the shared tree rows |
 | Tasks | `tasks` | left bar, bottom group (Run, bottom dock) | partial | Bottom dock: Run | NF-016 | Run window on model::tasks (NF-016); its problem and test lists still use toolkit labels |
 | Terminal | `terminal` | left bar, bottom group (bottom dock) | working | Bottom dock: Terminal | NF-016 | model::terminal, terminal_ui.rs drawn by the editor view (NF-016) |
 | Output | `output` | bottom dock tab, with the view's menu; off the bar by default | working | Bottom dock: Output | UI-007 |  |
@@ -303,7 +303,7 @@ Totals: 187 working, 16 partial, 13 missing.
 | `Extensions` | Extension management, as in the egui app: the installed extensions with an enable switch (persisted; contributions are rebuilt by the core). | working | Extensions tool window (left dock) | EM-005 | List with query, chips, pickers and sort; details; native consent prompt; settings in the same frame (Extensions > Name > Settings) |
 | `FindBar` | Find and replace in the active document, through the core's search (the same matching as the egui editor). | partial | Editor: find bar | NF-013 | The egui app's own find bar |
 | `HistoryPanel` | Local history and recent file operations (Phase 3 task 004). | working | Left bar, registered: Local history | UI-007 | NF-012 |
-| `Locations` | Definitions and references from the core's language services. | partial | Bottom dock: usages | NF-014 | The egui app's own list; not converted in NF-014 (found at NF-018) |
+| `Locations` | Definitions and references from the core's language services. | working | Bottom dock: usages | NF-019 | model::references, references_ui.rs (NF-019) |
 | `MarkdownPreview` | The Markdown preview view: the active Markdown document rendered by the core as inert HTML (no script, nothing fetched), kept in step with the editor. | missing | Editor workspace: Markdown preview tab | NF-021 |  |
 | `MergePane` | The three-way merge editor's pane: the provider-labelled sides above the file's own editor, which is the editable result. | working | Editor workspace: merge editor | NF-019 | Merge pane above the result editor (NF-019 slice 4) |
 | `Outline` | The outline view and the breadcrumbs above the editor. | working | Right bar, contextual: Structure; breadcrumbs | NF-014 | Structure tool window: model::structure, structure_ui.rs |

@@ -37,6 +37,7 @@ pub mod notifications;
 pub mod output;
 pub mod palette;
 pub mod problems;
+pub mod references;
 pub mod resources;
 pub mod roots;
 pub mod run;
