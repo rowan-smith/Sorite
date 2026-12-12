@@ -88,6 +88,7 @@ Since the Phase 3 013E checkpoint (2026-12-10) every ADR listed here is accepted
 | [0075](./0075-listing-providers.md) | Listing providers for tool-made views of source files | Accepted |
 | [0076](./0076-bounded-agent-sessions.md) | Bounded agent sessions for IDE operation | Accepted in principle 2026-12-12; formal acceptance at AG-006 |
 | [0077](./0077-controlled-agentic-debugging.md) | Controlled agentic debugging (replacement for the AI debugger-control exclusion) | Direction accepted in principle 2026-12-12; not in force before AG-006 |
+| [0078](./0078-extension-source-layout.md) | Source layout for first-party extensions | Proposed |
 
 ## Template
 
