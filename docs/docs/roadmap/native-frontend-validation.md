@@ -1958,7 +1958,7 @@ The owner's EM-006 review asked for editing, scrolling, large-document navigatio
 
 The native workbench's version control: the Version Control tool window, comparison tabs with staging of hunks and lines, history with the graph, line annotations, the three-way merge pane, operations with plan, review and progress, ignore explanations, submodules and worktrees, and the change marks' preview with Revert. With them, the references list and the find bar moved to the shared components (owner decision 5 at checkpoint B). Everything comes from the core's version control subsystem and the provider's offers; no Git word is written in the frontend. User guide: [version control](../guides/version-control.md).
 
-**Commits** (`nf(019)`): fbe509e tool window, 363749e comparison tab, 871282f editing in a comparison, cc65286 history, ae6455b line annotations, 456ff37 merge pane, bfd94d3 operation results and Explorer entries, 0d48d6e references, 823415a find bar, f683b9a scenes and the slow or lost connection test, 22f5d63 plan editor and run progress, 87616e8 the remaining commands, ec7e129 change mark preview, and the close-out commit.
+**Commits** (`nf(019)`): fbe509e tool window, 363749e comparison tab, 871282f editing in a comparison, cc65286 history, ae6455b line annotations, 456ff37 merge pane, bfd94d3 operation results and Explorer entries, 0d48d6e references, 823415a find bar, f683b9a scenes and the slow or lost connection test, 22f5d63 plan editor and run progress, 87616e8 the remaining commands, ec7e129 change mark preview, and 72e3e15 close-out.
 
 **Changed files.**
 
@@ -2031,7 +2031,7 @@ The native workbench's version control: the Version Control tool window, compari
 
 The native workbench's AI: a registered tool window on the right bar with Chat and Agent tabs, the request preview, edit proposals through a review dialog, inline ghost text, and the approvals for the agent's plan and tasks, inline suggestions and debugger sharing. Everything comes from the core's AI session (`ide_core::ai_session`); the model in `ide-workbench` is toolkit-free and reads no files. The old `ai_ui.rs` chat panel and `agent_ui.rs` were replaced at parity and `agent_ui.rs` deleted. User guide: [use AI](../guides/ai.md#the-ai-window).
 
-**Commits** (`nf(020)`): b136880 tool window, model and approvals; 2c970ba window tests and scenes; 8c2ffd4 review dialog and short approvals; and the close-out commit.
+**Commits** (`nf(020)`): b136880 tool window, model and approvals; 2c970ba window tests and scenes; 8c2ffd4 review dialog and short approvals; and 89dcad7 close-out.
 
 **Changed files.**
 
