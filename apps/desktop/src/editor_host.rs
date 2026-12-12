@@ -319,13 +319,11 @@ impl ViewState {
     }
 
     /// The view of a pane, if it was shown.
-    #[cfg(test)]
     pub fn view(&self, pane: usize) -> Option<&View> {
         self.panes.get(pane).map(|p| &p.view)
     }
 
     /// The view of a pane, to change it directly.
-    #[cfg(test)]
     pub fn view_mut(&mut self, pane: usize) -> Option<&mut View> {
         self.panes.get_mut(pane).map(|p| &mut p.view)
     }

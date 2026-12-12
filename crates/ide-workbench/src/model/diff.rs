@@ -473,6 +473,31 @@ pub fn selection_of_rows(
     (!s.old_lines.is_empty() || !s.new_lines.is_empty()).then_some(s)
 }
 
+/// The line of one side shown beside `line` of the other (`from_new`:
+/// `line` is on the right, new side). Inside a change, the first line of
+/// the other side's part of it (or the line after, when it has none).
+pub fn map_line(hunks: &[Hunk], line: usize, from_new: bool) -> usize {
+    // Lines before the first hunk that starts after `line` keep the
+    // offset of the hunks before them.
+    let mut delta: isize = 0;
+    for h in hunks {
+        let (start, len, other, other_len) = if from_new {
+            (h.new_start, h.new_len, h.old_start, h.old_len)
+        } else {
+            (h.old_start, h.old_len, h.new_start, h.new_len)
+        };
+        if line < start {
+            break;
+        }
+        if line < start + len {
+            let into = line - start;
+            return other + into.min(other_len.saturating_sub(1));
+        }
+        delta = (other + other_len) as isize - (start + len) as isize;
+    }
+    (line as isize + delta).max(0) as usize
+}
+
 /// The first row of each hunk, in order.
 pub fn change_starts(rows: &[Row]) -> Vec<usize> {
     let mut starts = Vec::new();
@@ -551,6 +576,9 @@ pub struct Page {
     pub auto: bool,
     pub layout: Layout,
     pub notice: Option<String>,
+    /// The working side is shown in an editor and can be changed (then
+    /// the comparison reads the editor's text, not the file on disk).
+    pub editing: bool,
 }
 
 impl Page {
@@ -562,7 +590,26 @@ impl Page {
             auto,
             layout: Layout::default(),
             notice: None,
+            editing: false,
         }
+    }
+
+    /// Whether the right side is the working copy, which an editor can
+    /// change.
+    pub fn can_edit(&self) -> bool {
+        self.choice().is_some_and(|c| c.right == DiffSide::Disk)
+    }
+
+    /// The sides to ask the core for now: while editing, the editor's
+    /// text in place of the file on disk.
+    pub fn sides(&self) -> Option<(DiffSide, DiffSide)> {
+        let c = self.choice()?;
+        let right = if self.editing && c.right == DiffSide::Disk {
+            DiffSide::Buffer
+        } else {
+            c.right.clone()
+        };
+        Some((c.left.clone(), right))
     }
 
     pub fn choice(&self) -> Option<&Choice> {
@@ -848,5 +895,48 @@ mod tests {
         page.auto = true;
         page.chosen = 1;
         assert_eq!(page.next_when_empty(&view(("t", "t"), vec![])), None);
+    }
+
+    #[test]
+    fn lines_map_across_the_sides() {
+        // a b c d  ->  a B B2 c (b replaced by two lines, d removed)
+        let hunks = [h(1, 1, 1, 2), h(3, 1, 4, 0)];
+        let new_to_old: Vec<usize> = (0..4).map(|l| map_line(&hunks, l, true)).collect();
+        assert_eq!(new_to_old, [0, 1, 1, 2]);
+        let old_to_new: Vec<usize> = (0..4).map(|l| map_line(&hunks, l, false)).collect();
+        assert_eq!(old_to_new, [0, 1, 3, 4]);
+        // Past the end keeps the last offset.
+        assert_eq!(map_line(&hunks, 10, false), 10);
+        assert_eq!(map_line(&[], 5, true), 5);
+    }
+
+    #[test]
+    fn editing_reads_the_editor_in_place_of_the_disk() {
+        let mut page = Page::new(
+            PathBuf::from("/w/a.rs"),
+            vec![
+                Choice {
+                    id: "p.work".into(),
+                    label: "Working".into(),
+                    left: DiffSide::Revision(":index".into()),
+                    right: DiffSide::Disk,
+                },
+                Choice {
+                    id: "p.staged".into(),
+                    label: "Staged".into(),
+                    left: DiffSide::Revision("HEAD".into()),
+                    right: DiffSide::Revision(":index".into()),
+                },
+            ],
+            0,
+            false,
+        );
+        assert!(page.can_edit());
+        assert_eq!(page.sides().unwrap().1, DiffSide::Disk);
+        page.editing = true;
+        assert_eq!(page.sides().unwrap().1, DiffSide::Buffer);
+        page.chosen = 1;
+        assert!(!page.can_edit());
+        assert_eq!(page.sides().unwrap().1, DiffSide::Revision(":index".into()));
     }
 }

@@ -1534,3 +1534,83 @@ fn a_comparison_tab_stages_one_change_of_a_file() {
     h.state_mut().close_comparison_tab(group, id);
     assert!(h.state().ide.vcs_comparison(id).is_none());
 }
+
+#[test]
+fn the_working_side_of_a_comparison_is_edited_in_place() {
+    let ws = Workspace::new().file("a.txt", "x\n");
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(args)
+            .current_dir(&ws.root)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+    };
+    if git(&["init", "-q", "-b", "main"]).is_none() {
+        eprintln!("git is not available: skipped");
+        return;
+    }
+    git(&["config", "user.name", "Test"]).unwrap();
+    git(&["config", "user.email", "test@example.invalid"]).unwrap();
+    std::fs::write(ws.root.join("a.txt"), "one\ntwo\nthree\n").unwrap();
+    git(&["add", "a.txt"]).unwrap();
+    git(&["commit", "-q", "-m", "start"]).unwrap();
+    std::fs::write(ws.root.join("a.txt"), "one\nTWO\nthree\n").unwrap();
+    let mut h = opened(&ws);
+    let path = ws.root.join("a.txt");
+    h.state_mut().open_comparison(&path, None);
+    let ready = |hunks: usize| {
+        move |app: &AxiomApp| {
+            app.shell
+                .active_tab()
+                .and_then(|t| t.comparison())
+                .is_some_and(|id| {
+                    matches!(
+                        app.ide.vcs_comparison(id),
+                        Some(ide_core::vcs::diff::ComparisonState::Ready(v))
+                            if v.diff.as_ref().is_some_and(|d| d.hunks.len() == hunks)
+                    )
+                })
+        }
+    };
+    wait_until(&mut h, "the comparison", ready(1));
+    frames(&mut h, 3);
+    h.get_by_label("Edit").click();
+    wait_until(&mut h, "the editor", |app| {
+        app.comparison_document().is_some()
+    });
+    frames(&mut h, 4);
+    // No tab opened for the file: the comparison shows it.
+    assert_eq!(h.state().shell.groups.groups[0].tabs.len(), 1);
+    h.get_by_label_contains("Comparison left: a.txt");
+    // Type at the start of the file: a second change.
+    h.get_by_label("Editor: a.txt").click();
+    frames(&mut h, 2);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Home);
+    frames(&mut h, 1);
+    h.get_by_label("Editor: a.txt").type_text("zero\n");
+    frames(&mut h, 2);
+    let doc = h.state().comparison_document().unwrap();
+    assert!(h.state().ide.document(doc).unwrap().is_dirty());
+    // The comparison reads the editor's text again after a pause.
+    wait_until(&mut h, "the new change", ready(2));
+    // Save applies to the edited file (the active tab is the comparison).
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command("file.save", &ctx);
+    wait_until(&mut h, "the save", move |app| {
+        app.ide.document(doc).is_some_and(|d| !d.is_dirty())
+    });
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "zero\none\nTWO\nthree\n"
+    );
+    // Stop editing: the saved file closes; no tab is left behind.
+    frames(&mut h, 2);
+    h.get_by_label("Stop Editing").click();
+    frames(&mut h, 4);
+    assert!(h.state().ide.document(doc).is_none());
+    assert_eq!(h.state().shell.groups.groups[0].tabs.len(), 1);
+    wait_until(&mut h, "the disk comparison", ready(2));
+    h.get_by_label("Stage Selection");
+}

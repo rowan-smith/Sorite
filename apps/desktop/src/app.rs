@@ -502,7 +502,7 @@ impl AxiomApp {
 
     /// The document of the active editor group's active tab.
     pub(crate) fn active(&self) -> Option<DocumentId> {
-        self.shell.active()
+        self.shell.active().or_else(|| self.comparison_document())
     }
 
     fn show_document(&mut self, id: DocumentId) {
@@ -1386,7 +1386,11 @@ impl AxiomApp {
         for event in events {
             match event {
                 IdeEvent::Notice(notice) => self.show_notice(notice),
-                IdeEvent::Navigate(doc) => self.show_document(doc),
+                IdeEvent::Navigate(doc) => {
+                    if !self.claim_for_comparison(doc) {
+                        self.show_document(doc);
+                    }
+                }
                 IdeEvent::Saved(_) | IdeEvent::Changed => {}
                 IdeEvent::Review(proposal) => self.review(*proposal),
                 IdeEvent::SaveFailed {
@@ -1856,6 +1860,7 @@ impl AxiomApp {
         for event in events {
             match event {
                 IdeEvent::Notice(notice) => self.notify(notice),
+                IdeEvent::Navigate(doc) if self.claim_for_comparison(doc) => {}
                 IdeEvent::Navigate(doc) => {
                     // A jump the user asked for (a problem, a location)
                     // lands in the editor with keyboard focus, as the

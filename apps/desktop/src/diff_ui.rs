@@ -7,9 +7,12 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use eframe::egui;
-use ide_core::vcs::diff::{ComparisonState, ComparisonView};
+use ide_core::OpenRequest;
+use ide_core::documents::DocumentId;
+use ide_core::vcs::diff::{ComparisonState, ComparisonView, DiffSide};
 use ide_editor_view::{Pos, Sel, View};
 use ide_workbench::model::diff::{self as model, Colours, Column, DiffSource, Layout, Page, Row};
 use ide_workbench::model::shell::TabKey;
@@ -21,12 +24,25 @@ use crate::text_view;
 
 /// Lines of context kept above a change the person moves to.
 const SCROLL_CONTEXT: usize = 3;
+/// How long typing in the working side pauses before the comparison is
+/// read again.
+const REREAD_PAUSE: Duration = Duration::from_millis(300);
 
 /// What the comparison tabs keep in the app, by the core's comparison id.
 #[derive(Default)]
 pub(super) struct DiffTabs {
     pub pages: model::Pages,
     shown: HashMap<u64, Shown>,
+    /// The last finished view of each comparison, shown while it is read
+    /// again (after a change is staged, or while editing).
+    ready: HashMap<u64, ComparisonView>,
+    /// The sides each comparison was asked for.
+    asked: HashMap<u64, (DiffSide, DiffSide)>,
+    /// The document of the working side, while editing; `None` while it
+    /// opens.
+    docs: HashMap<u64, Option<DocumentId>>,
+    /// The editor's revision the comparison last read, and when.
+    seen: HashMap<u64, (u64, Instant)>,
     /// Whether a comparison already drew its right column in the diff
     /// slot this frame (a second side-by-side comparison on screen shows
     /// one column instead of sharing the surface).
@@ -45,6 +61,8 @@ struct Shown {
     last: Vec<Vec<Sel>>,
     /// The top line both columns showed after the last frame.
     top: usize,
+    /// While editing: the editor's top line after the last frame.
+    top_right: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -55,6 +73,7 @@ struct ShownKey {
     layout: Layout,
     colours: [[u8; 4]; 4],
     one_column: bool,
+    editing: bool,
 }
 
 /// What the header asks for.
@@ -65,10 +84,25 @@ enum Act {
     Apply { action: String, partial: bool },
     Refresh,
     OpenFile,
+    Edit(bool),
 }
 
 fn tint(c: [u8; 4], alpha: u8) -> [u8; 4] {
     [c[0], c[1], c[2], alpha]
+}
+
+/// A comparison's colours, from the theme.
+fn colours_of(ctx: &egui::Context, theme: &ide_core::theme::EditorTheme) -> Colours {
+    let c = crate::style::colors(ctx);
+    let green = crate::style::tokens(ctx)
+        .palette
+        .tone(ide_core::languages::IconTone::Green);
+    Colours {
+        removed: tint(theme.error.0, 0x38),
+        added: tint(green.0, 0x38),
+        empty: tint(c.muted.to_srgba_unmultiplied(), 0x14),
+        number: theme.gutter_foreground.0,
+    }
 }
 
 /// Lines a selection covers, and whether it is only a caret. A selection
@@ -139,6 +173,7 @@ impl AxiomApp {
             Ok(id) => {
                 let page = Page::new(path.to_path_buf(), choices, chosen, choice.is_none());
                 self.diff_tabs.pages.insert(id, page);
+                self.diff_tabs.asked.insert(id, (c.left, c.right));
                 self.shell.open(TabKey::Comparison(id));
             }
             Err(e) => self.notify(Notice::Warning(format!("Could not compare: {e}"))),
@@ -147,24 +182,57 @@ impl AxiomApp {
 
     /// Show comparison `to` of the same file in place of `id`.
     fn switch_comparison(&mut self, id: u64, to: usize, auto: bool) {
-        let Some(mut page) = self.diff_tabs.pages.forget(id) else {
+        let Some(page) = self.diff_tabs.pages.get_mut(id) else {
             return;
         };
-        self.diff_tabs.shown.remove(&id);
+        page.chosen = to;
+        page.auto = auto;
+        page.notice = None;
+        if !page.can_edit() {
+            page.editing = false;
+        }
+        self.restart_comparison(id);
+    }
+
+    /// Ask the core again for comparison `id`'s page as it is now (its
+    /// choice, and the editor's text while editing), in the same tab.
+    fn restart_comparison(&mut self, id: u64) {
+        let Some(page) = self.diff_tabs.pages.forget(id) else {
+            return;
+        };
+        let tabs = &mut self.diff_tabs;
+        let shown = tabs.shown.remove(&id);
+        let ready = tabs.ready.remove(&id);
+        let doc = tabs.docs.remove(&id);
+        tabs.asked.remove(&id);
+        tabs.seen.remove(&id);
         self.ide.vcs_close_comparison(id);
-        let Some(c) = page.choices.get(to).cloned() else {
+        let Some((left, right)) = page.sides() else {
+            self.shell.groups.forget(&TabKey::Comparison(id));
             return;
         };
         let old_path = self.ide.vcs_file_offer(&page.path).and_then(|o| o.old_path);
         match self
             .ide
-            .vcs_compare_named(&page.path, old_path, c.left, c.right)
+            .vcs_compare_named(&page.path, old_path, left.clone(), right.clone())
         {
             Ok(new) => {
-                page.chosen = to;
-                page.auto = auto;
-                page.notice = None;
-                self.diff_tabs.pages.insert(new, page);
+                let tabs = &mut self.diff_tabs;
+                // The same file and layout: keep the scroll position and
+                // the last view until the new one is read.
+                if let Some(s) = shown {
+                    tabs.shown.insert(new, s);
+                }
+                if let Some(r) = ready {
+                    tabs.ready.insert(new, r);
+                }
+                if page.editing
+                    && let Some(d) = doc
+                {
+                    tabs.docs.insert(new, d);
+                }
+                tabs.asked.insert(new, (left, right));
+                tabs.pages.insert(new, page);
                 self.shell
                     .groups
                     .replace(&TabKey::Comparison(id), TabKey::Comparison(new));
@@ -176,13 +244,75 @@ impl AxiomApp {
         }
     }
 
+    /// The document being edited in the active comparison tab, if any:
+    /// editor commands (save, undo) apply to it.
+    pub(super) fn comparison_document(&self) -> Option<DocumentId> {
+        let id = self.shell.active_tab()?.comparison()?;
+        self.diff_tabs
+            .pages
+            .get(id)
+            .filter(|p| p.editing)
+            .and(self.diff_tabs.docs.get(&id).copied().flatten())
+    }
+
+    /// A document opened in the background for a comparison's working
+    /// side: the comparison takes it (no editor tab opens). Returns
+    /// whether one did.
+    pub(super) fn claim_for_comparison(&mut self, doc: DocumentId) -> bool {
+        let Some(path) = self.ide.document(doc).map(|d| d.path.clone()) else {
+            return false;
+        };
+        let mut claimed = false;
+        for (id, d) in &mut self.diff_tabs.docs {
+            if d.is_none()
+                && self
+                    .diff_tabs
+                    .pages
+                    .get(*id)
+                    .is_some_and(|p| p.path == path)
+            {
+                *d = Some(doc);
+                claimed = true;
+            }
+        }
+        claimed
+    }
+
+    /// Stop editing in comparison `id`: a document with unsaved changes
+    /// that no tab shows opens in a tab, so nothing is lost; else it
+    /// closes.
+    fn stop_editing(&mut self, id: u64) {
+        let Some(Some(doc)) = self.diff_tabs.docs.remove(&id) else {
+            return;
+        };
+        let elsewhere = self.shell.groups.is_open(&TabKey::Document(doc))
+            || self.diff_tabs.docs.values().any(|d| *d == Some(doc));
+        if elsewhere {
+            return;
+        }
+        if self.ide.document(doc).is_some_and(|d| d.is_dirty()) {
+            self.notify(Notice::Info(
+                "The file has unsaved changes: it stays open in a tab".into(),
+            ));
+            self.shell.groups.add_behind(TabKey::Document(doc));
+        } else {
+            let _ = self.ide.close_document(doc, false);
+            self.views.remove(&doc);
+        }
+    }
+
     /// Close the tab of comparison `id` in `group`; the core forgets the
     /// comparison when no group shows it.
     pub(super) fn close_comparison_tab(&mut self, group: usize, id: u64) {
         let still_open = self.shell.close_tab(group, TabKey::Comparison(id), None);
         if !still_open {
-            self.diff_tabs.pages.forget(id);
-            self.diff_tabs.shown.remove(&id);
+            self.stop_editing(id);
+            let tabs = &mut self.diff_tabs;
+            tabs.pages.forget(id);
+            tabs.shown.remove(&id);
+            tabs.ready.remove(&id);
+            tabs.asked.remove(&id);
+            tabs.seen.remove(&id);
             self.ide.vcs_close_comparison(id);
         }
     }
@@ -215,8 +345,60 @@ impl AxiomApp {
             ui.ctx().request_repaint();
             return;
         }
+        // While editing: the working side's document, opened in the
+        // background (no tab opens for it).
+        if page.editing && !self.diff_tabs.docs.contains_key(&id) {
+            match self.ide.open_file_async(&page.path) {
+                Ok(OpenRequest::Existing(doc)) => {
+                    self.diff_tabs.docs.insert(id, Some(doc));
+                }
+                Ok(OpenRequest::Started) => {
+                    self.diff_tabs.docs.insert(id, None);
+                }
+                Err(e) => {
+                    if let Some(p) = self.diff_tabs.pages.get_mut(id) {
+                        p.editing = false;
+                    }
+                    self.notify(Notice::Warning(e.to_string()));
+                }
+            }
+        }
+        let doc = self.diff_tabs.docs.get(&id).copied().flatten();
+        // The core is asked for what the page shows now (the editor's
+        // text once it is open, while editing).
+        let wanted = page.sides();
+        if wanted.is_some()
+            && self.diff_tabs.asked.get(&id) != wanted.as_ref()
+            && (!page.editing || doc.is_some())
+        {
+            self.restart_comparison(id);
+            ui.ctx().request_repaint();
+            return;
+        }
+        // Typing in the working side: read again after a pause.
+        if page.editing
+            && let Some(rev) = doc
+                .and_then(|d| self.ide.document(d))
+                .map(|d| d.revision().0)
+        {
+            let now = Instant::now();
+            let seen = *self.diff_tabs.seen.entry(id).or_insert((rev, now));
+            if seen.0 != rev {
+                if now.duration_since(seen.1) >= REREAD_PAUSE {
+                    self.ide.vcs_reread_comparison(id);
+                    self.diff_tabs.seen.insert(id, (rev, now));
+                } else {
+                    ui.ctx().request_repaint_after(REREAD_PAUSE);
+                }
+            }
+        }
         let view = match &state {
-            Some(ComparisonState::Ready(v)) => Some(v.as_ref().clone()),
+            Some(ComparisonState::Ready(v)) => {
+                self.diff_tabs.ready.insert(id, v.as_ref().clone());
+                Some(v.as_ref().clone())
+            }
+            // Read again: the last view stays until the new one is in.
+            Some(ComparisonState::Loading) => self.diff_tabs.ready.get(&id).cloned(),
             _ => None,
         };
         let mut act = None;
@@ -253,7 +435,7 @@ impl AxiomApp {
                             });
                     }
                     let comparable = view.as_ref().is_some_and(|v| v.diff.is_some());
-                    if comparable {
+                    if comparable && !page.editing {
                         if ui
                             .button("Previous Change")
                             .on_hover_text("Move to the previous change")
@@ -283,12 +465,28 @@ impl AxiomApp {
                     {
                         act = Some(Act::Refresh);
                     }
+                    if page.can_edit() {
+                        let (label, hover) = if page.editing {
+                            ("Stop Editing", "Show the file on disk again")
+                        } else {
+                            (
+                                "Edit",
+                                "Change the working copy here, beside the other side",
+                            )
+                        };
+                        if ui.button(label).on_hover_text(hover).clicked() {
+                            act = Some(Act::Edit(!page.editing));
+                        }
+                    }
                     if ui.button("Open File").clicked() {
                         act = Some(Act::OpenFile);
                     }
                 });
                 if let Some(v) = &view {
                     ui.horizontal_wrapped(|ui| {
+                        if page.editing {
+                            return;
+                        }
                         let exact = v.diff.as_ref().is_some_and(|d| d.exact);
                         for a in &v.actions {
                             if a.partial && exact && !v.unsaved {
@@ -329,6 +527,12 @@ impl AxiomApp {
                     if v.unsaved && !v.actions.is_empty() {
                         lines.push("Save the file to stage or unstage parts of it.".into());
                     }
+                    if page.editing {
+                        lines.push(
+                            "Editing the working copy. Save, then stop editing to stage or unstage."
+                                .into(),
+                        );
+                    }
                     for line in &lines {
                         user_text(ui, &mut self.labels, line, c.muted);
                     }
@@ -343,7 +547,7 @@ impl AxiomApp {
             None => {
                 ui.label("This comparison is no longer open.");
             }
-            Some(ComparisonState::Loading) => {
+            Some(ComparisonState::Loading) if view.is_none() => {
                 ui.horizontal(|ui| {
                     ui.spinner();
                     ui.label("Reading both sides…");
@@ -352,9 +556,16 @@ impl AxiomApp {
             Some(ComparisonState::Failed(why)) => {
                 ui.label(egui::RichText::new(why).color(c.error));
             }
-            Some(ComparisonState::Ready(_)) => {
+            Some(ComparisonState::Ready(_) | ComparisonState::Loading) => {
                 if let Some(v) = &view {
-                    if v.diff.is_some() {
+                    if page.editing && doc.is_none() {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label("Opening the file…");
+                        });
+                    } else if let (true, Some(doc), Some(_)) = (page.editing, doc, &v.diff) {
+                        self.comparison_editing(ui, id, pane, v, doc);
+                    } else if v.diff.is_some() {
                         self.comparison_columns(ui, id, pane, v, page.layout);
                     } else {
                         ui.label(
@@ -435,6 +646,14 @@ impl AxiomApp {
                 }
             }
             Act::Refresh => self.ide.vcs_reread_comparison(id),
+            Act::Edit(on) => {
+                if let Some(p) = self.diff_tabs.pages.get_mut(id) {
+                    p.editing = on;
+                }
+                if !on {
+                    self.stop_editing(id);
+                }
+            }
             Act::OpenFile => {
                 if let Some(p) = self.diff_tabs.pages.get(id) {
                     let path = p.path.clone();
@@ -456,15 +675,7 @@ impl AxiomApp {
     ) {
         let c = crate::style::colors(ui.ctx());
         let theme = ide_workbench::model::tokens::editor_theme(self.ide.theme());
-        let green = crate::style::tokens(ui.ctx())
-            .palette
-            .tone(ide_core::languages::IconTone::Green);
-        let colours = Colours {
-            removed: tint(theme.error.0, 0x38),
-            added: tint(green.0, 0x38),
-            empty: tint(c.muted.to_srgba_unmultiplied(), 0x14),
-            number: theme.gutter_foreground.0,
-        };
+        let colours = colours_of(ui.ctx(), &theme);
         // A second side-by-side comparison on screen shows one column:
         // the diff surface is already in use this frame.
         let one_column = layout == Layout::Unified
@@ -481,6 +692,7 @@ impl AxiomApp {
                 colours.number,
             ],
             one_column,
+            editing: false,
         };
         let stale = self.diff_tabs.shown.get(&id).is_none_or(|s| s.key != key);
         if stale {
@@ -523,6 +735,7 @@ impl AxiomApp {
                     active: 0,
                     last,
                     top: old_top,
+                    top_right: old_top,
                 },
             );
         }
@@ -614,6 +827,145 @@ impl AxiomApp {
             }
         } else if let Some((_, v)) = shown.columns.first() {
             shown.top = v.top_line();
+        }
+    }
+
+    /// While editing: the other side on the left (its own lines, changed
+    /// ones tinted) and the working copy in an editor on the right, with
+    /// its change markers; scrolling either moves the other to the line
+    /// beside it.
+    fn comparison_editing(
+        &mut self,
+        ui: &mut egui::Ui,
+        id: u64,
+        pane: usize,
+        v: &ComparisonView,
+        doc: DocumentId,
+    ) {
+        let c = crate::style::colors(ui.ctx());
+        let t = crate::style::tokens(ui.ctx());
+        let theme = ide_workbench::model::tokens::editor_theme(self.ide.theme());
+        let colours = colours_of(ui.ctx(), &theme);
+        let diff = v.diff.as_ref().expect("checked by the caller");
+        let key = ShownKey {
+            left: v.left.token.clone(),
+            right: v.right.token.clone(),
+            hunks: diff.hunks.len(),
+            layout: Layout::SideBySide,
+            colours: [
+                colours.removed,
+                colours.added,
+                colours.empty,
+                colours.number,
+            ],
+            one_column: false,
+            editing: true,
+        };
+        if self.diff_tabs.shown.get(&id).is_none_or(|s| s.key != key) {
+            // Every line of the left side once, in order: row = line.
+            let (rows, cut) = model::side_by_side(diff);
+            let rows: Vec<Row> = rows.into_iter().filter(|r| r.left.is_some()).collect();
+            let old = self.diff_tabs.shown.get(&id);
+            let revision = old
+                .and_then(|s| s.columns.first())
+                .map_or(1, |(src, _)| ide_editor_view::Source::revision(src) + 1);
+            let (top, top_right) = old.map_or((0, 0), |s| (s.top, s.top_right));
+            let mut view = text_view::new_view();
+            view.scroll_to_line(top);
+            let source = DiffSource::new(v, &rows, Column::Left, colours, revision);
+            let last = vec![view.selections().to_vec()];
+            self.diff_tabs.shown.insert(
+                id,
+                Shown {
+                    key,
+                    rows,
+                    cut,
+                    columns: vec![(source, view)],
+                    active: 0,
+                    last,
+                    top,
+                    top_right,
+                },
+            );
+        }
+        let ppp = ui.ctx().pixels_per_point();
+        let font_size = self.ide.settings().font_size;
+        let rect = ui.available_rect_before_wrap();
+        let gap = t.shape.border;
+        let width = ((rect.width() - gap) / 2.0).max(0.0);
+        let left = egui::Rect::from_min_size(rect.min, egui::vec2(width, rect.height()));
+        let right = egui::Rect::from_min_max(egui::pos2(left.max.x + gap, rect.min.y), rect.max);
+        ui.painter().vline(
+            left.max.x + gap / 2.0,
+            rect.y_range(),
+            egui::Stroke::new(gap, c.border),
+        );
+        let name = Path::new(&v.path)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        {
+            self.editor.prepare(ppp, font_size, &theme);
+            let shown = self.diff_tabs.shown.get_mut(&id).expect("inserted above");
+            let (src, view) = &mut shown.columns[0];
+            let mut left_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(left)
+                    .id_salt(("diff-column", pane, 0))
+                    .layout(egui::Layout::top_down(egui::Align::Min)),
+            );
+            let line_text = |l: usize| src.line(l).to_owned();
+            let mut follow = false;
+            let _ = text_view::show(
+                &mut left_ui,
+                &mut self.editor,
+                view,
+                src,
+                &line_text,
+                &format!("Comparison left: {name}, {}", v.left.label),
+                pane,
+                &mut follow,
+            );
+        }
+        let mut right_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(right)
+                .id_salt(("diff-editor", pane))
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        let out = crate::editor_host::show(
+            &mut right_ui,
+            &mut self.ide,
+            doc,
+            &mut self.editor,
+            self.views.entry(doc).or_default(),
+            DIFF_SLOT,
+            font_size,
+            None,
+        );
+        if let Some(n) = out.notice {
+            self.notify(n);
+        }
+        // Scrolling one side moves the other to the line beside it.
+        let hunks = &diff.hunks;
+        let shown = self.diff_tabs.shown.get_mut(&id).expect("inserted above");
+        let left_top = shown.columns[0].1.top_line();
+        let state = self.views.entry(doc).or_default();
+        let right_top = state.view(DIFF_SLOT).map_or(0, View::top_line);
+        if right_top != shown.top_right {
+            let to = model::map_line(hunks, right_top, true);
+            shown.columns[0].1.scroll_to_line(to);
+            shown.top = shown.columns[0].1.top_line();
+            shown.top_right = right_top;
+            ui.ctx().request_repaint();
+        } else if left_top != shown.top {
+            let to = model::map_line(hunks, left_top, false);
+            if let Some(view) = state.view_mut(DIFF_SLOT) {
+                view.scroll_to_line(to);
+                shown.top_right = view.top_line();
+            }
+            shown.top = left_top;
+            ui.ctx().request_repaint();
         }
     }
 }
