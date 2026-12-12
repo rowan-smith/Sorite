@@ -4,7 +4,7 @@ title: Extension modularisation
 
 # Extension modularisation: audit and migration plan
 
-Status: **proposed (2026-12-12), awaiting the owner's review. Nothing has moved yet.** The owner chose (2026-12-12 00:27 UTC) to plan now and move after Phase 3 026 is complete, before 027. Decision record: [ADR 0078](../adr/0078-extension-source-layout.md) (proposed).
+Status: **approved (2026-12-12 01:29 UTC) as recommended, with decisions D1 to D5.** The moves run after Phase 3 026, before 027. Decision record: [ADR 0078](../adr/0078-extension-source-layout.md) (accepted).
 
 The owner's brief ("Architectural Refactor — Extension Modularisation") asks to:
 

@@ -1,6 +1,6 @@
 # 0078: Source layout for first-party extensions
 
-- Status: Proposed (2026-12-12), for the owner's review before any move.
+- Status: Accepted (2026-12-12 01:29 UTC) as recommended, decisions D1 to D5 included; proposed earlier the same day.
 - Date: 2026-12-12
 - Builds on [0042](./0042-ecosystem-language-crates.md) (ecosystem crates), [0054](./0054-subsystem-ownership.md) (subsystems), [0055](./0055-extension-platform.md) (extension platform), [0071](./0071-first-party-functionality-as-bundled-extensions.md) (first-party functionality as bundled extensions) and [0072](./0072-extension-deactivation-enablement-and-resource-attribution.md) (deactivation); plan and audit: [Extension modularisation](../roadmap/extension-modularisation.md)
 
@@ -35,3 +35,7 @@ ADR 0071 made first-party features bundled extensions in the registry, but their
 ## Validation
 
 Builds and the full functional, integration, security and real-toolchain suites pass at every move commit; the boundary test fails on a seeded forbidden dependency; startup, process-tree memory, idle CPU, typing latency and build times are measured before and after with the same harness and recorded in the plan's validation section without claiming an improvement the numbers do not show.
+
+## Owner decision (2026-12-12)
+
+The owner approved the plan and this ADR as recommended, with decisions D1 to D5 of the [plan](../roadmap/extension-modularisation.md#7-owner-decisions): the Git crate is `ide-vcs-git`; Git's "disabled is dead" behaviour stays in EM-009; rainbow brackets and indents stay one crate; AI model providers and native listings are deferred as listed; and the `next-impl` queue paths are updated in M6. The moves run between Phase 3 026 and 027.
