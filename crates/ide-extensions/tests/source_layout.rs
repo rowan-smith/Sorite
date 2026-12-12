@@ -57,10 +57,6 @@ const HOSTS: &[(&str, &[&str])] = &[
     ("ide-core", &["ide-vcs-git", "ide-editor-decorations"]),
 ];
 
-/// Top-level folders of `/extensions` from before ADR 0078, removed from
-/// this list as the moves land.
-const LEGACY_DIRS: &[&str] = &[];
-
 #[derive(Debug, Clone)]
 struct Package {
     name: String,
@@ -145,7 +141,7 @@ fn dependency_violations(packages: &[Package]) -> Vec<String> {
     let names: BTreeSet<&str> = packages.iter().map(|p| p.name.as_str()).collect();
     for p in packages {
         if is_extension(p) {
-            if !p.dir.starts_with("extensions/") && !LEGACY_CRATES.contains(&p.name.as_str()) {
+            if !p.dir.starts_with("extensions/") {
                 out.push(format!(
                     "extension crate {} is at {}, not under extensions/",
                     p.name, p.dir
@@ -198,17 +194,12 @@ fn dependency_violations(packages: &[Package]) -> Vec<String> {
         }
     }
     for name in EXTENSION_CRATES {
-        // `ide-vcs-git` arrives with the Git move (M5).
-        if !names.contains(name) && *name != "ide-vcs-git" {
+        if !names.contains(name) {
             out.push(format!("extension crate {name} is not a workspace member"));
         }
     }
     out
 }
-
-/// Extension crates not yet moved under `/extensions` (removed from this
-/// list as the moves land).
-const LEGACY_CRATES: &[&str] = &[];
 
 fn forbidden_for_extensions(dep: &str) -> bool {
     matches!(
@@ -231,7 +222,7 @@ fn layout_violations(manifests: &[String], embedded: &[String]) -> Vec<String> {
             .strip_prefix("extensions/")
             .and_then(|r| r.split('/').next())
             .unwrap_or("");
-        if !ide_extensions::categories::is_known(top) && !LEGACY_DIRS.contains(&top) {
+        if !ide_extensions::categories::is_known(top) {
             out.push(format!("{m} is not in a known category folder"));
         }
     }
@@ -337,12 +328,7 @@ fn seeded_breaks_are_found() {
         .collect();
     let mut packages = shared.clone();
     for name in EXTENSION_CRATES.iter().filter(|n| **n != "ide-vcs-git") {
-        let dir = if LEGACY_CRATES.contains(name) {
-            format!("crates/{name}")
-        } else {
-            format!("extensions/moved/{name}")
-        };
-        packages.push(pkg(name, &dir, &[]));
+        packages.push(pkg(name, &format!("extensions/editor/{name}"), &[]));
     }
     packages.push(pkg(
         "ide-lang-ok",

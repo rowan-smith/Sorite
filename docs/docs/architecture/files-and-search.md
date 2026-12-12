@@ -30,7 +30,7 @@ flowchart LR
 | Tracked? | The provider's record of tracked files (Git: the index, versions 2 to 4) | A tracked file that matches a rule is **not** treated as ignored, as in Git |
 | Excluded? | Folder names from the profile (`target`, `node_modules`, …) | Explorer and scans skip them; search can include them on request |
 
-The rules live with their provider (`ide_vcs::IgnoreRules`; Git's are in `ide_vcs::git::ignore`), and the service asks the provider whose repository is deepest. Once [version control](./version-control.md) has found the repositories, a nested repository of another provider is a boundary: the outer rules stop there, and a provider without ignore rules ignores nothing. Within Git, a nested repository has its own rules, a worktree reads its common directory, and a parent folder that is ignored cannot have children re-included. Rule files are read with a size limit and never through links. *Why is this ignored?* in the Explorer names the deciding file, line and pattern.
+The rules live with their provider (`ide_vcs::IgnoreRules`; Git's are in `ide_vcs_git::ignore`), and the service asks the provider whose repository is deepest. Once [version control](./version-control.md) has found the repositories, a nested repository of another provider is a boundary: the outer rules stop there, and a provider without ignore rules ignores nothing. Within Git, a nested repository has its own rules, a worktree reads its common directory, and a parent folder that is ignored cannot have children re-included. Rule files are read with a size limit and never through links. *Why is this ignored?* in the Explorer names the deciding file, line and pattern.
 
 :::warning[Not a security boundary]
 

@@ -51,7 +51,7 @@ Lazy activation, watcher-driven refresh, bounded caches and cancellation are par
 
 ## How it runs
 
-Code: `crates/ide-vcs` (contract, registry, status model, Git provider; UI-free) and `ide-core`'s `vcs.rs` (activation, refresh, cache, cancellation).
+Code: `crates/ide-vcs` (contract, registry, status, diff, history and merge models; UI-free), the Git provider `ide-vcs-git` in `extensions/version-control/git` (a first-party extension crate, [ADR 0078](../adr/0078-extension-source-layout.md)), and `ide-core`'s `vcs.rs` (activation, refresh, cache, cancellation).
 
 ```mermaid
 sequenceDiagram
