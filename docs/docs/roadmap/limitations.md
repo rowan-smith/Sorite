@@ -30,7 +30,6 @@ Sorite's default frontend is the WebView workbench (`apps/desktop-web`, [ADR 002
 The egui app now edits through the native editor view (NF-003), so it has several carets (Ctrl+Alt+Up/Down), a split view, shaping of complex scripts, right-to-left text, emoji from system fonts and inline IME composition. Its accessibility tree exposes the text: the visible lines and 200 lines either side of the caret. What is still missing next to the WebView:
 
 - With several carets, the core's typing rules apply at every caret, with the two differences from the WebView editor listed above. Line operations, folding, column selection, bracket matching, snippets and templates, and find highlighting of every match work as in the WebView ([editing guide](../guides/editor.md)).
-- Change marks in the gutter have no preview with Revert, and **Alt+F5** does not move between changes. There is no annotations (blame) gutter. These come with the version control views (NF-019).
 - Code lenses are drawn at the end of their line, not above it (JetBrains' *right of the declaration* placement). The WebView draws them above the line.
 - rust-analyzer's *Run* and *Debug* code lenses are not shown: the language client announces only the command behind its *implementations* and *references* lenses. Running from lenses is a separate Phase 3 package.
 - Diagnostics are not marked in the gutter (neither workbench marks them); the text is underlined and the Problems view lists them.
@@ -38,7 +37,7 @@ The egui app now edits through the native editor view (NF-003), so it has severa
 - Search results are marked out of date when an open file is edited after the search, but not when a file changes on disk; search again to refresh them.
 - Problems does not list the development environment's missing or incompatible tools as the WebView does; they come with the Development Environment view (NF-023).
 - Rainbow brackets (off by default) pass over lines longer than 4,096 characters, which are neither coloured nor counted. Strings and comments that start more than 64 lines above the screen are counted as code when the colours are worked out, so a bracket inside one can shift the colours below it.
-- The references list and the find bar are still the egui application's own controls, drawn with the toolkit's labels and not yet the shared components (found at checkpoint B).
+- The References window shows a reference's line text only where the core has it; rust-analyzer gives none for files that are not open, so those rows show only the line number.
 - Inline AI suggestions: the first line is drawn in the text, further lines in a box below it.
 - No soft wrap toggle.
 - The caret does not blink when the window is drawn in software (Linux without a GPU device), and elsewhere it blinks only for 10 s after input. Both editors blink for 10 s after input or a focus change; the WebView's also blinks with software rendering. Set `[native] caret = "blink"` or `"steady"` to choose ([native rendering](../architecture/native-rendering.md#caret)).
@@ -75,7 +74,12 @@ The native workbench ([ADR 0044](../adr/0044-native-workbench-and-editor.md)) is
 - A submodule that was never initialised owns its folder but has no status; a bare repository is listed for inspection only.
 - The merge editor works on conflict marker blocks in the file. Git may join nearby conflicting changes into one block where Sorite's own merge sees two; then the sides are not highlighted per block. Non-textual conflicts (binary, deleted on one side) have no automatic merge: save or delete the file as wanted, then mark it resolved. At most 8 merge sessions are open at once.
 - Submodule update and add contact remotes with the user's Git (network consent and execution permission); recursion is limited to 8 levels. Worktrees can be added to the workspace only from the worktree list.
-- The egui fallback shows no version control (ADR 0029).
+- The native workbench has the version control views since NF-019 ([guide](../guides/version-control.md)). Differences from the WebView workbench:
+  - The merge pane's sides and the read-only side of a comparison have no syntax colours.
+  - A change mark's preview opens where the mark was clicked, in a small window, not inline under the line.
+  - Line annotations are one *Line annotations* element to a screen reader, not a label per line; hover text is mouse only.
+  - The results dialog cuts a long message instead of wrapping it.
+  - None of it has been used with a real screen reader, on Windows or macOS, or at high DPI (the tests run on all three systems in CI).
 - A multi-file change is atomic in memory; saving it is per file and can partly fail (the failures are listed).
 - Multi-root workspaces: the AI agent's workspace tools and multi-file edit plans work in the first folder only; custom tasks run in the first folder unless they belong to a discovered project. Folder ownership on case-insensitive file systems relies on the platform's canonical paths, verified on Linux only. The egui application's Explorer shows every folder since NF-012; its other views are checked for several folders in their own packages (NF-013 to NF-017).
 - Opening a file from the command line opens its nearest project folder: for a Cargo workspace member that is the member's folder, not the workspace root. Open the workspace folder itself to get workspace-wide tasks.

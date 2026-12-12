@@ -27,6 +27,7 @@ module.exports = {
         'guides/artifacts',
         'guides/project-tool-window',
         'guides/search-and-problems',
+        'guides/version-control',
         'guides/notifications',
         'guides/tasks',
         'guides/terminal',

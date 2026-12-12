@@ -93,7 +93,7 @@ From left to right, the gutter shows:
 4. Line numbers.
 5. Change marks: a bar beside lines added (green) or changed (the theme's information colour), and a small wedge where lines were deleted, all against the version control base (for Git, the index). The marks follow your edits until the next comparison.
 
-Clicking the breakpoint column sets or clears a breakpoint. Clicking a change mark does nothing yet: the preview of the old lines with Revert, and moving between changes, come with the version control views.
+Clicking the breakpoint column sets or clears a breakpoint. Clicking a change mark shows the lines it replaced, with **Revert**; **Alt+F5** and **Shift+Alt+F5** move between changes ([version control](version-control.md#change-marks-in-the-editor)).
 
 ## Language features
 
