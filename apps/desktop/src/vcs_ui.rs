@@ -375,3 +375,66 @@ fn draw(
             }
         });
 }
+
+impl AxiomApp {
+    /// The active document's file.
+    pub(super) fn active_path(&self) -> Option<std::path::PathBuf> {
+        self.active()
+            .and_then(|d| self.ide.document(d))
+            .map(|d| d.path.clone())
+    }
+
+    /// `vcs.nextChange` / `vcs.previousChange`: the caret to the first
+    /// line of the next (previous) change mark of the active document.
+    pub(super) fn step_change(&mut self, forward: bool) {
+        let Some(doc) = self.active() else {
+            return;
+        };
+        let Some(d) = self.ide.document(doc) else {
+            return;
+        };
+        let line = d.text.char_to_line(d.selection.head);
+        let Some(to) = self
+            .views
+            .get(&doc)
+            .and_then(|v| v.step_change(line, forward))
+        else {
+            self.notify(Notice::Info("No changes in this file".into()));
+            return;
+        };
+        let at = d
+            .text
+            .line_to_char(to.min(d.text.len_lines().saturating_sub(1)));
+        self.ide
+            .set_selection(doc, ide_core::text::Selection::caret(at));
+        self.views.entry(doc).or_default().scroll_to_caret = true;
+    }
+
+    /// `vcs.operations`: pick one of the operations of the repository
+    /// owning the active file (else the workspace folder).
+    pub(super) fn pick_vcs_operation(&mut self) {
+        let Some(path) = self
+            .active_path()
+            .or_else(|| self.ide.workspace().map(|w| w.root().to_path_buf()))
+        else {
+            return;
+        };
+        let offers = self.ide.vcs_operations(&path);
+        let offer = offers
+            .iter()
+            .find(|o| o.target.repository)
+            .or_else(|| offers.first())
+            .cloned();
+        match offer {
+            Some(offer) if !offer.operations.is_empty() => {
+                self.dialog = Some(Dialog::VcsOperationPicker(
+                    Box::new(offer),
+                    crate::workflows::Picker::default(),
+                ));
+            }
+            _ => self.notify(Notice::Info(
+                "No version control operations for this file".into(),
+            )),
+        }
+    }
+}

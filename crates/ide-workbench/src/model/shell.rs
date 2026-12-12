@@ -204,6 +204,42 @@ pub const SHELL_COMMANDS: &[(&str, &str, &str, &[CommandContext])] = {
             "Version Control",
             &[Editor],
         ),
+        (
+            "vcs.refresh",
+            "Refresh Version Control",
+            "Version Control",
+            &[Workspace],
+        ),
+        (
+            "vcs.operations",
+            "Version Control Operations…",
+            "Version Control",
+            &[Workspace],
+        ),
+        (
+            "vcs.openChanges",
+            "Open Changes",
+            "Version Control",
+            &[Editor],
+        ),
+        (
+            "vcs.compareWithRevision",
+            "Compare with Revision…",
+            "Version Control",
+            &[Editor],
+        ),
+        (
+            "vcs.nextChange",
+            "Go to Next Change",
+            "Version Control",
+            &[Editor],
+        ),
+        (
+            "vcs.previousChange",
+            "Go to Previous Change",
+            "Version Control",
+            &[Editor],
+        ),
         ("app.settings", "Settings…", "Preferences", &[]),
         (
             "app.keyboardShortcuts",

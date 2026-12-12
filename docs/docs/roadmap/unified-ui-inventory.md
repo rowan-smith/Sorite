@@ -10,7 +10,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 **Native state:** *working* means the native application reaches it from the model or the core; *partial* means it is reached but drawn by the egui application's own older view or only part of it is there; *missing* means the native application has no entry point yet. Every registered command is also reached from the command palette, which becomes Search Everywhere's actions (UI-005).
 
-Totals: 190 working, 13 partial, 13 missing.
+Totals: 197 working, 13 partial, 6 missing.
 
 ## Commands
 
@@ -175,17 +175,17 @@ Totals: 190 working, 13 partial, 13 missing.
 |---|---|---|---|---|---|---|
 | Toggle Line Annotations (Blame) | `vcs.annotate` | palette, editor context menu | page command (palette) | working | Editor gutter: context menu | NF-019 |
 | Branches… | `vcs.branches` | toolbar | none (native shell only) | working | Toolbar: branch selector | UI-005 |
-| Compare with Revision… | `vcs.compareWithRevision` | none | page command (palette) | missing | Editor tab menu; Git tool window | NF-019 |
+| Compare with Revision… | `vcs.compareWithRevision` | none | page command (palette) | working | Editor tab menu; Git tool window | NF-019 |
 | Show File History | `vcs.fileHistory` | palette, editor context menu, Project and Version Control tool window menus | page command (palette) | working | Project tool window and editor: context menu | NF-019 |
 | Show Repository History | `vcs.history` | palette, Version Control tool window History button | page command (palette) | working | Git tool window: History | NF-019 |
 | Open in Merge Editor | `vcs.merge` | palette, editor context menu, Version Control tool window file menu | page command (palette) | working | Editor workspace: merge editor tab | NF-019 |
-| Go to Next Change | `vcs.nextChange` | none | page command (palette) | missing | Editor: keys; gutter | NF-019 |
+| Go to Next Change | `vcs.nextChange` | none | page command (palette) | working | Editor: keys; gutter | NF-019 |
 | Go to Next Conflict | `vcs.nextConflict` | palette, merge pane buttons | page command (palette) | working | Merge editor: keys | NF-019 |
-| Open Changes | `vcs.openChanges` | none | page command (palette) | missing | Git tool window: changes; editor tab menu | NF-019 |
-| Version Control Operations… | `vcs.operations` | none | page command (palette) | missing | Git tool window: actions | NF-019 |
-| Go to Previous Change | `vcs.previousChange` | none | page command (palette) | missing | Editor: keys; gutter | NF-019 |
+| Open Changes | `vcs.openChanges` | none | page command (palette) | working | Git tool window: changes; editor tab menu | NF-019 |
+| Version Control Operations… | `vcs.operations` | none | page command (palette) | working | Git tool window: actions | NF-019 |
+| Go to Previous Change | `vcs.previousChange` | none | page command (palette) | working | Editor: keys; gutter | NF-019 |
 | Go to Previous Conflict | `vcs.previousConflict` | palette, merge pane buttons | page command (palette) | working | Merge editor: keys | NF-019 |
-| Refresh Version Control | `vcs.refresh` | none | page command (palette) | missing | Git tool window toolbar | NF-019 |
+| Refresh Version Control | `vcs.refresh` | none | page command (palette) | working | Git tool window toolbar | NF-019 |
 
 ### View
 
@@ -318,7 +318,7 @@ Totals: 190 working, 13 partial, 13 missing.
 | `TerminalPanel` | The Terminal panel. | working | Bottom dock: Terminal | NF-016 | terminal_ui.rs on model::terminal (NF-016) |
 | `Toolchains` | Development Environment (Phase 3 tasks 013A–013D): what each project needs and what it resolves to, what discovery found, the user's overrides, and the tools Sorite can install. | partial | Settings: Build, execution and deployment | NF-023 | The egui app's plain Dev Environment list |
 | `VcsHistory` | Version control history (Phase 3 task 009): a repository's, folder's or file's revisions read a page at a time, with graph lanes when the provider draws them (Git), a filter, the selected revision's details and changed files (opened in the shared diff view), and a file annotated as it was in a revision. | working | Git tool window: History | NF-019 | History tab (NF-019 slice 3) |
-| `VcsOperations` | Version control operations (Phase 3 task 008): pick an operation the provider offers, fill in its arguments (values come from the provider), review the core's plan, run it, and follow its progress. | missing | Git tool window: actions | NF-019 |  |
+| `VcsOperations` | Version control operations (Phase 3 task 008): pick an operation the provider offers, fill in its arguments (values come from the provider), review the core's plan, run it, and follow its progress. | working | Git tool window: actions | NF-019 | model::vcs_form (plan items, plan notes, run summary) and the operation form in toolbar_ui.rs (NF-019) |
 
 ## Planned controls without a service yet
 

@@ -813,8 +813,9 @@ fn git_fixed(root: &Path, args: &[&str]) -> Option<String> {
 fn the_version_control_scenes_in_both_themes() {
     for theme in ["dark", "light"] {
         for page in ["diff", "history", "merge"] {
+            // A text file: no language server's state in the scene.
             let ws = Workspace::new()
-                .file("lib.rs", "x\n")
+                .file("notes.txt", "x\n")
                 .settings(&format!("theme = \"builtin.{theme}\"\n"));
             let root = ws.root.clone();
             let git = |args: &[&str]| git_fixed(&root, args);
@@ -822,10 +823,10 @@ fn the_version_control_scenes_in_both_themes() {
                 eprintln!("git is not available: skipped");
                 return;
             }
-            let write = |text: &str| std::fs::write(ws.root.join("lib.rs"), text).unwrap();
+            let write = |text: &str| std::fs::write(ws.root.join("notes.txt"), text).unwrap();
             let base = "one\n10\nthree\nfour\nfive\nsix\nname\nend\n";
             write(base);
-            git(&["add", "lib.rs"]).unwrap();
+            git(&["add", "notes.txt"]).unwrap();
             git(&["commit", "-q", "-m", "Start the shop"]).unwrap();
             match page {
                 "diff" => write(&base.replace("10", "12").replace("name", "corner")),
@@ -856,7 +857,7 @@ fn the_version_control_scenes_in_both_themes() {
                         app.ide.vcs_repositories().iter().any(|r| r.changes == 1)
                     });
                     frames(&mut h, 3);
-                    h.get(by().label("lib.rs, Modified").role(Role::TreeItem))
+                    h.get(by().label("notes.txt, Modified").role(Role::TreeItem))
                         .click_secondary();
                     frames(&mut h, 4);
                     h.get_by_label("Show Changes").click();
@@ -889,7 +890,7 @@ fn the_version_control_scenes_in_both_themes() {
                         app.ide.vcs_repositories().iter().any(|r| r.changes == 1)
                     });
                     frames(&mut h, 3);
-                    h.get(by().label_contains("lib.rs").role(Role::TreeItem))
+                    h.get(by().label_contains("notes.txt").role(Role::TreeItem))
                         .click_secondary();
                     frames(&mut h, 4);
                     h.get_by_label("Open in Merge Editor").click();
@@ -1749,6 +1750,83 @@ fn an_interactive_plan_is_edited_reviewed_and_run() {
     wait_until(&mut h, "the rebase", |_| {
         git_fixed(&ws.root, &["log", "--format=%s"]).as_deref() == Some("Second\nThird\nFirst\n")
     });
+}
+
+/// NF-019: the version control commands of the editor: next and previous
+/// change, Open Changes, Compare with Revision and the operations picker.
+#[test]
+fn the_editors_version_control_commands() {
+    let ws = Workspace::new().file("a.txt", "x\n");
+    let root = ws.root.clone();
+    let git = |args: &[&str]| git_fixed(&root, args);
+    if git(&["init", "-q", "-b", "main"]).is_none() {
+        eprintln!("git is not available: skipped");
+        return;
+    }
+    let lines: Vec<String> = (1..=20).map(|i| format!("line {i}\n")).collect();
+    std::fs::write(ws.root.join("a.txt"), lines.concat()).unwrap();
+    git(&["add", "a.txt"]).unwrap();
+    git(&["commit", "-q", "-m", "start"]).unwrap();
+    let mut changed = lines.clone();
+    changed[4] = "five\n".into();
+    changed[14] = "fifteen\n".into();
+    std::fs::write(ws.root.join("a.txt"), changed.concat()).unwrap();
+    let mut h = opened(&ws);
+    open(&mut h, &ws, "a.txt");
+    let id = h.state().active().unwrap();
+    wait_until(&mut h, "the change marks", move |app| {
+        app.views
+            .get(&id)
+            .is_some_and(|v| v.change_marks().len() == 2)
+    });
+    let line = |h: &Harness<'static, AxiomApp>| {
+        let d = h.state().ide.document(id).unwrap();
+        d.text.char_to_line(d.selection.head)
+    };
+    assert_eq!(line(&h), 0);
+    command(&mut h, "vcs.nextChange");
+    assert_eq!(line(&h), 4);
+    command(&mut h, "vcs.nextChange");
+    assert_eq!(line(&h), 14);
+    command(&mut h, "vcs.nextChange");
+    assert_eq!(line(&h), 4, "wraps");
+    command(&mut h, "vcs.previousChange");
+    assert_eq!(line(&h), 14, "wraps back");
+    // Open Changes: the first comparison with a change.
+    command(&mut h, "vcs.openChanges");
+    wait_until(&mut h, "the comparison", |app| {
+        app.shell
+            .active_tab()
+            .and_then(|t| t.comparison())
+            .is_some()
+    });
+    // Compare with Revision: the revision typed.
+    open(&mut h, &ws, "a.txt");
+    command(&mut h, "vcs.compareWithRevision");
+    frames(&mut h, 2);
+    h.get_by_label("Revision").type_text("HEAD");
+    frames(&mut h, 1);
+    h.key_press(Key::Enter);
+    frames(&mut h, 2);
+    wait_until(&mut h, "the revision's comparison", |app| {
+        app.shell
+            .groups
+            .groups
+            .iter()
+            .any(|g| g.tabs.iter().filter(|t| t.comparison().is_some()).count() >= 2)
+    });
+    // The operations of the repository, to pick one.
+    command(&mut h, "vcs.operations");
+    frames(&mut h, 2);
+    h.get_by_label("Filter operations").type_text("fetch");
+    frames(&mut h, 2);
+    h.key_press(Key::Enter);
+    frames(&mut h, 3);
+    assert!(matches!(
+        &h.state().dialog,
+        Some(super::super::Dialog::VcsOperation(f)) if f.spec().label.contains("Fetch")
+    ));
+    command(&mut h, "vcs.refresh");
 }
 
 /// UI-005: Keyboard Shortcuts lists the key map and edits it through the

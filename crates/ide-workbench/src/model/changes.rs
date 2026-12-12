@@ -62,6 +62,12 @@ impl Changes {
         &self.marks
     }
 
+    /// The first line of the next change after `line` (or the previous
+    /// one before it), wrapping at the ends (`gotoChange`).
+    pub fn step(&self, line: usize, forward: bool) -> Option<usize> {
+        step_mark(&self.marks, line, forward)
+    }
+
     /// The mark on `line`, if any (marks are sorted by line).
     pub fn at(&self, line: usize) -> Option<&ChangeMark> {
         let i = self.marks.partition_point(|m| m.lines.end <= line);
@@ -155,5 +161,51 @@ impl Changes {
             });
             self.offsets.push(offsets);
         }
+    }
+}
+
+/// [`Changes::step`] over `marks` (sorted by line).
+pub fn step_mark(marks: &[ChangeMark], line: usize, forward: bool) -> Option<usize> {
+    let starts = marks.iter().map(|m| m.lines.start);
+    if forward {
+        starts
+            .clone()
+            .find(|&s| s > line)
+            .or_else(|| marks.first().map(|m| m.lines.start))
+    } else {
+        // Before the change the caret is in.
+        let current = marks.iter().position(|m| m.lines.contains(&line));
+        marks
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(i, m)| m.lines.start < line && Some(*i) != current)
+            .map(|(_, m)| m.lines.start)
+            .or_else(|| marks.last().map(|m| m.lines.start))
+    }
+}
+
+#[cfg(test)]
+mod step_tests {
+    use super::*;
+
+    /// `diff.test.ts`: each change is found, forwards and backwards, and
+    /// the search wraps.
+    #[test]
+    fn finds_each_change_and_wraps() {
+        let mark = |a: usize, b: usize| ChangeMark {
+            lines: a..b,
+            kind: ChangeKind::Modified,
+            above: false,
+        };
+        let marks = [mark(2, 4), mark(7, 8), mark(12, 15)];
+        assert_eq!(step_mark(&marks, 0, true), Some(2));
+        assert_eq!(step_mark(&marks, 2, true), Some(7));
+        assert_eq!(step_mark(&marks, 3, true), Some(7));
+        assert_eq!(step_mark(&marks, 12, true), Some(2), "wraps");
+        assert_eq!(step_mark(&marks, 9, false), Some(7));
+        assert_eq!(step_mark(&marks, 13, false), Some(7), "not its own change");
+        assert_eq!(step_mark(&marks, 1, false), Some(12), "wraps");
+        assert_eq!(step_mark(&[], 3, true), None);
     }
 }
