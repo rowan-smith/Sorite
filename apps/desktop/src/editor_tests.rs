@@ -1566,6 +1566,52 @@ fn find_marks_every_match_and_counts_the_selected_one() {
     assert_eq!(marked(&h), 0);
 }
 
+/// NF-019: the find bar on the shared components: the options and the
+/// replace row are toggle buttons to a screen reader, the count is a
+/// status, and the icon buttons step through the matches.
+#[test]
+fn the_find_bar_speaks_its_options_and_count_and_steps_with_its_buttons() {
+    use egui::accesskit::{Role, Toggled};
+    let (_dir, mut h) = editor_with("One one ONE one\n", "");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::F);
+    frames(&mut h, 2);
+    h.get_by_role_and_label(Role::SearchInput, "Find")
+        .type_text("one");
+    frames(&mut h, 2);
+    h.get_by_role_and_label(Role::Status, "4 found");
+    h.get_by_label("Match case").click();
+    frames(&mut h, 2);
+    assert_eq!(
+        h.get_by_label("Match case").accesskit_node().toggled(),
+        Some(Toggled::True)
+    );
+    h.get_by_role_and_label(Role::Status, "2 found");
+    h.get_by_label("Next Match (Enter)").click();
+    frames(&mut h, 2);
+    h.get_by_role_and_label(Role::Status, "1 of 2");
+    h.get_by_label("Next Match (Enter)").click();
+    frames(&mut h, 2);
+    h.get_by_role_and_label(Role::Status, "2 of 2");
+    h.get_by_label("Previous Match (Shift+Enter)").click();
+    frames(&mut h, 2);
+    h.get_by_role_and_label(Role::Status, "1 of 2");
+    // The replace row folds out from its toggle.
+    assert!(h.query_by_label("Replace with").is_none());
+    h.get_by_label("Toggle Replace").click();
+    frames(&mut h, 2);
+    h.get_by_label("Replace with").click();
+    h.step();
+    h.get_by_label("Replace with").type_text("two");
+    h.step();
+    h.get_by_label("Replace All").click();
+    frames(&mut h, 2);
+    assert_eq!(active_text(h.state()), "One two ONE two\n");
+    h.get_by_role_and_label(Role::Status, "No results");
+    h.get_by_label("Close (Escape)").click();
+    frames(&mut h, 2);
+    assert!(!h.state().find.open);
+}
+
 #[test]
 fn the_bracket_at_the_caret_and_its_partner_are_marked() {
     let (_dir, mut h) = editor_with("f(a[1])\n(\n", "");

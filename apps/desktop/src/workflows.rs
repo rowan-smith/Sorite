@@ -30,15 +30,6 @@ impl QueryFields {
             scope: Default::default(),
         }
     }
-
-    fn options(&mut self, ui: &mut egui::Ui) {
-        ui.toggle_value(&mut self.case_sensitive, "Aa")
-            .on_hover_text("Match case");
-        ui.toggle_value(&mut self.whole_word, "W")
-            .on_hover_text("Whole word");
-        ui.toggle_value(&mut self.regex, ".*")
-            .on_hover_text("Regular expression");
-    }
 }
 
 #[derive(Debug, Default)]
@@ -86,20 +77,36 @@ pub fn find_bar(
     bar: &mut FindBar,
     status: &Result<FindStatus, String>,
 ) -> Option<FindAction> {
+    use crate::components;
+    use crate::icons;
+    use eframe::egui::{Role, WidgetInfo};
+    use ide_workbench::model::icons::Icon;
+
+    let t = crate::style::tokens(ui.ctx());
+    let c = crate::style::colors(ui.ctx());
     let mut action = None;
     bar.fields_ids.clear();
+    // NF-019: the shared toggles and icon buttons (`FindBar.tsx`): the
+    // replace row folds out from a chevron, the options and the count sit
+    // beside the field, previous, next and close are icon buttons.
     egui::Frame::new()
+        .fill(c.panel)
         .inner_margin(crate::style::margin_small(ui.ctx()))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                let response = named(
-                    ui.add(
-                        egui::TextEdit::singleline(&mut bar.fields.pattern)
-                            .hint_text("Find")
-                            .desired_width(crate::style::sizes(ui.ctx()).field),
-                    ),
-                    "Find",
+                let glyph = if bar.replace {
+                    Icon::Down
+                } else {
+                    Icon::Chevron
+                };
+                components::icon_toggle(ui, glyph, "Toggle Replace", &mut bar.replace);
+                let response = ui.add(
+                    egui::TextEdit::singleline(&mut bar.fields.pattern)
+                        .hint_text("Find")
+                        .desired_width(t.sizes.field),
                 );
+                response.widget_info(|| WidgetInfo::labeled(Role::SearchInput, true, "Find"));
+                let response = named(response, "Find");
                 bar.fields_ids.push(response.id);
                 if std::mem::take(&mut bar.focus) {
                     response.request_focus();
@@ -121,51 +128,58 @@ pub fn find_bar(
                         response.request_focus();
                     }
                 }
-                bar.fields.options(ui);
-                match status {
-                    Ok(s) if s.count == 0 && !bar.fields.pattern.is_empty() => {
-                        ui.label(RichText::new("No results").weak());
+                let f = &mut bar.fields;
+                components::text_toggle(ui, "Aa", "Match case", &mut f.case_sensitive);
+                components::text_toggle(ui, "W", "Whole word", &mut f.whole_word);
+                components::text_toggle(ui, ".*", "Use regular expression", &mut f.regex);
+                let (text, color) = match status {
+                    Ok(s) if s.count == 0 && !f.pattern.is_empty() => {
+                        ("No results".to_owned(), c.error)
                     }
                     Ok(FindStatus {
                         count,
                         current: Some(i),
-                    }) => {
-                        ui.label(RichText::new(format!("{} of {count}", i + 1)).weak());
-                    }
-                    Ok(s) if s.count > 0 => {
-                        ui.label(RichText::new(format!("{} found", s.count)).weak());
-                    }
-                    Err(err) if !bar.fields.pattern.is_empty() => {
-                        ui.label(RichText::new(err).color(ui.visuals().warn_fg_color));
-                    }
-                    _ => {}
+                    }) => (format!("{} of {count}", i + 1), c.muted),
+                    Ok(s) if s.count > 0 => (format!("{} found", s.count), c.muted),
+                    // The pattern's error is the core's words, not the
+                    // person's text.
+                    Err(err) if !f.pattern.is_empty() => (err.clone(), c.error),
+                    _ => (String::new(), c.muted),
+                };
+                if !text.is_empty() {
+                    let r = ui.label(RichText::new(&text).color(color));
+                    r.widget_info(|| WidgetInfo::labeled(Role::Status, true, &text));
                 }
-                if ui
-                    .button("Prev")
-                    .on_hover_text("Previous (Shift+Enter)")
-                    .clicked()
-                {
+                if icons::button(ui, Icon::Up, "Previous Match (Shift+Enter)").clicked() {
                     action = Some(FindAction::Previous);
                 }
-                if ui.button("Next").on_hover_text("Next (Enter)").clicked() {
+                if icons::button(ui, Icon::Down, "Next Match (Enter)").clicked() {
                     action = Some(FindAction::Next);
                 }
-                ui.toggle_value(&mut bar.replace, "Replace");
-                if ui.button("×").on_hover_text("Close (Escape)").clicked() {
+                if icons::button(ui, Icon::Close, "Close (Escape)").clicked() {
                     action = Some(FindAction::Close);
                 }
             });
             if bar.replace {
                 ui.horizontal(|ui| {
-                    let field = named(
-                        ui.add(
-                            egui::TextEdit::singleline(&mut bar.fields.replacement)
-                                .hint_text("Replace with")
-                                .desired_width(crate::style::sizes(ui.ctx()).field),
-                        ),
-                        "Replace with",
+                    // Under the find field, as wide as it.
+                    ui.add_space(icons::button_side(ui) + ui.spacing().item_spacing.x);
+                    let field = ui.add(
+                        egui::TextEdit::singleline(&mut bar.fields.replacement)
+                            .hint_text("Replace with")
+                            .desired_width(t.sizes.field),
                     );
+                    field
+                        .widget_info(|| WidgetInfo::labeled(Role::TextInput, true, "Replace with"));
+                    let field = named(field, "Replace with");
                     bar.fields_ids.push(field.id);
+                    if field.has_focus() || field.lost_focus() {
+                        ui.input(|i| {
+                            if i.key_pressed(Key::Escape) {
+                                action = Some(FindAction::Close);
+                            }
+                        });
+                    }
                     if ui.button("Replace").clicked() {
                         action = Some(FindAction::Replace);
                     }

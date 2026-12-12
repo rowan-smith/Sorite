@@ -1294,10 +1294,10 @@
    "native_entry": ""
   },
   "FindBar": {
-   "native": "partial",
+   "native": "working",
    "place": "Editor: find bar",
-   "package": "NF-013",
-   "note": "The egui app's own find bar",
+   "package": "NF-019",
+   "note": "workflows::find_bar on the shared toggles and icon buttons (NF-019)",
    "native_entry": ""
   },
   "HistoryPanel": {

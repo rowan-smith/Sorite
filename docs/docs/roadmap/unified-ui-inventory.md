@@ -10,7 +10,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 **Native state:** *working* means the native application reaches it from the model or the core; *partial* means it is reached but drawn by the egui application's own older view or only part of it is there; *missing* means the native application has no entry point yet. Every registered command is also reached from the command palette, which becomes Search Everywhere's actions (UI-005).
 
-Totals: 189 working, 14 partial, 13 missing.
+Totals: 190 working, 13 partial, 13 missing.
 
 ## Commands
 
@@ -301,7 +301,7 @@ Totals: 189 working, 14 partial, 13 missing.
 | `DiffView` | Read-only comparisons, side by side or unified. | working | Editor workspace: diff tab | NF-019 | Comparison tab: side-by-side and unified, staging of selected lines and changes, editing the working side, revision changes from history |
 | `Explorer` | The explorer: the core's file tree, read one folder at a time when it is expanded (`list_folder`). | working | Project tool window | UI-007 | NF-012; three views and Follow Active File in UI-007 |
 | `Extensions` | Extension management, as in the egui app: the installed extensions with an enable switch (persisted; contributions are rebuilt by the core). | working | Extensions tool window (left dock) | EM-005 | List with query, chips, pickers and sort; details; native consent prompt; settings in the same frame (Extensions > Name > Settings) |
-| `FindBar` | Find and replace in the active document, through the core's search (the same matching as the egui editor). | partial | Editor: find bar | NF-013 | The egui app's own find bar |
+| `FindBar` | Find and replace in the active document, through the core's search (the same matching as the egui editor). | working | Editor: find bar | NF-019 | workflows::find_bar on the shared toggles and icon buttons (NF-019) |
 | `HistoryPanel` | Local history and recent file operations (Phase 3 task 004). | working | Left bar, registered: Local history | UI-007 | NF-012 |
 | `Locations` | Definitions and references from the core's language services. | working | Bottom dock: usages | NF-019 | model::references, references_ui.rs (NF-019) |
 | `MarkdownPreview` | The Markdown preview view: the active Markdown document rendered by the core as inert HTML (no script, nothing fetched), kept in step with the editor. | missing | Editor workspace: Markdown preview tab | NF-021 |  |
