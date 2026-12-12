@@ -23,8 +23,8 @@
       "summary": "Compiler release, Maven toolchains, Gradle language version, .java-version and .sdkmanrc read; JDT LS compiles with the project's JDK.",
       "detail": "A release set by a property, a profile or a computed Gradle value is reported as unresolved, not evaluated.",
       "evidence": [
-        "test:crates/ide-lang-java/src/providers/tests.rs::jdtls_compiles_the_project_with_its_own_jdk_not_the_servers",
-        "test:crates/ide-lang-java/src/model.rs::a_pom_with_a_doctype_or_property_release_is_not_guessed"
+        "test:extensions/languages/java/src/providers/tests.rs::jdtls_compiles_the_project_with_its_own_jdk_not_the_servers",
+        "test:extensions/languages/java/src/model.rs::a_pom_with_a_doctype_or_property_release_is_not_guessed"
       ]
     },
     "sdk-versions": {
@@ -33,7 +33,7 @@
       "evidence": [
         "test:crates/ide-core/tests/java_real.rs::loose_sources_run_with_the_projects_jdk_cancel_and_need_trust",
         "test:crates/ide-core/tests/java_real.rs::a_jre_is_refused_and_a_vanished_jdk_is_reported_missing",
-        "test:crates/ide-lang-java/src/providers/tests.rs::a_jdk_is_accepted_by_its_java_or_its_folder_and_a_jre_is_refused"
+        "test:extensions/languages/java/src/providers/tests.rs::a_jdk_is_accepted_by_its_java_or_its_folder_and_a_jre_is_refused"
       ],
       "platforms": [
         "Linux x86_64 (container, OpenJDK 21 and 25)"
@@ -44,7 +44,7 @@
       "summary": "Modules, main classes, Spring Boot applications and test sources are targets; one JDK per project.",
       "detail": "No test matrix across JDKs.",
       "evidence": [
-        "test:crates/ide-lang-java/src/providers/tests.rs::a_maven_reactor_is_one_project_with_its_modules_mains_and_tests"
+        "test:extensions/languages/java/src/providers/tests.rs::a_maven_reactor_is_one_project_with_its_modules_mains_and_tests"
       ]
     },
     "project-build": {
@@ -55,7 +55,7 @@
         "test:crates/ide-core/tests/java_real.rs::a_maven_reactor_builds_tests_and_reports_problems",
         "test:crates/ide-core/tests/java_real.rs::a_gradle_build_runs_its_application_and_reports_test_failures",
         "test:crates/ide-core/tests/java_real.rs::running_one_reactor_module_explains_the_missing_sibling_install",
-        "test:crates/ide-lang-java/src/providers/tests.rs::a_gradle_build_follows_its_settings_and_application_plugin"
+        "test:extensions/languages/java/src/providers/tests.rs::a_gradle_build_follows_its_settings_and_application_plugin"
       ],
       "platforms": [
         "Linux x86_64 (container, Maven 3.9.11, Gradle 8.14.3)"
@@ -66,7 +66,7 @@
       "summary": "JDT LS 1.64.0: diagnostics, completion, hover, definition, references, formatting and rename across modules.",
       "evidence": [
         "test:crates/ide-core/tests/java_real.rs::jdt_ls_understands_the_reactor_across_modules",
-        "test:crates/ide-lang-java/src/lib.rs::jdtls_needs_java_25_and_keeps_its_index_outside_the_workspace"
+        "test:extensions/languages/java/src/lib.rs::jdtls_needs_java_25_and_keeps_its_index_outside_the_workspace"
       ],
       "platforms": [
         "Linux x86_64 (container)"
@@ -86,9 +86,9 @@
       "summary": "JUnit results with locations; java-debug in JDT LS wired, but 0.53.1 listens on all interfaces and is refused; JVM plans on loopback.",
       "evidence": [
         "test:crates/ide-core/tests/java_real.rs::a_maven_reactor_builds_tests_and_reports_problems",
-        "test:crates/ide-lang-java/src/tasks/tests.rs::fresh_junit_reports_become_results_with_project_locations",
-        "test:crates/ide-lang-java/tests/jvm_real.rs::a_launch_plan_runs_and_a_debug_launch_listens_on_loopback",
-        "test:crates/ide-lang-java/src/debug.rs::the_main_class_comes_from_the_package_and_file_name",
+        "test:extensions/languages/java/src/tasks/tests.rs::fresh_junit_reports_become_results_with_project_locations",
+        "test:extensions/languages/java/tests/jvm_real.rs::a_launch_plan_runs_and_a_debug_launch_listens_on_loopback",
+        "test:extensions/languages/java/src/debug.rs::the_main_class_comes_from_the_package_and_file_name",
         "test:crates/ide-core/tests/java_real.rs::java_debug_stops_inspects_and_passes_arguments_through_jdt_ls"
       ],
       "package": "026"
@@ -107,7 +107,7 @@
       "status": "partial",
       "summary": "Spring Boot applications recognised (parent, starters, plugin, @SpringBootApplication) and run with spring-boot:run or bootRun; no Spring or Jakarta model.",
       "evidence": [
-        "test:crates/ide-lang-java/src/providers/tests.rs::a_maven_reactor_is_one_project_with_its_modules_mains_and_tests"
+        "test:extensions/languages/java/src/providers/tests.rs::a_maven_reactor_is_one_project_with_its_modules_mains_and_tests"
       ],
       "package": "P4-021"
     },
