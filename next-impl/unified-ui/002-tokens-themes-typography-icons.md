@@ -16,7 +16,7 @@ UI-001.
 
 ## Existing implementation to inspect or reuse
 
-crates/ide-core/src/theme.rs (shared crate: changes are requested from the Phase 3 owner); apps/desktop/src/style.rs, ui_kit.rs, labels.rs; docs/docs/architecture/theming.md; extensions/solarized-themes; the presentation registry (PF-010) for chrome theming; apps/desktop/snapshots.
+crates/ide-core/src/theme.rs (shared crate: changes are requested from the Phase 3 owner); apps/desktop/src/style.rs, ui_kit.rs, labels.rs; docs/docs/architecture/theming.md; extensions/themes/solarized; the presentation registry (PF-010) for chrome theming; apps/desktop/snapshots.
 
 ## Functional requirements
 

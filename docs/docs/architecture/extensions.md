@@ -283,6 +283,10 @@ All are format 5, built in (trusted, no consent) and active from start-up. Each 
 | `sorite.python` | Python files, project discovery, interpreter choice, Pyright, tasks and debugpy plans. |
 | `sorite.java`, `sorite.javascript`, `sorite.cpp` | Their languages, projects, toolchains, servers, tasks and debuggers. |
 
+### Source layout
+
+Each first-party extension lives under `extensions/<category>/<name>`, with its manifest, its Rust crate (if it has code), resources and tests together ([ADR 0078](../adr/0078-extension-source-layout.md)). The category is one of the [discovery categories](#discovery-metadata-and-trust-format-5); the folder never changes an id. `crates/ide-extensions/tests/source_layout.rs` enforces the boundary over `cargo metadata`: an extension crate depends only on the shared contracts and services (`ide-contracts`, `ide-language-api`, `ide-toolchains`, `ide-process`, `ide-text`, `ide-artifacts`, and `ide-vcs` for version control), never on the core, another extension or a frontend; only `ide-languages` and `ide-core` compile them in; and every manifest under `extensions/` is bundled.
+
 ## Code-executing extensions (proposed)
 
 Manifests cannot run code. The direction ([ADR 0055](../adr/0055-extension-platform.md), [extension platform](./platform/extension-platform.md)) keeps tiers: declared adapters for tools the user installed, then an executable runtime that is not chosen yet. A separate process gives fault isolation, **not** a security sandbox. Native dynamic libraries loaded into the IDE process are rejected (ADR 0042).
