@@ -103,6 +103,10 @@ Identifiers are unique across queues: Phase 3 keeps its bare numbers (inserted p
 
 `extension-management/` holds EM-001 to EM-018 and EM-005A to EM-005C for extension management and platform modularity (/docs/docs/roadmap/extension-management.md, ADRs 0070 to 0072 accepted with amendments, ADR 0073 accepted with clarifications). Stage A (EM-001 to EM-006 with EM-005A to EM-005C) runs after the owner clears the Phase 3 stop that follows package 025 and before 026, by the Phase 3 queue owner; its native parts go into NF-019, NF-022 and NF-023. Stages B and C (EM-007 to EM-016) run in Phase 4 before P4-035 (see `phase-4/README.md`). Stage D (EM-017, EM-018) waits for an explicit owner decision on the runtime after P4-036. It does not interrupt current Phase 3 work. Identifiers use the prefix EM; commits `em(NNN): …`.
 
+### Agentic operation queue (owner approval 2026-12-12)
+
+`agentic/` holds AG-001 to AG-019 for agent sessions and controlled agentic debugging (/docs/docs/roadmap/agentic-operation.md; ADR 0076 accepted in principle, ADR 0077 direction accepted in principle, both formally decided at AG-006). It is worked **inside Phase 4** by the Phase 4 queue owner at the points marked "AG" in `phase-4/README.md`: Stages A and B after P4-001 and before P4-026, P4-027, P4-033 and P4-034; Stage C after P4-034, with AG-016 after DS-016 and AG-018 only if database tooling is approved. Phase 3 036 is unchanged. AG-002's session-addressed debugger refactor may land earlier in Phase 3 only with the Phase 3 queue owner's agreement and without agent access or a security policy change. The AI debugger-control exclusion stays in force until AG-006, and agentic debugging reaches normal sessions only after AG-012. Identifiers use the prefix AG; commits `agentic(AG-NNN): …`.
+
 ### Checkpoint protocol
 
 At every package marked as a checkpoint, stop and record in the phase ledger:
@@ -142,6 +146,7 @@ Do not continue until the owner approves. No critical correctness, security or d
 - P5-017: Editor, views, onboarding and accessibility (012–017): cross-platform evidence and remaining accessibility gaps reviewed with the owner.
 - P5-020: End of Phase 5. The final integrated acceptance follows only with the owner's approval.
 - DS-006, DS-010, DS-016, DS-022: Docker services stages A, B, C and D/E (see `docker-services/README.md`); while one waits, Phase 4 packages that do not depend on it continue.
+- AG-006, AG-012, AG-019: agentic operation stages A, B and C (see `agentic/README.md`); while one waits, Phase 4 packages that do not depend on it continue.
 - EM-006, EM-013, EM-016, EM-018: extension management stages A, B, C and D (see `extension-management/README.md`). EM-006 sits between Phase 3 packages 025 and 026; EM-013 and EM-016 before P4-035.
 - FINAL-001: End of the planned programme. Further work is ticket-driven.
 

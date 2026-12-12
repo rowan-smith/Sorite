@@ -16,10 +16,10 @@ Brackets take the colour of their nesting level, so matching pairs share a colou
 | Parentheses, square brackets, braces | on | which pairs are coloured and counted |
 | Mark unmatched brackets | on | the error colour for unmatched closing brackets |
 
-Supported languages: Rust, C, C++, C#, Java, JavaScript, TypeScript (and their JSX forms), JSON and Python. Other languages keep plain brackets.
+Supported languages: Rust, C, C++, C#, Java, JavaScript, TypeScript, JSON and Python. JSX and TSX files are left plain for now, because the brackets inside embedded markup cannot be told apart from text without a parser. Other languages keep plain brackets.
 
 :::note[Known limits]
-Brackets are found with each language's comment and string rules, not the full parser. JavaScript regular expression literals and C++ raw strings are read as code, so a bracket inside one can shift the colours after it on that line and below.
+Brackets are found with each language's comment and string rules, not the full parser. Regular expression literals, template literals and C++ raw strings are skipped like strings. Where the code alone can't say what a `/` means (after `)` in JavaScript, it may divide or start a regular expression), brackets whose colour depends on the answer are left plain rather than guessed, and colouring resumes once the code makes it clear.
 :::
 
 ## Rainbow Indents

@@ -1,6 +1,6 @@
 # 0073: Editor decoration providers and nesting colour roles
 
-- Status: Accepted by the owner on 2026-12-11 with the clarifications below. Before: Proposed (2026-12-11). Contract, roles, cache and crate implemented in EM-005A, the two extensions in EM-005B (2026-12-12); see "Implementation notes".
+- Status: Accepted by the owner on 2026-12-11 with the clarifications below. Before: Proposed (2026-12-11). Contract, roles, cache and crate implemented in EM-005A, the two extensions in EM-005B (2026-12-12), the lexical correctness amendment at the EM-006 review (2026-12-12); see "Implementation notes" and "Owner review at EM-006".
 - Date: 2026-12-11
 - Builds on [0033](./0033-capability-and-command-contracts.md), [0051](./0051-contribution-registries.md), [0052](./0052-core-invalidation-events.md), [0071](./0071-first-party-functionality-as-bundled-extensions.md) and [0072](./0072-extension-deactivation-enablement-and-resource-attribution.md), and on ADR 0065 (appearance packs, accepted); plan: [Extension management, amendment after NF-013](../roadmap/extension-management.md#amendment-after-nf-013)
 
@@ -74,8 +74,33 @@ To support the guide appearance settings the owner asked for, `Guide` gains `sty
 
 ## Implementation notes (EM-005B, 2026-12-12)
 
-- **Brackets** use per-language lexical rules (comments, strings, Rust raw strings, characters and lifetimes) for Rust, C, C++, C#, Java, JavaScript, TypeScript, JSON and Python; other languages are not decorated. Regular expression literals and C++ raw strings are read as code (documented limit). A closing bracket closes the nearest open bracket of its kind; one with none open is `Error`.
+- **Brackets** use per-language lexical rules (comments, strings, Rust raw strings, characters and lifetimes) for Rust, C, C++, C#, Java, JavaScript, TypeScript, JSON and Python; other languages are not decorated. Regular expression literals and C++ raw strings were read as code at first; the EM-006 owner amendment below replaced that limit. A closing bracket closes the nearest open bracket of its kind; one with none open is `Error`.
 - **Indents** draw guides at the indentation columns of the enclosing lines instead of multiples of an indent unit, so irregular and mixed indentation need no guess; a blank line shows the guides of the line above it.
 - **Active scope** is marked by the host for providers that ask (`marks_active`), over scanned lines only, within 512 lines of the caret; caret moves mark `Decorations { doc }` only while such a provider applies.
 - **Owner-thread bound.** Filling is capped at about 2 ms a turn as well as 8 192 lines, after a measurement showed 8 192 lines of bracket scanning take about 8 ms.
 - **Previews** (`Ide::decoration_preview`) run the compiled-in provider on its fixed sample with the extension's settings, without activating it.
+
+## Owner review at EM-006 (2026-12-12)
+
+The owner approved Stage A on 2026-12-11 (23:34 UTC) with a correctness amendment. Lightweight incremental lexical scanning replaces the syntax spans of decision 5, but an uncertain nesting depth must never be shown as if it were certain.
+
+### What the scanner does now
+
+- **Every reading, never a guess.** Where the text alone does not say which construct follows, the line is scanned each way. In JavaScript and TypeScript, a `/` after `)`, `}`, `++` or `--` may divide or start a regular expression. The scan state holds the set of distinct readings (at most 4), each with its lexical mode and bracket stack. A bracket is coloured only where every reading gives it the same colour. When the readings meet again (same mode and stack), the scan is certain again.
+- **Checkpoints stay exact.** A checkpoint holds the whole set of readings, so it is a pure function of the text before it; no uncertain state is ever stored as if it were certain. A line that would need more than 4 readings, or more than 16 forks while scanned, or a state over 256 bytes, is `Unresolved`: nothing after it is drawn until an edit above it.
+- **Constructs.** Regular expression literals (with classes and escapes), C++ raw strings (`R"delim(…)delim"` with encoding prefixes and delimiters up to 16 characters, across lines), JavaScript template literals with `${ … }` substitutions holding code (across lines), C++ digit separators, and escaped and doubled quote delimiters.
+- **Reuse, no second parser.** The scanner keys its rules by the core's language ids and stays a per-line lexer of comments, strings and brackets. It parses no grammar, never scans the whole document synchronously and adds no dependency.
+- **Shared budget.** Checkpoint filling has one budget per owner turn for all providers together: 8 192 lines and about 2 ms, spent across every pending (document, provider) pair. Two providers share the budget; they do not get one each. A visible-line request still scans at most one checkpoint gap plus the window for each provider.
+
+### Tests
+
+- Unit tests in `ide-editor-decorations` cover comments, strings, escaped delimiters, multiline constructs, Rust characters and raw strings, C++ raw strings and digit separators, regular expressions, ambiguous slashes, template substitutions and the state encoding.
+- `crates/ide-core/tests/rainbow_lexical.rs` compares what the core draws with a full scan from line 0. It covers windows across checkpoints and far past multiline constructs, edits before the viewport (opening and closing comments, templates and strings), a burst of edits with no turn in between, an undecidable construct omitted for 600 lines and drawn again once an edit settles it, and two providers sharing one fill budget.
+
+### Remaining limitations
+
+- **JSX and TSX are not decorated.** Brackets inside embedded markup cannot be told from text without a parser, so `javascriptreact` and `typescriptreact` are left plain.
+- **Some code stays uncoloured.** When two readings of a `/` never meet again (an unterminated regular expression would mean very different code), the rest of the file is left plain until an edit settles it. This is the amendment's rule: omit rather than guess.
+- **Lexical rules are per language.** A language without rules here is not decorated. Rules cover Rust, C, C++, C#, Java, JavaScript, TypeScript, JSON, JSONC and Python. A construct the rules do not model is not detected as uncertain, so it can still give a wrong depth after it. Known cases: C# raw strings opened with more than three quotes, and Python 3.12 f-strings that reuse their own quote inside a replacement field. They are recorded for the language owners; the fix is a rule per construct, not a parser.
+- **Owner thread.** Filling stays on the owner thread, provisionally approved. It moves off only if measurements justify it.
+- **High contrast.** Verification against a high-contrast theme remains outstanding appearance work.
