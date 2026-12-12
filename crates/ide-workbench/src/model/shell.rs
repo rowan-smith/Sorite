@@ -257,26 +257,35 @@ pub enum ShellRun {
     NotShell,
 }
 
-/// What an editor tab shows: a document of the core, or an inspected
-/// artifact (read-only, Phase 3 021 to 025).
+/// What an editor tab shows: a document of the core, an inspected
+/// artifact (read-only, Phase 3 021 to 025) or a version control
+/// comparison (the core's comparison id).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TabKey {
     Document(DocumentId),
     Artifact(ArtifactId),
+    Comparison(u64),
 }
 
 impl TabKey {
     pub fn document(self) -> Option<DocumentId> {
         match self {
             Self::Document(doc) => Some(doc),
-            Self::Artifact(_) => None,
+            Self::Artifact(_) | Self::Comparison(_) => None,
         }
     }
 
     pub fn artifact(self) -> Option<ArtifactId> {
         match self {
             Self::Artifact(id) => Some(id),
-            Self::Document(_) => None,
+            Self::Document(_) | Self::Comparison(_) => None,
+        }
+    }
+
+    pub fn comparison(self) -> Option<u64> {
+        match self {
+            Self::Comparison(id) => Some(id),
+            Self::Document(_) | Self::Artifact(_) => None,
         }
     }
 }

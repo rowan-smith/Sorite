@@ -47,8 +47,12 @@ impl AxiomApp {
                 Ask::Intent(intent) => match self.vcs.apply(&mut self.ide, &view, intent) {
                     Ok(then) => {
                         for t in then {
-                            if let Intent::Open(path) = t {
-                                self.open_file(&path);
+                            match t {
+                                Intent::Open(path) => self.open_file(&path),
+                                Intent::Compare { path, choice } => {
+                                    self.open_comparison(&path, choice);
+                                }
+                                _ => {}
                             }
                         }
                     }
@@ -213,12 +217,35 @@ fn draw(
                                 || (r.response.has_focus()
                                     && ui.input(|i| i.key_pressed(Key::Enter)));
                             if open {
-                                asks.push(Ask::Intent(Intent::Open(row.path.clone())));
+                                asks.push(Ask::Intent(Intent::Compare {
+                                    path: row.path.clone(),
+                                    choice: None,
+                                }));
                             } else if r.response.clicked() {
                                 asks.push(Ask::Intent(Intent::Select(row.path.clone())));
                             }
                             r.response.on_hover_text(&row.words).context_menu(|ui| {
-                                if ui.button("Open").clicked() {
+                                if ui.button("Show Changes").clicked() {
+                                    asks.push(Ask::Intent(Intent::Compare {
+                                        path: row.path.clone(),
+                                        choice: None,
+                                    }));
+                                    ui.close();
+                                }
+                                for (i, label) in view.comparisons.iter().enumerate() {
+                                    let name = format!(
+                                        "Compare: {}",
+                                        ide_workbench::model::diff::short_label(label)
+                                    );
+                                    if ui.button(name).clicked() {
+                                        asks.push(Ask::Intent(Intent::Compare {
+                                            path: row.path.clone(),
+                                            choice: Some(i),
+                                        }));
+                                        ui.close();
+                                    }
+                                }
+                                if ui.button("Open File").clicked() {
                                     asks.push(Ask::Intent(Intent::Open(row.path.clone())));
                                     ui.close();
                                 }
