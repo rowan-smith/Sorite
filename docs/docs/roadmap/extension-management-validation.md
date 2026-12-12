@@ -461,3 +461,56 @@ Same workload and machine as EM-005B (900 KB Rust file, 37 329 lines, 60-line vi
 - The rapid-edit p95 with both (2.4 ms) is the turn that fills after an edit drops the checkpoints below it; it stays within the turn budget.
 - **Conclusion:** nothing here justifies moving the work off the owner thread. It stays there, as provisionally approved.
 - Native editing latency, scrolling, go-to-line jumps and rapid edits in the native window were measured by the native frontend queue (commit `3e7d775` on the native frontend branch). The results are in the native frontend ledger, section "After checkpoint B: rainbow extensions in the native window (EM-006 owner review)" (`native-frontend-validation.md#native-em006-measurements`), which reaches this branch when the branches are synchronised.
+
+## Extension modularisation (ADR 0078) {#modularisation}
+
+The [modularisation plan](extension-modularisation.md) ran in eight steps, M0 to M7, on `claude/project-thread-yyz7ay`, between Phase 3 026 and 027. Every move commit contains `git mv` plus the path edits needed to build.
+
+| Step | Commit | Change |
+|---|---|---|
+| M0 | 83eba1c | Baseline measurements on the commit before the first move (ADR 0078 accepted in the same commit) |
+| M1 | 432c01b | `crates/ide-extensions/tests/source_layout.rs`: no extension crate depends on `ide-core`, `ide-languages`, a frontend or another extension; each extension folder has a bundled manifest in a known category; a seeded layout proves each rule fails |
+| M2 | f53fe59 | Data-only manifests to `extensions/{editor/todo-highlights,themes/solarized,keymaps/intellij}`; manifest tests walk `extensions/` |
+| M3 | a5ca512, 0c0f271, c78e51c, b2c7e71, 9e79004, 398351c | The six language crates to `extensions/languages/{rust,dotnet,python,java,javascript,cpp}`, each with its manifest |
+| M4 | 07fea7b | The rainbow crate and both manifests to `extensions/editor/rainbow` |
+| M5 | 1ec88b5 | New crate `ide-vcs-git` at `extensions/version-control/git`; `ide-vcs` keeps the provider-neutral model and now depends only on `ide-contracts`, `ide-process` and `thiserror` |
+| M6 | 2eb75cf | Docs, queue paths, and removal of the boundary test's transitional allow-lists |
+| M7 | cf81a46 | Validation (below). The schema test still read manifests at the old flat layout; it now walks the category folders |
+
+Package names, extension ids, provider ids, configuration keys and the single workspace are unchanged. Git stays bundled, first-party and enabled; its disable behaviour stays with EM-009 (decision D2).
+
+### Functional checks
+
+- Full local workspace suite (`cargo test --workspace --no-fail-fast`, without debug info for disk space): every target passed after the schema test fix above.
+- Per move: workspace `cargo check --all-targets`, the moved crate's tests, `ide-extensions`, and the `ide-core` suites that load the moved crates (artifacts, rainbow, rainbow_lexical, decorations, vcs, exclusions, tool discovery). `ide-vcs-git` passes against real Git.
+- `tools/ci` unit tests, `check-tiers`, the WebView session host and Tauri workspaces with `--locked`, the language matrix `--check` and the docs build pass.
+- Extended CI with dev builds: see [CI](#modularisation-ci).
+
+### Measurements (advisory) {#modularisation-measurements}
+
+Same machine (4 CPUs, Xvfb for the window), same harness, release builds of 83eba1c (M0) and cf81a46 (M7). The two binaries were also run alternately to separate the change from machine noise.
+
+| | M0 | M7 |
+|---|---|---|
+| Extension baseline: session plus corpus open, median ms (3 runs each) | 4.34, 4.61, 4.58 | 4.64, 4.61, 5.92 |
+| First open per language, median ms | 0.42 to 0.65 | 0.41 to 0.67 |
+| Disable / enable Python, median ms (3 runs) | 1.24-1.37 / 1.22-1.39 | 1.25-1.40 / 1.26-1.39 |
+| 100 enable and disable cycles, ms (3 runs) | 261, 282, 332 | 304, 262, 254 |
+| Idle CPU over 10 s | 0.01 s | 0.01 s |
+| Decorations (both): visible-range request, median ms (3 runs) | 0.276, 0.289, 0.363 | 0.340, 0.296, 0.344 |
+| Decorations (both): jump to end until drawn, median ms (3 runs) | 37.9, 38.9, 37.8 | 46.1, 29.7, 38.4 |
+| Decorations (both): go-to-line until drawn, median ms (3 runs) | 4.43, 4.42, 4.43 | 4.54, 3.43, 4.16 |
+| Decorations (both): PSS with the file open | 65.6 MiB | 65.7 MiB |
+| App (egui) warm first frame, ms (4 runs after a first start, which depends on the page cache) | 117 to 131 | 110 to 122 |
+| App idle PSS after 10 s (2 runs) | 119.4, 119.4 MiB | 119.9, 120.0 MiB |
+| Extension baseline PSS, corpus open (alternating runs) | 43.3 to 46.6 MiB | 46.2 to 47.3 MiB |
+| Clean dev build (`tools/perf/build_times.sh`), s | 377.7 | 377.3 |
+| Incremental after a one-line edit, s: `ide-text` / `ide-core` / Rust language crate | 8.71 / 7.73 / 7.88 | 8.54 / 8.51 / 7.98 |
+
+- **Timings:** no difference beyond run-to-run noise. The spread between repeated runs of the same binary is larger than any gap between M0 and M7.
+- **Memory:** the headless extension baseline shows M7 between 1.7 and 3.7 MiB higher in alternating runs. The heap is not the cause: massif gives the same peak (7.46 MB at M0, 7.41 MB at M7), and per-mapping PSS at exit shows the anonymous and heap mappings within 0.3 MiB while the binary's own mapped pages rise from 28.4 to 30.7 MiB. Moving crates changed the code layout, so a few more binary pages are touched. The binaries are about 18 KB larger in text. The app's idle PSS rose by about 0.5 MiB. These are recorded as measured; nothing here is claimed as an improvement or treated as a regression.
+- Raw output: kept with the session's working files, not committed (same practice as EM-001).
+
+### CI {#modularisation-ci}
+
+To be recorded.
