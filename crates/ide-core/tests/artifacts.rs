@@ -734,7 +734,7 @@ fn a_tool_document_needs_trust_and_the_tool() {
 fn dotnet_fixture(name: &str) -> Vec<u8> {
     fs::read(
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../ide-lang-dotnet/tests/fixtures/assembly")
+            .join("../../extensions/languages/dotnet/tests/fixtures/assembly")
             .join(name),
     )
     .unwrap()
@@ -859,7 +859,7 @@ fn a_dotnet_assembly_without_or_with_a_foreign_pdb_still_shows_il() {
 fn java_fixture(name: &str) -> Vec<u8> {
     fs::read(
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../ide-lang-java/tests/fixtures/bytecode")
+            .join("../../extensions/languages/java/tests/fixtures/bytecode")
             .join(name),
     )
     .unwrap()
@@ -1289,7 +1289,7 @@ fn a_pyc_of_another_python_version_is_refused_with_the_reason() {
 fn generated_fixture(name: &str) -> Vec<u8> {
     fs::read(
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../ide-lang-javascript/tests/fixtures/generated")
+            .join("../../extensions/languages/javascript/tests/fixtures/generated")
             .join(name),
     )
     .unwrap()

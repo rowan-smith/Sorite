@@ -12,6 +12,8 @@
 //! 200 000) and a seed from `MANIFEST_FUZZ_SEED`. A failure prints the
 //! seed and iteration so it can be replayed and turned into a test.
 
+mod common;
+
 use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -93,11 +95,10 @@ impl Rng {
 fn seeds() -> Vec<Vec<u8>> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut out = Vec::new();
-    for dir in [
-        root.join("tests/corpus"),
-        root.join("tests/corpus4"),
-        root.join("../../extensions"),
-    ] {
+    for path in common::bundled_manifests() {
+        out.push(fs::read(path).unwrap());
+    }
+    for dir in [root.join("tests/corpus"), root.join("tests/corpus4")] {
         for entry in fs::read_dir(&dir).unwrap() {
             let path = entry.unwrap().path();
             let file = if path.is_dir() {

@@ -15,7 +15,7 @@ t0=$(date +%s.%N); cargo build --locked --timings -q; t1=$(date +%s.%N)
 echo "$label clean $(echo "$t1 - $t0" | bc)"
 echo "timings report: $tgt/cargo-timings"
 R=$(git rev-parse --show-toplevel)
-for f in crates/ide-text/src/lib.rs crates/ide-core/src/lib.rs ${LANG_FILE:-crates/ide-lang-rust/src/providers.rs}; do
+for f in crates/ide-text/src/lib.rs crates/ide-core/src/lib.rs ${LANG_FILE:-extensions/languages/rust/src/providers.rs}; do
   cp "$R/$f" "$tgt/bak.rs"
   echo "// pf-001 timing edit" >> "$R/$f"
   t0=$(date +%s.%N); cargo build --locked -q; t1=$(date +%s.%N)

@@ -1,0 +1,74 @@
+# Bundled C and C++ support. Data only: the providers named here are
+# compiled into the IDE; compilers, CMake, Meson, Make, clangd and the
+# debuggers are programs the user installs.
+manifest_version = 5
+id = "sorite.cpp"
+name = "C and C++"
+version = "0.1.0"
+publisher = "sorite"
+description = "C and C++ files, Tree-sitter highlighting, CMake, Meson, Make, compile database and standalone project discovery, GCC/Clang/MSVC selection, configure, build, test and run tasks with compiler, sanitizer and test results, clangd, LLDB or GDB debugging, and debugger prediction."
+categories = ["languages", "debuggers", "build-tools", "testing"]
+tags = ["c", "cpp", "cmake", "clangd", "lldb", "gdb"]
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rowan-smith/sorite"
+homepage = "https://sorite.dev"
+
+# Built in: active from start-up, as before format 4. Data only.
+activation = ["onStartup"]
+
+[[authors]]
+name = "Sorite"
+kind = "organisation"
+url = "https://sorite.dev"
+
+[host]
+api = "^0.1"
+
+[[contributes.languages]]
+id = "c"
+name = "C"
+icon = { badge = "C", tone = "blue" }
+extensions = ["c"]
+grammar = "c"
+provider_contract = 3
+
+[contributes.languages.providers]
+project = "sorite.cpp/project"
+toolchain = "sorite.cpp/toolchain"
+semantic = "sorite.cpp/clangd"
+tasks = "sorite.cpp/tasks"
+tests = "sorite.cpp/tasks"
+debug = "sorite.cpp/native-debug"
+prediction = "sorite.cpp/predict"
+
+# `.h` is C++ here: one header extension serves both languages, clangd
+# reads either from the compile database, and C++ highlighting is a
+# superset for headers.
+[[contributes.languages]]
+id = "cpp"
+name = "C++"
+icon = { badge = "C++", tone = "blue" }
+classify = [
+  { name = "CMakeLists.txt", role = "build-manifest" },
+  { name = "meson.build", role = "build-manifest" },
+  { name = "Makefile", role = "build-manifest" },
+  { name = "CMakePresets.json", role = "config" },
+  { name = ".clang-format", role = "config" },
+  { name = ".clangd", role = "config" },
+  { name = "compile_commands.json", role = "generated" },
+  { suffix = "_test.cpp", role = "test" },
+  { suffix = "_test.cc", role = "test" },
+  { suffix = "_test.c", role = "test" },
+]
+extensions = ["cpp", "cc", "cxx", "c++", "h", "hpp", "hh", "hxx", "ipp", "ixx", "cppm"]
+grammar = "cpp"
+provider_contract = 3
+
+[contributes.languages.providers]
+project = "sorite.cpp/project"
+toolchain = "sorite.cpp/toolchain"
+semantic = "sorite.cpp/clangd"
+tasks = "sorite.cpp/tasks"
+tests = "sorite.cpp/tasks"
+debug = "sorite.cpp/native-debug"
+prediction = "sorite.cpp/predict"

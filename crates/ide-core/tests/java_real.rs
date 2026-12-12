@@ -882,7 +882,7 @@ fn vineflower_decompiles_a_class_of_an_inspected_jar() {
     use ide_core::artifacts::{ArtifactView, DocumentView, Provenance};
     let f = maven_shop();
     let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../ide-lang-java/tests/fixtures/bytecode/shop.jar");
+        .join("../../extensions/languages/java/tests/fixtures/bytecode/shop.jar");
     let jar = f.root.join("libs/shop.jar");
     fs::create_dir_all(jar.parent().unwrap()).unwrap();
     fs::copy(&fixture, &jar).unwrap();

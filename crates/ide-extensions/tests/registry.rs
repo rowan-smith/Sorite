@@ -1,6 +1,8 @@
 //! Manifest format 4: corpus, resolution, activation, consent and
 //! installation identity (PF-013).
 
+mod common;
+
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
@@ -63,9 +65,9 @@ fn every_existing_manifest_still_loads() {
 
 #[test]
 fn bundled_manifests_are_format_5_and_clean() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../extensions");
-    for entry in fs::read_dir(&root).unwrap() {
-        let path = entry.unwrap().path().join(MANIFEST_FILE);
+    let manifests = common::bundled_manifests();
+    assert!(manifests.len() >= 11);
+    for path in manifests {
         let text = fs::read_to_string(&path).unwrap();
         assert_eq!(ide_extensions::validate(&text), [], "{}", path.display());
         let manifest = Manifest::parse(&text).unwrap();

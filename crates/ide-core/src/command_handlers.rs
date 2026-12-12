@@ -8,6 +8,7 @@ use crate::Ide;
 use crate::commands::{NativeCall, NativeFn, NativeHandler, ids};
 use crate::documents::DocumentId;
 use crate::semantics;
+use ide_languages::testing::TestSelection;
 
 /// (id, owning subsystem, handler).
 const NATIVE: &[(&str, &str, NativeFn)] = &[
@@ -65,6 +66,54 @@ const NATIVE: &[(&str, &str, NativeFn)] = &[
         } else {
             Err("nothing is being inspected".into())
         }
+    }),
+    (ids::TEST_RUN_ALL, "test_explorer", |ide, _| {
+        each_test_project(ide, |ide, project| {
+            ide.run_tests(project, TestSelection::All)
+        })
+    }),
+    (ids::TEST_RERUN_FAILED, "test_explorer", |ide, _| {
+        let failing: Vec<String> = ide
+            .test_projects()
+            .into_iter()
+            .filter(|p| !ide.test_explorer.failing(&p.id).is_empty())
+            .map(|p| p.id)
+            .collect();
+        if failing.is_empty() {
+            return Err("no test failed in the latest results".into());
+        }
+        for project in failing {
+            ide.rerun_failed_tests(&project)?;
+        }
+        Ok(())
+    }),
+    (ids::TEST_DISCOVER, "test_explorer", |ide, _| {
+        each_test_project(ide, |ide, project| ide.list_tests(project))
+    }),
+    (ids::TEST_CANCEL, "test_explorer", |ide, _| {
+        let running: Vec<_> = ide
+            .test_runs()
+            .into_iter()
+            .filter(|r| r.state == crate::test_explorer::TestRunState::Running)
+            .map(|r| r.id)
+            .collect();
+        if running.is_empty() {
+            return Err("no test is running".into());
+        }
+        for run in running {
+            ide.cancel_test_run(run);
+        }
+        Ok(())
+    }),
+    (ids::TEST_RUN_AT_CURSOR, "test_explorer", |ide, c| {
+        let (project, item) = test_at_cursor(ide, need(c)?)?;
+        ide.run_tests(&project, TestSelection::Items(vec![item]))
+            .map(|_| ())
+    }),
+    (ids::TEST_DEBUG_AT_CURSOR, "test_explorer", |ide, c| {
+        let (project, item) = test_at_cursor(ide, need(c)?)?;
+        ide.debug_tests(&project, TestSelection::Items(vec![item]))
+            .map(|_| ())
     }),
     (ids::SAVE, "documents", save),
     (ids::SAVE_ALL, "documents", save_all),
@@ -207,6 +256,62 @@ fn code_actions(ide: &mut Ide, call: &NativeCall<'_>) -> Result<(), String> {
 }
 
 /// Run or debug the selected configuration.
+/// Start `start` for every project with a tests provider; fails only
+/// when none started.
+fn each_test_project<T>(
+    ide: &mut Ide,
+    start: impl Fn(&mut Ide, &str) -> Result<T, String>,
+) -> Result<(), String> {
+    let projects = ide.test_projects();
+    if projects.is_empty() {
+        return Err("no project has a test provider".into());
+    }
+    let mut first_error = None;
+    let mut started = false;
+    for project in projects {
+        match start(ide, &project.id) {
+            Ok(_) => started = true,
+            Err(e) => {
+                first_error.get_or_insert(e);
+            }
+        }
+    }
+    match (started, first_error) {
+        (false, Some(e)) => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// The test or suite declared on the cursor's line, else the nearest one
+/// declared above it (the test the cursor is in).
+fn test_at_cursor(
+    ide: &Ide,
+    doc: DocumentId,
+) -> Result<(String, ide_languages::testing::TestRef), String> {
+    let document = ide.document(doc).ok_or("open a document first")?;
+    let line = document
+        .text
+        .char_to_line(document.selection.head.min(document.text.len_chars()));
+    let line = u32::try_from(line).unwrap_or(u32::MAX);
+    let mut marks = ide.test_marks(doc);
+    // Later lines first; on one line a test before its suite.
+    marks.sort_by_key(|m| {
+        (
+            std::cmp::Reverse(m.line),
+            m.kind != ide_languages::testing::TestKind::Test,
+        )
+    });
+    let mark = marks
+        .into_iter()
+        .find(|m| m.line <= line)
+        .ok_or("no test is declared at or above the cursor")?;
+    let item = match mark.kind {
+        ide_languages::testing::TestKind::Test => ide_languages::testing::TestRef::test(mark.id),
+        _ => ide_languages::testing::TestRef::suite(mark.id),
+    };
+    Ok((mark.project, item))
+}
+
 fn start_selected(ide: &mut Ide, mode: crate::run_sessions::RunMode) -> Result<(), String> {
     let id = ide
         .selected_run_configuration()

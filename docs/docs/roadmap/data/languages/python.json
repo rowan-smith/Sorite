@@ -22,7 +22,7 @@
       "status": "partial",
       "summary": "requires-python and .python-version are read as requirements; the language level is the chosen interpreter's.",
       "evidence": [
-        "test:crates/ide-lang-python/src/providers/tests.rs::environments_are_read_from_their_files_and_broken_ones_reported"
+        "test:extensions/languages/python/src/providers/tests.rs::environments_are_read_from_their_files_and_broken_ones_reported"
       ]
     },
     "sdk-versions": {
@@ -33,7 +33,7 @@
         "test:crates/ide-core/tests/python_real.rs::the_chosen_interpreter_runs_the_package_and_its_tests",
         "test:crates/ide-core/tests/toolchains.rs::choosing_an_interpreter_is_validated_saved_and_restarts_only_that_service",
         "test:crates/ide-core/tests/python_real.rs::a_poetry_environment_outside_the_project_is_offered_and_used",
-        "test:crates/ide-lang-python/src/environments.rs::poetry_environments_are_found_by_their_computed_name"
+        "test:extensions/languages/python/src/environments.rs::poetry_environments_are_found_by_their_computed_name"
       ],
       "platforms": [
         "Linux x86_64 (CI runner)",
@@ -48,8 +48,8 @@
       "status": "partial",
       "summary": "Conventional layouts, packages and tests found statically, with version, build backend, lock files and dependencies; backends are never run.",
       "evidence": [
-        "test:crates/ide-lang-python/src/providers/tests.rs::projects_packages_and_tests_are_found_statically",
-        "test:crates/ide-lang-python/src/providers/tests.rs::package_metadata_and_lock_files_are_facts"
+        "test:extensions/languages/python/src/providers/tests.rs::projects_packages_and_tests_are_found_statically",
+        "test:extensions/languages/python/src/providers/tests.rs::package_metadata_and_lock_files_are_facts"
       ]
     },
     "semantic": {

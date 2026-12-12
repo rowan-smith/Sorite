@@ -16,6 +16,7 @@ pub mod syntax_service;
 /// The provider contract and its models live in `ide-language-api`
 /// (ADR 0042) and are re-exported here.
 pub use ide_language_api::predict;
+pub use ide_language_api::testing;
 pub use ide_language_api::{Capability, CapabilitySet, DocumentCapabilities, ProviderKind};
 pub use language::{
     DefinitionSource, IconTone, LanguageDefinition, LanguageIcon, LanguageId, LanguageRegistry,

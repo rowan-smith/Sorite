@@ -27,7 +27,7 @@
       "summary": "global.json version, rollForward and allowPrerelease resolved; SDKs 10.0 and 11.0 exercised; mismatches refused with guidance.",
       "detail": "global.json paths are refused.",
       "evidence": [
-        "test:crates/ide-lang-dotnet/src/providers/tests.rs::sdk_selection_follows_roll_forward_policies",
+        "test:extensions/languages/dotnet/src/providers/tests.rs::sdk_selection_follows_roll_forward_policies",
         "test:crates/ide-core/tests/dotnet_real.rs::sdk_mismatch_missing_sdk_and_untrusted_folders_never_run",
         "test:crates/ide-core/tests/project_requirements.rs::editing_a_version_file_is_picked_up_and_conflicts_are_reported"
       ],
@@ -39,7 +39,7 @@
       "status": "partial",
       "summary": "Declared target frameworks get a task each; conditional frameworks are resolved by the explicit MSBuild evaluation task; no project model per framework.",
       "evidence": [
-        "test:crates/ide-lang-dotnet/src/providers/tests.rs::several_frameworks_get_a_task_each",
+        "test:extensions/languages/dotnet/src/providers/tests.rs::several_frameworks_get_a_task_each",
         "test:crates/ide-core/tests/dotnet_real.rs::evaluation_resolves_conditions_and_testing_platform_tests_report_results"
       ]
     },
@@ -48,9 +48,9 @@
       "summary": "Static .sln and .slnx reading; conditional and computed properties stay unresolved until the person runs the trusted, versioned MSBuild evaluation task.",
       "evidence": [
         "test:crates/ide-core/tests/dotnet_real.rs::solutions_are_discovered_statically_in_both_formats",
-        "test:crates/ide-lang-dotnet/src/providers/tests.rs::unresolvable_facts_are_reported",
+        "test:extensions/languages/dotnet/src/providers/tests.rs::unresolvable_facts_are_reported",
         "test:crates/ide-core/tests/dotnet_real.rs::evaluation_resolves_conditions_and_testing_platform_tests_report_results",
-        "test:crates/ide-lang-dotnet/src/providers/tests.rs::an_evaluation_newer_than_the_project_resolves_conditions",
+        "test:extensions/languages/dotnet/src/providers/tests.rs::an_evaluation_newer_than_the_project_resolves_conditions",
         "doc:docs/docs/roadmap/phase-3-validation.md#017--rust-net-and-python-integration-improvements"
       ]
     },
@@ -83,7 +83,7 @@
         "test:crates/ide-core/tests/debug_real.rs::netcoredbg_stops_inspects_steps_and_ends",
         "test:crates/ide-core/tests/dotnet_real.rs::dotnet_tasks_build_run_and_test_with_structured_results",
         "test:crates/ide-core/tests/dotnet_real.rs::evaluation_resolves_conditions_and_testing_platform_tests_report_results",
-        "test:crates/ide-lang-dotnet/src/providers/tests.rs::testing_platform_tests_run_as_programs"
+        "test:extensions/languages/dotnet/src/providers/tests.rs::testing_platform_tests_run_as_programs"
       ],
       "platforms": [
         "Linux x86_64 (CI runner)"
@@ -116,7 +116,7 @@
       "summary": "SDKs found in the .NET install folders and the user's dotnet; .NET SDK 10.0.405 installs from Microsoft with verification when the dotnet source is enabled.",
       "evidence": [
         "test:crates/ide-core/tests/managed_toolchains.rs::real_installs_from_the_bundled_catalogue",
-        "test:crates/ide-lang-dotnet/src/providers/tests.rs::toolchain_reports_the_selected_sdk_and_explains_mismatches",
+        "test:extensions/languages/dotnet/src/providers/tests.rs::toolchain_reports_the_selected_sdk_and_explains_mismatches",
         "doc:docs/docs/roadmap/phase-3-validation.md#013c--sorite-managed-tool-installations-with-verified-acquisition"
       ],
       "platforms": [

@@ -1024,7 +1024,7 @@ fn ilspycmd_decompiles_an_inspected_assembly() {
     use ide_core::artifacts::{ArtifactView, DocumentView, Provenance};
     let f = fixture(true);
     let assembly = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../ide-lang-dotnet/tests/fixtures/assembly/portable/Fix.dll");
+        .join("../../extensions/languages/dotnet/tests/fixtures/assembly/portable/Fix.dll");
     let dll = f.root.join("lib/Fix.dll");
     fs::create_dir_all(dll.parent().unwrap()).unwrap();
     fs::copy(&assembly, &dll).unwrap();
