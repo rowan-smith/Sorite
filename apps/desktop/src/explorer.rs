@@ -37,6 +37,8 @@ pub enum ExplorerAction {
     ShowInFiles(Key),
     /// Inspect a file as an artifact (Phase 3 021).
     Inspect(Key),
+    /// Show the version control history of a file or folder (NF-019).
+    History(Key, bool),
 }
 
 /// The icon of a row that is not a file.
@@ -156,6 +158,14 @@ fn row_menu(ui: &mut egui::Ui, ide: &Ide, row: &Row, actions: &mut Vec<ExplorerA
         ui.close();
     }
     ui.separator();
+    let history = ide
+        .vcs_repositories()
+        .iter()
+        .any(|r| r.capabilities.contains(&"history"));
+    if history && ui.button("Show History").clicked() {
+        actions.push(ExplorerAction::History(row.key.clone(), row.folder));
+        ui.close();
+    }
     if row.kind == Kind::File && ui.button("Inspect Artifact").clicked() {
         actions.push(ExplorerAction::Inspect(row.key.clone()));
         ui.close();

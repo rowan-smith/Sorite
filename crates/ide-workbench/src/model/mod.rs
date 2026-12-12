@@ -54,6 +54,7 @@ pub mod tokens;
 pub mod toolbar;
 pub mod vcs;
 pub mod vcs_form;
+pub mod vcs_history;
 pub mod views;
 
 pub use geometry::{Point, Rect, Size};

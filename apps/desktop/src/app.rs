@@ -244,6 +244,7 @@ pub struct AxiomApp {
     /// Inspected artifacts shown in editor tabs (Phase 3 021 to 025).
     artifact_tabs: artifacts_ui::ArtifactTabs,
     diff_tabs: diff_ui::DiffTabs,
+    history_tabs: vcs_history_ui::HistoryTabs,
     /// Start again once the window has closed (Restart Sorite).
     restart: bool,
     /// A toolbar popup its command asked to open (a key, the palette).
@@ -336,6 +337,7 @@ impl AxiomApp {
             vcs: Default::default(),
             artifact_tabs: Default::default(),
             diff_tabs: Default::default(),
+            history_tabs: Default::default(),
             restart: false,
             toolbar_open: None,
             vcs_pending: Vec::new(),
@@ -2119,6 +2121,10 @@ impl AxiomApp {
                     self.comparison_pane(&mut pane_ui, id, pane);
                     continue;
                 }
+                TabKey::History(id) => {
+                    self.history_pane(&mut pane_ui, id, pane);
+                    continue;
+                }
             };
             let focused_before = self.editor.focused_widget;
             let out = editor_host::show(
@@ -3693,6 +3699,8 @@ mod extensions_ui;
 mod artifacts_ui;
 #[path = "diff_ui.rs"]
 mod diff_ui;
+#[path = "vcs_history_ui.rs"]
+mod vcs_history_ui;
 
 #[path = "notifications_ui.rs"]
 mod notifications_ui;
