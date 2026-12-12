@@ -227,8 +227,25 @@ fn draw(
             }
         });
     }
+    // Pending, stale and failed reads (NF-019 with NF-008's slow and
+    // disconnecting targets): the list stays while a newer one is read,
+    // and a failed read offers to try again.
+    if view.refreshing {
+        let text = "Refreshing the status… the list may be out of date.";
+        let r = ui.label(egui::RichText::new(text).color(style::colors(ui.ctx()).muted));
+        r.widget_info(|| WidgetInfo::labeled(Role::Status, true, text));
+    }
     if let Some(note) = &view.note {
-        ui.weak(note);
+        if view.failed {
+            let c = style::colors(ui.ctx());
+            let r = ui.label(egui::RichText::new(note).color(c.error));
+            r.widget_info(|| WidgetInfo::labeled(Role::Status, true, note));
+            if ui.button("Try Again").clicked() {
+                asks.push(Ask::Intent(Intent::Refresh));
+            }
+        } else {
+            ui.weak(note);
+        }
     }
     let h = row_height(ui);
     let t = style::tokens(ui.ctx());

@@ -303,6 +303,7 @@ impl AxiomApp {
         #[cfg(test)]
         {
             options.server_overrides = args.language_servers.clone();
+            options.vcs_providers = args.vcs_providers.clone();
         }
         let layouts = Layouts::load(&config_layouts, None);
         let explorer = explorer_for(&layouts.layout.options);

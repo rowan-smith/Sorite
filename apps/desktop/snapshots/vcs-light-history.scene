@@ -1,0 +1,75 @@
+# tree
+Button "Application Menu"
+Button "Application Menu"
+ComboBox "Switch Project…"
+ComboBox "Branches…"
+Button "Search Everywhere"
+ComboBox "Select Run Configuration…"
+Button "Run"
+Button "Start or Continue Debugging"
+Button "Settings…"
+Button "Trusted"
+Button "Sharing <state>"
+Tab "Project"
+Tab "Search"
+Tab "Version Control"
+Tab "Problems"
+Tab "Debug"
+Tab "Run"
+Tab "Terminal"
+Tab "AI Assistant"
+Tab "Notifications"
+Tab "Structure"
+Label "Version Control"
+Button "Close side bar"
+Button "Version Control view actions"
+Button "Refresh version control status"
+Button "History"
+Status "Git repository <root>: 0 changed. Click to refresh."
+Button "Remote"
+Button "Branches"
+Button "Submodules"
+Button "Worktrees"
+Button "Stash"
+Button "Tags"
+Button "Bisect"
+Button "Inspect"
+MultilineTextInput "Message"
+Button "Commit…"
+Label "No changes."
+Splitter "Resize Version Control"
+Tab "History of <root>"
+Button "Close History of <root>"
+Button "Open editors"
+Label "History of <root>"
+SearchInput "Filter by message"
+SearchInput "Filter by author"
+CheckBox "All branches"
+TreeItem "Count to twelve, Test, 2026-01-02, 0364715"
+TreeItem "Start the shop, Test, 2026-01-02, e0a2fb6"
+Status "2 revisions"
+Label "Count to twelve"
+Label "03647151715cf63ed01c0758dd5bbeb5381db2fa"
+Label "Test <test@example.invalid> · 2026-01-02 03:04 UTC"
+Label "main"
+Label "Count to twelve"
+Label "1 changed file"
+Label "M  lib.rs"
+Button "Show Change"
+Button "Compare with Current"
+Button "Annotate"
+# fills
+0 0 1280 44 #eef1f5ff
+568 8 180 28 #ffffffff
+0 776 1280 24 #e8edf3ff
+0 44 48 736 #e8edf3ff
+4 124 tab 36 #0000000a
+1232 44 48 736 #e8edf3ff
+40 44 260 736 #eef1f5ff
+48 208 244 48 #ffffffff
+300 44 944 736 #f8f9fbff
+308 52 928 36 #eef1f5ff
+308 60 tab 36 #f8f9fbff
+308 92 928 32 #eef1f5ff
+428 96 208 24 #ffffffff
+308 136 540 24 #dce7faff
