@@ -277,6 +277,11 @@ impl ViewState {
         self.changes.marks()
     }
 
+    /// The first line of the next (or previous) change mark.
+    pub fn step_change(&self, line: usize, forward: bool) -> Option<usize> {
+        self.changes.step(line, forward)
+    }
+
     /// The core has new change marks for the document.
     pub fn changes_changed(&mut self) {
         self.changes.invalidate();

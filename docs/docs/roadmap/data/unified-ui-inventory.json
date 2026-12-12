@@ -765,11 +765,11 @@
    "note": "The provider's branch and remote operations first, the rest in a submenu; a form, a review of the plan, then run"
   },
   "vcs.compareWithRevision": {
-   "native": "missing",
+   "native": "working",
    "native_entry": "none",
    "place": "Editor tab menu; Git tool window",
    "package": "NF-019",
-   "note": ""
+   "note": "Dialog::CompareRevision, a fixed comparison tab (NF-019)"
   },
   "vcs.fileHistory": {
    "native": "working",
@@ -793,11 +793,11 @@
    "note": "The sides (ours, base, theirs) above the file's own editor, which is the result; take a side or both per conflict, merge automatically, Mark Resolved once saved"
   },
   "vcs.nextChange": {
-   "native": "missing",
+   "native": "working",
    "native_entry": "none",
    "place": "Editor: keys; gutter",
    "package": "NF-019",
-   "note": ""
+   "note": "model::changes::step_mark over the editor change marks (NF-019)"
   },
   "vcs.nextConflict": {
    "native": "working",
@@ -807,25 +807,25 @@
    "note": "Moves the caret to the next or previous conflict block of the result"
   },
   "vcs.openChanges": {
-   "native": "missing",
+   "native": "working",
    "native_entry": "none",
    "place": "Git tool window: changes; editor tab menu",
    "package": "NF-019",
-   "note": ""
+   "note": "the first comparison with a change, in a comparison tab (NF-019)"
   },
   "vcs.operations": {
-   "native": "missing",
+   "native": "working",
    "native_entry": "none",
    "place": "Git tool window: actions",
    "package": "NF-019",
-   "note": ""
+   "note": "operations picker, then the shared operation form (NF-019)"
   },
   "vcs.previousChange": {
-   "native": "missing",
+   "native": "working",
    "native_entry": "none",
    "place": "Editor: keys; gutter",
    "package": "NF-019",
-   "note": ""
+   "note": "model::changes::step_mark over the editor change marks (NF-019)"
   },
   "vcs.previousConflict": {
    "native": "working",
@@ -835,11 +835,11 @@
    "note": "Moves the caret to the next or previous conflict block of the result"
   },
   "vcs.refresh": {
-   "native": "missing",
+   "native": "working",
    "native_entry": "none",
    "place": "Git tool window toolbar",
    "package": "NF-019",
-   "note": ""
+   "note": "Ide::vcs_refresh; also the tool window header and the status bar item (NF-019)"
   },
   "view.commandPalette": {
    "native": "working",
@@ -1413,10 +1413,10 @@
    "native_entry": ""
   },
   "VcsOperations": {
-   "native": "missing",
+   "native": "working",
    "place": "Git tool window: actions",
    "package": "NF-019",
-   "note": "",
+   "note": "model::vcs_form (plan items, plan notes, run summary) and the operation form in toolbar_ui.rs (NF-019)",
    "native_entry": ""
   }
  },

@@ -169,6 +169,14 @@ enum Dialog {
     VcsOperation(Box<ide_workbench::model::vcs_form::OperationForm>),
     /// What a finished version control operation listed or left.
     VcsResults(Box<ide_workbench::model::vcs::RunResults>),
+    /// Version Control Operations…: the operations of the repository
+    /// owning the active file, to pick one.
+    VcsOperationPicker(Box<ide_core::vcs::ops::OperationsOffer>, Picker),
+    /// Compare with Revision…: the revision to compare the file with.
+    CompareRevision {
+        path: PathBuf,
+        input: String,
+    },
     /// The key map: every command's shortcut, filterable and editable.
     KeyboardShortcuts {
         filter: String,
@@ -1076,6 +1084,23 @@ impl AxiomApp {
                     self.open_merge(&path);
                 }
             }
+            "vcs.refresh" => self.ide.vcs_refresh(),
+            "vcs.operations" => self.pick_vcs_operation(),
+            "vcs.openChanges" => {
+                if let Some(path) = self.active_path() {
+                    self.open_comparison(&path, None);
+                }
+            }
+            "vcs.compareWithRevision" => {
+                if let Some(path) = self.active_path() {
+                    self.dialog = Some(Dialog::CompareRevision {
+                        path,
+                        input: String::new(),
+                    });
+                }
+            }
+            "vcs.nextChange" => self.step_change(true),
+            "vcs.previousChange" => self.step_change(false),
             "vcs.nextConflict" => self.step_conflict(true),
             "vcs.previousConflict" => self.step_conflict(false),
             toolbar::SETTINGS => self.toolbar_open = Some(Slot::Settings),
@@ -2826,6 +2851,66 @@ impl AxiomApp {
                     },
                     Picked::Cancelled => self.ide.close_code_actions(),
                     Picked::Nothing => next = Some(Dialog::CodeActions(picker)),
+                }
+            }
+            Dialog::VcsOperationPicker(offer, mut picker) => {
+                let shown: Vec<String> = offer
+                    .operations
+                    .iter()
+                    .map(|o| format!("{}: {}", o.group.label, o.label))
+                    .collect();
+                let filtered: Vec<usize> = (0..shown.len())
+                    .filter(|&i| {
+                        picker.query.is_empty()
+                            || ide_core::search::fuzzy_score(&picker.query, &shown[i]).is_some()
+                    })
+                    .collect();
+                let list: Vec<String> = filtered.iter().map(|&i| shown[i].clone()).collect();
+                let mut picked = Picked::Nothing;
+                modal.show(ctx, |ui| {
+                    ui.set_width(crate::style::sizes(ui.ctx()).dialog);
+                    ui.strong(format!("{} Operations", offer.provider_label));
+                    picked = workflows::picker(ui, &mut picker, "Filter operations", &list);
+                });
+                match picked {
+                    Picked::Chosen(i) => {
+                        next = Some(Dialog::VcsOperation(Box::new(
+                            ide_workbench::model::vcs_form::OperationForm::new(*offer, filtered[i]),
+                        )));
+                    }
+                    Picked::Cancelled => {}
+                    Picked::Nothing => next = Some(Dialog::VcsOperationPicker(offer, picker)),
+                }
+            }
+            Dialog::CompareRevision { path, mut input } => {
+                let mut submit = false;
+                modal.show(ctx, |ui| {
+                    ui.heading("Compare with Revision");
+                    let response = workflows::named(
+                        ui.add(
+                            egui::TextEdit::singleline(&mut input)
+                                .hint_text("A revision, branch or tag")
+                                .desired_width(crate::style::sizes(ui.ctx()).field),
+                        ),
+                        "Revision",
+                    );
+                    response.request_focus();
+                    submit = ui.input(|i| i.key_pressed(Key::Enter)) && !input.trim().is_empty();
+                });
+                if submit {
+                    let revision = input.trim().to_owned();
+                    match self.ide.vcs_compare_with_current(&path, &revision) {
+                        Ok(cmp) => {
+                            let page = ide_workbench::model::diff::Page::fixed(
+                                path,
+                                format!("{revision} and current"),
+                            );
+                            self.show_fixed_comparison(cmp, page);
+                        }
+                        Err(e) => self.notify(Notice::Warning(format!("Could not compare: {e}"))),
+                    }
+                } else if !escape {
+                    next = Some(Dialog::CompareRevision { path, input });
                 }
             }
             Dialog::RunTask(mut picker) => {
