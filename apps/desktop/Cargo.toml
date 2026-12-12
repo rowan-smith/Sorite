@@ -20,6 +20,11 @@ rfd.workspace = true
 log.workspace = true
 env_logger.workspace = true
 
+# Windows CI and remote desktops can lack an OpenGL 2 driver.
+# Reuse eframe's wgpu backend on Windows; other targets retain glow.
+[target.'cfg(windows)'.dependencies]
+eframe = { workspace = true, features = ["wgpu"] }
+
 [dev-dependencies]
 egui_kittest.workspace = true
 serde_json.workspace = true

@@ -161,6 +161,10 @@ fn main() -> std::process::ExitCode {
             .with_app_id("axiom")
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([480.0, 320.0]),
+        // Windows runners can expose only OpenGL 1.1; use wgpu there.
+        #[cfg(windows)]
+        renderer: eframe::Renderer::Wgpu,
+        #[cfg(not(windows))]
         renderer: eframe::Renderer::Glow,
         ..Default::default()
     };
