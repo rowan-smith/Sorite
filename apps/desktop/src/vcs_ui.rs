@@ -438,3 +438,130 @@ impl AxiomApp {
         }
     }
 }
+
+/// Base lines a change's preview shows at most.
+const PREVIEW_LINES: usize = 20;
+
+impl AxiomApp {
+    /// `vcs.revertChange`: the change at the caret back to the base's
+    /// lines (one undoable edit).
+    pub(super) fn revert_change_at_caret(&mut self) {
+        let Some(doc) = self.active() else {
+            return;
+        };
+        let Some(line) = self
+            .ide
+            .document(doc)
+            .map(|d| d.text.char_to_line(d.selection.head))
+        else {
+            return;
+        };
+        if !self.revert_change(doc, line) {
+            self.notify(Notice::Info("No change on this line".into()));
+        }
+    }
+
+    /// Put the base's lines back for the change on `line` of `doc`.
+    fn revert_change(&mut self, doc: ide_core::documents::DocumentId, line: usize) -> bool {
+        use ide_core::text::{EditCommand, Selection};
+        let Some(preview) = self.views.get(&doc).and_then(|v| v.change_preview(line)) else {
+            return false;
+        };
+        let Some(text) = self.ide.document(doc).map(|d| d.text.text()) else {
+            return false;
+        };
+        let (range, insert) =
+            ide_workbench::model::changes::revert_edit(&text, &preview.mark, &preview.base);
+        self.ide
+            .set_selection(doc, Selection::new(range.start, range.end));
+        self.ide.edit(doc, EditCommand::Insert(insert));
+        self.views.entry(doc).or_default().scroll_to_caret = true;
+        true
+    }
+
+    /// The open change preview (`changes.ts` preview): what the change
+    /// replaced, laid out by the editor view, with Revert, Previous and
+    /// Next Change, and Close (Escape).
+    pub(super) fn change_popup(&mut self, ctx: &egui::Context) {
+        let Some(popup) = self.change_preview else {
+            return;
+        };
+        let preview = (self.active() == Some(popup.doc))
+            .then(|| self.views.get(&popup.doc))
+            .flatten()
+            .and_then(|v| v.change_preview(popup.line));
+        let Some(preview) = preview else {
+            self.change_preview = None;
+            return;
+        };
+        let c = style::colors(ctx);
+        let t = style::tokens(ctx);
+        enum Do {
+            Revert,
+            Step(bool),
+            Close,
+        }
+        let mut action = None;
+        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            action = Some(Do::Close);
+        }
+        let labels = &mut self.labels;
+        egui::Area::new(egui::Id::unique("sorite-change-preview"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(popup.at + egui::vec2(t.spacing.m, t.spacing.m))
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_max_width(t.sizes.dialog);
+                    let title = preview.title();
+                    let r = ui.label(egui::RichText::new(&title).strong());
+                    r.widget_info(|| WidgetInfo::labeled(Role::Label, true, &title));
+                    let room = t.sizes.dialog;
+                    for text in preview.base.iter().take(PREVIEW_LINES) {
+                        let laid = labels.lay(ui.ctx(), text, c.muted, room);
+                        let size = crate::labels::Labels::size(ui.ctx(), &laid);
+                        let (rect, r) = ui.allocate_exact_size(
+                            egui::vec2(size.x.max(t.spacing.m), size.y),
+                            egui::Sense::hover(),
+                        );
+                        labels.paint(ui.painter(), rect.min, &laid);
+                        r.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
+                    }
+                    if preview.base.len() > PREVIEW_LINES {
+                        ui.weak(format!("… {} more", preview.base.len() - PREVIEW_LINES));
+                    }
+                    ui.horizontal(|ui| {
+                        if ui.button("Revert").clicked() {
+                            action = Some(Do::Revert);
+                        }
+                        if icons::button(ui, Icon::Up, "Previous Change").clicked() {
+                            action = Some(Do::Step(false));
+                        }
+                        if icons::button(ui, Icon::Down, "Next Change").clicked() {
+                            action = Some(Do::Step(true));
+                        }
+                        if icons::button(ui, Icon::Close, "Close Preview").clicked() {
+                            action = Some(Do::Close);
+                        }
+                    });
+                });
+            });
+        match action {
+            Some(Do::Revert) => {
+                self.revert_change(popup.doc, popup.line);
+                self.change_preview = None;
+            }
+            Some(Do::Step(forward)) => {
+                self.step_change(forward);
+                let line = self
+                    .ide
+                    .document(popup.doc)
+                    .map(|d| d.text.char_to_line(d.selection.head));
+                if let (Some(line), Some(p)) = (line, self.change_preview.as_mut()) {
+                    p.line = line;
+                }
+            }
+            Some(Do::Close) => self.change_preview = None,
+            None => {}
+        }
+    }
+}

@@ -183,6 +183,14 @@ enum Dialog {
     },
 }
 
+/// A change mark's preview: where it was opened.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ChangePopup {
+    pub doc: DocumentId,
+    pub line: usize,
+    pub at: egui::Pos2,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NameKind {
     NewFile,
@@ -278,6 +286,8 @@ pub struct AxiomApp {
     pub(crate) search: ide_workbench::model::search::Search,
     pub(crate) problems: ide_workbench::model::problems::Problems,
     pub(crate) references: ide_workbench::model::references::References,
+    /// The open preview of a change mark (NF-019).
+    pub(crate) change_preview: Option<ChangePopup>,
     applied_theme: String,
     was_focused: bool,
     allow_close: bool,
@@ -367,6 +377,7 @@ impl AxiomApp {
             search: Default::default(),
             problems: Default::default(),
             references: Default::default(),
+            change_preview: None,
             applied_theme: String::new(),
             was_focused: true,
             allow_close: false,
@@ -1099,6 +1110,7 @@ impl AxiomApp {
                     });
                 }
             }
+            "vcs.revertChange" => self.revert_change_at_caret(),
             "vcs.nextChange" => self.step_change(true),
             "vcs.previousChange" => self.step_change(false),
             "vcs.nextConflict" => self.step_conflict(true),
@@ -2213,6 +2225,9 @@ impl AxiomApp {
             if let Some(line) = out.lens_line {
                 lens_click = Some((doc, line));
             }
+            if let Some((line, at)) = out.change_click {
+                self.change_preview = Some(ChangePopup { doc, line, at });
+            }
             output.typed |= out.typed;
             output.ghost_accept |= out.ghost_accept;
             output.ghost_dismiss |= out.ghost_dismiss;
@@ -2249,6 +2264,7 @@ impl AxiomApp {
             }
         }
         ui.advance_cursor_after_rect(area);
+        self.change_popup(&ui.ctx().clone());
         self.apply_menu_pick(picked, &ui.ctx().clone());
         self.inline_after_editor(&output, &ui.ctx().clone());
         if let Some(notice) = output.notice.clone() {

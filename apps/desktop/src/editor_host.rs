@@ -277,6 +277,14 @@ impl ViewState {
         self.changes.marks()
     }
 
+    /// The change on `line` with the base's lines (the inline preview).
+    pub fn change_preview(
+        &self,
+        line: usize,
+    ) -> Option<ide_workbench::model::changes::ChangePreview> {
+        self.changes.preview(line)
+    }
+
     /// The first line of the next (or previous) change mark.
     pub fn step_change(&self, line: usize, forward: bool) -> Option<usize> {
         self.changes.step(line, forward)
@@ -366,6 +374,9 @@ pub struct EditorOutput {
     /// The caret on screen, when shown: the keyboard opens the context
     /// menu below it.
     pub caret_rect: Option<Rect>,
+    /// A change mark was clicked: its line and where (its preview opens
+    /// there, NF-019).
+    pub change_click: Option<(usize, Pos2)>,
 }
 
 /// An inline AI suggestion to draw at `offset` (the caret). It is not part
@@ -1389,8 +1400,8 @@ pub fn show(
     if let Some((line, x)) = gutter_click {
         let column = view.mark_column_at(shared, x);
         if column == Some(ide_editor_view::EDGE_COLUMN) && state.changes.at(line).is_some() {
-            // A change mark: its preview is a version control view
-            // (NF-019); never a breakpoint.
+            // A change mark: its preview (NF-019); never a breakpoint.
+            output.change_click = pointer.map(|p| (line, p));
         } else if column == Some(FOLD_COLUMN) {
             // The fold column folds or unfolds the block.
             state.folding.toggle(&mut view, &src!(), tab, line);

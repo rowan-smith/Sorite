@@ -131,3 +131,5 @@ The native workbench's own commands. They give way to the shortcuts above on a c
 | Copy Line Up | Alt+Shift+Up | ⌥⇧↑ | `editor.copyLineUp` |
 | Duplicate Line | Alt+Shift+Down | ⌥⇧↓ | `editor.duplicateLine` |
 | Delete Line | Ctrl+Shift+K | ⌘⇧K | `editor.deleteLine` |
+| Go to Next Change | Alt+F5 | ⌥F5 | `vcs.nextChange` |
+| Go to Previous Change | Alt+Shift+F5 | ⌥⇧F5 | `vcs.previousChange` |

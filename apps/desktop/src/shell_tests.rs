@@ -1792,6 +1792,34 @@ fn the_editors_version_control_commands() {
     assert_eq!(line(&h), 4, "wraps");
     command(&mut h, "vcs.previousChange");
     assert_eq!(line(&h), 14, "wraps back");
+    // Alt+F5 is Go to Next Change (the WebView editor's key).
+    h.get_by_label("Editor: a.txt").click();
+    frames(&mut h, 2);
+    press(&mut h, Modifiers::ALT, Key::F5);
+    frames(&mut h, 2);
+    assert_eq!(line(&h), 4, "Alt+F5 wraps to the first change");
+    // A change mark's preview: what it replaced, and Revert.
+    h.state_mut().change_preview = Some(super::super::ChangePopup {
+        doc: id,
+        line: 4,
+        at: egui::pos2(320.0, 200.0),
+    });
+    frames(&mut h, 3);
+    h.get_by_label("Index (staged): 1 line");
+    h.get_by_label("line 5");
+    h.get_by_label("Revert").click();
+    frames(&mut h, 2);
+    let text = h.state().ide.document(id).unwrap().text.text();
+    assert!(text.contains("line 4\nline 5\nline 6"), "{text}");
+    assert!(h.state().change_preview.is_none());
+    // Revert Change at the caret (line 15).
+    command(&mut h, "vcs.nextChange");
+    let text = h.state().ide.document(id).unwrap().text.text();
+    let at = text.lines().position(|l| l == "fifteen").unwrap();
+    assert_eq!(line(&h), at);
+    command(&mut h, "vcs.revertChange");
+    let text = h.state().ide.document(id).unwrap().text.text();
+    assert_eq!(text, lines.concat(), "back to the base");
     // Open Changes: the first comparison with a change.
     command(&mut h, "vcs.openChanges");
     wait_until(&mut h, "the comparison", |app| {

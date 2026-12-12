@@ -29,6 +29,9 @@ pub const FRONTEND_DEFAULTS: &[(&str, &str)] = &[
     ("editor.copyLineUp", "Shift+Alt+ArrowUp"),
     ("editor.duplicateLine", "Shift+Alt+ArrowDown"),
     ("editor.deleteLine", "Ctrl+Shift+K"),
+    // Moving between change marks: the WebView editor's keys (changes.ts).
+    ("vcs.nextChange", "Alt+F5"),
+    ("vcs.previousChange", "Shift+Alt+F5"),
 ];
 
 /// The key map in use: the core's, copied when it changes (a comparison
