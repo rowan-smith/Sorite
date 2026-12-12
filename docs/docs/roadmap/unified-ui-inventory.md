@@ -10,7 +10,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 **Native state:** *working* means the native application reaches it from the model or the core; *partial* means it is reached but drawn by the egui application's own older view or only part of it is there; *missing* means the native application has no entry point yet. Every registered command is also reached from the command palette, which becomes Search Everywhere's actions (UI-005).
 
-Totals: 197 working, 13 partial, 6 missing.
+Totals: 197 working, 13 partial, 13 missing.
 
 ## Commands
 
@@ -156,6 +156,12 @@ Totals: 197 working, 13 partial, 6 missing.
 | Configure Tasks… | `tasks.configure` | palette, application menu | palette, main menu | working | Run and debug configurations dialog | Phase 3 018 |
 | Run Task… | `tasks.runTask` | palette, application menu | palette, main menu | working | Toolbar: run configuration selector and Run | UI-005 |
 | Run Test Task | `tasks.test` | palette, application menu | palette, main menu | working | Toolbar: run configuration selector and Run | UI-005 |
+| Cancel Test Runs | `test.cancel` | none | palette, main menu | missing | Left bar: Tests tool window; editor gutter | Phase 3 026 (native view to follow) |
+| Debug Test at Cursor | `test.debugAtCursor` | none | palette, main menu, editor menu | missing | Left bar: Tests tool window; editor gutter | Phase 3 026 (native view to follow) |
+| Discover Tests | `test.discover` | none | palette, main menu | missing | Left bar: Tests tool window; editor gutter | Phase 3 026 (native view to follow) |
+| Rerun Failed Tests | `test.rerunFailed` | none | palette, main menu | missing | Left bar: Tests tool window; editor gutter | Phase 3 026 (native view to follow) |
+| Run All Tests | `test.runAll` | none | palette, main menu | missing | Left bar: Tests tool window; editor gutter | Phase 3 026 (native view to follow) |
+| Run Test at Cursor | `test.runAtCursor` | none | palette, main menu, editor menu | missing | Left bar: Tests tool window; editor gutter | Phase 3 026 (native view to follow) |
 
 ### Search
 
@@ -253,6 +259,7 @@ Totals: 197 working, 13 partial, 6 missing.
 | Search | `search` | left bar (Search) | working | Left bar: Search tool window | NF-015 | model::search, search_ui.rs (NF-015) |
 | Run and Debug | `debug` | left bar, bottom group (bottom dock); toolbar Debug | working | Left bar, bottom: Debug; Debugger dock | NF-017 | model::debug, debug_ui.rs (NF-017); exception filters, function and data breakpoints, Loaded Sources, Disassembly and Memory tabs (native Debugger additions, Phase 3 019) |
 | Local History | `history` | bar menu; off the bar by default | working | Left bar, registered: Local history | UI-007 |  |
+| Tests | `tests` | none | missing | Left bar: Tests tool window | Phase 3 026 (native view to follow) | core view registered by Phase 3 026 |
 | Outline | `outline` | right bar (Structure) | working | Right bar, contextual: Structure; breadcrumbs | NF-014 | Filter, fold, follow caret, keyboard tree |
 | Development Environment | `toolchains` | none (the egui app's Dev Environment list) | missing | Settings: Build, execution and deployment; Development Environment tool window | NF-023 |  |
 | AI | `ai` | right bar (AI Assistant) (the egui app's own view) | partial | Right bar: AI assistance | NF-020 |  |
