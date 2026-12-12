@@ -1,6 +1,8 @@
 //! The Extensions view model (EM-004): rows, chip counts, details, reverse
 //! dependencies, grants per workspace, origin and list-state restore.
 
+mod common;
+
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
@@ -8,7 +10,7 @@ use std::path::Path;
 use ide_extensions::view::{Origin, sort_keys};
 use ide_extensions::{
     ExtensionDetails, ExtensionRegistry, ExtensionSource, ExtensionsView, Grants, Installations,
-    ListState, MANIFEST_FILE, Status, Trust,
+    ListState, Status, Trust,
 };
 
 fn ext(id: &str, top: &str, tables: &str) -> String {
@@ -20,14 +22,8 @@ fn ext(id: &str, top: &str, tables: &str) -> String {
 fn registry(dir: &Path) -> ExtensionRegistry {
     let mut registry =
         ExtensionRegistry::with_identity(Installations::default(), Grants::default(), "ws-a");
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../extensions");
-    let mut paths: Vec<_> = fs::read_dir(&root)
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .collect();
-    paths.sort();
-    for path in paths {
-        let text = fs::read_to_string(path.join(MANIFEST_FILE)).unwrap();
+    for path in common::bundled_manifests() {
+        let text = fs::read_to_string(path).unwrap();
         registry.add(ExtensionSource::Bundled, &text, &BTreeSet::new());
     }
     let user = [

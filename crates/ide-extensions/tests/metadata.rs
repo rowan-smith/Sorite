@@ -2,6 +2,8 @@
 //! gate and bounds, hostile values, platform compatibility, and trust that
 //! only the host derives.
 
+mod common;
+
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
@@ -340,13 +342,7 @@ fn format_4_bundled_manifests_load_like_their_format_5_successors() {
         let name = path.file_stem().unwrap().to_string_lossy().into_owned();
         let old = Manifest::parse(&fs::read_to_string(&path).unwrap()).unwrap();
         let new = Manifest::parse(
-            &fs::read_to_string(
-                crate_dir
-                    .join("../../extensions")
-                    .join(&name)
-                    .join("extension.toml"),
-            )
-            .unwrap(),
+            &fs::read_to_string(common::bundled_manifest_with_id(&old.id)).unwrap(),
         )
         .unwrap();
         assert_eq!(old.manifest_version, 4);

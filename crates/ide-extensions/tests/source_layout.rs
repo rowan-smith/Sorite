@@ -64,13 +64,10 @@ const LEGACY_DIRS: &[&str] = &[
     "csharp-language",
     "java-language",
     "javascript-language",
-    "keymap-intellij",
     "python-language",
     "rainbow-brackets",
     "rainbow-indents",
     "rust-language",
-    "solarized-themes",
-    "todo-highlights",
 ];
 
 #[derive(Debug, Clone)]
