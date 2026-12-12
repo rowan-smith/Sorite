@@ -109,7 +109,7 @@ impl Presenter for MeshPresenter {
 }
 
 /// Retained surfaces kept at most: one per pane.
-pub const MAX_SURFACES: usize = 8;
+pub const MAX_SURFACES: usize = 11;
 /// The presenter slot of the shown terminal: past the editor panes' slots.
 pub const TERMINAL_SLOT: usize = MAX_SURFACES - 1;
 /// The presenter slot of the Run window's output.
@@ -119,6 +119,9 @@ pub const DEBUG_CONSOLE_SLOT: usize = MAX_SURFACES - 3;
 /// The right column of a side-by-side comparison (the left one uses its
 /// editor group's slot).
 pub const DIFF_SLOT: usize = MAX_SURFACES - 4;
+/// The first of the three sides of a merge (ours, base, theirs), shown
+/// above the result in one editor group at a time.
+pub const MERGE_SLOT: usize = MAX_SURFACES - 7;
 /// Band height of a retained surface, in pixels.
 pub const BAND: u32 = 16;
 

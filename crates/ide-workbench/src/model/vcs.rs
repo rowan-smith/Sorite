@@ -52,6 +52,8 @@ pub struct ChangeRow {
     pub letter: &'static str,
     pub words: String,
     pub selected: bool,
+    /// The file has a conflict to resolve (opens the merge pane).
+    pub conflict: bool,
 }
 
 /// Files that share a state the provider reported.
@@ -130,6 +132,8 @@ pub enum Intent {
         path: PathBuf,
         is_dir: bool,
     },
+    /// Open the file with its three-way merge pane (the host does it).
+    Merge(PathBuf),
     /// Run a change action on one file.
     Apply {
         path: PathBuf,
@@ -375,6 +379,10 @@ impl VcsPane {
                 Ok(vec![Intent::Compare { path, choice }])
             }
             Intent::History { path, is_dir } => Ok(vec![Intent::History { path, is_dir }]),
+            Intent::Merge(path) => {
+                self.selected = Some(path.clone());
+                Ok(vec![Intent::Merge(path)])
+            }
             Intent::Apply { path, action } => {
                 ide.vcs_apply_change(&path, &action, None, None)?;
                 Ok(Vec::new())
@@ -468,6 +476,7 @@ pub fn change_groups(
             letter,
             words: words.to_owned(),
             selected: selected == Some(path.as_path()),
+            conflict,
         };
         let titles: Vec<(usize, String)> = if status.states.is_empty() {
             vec![(usize::MAX, words.to_owned())]

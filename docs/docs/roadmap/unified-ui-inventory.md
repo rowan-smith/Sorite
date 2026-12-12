@@ -10,7 +10,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 **Native state:** *working* means the native application reaches it from the model or the core; *partial* means it is reached but drawn by the egui application's own older view or only part of it is there; *missing* means the native application has no entry point yet. Every registered command is also reached from the command palette, which becomes Search Everywhere's actions (UI-005).
 
-Totals: 183 working, 16 partial, 17 missing.
+Totals: 187 working, 16 partial, 13 missing.
 
 ## Commands
 
@@ -178,13 +178,13 @@ Totals: 183 working, 16 partial, 17 missing.
 | Compare with Revision… | `vcs.compareWithRevision` | none | page command (palette) | missing | Editor tab menu; Git tool window | NF-019 |
 | Show File History | `vcs.fileHistory` | palette, editor context menu, Project and Version Control tool window menus | page command (palette) | working | Project tool window and editor: context menu | NF-019 |
 | Show Repository History | `vcs.history` | palette, Version Control tool window History button | page command (palette) | working | Git tool window: History | NF-019 |
-| Open in Merge Editor | `vcs.merge` | none | page command (palette) | missing | Editor workspace: merge editor tab | NF-019 |
+| Open in Merge Editor | `vcs.merge` | palette, editor context menu, Version Control tool window file menu | page command (palette) | working | Editor workspace: merge editor tab | NF-019 |
 | Go to Next Change | `vcs.nextChange` | none | page command (palette) | missing | Editor: keys; gutter | NF-019 |
-| Go to Next Conflict | `vcs.nextConflict` | none | page command (palette) | missing | Merge editor: keys | NF-019 |
+| Go to Next Conflict | `vcs.nextConflict` | palette, merge pane buttons | page command (palette) | working | Merge editor: keys | NF-019 |
 | Open Changes | `vcs.openChanges` | none | page command (palette) | missing | Git tool window: changes; editor tab menu | NF-019 |
 | Version Control Operations… | `vcs.operations` | none | page command (palette) | missing | Git tool window: actions | NF-019 |
 | Go to Previous Change | `vcs.previousChange` | none | page command (palette) | missing | Editor: keys; gutter | NF-019 |
-| Go to Previous Conflict | `vcs.previousConflict` | none | page command (palette) | missing | Merge editor: keys | NF-019 |
+| Go to Previous Conflict | `vcs.previousConflict` | palette, merge pane buttons | page command (palette) | working | Merge editor: keys | NF-019 |
 | Refresh Version Control | `vcs.refresh` | none | page command (palette) | missing | Git tool window toolbar | NF-019 |
 
 ### View
@@ -305,7 +305,7 @@ Totals: 183 working, 16 partial, 17 missing.
 | `HistoryPanel` | Local history and recent file operations (Phase 3 task 004). | working | Left bar, registered: Local history | UI-007 | NF-012 |
 | `Locations` | Definitions and references from the core's language services. | partial | Bottom dock: usages | NF-014 | The egui app's own list; not converted in NF-014 (found at NF-018) |
 | `MarkdownPreview` | The Markdown preview view: the active Markdown document rendered by the core as inert HTML (no script, nothing fetched), kept in step with the editor. | missing | Editor workspace: Markdown preview tab | NF-021 |  |
-| `MergePane` | The three-way merge editor's pane: the provider-labelled sides above the file's own editor, which is the editable result. | missing | Editor workspace: merge editor | NF-019 |  |
+| `MergePane` | The three-way merge editor's pane: the provider-labelled sides above the file's own editor, which is the editable result. | working | Editor workspace: merge editor | NF-019 | Merge pane above the result editor (NF-019 slice 4) |
 | `Outline` | The outline view and the breadcrumbs above the editor. | working | Right bar, contextual: Structure; breadcrumbs | NF-014 | Structure tool window: model::structure, structure_ui.rs |
 | `Problems` | The Problems panel: the folder's diagnostics from the core, most severe files first. | working | Bottom dock: Problems | NF-015 | problems_ui.rs on model::problems (NF-015) |
 | `Prompts` | Questions about unsaved changes and the conflict comparison, shown as banners in the workbench. | partial | Shared banner and modal dialog components | UI-003, NF-024 | The egui app's own banners |

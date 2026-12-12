@@ -786,11 +786,11 @@
    "note": "A history tab: graph lanes, refs, message/author/all-branches filters, paging, revision details with Show Change, Compare with Current and Annotate"
   },
   "vcs.merge": {
-   "native": "missing",
-   "native_entry": "none",
+   "native": "working",
+   "native_entry": "palette, editor context menu, Version Control tool window file menu",
    "place": "Editor workspace: merge editor tab",
    "package": "NF-019",
-   "note": ""
+   "note": "The sides (ours, base, theirs) above the file's own editor, which is the result; take a side or both per conflict, merge automatically, Mark Resolved once saved"
   },
   "vcs.nextChange": {
    "native": "missing",
@@ -800,11 +800,11 @@
    "note": ""
   },
   "vcs.nextConflict": {
-   "native": "missing",
-   "native_entry": "none",
+   "native": "working",
+   "native_entry": "palette, merge pane buttons",
    "place": "Merge editor: keys",
    "package": "NF-019",
-   "note": ""
+   "note": "Moves the caret to the next or previous conflict block of the result"
   },
   "vcs.openChanges": {
    "native": "missing",
@@ -828,11 +828,11 @@
    "note": ""
   },
   "vcs.previousConflict": {
-   "native": "missing",
-   "native_entry": "none",
+   "native": "working",
+   "native_entry": "palette, merge pane buttons",
    "place": "Merge editor: keys",
    "package": "NF-019",
-   "note": ""
+   "note": "Moves the caret to the next or previous conflict block of the result"
   },
   "vcs.refresh": {
    "native": "missing",
@@ -1322,10 +1322,10 @@
    "native_entry": ""
   },
   "MergePane": {
-   "native": "missing",
+   "native": "working",
    "place": "Editor workspace: merge editor",
    "package": "NF-019",
-   "note": "",
+   "note": "Merge pane above the result editor (NF-019 slice 4)",
    "native_entry": ""
   },
   "Outline": {
