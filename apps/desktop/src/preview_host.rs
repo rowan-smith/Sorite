@@ -41,6 +41,24 @@ pub(crate) enum HostEvent {
     Ended(String),
 }
 
+/// The host's timers ([`Timing`]); tests shorten them.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct HostTiming {
+    pub(crate) ping_every: Duration,
+    pub(crate) pong: Duration,
+    pub(crate) hidden: Duration,
+}
+
+impl Default for HostTiming {
+    fn default() -> Self {
+        Self {
+            ping_every: Timing::PING_EVERY,
+            pong: Timing::PONG,
+            hidden: Timing::HIDDEN,
+        }
+    }
+}
+
 /// What the supervising thread shares with the workbench.
 #[derive(Default)]
 struct Shared {
@@ -83,6 +101,7 @@ impl PreviewHost {
         supervisor: &Supervisor,
         program: &Path,
         args: &[String],
+        timing: HostTiming,
         wake: Arc<dyn Fn() + Send + Sync>,
     ) -> Result<Self, String> {
         let owner = Owner {
@@ -118,7 +137,7 @@ impl PreviewHost {
             let (shared, handle) = (shared.clone(), handle.clone());
             std::thread::Builder::new()
                 .name("preview-host-in".into())
-                .spawn(move || supervise(stdin, &shared, &handle, &tx, &*wake))
+                .spawn(move || supervise(stdin, &shared, &handle, &tx, &*wake, timing))
                 .map_err(|e| e.to_string())?;
         }
         Ok(Self {
@@ -248,9 +267,10 @@ fn supervise(
     handle: &ProcessHandle,
     tx: &Sender<HostEvent>,
     wake: &(dyn Fn() + Send + Sync),
+    timing: HostTiming,
 ) {
     let (m, cv) = shared;
-    let mut next_ping = Instant::now() + Timing::PING_EVERY;
+    let mut next_ping = Instant::now() + timing.ping_every;
     let mut pings = 0;
     loop {
         let mut s = lock(m);
@@ -261,10 +281,10 @@ fn supervise(
         // Timers that are due.
         let hung = s
             .ping
-            .is_some_and(|(_, at)| now.duration_since(at) > Timing::PONG);
+            .is_some_and(|(_, at)| now.duration_since(at) > timing.pong);
         let hidden_too_long = s
             .hidden_since
-            .is_some_and(|at| now.duration_since(at) > Timing::HIDDEN);
+            .is_some_and(|at| now.duration_since(at) > timing.hidden);
         if hung || hidden_too_long {
             s.ending = true;
             drop(s);
@@ -284,18 +304,18 @@ fn supervise(
             pings += 1;
             s.ping = Some((pings, now));
             s.outbox.push(ToHost::Ping { n: pings });
-            next_ping = now + Timing::PING_EVERY;
+            next_ping = now + timing.ping_every;
         }
         let Some(message) = s.outbox.pop() else {
             // Sleep until the next timer, or until woken.
             let until = [
                 s.shown.then_some(if s.ping.is_some() {
-                    now + Timing::PONG
+                    now + timing.pong
                 } else {
                     next_ping
                 }),
-                s.ping.map(|(_, at)| at + Timing::PONG),
-                s.hidden_since.map(|at| at + Timing::HIDDEN),
+                s.ping.map(|(_, at)| at + timing.pong),
+                s.hidden_since.map(|at| at + timing.hidden),
             ]
             .into_iter()
             .flatten()

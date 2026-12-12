@@ -1,0 +1,78 @@
+//! A preview host without a browser engine, for the workbench's tests:
+//! it speaks the preview channel and misbehaves on request.
+//!
+//! `ide-fake-preview-host MODE LOG` where MODE is one of
+//! `ok`, `refuse`, `wrong-version`, `crash-on-show`, `hang`, `oversize`,
+//! `flood`, `click:<src>`, `link:<dest>`, `escape`; every message received
+//! is appended to LOG as its `t` tag, one per line.
+
+use std::io::Write;
+
+use ide_preview_channel::{FromHost, Limits, Sandbox, ToHost, VERSION, read_line};
+
+fn say(m: &FromHost) {
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(m.encode().as_bytes());
+    let _ = out.flush();
+}
+
+fn main() {
+    let mut args = std::env::args().skip(1);
+    let mode = args.next().unwrap_or_else(|| "ok".into());
+    let log = args.next();
+    let enforced = Sandbox::Enforced { how: "fake".into() };
+    match mode.as_str() {
+        "refuse" => say(&FromHost::Hello {
+            version: VERSION,
+            sandbox: Sandbox::Refused { reason: "bubblewrap is not installed (fake).".into() },
+        }),
+        "wrong-version" => say(&FromHost::Hello { version: VERSION + 1, sandbox: enforced }),
+        _ => say(&FromHost::Hello { version: VERSION, sandbox: enforced }),
+    }
+    match mode.as_str() {
+        "oversize" => {
+            println!("{}", "x".repeat(Limits::MAX_FROM_HOST_LINE + 10));
+        }
+        "flood" => {
+            for _ in 0..10_000 {
+                say(&FromHost::Clicked { src: 0 });
+            }
+        }
+        _ => {}
+    }
+    let mut stdin = std::io::stdin().lock();
+    while let Ok(Some(line)) = read_line(&mut stdin, Limits::MAX_TO_HOST_LINE) {
+        let Ok(message) = ToHost::decode(&line) else { std::process::exit(2) };
+        if let Some(log) = &log {
+            let tag = line.split("\"t\":\"").nth(1).and_then(|r| r.split('"').next()).unwrap_or("?");
+            let detail = match &message {
+                ToHost::Visible { shown } => format!(" {shown}"),
+                ToHost::Show { generation, .. } => format!(" {generation}"),
+                _ => String::new(),
+            };
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(log) {
+                let _ = writeln!(f, "{tag}{detail}");
+            }
+        }
+        if mode == "hang" {
+            continue;
+        }
+        match message {
+            ToHost::Show { generation, .. } => {
+                if mode == "crash-on-show" {
+                    std::process::exit(3);
+                }
+                say(&FromHost::Ready { generation });
+                if let Some(src) = mode.strip_prefix("click:") {
+                    say(&FromHost::Clicked { src: src.parse().unwrap_or(0) });
+                } else if let Some(dest) = mode.strip_prefix("link:") {
+                    say(&FromHost::Link { dest: dest.into() });
+                } else if mode == "escape" {
+                    say(&FromHost::FocusReturn);
+                }
+            }
+            ToHost::Ping { n } => say(&FromHost::Pong { n }),
+            _ => {}
+        }
+    }
+}
