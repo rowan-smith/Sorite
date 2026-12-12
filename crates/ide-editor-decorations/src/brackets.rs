@@ -3,21 +3,21 @@
 //! comments and strings, with unmatched closing brackets in the error
 //! colour.
 //!
-//! State: the lexical mode (two bytes), then the stack of open bracket
-//! kinds (one byte each). A stack deeper than the state can hold makes
-//! the rest of the document unresolved instead of guessed.
+//! State: every reading the lexer could not decide between (see
+//! [`crate::lexical`]), each with its mode and its stack of open bracket
+//! kinds. A bracket is coloured only where every reading agrees; a state
+//! too deep or too ambiguous to hold makes the rest of the document
+//! unresolved instead of guessed.
 
 use ide_contracts::decorations::{
-    ComputedDecoration, ComputedKind, Line, MAX_STATE_BYTES, RoleRef, ScanContext, ScanProvider,
-    ScanState, Unresolved,
+    ComputedDecoration, ComputedKind, Line, RoleRef, ScanContext, ScanProvider, ScanState,
+    Unresolved,
 };
 
-use crate::lexical::{self, Mode};
+use crate::lexical::{self, Event, Reading};
 
 pub const ID: &str = "sorite.rainbow-brackets/brackets";
 const ROLE: &str = "editor.bracketNesting";
-/// Most open brackets the state tracks.
-pub const MAX_DEPTH: usize = MAX_STATE_BYTES - 2;
 
 /// Setting ids, as `extensions/rainbow-brackets/extension.toml` declares.
 const PAIRS: [(char, char, &str); 3] = [
@@ -53,7 +53,9 @@ impl ScanProvider for Brackets {
     }
 
     fn initial(&self, _cx: &ScanContext) -> ScanState {
-        ScanState::new(Mode::Code.encode().to_vec()).unwrap_or_default()
+        lexical::encode(&[Reading::start()])
+            .and_then(|bytes| ScanState::new(bytes).ok())
+            .unwrap_or_default()
     }
 
     fn scan(
@@ -61,68 +63,32 @@ impl ScanProvider for Brackets {
         cx: &ScanContext,
         line: Line,
         state: &mut ScanState,
-        mut out: Option<&mut Vec<ComputedDecoration>>,
+        out: Option<&mut Vec<ComputedDecoration>>,
     ) -> Result<(), Unresolved> {
         let rules = lexical::rules(cx.language).ok_or(Unresolved)?;
-        let bytes = state.bytes();
-        let mode = match bytes {
-            [a, b, ..] => Mode::decode([*a, *b]).ok_or(Unresolved)?,
-            _ => Mode::Code,
-        };
-        let mut stack: Vec<u8> = bytes.get(2..).unwrap_or_default().to_vec();
-        let on = pairs_on(cx);
-        let unmatched = cx.bool("unmatched", true);
+        let readings = lexical::decode(state.bytes()).ok_or(Unresolved)?;
         let chars: Vec<char> = line.text.chars().collect();
-        let mut deep = false;
-        let mut push = |at: usize, kind: ComputedKind| {
-            if let Some(out) = out.as_deref_mut() {
+        let (next, events) =
+            lexical::line(rules, &chars, &readings, pairs_on(cx)).ok_or(Unresolved)?;
+        let next = lexical::encode(&next).ok_or(Unresolved)?;
+        *state = ScanState::new(next)?;
+        if let Some(out) = out {
+            let unmatched = cx.bool("unmatched", true);
+            for event in events {
+                let (at, kind) = match event {
+                    Event::Bracket { at, level } => match RoleRef::cycling(ROLE, level) {
+                        Some(role) => (at, ComputedKind::Foreground(role)),
+                        None => continue,
+                    },
+                    Event::Unmatched { at } if unmatched => (at, ComputedKind::Error),
+                    Event::Unmatched { .. } => continue,
+                };
                 out.push(ComputedDecoration {
                     range: line.start + at..line.start + at + 1,
                     kind,
                 });
             }
-        };
-        let end = lexical::walk(rules, &chars, mode, |i, c| {
-            if !matches!(c, '(' | ')' | '[' | ']' | '{' | '}') {
-                return;
-            }
-            for (k, (open, close, _)) in PAIRS.iter().enumerate() {
-                if !on[k] {
-                    continue;
-                }
-                let kind = k as u8;
-                if c == *open {
-                    if stack.len() >= MAX_DEPTH {
-                        deep = true;
-                        return;
-                    }
-                    if let Some(role) = RoleRef::cycling(ROLE, stack.len()) {
-                        push(i, ComputedKind::Foreground(role));
-                    }
-                    stack.push(kind);
-                } else if c == *close {
-                    // Recover from unclosed inner brackets: close the
-                    // nearest open bracket of this kind.
-                    match stack.iter().rposition(|s| *s == kind) {
-                        Some(level) => {
-                            stack.truncate(level);
-                            if let Some(role) = RoleRef::cycling(ROLE, level) {
-                                push(i, ComputedKind::Foreground(role));
-                            }
-                        }
-                        None if unmatched => push(i, ComputedKind::Error),
-                        None => {}
-                    }
-                }
-            }
-        })
-        .ok_or(Unresolved)?;
-        if deep {
-            return Err(Unresolved);
         }
-        let mut next = end.encode().to_vec();
-        next.extend_from_slice(&stack);
-        *state = ScanState::new(next)?;
         Ok(())
     }
 }
@@ -217,21 +183,31 @@ mod tests {
             tab_size: 4,
             settings: &|_| None,
         };
-        let mut state = Brackets.initial(&cx);
-        let text = "(".repeat(MAX_DEPTH + 1);
-        let line = Line {
-            number: 0,
-            text: &text,
-            start: 0,
+        let scan = |depth: usize| {
+            let mut state = Brackets.initial(&cx);
+            let text = "(".repeat(depth);
+            let line = Line {
+                number: 0,
+                text: &text,
+                start: 0,
+            };
+            Brackets.scan(&cx, line, &mut state, None)
         };
-        assert_eq!(Brackets.scan(&cx, line, &mut state, None), Err(Unresolved));
-        let mut state = Brackets.initial(&cx);
-        let text = "(".repeat(MAX_DEPTH);
-        let line = Line {
-            number: 0,
-            text: &text,
-            start: 0,
-        };
-        assert!(Brackets.scan(&cx, line, &mut state, None).is_ok());
+        assert_eq!(scan(300), Err(Unresolved));
+        assert!(scan(200).is_ok());
+    }
+
+    #[test]
+    fn javascript_regex_and_cpp_raw_strings() {
+        // A regex holding brackets is skipped, so the depth stays right.
+        assert_eq!(levels("javascript", "f(/[(]/.test(s))"), "1221");
+        // After `)` a `/` may divide or start a regex: brackets whose
+        // colour depends on the reading are left out, the rest drawn. The
+        // readings' stacks still differ afterwards, so later brackets stay
+        // uncoloured rather than guessed.
+        assert_eq!(levels("javascript", "if (a) /(/.test(s) {\n}\n(x)"), "11");
+        // Where the readings meet again, colouring resumes.
+        assert_eq!(levels("javascript", "x = (a) / 2 / (b)\n[c]"), "111111");
+        assert_eq!(levels("cpp", "f(R\"x()\n)\")x\", [1]);"), "1221");
     }
 }

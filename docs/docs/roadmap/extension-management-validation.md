@@ -22,7 +22,7 @@ Evidence for the [extension management queue](./extension-management.md) (`/next
 | EM-005A | Decoration provider contract v2 | Done |
 | EM-005B | Rainbow Brackets and Rainbow Indents | Done (native drawing: native frontend thread) |
 | EM-005C | Provider-neutral VCS change markers | Done |
-| EM-006 | Checkpoint A | Pending |
+| EM-006 | Checkpoint A | Stopped for the owner's review |
 
 ## EM-001 — Reconciliation and baseline
 
@@ -383,3 +383,107 @@ The jump is spread over owner turns of at most about 2 ms each. A first run with
 - The existing `tests/vcs_diff.rs` (Git and the synthetic provider side by side) still passes.
 - `ide-ai` tests and the `workflows.txt` fixture use the new name.
 - Commands: `cargo test -p ide-ai -p ide-vcs`, `cargo test -p ide-core --test ai --test vcs_diff --test vcs_markers --test capabilities`, `cargo check --workspace --all-targets`, `cargo clippy -D warnings` on `ide-vcs`, `ide-ai` and `ide-core`, `selection.py check-tiers` and the docs build.
+
+## EM-006 — Checkpoint A
+
+**Result:** Stage A is complete in the core and stopped for the owner's review. Phase 3 026 does not start until then.
+
+| Package | Commit | Notes |
+|---|---|---|
+| EM-001 | `2b2a2ab` | plan corrections and baseline |
+| EM-002 | `e7c5292` | manifest format 5, derived trust |
+| EM-003 | `9006b64` | categories, status, query |
+| EM-004 | `a349872` | Extensions view model; WebView not changed |
+| EM-004A | `758fb87` | extension settings model |
+| EM-005 | native frontend thread | native Extensions view, in progress there |
+| EM-005A | `a2c77f6` | decoration contract version 2 |
+| EM-005B | `7d442a1` | Rainbow Brackets and Rainbow Indents; native drawing by the native frontend thread |
+| EM-005C | `93fccd4` | provider-neutral VCS change markers |
+| EM-006 | `fe3ecf2` and this section | session-host fix, baseline additions |
+
+### Measurements against the EM-001 baseline
+
+Same machine class as EM-001 (Linux x86_64 VM, 4 vCPUs, kernel 6.18, Xvfb with software rendering), release builds of `93fccd4` plus the baseline additions. Advisory. macOS and Windows were not measured.
+
+| Measurement | EM-001 | Now |
+|---|---|---|
+| New session and open the corpus, median / p95 ms | 4.8 / 9.5 and 4.7 / 6.3 | 4.9 / 8.7 and 4.7 / 4.9 |
+| First file of each language until active, median ms | 0.40 to 0.65 | 0.37 to 0.70 |
+| First version control action, ms | 1.8 and 1.6 | 1.7 and 1.6 |
+| Disable / enable `sorite.python`, median ms | 1.3 to 1.6 / 1.3 to 1.4 | 1.3 to 1.5 / 1.3 to 1.4 |
+| 100 enable and disable cycles, total ms | 345 and 314 | 251, 246 and 263 |
+| Extensions view open / filter, median ms | not available | 0.015 / 0.007 |
+| Core memory, corpus and a file per language, PSS MiB | 46.1 and 45.7 | 46.8, 47.4 and 46.2 |
+| Core memory after 100 cycles | unchanged | unchanged |
+| Idle CPU over 10 s | 0.02 s | 0.01 s |
+| App cold start, first frame (page cache dropped) | 244 and 221 ms | 174 and 191 ms |
+| App warm start, first frame, 4 runs | 131 to 150 ms | 100 to 125 ms |
+| App idle PSS after 10 s | 117.6 and 117.8 MiB | 112.8 and 112.9 MiB |
+| App idle PSS with both rainbow extensions on | not available | 113.1 and 113.0 MiB |
+
+- The app is the egui fallback, as at EM-001. Its start and memory improved between the two measurements, but Stage A is not the cause that was measured: the branch also took native frontend merges in between. No improvement is claimed for Stage A.
+- Core memory moved within run-to-run variation (about 1 MiB). The bundled extension count went from 9 to 11.
+- Enabling both rainbow extensions adds no measurable idle memory. The decoration costs are in the EM-005B section.
+- Deactivation latency, first-use activation and workspace switching stay as at EM-001, because Stage A changed none of those paths. They change in Stage B (EM-007 to EM-012).
+
+### For the owner
+
+1. **The WebView's Extensions view was not changed** (EM-004). The WebView is frozen, so its Extensions dialog keeps reading the registry records directly. The native Extensions view (EM-005) uses the core view model.
+2. **Gaps carried to Stage B.** Disabled language extensions' artifact and listing providers stay registered (EM-008, EM-011). `Ide::toolchains_activate_all` probes every ecosystem, including disabled ones, and an ecosystem activated before a disable stays active (EM-008, EM-011). There is no per-provider VCS disable before EM-008 and EM-009.
+3. **Text, not syntax spans** (EM-005A). Decoration providers scan text with their own lexical rules, because syntax highlighting is windowed and asynchronous. This departs from ADR 0073 decision 5 as written. Known lexical limits: JavaScript regular expression literals and C++ raw strings are read as code.
+4. **Owner thread, bounded** (EM-005A, EM-005B). Checkpoint filling runs on the owner thread, at most 8 192 lines and about 2 ms a turn. There is no worker thread.
+5. **High contrast.** No high-contrast colour theme is bundled, so the "high-contrast themes define the nesting roles" clause has nothing to apply to yet.
+6. **Active scope is off by default** (EM-005B), as the specification says. A blank line shows the guides of the line above it.
+7. **WebView transitional exception** (EM-005B). The WebView's TypeScript rainbow brackets stay, gated by the extension's enablement through the deprecated `editor.rainbow_brackets` alias. They are not maintained, and are removed at NF-028. The session host does not send computed decorations.
+8. **Native work outstanding** (native frontend thread): the EM-005 Extensions view, drawing of the computed decoration kinds with `rainbow_spans` retired, and the NF-023 appearance page.
+9. **Push CI was red** on `a2c77f6` to `93fccd4`. The WebView session host is outside the Cargo workspace and did not compile after `DecorationKind::Computed` was added. Fixed in `fe3ecf2`. Lesson: check `apps/desktop-web/session-host` whenever a public core enum changes.
+
+### CI {#em-006-ci}
+
+Extended CI with dev builds on `fe3ecf2`, [run 48884143696](https://github.com/rowan-smith/Sorite/actions/runs/48884143696): **all jobs passed**. That covers Rust on Linux, macOS and Windows; the WebView candidate on Linux, macOS and Windows; real toolchains; .NET SDK 10 and 11; the unsafe boundary check; licences and advisories; and the documentation build. The manual "Real tools" matrix was skipped, as it always is on dispatch. The push run on the same commit ([48884144235](https://github.com/rowan-smith/Sorite/actions/runs/48884144235)) also passed. This is CI-runner evidence, not physical hardware.
+
+Dev builds (run artifacts, not releases): `sorite-web-experimental-x86_64-unknown-linux-gnu`, `-x86_64-apple-darwin`, `-aarch64-apple-darwin` and `-x86_64-pc-windows-msvc`, on the run page above.
+
+## EM-006 — Owner review and the lexical amendment {#em-006-owner-review}
+
+**Owner approval, 2026-12-11 23:34 UTC (Sydney 10:34 AM, 12 December).** Stage A is approved, subject to a correctness amendment and clarifications. The full text is in the thread "Implement Sorite Phase 3 queue"; in short:
+
+- **Lexical scanning accepted**, but an uncertain nesting depth must never become authoritative. Fix the JavaScript regular expression and C++ raw string gaps, omit colouring where lexical context is uncertain, keep uncertain state out of valid checkpoints, add regression tests, reuse existing language information, and add no second parser, whole-document parse or new dependency. Update ADR 0073.
+- **Performance.** Owner-thread filling accepted provisionally, with the ~2 ms turn budget, checkpoints, cancellation and generation checks. Providers share one aggregate budget. Measure editing, scrolling, large-document navigation and rapid edits with neither, either and both extensions; move work off the owner thread only if measurements justify it.
+- **Defaults.** Active scope off by default; both extensions independent, off by default and configurable; ordinary guides and bracket matching stay core. High-contrast verification stays outstanding.
+- **WebView.** The TypeScript rainbow brackets and the unchanged Extensions dialog are approved exceptions. The WebView stays frozen, buildable and tested, with no parallel decoration architecture; the transitional rainbow code goes at NF-028.
+- **Stage B obligations** (EM-008, EM-009, EM-011): unregister disabled language extensions' artifact and listing providers; stop automatic toolchain discovery and activation for disabled language extensions; cancel and release exclusively owned work and resources; deactivate VCS providers independently, removing their markers and contributions; reject results of earlier activation generations. Disabling must not stop shared resources another enabled extension needs. Trust and execution permission checks stay mandatory in the meantime. The documented deferrals are accepted, not completed.
+- **Native frontend.** The frontend renders provider-neutral decoration data and theme roles, with no extension-specific rainbow computation. Native work is recorded against the EM packages and reconciled in this ledger when the branches are synchronised.
+- **Acceptance.** Extended CI and the advisory measurements are accepted. Once the amendment and its regression tests pass, Phase 3 026 proceeds. Stages B, C and D keep their positions; no executable extension runtime is selected.
+
+### The amendment
+
+ADR 0073 ("Owner review at EM-006") describes the implementation and its remaining limits. In short, the bracket scanner keeps every reading it cannot decide between (at most 4), colours a bracket only where all readings agree, and stores the whole set in its checkpoints, so a checkpoint is exact. It now skips regular expression literals, C++ raw strings (across lines) and template literals with substitutions. Past its bounds a line is unresolved and nothing after it is drawn. JSX and TSX are no longer decorated.
+
+Checkpoint filling already used one line and time budget per turn across all providers; a test now holds it to that.
+
+### Tests
+
+- `cargo test -p ide-editor-decorations`: 18 passed (lexer and provider unit tests, including regular expressions, ambiguous slashes, C++ raw strings, template substitutions and escaped delimiters).
+- `cargo test -p ide-core --test rainbow_lexical`: 4 passed. Windows far down a JavaScript and a C++ file equal a full scan from line 0; seven edits before the viewport and a burst of 20 edits each give exactly the full scan's result; an undecidable `/` is omitted for 600 lines and drawn again once an edit settles it; two providers share one fill budget.
+- `rainbow` and `decorations` tests: unchanged and passing.
+- Full `cargo test -p ide-core --lib --tests`: all passed except `session::missing_language_server_degrades_gracefully` once (a language-server notice timing assertion, unrelated to decorations); it passed in three reruns of its target. Watched as a possible flake.
+
+### Measurements (advisory) {#em-006-amendment-measurements}
+
+Same workload and machine as EM-005B (900 KB Rust file, 37 329 lines, 60-line view, release build, 4 CPUs), with the new scanner, plus rapid edits (a key per frame in the view, every tenth a new line, each followed by the view's request and an owner turn) and go-to-line jumps around the file.
+
+| | neither | brackets | indents | both |
+|---|---|---|---|---|
+| visible-range request while scrolling, median / p95 ms | 0.035 / 0.043 | 0.246 / 0.361 | 0.154 / 0.233 | 0.402 / 0.815 |
+| owner turn while scrolling, max ms | 0.02 | 0.02 | 0.44 | 0.06 |
+| edit above the view, then its request, median / p95 ms | 0.031 / 0.048 | 0.311 / 0.387 | 0.233 / 0.318 | 0.362 / 0.430 |
+| rapid edit frame (edit, request, turn), median / p95 ms | 0.029 / 0.036 | 0.348 / 0.400 | 0.202 / 0.240 | 0.524 / 2.40 |
+| go-to-line until drawn, median / p95 ms | 0.039 / 0.041 | 2.83 / 3.76 | 1.94 / 2.19 | 4.80 / 5.38 |
+| jump to the end with nothing cached, until drawn, median ms | 0.03 | 36.3 | 22.5 | 43.4 |
+| PSS with the file open, MiB | 63.2 | 65.3 | 65.3 | 65.5 |
+
+- The jump and go-to-line times are wall time over several owner turns of about 2 ms each, not one blocking step. With both extensions the jump takes less than the two alone added together, because they share the budget.
+- The rapid-edit p95 with both (2.4 ms) is the turn that fills after an edit drops the checkpoints below it; it stays within the turn budget.
+- **Conclusion:** nothing here justifies moving the work off the owner thread. It stays there, as provisionally approved.
+- Native editing latency and scrolling in the native window are measured by the native frontend thread; their results are recorded here when the branches are synchronised.

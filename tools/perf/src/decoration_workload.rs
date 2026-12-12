@@ -2,7 +2,8 @@
 //! Rust file with neither, either and both rainbow extensions enabled.
 //! Measures the visible-range decoration request while scrolling through
 //! the file, the same request right after an edit above the view, the
-//! owner turns that fill checkpoints, and the checkpoints kept.
+//! owner turns that fill checkpoints, rapid edits a key a frame,
+//! go-to-line navigation, and the checkpoints kept.
 //!
 //! `cargo run --release -p axiom-perf -- --decorations [--iterations N] [--json]`.
 //! Memory is per process: set `AXIOM_DECORATIONS_ONLY` to one of
@@ -147,6 +148,46 @@ pub fn run(iterations: usize) -> Result<Workload, String> {
             edits.push(t.elapsed());
         }
         results.push(summarize(&format!("{name}_edit_then_request"), &mut edits));
+
+        // Rapid edits (EM-006 owner amendment): typing in the view a key a
+        // frame, with new lines, each keystroke then the view's request
+        // then the owner turn, as a frontend runs them.
+        let mut keys = Vec::new();
+        for i in 0..iterations.max(60) {
+            let offset = ide
+                .document(doc)
+                .map_or(0, |d| d.text.line_to_char(middle + 3));
+            ide.set_selection(doc, Selection::caret(offset));
+            let typed = if i % 10 == 9 { "\n" } else { "(" };
+            let t = Instant::now();
+            ide.edit(doc, EditCommand::Insert(typed.into()));
+            std::hint::black_box(ide.decorations(doc, middle..middle + VIEW));
+            ide.poll(Instant::now());
+            keys.push(t.elapsed());
+        }
+        results.push(summarize(&format!("{name}_rapid_edit_frame"), &mut keys));
+
+        // Large-document navigation: go-to-line jumps around the file with
+        // nothing edited, until each target is drawn.
+        let mut gotos = Vec::new();
+        for k in 0..iterations.clamp(4, 12) {
+            let target = (lines / 13 * (k * 7 % 13 + 1)).min(lines.saturating_sub(VIEW));
+            let t = Instant::now();
+            let mut rounds = 0;
+            while rounds < 1_000 {
+                let got = computed(&ide, doc, target);
+                ide.poll(Instant::now());
+                rounds += 1;
+                if enabled.is_empty() || got {
+                    break;
+                }
+            }
+            gotos.push(t.elapsed());
+        }
+        results.push(summarize(
+            &format!("{name}_goto_line_until_drawn"),
+            &mut gotos,
+        ));
         let checkpoints: usize = ide.decoration_caches().iter().map(|c| c.2).sum();
         notes.push(format!(
             "{name}: {} providers bound, {checkpoints} checkpoints cached, {drawn} decorations drawn while scrolling",

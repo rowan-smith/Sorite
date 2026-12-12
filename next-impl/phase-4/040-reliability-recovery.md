@@ -87,3 +87,7 @@ Approved by the owner on 2026-12-10 (Phase 3A; /docs/docs/roadmap/phase-3a.md; s
 ## Amendment 2026-12-11: unified UI integration
 
 Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. User-interface parts are built natively on the unified shell. **Place: recovery prompts through the shared modal; outcomes in the notification centre (U13).**
+
+## Amendment 2026-12-12: agentic operation (ADRs 0076, 0077)
+
+Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-operation.md, queue /next-impl/agentic/). Include agent sessions in failure isolation and recovery: adapter, debuggee and Sorite crashes during an agent session leave no agent breakpoints and no agent-owned processes where the platform allows (record per platform), audit records survive or fail closed, and takeover after a crash reconciles state before transfer.
