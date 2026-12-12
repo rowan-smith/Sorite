@@ -19,15 +19,15 @@
       "summary": "The TypeScript each package uses is shown (the workspace's own, or the server's); tsconfig options read as written.",
       "detail": "A tsconfig that extends a package's configuration is reported as unresolved, not followed.",
       "evidence": [
-        "test:crates/ide-lang-javascript/src/providers/tests.rs::a_pnpm_workspace_is_one_project_with_its_packages_and_references",
-        "test:crates/ide-lang-javascript/src/providers/tests.rs::declared_but_missing_typescript_is_explained"
+        "test:extensions/languages/javascript/src/providers/tests.rs::a_pnpm_workspace_is_one_project_with_its_packages_and_references",
+        "test:extensions/languages/javascript/src/providers/tests.rs::declared_but_missing_typescript_is_explained"
       ]
     },
     "sdk-versions": {
       "status": "implemented",
       "summary": "Node.js chosen per project from the shared probes and validated; the package manager from packageManager, then the lock file.",
       "evidence": [
-        "test:crates/ide-lang-javascript/src/providers/tests.rs::node_is_selected_validated_and_reported_missing",
+        "test:extensions/languages/javascript/src/providers/tests.rs::node_is_selected_validated_and_reported_missing",
         "test:crates/ide-core/tests/javascript_real.rs::untrusted_folders_refuse_tasks_and_a_vanished_node_is_reported_missing"
       ]
     },
@@ -35,8 +35,8 @@
       "status": "implemented",
       "summary": "Packages, main entries, development-server scripts, test targets and loose files as targets; workspace and tsconfig references.",
       "evidence": [
-        "test:crates/ide-lang-javascript/src/providers/tests.rs::a_pnpm_workspace_is_one_project_with_its_packages_and_references",
-        "test:crates/ide-lang-javascript/src/providers/tests.rs::loose_sources_and_broken_manifests_are_reported_not_guessed"
+        "test:extensions/languages/javascript/src/providers/tests.rs::a_pnpm_workspace_is_one_project_with_its_packages_and_references",
+        "test:extensions/languages/javascript/src/providers/tests.rs::loose_sources_and_broken_manifests_are_reported_not_guessed"
       ]
     },
     "project-build": {
@@ -45,8 +45,8 @@
       "detail": "Builds never use a global TypeScript; scripts run through the workspace's package manager.",
       "evidence": [
         "test:crates/ide-core/tests/javascript_real.rs::a_pnpm_workspace_installs_builds_checks_tests_and_runs",
-        "test:crates/ide-lang-javascript/src/providers/tests.rs::npm_and_yarn_workspaces_exclude_and_leave_others_alone",
-        "test:crates/ide-lang-javascript/src/tasks/tests.rs::workspace_tasks_use_its_package_manager_and_installed_tools"
+        "test:extensions/languages/javascript/src/providers/tests.rs::npm_and_yarn_workspaces_exclude_and_leave_others_alone",
+        "test:extensions/languages/javascript/src/tasks/tests.rs::workspace_tasks_use_its_package_manager_and_installed_tools"
       ],
       "platforms": [
         "Linux x86_64 (container, Node.js 22, pnpm 10, TypeScript 5.9.3)"
@@ -58,7 +58,7 @@
       "detail": "It uses the workspace's TypeScript when installed; its Node is a service requirement resolved apart from the project's.",
       "evidence": [
         "test:crates/ide-core/tests/javascript_real.rs::the_typescript_server_understands_the_workspace_across_packages",
-        "test:crates/ide-lang-javascript/src/lib.rs::the_server_needs_node_and_speaks_stdio"
+        "test:extensions/languages/javascript/src/lib.rs::the_server_needs_node_and_speaks_stdio"
       ],
       "platforms": [
         "Linux x86_64 (container, typescript-language-server 5.3.0)"
@@ -69,7 +69,7 @@
       "summary": "Server rename and code actions through the shared scopes; tsc and ESLint output become problems.",
       "detail": "Rename is not exercised by the real tests yet.",
       "evidence": [
-        "test:crates/ide-lang-javascript/src/tasks/tests.rs::tsc_and_eslint_problems"
+        "test:extensions/languages/javascript/src/tasks/tests.rs::tsc_and_eslint_problems"
       ]
     },
     "debugging-testing": {
@@ -77,10 +77,10 @@
       "summary": "Vitest and Jest results with locations; Node.js debugging through js-debug (real session in CI only); browser launch plans; source maps. No attach yet.",
       "evidence": [
         "test:crates/ide-core/tests/javascript_real.rs::a_pnpm_workspace_installs_builds_checks_tests_and_runs",
-        "test:crates/ide-lang-javascript/src/tasks/tests.rs::test_reports_become_results_and_are_removed",
-        "test:crates/ide-lang-javascript/src/debug.rs::only_loopback_endpoints_are_used",
-        "test:crates/ide-lang-javascript/src/sourcemap.rs::generated_positions_map_back_and_forth",
-        "test:crates/ide-lang-javascript/src/debug.rs::js_debug_serves_on_loopback_and_launches_with_the_projects_node",
+        "test:extensions/languages/javascript/src/tasks/tests.rs::test_reports_become_results_and_are_removed",
+        "test:extensions/languages/javascript/src/debug.rs::only_loopback_endpoints_are_used",
+        "test:extensions/languages/javascript/src/sourcemap.rs::generated_positions_map_back_and_forth",
+        "test:extensions/languages/javascript/src/debug.rs::js_debug_serves_on_loopback_and_launches_with_the_projects_node",
         "test:crates/ide-core/tests/javascript_real.rs::node_debug_stops_in_a_child_session_and_passes_arguments_through_js_debug"
       ],
       "package": "026"
@@ -99,8 +99,8 @@
       "status": "partial",
       "summary": "React, Next.js, Angular, Vue, Nuxt, Svelte, Vite and Express recognised from dependencies; development-server addresses noted; no framework engines.",
       "evidence": [
-        "test:crates/ide-lang-javascript/src/providers/tests.rs::a_pnpm_workspace_is_one_project_with_its_packages_and_references",
-        "test:crates/ide-lang-javascript/src/debug.rs::dev_server_addresses_are_read_from_their_banners"
+        "test:extensions/languages/javascript/src/providers/tests.rs::a_pnpm_workspace_is_one_project_with_its_packages_and_references",
+        "test:extensions/languages/javascript/src/debug.rs::dev_server_addresses_are_read_from_their_banners"
       ],
       "package": "P4-021"
     },
