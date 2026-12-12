@@ -85,6 +85,12 @@ command tasks.configure Command
 command tasks.runTask Command
 command tasks.test Command
 command terminal.new Command
+command test.cancel Command
+command test.debugAtCursor Command
+command test.discover Command
+command test.rerunFailed Command
+command test.runAll Command
+command test.runAtCursor Command
 command view.commandPalette Command
 command view.focusEditor Command
 command view.toggleDebug Command

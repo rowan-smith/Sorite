@@ -73,6 +73,12 @@ artifact.inspect | Inspect Artifact | View | None | None | [Workspace] | [Palett
 artifact.compare | Compare Artifacts… | View | None | None | [Workspace] | [Palette, MainMenu] | None | [] | frontend | frontend
 artifact.cancel | Cancel Artifact Inspection | View | None | None | [] | [Palette, MainMenu] | None | [] | refused(nothing is being inspected) | refused(nothing is being inspected)
 artifact.showListing | Show Compiler Listing… | View | None | None | [Editor, Workspace, Trusted] | [Palette, MainMenu, EditorContext] | Trusted | [] | refused(no workspace is open) | refused(ws is restricted; trust it to run its tools)
+test.runAll | Run All Tests | Run | Some("play") | None | [Workspace, Trusted] | [Palette, MainMenu] | Trusted | ["sorite.language.tests"] | refused(no workspace is open) | refused(ws is restricted; trust it to run its tools)
+test.rerunFailed | Rerun Failed Tests | Run | Some("refresh") | None | [Workspace, Trusted] | [Palette, MainMenu] | Trusted | ["sorite.language.tests"] | refused(no workspace is open) | refused(ws is restricted; trust it to run its tools)
+test.discover | Discover Tests | Run | None | None | [Workspace, Trusted] | [Palette, MainMenu] | Trusted | ["sorite.language.tests"] | refused(no workspace is open) | refused(ws is restricted; trust it to run its tools)
+test.cancel | Cancel Test Runs | Run | Some("stop") | None | [] | [Palette, MainMenu] | None | [] | refused(no test is running) | refused(no test is running)
+test.runAtCursor | Run Test at Cursor | Run | Some("play") | None | [Editor, Workspace, Trusted] | [Palette, MainMenu, EditorContext] | Trusted | ["sorite.language.tests"] | refused(no workspace is open) | refused(ws is restricted; trust it to run its tools)
+test.debugAtCursor | Debug Test at Cursor | Run | Some("debug") | None | [Editor, Workspace, Trusted] | [Palette, MainMenu, EditorContext] | Trusted | ["sorite.language.tests"] | refused(no workspace is open) | refused(ws is restricted; trust it to run its tools)
 view.focusEditor | Focus Editor | View | None | Some("Ctrl+1") | [] | [Palette, MainMenu] | None | [] | frontend | frontend
 ai.explainSelection | AI: Explain Selection | AI | Some("sparkle") | None | [Editor, Selection] | [Palette, MainMenu, EditorContext] | None | [] | frontend | frontend
 ai.toggleChat | AI: Toggle Chat | AI | Some("sparkle") | Some("Ctrl+Shift+I") | [] | [Palette, MainMenu] | None | [] | frontend | frontend

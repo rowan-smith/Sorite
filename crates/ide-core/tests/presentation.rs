@@ -557,5 +557,5 @@ fn many_contributions_cost_nothing_while_hidden() {
         f.ide.wait_for_background(Duration::from_millis(2));
     }
     assert_eq!(CALLS.with(std::cell::Cell::get), before);
-    assert_eq!(f.ide.presentation().views().len(), 13 + MAX_PER_ORIGIN);
+    assert_eq!(f.ide.presentation().views().len(), 14 + MAX_PER_ORIGIN);
 }

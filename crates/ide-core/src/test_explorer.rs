@@ -683,12 +683,6 @@ impl TestExplorer {
                             continue;
                         };
                         let status = TestStatus::of(r.outcome);
-                        counts[match status {
-                            TestStatus::Passed => 0,
-                            TestStatus::Failed => 1,
-                            TestStatus::Errored => 2,
-                            _ => 3,
-                        }] += 1;
                         // Several results for one item (parametrised cases):
                         // the worst one stands, and history gains one entry.
                         if reported.contains(&r.name) {
@@ -705,6 +699,17 @@ impl TestExplorer {
                         node.failure_location = checked;
                         node.failure_line = r.location.as_ref().map(|(_, l)| *l);
                         reported.insert(r.name);
+                    }
+                    // Counted per test, after several results merged.
+                    for id in &reported {
+                        if let Some(node) = tests.nodes.get(id) {
+                            counts[match node.status {
+                                TestStatus::Passed => 0,
+                                TestStatus::Failed => 1,
+                                TestStatus::Errored => 2,
+                                _ => 3,
+                            }] += 1;
+                        }
                     }
                     // Selected tests the tool said nothing about: unknown.
                     for id in covered.difference(&reported) {
