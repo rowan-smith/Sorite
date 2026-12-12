@@ -131,9 +131,9 @@ use semantics::SemanticState;
 /// Extensions compiled into the application. They go through the same
 /// manifest validation as user extensions.
 pub const BUNDLED_EXTENSIONS: &[&str] = &[
-    include_str!("../../../extensions/todo-highlights/extension.toml"),
-    include_str!("../../../extensions/solarized-themes/extension.toml"),
-    include_str!("../../../extensions/keymap-intellij/extension.toml"),
+    include_str!("../../../extensions/editor/todo-highlights/extension.toml"),
+    include_str!("../../../extensions/themes/solarized/extension.toml"),
+    include_str!("../../../extensions/keymaps/intellij/extension.toml"),
     include_str!("../../../extensions/rust-language/extension.toml"),
     include_str!("../../../extensions/csharp-language/extension.toml"),
     include_str!("../../../extensions/python-language/extension.toml"),
