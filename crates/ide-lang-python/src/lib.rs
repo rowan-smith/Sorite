@@ -14,6 +14,7 @@ mod environments;
 mod predict;
 mod providers;
 mod requirements;
+mod testing;
 
 pub use requirements::pep440;
 pub use requirements::{REQUIREMENT_FILES, read_manifests, read_version_files};

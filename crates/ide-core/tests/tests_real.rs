@@ -490,3 +490,157 @@ public class CalcTests
         assert!(debug.debug_session.is_some(), "{debug:?}");
     }
 }
+
+// ---- Python -------------------------------------------------------------------------------
+
+#[test]
+#[ignore = "needs Python with pytest (and debugpy to debug)"]
+fn python_tests_through_pytest_and_unittest() {
+    let python = if cfg!(windows) { "python" } else { "python3" };
+    let pytest = std::process::Command::new(python)
+        .args(["-m", "pytest", "--version"])
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if !pytest {
+        eprintln!("pytest not found; skipped");
+        return;
+    }
+    let f = Fixture::new("shop");
+    f.write(
+        "pyproject.toml",
+        "[project]\nname = \"shop\"\nversion = \"0.1.0\"\n\n[tool.pytest.ini_options]\ntestpaths = [\"tests\"]\n",
+    );
+    f.write(
+        "src/shop/__init__.py",
+        "def total(xs):\n    return sum(xs)\n",
+    );
+    f.write(
+        "tests/test_cart.py",
+        &format!(
+            r#"import os
+import time
+
+import pytest
+
+from shop import total
+
+
+def test_total():
+    assert total([1, 2]) == 3
+
+
+def test_wrong():
+    assert total([2, 2]) == 5, "two and two"
+
+
+@pytest.mark.skip(reason="later")
+def test_later():
+    pass
+
+
+@pytest.mark.parametrize("x", [1, 2])
+def test_cases(x):
+    assert x == 1
+
+
+class TestCart:
+    def test_empty(self):
+        assert total([]) == 0
+
+
+def test_slow():
+    if os.path.exists(r"{}"):
+        time.sleep(60)
+"#,
+            f.root.join("slow.flag").display()
+        ),
+    );
+    let (mut ide, project) = shared_checks(Slice {
+        fixture: &f,
+        tests: &[
+            ("tests/test_cart.py::test_total", TestStatus::Passed),
+            ("tests/test_cart.py::test_wrong", TestStatus::Failed),
+            ("tests/test_cart.py::test_later", TestStatus::Skipped),
+            ("tests/test_cart.py::test_cases", TestStatus::Failed),
+            (
+                "tests/test_cart.py::TestCart::test_empty",
+                TestStatus::Passed,
+            ),
+            ("tests/test_cart.py::test_slow", TestStatus::Passed),
+        ],
+        single: "tests/test_cart.py::test_total",
+        slow: Some("tests/test_cart.py::test_slow"),
+        slow_flag: "slow.flag",
+        edit: "tests/test_cart.py",
+        seconds: 120,
+        listing: true,
+    });
+    let node = ide
+        .test_node(&project, "tests/test_cart.py::test_wrong")
+        .unwrap();
+    assert!(
+        node.message
+            .as_deref()
+            .is_some_and(|m| m.contains("two and two")),
+        "{node:?}"
+    );
+    assert_eq!(node.failure_line, Some(14), "{node:?}");
+    let run = ide
+        .run_tests(
+            &project,
+            TestSelection::Items(vec![TestRef::suite("tests/test_cart.py::TestCart")]),
+        )
+        .unwrap();
+    let suite = finish(&mut ide, run, 120);
+    assert_eq!((suite.passed, suite.failed), (1, 0), "{suite:?}");
+    let debugpy = std::process::Command::new(python)
+        .args(["-c", "import debugpy"])
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if debugpy {
+        let run = ide
+            .debug_tests(
+                &project,
+                TestSelection::Items(vec![TestRef::test("tests/test_cart.py::test_total")]),
+            )
+            .unwrap();
+        let debug = finish(&mut ide, run, 120);
+        assert!(debug.debug_session.is_some(), "{debug:?}");
+    }
+
+    // A project without pytest configuration runs unittest.
+    let g = Fixture::new("calc");
+    g.write(
+        "setup.py",
+        "from setuptools import setup\nsetup(name=\"calc\")\n",
+    );
+    g.write(
+        "tests/test_calc.py",
+        "import unittest\n\n\nclass Calc(unittest.TestCase):\n    def test_adds(self):\n        self.assertEqual(1 + 2, 3)\n\n    def test_wrong(self):\n        self.assertEqual(2 + 2, 5)\n",
+    );
+    let mut ide = g.open(true);
+    let project = self::project(&mut ide);
+    let run = ide.run_tests(&project, TestSelection::All).unwrap();
+    let all = finish(&mut ide, run, 120);
+    assert_eq!((all.passed, all.failed), (1, 1), "{all:?}");
+    assert_eq!(
+        status(&ide, &project, "tests/test_calc.py::Calc::test_wrong"),
+        TestStatus::Failed
+    );
+    let node = ide
+        .test_node(&project, "tests/test_calc.py::Calc::test_wrong")
+        .unwrap();
+    assert_eq!(node.failure_line, Some(9), "{node:?}");
+    let run = ide
+        .run_tests(
+            &project,
+            TestSelection::Items(vec![TestRef::test("tests/test_calc.py::Calc::test_adds")]),
+        )
+        .unwrap();
+    let one = finish(&mut ide, run, 120);
+    assert_eq!(
+        (one.passed, one.failed, one.unexpected),
+        (1, 0, 0),
+        "{one:?}"
+    );
+}
