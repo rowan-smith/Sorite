@@ -90,7 +90,35 @@ impl LanguageProvider for JsTasks {
         &self.id
     }
     fn roles(&self) -> &[ProviderRole] {
-        &[ProviderRole::Tasks]
+        &[ProviderRole::Tasks, ProviderRole::Tests]
+    }
+    fn test_files(
+        &self,
+        project: &ProjectDescriptor,
+        snapshot: &ide_language_api::prelude::WorkspaceSnapshot,
+    ) -> Vec<ide_language_api::testing::TestFile> {
+        crate::testing::test_files(project, snapshot)
+    }
+    fn discover_tests(
+        &self,
+        _project: &ProjectDescriptor,
+        source: &ide_language_api::testing::TestSource,
+    ) -> Vec<ide_language_api::testing::TestItem> {
+        crate::testing::discover(source.path, source.text)
+    }
+    fn resolve_tests(
+        &self,
+        project: &ProjectDescriptor,
+        request: &ide_language_api::testing::TestRequest,
+    ) -> Result<TaskPlan, ProviderError> {
+        crate::testing::plan(project, request)
+    }
+    fn debug_tests(
+        &self,
+        project: &ProjectDescriptor,
+        selection: &ide_language_api::testing::TestSelection,
+    ) -> Result<ide_language_api::testing::TestDebug, ProviderError> {
+        crate::testing::debug_plan(project, selection)
     }
 
     fn tasks(&self, project: &ProjectDescriptor) -> Result<Vec<TaskDescriptor>, ProviderError> {
@@ -338,7 +366,7 @@ fn runner_script(dir: &Path, root: &Path, runner: &str) -> Result<String, Provid
 }
 
 /// A package's `bin` script (`./bin/jest.js`) inside its folder.
-fn bin_path(folder: &Path, bin: &str) -> PathBuf {
+pub(crate) fn bin_path(folder: &Path, bin: &str) -> PathBuf {
     // One component at a time, so the path uses the platform's separator.
     bin.split('/')
         .filter(|c| !c.is_empty() && *c != ".")
@@ -349,7 +377,7 @@ static REPORTS: AtomicU64 = AtomicU64::new(0);
 
 /// A fresh report file name in the temporary folder, removed after it is
 /// read.
-fn report_path(runner: &str) -> PathBuf {
+pub(crate) fn report_path(runner: &str) -> PathBuf {
     let n = REPORTS.fetch_add(1, Ordering::Relaxed);
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
