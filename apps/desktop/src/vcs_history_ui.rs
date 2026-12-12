@@ -411,8 +411,10 @@ impl AxiomApp {
             ))
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
+                // The title on its own line: the filters start at the
+                // left whatever the title's width in the system's font.
+                text_line(ui, &mut self.labels, &title, c.strong);
                 ui.horizontal(|ui| {
-                    text_line(ui, &mut self.labels, &title, c.strong);
                     let page = self.history_tabs.pages.page(id);
                     let text = ui.add(
                         egui::TextEdit::singleline(&mut page.text)

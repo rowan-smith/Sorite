@@ -70,6 +70,6 @@ Button "Annotate"
 300 44 944 736 #f8f9fbff
 308 52 928 36 #eef1f5ff
 308 60 tab 36 #f8f9fbff
-308 92 928 32 #eef1f5ff
-428 96 208 24 #ffffffff
-308 136 540 24 #dce7faff
+308 92 928 52 #eef1f5ff
+316 116 208 24 #ffffffff
+308 156 540 24 #dce7faff
