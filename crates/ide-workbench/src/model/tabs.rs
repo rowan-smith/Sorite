@@ -142,6 +142,16 @@ impl<K: Clone + PartialEq> Groups<K> {
         g.active = Some(doc);
     }
 
+    /// Add `doc` to the active group without showing it (it opens behind
+    /// the active tab).
+    pub fn add_behind(&mut self, doc: K) {
+        let g = &mut self.groups[self.active];
+        g.insert(doc.clone(), None, false);
+        if g.active.is_none() {
+            g.active = Some(doc);
+        }
+    }
+
     /// Focus a group by index.
     pub fn focus_group(&mut self, group: usize) {
         if group < self.groups.len() {
