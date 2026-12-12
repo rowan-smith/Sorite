@@ -60,3 +60,7 @@
 ## Amendment 2026-12-11: extension management
 
 Approved by the owner on 2026-12-11 (/docs/docs/roadmap/extension-management.md; ADRs 0070 to 0072). `sorite.docker` is an ordinary bundled extension in the one Extensions view (format 5, category `services`, provenance-derived trust). It follows the disable contract of ADR 0072 as amended: once disabling begins, new work is rejected and late results of cancelled operations, streams or older activation generations are dropped; Sorite's own CLI processes, streams, samplers and sensitive caches are ended or released; shared Services infrastructure and persisted data stay; **user-owned containers, images, volumes, networks and daemons are never stopped or changed by disabling.** DS-007 builds on EM-002 and EM-008 where they exist, and otherwise records the gap for EM-008 to close. Services stays a core subsystem; no second extension manager.
+
+## Amendment 2026-12-12: agentic operation (ADRs 0076, 0077)
+
+Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-operation.md, queue /next-impl/agentic/). AG-016 (agent orchestration of Docker Services) depends on DS-016. Until AG-016 is accepted, "AI execution off unless approved" holds for every DS operation. When it lands, an agent may start, stop or restart only services created by its own approved configuration and only where the ADR 0068 service operation permissions are also granted; shared or pre-existing person's resources are never stopped or removed. No DS package changes order or scope.

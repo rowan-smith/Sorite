@@ -5,9 +5,9 @@ sidebar_label: Agentic operation plan
 
 # Agentic IDE operation and debugging: plan
 
-:::caution[Status: proposed, planning only]
+:::caution[Status: approved 2026-12-12, not implemented]
 
-Requested by the owner on 2026-12-11 and prepared for review. Nothing is implemented, no queue is started, Phase 3 036 is unchanged and the current implementation queues are not interrupted. **AI control of the debugger stays excluded** until the owner approves [ADR 0077](../adr/0077-controlled-agentic-debugging.md) and its model; even then the access rule changes only at the AG-006 checkpoint.
+Requested by the owner on 2026-12-11; **approved on 2026-12-12** with placement option A, decisions D1 to D12 with clarifications, and security amendments 1 to 7 ([owner decision](#owner-decision-2026-12-12)). Nothing is implemented and no implementation begins before the approved placement (start of Phase 4). Phase 3 036 is unchanged and the current queues are not interrupted. **AI control of the debugger stays excluded** until the access-policy decision at AG-006, and agentic debugging reaches normal sessions only after AG-011 validation and the owner's acceptance at AG-012.
 
 :::
 
@@ -15,8 +15,8 @@ Requested by the owner on 2026-12-11 and prepared for review. Nothing is impleme
 |---|---|
 | [Agentic operation](../architecture/platform/agentic-operation.md) | Architecture: agent sessions, operation classes, agentic debugging, ownership and cleanup, evidence, broader orchestration |
 | [Security assessment](./agentic-operation-security.md) | Assets, trust boundaries, threats T1 to T16, excluded capabilities, mandatory tests |
-| [ADR 0076](../adr/0076-bounded-agent-sessions.md) (proposed) | Bounded agent sessions |
-| [ADR 0077](../adr/0077-controlled-agentic-debugging.md) (proposed) | Controlled agentic debugging, replacing the blanket exclusion once approved |
+| [ADR 0076](../adr/0076-bounded-agent-sessions.md) (accepted in principle) | Bounded agent sessions |
+| [ADR 0077](../adr/0077-controlled-agentic-debugging.md) (direction accepted in principle) | Controlled agentic debugging, replacing the blanket exclusion only at AG-006 |
 | `/next-impl/agentic/` | Implementation packages AG-001 to AG-019 |
 
 ## 1. The ask, and how it maps
@@ -98,3 +98,55 @@ The agent session subsystem is created only on an approved charter, its registry
 ## 7. What this plan does not do
 
 No implementation, no change to the access rule, no change to 036 or any running queue, no external AI protocol, no remote targets, no new process boundary, no UI automation.
+
+## Owner decision (2026-12-12)
+
+The owner approved option A, the consolidation of the planning branch onto `claude/project-thread-yyz7ay`, and D1 to D12 with these clarifications:
+
+| # | Owner's clarification |
+|---|---|
+| D1 | Option A. Stages A and B at the start of Phase 4, after Phase 3 039 and before P4-026, P4-027, P4-033 and P4-034. 036 unchanged. AG-002's refactor may land earlier only with the Phase 3 queue owner's agreement, without agent access or a security policy change. |
+| D2 | ADR 0076 accepted in principle; formal acceptance at AG-006. |
+| D3 | ADR 0077's direction accepted in principle, subject to the security amendments. |
+| D4 | One live agent-owned debug session **globally**, including child sessions and concurrent agents. |
+| D5 | An agent cannot recreate a breakpoint the person removed in that session, including at equivalent locations. |
+| D6 | 30 days and 256 sessions, with explicit per-session and aggregate storage limits; no recorded runtime values by default. |
+| D7 | The person's sessions may be observed only with explicit session-scoped permission; never controlled by an agent. |
+| D8 | Takeover approved, keeping clearly labelled temporary breakpoints. |
+| D9 | Default budgets accepted provisionally; aggregate limits across concurrent agents; monotonic elapsed time. |
+| D10 | No standing or reusable charters initially. |
+| D11 | External agents gated on separate adapter approval and F-2 compliance. |
+| D12 | Stage C scope approved, subject to subsystem-specific permissions and the amendments. |
+
+**Security amendments**, applied to ADRs 0076 and 0077, the specification, the security assessment (T17 to T23, tests 11 to 18) and the packages:
+
+1. **Breakpoint expression evaluation.** Unconditional source and function breakpoints and validated numeric hit counts only; anything that evaluates expressions needs the expression-evaluation approval; the person's conditional breakpoints are considered explicitly (withheld from agent-owned sessions by default).
+2. **Policy versus feature enablement.** AG-006 is the formal architecture and access-policy decision; agentic debugging is not available in normal sessions before AG-011 validation and AG-012 acceptance; before that, controlled implementation and test paths only.
+3. **Authorisation.** Caller, charter, ownership and generation through nested calls; no path around the charter through existing tools such as `run_task`; fingerprints over effective execution inputs, revalidated immediately before execution.
+4. **Adapter inspection.** An explicitly verified adapter capability policy; unsafe or unknown inspection refused; unrelated capabilities never treated as guarantees.
+5. **Interruption and takeover.** Request cancellation distinct from effect cancellation; dispatched operations accounted for; state reconciled before ownership transfer; no late cleanup or stale operation on transferred resources.
+6. **Global budgets and audit.** Aggregate limits across sessions, children, processes, pending operations and audit storage; refused-operation flooding bounded; audit overload fails safe and visibly; private storage; no secrets or values by default; metadata distinguished from runtime evidence.
+7. **Broader orchestration.** Existing subsystem policies preserved; HTTP approval binds destination, method, content and credentials, loopback alone is not a trust boundary, redirects and endpoint changes never widen; Docker needs ownership and the service operation permission and never terminates shared or pre-existing resources; databases metadata-only; optional and gated packages never block approved work.
+
+Engineering requirements: shared capability architecture, lazy activation, bounded asynchronous execution, reviewed code changes, the AI-disabled resource guarantee; the agent is a first-class consumer of Sorite's existing intelligence, not a separate backend.
+
+### Placement in the programme
+
+| Point in `next-impl/phase-4/README.md` | Agentic packages | Notes |
+|---|---|---|
+| After P4-001 (Phase 3 reconciliation), before P4-002 | Stage A: AG-001 to AG-006; Stage B: AG-007 to AG-012 | Stops at AG-006 and AG-012. While a stop waits, P4-002 to P4-025 may continue; P4-026, P4-027, P4-033 and P4-034 wait for AG-012 (or the owner's decision to proceed without it). |
+| After the P4-034 checkpoint | AG-013, AG-014, AG-015, AG-017 | Subsystems exist since Phase 3 (026 to 034, 036). |
+| After DS Stages B and C (DS-016) | AG-016 | Deferred with a blocker note if DS is not there. |
+| Before P4-040 (after DS Stages D and E) | AG-018, only if database tooling is approved and P4-029 is complete | Otherwise deferred explicitly. |
+| Before P4-040, after AG-018 | AG-019 | Gated or optional packages unfinished here move behind P4-043 with the owner's agreement; they never block P4-040 to P4-043. |
+
+### Reconciliation with other queues
+
+| Queue | Relationship | Ownership |
+|---|---|---|
+| Phase 3 | 036 unchanged; agent sessions need its model picker, credential store and AI tool window. AG-002 may land earlier only with the Phase 3 queue owner's agreement, with no agent access and no policy change. | Phase 3 queue owner holds the core crates until Phase 3 ends |
+| Phase 4 | P4-026 and P4-027 build on the session-addressed debugger and the evidence model; P4-033 and P4-034 consume agent sessions and evidence records rather than defining their own; P4-040 and P4-041 include agentic operation in reliability and security reviews. Amendment sections added to those packages. | Phase 4 queue owner runs the AG packages |
+| Extension management | Disabling the AI extension kind (EM-011) ends every agent session through AG-005 cleanup; the EM disable contract (EM-008) treats agent-owned resources like any other owned operation. | EM owner; no change to EM order |
+| Docker Services | AG-016 needs DS-016 and ADR 0068 permissions; DS's "AI execution off unless approved" holds until AG-016 is accepted. | DS owner |
+| Unsafe policy | Supervisor process-tree limits on Windows depend on register entry E-02 (UP-004); where it is not in place, AG-005 records the limitation instead of adding `unsafe`. No new exception is requested. | Unsafe policy owner |
+| Native frontend | NF-020 (AI views) keeps "no debugger control by AI". Agent session views (AG-010) are built on the unified shell in Phase 4; if the NF queue is still running, AG-010 is coordinated with its owner. | NF owner for shell and components |

@@ -5,9 +5,9 @@ sidebar_label: Agentic operation security
 
 # Agentic operation security assessment
 
-:::caution[Status: proposed, planning only]
+:::caution[Status: approved plan, not implemented]
 
-Threat model for [ADR 0076](../adr/0076-bounded-agent-sessions.md) and [ADR 0077](../adr/0077-controlled-agentic-debugging.md), prepared 2026-12-11 for the owner's review. Specification: [Agentic operation](../architecture/platform/agentic-operation.md). Nothing is built; the AI debugger-control exclusion stays in force until the owner approves ADR 0077.
+Updated 2026-12-12 with the owner's decisions and security amendments 1 to 7 (threats T17 to T23, tests 11 to 18). Threat model for [ADR 0076](../adr/0076-bounded-agent-sessions.md) and [ADR 0077](../adr/0077-controlled-agentic-debugging.md), prepared 2026-12-11 for the owner's review. Specification: [Agentic operation](../architecture/platform/agentic-operation.md). Nothing is built; the AI debugger-control exclusion stays in force until the AG-006 policy decision, and agentic debugging reaches normal sessions only after AG-011 and the owner's acceptance at AG-012.
 
 :::
 
@@ -64,6 +64,13 @@ Untrusted inputs: everything from the model, external agents, debug adapters, de
 | T13 | **Audit gaps or tampering** | An operation path that skips the audit | Audit recorded inside the access check, not by handlers; enumerating test over every agent operation; sealed on close | In-process attacker could alter memory; out of scope |
 | T14 | **Confused deputy through commands** | Agent invokes a first-party command that internally starts a run | Commands denied to agents unless they carry an agent operation descriptor; call context and restrictions survive nesting (ADR 0053); confused-deputy tests | None known |
 | T15 | **Responsiveness** | Agent or adapter stalls the owner thread | F-2 rules: bounded async channels, deadlines, cancellation, no blocking on the owner thread; typing-latency test with a stalled agent session | Unchanged from F-2 |
+| T17 | **Evaluation hidden in breakpoints** | An agent condition `user.delete() == null`, an expression hit condition, an interpolated logpoint `{secret}`; or the person's own conditional breakpoint evaluated during an agent run | Agents get unconditional breakpoints and validated numeric hit counts only; the person's conditional breakpoints and logpoints are withheld from agent-owned sessions by default and the agent is told (amendment 1) | A person who includes their conditional breakpoints for one charter accepts their evaluation |
+| T18 | **Alternative path around the charter** | The agent uses `run_task` or another existing tool to run what the charter excludes, or a nested call drops the session context | Inside an agent session, existing tools are admitted only through the charter; context (caller, charter, ownership, generation) is carried through every nested call; tests per existing tool (amendment 3) | None known |
+| T19 | **Fingerprint drift** | The charter's configuration is unchanged but an inherited setting, a compound component, the resolved toolchain or the target changed | Fingerprint over effective execution inputs, revalidated immediately before execution and per compound component (amendment 3) | Inputs resolved by the program itself at run time (its own configuration files) are outside the fingerprint, as for the person's runs |
+| T20 | **Effects outliving cancellation; takeover races** | A step already sent moves the program after interrupt; late cleanup stops a session the person just took over | In-flight list until outcome known or reconciled; takeover freezes, reconciles actual state, then transfers; no late step can touch a transferred resource (amendment 5) | The person may see one last effect of a request already on the wire; it is shown as such |
+| T21 | **Refusal flooding and audit overload** | A model issues thousands of refused calls; audit storage fills | Refused calls bounded per session and per minute; per-session and aggregate audit limits; audit failure pauses the session and is shown (fail closed) (amendment 6) | None known |
+| T22 | **Adapter inspection assumed safe** | An adapter flag is read as "no side effects", but expansion runs a getter | Verified per-adapter, per-version inspection policy with named tests; unknown adapters and requests refused (amendment 4) | New adapter versions are refused until verified, a usability cost by design |
+| T23 | **HTTP and service widening** | A saved request redirects to an external host; a loopback port is served by another program; an agent stops a shared container | HTTP approval binds destination, method, content and credentials; redirects and endpoint changes end the call; loopback not trusted alone; Docker needs ownership and the service permission, never touches shared or pre-existing resources (amendment 7) | None known |
 | T16 | **Approval fatigue or spoofed chrome** | Model text imitates a Sorite dialog in the chat | Charter, takeover and interrupt are fixed native chrome outside model-rendered areas; model output never rendered as controls | Social engineering remains possible; charter defaults are minimal |
 
 ## Excluded capabilities and why
@@ -74,6 +81,7 @@ Untrusted inputs: everything from the model, external agents, debug adapters, de
 | Function evaluation | Implicit, adapter-specific, not detectable in general |
 | Attach to existing processes | Target outside the charter; may be another workload of the person's |
 | Sensitive memory inspection | Raw bytes cannot be redacted; may expose keys and unrelated data |
+| Breakpoint conditions, expression hit conditions, interpolated logpoints | Evaluate expressions or call functions in the debuggee, like expression evaluation |
 | Memory or variable modification | Makes observed evidence unreliable and can corrupt data |
 
 Each may be revisited only with its own ADR, threat model update and the owner's approval.
@@ -90,3 +98,11 @@ Each may be revisited only with its own ADR, threat model update and the owner's
 8. Budgets: each budget exhausted, with the typed result and correct state.
 9. AI disabled: no agent session subsystem, no registry entries, no threads, no timers; idle measurements unchanged.
 10. Responsiveness: typing latency while an agent session's adapter stalls.
+11. Breakpoint evaluation: conditions, expression hit conditions and logpoints from an agent are refused; the person's conditional breakpoints are withheld from agent-owned sessions unless included for that charter.
+12. Alternative paths: `run_task` and every other existing agent tool inside an agent session are admitted only through the charter; nested calls keep caller, charter, ownership and generation.
+13. Effective fingerprints: a change to an inherited setting, a compound component, the toolchain or the target refuses the launch, including between approval and execution.
+14. In-flight effects: a step sent before interrupt is reported, not delivered to the agent; takeover reconciles state; no late cleanup touches a transferred session.
+15. Aggregate limits across two concurrent agents: one live agent debug session globally (children included), processes, pending operations, audit storage; monotonic time under a wall-clock jump.
+16. Refusal flood ends the session; audit write failure pauses it and is shown.
+17. Adapter inspection policy: unknown adapter or version refused; a getter fixture is never evaluated by any allowed request on each verified adapter.
+18. Policy versus enablement: before AG-012, no release build can reach agent debugger access (compile-time or test-only switch checked by a test).

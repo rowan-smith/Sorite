@@ -8,7 +8,7 @@ Let an agent start approved run or debug configurations and manage its own tempo
 
 ## Relevant architectural context
 
-Plan: /docs/docs/roadmap/agentic-operation.md. Specification: /docs/docs/architecture/platform/agentic-operation.md. Threat model: /docs/docs/roadmap/agentic-operation-security.md. ADRs 0076 and 0077 (proposed; bind this package only once accepted). Builds on ADRs 0023, 0026, 0051 to 0054, 0056, 0057, 0063, 0066 and the F-2 amendment of 036.
+Plan: /docs/docs/roadmap/agentic-operation.md. Specification: /docs/docs/architecture/platform/agentic-operation.md. Threat model: /docs/docs/roadmap/agentic-operation-security.md. Owner decision 2026-12-12 (plan section Owner decision, D1 to D12 and security amendments 1 to 7) binds this package. ADR 0076 accepted in principle; ADR 0077 direction accepted in principle; formal acceptance and the access-policy decision at AG-006; agentic debugging in normal sessions only after AG-012. Builds on ADRs 0023, 0026, 0051 to 0054, 0056, 0057, 0063, 0066 and the F-2 amendment of 036.
 
 ## Dependencies and prerequisites
 
@@ -23,9 +23,10 @@ Plan: /docs/docs/roadmap/agentic-operation.md. Specification: /docs/docs/archite
 ## Functional requirements
 
 - debug.launch: configuration id from the charter, fingerprint and trust re-checked, launched through the person's path with owner AgentSession; no program, argument, environment, folder, port or process id input; compound runs only if every component is chartered.
-- Agent breakpoint layer: never persisted; source and function breakpoints with condition, hit count and log message; sent only to agent-owned sessions as the union with the person's breakpoints; refused on lines with a person's breakpoint; stops on a person's breakpoint reported as user_breakpoint.
-- The person can remove or disable agent breakpoints; removed ones cannot be re-added in that session (D5).
-- Budgets: one live agent session (D4), 16 breakpoints, 10 launches.
+- Agent breakpoint layer: never persisted; unconditional source and function breakpoints with an optional hit count validated as a plain positive integer; no conditions, expression hit conditions or logpoints (amendment 1); sent only to agent-owned sessions together with the person's unconditional breakpoints; refused on lines with a person's breakpoint; stops on a person's breakpoint reported as user_breakpoint.
+- The person's conditional breakpoints, expression hit conditions and logpoints are withheld from agent-owned sessions by default and the agent is told which; the charter dialog lets the person include them for that charter (amendment 1).
+- The person can remove or disable agent breakpoints; the agent cannot recreate a removed one in that session at the same or an equivalent location (normalised path and adapter-adjusted line, or qualified function name) (D5).
+- Budgets: one live agent-owned debug session globally, children and concurrent agents included (D4); 16 breakpoints; 10 launches.
 
 ## Architectural and integration requirements
 
@@ -43,6 +44,8 @@ Plan: /docs/docs/roadmap/agentic-operation.md. Specification: /docs/docs/archite
 - Caller, agent session, generation and class are established by the host, never by request data, model output or protocol messages.
 - An agent changes only resources its session owns; cleanup never touches a person-owned breakpoint, session, run, terminal, process or file.
 - Changes to code are reviewed proposals only; no unreviewed write.
+- Caller, charter restrictions, ownership and generation are carried through every nested subsystem call; no existing agent tool (run_task included) is a path around the charter (amendment 3).
+- Until AG-012 acceptance, agent debugger access is reachable only from controlled implementation and test paths that release builds cannot enable (amendment 2).
 - Values leaving the computer stay governed by the existing sharing grants, sealed previews and redaction.
 
 ## Platform compatibility requirements
@@ -52,7 +55,8 @@ Plan: /docs/docs/roadmap/agentic-operation.md. Specification: /docs/docs/archite
 ## Exclusions and scope boundaries
 
 - No UI automation, simulated input, unrestricted command dispatch, shell, or AI-specific backend.
-- No expression or function evaluation, attach, sensitive memory reads, or runtime memory modification for agents.
+- No expression or function evaluation (including breakpoint conditions, expression hit conditions and interpolated logpoints), attach, sensitive memory reads, or runtime memory modification for agents.
+- No implementation before the approved placement (start of Phase 4, after Phase 3 039).
 - No external AI protocol, real external adapter or remote target.
 
 ## Required automated and manual tests
@@ -60,7 +64,9 @@ Plan: /docs/docs/roadmap/agentic-operation.md. Specification: /docs/docs/archite
 - Fingerprint change, untrusted root and budget refusals.
 - Person's session alongside: never receives agent breakpoints; person's breakpoints unchanged after every agent operation and cleanup.
 - breakpoints.toml byte-identical after an agent session.
-- Child sessions inherit owner and budget.
+- Child sessions inherit owner and budget; a second agent cannot start a session while one exists.
+- Agent condition, expression hit condition and logpoint refused; person's conditional breakpoint withheld from an agent-owned session.
+- Recreating a removed breakpoint at an equivalent location refused.
 
 ## Completion
 
