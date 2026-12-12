@@ -4,8 +4,6 @@
 //! These are presentation only: every action calls the core, which owns
 //! searching, edits and file operations.
 
-use std::path::Path;
-
 use eframe::egui::{self, Key, RichText};
 use ide_core::search::SearchQuery;
 use ide_core::transaction::{EditProposal, FilePreview};
@@ -259,6 +257,10 @@ pub struct Review {
     pub preview: Vec<FilePreview>,
     /// `accepted[change][edit]`, indexed like the proposal.
     pub accepted: Vec<Vec<bool>>,
+    /// The proposal as one document (NF-020), made when first shown, and
+    /// the first line of each file's edits in it.
+    pub text: Option<(ide_workbench::model::ai::Transcript, Vec<Vec<usize>>)>,
+    pub view: Option<ide_editor_view::View>,
 }
 
 impl Review {
@@ -272,6 +274,8 @@ impl Review {
             proposal,
             preview,
             accepted,
+            text: None,
+            view: None,
         }
     }
 
@@ -287,89 +291,6 @@ impl Review {
 pub enum ReviewAction {
     Apply,
     Cancel,
-}
-
-pub fn review(ui: &mut egui::Ui, review: &mut Review, root: Option<&Path>) -> Option<ReviewAction> {
-    let mut action = None;
-    ui.set_width(crate::style::sizes(ui.ctx()).dialog_wide);
-    ui.heading(&review.proposal.title);
-    if !review.proposal.explanation.is_empty() {
-        ui.label(&review.proposal.explanation);
-    }
-    for evidence in &review.proposal.evidence {
-        ui.label(RichText::new(evidence).small().weak());
-    }
-    ui.label(
-        RichText::new("Changes go into editor buffers. Nothing is saved until you save.")
-            .small()
-            .weak(),
-    );
-    ui.separator();
-    let added = crate::style::colors(ui.ctx()).success;
-    let removed = crate::style::colors(ui.ctx()).error;
-    egui::ScrollArea::vertical()
-        .max_height(crate::style::sizes(ui.ctx()).list_max)
-        .show(ui, |ui| {
-            for file in &review.preview {
-                let shown = root
-                    .and_then(|r| file.path.strip_prefix(r).ok())
-                    .unwrap_or(&file.path);
-                let all = review.accepted[file.change].iter().all(|a| *a);
-                let mut toggle_all = all;
-                let label = if file.is_new {
-                    format!("{} (new file)", shown.display())
-                } else {
-                    shown.display().to_string()
-                };
-                if ui
-                    .checkbox(&mut toggle_all, RichText::new(label).strong())
-                    .changed()
-                {
-                    for a in &mut review.accepted[file.change] {
-                        *a = toggle_all;
-                    }
-                }
-                for edit in &file.edits {
-                    ui.horizontal_top(|ui| {
-                        ui.add_space(crate::style::spacing(ui.ctx()).xl);
-                        ui.checkbox(&mut review.accepted[file.change][edit.edit], "");
-                        ui.vertical(|ui| {
-                            ui.label(
-                                RichText::new(format!("line {}", edit.line + 1))
-                                    .small()
-                                    .weak(),
-                            );
-                            for line in edit.before.lines() {
-                                ui.label(
-                                    RichText::new(format!("- {line}"))
-                                        .monospace()
-                                        .color(removed),
-                                );
-                            }
-                            for line in edit.after.lines() {
-                                ui.label(
-                                    RichText::new(format!("+ {line}")).monospace().color(added),
-                                );
-                            }
-                        });
-                    });
-                }
-                ui.separator();
-            }
-        });
-    ui.horizontal(|ui| {
-        let any = review.accepted.iter().flatten().any(|a| *a);
-        if ui
-            .add_enabled(any, egui::Button::new("Apply selected"))
-            .clicked()
-        {
-            action = Some(ReviewAction::Apply);
-        }
-        if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
-            action = Some(ReviewAction::Cancel);
-        }
-    });
-    action
 }
 
 /// Parse `line` or `line:column` (one-based).

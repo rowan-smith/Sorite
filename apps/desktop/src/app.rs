@@ -3304,11 +3304,7 @@ impl AxiomApp {
                 }
             }
             Dialog::Review(mut review) => {
-                let root = self.ide.workspace().map(|w| w.root().to_path_buf());
-                let mut action = None;
-                modal.show(ctx, |ui| {
-                    action = workflows::review(ui, &mut review, root.as_deref());
-                });
+                let action = self.review_dialog(ctx, &mut review);
                 match action {
                     Some(ReviewAction::Apply) => {
                         let accepted = |c: usize, e: usize| review.is_accepted(c, e);

@@ -10,7 +10,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 **Native state:** *working* means the native application reaches it from the model or the core; *partial* means it is reached but drawn by the egui application's own older view or only part of it is there; *missing* means the native application has no entry point yet. Every registered command is also reached from the command palette, which becomes Search Everywhere's actions (UI-005).
 
-Totals: 197 working, 13 partial, 13 missing.
+Totals: 201 working, 9 partial, 13 missing.
 
 ## Commands
 
@@ -262,7 +262,7 @@ Totals: 197 working, 13 partial, 13 missing.
 | Tests | `tests` | none | missing | Left bar: Tests tool window | Phase 3 026 (native view to follow) | core view registered by Phase 3 026 |
 | Outline | `outline` | right bar (Structure) | working | Right bar, contextual: Structure; breadcrumbs | NF-014 | Filter, fold, follow caret, keyboard tree |
 | Development Environment | `toolchains` | none (the egui app's Dev Environment list) | missing | Settings: Build, execution and deployment; Development Environment tool window | NF-023 |  |
-| AI | `ai` | right bar (AI Assistant) (the egui app's own view) | partial | Right bar: AI assistance | NF-020 |  |
+| AI | `ai` | right bar (AI Assistant): Chat and Agent tabs | working | Right bar: AI assistance | NF-020 | model::ai, ai_ui.rs (NF-020) |
 | Markdown Preview | `preview` | none | missing | Editor workspace: Markdown preview tab | NF-021 |  |
 | Problems | `problems` | left bar, bottom group (bottom dock) | working | Bottom dock: Problems | NF-015 | model::problems, problems_ui.rs (NF-015) |
 | References | `locations` | bottom dock tab; off the bar by default | working | Bottom dock: usages | NF-019 | model::references, references_ui.rs (NF-019): grouped by file on the shared tree rows |
@@ -298,8 +298,8 @@ Totals: 197 working, 13 partial, 13 missing.
 
 | Component | What it is | State | Unified place | Package | Native today |
 |---|---|---|---|---|---|
-| `AiPanel` | The AI view: chat (ask or propose edits, attachments, streaming answers, cancel and retry) and the agent. | partial | Right bar: AI assistance | NF-020 | The egui app's own AI and agent views |
-| `AiPreview` | The exact request an AI action would send, shown before anything leaves the machine. | partial | Modal dialog: request preview | NF-020 | The egui app's own preview dialog |
+| `AiPanel` | The AI view: chat (ask or propose edits, attachments, streaming answers, cancel and retry) and the agent. | working | Right bar: AI assistance | NF-020 | model::ai Panel/AiView; ai_ui.rs (NF-020) |
+| `AiPreview` | The exact request an AI action would send, shown before anything leaves the machine. | working | Modal dialog: request preview | NF-020 | The exact request and the send confirmation in one first-party dialog (NF-020) |
 | `App` | The workbench shell (task 006): toolbar, activity bar, resizable sidebar, editor tabs, resizable bottom panel and status bar. | partial | The unified shell | UI-004, UI-005 | NF-011 shell on the model; toolbar, application menu and activity bars change in UI-004 and UI-005 |
 | `CommandPalette` | The command palette: every command the workbench or the core can run now, from the core's registry, filtered as you type (all words must match the title or id, in any order). | working | Search Everywhere: actions | UI-005 | The NF-011 picker |
 | `ContextMenu` | A small context menu: opens at the pointer (or under the focused element for the keyboard's menu key), moves with the arrow keys, runs with Enter and closes with Escape or a click elsewhere. | working | Shared context menu component | UI-003 | Secondary click at the pointer; Shift+F10 and the menu key below the focused control (rail buttons, editor and panel tabs, Explorer rows) |
@@ -317,7 +317,7 @@ Totals: 197 working, 13 partial, 13 missing.
 | `Problems` | The Problems panel: the folder's diagnostics from the core, most severe files first. | working | Bottom dock: Problems | NF-015 | problems_ui.rs on model::problems (NF-015) |
 | `Prompts` | Questions about unsaved changes and the conflict comparison, shown as banners in the workbench. | partial | Shared banner and modal dialog components | UI-003, NF-024 | The egui app's own banners |
 | `QuickOpen` | Go to File (Ctrl+P): the core's quick-open list, ranked by the core's fuzzy match as you type. | working | Search Everywhere: files | UI-005 | The NF-011 picker |
-| `Review` | Review a change a language server proposed (a code action's edit) before anything is written. | partial | Modal dialog: review a change | NF-020, NF-024 | The egui app's own review dialog; file operations are not listed yet |
+| `Review` | Review a change a language server proposed (a code action's edit) before anything is written. | working | Modal dialog: review a change | NF-020 | The proposal laid out by the editor view, per-file and per-edit choices, new files listed (NF-020) |
 | `SearchView` | Find in Files (Ctrl+Shift+F): the core searches the folders in the background with the shared ignore rules and limits, unsaved edits as edited; results stream in and are asked again on `searchChanged`. | working | Left bar: Search tool window | NF-015 | search_ui.rs on model::search (NF-015) |
 | `Splitter` | A resize handle between two areas: drag with the pointer, or focus it and use the arrow keys (16 px a step, Home/End for the limits). | working | Shared tool window splitter | UI-003 | Pointer drag; focused handle takes arrows (16 a step), Shift+arrows (64), Home and End; named after its tool |
 | `TaskEditor` | The task editor: a new command, or changes to a task (its name, extra arguments, folder and environment). | partial | Run and debug configurations dialog | Phase 3 018 | The egui app's own task editor; run configurations have their own native editor (run.editConfigurations) |
