@@ -22,8 +22,8 @@ use ide_language_api::prelude::{
     BuildArtifact, CancelToken, DebugConfig, DebugRequest, Invocation, LanguageId,
     LanguageProvider, LaunchPlan, OutputParser, OutputStream, ParsedItem, ProjectDescriptor,
     ProjectTarget, ProviderError, ProviderId, ProviderRole, RootMarker, TargetKind, TaskAction,
-    TaskDescriptor, TaskDiagnostic, TaskPlan, TaskSeverity, TestOutcome, TestResult,
-    ToolchainRequest, ToolchainStatus, WorkspaceSnapshot,
+    TaskDescriptor, TaskDiagnostic, TaskPlan, TaskSeverity, TestDebug, TestItem, TestOutcome,
+    TestRequest, TestResult, TestSelection, ToolchainRequest, ToolchainStatus, WorkspaceSnapshot,
 };
 
 /// Tasks offered per project at most.
@@ -664,7 +664,47 @@ impl LanguageProvider for CargoTasks {
         &self.id
     }
     fn roles(&self) -> &[ProviderRole] {
-        &[ProviderRole::Tasks]
+        &[ProviderRole::Tasks, ProviderRole::Tests]
+    }
+    fn test_files(
+        &self,
+        _project: &ProjectDescriptor,
+        snapshot: &WorkspaceSnapshot,
+    ) -> Vec<ide_language_api::testing::TestFile> {
+        crate::testing::test_files(snapshot)
+    }
+    fn discover_tests(
+        &self,
+        _project: &ProjectDescriptor,
+        source: &ide_language_api::testing::TestSource,
+    ) -> Vec<TestItem> {
+        crate::testing::discover(source.path, source.context, source.text)
+    }
+    fn resolve_tests(
+        &self,
+        project: &ProjectDescriptor,
+        request: &TestRequest,
+    ) -> Result<TaskPlan, ProviderError> {
+        let args = crate::testing::args(project, request)?;
+        Ok(TaskPlan {
+            invocation: Invocation {
+                program: PathBuf::from("cargo"),
+                args,
+                cwd: project.root.clone(),
+                env: cargo_env(),
+            },
+            parser: Box::new(CargoParser::for_tests(
+                &project.root,
+                matches!(request, TestRequest::List),
+            )),
+        })
+    }
+    fn debug_tests(
+        &self,
+        project: &ProjectDescriptor,
+        selection: &TestSelection,
+    ) -> Result<TestDebug, ProviderError> {
+        crate::testing::debug_plan(project, selection)
     }
     fn tasks(&self, project: &ProjectDescriptor) -> Result<Vec<TaskDescriptor>, ProviderError> {
         let task = |id: String, label: String, target: Option<String>, action| TaskDescriptor {
@@ -782,6 +822,23 @@ impl LanguageProvider for CargoTasks {
         project: &ProjectDescriptor,
         task: &TaskDescriptor,
     ) -> Result<TaskPlan, ProviderError> {
+        // The build before debugging a test (Phase 3 026).
+        if let Some(root) = task.id.strip_prefix("tests-build:") {
+            let args = crate::testing::build_args(root)
+                .filter(|_| project.root.join(root).is_file())
+                .ok_or_else(|| {
+                    ProviderError::Invalid(format!("unknown Cargo task `{}`", task.id))
+                })?;
+            return Ok(TaskPlan {
+                invocation: Invocation {
+                    program: PathBuf::from("cargo"),
+                    args,
+                    cwd: project.root.clone(),
+                    env: cargo_env(),
+                },
+                parser: Box::new(CargoParser::for_tests(&project.root, false)),
+            });
+        }
         let args = cargo_args(project, &task.id)
             .ok_or_else(|| ProviderError::Invalid(format!("unknown Cargo task `{}`", task.id)))?;
         Ok(TaskPlan {
@@ -808,6 +865,30 @@ pub struct CargoParser {
     /// name → (message, location) from failure sections.
     details: BTreeMap<String, FailureDetail>,
     expect_message: bool,
+    /// A test listing or run (Phase 3 026): names get the binary's crate
+    /// root, and listings are read.
+    binaries: Option<crate::testing::Binaries>,
+    /// name → the failure section's text.
+    output: BTreeMap<String, String>,
+}
+
+impl CargoParser {
+    /// The parser of a test listing or run of the project at `root`.
+    pub(crate) fn for_tests(root: &Path, listing: bool) -> Self {
+        Self {
+            binaries: Some(crate::testing::Binaries::new(root, listing)),
+            ..Self::default()
+        }
+    }
+
+    /// libtest's `name` as the result's name: in a test run, the id with
+    /// the binary's crate root; `None` for output no target owns.
+    fn name(&self, name: &str) -> Option<String> {
+        match &self.binaries {
+            Some(b) => b.id(name),
+            None => Some(name.to_owned()),
+        }
+    }
 }
 
 fn severity(level: &str) -> Option<TaskSeverity> {
@@ -909,7 +990,11 @@ impl OutputParser for CargoParser {
                 Ok(value) => {
                     let item = match value.get("reason").and_then(Value::as_str) {
                         Some("compiler-message") => compiler_message(&value),
-                        Some("compiler-artifact") => artifact(&value),
+                        Some("compiler-artifact") => match &mut self.binaries {
+                            // Test executables are named by their crate root.
+                            Some(b) => b.artifact(&value).or_else(|| artifact(&value)),
+                            None => artifact(&value),
+                        },
                         _ => None,
                     };
                     out.extend(item);
@@ -918,13 +1003,26 @@ impl OutputParser for CargoParser {
             }
             return;
         }
+        if let Some(b) = &mut self.binaries {
+            if b.line(line) {
+                return;
+            }
+            if b.listing {
+                b.listed(line, out);
+                return;
+            }
+        }
         // libtest's human output.
         if let Some(rest) = line.strip_prefix("test ")
             && let Some((name, result)) = rest.rsplit_once(" ... ")
         {
-            let name = name.to_owned();
+            let Some(name) = self.name(name) else {
+                return;
+            };
             match result.trim() {
                 "ok" => out.push(ParsedItem::Test(TestResult {
+                    duration: None,
+                    details: None,
                     name,
                     outcome: TestOutcome::Passed,
                     message: None,
@@ -932,6 +1030,8 @@ impl OutputParser for CargoParser {
                 })),
                 "FAILED" => self.failed.push(name),
                 other if other.starts_with("ignored") => out.push(ParsedItem::Test(TestResult {
+                    duration: None,
+                    details: None,
                     name,
                     outcome: TestOutcome::Skipped,
                     message: other.strip_prefix("ignored, ").map(str::to_owned),
@@ -945,7 +1045,7 @@ impl OutputParser for CargoParser {
             .strip_prefix("---- ")
             .and_then(|l| l.strip_suffix(" stdout ----"))
         {
-            self.section = Some(name.to_owned());
+            self.section = self.name(name);
             self.expect_message = false;
             return;
         }
@@ -954,6 +1054,13 @@ impl OutputParser for CargoParser {
             return;
         }
         if let Some(name) = &self.section {
+            if self.binaries.is_some() {
+                let text = self.output.entry(name.clone()).or_default();
+                if text.len() < 16 * 1024 {
+                    text.push_str(line);
+                    text.push('\n');
+                }
+            }
             let entry = self.details.entry(name.clone()).or_default();
             if self.expect_message {
                 if entry.0.is_none() && !line.trim().is_empty() {
@@ -974,7 +1081,10 @@ impl OutputParser for CargoParser {
     fn finish(&mut self, out: &mut Vec<ParsedItem>) {
         for name in self.failed.drain(..) {
             let (message, location) = self.details.remove(&name).unwrap_or_default();
+            let details = self.output.remove(&name);
             out.push(ParsedItem::Test(TestResult {
+                duration: None,
+                details,
                 name,
                 outcome: TestOutcome::Failed,
                 message,

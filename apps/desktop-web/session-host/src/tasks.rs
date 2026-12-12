@@ -291,7 +291,7 @@ fn wire_run(v: &RunView) -> WireRun {
             .map(|d| u32::try_from(d.as_millis()).unwrap_or(u32::MAX)),
         problems: v.problems.len(),
         passed: count(TestOutcome::Passed),
-        failed: count(TestOutcome::Failed),
+        failed: count(TestOutcome::Failed) + count(TestOutcome::Errored),
         skipped: count(TestOutcome::Skipped),
     }
 }
@@ -421,7 +421,9 @@ impl Owner {
                     name: bounded(&t.result.name),
                     outcome: match t.result.outcome {
                         TestOutcome::Passed => WireTestOutcome::Passed,
-                        TestOutcome::Failed => WireTestOutcome::Failed,
+                        // The frozen wire vocabulary has no `errored`: an
+                        // error is shown as a failure (Phase 3 026).
+                        TestOutcome::Failed | TestOutcome::Errored => WireTestOutcome::Failed,
                         TestOutcome::Skipped => WireTestOutcome::Skipped,
                     },
                     message: t.result.message.as_deref().map(bounded),

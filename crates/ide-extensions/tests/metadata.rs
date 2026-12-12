@@ -364,6 +364,10 @@ fn format_4_bundled_manifests_load_like_their_format_5_successors() {
                 !key.starts_with("bracketNesting.") && !key.starts_with("indentNesting.")
             });
         }
+        // Phase 3 026 added the tests role to the bundled languages.
+        for language in &mut contributes.languages {
+            language.providers.tests = None;
+        }
         assert_eq!(old.contributes, contributes, "{name}");
         assert_eq!(old.metadata, Default::default());
         assert!(!new.metadata.categories.is_empty(), "{name}");

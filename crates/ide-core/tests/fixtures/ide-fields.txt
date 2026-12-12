@@ -70,6 +70,9 @@ run_configs
 # Subsystem: breakpoints kept per workspace, their options, function
 # breakpoints and exception filters (Phase 3 019).
 breakpoints
+# Subsystem: test trees, results with bounded history and test runs
+# (Phase 3 026).
+test_explorer
 # Subsystem: appearance selection, built-in icon packs, overrides, the key
 # interner and classification rules (NF-R13, ADR 0065).
 appearance

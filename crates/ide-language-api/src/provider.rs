@@ -31,7 +31,8 @@ use crate::task::{TaskAction, TaskPlan};
 /// version 3 added prediction ([`LanguageProvider::predict`]); 3.1 added the
 /// debuggee's environment and working folder to [`DebugConfig`]; 3.2 added
 /// adapters that are servers ([`AdapterTransport`]) and their child
-/// sessions.
+/// sessions; 3.3 added the tests role ([`ProviderRole::Tests`],
+/// [`crate::testing`]) and module debugging.
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -40,7 +41,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 2);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 3);
 
 /// Stable, qualified provider name: `publisher.extension/local-name`, e.g.
 /// `sorite.rust/project`.
@@ -100,10 +101,12 @@ pub enum ProviderRole {
     Prediction,
     /// AI context and tools (tasks 008 and 019). No methods yet.
     AiContext,
+    /// Test discovery and runs (Phase 3 026).
+    Tests,
 }
 
 impl ProviderRole {
-    pub const ALL: [ProviderRole; 7] = [
+    pub const ALL: [ProviderRole; 8] = [
         ProviderRole::Project,
         ProviderRole::Toolchain,
         ProviderRole::Semantic,
@@ -111,6 +114,7 @@ impl ProviderRole {
         ProviderRole::Debug,
         ProviderRole::Prediction,
         ProviderRole::AiContext,
+        ProviderRole::Tests,
     ];
 
     pub fn label(self) -> &'static str {
@@ -122,6 +126,7 @@ impl ProviderRole {
             ProviderRole::Debug => "debug",
             ProviderRole::Prediction => "prediction",
             ProviderRole::AiContext => "ai_context",
+            ProviderRole::Tests => "tests",
         }
     }
 }
@@ -642,6 +647,59 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
 
     fn debug_plan(&self, _config: &DebugConfig) -> Result<LaunchPlan, ProviderError> {
         Err(ProviderError::unsupported(self.id(), ProviderRole::Debug))
+    }
+
+    /// Debug a module of the selected interpreter as the program (`-m
+    /// pytest …`), for [`crate::testing::TestDebug::Module`]. The config's
+    /// request names the project root as its program.
+    fn debug_module_plan(
+        &self,
+        _config: &DebugConfig,
+        _module: &str,
+        _args: &[String],
+    ) -> Result<LaunchPlan, ProviderError> {
+        Err(ProviderError::unsupported(self.id(), ProviderRole::Debug))
+    }
+
+    // ---- tests (Phase 3 026) ------------------------------------------------
+
+    /// Files of `project` (the snapshot is of the project root) that may
+    /// hold tests, for static discovery. Lists; reads nothing.
+    fn test_files(
+        &self,
+        _project: &ProjectDescriptor,
+        _snapshot: &WorkspaceSnapshot,
+    ) -> Vec<crate::testing::TestFile> {
+        Vec::new()
+    }
+
+    /// The tests one file declares, from its text alone. Pure: no files,
+    /// no processes. `source.path` is relative to the project root.
+    fn discover_tests(
+        &self,
+        _project: &ProjectDescriptor,
+        _source: &crate::testing::TestSource,
+    ) -> Vec<crate::testing::TestItem> {
+        Vec::new()
+    }
+
+    /// The command for a test listing or run, and the parser for its
+    /// output. The host runs it as a task, with the task's trust checks.
+    fn resolve_tests(
+        &self,
+        _project: &ProjectDescriptor,
+        _request: &crate::testing::TestRequest,
+    ) -> Result<TaskPlan, ProviderError> {
+        Err(ProviderError::unsupported(self.id(), ProviderRole::Tests))
+    }
+
+    /// How to debug `selection`.
+    fn debug_tests(
+        &self,
+        _project: &ProjectDescriptor,
+        _selection: &crate::testing::TestSelection,
+    ) -> Result<crate::testing::TestDebug, ProviderError> {
+        Err(ProviderError::unsupported(self.id(), ProviderRole::Tests))
     }
 
     /// Read a local the debug adapter `adapter_id` reported (its type name

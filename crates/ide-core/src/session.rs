@@ -89,6 +89,9 @@ pub mod tasks;
 #[path = "templates.rs"]
 pub mod templates;
 
+#[path = "test_explorer.rs"]
+pub mod test_explorer;
+
 #[path = "supporting.rs"]
 pub(crate) mod supporting;
 
@@ -537,6 +540,7 @@ pub struct Ide {
     pub(crate) output: crate::output::OutputLog,
     pub(crate) notifications: crate::notifications::Notifications,
     pub(crate) run_configs: crate::run_configs::RunConfigState,
+    pub(crate) test_explorer: crate::test_explorer::TestExplorer,
     pub(crate) breakpoints: crate::breakpoints::BreakpointStore,
     pub(crate) appearance: crate::appearance::Appearance,
     pub(crate) artifacts: crate::artifacts::ArtifactState,
@@ -773,6 +777,7 @@ impl Ide {
             output: crate::output::OutputLog::default(),
             notifications: crate::notifications::Notifications::default(),
             run_configs: crate::run_configs::RunConfigState::new(&paths),
+            test_explorer: crate::test_explorer::TestExplorer::new(),
             breakpoints: crate::breakpoints::BreakpointStore::new(&paths),
             appearance: crate::appearance::Appearance::new(
                 settings.appearance.clone(),
@@ -1598,6 +1603,9 @@ impl Ide {
             .rope()
             .byte_to_line(first.min(doc.text.len_bytes()));
         self.decorations.edited(id.0, first_line, revision);
+        if let Some(path) = self.documents.get(&id).map(|d| d.path.clone()) {
+            self.tests_document_edited(&path);
+        }
         let Some(doc) = self.documents.get_mut(&id) else {
             return;
         };
@@ -2770,6 +2778,7 @@ impl Ide {
         self.semantics_tick(now);
         self.subsystems_poll(now);
         self.decorations_tick();
+        self.tests_tick(now);
         self.ai_tick(now);
         self.start_queued_tasks_if_any();
         self.debug_tick(now, &mut events);
@@ -4458,6 +4467,7 @@ pub(crate) struct Parts<'a> {
     pub(crate) appearance: &'a mut crate::appearance::Appearance,
     pub(crate) artifacts: &'a mut crate::artifacts::ArtifactState,
     pub(crate) decorations: &'a mut crate::decorations::Decorations,
+    pub(crate) test_explorer: &'a mut crate::test_explorer::TestExplorer,
 }
 
 impl Ide {
@@ -4486,6 +4496,7 @@ impl Ide {
             appearance: &mut self.appearance,
             artifacts: &mut self.artifacts,
             decorations: &mut self.decorations,
+            test_explorer: &mut self.test_explorer,
         }
     }
 
@@ -4509,8 +4520,9 @@ impl Ide {
             appearance,
             artifacts,
             decorations,
+            test_explorer,
         } = self.parts(now);
-        let all: [&mut dyn Subsystem; 11] = [
+        let all: [&mut dyn Subsystem; 12] = [
             tasks,
             terminals,
             vcs,
@@ -4522,6 +4534,7 @@ impl Ide {
             appearance,
             artifacts,
             decorations,
+            test_explorer,
         ];
         for subsystem in all {
             step(subsystem, &mut cx);
