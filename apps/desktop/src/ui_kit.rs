@@ -91,14 +91,33 @@ impl Workspace {
         self.launch_sized(self.path(rel), size)
     }
 
+    /// The application on this folder with version control `providers`
+    /// besides Git.
+    pub fn open_with_vcs(
+        &self,
+        providers: Vec<std::sync::Arc<dyn ide_vcs::VcsProvider>>,
+    ) -> Harness<'static, AxiomApp> {
+        self.launch_args(self.root.clone(), egui::vec2(1280.0, 800.0), providers)
+    }
+
     fn launch(&self, path: PathBuf) -> Harness<'static, AxiomApp> {
         self.launch_sized(path, egui::vec2(1280.0, 800.0))
     }
 
     fn launch_sized(&self, path: PathBuf, size: egui::Vec2) -> Harness<'static, AxiomApp> {
+        self.launch_args(path, size, Vec::new())
+    }
+
+    fn launch_args(
+        &self,
+        path: PathBuf,
+        size: egui::Vec2,
+        vcs_providers: Vec<std::sync::Arc<dyn ide_vcs::VcsProvider>>,
+    ) -> Harness<'static, AxiomApp> {
         let args = Args {
             path: Some(path),
             config: Some(self.config.clone()),
+            vcs_providers,
             ..Args::default()
         };
         Harness::builder()

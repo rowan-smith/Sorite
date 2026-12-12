@@ -1,0 +1,72 @@
+# tree
+Button "Application Menu"
+Button "Application Menu"
+ComboBox "Switch Project…"
+ComboBox "Branches…"
+Button "Search Everywhere"
+ComboBox "Select Run Configuration…"
+Button "Run"
+Button "Start or Continue Debugging"
+Button "Settings…"
+Button "Trusted"
+Button "Sharing <state>"
+Tab "Project"
+Tab "Search"
+Tab "Version Control"
+Tab "Problems"
+Tab "Debug"
+Tab "Run"
+Tab "Terminal"
+Tab "AI Assistant"
+Tab "Notifications"
+Tab "Structure"
+Label "Version Control"
+Button "Close side bar"
+Button "Version Control view actions"
+Button "Refresh version control status"
+Button "History"
+Status "Git repository <root>: 1 changed. Click to refresh."
+Button "Remote"
+Button "Branches"
+Button "Submodules"
+Button "Worktrees"
+Button "Stash"
+Button "Tags"
+Button "Bisect"
+Button "Inspect"
+MultilineTextInput "Message"
+Button "Commit…"
+DisclosureTriangle "Changed in working tree"
+Button "Stage All"
+Button "Unstage All"
+TreeItem "lib.rs, Modified"
+Splitter "Resize Version Control"
+Tab "lib.rs"
+Button "Close lib.rs"
+Button "Open editors"
+Label "lib.rs"
+ComboBox "Unstaged changes"
+Button "Previous Change"
+Button "Next Change"
+Button "Unified"
+Button "Refresh"
+Button "Edit"
+Button "Open File"
+Button "Stage Selection"
+Button "Stage File"
+Label "Left: Index (staged). Right: On disk."
+MultilineTextInput "Comparison left: lib.rs, Index"
+MultilineTextInput "Comparison right: lib.rs, On disk"
+# fills
+0 0 1280 44 #20242cff
+568 8 180 28 #161920ff
+0 776 1280 24 #1b1f26ff
+0 44 48 736 #1b1f26ff
+4 124 tab 36 #0a0a0a0a
+1232 44 48 736 #1b1f26ff
+40 44 260 736 #1c2027ff
+48 208 244 48 #161920ff
+60 336 232 24 #273953ff
+300 44 944 736 #171a20ff
+308 52 928 36 #1c2027ff
+308 60 tab 36 #171a20ff

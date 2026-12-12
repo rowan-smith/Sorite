@@ -593,6 +593,350 @@ fn the_extensions_scene_in_both_themes() {
     }
 }
 
+/// NF-008's slow and disconnecting target for version control: a
+/// synthetic provider whose status takes as long as the test says, or
+/// fails as a lost connection would.
+#[derive(Debug, Default)]
+struct SlowLink {
+    delay: Duration,
+    lost: bool,
+    files: Vec<&'static str>,
+}
+
+#[derive(Debug)]
+struct SlowProvider(std::sync::Arc<std::sync::Mutex<SlowLink>>);
+
+impl ide_vcs::VcsProvider for SlowProvider {
+    fn id(&self) -> &str {
+        "synthetic"
+    }
+    fn label(&self) -> &str {
+        "Synthetic"
+    }
+    fn offer(&self) -> ide_vcs::Offer {
+        ide_vcs::Offer {
+            contract: ide_vcs::CONTRACT_VERSION,
+            capabilities: ide_vcs::model::capabilities(&[ide_vcs::Capability::Status]),
+            provider_capabilities: Vec::new(),
+        }
+    }
+    fn metadata_names(&self) -> &[&str] {
+        &[".synthetic"]
+    }
+    fn probe(&self, dir: &Path) -> Vec<ide_vcs::Repository> {
+        let storage = dir.join(".synthetic");
+        if !storage.is_dir() {
+            return Vec::new();
+        }
+        vec![ide_vcs::Repository {
+            provider: "synthetic".into(),
+            root: dir.to_path_buf(),
+            storage: storage.clone(),
+            common_storage: storage,
+            working_tree: true,
+            initialised: true,
+            read_only: false,
+            labels: Vec::new(),
+            revision: Some("change 7".into()),
+        }]
+    }
+    fn status(
+        &self,
+        repo: &ide_vcs::Repository,
+        _: &ide_vcs::StatusContext,
+    ) -> Result<ide_vcs::StatusReport, ide_vcs::VcsError> {
+        let (delay, lost, files) = {
+            let link = self.0.lock().unwrap();
+            (link.delay, link.lost, link.files.clone())
+        };
+        std::thread::sleep(delay);
+        if lost {
+            return Err(ide_vcs::VcsError::Failed(
+                "the connection to box was lost".into(),
+            ));
+        }
+        Ok(ide_vcs::StatusReport {
+            files: files
+                .iter()
+                .map(|f| ide_vcs::FileStatus {
+                    path: repo.root.join(f),
+                    is_dir: false,
+                    change: ide_vcs::Change::Modified,
+                    states: Vec::new(),
+                })
+                .collect(),
+            revision: repo.revision.clone(),
+            ..ide_vcs::StatusReport::default()
+        })
+    }
+}
+
+/// Frames for `wanted`, each well under the provider's delay: the view
+/// never waits on it. Returns once `done` holds.
+fn frames_until(
+    h: &mut Harness<'static, AxiomApp>,
+    what: &str,
+    done: impl Fn(&Harness<'static, AxiomApp>) -> bool,
+) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !done(h) {
+        if Instant::now() >= deadline {
+            for line in super::kit::outline(h.root().accesskit_node()) {
+                eprintln!("{line}");
+            }
+            eprintln!("{:?}", h.state().ide.vcs_repositories());
+            panic!("timed out waiting for {what}");
+        }
+        let t = Instant::now();
+        h.step();
+        assert!(
+            t.elapsed() < Duration::from_millis(500),
+            "a frame waited {:?} for {what}",
+            t.elapsed()
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// NF-019 against NF-008's synthetic target: a slow status shows as
+/// pending, a re-read keeps the list with a stale note, a lost
+/// connection says so and offers to try again, and typing in the editor
+/// goes on throughout.
+#[test]
+fn version_control_on_a_slow_or_lost_connection_never_blocks_input() {
+    let link = std::sync::Arc::new(std::sync::Mutex::new(SlowLink {
+        delay: Duration::from_millis(1500),
+        lost: false,
+        files: vec!["notes.md"],
+    }));
+    let ws = workspace().file(".synthetic/marker", "");
+    let mut h = ws.open_with_vcs(vec![std::sync::Arc::new(SlowProvider(link.clone()))]);
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    open(&mut h, &ws, "notes.md");
+    h.state_mut().show_view("vcs");
+    // Pending: the first read is slow; frames keep coming and typing
+    // goes on.
+    frames_until(&mut h, "the pending status", |h| {
+        h.query_by_label("Reading the status…").is_some()
+    });
+    h.get_by_label("Editor: notes.md").click();
+    frames(&mut h, 2);
+    type_text(&mut h, "a");
+    frames_until(&mut h, "the first status", |h| {
+        h.query(by().label("notes.md, Modified").role(Role::TreeItem))
+            .is_some()
+    });
+    // Stale: a slow re-read keeps the list and says it may be out of date.
+    {
+        let mut l = link.lock().unwrap();
+        l.files = vec!["notes.md", "src/main.rs"];
+    }
+    h.state_mut().ide.vcs_refresh();
+    frames_until(&mut h, "the stale note", |h| {
+        h.query_by_label("Refreshing the status… the list may be out of date.")
+            .is_some()
+    });
+    assert!(
+        h.query(by().label("notes.md, Modified").role(Role::TreeItem))
+            .is_some(),
+        "the list stays while it is read again"
+    );
+    h.get_by_label("Editor: notes.md").click();
+    frames(&mut h, 2);
+    type_text(&mut h, "b");
+    frames_until(&mut h, "the newer status", |h| {
+        h.query(by().label("src/main.rs, Modified").role(Role::TreeItem))
+            .is_some()
+            && h.query_by_label("Refreshing the status… the list may be out of date.")
+                .is_none()
+    });
+    // Disconnected: the read fails; the view says so and offers Try Again.
+    link.lock().unwrap().lost = true;
+    h.state_mut().ide.vcs_refresh();
+    frames_until(&mut h, "the lost connection", |h| {
+        h.query_by_label("The status could not be read: the connection to box was lost")
+            .is_some()
+    });
+    h.get_by_label("Editor: notes.md").click();
+    frames(&mut h, 2);
+    type_text(&mut h, "c");
+    frames(&mut h, 2);
+    let text = h
+        .state()
+        .ide
+        .documents()
+        .find(|d| d.path.ends_with("notes.md"))
+        .map(|d| d.text.text())
+        .unwrap();
+    assert!(
+        ["a", "b", "c"].iter().all(|c| text.contains(c)),
+        "typing went on: {text:?}"
+    );
+    // Reconnected: Try Again reads it.
+    {
+        let mut l = link.lock().unwrap();
+        l.lost = false;
+        l.delay = Duration::ZERO;
+    }
+    h.get_by_label("Try Again").click();
+    frames_until(&mut h, "the status again", |h| {
+        h.query(by().label("src/main.rs, Modified").role(Role::TreeItem))
+            .is_some()
+    });
+}
+
+/// Git in `root` with fixed names and dates, so revision ids repeat.
+fn git_fixed(root: &Path, args: &[&str]) -> Option<String> {
+    std::process::Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .env("GIT_AUTHOR_NAME", "Test")
+        .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+        .env("GIT_COMMITTER_NAME", "Test")
+        .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+        .env("GIT_AUTHOR_DATE", "2026-01-02T03:04:05Z")
+        .env("GIT_COMMITTER_DATE", "2026-01-02T03:04:05Z")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+}
+
+/// The version control views (NF-019) in both themes as scene summaries:
+/// a comparison tab, the history tab and the merge pane. After an
+/// intended change:
+/// `UPDATE_SNAPSHOTS=1 xvfb-run -a cargo test -p axiom-desktop shell::the_version_control_scenes`.
+#[test]
+fn the_version_control_scenes_in_both_themes() {
+    for theme in ["dark", "light"] {
+        for page in ["diff", "history", "merge"] {
+            let ws = Workspace::new()
+                .file("lib.rs", "x\n")
+                .settings(&format!("theme = \"builtin.{theme}\"\n"));
+            let root = ws.root.clone();
+            let git = |args: &[&str]| git_fixed(&root, args);
+            if git(&["init", "-q", "-b", "main"]).is_none() {
+                eprintln!("git is not available: skipped");
+                return;
+            }
+            let write = |text: &str| std::fs::write(ws.root.join("lib.rs"), text).unwrap();
+            let base = "one\n10\nthree\nfour\nfive\nsix\nname\nend\n";
+            write(base);
+            git(&["add", "lib.rs"]).unwrap();
+            git(&["commit", "-q", "-m", "Start the shop"]).unwrap();
+            match page {
+                "diff" => write(&base.replace("10", "12").replace("name", "corner")),
+                "history" => {
+                    write(&base.replace("10", "12"));
+                    git(&["commit", "-q", "-am", "Count to twelve"]).unwrap();
+                }
+                _ => {
+                    git(&["checkout", "-q", "-b", "topic"]).unwrap();
+                    write(&base.replace("10", "12").replace("name", "corner"));
+                    git(&["commit", "-q", "-am", "topic"]).unwrap();
+                    git(&["checkout", "-q", "main"]).unwrap();
+                    write(&base.replace("10", "9").replace("name", "the shop"));
+                    git(&["commit", "-q", "-am", "main"]).unwrap();
+                    git(&["merge", "topic"]);
+                }
+            }
+            let mut h = opened(&ws);
+            h.state_mut().ide.set_workspace_trust(true).unwrap();
+            h.state_mut().show_view("vcs");
+            wait_until(&mut h, "the repository", |app| {
+                app.ide.vcs_repositories().iter().any(|r| r.initialised)
+            });
+            frames(&mut h, 3);
+            match page {
+                "diff" => {
+                    wait_until(&mut h, "the change", |app| {
+                        app.ide.vcs_repositories().iter().any(|r| r.changes == 1)
+                    });
+                    frames(&mut h, 3);
+                    h.get(by().label("lib.rs, Modified").role(Role::TreeItem))
+                        .click_secondary();
+                    frames(&mut h, 4);
+                    h.get_by_label("Show Changes").click();
+                    wait_until(&mut h, "the comparison", |app| {
+                        app.shell
+                            .active_tab()
+                            .and_then(|t| t.comparison())
+                            .is_some_and(|id| {
+                                matches!(
+                                    app.ide.vcs_comparison(id),
+                                    Some(ide_core::vcs::diff::ComparisonState::Ready(_))
+                                )
+                            })
+                    });
+                }
+                "history" => {
+                    h.get_by_label("History").click();
+                    wait_until(&mut h, "the history", |app| {
+                        app.shell.active_tab().is_some_and(|t| match t {
+                            TabKey::History(id) => app
+                                .ide
+                                .vcs_history(id)
+                                .is_some_and(|v| !v.loading && v.revisions.len() == 2),
+                            _ => false,
+                        })
+                    });
+                }
+                _ => {
+                    wait_until(&mut h, "the conflict", |app| {
+                        app.ide.vcs_repositories().iter().any(|r| r.changes == 1)
+                    });
+                    frames(&mut h, 3);
+                    h.get(by().label_contains("lib.rs").role(Role::TreeItem))
+                        .click_secondary();
+                    frames(&mut h, 4);
+                    h.get_by_label("Open in Merge Editor").click();
+                    wait_until(&mut h, "the merge to load", |app| {
+                        app.merge_ready_blocks() == Some(2)
+                    });
+                }
+            }
+            // The selected revision's details arrive after the list.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+            while h.query_by_label("Reading the revision…").is_some() {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "the revision's details"
+                );
+                h.step();
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            frames(&mut h, 6);
+            // How labels wrap and truncate is left out (their text is in
+            // the label itself): only the tree, roles, names and fills.
+            let scene: String = scene_summary(&h, &ws)
+                .lines()
+                .filter(|l| !l.trim_start().starts_with("TextRun "))
+                .map(|l| format!("{l}\n"))
+                .collect();
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("snapshots")
+                .join(format!("vcs-{theme}-{page}.scene"));
+            if std::env::var_os("UPDATE_SNAPSHOTS").is_some() {
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(&path, &scene).unwrap();
+                continue;
+            }
+            let expected = std::fs::read_to_string(&path).unwrap_or_else(|e| {
+                panic!("{}: {e}; write it with UPDATE_SNAPSHOTS=1", path.display())
+            });
+            if let Err(diff) = super::kit::compare_scenes(&expected, &scene) {
+                panic!(
+                    "the {theme} version control {page} differs from {}:\n{diff}",
+                    path.display()
+                );
+            }
+        }
+    }
+}
+
 fn scene_summary(h: &Harness<'static, AxiomApp>, ws: &Workspace) -> String {
     let root_name = ws.root.file_name().unwrap().to_string_lossy().into_owned();
     // The AI view names the settings file, in a temporary folder.

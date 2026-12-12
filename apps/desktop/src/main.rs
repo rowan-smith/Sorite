@@ -64,6 +64,10 @@ pub struct Args {
         ide_core::languages::LanguageId,
         Option<ide_core::languages::lsp::ServerConfig>,
     )>,
+    /// Version control providers besides Git (UI tests: the synthetic
+    /// slow and disconnecting provider).
+    #[cfg(test)]
+    pub vcs_providers: Vec<std::sync::Arc<dyn ide_vcs::VcsProvider>>,
 }
 
 const USAGE: &str = "\

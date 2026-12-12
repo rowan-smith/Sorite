@@ -96,6 +96,10 @@ pub struct VcsView {
     /// Why there is nothing to list (no repository yet, a clean tree, a
     /// failed read).
     pub note: Option<String>,
+    /// The note is a failed read (offer to try again).
+    pub failed: bool,
+    /// A newer status is being read: the list shown may be out of date.
+    pub refreshing: bool,
     pub actions: Vec<ActionButton>,
     /// The provider reads history (the History button and each file's
     /// Show History).
@@ -230,9 +234,13 @@ impl VcsPane {
         view.header = Some(repository_summary(repo));
         match &repo.status {
             RepoStatus::Loading => view.note = Some("Reading the status…".into()),
-            RepoStatus::Failed(e) => view.note = Some(format!("The status could not be read: {e}")),
+            RepoStatus::Failed(e) => {
+                view.note = Some(format!("The status could not be read: {e}"));
+                view.failed = true;
+            }
             RepoStatus::Unavailable(why) => view.note = Some(why.clone()),
             RepoStatus::Ready(report) => {
+                view.refreshing = repo.refreshing;
                 let (groups, more) = change_groups(
                     &ide.vcs_changes(&repo.provider, &root),
                     &root,
