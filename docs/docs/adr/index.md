@@ -90,6 +90,9 @@ Since the Phase 3 013E checkpoint (2026-12-10) every ADR listed here is accepted
 | [0077](./0077-controlled-agentic-debugging.md) | Controlled agentic debugging (replacement for the AI debugger-control exclusion) | Direction accepted in principle 2026-12-12; not in force before AG-006 |
 | [0078](./0078-extension-source-layout.md) | Source layout for first-party extensions | Accepted 2026-12-12 |
 | [0079](./0079-test-providers.md) | Test providers and the shared test explorer | Proposed |
+| [0080](./0080-workbench-tab-types-and-generic-surface-contributions.md) | Workspace tab types and generic workbench surface contributions | Proposed (agentic workbench plan) |
+| [0081](./0081-conversations-agent-runs-and-execution-authority.md) | Conversations, agent runs and execution authority | Proposed (agentic workbench plan) |
+| [0082](./0082-sorite-ai-bundled-extension.md) | Sorite AI as a bundled first-party extension | Proposed (agentic workbench plan) |
 
 ## Template
 
