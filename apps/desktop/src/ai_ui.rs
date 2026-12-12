@@ -24,13 +24,11 @@ use ide_workbench::model::ai::{
     self as model, AgentView, AiView, AnswerLink, Confirmation, Inputs, Look, PreviewView, Tab,
     Transcript, TranscriptSource, Waiting,
 };
-use ide_workbench::model::icons::Icon;
 use ide_workbench::model::terminal::LinkTarget;
 
 use super::{AxiomApp, Dialog, to_shortcut};
 use crate::components;
 use crate::editor_host::GhostText;
-use crate::icons;
 use crate::labels::Labels;
 use crate::present::{AI_CHAT_SLOT, AI_DIALOG_SLOT, AI_LOG_SLOT};
 use crate::style;
@@ -64,7 +62,6 @@ enum Act {
     Cancel,
     Retry,
     Clear,
-    Close,
     Attach(AttachKind),
     AttachFile,
     Remove(usize),
@@ -148,12 +145,8 @@ fn transcript(
 
 // ---- the window -------------------------------------------------------------
 
-fn header(ui: &mut egui::Ui, inputs: &mut Inputs, acts: &mut Vec<Act>) {
-    components::tool_window_header(ui, "AI Assistant", |ui| {
-        if icons::button(ui, Icon::Close, "Close AI Assistant").clicked() {
-            acts.push(Act::Close);
-        }
-    });
+/// The tabs (the shell draws the window's title and Close).
+fn header(ui: &mut egui::Ui, inputs: &mut Inputs) {
     ui.horizontal(|ui| {
         if tab(ui, "Chat", inputs.tab == Tab::Chat) {
             inputs.tab = Tab::Chat;
@@ -218,19 +211,24 @@ fn chat_controls(
             }
         });
     }
-    ui.horizontal_wrapped(|ui| {
-        ui.label("Attach:");
-        for (kind, label) in [
-            (AttachKind::Selection, "Selection"),
-            (AttachKind::Symbol, "Symbol"),
-            (AttachKind::Diagnostics, "Diagnostics"),
-            (AttachKind::Search, "Search results"),
-        ] {
-            if ui.small_button(label).clicked() {
-                acts.push(Act::Attach(kind));
+    // Fixed rows, not wrapped: the layout must not depend on how wide the
+    // system font sets the buttons.
+    let kinds = [
+        (AttachKind::Selection, "Selection"),
+        (AttachKind::Symbol, "Symbol"),
+        (AttachKind::Diagnostics, "Diagnostics"),
+        (AttachKind::Search, "Search results"),
+    ];
+    for (row, pair) in kinds.chunks(2).enumerate() {
+        ui.horizontal(|ui| {
+            ui.label(if row == 0 { "Attach:" } else { "" });
+            for (kind, label) in pair {
+                if ui.small_button(*label).clicked() {
+                    acts.push(Act::Attach(*kind));
+                }
             }
-        }
-    });
+        });
+    }
     ui.horizontal(|ui| {
         let r = ui.add(
             egui::TextEdit::singleline(&mut inputs.file_input)
@@ -275,7 +273,7 @@ fn chat_controls(
             }
         }
     });
-    ui.horizontal_wrapped(|ui| {
+    ui.horizontal(|ui| {
         if view.inline_allowed {
             if ui.small_button("Stop inline suggestions").clicked() {
                 acts.push(Act::StopInline);
@@ -519,7 +517,7 @@ impl AxiomApp {
         let labels = &mut self.labels;
         let texts = &mut self.ai_texts;
         let host = &mut self.editor;
-        header(ui, inputs, &mut acts);
+        header(ui, inputs);
         ui.separator();
         if !setup(ui, view, &mut acts) {
             match inputs.tab {
@@ -614,10 +612,6 @@ impl AxiomApp {
                 Ok(())
             }
             Act::Clear => self.ide.with_ai(|ai, ide| ai.clear(ide)),
-            Act::Close => {
-                self.hide_view("ai");
-                Ok(())
-            }
             Act::Attach(kind) => {
                 let active = self.active();
                 self.ide.with_ai(|ai, ide| ai.attach(ide, active, kind))

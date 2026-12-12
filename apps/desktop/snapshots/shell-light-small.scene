@@ -38,9 +38,6 @@ Label "AI Assistant"
   TextRun "AI Assistant"
 Button "Close side bar"
 Button "AI Assistant view actions"
-Label "AI Assistant"
-  TextRun "AI Assistant"
-Button "Close AI Assistant"
 Tab "Chat"
 Tab "Agent"
 Label "AI is not set up"
@@ -94,7 +91,7 @@ MultilineTextInput "Editor: main.rs"
 600 48 tab 36 #0000000a
 40 44 124 416 #eef1f5ff
 484 44 120 416 #eef1f5ff
-492 140 tab 24 #dce7faff
+492 100 tab 24 #dce7faff
 160 232 436 228 #eef1f5ff
 168 240 tab 20 #dce7faff
 160 44 320 184 #f8f9fbff

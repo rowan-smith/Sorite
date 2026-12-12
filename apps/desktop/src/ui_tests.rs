@@ -1774,7 +1774,10 @@ api = "^0.1"
         h.get(by().label(brackets).role(Role::TreeItem))
             .is_focused()
     );
-    kit::assert_every_control_named(h.root().accesskit_node());
+    {
+        use egui_kittest::kittest::NodeT;
+        kit::assert_every_control_named(h.root().accesskit_node());
+    }
 
     // The cog replaces the frame with the extension's settings.
     h.get_by_label("Settings of Rainbow Brackets").click();
@@ -1825,7 +1828,10 @@ api = "^0.1"
     h.get_by_label("Move Nesting colours colour 1 down").click();
     frames(&mut h, 3);
     h.get_by_label_contains("Nesting colours colour 1: #da70d6");
-    kit::assert_every_control_named(h.root().accesskit_node());
+    {
+        use egui_kittest::kittest::NodeT;
+        kit::assert_every_control_named(h.root().accesskit_node());
+    }
     // Reset all asks first.
     h.get_by_label("Reset all settings of Rainbow Brackets")
         .scroll_to_me();
@@ -1882,7 +1888,10 @@ api = "^0.1"
     // A narrow tool window: everything still named.
     h.state_mut().shell.change_layout(|l| l.sidebar_width = 200);
     frames(&mut h, 3);
-    kit::assert_every_control_named(h.root().accesskit_node());
+    {
+        use egui_kittest::kittest::NodeT;
+        kit::assert_every_control_named(h.root().accesskit_node());
+    }
 }
 
 /// Native run configurations (U15, after NF-018): the editor creates
@@ -3142,6 +3151,160 @@ fn debugger_state_is_shared_only_after_its_own_permission() {
     command(&mut h, ids::AI_STOP_DEBUGGER);
     assert!(!h.state().ide.ai().debugger_shared(&h.state().ide));
     assert!(ai.requests.lock().unwrap().is_empty(), "nothing was sent");
+}
+
+/// NF-020: the AI window builds nothing while hidden; shown, every control
+/// is named, its tabs are tabs, and a request is previewed, dismissed and
+/// sent from the keyboard.
+#[test]
+fn the_ai_window_is_named_works_from_the_keyboard_and_idles_while_hidden() {
+    use eframe::egui::accesskit::Role;
+    use ide_core::commands::ids;
+    let f = fixture();
+    let ai = fake_ai(vec![Reply::Stream(vec!["Hello".into()], Duration::ZERO)]);
+    ai_settings(&f, &ai.url, "");
+    let mut h = launch(&f);
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    frames(&mut h, 5);
+    assert_eq!(h.state().ai.builds, 0, "a hidden window builds nothing");
+
+    command(&mut h, ids::AI_CHAT);
+    frames(&mut h, 3);
+    let built = h.state().ai.builds;
+    assert!(built > 0);
+    frames(&mut h, 5);
+    assert_eq!(h.state().ai.builds, built, "nothing changed: not rebuilt");
+    h.get_by_role_and_label(Role::Tab, "Chat");
+    h.get_by_role_and_label(Role::Tab, "Agent");
+    {
+        use egui_kittest::kittest::NodeT;
+        kit::assert_every_control_named(h.root().accesskit_node());
+    }
+
+    // Ctrl+Enter in the message previews it; Escape dismisses it.
+    h.get_by_label("Message to AI").click();
+    h.step();
+    h.get_by_label("Message to AI").type_text("Hi?");
+    h.step();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Enter);
+    frames(&mut h, 4);
+    assert!(matches!(h.state().dialog, Some(Dialog::AiPreview { .. })));
+    {
+        use egui_kittest::kittest::NodeT;
+        kit::assert_every_control_named(h.root().accesskit_node());
+    }
+    // Cancel has the focus: Enter would cancel. Escape does too.
+    h.key_press(Key::Escape);
+    frames(&mut h, 3);
+    assert!(h.state().dialog.is_none());
+    assert!(
+        h.state().ide.ai().preview().is_none(),
+        "dismissed in the core"
+    );
+    assert!(ai.requests.lock().unwrap().is_empty(), "nothing was sent");
+
+    // Retyped (a previewed message leaves the field, as in the WebView)
+    // and previewed again; Enter on the focused Cancel cancels.
+    h.get_by_label("Message to AI").click();
+    h.step();
+    h.get_by_label("Message to AI").type_text("Hi again?");
+    h.step();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Enter);
+    frames(&mut h, 4);
+    assert!(matches!(h.state().dialog, Some(Dialog::AiPreview { .. })));
+    h.key_press(Key::Enter);
+    frames(&mut h, 3);
+    assert!(h.state().dialog.is_none(), "Cancel is the default");
+    assert!(ai.requests.lock().unwrap().is_empty(), "nothing was sent");
+
+    // The Agent tab from the keyboard.
+    h.get_by_role_and_label(Role::Tab, "Agent").focus();
+    h.step();
+    h.key_press(Key::Enter);
+    frames(&mut h, 2);
+    h.get_by_label("Agent objective");
+    {
+        use egui_kittest::kittest::NodeT;
+        kit::assert_every_control_named(h.root().accesskit_node());
+    }
+
+    // Hidden again: the core's AI state moves, the window builds nothing.
+    command(&mut h, ids::AI_CHAT);
+    frames(&mut h, 2);
+    let built = h.state().ai.builds;
+    h.state_mut().ide.ai_mut().remove_attachment(usize::MAX);
+    h.state_mut().set_ai_enabled(false);
+    frames(&mut h, 5);
+    assert_eq!(h.state().ai.builds, built, "hidden: not rebuilt");
+}
+
+/// NF-020: a provider that answers slowly never blocks typing, and one
+/// that is gone is reported in the window's status.
+#[test]
+fn the_ai_window_shows_a_slow_or_lost_provider_and_never_blocks_typing() {
+    use ide_core::commands::ids;
+    let f = fixture();
+    let ai = fake_ai(vec![Reply::Stream(
+        vec!["Slow".into()],
+        Duration::from_secs(20),
+    )]);
+    ai_settings(&f, &ai.url, "");
+    let mut h = launch(&f);
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    open_from_explorer(&mut h, &f, "src/main.rs");
+    let doc = h.state().active().unwrap();
+    command(&mut h, ids::AI_CHAT);
+    frames(&mut h, 2);
+    h.get_by_label("Message to AI").click();
+    h.step();
+    h.get_by_label("Message to AI").type_text("Slow?");
+    h.step();
+    h.get_by_label("Preview and Send…").click();
+    frames(&mut h, 4);
+    h.get_by_label("Send").click();
+    wait_until(&mut h, "the first words", |app| last_answer(app) == "Slow");
+    assert_eq!(chat_status(h.state()), "Receiving…");
+    h.get_by_role_and_label(eframe::egui::accesskit::Role::Status, "AI status");
+    // Typing goes on while the answer is pending.
+    let before = active_text(h.state());
+    h.get_by_label("Editor: main.rs").click();
+    h.step();
+    h.get_by_label("Editor: main.rs").type_text("x");
+    frames(&mut h, 2);
+    assert_eq!(active_text(h.state()).len(), before.len() + 1);
+    assert!(h.state().ide.document(doc).unwrap().is_dirty());
+    h.get_by_label("Cancel").click();
+    wait_until(&mut h, "the cancel", |app| chat_status(app) == "Cancelled");
+
+    // A provider that is gone: the status says so, and Retry is offered.
+    let f = fixture();
+    let gone = {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        format!("http://{}/v1", l.local_addr().unwrap())
+    };
+    ai_settings(&f, &gone, "");
+    let mut h = launch(&f);
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    command(&mut h, ids::AI_CHAT);
+    frames(&mut h, 2);
+    h.get_by_label("Message to AI").click();
+    h.step();
+    h.get_by_label("Message to AI").type_text("Anyone?");
+    h.step();
+    h.get_by_label("Preview and Send…").click();
+    frames(&mut h, 4);
+    h.get_by_label("Send").click();
+    wait_until(&mut h, "the failure", |app| {
+        chat_status(app).starts_with("Failed")
+    });
+    frames(&mut h, 2);
+    h.get_by_label("Retry");
 }
 
 fn notes_text(app: &AxiomApp) -> String {
