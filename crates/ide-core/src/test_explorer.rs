@@ -76,6 +76,17 @@ impl TestStatus {
         }
     }
 
+    /// How bad a result is, when one item gets several in a run.
+    fn rank(self) -> u8 {
+        match self {
+            TestStatus::Unknown => 0,
+            TestStatus::Passed => 1,
+            TestStatus::Skipped => 2,
+            TestStatus::Failed => 3,
+            TestStatus::Errored => 4,
+        }
+    }
+
     fn failing(self) -> bool {
         matches!(self, TestStatus::Failed | TestStatus::Errored)
     }
@@ -667,7 +678,16 @@ impl TestExplorer {
                             TestStatus::Errored => 2,
                             _ => 3,
                         }] += 1;
-                        record(node, status);
+                        // Several results for one item (parametrised cases):
+                        // the worst one stands, and history gains one entry.
+                        if reported.contains(&r.name) {
+                            if status.rank() <= node.status.rank() {
+                                continue;
+                            }
+                            node.status = status;
+                        } else {
+                            record(node, status);
+                        }
                         node.message = r.message;
                         node.details = r.details;
                         node.duration = r.duration;

@@ -119,6 +119,8 @@ struct Slice<'a> {
     slow_flag: &'a str,
     edit: &'a str,
     seconds: u64,
+    /// The tool lists tests by the names its results carry.
+    listing: bool,
 }
 
 fn shared_checks(slice: Slice<'_>) -> (Ide, String) {
@@ -138,20 +140,33 @@ fn shared_checks(slice: Slice<'_>) -> (Ide, String) {
         assert!(ide.list_tests(&project).is_err());
     }
     let mut ide = slice.fixture.open(true);
-    let project = project(&mut ide);
+    let project = self::project(&mut ide);
 
     // Listing.
-    let run = ide.list_tests(&project).unwrap();
-    let listed = finish(&mut ide, run, slice.seconds);
-    assert_eq!(listed.state, TestRunState::Finished, "{listed:?}");
-    let found = ids(&ide, &project, TestKind::Test);
-    for (id, _) in slice.tests {
+    if slice.listing {
+        let run = ide.list_tests(&project).unwrap();
+        let listed = finish(&mut ide, run, slice.seconds);
+        assert_eq!(listed.state, TestRunState::Finished, "{listed:?}");
+        let found = ids(&ide, &project, TestKind::Test);
+        for (id, _) in slice.tests {
+            assert!(
+                found.iter().any(|f| f == id),
+                "listing kept {id}: {found:?}"
+            );
+            let node = ide.test_node(&project, id).unwrap();
+            assert!(node.from_listing, "{id} listed");
+        }
+    } else {
+        // The provider refuses when the run is prepared: the run fails
+        // with its reason, and nothing known is lost.
+        let before = ids(&ide, &project, TestKind::Test);
+        let run = ide.list_tests(&project).unwrap();
+        let listed = finish(&mut ide, run, slice.seconds);
         assert!(
-            found.iter().any(|f| f == id),
-            "listing kept {id}: {found:?}"
+            matches!(&listed.state, TestRunState::Failed(r) if r.contains("source")),
+            "{listed:?}"
         );
-        let node = ide.test_node(&project, id).unwrap();
-        assert!(node.from_listing, "{id} listed");
+        assert_eq!(ids(&ide, &project, TestKind::Test), before);
     }
 
     // Everything: each test gets the tool's own outcome.
@@ -271,6 +286,7 @@ fn rust_tests_through_cargo() {
         slow_flag: "calc/slow.flag",
         edit: "calc/src/lib.rs",
         seconds: 300,
+        listing: true,
     });
     let node = ide
         .test_node(&project, "calc/src/lib.rs::tests::wrong")
@@ -301,6 +317,174 @@ fn rust_tests_through_cargo() {
                 &project,
                 TestSelection::Items(vec![TestRef::test("calc/src/lib.rs::tests::adds")]),
             )
+            .unwrap();
+        let debug = finish(&mut ide, run, 300);
+        assert!(debug.debug_session.is_some(), "{debug:?}");
+    }
+}
+
+// ---- .NET ---------------------------------------------------------------------------------
+
+const XUNIT_PROJECT: &str = r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net10.0</TargetFramework><IsPackable>false</IsPackable></PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" />
+  </ItemGroup>
+</Project>
+"#;
+
+fn xunit_tests(flag: &std::path::Path) -> String {
+    format!(
+        r#"using System.IO;
+using System.Threading;
+using Xunit;
+
+namespace Shop.Tests;
+
+public class PricingTests
+{{
+    [Fact]
+    public void Adds() => Assert.Equal(4, 2 + 2);
+
+    [Fact]
+    public void Wrong()
+    {{
+        Assert.Equal(5, 2 + 2);
+    }}
+
+    [Fact(Skip = "later")]
+    public void Later() {{ }}
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void Cases(int x) => Assert.Equal(1, x);
+
+    [Fact(DisplayName = "a named test")]
+    public void Named() {{ }}
+
+    [Fact]
+    public void Slow()
+    {{
+        if (File.Exists(@"{}")) Thread.Sleep(60000);
+    }}
+}}
+"#,
+        flag.display()
+    )
+}
+
+#[test]
+#[ignore = "needs the .NET SDK and the xunit and MSTest packages"]
+fn dotnet_tests_through_vstest_and_the_testing_platform() {
+    if !have("dotnet") {
+        eprintln!("dotnet not found; skipped");
+        return;
+    }
+    let f = Fixture::new("shop");
+    f.write("tests/Shop.Tests/Shop.Tests.csproj", XUNIT_PROJECT);
+    f.write(
+        "tests/Shop.Tests/PricingTests.cs",
+        &xunit_tests(&f.root.join("slow.flag")),
+    );
+    // Without a solution the project is the project file's folder: ids
+    // are relative to it.
+    let p = "Shop.Tests.csproj::Shop.Tests.PricingTests";
+    let id = |m: &str| format!("{p}.{m}");
+    let (adds, wrong, later, cases, named, slow) = (
+        id("Adds"),
+        id("Wrong"),
+        id("Later"),
+        id("Cases"),
+        id("Named"),
+        id("Slow"),
+    );
+    let (mut ide, project) = shared_checks(Slice {
+        fixture: &f,
+        tests: &[
+            (&adds, TestStatus::Passed),
+            (&wrong, TestStatus::Failed),
+            (&later, TestStatus::Skipped),
+            // One of the two cases fails: the worst result stands.
+            (&cases, TestStatus::Failed),
+            // A display name does not hide the method.
+            (&named, TestStatus::Passed),
+            (&slow, TestStatus::Passed),
+        ],
+        single: &adds,
+        slow: Some(&slow),
+        slow_flag: "slow.flag",
+        edit: "tests/Shop.Tests/PricingTests.cs",
+        seconds: 300,
+        listing: false,
+    });
+    let node = ide.test_node(&project, &wrong).unwrap();
+    assert_eq!(node.failure_line, Some(15), "{node:?}");
+    assert!(
+        node.duration.is_some() && node.details.is_some(),
+        "{node:?}"
+    );
+    // The class suite runs its tests only.
+    let run = ide
+        .run_tests(&project, TestSelection::Items(vec![TestRef::suite(p)]))
+        .unwrap();
+    let suite = finish(&mut ide, run, 300);
+    assert!(suite.passed >= 3 && suite.failed >= 2, "{suite:?}");
+    // VSTest-hosted tests cannot be debugged yet, and say so.
+    let refused = ide
+        .debug_tests(&project, TestSelection::Items(vec![TestRef::test(&adds)]))
+        .unwrap_err();
+    assert!(refused.contains("VSTest"), "{refused}");
+
+    // A Microsoft.Testing.Platform application (MSTest.Sdk): run as a
+    // program with its own filter, and debugged after a build.
+    let g = Fixture::new("calc");
+    g.write(
+        "Calc.Tests/Calc.Tests.csproj",
+        r#"<Project Sdk="MSTest.Sdk/4.0.2">
+  <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
+</Project>
+"#,
+    );
+    g.write(
+        "Calc.Tests/CalcTests.cs",
+        "using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace Calc.Tests;
+
+[TestClass]
+public class CalcTests
+{
+    [TestMethod]
+    public void Adds() => Assert.AreEqual(3, 1 + 2);
+
+    [TestMethod]
+    public void Subtracts()
+    {
+        Assert.AreEqual(4, 5 - 2);
+    }
+}
+",
+    );
+    let mut ide = g.open(true);
+    let project = self::project(&mut ide);
+    let adds = "Calc.Tests.csproj::Calc.Tests.CalcTests.Adds";
+    let subtracts = "Calc.Tests.csproj::Calc.Tests.CalcTests.Subtracts";
+    let run = ide.run_tests(&project, TestSelection::All).unwrap();
+    let all = finish(&mut ide, run, 300);
+    assert_eq!((all.passed, all.failed), (1, 1), "{all:?}");
+    assert_eq!(status(&ide, &project, adds), TestStatus::Passed);
+    assert_eq!(status(&ide, &project, subtracts), TestStatus::Failed);
+    let run = ide
+        .run_tests(&project, TestSelection::Items(vec![TestRef::test(adds)]))
+        .unwrap();
+    let one = finish(&mut ide, run, 300);
+    assert_eq!((one.passed, one.failed), (1, 0), "{one:?}");
+    if have("netcoredbg") {
+        let run = ide
+            .debug_tests(&project, TestSelection::Items(vec![TestRef::test(adds)]))
             .unwrap();
         let debug = finish(&mut ide, run, 300);
         assert!(debug.debug_session.is_some(), "{debug:?}");

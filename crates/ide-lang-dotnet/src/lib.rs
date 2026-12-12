@@ -14,6 +14,7 @@ pub mod assembly;
 mod predict;
 mod providers;
 mod requirements;
+mod testing;
 
 pub use requirements::{REQUIREMENT_FILES, read_version_files};
 
