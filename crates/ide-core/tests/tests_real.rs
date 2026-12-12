@@ -644,3 +644,196 @@ def test_slow():
         "{one:?}"
     );
 }
+
+// ---- Java ---------------------------------------------------------------------------------
+
+#[test]
+#[ignore = "needs a JDK, Maven and the JUnit packages"]
+fn java_tests_through_maven_surefire() {
+    if !have("mvn") {
+        eprintln!("mvn not found; skipped");
+        return;
+    }
+    let f = Fixture::new("shop");
+    f.write(
+        "pom.xml",
+        "<project xmlns=\"http://maven.apache.org/POM/4.0.0\"><modelVersion>4.0.0</modelVersion>
+  <groupId>shop</groupId><artifactId>shop</artifactId><version>1.0</version>
+  <properties><maven.compiler.release>17</maven.compiler.release><project.build.sourceEncoding>UTF-8</project.build.sourceEncoding></properties>
+  <dependencies><dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><version>5.11.4</version><scope>test</scope></dependency></dependencies>
+  <build><plugins><plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-surefire-plugin</artifactId><version>3.5.2</version></plugin></plugins></build>
+</project>",
+    );
+    f.write(
+        "src/main/java/shop/Cart.java",
+        "package shop;\n\npublic class Cart {\n    public static int total(int a, int b) {\n        return a + b;\n    }\n}\n",
+    );
+    f.write(
+        "src/test/java/shop/CartTest.java",
+        &format!(
+            r#"package shop;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import org.junit.jupiter.api.Disabled;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+class CartTest {{
+    @Test
+    void adds() {{
+        assertEquals(4, Cart.total(2, 2));
+    }}
+
+    @Test
+    void wrong() {{
+        assertEquals(5, Cart.total(2, 2), "two and two");
+    }}
+
+    @Test
+    @Disabled("later")
+    void later() {{}}
+
+    @ParameterizedTest
+    @ValueSource(ints = {{1, 2}})
+    void cases(int x) {{
+        assertEquals(1, x);
+    }}
+
+    @Test
+    void slow() throws Exception {{
+        if (Files.exists(Path.of("{}"))) Thread.sleep(60000);
+    }}
+
+    @Nested
+    class Empty {{
+        @Test
+        void isZero() {{
+            assertEquals(0, Cart.total(0, 0));
+        }}
+    }}
+}}
+"#,
+            f.root
+                .join("slow.flag")
+                .display()
+                .to_string()
+                .replace('\\', "/")
+        ),
+    );
+    let id = |m: &str| format!(".::shop.CartTest.{m}");
+    let (adds, wrong, later, cases, slow) = (
+        id("adds"),
+        id("wrong"),
+        id("later"),
+        id("cases"),
+        id("slow"),
+    );
+    let inner = ".::shop.CartTest$Empty.isZero".to_owned();
+    let (mut ide, project) = shared_checks(Slice {
+        fixture: &f,
+        tests: &[
+            (&adds, TestStatus::Passed),
+            (&wrong, TestStatus::Failed),
+            (&later, TestStatus::Skipped),
+            (&cases, TestStatus::Failed),
+            (&slow, TestStatus::Passed),
+            (&inner, TestStatus::Passed),
+        ],
+        single: &adds,
+        slow: Some(&slow),
+        slow_flag: "slow.flag",
+        edit: "src/test/java/shop/CartTest.java",
+        seconds: 300,
+        listing: false,
+    });
+    let node = ide.test_node(&project, &wrong).unwrap();
+    assert!(
+        node.message
+            .as_deref()
+            .is_some_and(|m| m.contains("two and two")),
+        "{node:?}"
+    );
+    assert_eq!(node.failure_line, Some(21), "{node:?}");
+    let run = ide
+        .run_tests(
+            &project,
+            TestSelection::Items(vec![TestRef::suite(".::shop.CartTest$Empty")]),
+        )
+        .unwrap();
+    let suite = finish(&mut ide, run, 300);
+    assert_eq!((suite.passed, suite.failed), (1, 0), "{suite:?}");
+    let refused = ide
+        .debug_tests(&project, TestSelection::Items(vec![TestRef::test(&adds)]))
+        .unwrap_err();
+    assert!(refused.contains("not supported"), "{refused}");
+
+    // The same tests through Gradle: `--tests` filters per module.
+    if have("gradle") {
+        let g = Fixture::new("store");
+        g.write(
+            "settings.gradle",
+            "rootProject.name = 'store'\ninclude 'app'\n",
+        );
+        g.write(".java-version", "21\n");
+        g.write(
+            "app/build.gradle",
+            "plugins { id 'java' }
+// A JDK every Gradle in use runs on: the newest installed JDK may be
+// newer than the installed Gradle supports.
+java { toolchain { languageVersion = JavaLanguageVersion.of(21) } }
+repositories { mavenCentral() }
+dependencies {
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.11.4'
+}
+test { useJUnitPlatform() }
+",
+        );
+        g.write(
+            "app/src/main/java/shop/Cart.java",
+            "package shop;\n\npublic class Cart {\n    public static int total(int a, int b) {\n        return a + b;\n    }\n}\n",
+        );
+        g.write(
+            "app/src/test/java/shop/CartTest.java",
+            "package shop;\n\nimport static org.junit.jupiter.api.Assertions.assertEquals;\n\nimport org.junit.jupiter.api.Test;\n\nclass CartTest {\n    @Test\n    void adds() {\n        assertEquals(4, Cart.total(2, 2));\n    }\n\n    @Test\n    void wrong() {\n        assertEquals(5, Cart.total(2, 2));\n    }\n}\n",
+        );
+        let mut ide = g.open(true);
+        let project = self::project(&mut ide);
+        // Requirement files are read when first asked for: the project's
+        // JDK, not the newest one, becomes JAVA_HOME.
+        ide.project_toolchains();
+        wait(&mut ide, "the project's JDK", 60, |ide| {
+            let descriptor = match ide.projects() {
+                ProjectsState::Ready(r) => r.projects.iter().find(|p| p.id == project).cloned(),
+                _ => None,
+            };
+            ide.task_environment(descriptor.as_ref())
+                .homes
+                .iter()
+                .any(|(_, home)| home.to_string_lossy().contains("21"))
+        });
+        let run = ide.run_tests(&project, TestSelection::All).unwrap();
+        let all = finish(&mut ide, run, 600);
+        let errors = all
+            .task
+            .and_then(|t| ide.task_output(t, ide_core::languages::provider::OutputStream::Stderr));
+        assert_eq!((all.passed, all.failed), (1, 1), "{all:?}\n{errors:?}");
+        let run = ide
+            .run_tests(
+                &project,
+                TestSelection::Items(vec![TestRef::test("app::shop.CartTest.adds")]),
+            )
+            .unwrap();
+        let one = finish(&mut ide, run, 600);
+        assert_eq!((one.passed, one.failed), (1, 0), "{one:?}");
+        assert_eq!(
+            status(&ide, &project, "app::shop.CartTest.wrong"),
+            TestStatus::Failed
+        );
+    }
+}

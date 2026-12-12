@@ -20,8 +20,8 @@ use ide_language_api::prelude::{
 
 const MAX_TASKS: usize = 100;
 /// Largest JUnit XML file read, and how many are read per run.
-const MAX_REPORT: u64 = 16 * 1024 * 1024;
-const MAX_REPORTS: usize = 256;
+pub(crate) const MAX_REPORT: u64 = 16 * 1024 * 1024;
+pub(crate) const MAX_REPORTS: usize = 256;
 const MAX_XML_NODES: u32 = 500_000;
 /// Sources passed to `javac` for a standalone build.
 const MAX_STANDALONE_SOURCES: usize = 500;
@@ -40,7 +40,7 @@ impl JavaTasks {
 }
 
 /// The project's wrapper when it has one, else the installed tool.
-fn program(root: &Path, wrapper: &str, tool: &str) -> PathBuf {
+pub(crate) fn program(root: &Path, wrapper: &str, tool: &str) -> PathBuf {
     let script = if cfg!(windows) {
         format!("{wrapper}.cmd")
     } else {
@@ -54,7 +54,7 @@ fn program(root: &Path, wrapper: &str, tool: &str) -> PathBuf {
 }
 
 /// `app/core` -> `:app:core`.
-fn gradle_path(package: &str) -> String {
+pub(crate) fn gradle_path(package: &str) -> String {
     if package == "." || package.is_empty() {
         String::new()
     } else {
@@ -75,7 +75,35 @@ impl LanguageProvider for JavaTasks {
         &self.id
     }
     fn roles(&self) -> &[ProviderRole] {
-        &[ProviderRole::Tasks]
+        &[ProviderRole::Tasks, ProviderRole::Tests]
+    }
+    fn test_files(
+        &self,
+        project: &ProjectDescriptor,
+        snapshot: &ide_language_api::prelude::WorkspaceSnapshot,
+    ) -> Vec<ide_language_api::testing::TestFile> {
+        crate::testing::test_files(project, snapshot)
+    }
+    fn discover_tests(
+        &self,
+        _project: &ProjectDescriptor,
+        source: &ide_language_api::testing::TestSource,
+    ) -> Vec<ide_language_api::testing::TestItem> {
+        crate::testing::discover(source.path, source.context, source.text)
+    }
+    fn resolve_tests(
+        &self,
+        project: &ProjectDescriptor,
+        request: &ide_language_api::testing::TestRequest,
+    ) -> Result<TaskPlan, ProviderError> {
+        crate::testing::plan(project, request)
+    }
+    fn debug_tests(
+        &self,
+        project: &ProjectDescriptor,
+        selection: &ide_language_api::testing::TestSelection,
+    ) -> Result<ide_language_api::testing::TestDebug, ProviderError> {
+        crate::testing::debug_plan(project, selection)
     }
     fn task_home_variables(&self) -> &[(&'static str, &'static str)] {
         &[("JAVA_HOME", "java")]
@@ -311,13 +339,13 @@ impl LanguageProvider for JavaTasks {
 }
 
 /// Batch mode, no download progress, no colour.
-fn maven_args(goals: &[&str]) -> Vec<String> {
+pub(crate) fn maven_args(goals: &[&str]) -> Vec<String> {
     let mut args: Vec<String> = vec!["-B".into(), "-ntp".into(), "-Dstyle.color=never".into()];
     args.extend(goals.iter().map(|g| (*g).to_owned()));
     args
 }
 
-fn gradle_args(tasks: &[String]) -> Vec<String> {
+pub(crate) fn gradle_args(tasks: &[String]) -> Vec<String> {
     let mut args: Vec<String> = vec!["--console=plain".into()];
     args.extend(tasks.iter().cloned());
     args
@@ -466,7 +494,7 @@ impl JavaParser {
 
     /// `at shop.app.Main.run(Main.java:12)` -> the project file, when one
     /// matches the class's package and file name.
-    fn frame(&self, line: &str) -> Option<(PathBuf, u32)> {
+    pub(crate) fn frame(&self, line: &str) -> Option<(PathBuf, u32)> {
         let inner = line.trim().strip_prefix("at ")?;
         let (method, location) = inner.split_once('(')?;
         let location = location.strip_suffix(')')?;
@@ -728,9 +756,19 @@ pub(crate) fn parse_junit(
             .filter(|_| outcome == TestOutcome::Failed)
             .and_then(|n| n.text())
             .and_then(|body| body.lines().find_map(|l| frame(l.trim())));
+        let details = detail
+            .filter(|_| outcome == TestOutcome::Failed)
+            .and_then(|n| n.text())
+            .map(|t| t.trim().to_owned())
+            .filter(|t| !t.is_empty());
+        let duration = case
+            .attribute("time")
+            .and_then(|t| t.replace(',', "").parse::<f64>().ok())
+            .filter(|t| t.is_finite() && *t >= 0.0)
+            .map(std::time::Duration::from_secs_f64);
         results.push(TestResult {
-            duration: None,
-            details: None,
+            duration,
+            details,
             name,
             outcome,
             message,
