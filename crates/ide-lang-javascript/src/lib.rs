@@ -24,6 +24,7 @@ mod providers;
 mod requirements;
 pub mod sourcemap;
 mod tasks;
+mod testing;
 
 pub use requirements::{REQUIREMENT_FILES, read_manifests, read_version_files, semver_range};
 

@@ -660,9 +660,20 @@ impl TestExplorer {
                     for item in outcome.discovered {
                         tests.insert(item, true);
                     }
+                    let narrowed = matches!(selection, TestSelection::Items(_));
                     for result in outcome.results {
                         let checked = result.location;
                         let r = result.result;
+                        // Runners report the tests a filter left out as
+                        // skipped: they were not asked for and keep their
+                        // own results.
+                        if narrowed
+                            && r.outcome == TestOutcome::Skipped
+                            && tests.nodes.contains_key(&r.name)
+                            && !covered.contains(&r.name)
+                        {
+                            continue;
+                        }
                         if !tests.nodes.contains_key(&r.name) {
                             counts[5] += 1;
                             tests

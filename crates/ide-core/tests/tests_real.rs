@@ -837,3 +837,129 @@ test { useJUnitPlatform() }
         );
     }
 }
+
+// ---- JavaScript ---------------------------------------------------------------------------
+
+/// `npm install` in a fixture; false when npm or the registry is missing.
+fn npm_install(f: &Fixture) -> bool {
+    let npm = if cfg!(windows) { "npm.cmd" } else { "npm" };
+    std::process::Command::new(npm)
+        .args(["install", "--no-audit", "--no-fund", "--loglevel=error"])
+        .current_dir(&f.root)
+        .output()
+        .is_ok_and(|o| o.status.success())
+}
+
+#[test]
+#[ignore = "needs Node.js, npm and the registry (Jest and Vitest are installed into the fixtures)"]
+fn javascript_tests_through_jest_and_vitest() {
+    if !have("node") {
+        eprintln!("node not found; skipped");
+        return;
+    }
+    let f = Fixture::new("shop");
+    f.write(
+        "package.json",
+        r#"{"name":"shop","version":"1.0.0","private":true,"scripts":{"test":"jest"},"devDependencies":{"jest":"30.2.0"}}"#,
+    );
+    f.write(
+        "src/cart.js",
+        "exports.total = (xs) => xs.reduce((a, b) => a + b, 0);\n",
+    );
+    f.write(
+        "src/cart.test.js",
+        &format!(
+            r#"const {{ total }} = require("./cart");
+const fs = require("fs");
+
+describe("Cart", () => {{
+  test("adds", () => {{
+    expect(total([1, 2])).toBe(3);
+  }});
+
+  test("wrong", () => {{
+    expect(total([2, 2])).toBe(5);
+  }});
+
+  test.skip("later", () => {{}});
+
+  describe("empty", () => {{
+    it("is zero", () => {{
+      expect(total([])).toBe(0);
+    }});
+  }});
+}});
+
+test("slow", () => {{
+  if (fs.existsSync({:?})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60000);
+}}, 120000);
+"#,
+            f.root.join("slow.flag").display().to_string()
+        ),
+    );
+    assert!(npm_install(&f), "npm install (jest)");
+    let (mut ide, project) = shared_checks(Slice {
+        fixture: &f,
+        tests: &[
+            ("src/cart.test.js::Cart > adds", TestStatus::Passed),
+            ("src/cart.test.js::Cart > wrong", TestStatus::Failed),
+            ("src/cart.test.js::Cart > later", TestStatus::Skipped),
+            (
+                "src/cart.test.js::Cart > empty > is zero",
+                TestStatus::Passed,
+            ),
+            ("src/cart.test.js::slow", TestStatus::Passed),
+        ],
+        single: "src/cart.test.js::Cart > adds",
+        slow: Some("src/cart.test.js::slow"),
+        slow_flag: "slow.flag",
+        edit: "src/cart.test.js",
+        seconds: 120,
+        listing: false,
+    });
+    let node = ide
+        .test_node(&project, "src/cart.test.js::Cart > wrong")
+        .unwrap();
+    assert_eq!(node.failure_line, Some(10), "{node:?}");
+    assert!(
+        node.duration.is_some() && node.details.is_some(),
+        "{node:?}"
+    );
+    let run = ide
+        .run_tests(
+            &project,
+            TestSelection::Items(vec![TestRef::suite("src/cart.test.js::Cart > empty")]),
+        )
+        .unwrap();
+    let suite = finish(&mut ide, run, 120);
+    assert_eq!((suite.passed, suite.failed), (1, 0), "{suite:?}");
+
+    // Vitest: the same ids from its Jest-compatible report.
+    let g = Fixture::new("calc");
+    g.write(
+        "package.json",
+        r#"{"name":"calc","version":"1.0.0","private":true,"type":"module","devDependencies":{"vitest":"3.2.4"}}"#,
+    );
+    g.write(
+        "calc.test.js",
+        "import { describe, expect, test } from \"vitest\";\n\ndescribe(\"calc\", () => {\n  test(\"adds\", () => {\n    expect(1 + 2).toBe(3);\n  });\n\n  test(\"wrong\", () => {\n    expect(2 + 2).toBe(5);\n  });\n});\n",
+    );
+    assert!(npm_install(&g), "npm install (vitest)");
+    let mut ide = g.open(true);
+    let project = self::project(&mut ide);
+    let run = ide.run_tests(&project, TestSelection::All).unwrap();
+    let all = finish(&mut ide, run, 120);
+    assert_eq!((all.passed, all.failed), (1, 1), "{all:?}");
+    let node = ide
+        .test_node(&project, "calc.test.js::calc > wrong")
+        .unwrap();
+    assert_eq!(node.failure_line, Some(9), "{node:?}");
+    let run = ide
+        .run_tests(
+            &project,
+            TestSelection::Items(vec![TestRef::test("calc.test.js::calc > adds")]),
+        )
+        .unwrap();
+    let one = finish(&mut ide, run, 120);
+    assert_eq!((one.passed, one.failed, one.skipped), (1, 0, 0), "{one:?}");
+}
