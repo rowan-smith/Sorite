@@ -1,0 +1,667 @@
+//! Java tests (Phase 3 026): JUnit 4 and 5 through Maven Surefire or
+//! Gradle's `test` task.
+//!
+//! **Ids.** A test's id is its module folder (project-relative, `.` for
+//! the root module), `::`, then the class's binary name and the method
+//! (`app::shop.app.MainTest.adds`; nested classes joined with `$`, as the
+//! reports name them). The module alone is its suite and
+//! `{module}::{class}` a class's suite. Parametrised and repeated cases
+//! share their method's id; the core keeps the worst result.
+//!
+//! The reports do not say which module wrote them: each module's report
+//! folder is read for that module. Listing comes from the source: neither
+//! build lists tests without running a build first. Debugging needs the
+//! JVM started suspended under the build, which is not supported yet.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+use std::time::SystemTime;
+
+use ide_language_api::prelude::*;
+use ide_language_api::testing::{CodeSyntax, TestFile, TestRef, code_only};
+
+use crate::providers::BuildKind;
+use crate::tasks::{
+    JavaParser, MAX_REPORT, MAX_REPORTS, gradle_args, gradle_path, maven_args, parse_junit, program,
+};
+
+const JAVA: CodeSyntax = CodeSyntax {
+    line_comments: &["//"],
+    block_comment: Some(("/*", "*/")),
+    nested: false,
+    quotes: &['"', '\''],
+    // Text blocks.
+    triple_quotes: true,
+    rust: false,
+};
+
+/// Annotations that make a method a test (JUnit 4 and Jupiter).
+const TEST_ANNOTATIONS: &[&str] = &[
+    "Test",
+    "ParameterizedTest",
+    "RepeatedTest",
+    "TestFactory",
+    "TestTemplate",
+];
+
+/// Longest `-Dtest` value or `--tests` list before a selection is
+/// widened to its classes.
+const MAX_FILTER: usize = 8 * 1024;
+
+/// The project's modules: (folder, test source folder).
+fn modules(project: &ProjectDescriptor) -> Vec<(String, String)> {
+    project
+        .targets
+        .iter()
+        .filter(|t| t.kind == TargetKind::Test)
+        .filter_map(|t| t.package.clone())
+        .filter(|p| !p.starts_with('/') && !p.split('/').any(|s| s == ".."))
+        .map(|p| {
+            let root = if p == "." || p.is_empty() {
+                "src/test/java".to_owned()
+            } else {
+                format!("{p}/src/test/java")
+            };
+            (p, root)
+        })
+        .collect()
+}
+
+/// The Java files under each module's test sources, with the module as
+/// context.
+pub(crate) fn test_files(
+    project: &ProjectDescriptor,
+    snapshot: &WorkspaceSnapshot,
+) -> Vec<TestFile> {
+    if BuildKind::of(&project.root) == BuildKind::Standalone {
+        return Vec::new();
+    }
+    let modules = modules(project);
+    snapshot
+        .files()
+        .filter(|e| e.path.ends_with(".java"))
+        .filter_map(|e| {
+            let (module, _) = modules
+                .iter()
+                .filter(|(_, root)| e.path.starts_with(&format!("{root}/")))
+                .max_by_key(|(_, root)| root.len())?;
+            Some(TestFile {
+                path: e.path.clone(),
+                context: module.clone(),
+            })
+        })
+        .collect()
+}
+
+fn is_ident(c: char) -> bool {
+    c.is_alphanumeric() || c == '_' || c == '$'
+}
+
+/// The tests `text` declares, as items of `module`.
+pub(crate) fn discover(file: &str, module: &str, text: &str) -> Vec<TestItem> {
+    let code = code_only(text, &JAVA, false);
+    let mut package = String::new();
+    let mut classes: Vec<(String, usize)> = Vec::new();
+    let mut class_lines: BTreeMap<String, (String, u32)> = BTreeMap::new();
+    let mut found: Vec<(String, String, u32)> = Vec::new();
+    let mut depth = 0usize;
+    let mut expect: Option<&str> = None;
+    let mut candidate: Option<(&str, String, u32)> = None;
+    let mut pending_test = false;
+    let mut last_ident: Option<String> = None;
+    let mut generic_level = 0usize;
+    let class_name = |package: &str, classes: &[(String, usize)]| {
+        let names: Vec<&str> = classes.iter().map(|c| c.0.as_str()).collect();
+        let binary = names.join("$");
+        if package.is_empty() {
+            binary
+        } else {
+            format!("{package}.{binary}")
+        }
+    };
+    for (number, line) in code.lines().enumerate() {
+        let line_no = number as u32 + 1;
+        let chars: Vec<char> = line.chars().collect();
+        let mut i = 0;
+        while i < chars.len() {
+            let c = chars[i];
+            if c.is_whitespace() {
+                i += 1;
+                continue;
+            }
+            if c == '@' {
+                // An annotation: its name, then its arguments, if any.
+                i += 1;
+                let start = i;
+                while i < chars.len() && (is_ident(chars[i]) || chars[i] == '.') {
+                    i += 1;
+                }
+                let name: String = chars[start..i].iter().collect();
+                let simple = name.rsplit('.').next().unwrap_or(&name);
+                if TEST_ANNOTATIONS.contains(&simple) {
+                    pending_test = true;
+                }
+                // `@interface` declares an annotation type.
+                if name == "interface" {
+                    expect = Some("class");
+                }
+                let mut j = i;
+                while j < chars.len() && chars[j].is_whitespace() {
+                    j += 1;
+                }
+                if chars.get(j) == Some(&'(') {
+                    let mut level = 0;
+                    i = j;
+                    while i < chars.len() {
+                        match chars[i] {
+                            '(' => level += 1,
+                            ')' => {
+                                level -= 1;
+                                if level == 0 {
+                                    i += 1;
+                                    break;
+                                }
+                            }
+                            _ => {}
+                        }
+                        i += 1;
+                    }
+                }
+                continue;
+            }
+            if is_ident(c) {
+                let start = i;
+                while i < chars.len() && is_ident(chars[i]) {
+                    i += 1;
+                }
+                let word: String = chars[start..i].iter().collect();
+                match expect.take() {
+                    Some("package") => {
+                        // `package a.b.c;`: the rest up to `;`.
+                        let mut name = word;
+                        while i < chars.len() && chars[i] != ';' {
+                            if !chars[i].is_whitespace() {
+                                name.push(chars[i]);
+                            }
+                            i += 1;
+                        }
+                        package = name;
+                    }
+                    Some(kind) => candidate = Some((kind, word, line_no)),
+                    None => match word.as_str() {
+                        "package" if depth == 0 && classes.is_empty() => expect = Some("package"),
+                        "class" | "interface" | "enum" | "record" => expect = Some("class"),
+                        _ => {
+                            if generic_level == 0 {
+                                last_ident = Some(word);
+                            }
+                        }
+                    },
+                }
+                continue;
+            }
+            match c {
+                '<' => generic_level += 1,
+                '>' => generic_level = generic_level.saturating_sub(1),
+                '(' => {
+                    if pending_test
+                        && !classes.is_empty()
+                        && candidate.is_none()
+                        && let Some(method) = last_ident.take()
+                    {
+                        found.push((class_name(&package, &classes), method, line_no));
+                    }
+                    if candidate.is_none() {
+                        pending_test = false;
+                    }
+                    let mut level = 0;
+                    while i < chars.len() {
+                        match chars[i] {
+                            '(' => level += 1,
+                            ')' => {
+                                level -= 1;
+                                if level == 0 {
+                                    break;
+                                }
+                            }
+                            _ => {}
+                        }
+                        i += 1;
+                    }
+                }
+                '{' => {
+                    depth += 1;
+                    generic_level = 0;
+                    if let Some((_, name, at)) = candidate.take() {
+                        classes.push((name, depth));
+                        let id = class_name(&package, &classes);
+                        let label = classes.last().map(|c| c.0.clone()).unwrap_or_default();
+                        class_lines.entry(id).or_insert((label, at));
+                    }
+                    pending_test = false;
+                }
+                '}' => {
+                    if classes.last().is_some_and(|c| c.1 == depth) {
+                        classes.pop();
+                    }
+                    depth = depth.saturating_sub(1);
+                    generic_level = 0;
+                }
+                ';' => {
+                    pending_test = false;
+                    generic_level = 0;
+                    if candidate.as_ref().is_some_and(|c| c.0 != "class") {
+                        candidate = None;
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+    }
+    let mut items = Vec::new();
+    if found.is_empty() {
+        return items;
+    }
+    let label = if module == "." { "tests" } else { module };
+    items.push(TestItem::suite(module, label, None));
+    let mut suites = BTreeSet::new();
+    for (class, method, line) in found {
+        let suite = format!("{module}::{class}");
+        if suites.insert(class.clone()) {
+            let (label, at) = class_lines
+                .get(&class)
+                .cloned()
+                .unwrap_or_else(|| (class.clone(), line));
+            items.push(TestItem::suite(&suite, label, Some(module.to_owned())).at(file, at));
+        }
+        items.push(
+            TestItem::test(format!("{suite}.{method}"), method, Some(suite.clone())).at(file, line),
+        );
+    }
+    items
+}
+
+/// Split an id into its module and class (and method), checked.
+fn split_id(id: &str) -> Option<(&str, &str)> {
+    let (module, name) = id.split_once("::").unwrap_or((id, ""));
+    let module_ok = !module.is_empty()
+        && !module.starts_with('/')
+        && !module.starts_with('-')
+        && !module.contains(['\\', ':', ','])
+        && !module.split('/').any(|p| p == ".." || p.is_empty());
+    let name_ok = name.chars().all(|c| is_ident(c) || c == '.') && !name.starts_with('.');
+    (module_ok && name_ok).then_some((module, name))
+}
+
+/// The selected classes and methods per module: `None` for a whole
+/// module. Methods are `(class, Some(method))`, classes `(class, None)`.
+type Selected = BTreeMap<String, Option<BTreeSet<(String, Option<String>)>>>;
+
+fn selected(
+    project: &ProjectDescriptor,
+    selection: &TestSelection,
+) -> Result<Selected, ProviderError> {
+    let invalid = || ProviderError::Invalid("not a test of this project".into());
+    let known: BTreeSet<String> = modules(project).into_iter().map(|m| m.0).collect();
+    let mut out = Selected::new();
+    match selection {
+        TestSelection::All => {
+            for module in known {
+                out.insert(module, None);
+            }
+        }
+        TestSelection::Items(refs) => {
+            for TestRef { id, kind } in refs {
+                let (module, name) = split_id(id).ok_or_else(invalid)?;
+                if !known.contains(module) {
+                    return Err(invalid());
+                }
+                let entry = out
+                    .entry(module.to_owned())
+                    .or_insert_with(|| Some(BTreeSet::new()));
+                if name.is_empty() {
+                    *entry = None;
+                } else if let Some(names) = entry {
+                    match kind {
+                        TestKind::Suite => names.insert((name.to_owned(), None)),
+                        TestKind::Test => {
+                            let (class, method) = name.rsplit_once('.').ok_or_else(invalid)?;
+                            names.insert((class.to_owned(), Some(method.to_owned())))
+                        }
+                    };
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Surefire's `-Dtest` value: `a.B#m1+m2,a.C`.
+fn surefire_filter(names: &BTreeSet<(String, Option<String>)>) -> String {
+    let mut by_class: BTreeMap<&str, Option<Vec<&str>>> = BTreeMap::new();
+    for (class, method) in names {
+        let entry = by_class.entry(class).or_insert_with(|| Some(Vec::new()));
+        match (method, entry.as_mut()) {
+            (None, _) => *entry = None,
+            (Some(m), Some(list)) => list.push(m),
+            (Some(_), None) => {}
+        }
+    }
+    by_class
+        .into_iter()
+        .map(|(class, methods)| match methods {
+            Some(methods) if !methods.is_empty() => format!("{class}#{}", methods.join("+")),
+            _ => class.to_owned(),
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// Methods become their classes when the filter would not fit a command
+/// line.
+fn fit(names: BTreeSet<(String, Option<String>)>) -> Option<BTreeSet<(String, Option<String>)>> {
+    if surefire_filter(&names).len() <= MAX_FILTER {
+        return Some(names);
+    }
+    let classes: BTreeSet<(String, Option<String>)> =
+        names.into_iter().map(|(class, _)| (class, None)).collect();
+    (surefire_filter(&classes).len() <= MAX_FILTER).then_some(classes)
+}
+
+fn report_dir(project: &ProjectDescriptor, module: &str, kind: BuildKind) -> PathBuf {
+    let base = if module == "." {
+        project.root.clone()
+    } else {
+        project.root.join(module)
+    };
+    match kind {
+        BuildKind::Gradle => base.join("build/test-results/test"),
+        _ => base.join("target/surefire-reports"),
+    }
+}
+
+pub(crate) fn plan(
+    project: &ProjectDescriptor,
+    request: &TestRequest,
+) -> Result<TaskPlan, ProviderError> {
+    let TestRequest::Run(selection) = request else {
+        return Err(ProviderError::Invalid(
+            "Java test listing comes from the source; Maven and Gradle list tests only by running them"
+                .into(),
+        ));
+    };
+    let kind = BuildKind::of(&project.root);
+    let selected = selected(project, selection)?;
+    if selected.is_empty() {
+        return Err(ProviderError::Invalid("this project has no tests".into()));
+    }
+    let all_modules = modules(project).len();
+    let whole = matches!(selection, TestSelection::All);
+    let (program, args) = match kind {
+        BuildKind::Maven => {
+            let mut args = maven_args(&["test"]);
+            if !whole && selected.len() < all_modules.max(1) && !selected.contains_key(".") {
+                let list: Vec<&str> = selected.keys().map(String::as_str).collect();
+                args.extend(["-pl".to_owned(), list.join(","), "-am".to_owned()]);
+            }
+            let mut filter = BTreeSet::new();
+            let mut narrowed = !whole;
+            for names in selected.values() {
+                match names {
+                    Some(names) => filter.extend(names.iter().cloned()),
+                    None => narrowed = false,
+                }
+            }
+            if narrowed && let Some(filter) = fit(filter) {
+                args.push(format!("-Dtest={}", surefire_filter(&filter)));
+            }
+            // Modules built only for `-am`, or with none of the named
+            // tests, are not failures.
+            args.extend([
+                "-Dsurefire.failIfNoSpecifiedTests=false".to_owned(),
+                "-DfailIfNoTests=false".to_owned(),
+            ]);
+            (program(&project.root, "mvnw", "mvn"), args)
+        }
+        BuildKind::Gradle => {
+            let mut tasks = Vec::new();
+            for (module, names) in &selected {
+                tasks.push(format!("{}:test", gradle_path(module)));
+                if let Some(names) = names.clone().and_then(fit) {
+                    for (class, method) in names {
+                        tasks.push("--tests".to_owned());
+                        tasks.push(match method {
+                            Some(method) => format!("{class}.{method}"),
+                            None => class,
+                        });
+                    }
+                }
+            }
+            // A filter a module has no tests for is not a failure.
+            if !whole {
+                tasks.push("--continue".to_owned());
+            }
+            (
+                program(&project.root, "gradlew", "gradle"),
+                gradle_args(&tasks),
+            )
+        }
+        BuildKind::Standalone => {
+            return Err(ProviderError::Invalid(
+                "tests run through Maven or Gradle; this folder has neither".into(),
+            ));
+        }
+    };
+    let reports: Vec<(String, PathBuf)> = selected
+        .keys()
+        .map(|m| (m.clone(), report_dir(project, m, kind)))
+        .collect();
+    Ok(TaskPlan {
+        invocation: Invocation {
+            program,
+            args,
+            cwd: project.root.clone(),
+            env: BTreeMap::new(),
+        },
+        parser: Box::new(TestsParser {
+            inner: JavaParser::new(project.root.clone()),
+            before: existing_reports(&reports),
+            reports,
+        }),
+    })
+}
+
+pub(crate) fn debug_plan(
+    _project: &ProjectDescriptor,
+    _selection: &TestSelection,
+) -> Result<TestDebug, ProviderError> {
+    Err(ProviderError::Invalid(
+        "debugging Java tests is not supported yet: Maven and Gradle start the test JVM \
+         themselves, and Sorite does not attach to it"
+            .into(),
+    ))
+}
+
+/// A report's `class.method(args)[n]` as the method's id in `module`.
+fn report_id(module: &str, name: &str) -> String {
+    let base = match name.find(['(', '[']) {
+        Some(at) => &name[..at],
+        None => name,
+    };
+    format!("{module}::{}", base.trim_end())
+}
+
+/// Compiler problems from the build, then each module's fresh reports.
+#[derive(Debug)]
+pub(crate) struct TestsParser {
+    inner: JavaParser,
+    reports: Vec<(String, PathBuf)>,
+    /// The reports already there when the run was planned, with their
+    /// time and size: a report is this run's when it is new or changed.
+    before: BTreeMap<PathBuf, (SystemTime, u64)>,
+}
+
+fn report_files(dir: &std::path::Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.extension().is_some_and(|e| e == "xml")
+                && p.file_name()
+                    .is_some_and(|n| n.to_string_lossy().starts_with("TEST-"))
+        })
+        .take(MAX_REPORTS * 4)
+        .collect();
+    files.sort();
+    files
+}
+
+fn existing_reports(reports: &[(String, PathBuf)]) -> BTreeMap<PathBuf, (SystemTime, u64)> {
+    reports
+        .iter()
+        .flat_map(|(_, dir)| report_files(dir))
+        .filter_map(|file| {
+            let meta = std::fs::symlink_metadata(&file).ok()?;
+            Some((file, (meta.modified().ok()?, meta.len())))
+        })
+        .collect()
+}
+
+impl OutputParser for TestsParser {
+    fn line(&mut self, stream: OutputStream, line: &str, out: &mut Vec<ParsedItem>) {
+        self.inner.line(stream, line, out);
+    }
+
+    fn finish(&mut self, out: &mut Vec<ParsedItem>) {
+        self.inner.finish(out);
+        let mut read = 0;
+        for (module, dir) in std::mem::take(&mut self.reports) {
+            for file in report_files(&dir) {
+                if read >= MAX_REPORTS {
+                    out.push(ParsedItem::Malformed(format!(
+                        "only the first {MAX_REPORTS} test reports were read"
+                    )));
+                    return;
+                }
+                let Ok(meta) = std::fs::symlink_metadata(&file) else {
+                    continue;
+                };
+                // Reports from before this run are not this run's.
+                let now = meta.modified().ok().map(|m| (m, meta.len()));
+                if !meta.is_file() || now.is_none() || self.before.get(&file) == now.as_ref() {
+                    continue;
+                }
+                read += 1;
+                if meta.len() > MAX_REPORT {
+                    out.push(ParsedItem::Malformed(format!(
+                        "{} is too large",
+                        file.display()
+                    )));
+                    continue;
+                }
+                let Ok(text) = std::fs::read_to_string(&file) else {
+                    continue;
+                };
+                match parse_junit(&text, |frame| self.inner.frame(frame)) {
+                    Ok(results) => out.extend(results.into_iter().map(|mut r| {
+                        r.name = report_id(&module, &r.name);
+                        ParsedItem::Test(r)
+                    })),
+                    Err(err) => {
+                        out.push(ParsedItem::Malformed(format!("{}: {err}", file.display())))
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const JUNIT: &str = r#"package shop.app;
+
+import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+
+// @Test void commented() {}
+class MainTest {
+    @Test
+    void adds() { assertEquals(4, 2 + 2); }
+
+    @Test @Disabled("later")
+    void later() {}
+
+    @ParameterizedTest
+    @ValueSource(ints = {1, 2})
+    void cases(int x) { String s = "@Test void nope()"; }
+
+    void helper(java.util.List<String> xs) {}
+
+    @Nested
+    class Inner {
+        @org.junit.jupiter.api.Test
+        public void deep() throws Exception {}
+    }
+}
+"#;
+
+    #[test]
+    fn discovers_junit_methods_and_nested_classes() {
+        let items = discover("app/src/test/java/shop/app/MainTest.java", "app", JUNIT);
+        let ids: Vec<&str> = items.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "app",
+                "app::shop.app.MainTest",
+                "app::shop.app.MainTest.adds",
+                "app::shop.app.MainTest.later",
+                "app::shop.app.MainTest.cases",
+                "app::shop.app.MainTest$Inner",
+                "app::shop.app.MainTest$Inner.deep",
+            ]
+        );
+        assert_eq!(items[2].line, Some(9));
+        assert_eq!(items[1].line, Some(7));
+        let junit4 = "import org.junit.Test;\npublic class OldTest {\n  @Test(expected = IllegalStateException.class)\n  public void throwsIt() {}\n}\n";
+        let ids: Vec<String> = discover("src/test/java/OldTest.java", ".", junit4)
+            .into_iter()
+            .map(|i| i.id)
+            .collect();
+        assert_eq!(ids, [".", ".::OldTest", ".::OldTest.throwsIt"]);
+    }
+
+    #[test]
+    fn filters_and_report_names() {
+        let names: BTreeSet<(String, Option<String>)> = [
+            ("a.B".to_owned(), Some("m1".to_owned())),
+            ("a.B".to_owned(), Some("m2".to_owned())),
+            ("a.C".to_owned(), None),
+            ("a.D$E".to_owned(), Some("x".to_owned())),
+        ]
+        .into();
+        assert_eq!(surefire_filter(&names), "a.B#m1+m2,a.C,a.D$E#x");
+        let many: BTreeSet<(String, Option<String>)> = (0..3000)
+            .map(|n| (format!("a.Class{}", n % 2), Some(format!("method{n}"))))
+            .collect();
+        assert_eq!(fit(many).unwrap().len(), 2);
+        assert_eq!(
+            report_id("app", "shop.MainTest.cases(int)[1]"),
+            "app::shop.MainTest.cases"
+        );
+        assert_eq!(
+            report_id(".", "shop.MainTest$Inner.deep"),
+            ".::shop.MainTest$Inner.deep"
+        );
+        assert!(split_id("../x::a.B").is_none());
+        assert!(split_id("app::a B").is_none());
+        assert!(split_id("app,core::a").is_none());
+        assert_eq!(split_id("app::a.B.m"), Some(("app", "a.B.m")));
+    }
+}

@@ -4,8 +4,8 @@ use super::{ContractVersion, DocumentId, ExecutionTarget, RootId};
 
 /// Version of the invalidation vocabulary. 1.1 added `Toolchains`,
 /// `Output` and `RegistryKind::OutputChannels` (PF-011); 1.2 added
-/// `Notifications` (NF-R8); 1.3 added `RunConfigurations` (Phase 3 018); 1.4 added `Appearance` (NF-R13); 1.5 added `Artifacts` (Phase 3 021); 1.6 added `ExtensionSettings` (EM-004A); 1.7 added `Decorations` (EM-005A).
-pub const INVALIDATION_VERSION: ContractVersion = ContractVersion::new(1, 7);
+/// `Notifications` (NF-R8); 1.3 added `RunConfigurations` (Phase 3 018); 1.4 added `Appearance` (NF-R13); 1.5 added `Artifacts` (Phase 3 021); 1.6 added `ExtensionSettings` (EM-004A); 1.7 added `Decorations` (EM-005A); 1.8 added `Tests` (Phase 3 026).
+pub const INVALIDATION_VERSION: ContractVersion = ContractVersion::new(1, 8);
 
 /// Most setting ids one `ExtensionSettings` value names; more is sent as
 /// an empty list, meaning every setting of the extension.
@@ -105,6 +105,8 @@ pub enum Invalidation {
     Decorations {
         doc: Option<DocumentId>,
     },
+    /// The test tree, a test's state or the test runs changed (since 1.8).
+    Tests,
 }
 
 /// Which registry changed.

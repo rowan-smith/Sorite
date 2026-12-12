@@ -9,12 +9,12 @@ members = [
     "crates/ide-text",
     "crates/ide-process",
     "crates/ide-private-file",
-    "crates/ide-lang-rust",
-    "crates/ide-lang-dotnet",
-    "crates/ide-lang-python",
-    "crates/ide-lang-cpp",
-    "crates/ide-lang-java",
-    "crates/ide-lang-javascript",
+    "extensions/languages/rust",
+    "extensions/languages/dotnet",
+    "extensions/languages/python",
+    "extensions/languages/cpp",
+    "extensions/languages/java",
+    "extensions/languages/javascript",
     "crates/ide-languages",
     "crates/ide-extensions",
     "crates/ide-ai",
@@ -38,12 +38,12 @@ default-members = [
     "crates/ide-text",
     "crates/ide-process",
     "crates/ide-private-file",
-    "crates/ide-lang-rust",
-    "crates/ide-lang-dotnet",
-    "crates/ide-lang-python",
-    "crates/ide-lang-cpp",
-    "crates/ide-lang-java",
-    "crates/ide-lang-javascript",
+    "extensions/languages/rust",
+    "extensions/languages/dotnet",
+    "extensions/languages/python",
+    "extensions/languages/cpp",
+    "extensions/languages/java",
+    "extensions/languages/javascript",
     "crates/ide-languages",
     "crates/ide-extensions",
     "crates/ide-ai",
@@ -73,12 +73,12 @@ publish = false
 [workspace.dependencies]
 ide-contracts = { path = "crates/ide-contracts" }
 ide-language-api = { path = "crates/ide-language-api" }
-ide-lang-rust = { path = "crates/ide-lang-rust" }
-ide-lang-dotnet = { path = "crates/ide-lang-dotnet" }
-ide-lang-python = { path = "crates/ide-lang-python" }
-ide-lang-cpp = { path = "crates/ide-lang-cpp" }
-ide-lang-java = { path = "crates/ide-lang-java" }
-ide-lang-javascript = { path = "crates/ide-lang-javascript" }
+ide-lang-rust = { path = "extensions/languages/rust" }
+ide-lang-dotnet = { path = "extensions/languages/dotnet" }
+ide-lang-python = { path = "extensions/languages/python" }
+ide-lang-cpp = { path = "extensions/languages/cpp" }
+ide-lang-java = { path = "extensions/languages/java" }
+ide-lang-javascript = { path = "extensions/languages/javascript" }
 ide-text = { path = "crates/ide-text" }
 ide-process = { path = "crates/ide-process" }
 ide-private-file = { path = "crates/ide-private-file" }

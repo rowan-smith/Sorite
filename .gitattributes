@@ -6,4 +6,4 @@ crates/ide-editor-view/tests/snapshots/*.png binary
 apps/desktop/snapshots/*.scene text eol=lf
 # Compiler output and its source maps: the maps' line and column
 # numbers hold only for the bytes as written, so never convert endings.
-crates/ide-lang-javascript/tests/fixtures/generated/** -text
+extensions/languages/javascript/tests/fixtures/generated/** -text

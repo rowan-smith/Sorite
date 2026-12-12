@@ -3546,7 +3546,7 @@ fn an_artifact_opens_in_a_read_only_tab_and_its_lines_lead_to_the_source() {
     const CART: &str = "bytecode/com/acme/shop/Cart.class";
     let f = fixture();
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../crates/ide-lang-java/tests/fixtures/bytecode");
+        .join("../../extensions/languages/java/tests/fixtures/bytecode");
     fs::copy(
         fixtures.join("shop-with-sources.jar"),
         f.root.join("shop.jar"),

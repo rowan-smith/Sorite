@@ -388,6 +388,7 @@ pub fn tasks_panel(
                             TestOutcome::Passed => "PASS",
                             TestOutcome::Failed => "FAIL",
                             TestOutcome::Skipped => "SKIP",
+                            TestOutcome::Errored => "ERROR",
                         };
                         let text = format!(
                             "{outcome} {}{}",

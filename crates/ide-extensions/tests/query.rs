@@ -2,15 +2,15 @@
 //! extensions and a set of user ones, derived categories and statuses,
 //! bounds, and a no-panic property check.
 
+mod common;
+
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 use std::time::Instant;
 
 use ide_extensions::query::{MAX_QUERY_TERMS, SortKey, StatusFilter, TrustFilter};
-use ide_extensions::{
-    ExtensionQuery, ExtensionRegistry, ExtensionSource, MANIFEST_FILE, Status, categories,
-};
+use ide_extensions::{ExtensionQuery, ExtensionRegistry, ExtensionSource, Status, categories};
 
 fn user(id: &str, top: &str, tables: &str) -> String {
     format!(
@@ -21,15 +21,9 @@ fn user(id: &str, top: &str, tables: &str) -> String {
 /// The bundled extensions plus user ones covering every status.
 fn registry(dir: &Path) -> ExtensionRegistry {
     let mut registry = ExtensionRegistry::new();
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../extensions");
-    let mut names: Vec<_> = fs::read_dir(&root)
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .collect();
-    names.sort();
     let disabled = BTreeSet::from(["acme.off".to_owned()]);
-    for path in names {
-        let text = fs::read_to_string(path.join(MANIFEST_FILE)).unwrap();
+    for path in common::bundled_manifests() {
+        let text = fs::read_to_string(path).unwrap();
         registry.add(ExtensionSource::Bundled, &text, &disabled);
     }
     let users = [
@@ -288,22 +282,16 @@ fn categories_are_derived_for_older_formats() {
     for entry in fs::read_dir(corpus4).unwrap() {
         let path = entry.unwrap().path();
         let old = ide_extensions::Manifest::parse(&fs::read_to_string(&path).unwrap()).unwrap();
-        let name = path.file_stem().unwrap().to_string_lossy().into_owned();
         let new = ide_extensions::Manifest::parse(
-            &fs::read_to_string(
-                Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../../extensions")
-                    .join(&name)
-                    .join(MANIFEST_FILE),
-            )
-            .unwrap(),
+            &fs::read_to_string(common::bundled_manifest_with_id(&old.id)).unwrap(),
         )
         .unwrap();
         let derived = categories::derived(&old);
         let declared = categories::effective(&new);
         assert!(
             derived.iter().all(|c| declared.contains(c)),
-            "{name}: derived {derived:?}, declared {declared:?}"
+            "{}: derived {derived:?}, declared {declared:?}",
+            old.id
         );
     }
 }

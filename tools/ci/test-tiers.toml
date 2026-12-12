@@ -11,12 +11,11 @@
 ide-artifacts = ["archive", "registry"]
 ide-artifacts-native = ["native"]
 ide-contracts = ["contracts", "dependencies"]
-ide-language-api = ["dependencies"]
 ide-ai = ["adapters", "agent", "context", "providers", "service", "transport", "workflows"]
 ide-debug = ["sessions"]
 ide-editor-view = ["complex_text", "features", "labels", "long_lines", "retained", "snapshots", "text_correctness"]
-ide-extensions = ["manifest_fuzz", "metadata", "query", "registry", "settings", "view"]
-ide-core = ["access", "agent_scans", "ai", "ai_interop", "ai_privacy", "ai_tools", "appearance", "artifacts", "breakpoints", "capabilities", "commands", "contracts", "debug_inspection", "debugger", "declared_adapters", "decorations", "exclusions", "extension_settings", "extensions", "files", "foundations", "history", "languages", "lazy_start", "managed_toolchains", "multi_root", "nested_trust", "notifications", "output", "prediction", "presentation", "project_requirements", "proposals", "rainbow", "rainbow_lexical", "replica", "resources", "run_configs", "run_configs_providers", "search", "search_scope", "semantics", "session", "subsystems", "supporting_files", "targets", "tasks", "tool_discovery", "toolchains", "transactions", "vcs", "vcs_diff", "vcs_history", "vcs_markers", "vcs_merge", "vcs_ops", "watch"]
+ide-extensions = ["manifest_fuzz", "metadata", "query", "registry", "settings", "source_layout", "view"]
+ide-core = ["access", "agent_scans", "ai", "ai_interop", "ai_privacy", "ai_tools", "appearance", "artifacts", "breakpoints", "capabilities", "commands", "contracts", "debug_inspection", "debugger", "declared_adapters", "decorations", "exclusions", "extension_settings", "extensions", "files", "foundations", "history", "languages", "lazy_start", "managed_toolchains", "multi_root", "nested_trust", "notifications", "output", "prediction", "presentation", "project_requirements", "proposals", "rainbow", "rainbow_lexical", "replica", "resources", "run_configs", "run_configs_providers", "search", "search_scope", "semantics", "session", "subsystems", "supporting_files", "targets", "tasks", "test_explorer", "tool_discovery", "toolchains", "transactions", "vcs", "vcs_diff", "vcs_history", "vcs_markers", "vcs_merge", "vcs_ops", "watch"]
 ide-lang-dotnet = ["assembly"]
 ide-lang-java = ["bytecode"]
 ide-lang-javascript = ["generated"]
@@ -31,11 +30,11 @@ ide-workbench = ["boundary", "change_marks", "debugger", "design_tokens", "editi
 ide-vcs = ["conflicts", "git", "history", "modules", "operations", "staging", "synthetic"]
 
 [deep]
-# generated_real, native_real, rust_real, dotnet_real, python_real, java_real, javascript_real, cpp_real, jvm_real, debug_real, bytecode_real,
+# generated_real, native_real, rust_real, dotnet_real, python_real, java_real, javascript_real, cpp_real, jvm_real, debug_real, bytecode_real, tests_real,
 # run_configs_real, predict_real: opt-in (#[ignore])
 # tests; the real-toolchains job runs them.
 ide-artifacts-native = ["native_real"]
-ide-core = ["async_core", "cpp_real", "debug_real", "dotnet_real", "hardening_acceptance", "java_real", "javascript_real", "python_real", "run_configs_real", "rust_real"]
+ide-core = ["async_core", "cpp_real", "debug_real", "dotnet_real", "hardening_acceptance", "java_real", "javascript_real", "python_real", "run_configs_real", "rust_real", "tests_real"]
 ide-languages = ["declared_lsp", "lsp_lifecycle"]
 ide-lang-cpp = ["predict_real"]
 ide-lang-java = ["bytecode_real", "jvm_real", "predict_real"]

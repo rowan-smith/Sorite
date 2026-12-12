@@ -21,6 +21,7 @@ mod server;
 pub mod snapshot;
 pub mod support;
 pub mod task;
+pub mod testing;
 
 pub use capability::{Capability, CapabilitySet, DocumentCapabilities, ProviderKind};
 pub use language::{DefinitionSource, LanguageId, PLAIN_TEXT};
@@ -33,6 +34,9 @@ pub mod prelude {
     pub use crate::task::{
         BuildArtifact, OutputParser, OutputStream, ParsedItem, RawOutput, TaskAction,
         TaskDiagnostic, TaskPlan, TaskSeverity, TestOutcome, TestResult,
+    };
+    pub use crate::testing::{
+        TestDebug, TestFile, TestItem, TestKind, TestRef, TestRequest, TestSelection, TestSource,
     };
     pub use crate::{Capability, CapabilitySet, LanguageId, ServerConfig};
 }
