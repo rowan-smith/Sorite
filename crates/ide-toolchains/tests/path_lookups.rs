@@ -21,8 +21,8 @@ const ALLOWED_DIRS: &[&str] = &["crates/ide-toolchains/", "crates/ide-process/"]
 /// Single files allowed, with the reason.
 const ALLOWED_FILES: &[(&str, &str)] = &[
     (
-        "apps/desktop-web/src-tauri/src/main.rs",
-        "the WebKit sandbox preflight checks for bubblewrap before any IDE state exists",
+        "apps/desktop-web/src-tauri/src/sandbox.rs",
+        "the shared WebKit sandbox preflight checks system prerequisites before either host starts",
     ),
     (
         "crates/ide-core/src/tasks.rs",
