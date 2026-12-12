@@ -5,7 +5,6 @@
 //! (`views_use_tokens_only`) keeps literals out of the views.
 
 use eframe::egui::{self, Color32, CornerRadius, FontId, Shadow, Stroke, TextStyle, Visuals};
-use ide_core::languages::HighlightClass;
 use ide_core::theme::{Rgba, Theme, ThemeVariant};
 use ide_workbench::model::tokens::{self, Tokens};
 
@@ -97,18 +96,6 @@ pub fn margin(ctx: &egui::Context) -> egui::Margin {
     egui::Margin::same(tokens(ctx).spacing.m as i8)
 }
 
-/// Syntax colours of the current theme's editor, for code shown outside
-/// the editor (AI answers, previews).
-#[derive(Clone, Default)]
-struct Syntax(std::sync::Arc<std::collections::BTreeMap<HighlightClass, Rgba>>);
-
-/// The colour of a highlight class in the current theme, if it has one.
-pub fn syntax(ctx: &egui::Context, class: HighlightClass) -> Option<Color32> {
-    ctx.data(|d| d.get_temp::<Syntax>(egui::Id::NULL))
-        .and_then(|s| s.0.get(&class).copied())
-        .map(color)
-}
-
 /// A small inner margin (a tight group).
 pub fn margin_small(ctx: &egui::Context) -> egui::Margin {
     egui::Margin::same(tokens(ctx).spacing.s as i8)
@@ -124,11 +111,7 @@ pub fn radius(r: f32) -> CornerRadius {
 pub fn apply(ctx: &egui::Context, theme: &Theme) {
     let t = tokens::for_theme(theme);
     let c = {
-        let syntax = Syntax(std::sync::Arc::new(tokens::editor_theme(theme).syntax));
-        ctx.data_mut(|d| {
-            d.insert_temp(egui::Id::NULL, t);
-            d.insert_temp(egui::Id::NULL, syntax);
-        });
+        ctx.data_mut(|d| d.insert_temp(egui::Id::NULL, t));
         colors(ctx)
     };
     let mut v = match t.variant {
