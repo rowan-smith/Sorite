@@ -419,9 +419,10 @@ pub fn owning_repository<'a>(
     repos: &'a [VcsRepositoryView],
     path: &Path,
 ) -> Option<&'a VcsRepositoryView> {
+    // A repository without a working tree (a bare one) owns no files.
     repos
         .iter()
-        .filter(|r| path.starts_with(&r.root))
+        .filter(|r| r.working_tree && path.starts_with(&r.root))
         .max_by_key(|r| r.root.components().count())
 }
 
@@ -569,6 +570,77 @@ fn editing_badge(ide: &Ide, id: DocumentId) -> Entry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn repo(provider: &str, root: &str) -> VcsRepositoryView {
+        VcsRepositoryView {
+            provider: provider.into(),
+            provider_label: if provider == "git" {
+                "Git"
+            } else {
+                "Synthetic"
+            }
+            .into(),
+            root: std::path::PathBuf::from(root),
+            labels: Vec::new(),
+            revision: Some("main".into()),
+            read_only: false,
+            initialised: true,
+            working_tree: true,
+            capabilities: vec!["status", "ignore"],
+            provider_capabilities: Vec::new(),
+            status: RepoStatus::Ready(ide_vcs::StatusReport::default()),
+            changes: 2,
+            refreshing: false,
+        }
+    }
+
+    /// `vcs.test.ts`: the deepest repository across providers.
+    #[test]
+    fn finds_the_deepest_repository_across_providers() {
+        let outer = repo("git", "/w");
+        let depot = repo("synthetic", "/w/depot");
+        let bare = VcsRepositoryView {
+            working_tree: false,
+            ..repo("git", "/w/depot/archive.git")
+        };
+        let repos = [outer, depot, bare];
+        let owner = |p: &str| owning_repository(&repos, Path::new(p)).map(|r| r.root.clone());
+        assert_eq!(owner("/w/src/a.rs").unwrap(), Path::new("/w"));
+        assert_eq!(owner("/w/depot/asset.bin").unwrap(), Path::new("/w/depot"));
+        assert_eq!(owner("/w/depot").unwrap(), Path::new("/w/depot"));
+        assert_eq!(owner("/w/depotx/a").unwrap(), Path::new("/w"));
+        // A repository without a working tree owns no files.
+        assert_eq!(
+            owner("/w/depot/archive.git/HEAD").unwrap(),
+            Path::new("/w/depot")
+        );
+        assert!(owner("/elsewhere").is_none());
+    }
+
+    /// `vcs.test.ts`: the status bar's summary (the provider's name stands
+    /// in for the branch glyph).
+    #[test]
+    fn summarises_status_for_the_status_bar() {
+        assert_eq!(
+            repository_summary(&repo("git", "/w")).0,
+            "Git main · 2 changed"
+        );
+        let failed = VcsRepositoryView {
+            status: RepoStatus::Failed("Git was not found on PATH".into()),
+            ..repo("git", "/w")
+        };
+        assert!(repository_summary(&failed).1.contains("Git was not found"));
+        let loading = VcsRepositoryView {
+            status: RepoStatus::Loading,
+            ..repo("git", "/w")
+        };
+        assert_eq!(repository_summary(&loading).0, "Git main …");
+        let refreshing = VcsRepositoryView {
+            refreshing: true,
+            ..repo("git", "/w")
+        };
+        assert_eq!(repository_summary(&refreshing).0, "Git main · 2 changed …");
+    }
     use ide_core::IdeOptions;
     use ide_core::config::ConfigPaths;
 

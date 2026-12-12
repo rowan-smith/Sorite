@@ -100,6 +100,8 @@ pub struct VcsView {
     pub failed: bool,
     /// A newer status is being read: the list shown may be out of date.
     pub refreshing: bool,
+    /// Operations running, with their progress (`run_summary`).
+    pub runs: Vec<(u64, String)>,
     pub actions: Vec<ActionButton>,
     /// The provider reads history (the History button and each file's
     /// Show History).
@@ -148,6 +150,8 @@ pub enum Intent {
         group: usize,
         action: String,
     },
+    /// Stop a running operation.
+    CancelRun(u64),
 }
 
 /// What the tool window keeps between frames.
@@ -200,6 +204,12 @@ impl VcsPane {
             .collect();
         let mut view = VcsView {
             running: ide.vcs_operations_running(),
+            runs: ide
+                .vcs_operation_runs()
+                .iter()
+                .filter(|r| matches!(r.state, ide_core::vcs::ops::RunState::Running { .. }))
+                .map(|r| (r.id, crate::model::vcs_form::run_summary(r)))
+                .collect(),
             ..VcsView::default()
         };
         let chosen = self
@@ -372,6 +382,10 @@ impl VcsPane {
             }
             Intent::Refresh => {
                 ide.vcs_refresh();
+                Ok(Vec::new())
+            }
+            Intent::CancelRun(run) => {
+                ide.vcs_cancel_operation(run);
                 Ok(Vec::new())
             }
             Intent::Select(path) => {
@@ -556,10 +570,7 @@ pub fn can_ignore(ide: &Ide, path: &Path) -> bool {
 
 /// The innermost repository owning `path`.
 pub fn owning(ide: &Ide, path: &Path) -> Option<VcsRepositoryView> {
-    ide.vcs_repositories()
-        .into_iter()
-        .filter(|r| path.starts_with(&r.root))
-        .max_by_key(|r| r.root.components().count())
+    crate::model::status::owning_repository(&ide.vcs_repositories(), path).cloned()
 }
 
 /// Results of an inspection shown at most (the provider bounds them too).

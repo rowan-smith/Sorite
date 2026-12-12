@@ -446,6 +446,104 @@ impl AxiomApp {
     }
 }
 
+/// A plan argument (`VcsOperations.tsx` plan fieldset): each item with
+/// its action, its label laid out by the editor view, Move Up and Move
+/// Down, and an optional new message. The items are the argument's value.
+fn plan_editor(
+    ui: &mut egui::Ui,
+    form: &mut OperationForm,
+    labels: &mut crate::labels::Labels,
+    param: &ide_vcs::Param,
+    actions: &[String],
+    label: &str,
+) {
+    let c = style::colors(ui.ctx());
+    let t = style::tokens(ui.ctx());
+    let Some(mut items) = form.plans.get(&param.id).and_then(|e| e.items.clone()) else {
+        let why = if form.depends_key(param).is_none() {
+            "fill in the fields above"
+        } else {
+            "reading…"
+        };
+        ui.label(egui::RichText::new(format!("{label}: {why}")).color(c.muted));
+        return;
+    };
+    ui.label(label);
+    if items.is_empty() {
+        ui.label(egui::RichText::new("Nothing to rewrite.").color(c.muted));
+    }
+    let mut changed = false;
+    let mut moved: Option<(usize, isize)> = None;
+    let count = items.len();
+    egui::ScrollArea::vertical()
+        .id_salt(("vcs-plan", &param.id))
+        .max_height(t.sizes.row * 8.0) // not a size: eight rows
+        .show(ui, |ui| {
+            for (i, item) in items.iter_mut().enumerate() {
+                ui.horizontal(|ui| {
+                    let before = item.action.clone();
+                    egui::ComboBox::from_id_salt(("vcs-plan-action", &param.id, i))
+                        .selected_text(&item.action)
+                        .width(t.sizes.field_narrow * 0.5) // not a size: half the narrow field
+                        .show_ui(ui, |ui| {
+                            for a in actions {
+                                ui.selectable_value(&mut item.action, a.clone(), a);
+                            }
+                        })
+                        .response
+                        .widget_info(|| {
+                            WidgetInfo::labeled(
+                                Role::ComboBox,
+                                true,
+                                format!("Action for {}", item.label),
+                            )
+                        });
+                    changed |= item.action != before;
+                    if icons::button_enabled(
+                        ui,
+                        Icon::Up,
+                        &format!("Move Up {}", item.label),
+                        i > 0,
+                    )
+                    .clicked()
+                    {
+                        moved = Some((i, -1));
+                    }
+                    if icons::button_enabled(
+                        ui,
+                        Icon::Down,
+                        &format!("Move Down {}", item.label),
+                        i + 1 < count,
+                    )
+                    .clicked()
+                    {
+                        moved = Some((i, 1));
+                    }
+                    let room = (ui.available_width() * 0.5).max(t.spacing.m); // not a size: half the row
+                    let laid = labels.lay(ui.ctx(), &item.label, c.text, room);
+                    let size = crate::labels::Labels::size(ui.ctx(), &laid);
+                    let (rect, r) = ui.allocate_exact_size(size, Sense::hover());
+                    labels.paint(ui.painter(), rect.min, &laid);
+                    r.widget_info(|| WidgetInfo::labeled(Role::Label, true, &item.label));
+                    let field = ui.add(
+                        egui::TextEdit::singleline(&mut item.message)
+                            .hint_text("New message (optional)")
+                            .desired_width(ui.available_width()),
+                    );
+                    let name = format!("New message for {}", item.label);
+                    field.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, &name));
+                    changed |= field.changed();
+                });
+            }
+        });
+    if let Some((from, by)) = moved {
+        changed |= vcs_form::move_item(&mut items, from, by);
+    }
+    if changed {
+        form.set_plan(&param.id, items);
+    }
+}
+
 fn is_popup(slot: Slot) -> bool {
     matches!(
         slot,
@@ -632,6 +730,56 @@ impl AxiomApp {
                 }
             }
         }
+        // Plans: their items are read for the values of the arguments
+        // they depend on, again when those change.
+        let plans: Vec<(ide_vcs::Param, String, Vec<String>)> = form
+            .spec()
+            .params
+            .iter()
+            .filter_map(|p| match &p.kind {
+                ParamKind::Plan { source, actions } => {
+                    Some((p.clone(), source.clone(), actions.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        for (param, source, actions) in plans {
+            let Some(key) = form.depends_key(&param) else {
+                form.plans.remove(&param.id);
+                continue;
+            };
+            if form.plans.get(&param.id).is_none_or(|e| e.key != key) {
+                let target = form.offer.target.clone();
+                let list =
+                    match self
+                        .ide
+                        .vcs_operation_choices(&target, &source, form.choices_request())
+                    {
+                        Ok(id) => Some(id),
+                        Err(err) => {
+                            form.error = Some(err);
+                            None
+                        }
+                    };
+                form.plans.insert(
+                    param.id.clone(),
+                    ide_workbench::model::vcs_form::PlanEdit {
+                        key,
+                        list,
+                        items: None,
+                    },
+                );
+                form.set(&param.id, String::new());
+            }
+            let edit = &form.plans[&param.id];
+            if edit.items.is_none()
+                && let Some(ChoicesState::Ready(choices)) =
+                    edit.list.and_then(|id| self.ide.vcs_choices(id))
+            {
+                let items = ide_workbench::model::vcs_form::plan_items(choices, &actions);
+                form.set_plan(&param.id, items);
+            }
+        }
         enum Do {
             Review,
             Back,
@@ -736,7 +884,11 @@ impl AxiomApp {
                                     }
                                 }
                             }
-                            ParamKind::Text | ParamKind::Folder | ParamKind::Plan { .. } => {
+                            ParamKind::Plan { actions, .. } => {
+                                plan_editor(ui, &mut form, &mut self.labels, p, actions, &label);
+                                continue;
+                            }
+                            ParamKind::Text | ParamKind::Folder => {
                                 let l = ui.label(&label);
                                 ui.add(
                                     egui::TextEdit::singleline(&mut value)
@@ -773,7 +925,19 @@ impl AxiomApp {
                     });
                 }
                 Stage::Review(plan) => {
-                    ui.label(&plan.plan.summary);
+                    use ide_workbench::model::vcs_form::{NoteLevel, plan_notes};
+                    ui.strong(&plan.plan.summary);
+                    // What it does that matters, most serious first.
+                    let c = style::colors(ui.ctx());
+                    for (level, text) in plan_notes(&plan) {
+                        let color = match level {
+                            NoteLevel::Danger => c.error,
+                            NoteLevel::Warn => c.warning,
+                            NoteLevel::Info => c.muted,
+                        };
+                        let r = ui.colored_label(color, &text);
+                        r.widget_info(|| WidgetInfo::labeled(Role::Label, true, &text));
+                    }
                     if !plan.plan.affected.is_empty() {
                         ui.weak(format!("Changes: {}", plan.plan.affected.join(", ")));
                     }
@@ -781,21 +945,9 @@ impl AxiomApp {
                     for c in &plan.plan.commands {
                         ui.monospace(c);
                     }
-                    for code in &plan.plan.repository_code {
-                        ui.colored_label(
-                            style::colors(ui.ctx()).warning,
-                            format!("May run repository code: {code}"),
-                        );
-                    }
-                    for w in &plan.plan.warnings {
-                        ui.colored_label(style::colors(ui.ctx()).warning, w);
-                    }
                     if let Some((_, message)) = &approval {
                         ui.separator();
                         ui.label(message);
-                    }
-                    if let Some(reason) = &plan.needs_permission {
-                        ui.colored_label(style::colors(ui.ctx()).error, reason);
                     }
                     if let Some(err) = &form.error {
                         ui.colored_label(style::colors(ui.ctx()).error, err);
@@ -871,8 +1023,13 @@ impl AxiomApp {
         for id in self.vcs_pending.clone() {
             let notice = match self.ide.vcs_operation_run(id).map(|r| (&r.state, &r.label)) {
                 Some((RunState::Running { .. }, _)) => continue,
-                Some((RunState::Done(outcome), _)) => {
-                    let notice = ide_core::Notice::Info(outcome.message.clone());
+                Some((RunState::Done(_), _)) => {
+                    let notice = ide_core::Notice::Info(
+                        self.ide
+                            .vcs_operation_run(id)
+                            .map(ide_workbench::model::vcs_form::run_summary)
+                            .unwrap_or_default(),
+                    );
                     let run = self.ide.vcs_operation_run(id).cloned();
                     let ide = &self.ide;
                     let results = run.as_ref().and_then(|r| {

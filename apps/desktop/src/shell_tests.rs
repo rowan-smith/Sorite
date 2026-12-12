@@ -1653,6 +1653,104 @@ fn the_version_control_tool_window_stages_and_commits() {
     assert_eq!(git(&["status", "--porcelain"]).unwrap(), "?? b.txt\n");
 }
 
+/// NF-019 (`vcsOps.test.ts` and the plan fieldset): an operation with a
+/// plan lists its items once the arguments it depends on are given;
+/// moving one changes the plan, the review says it rewrites commits, and
+/// the run does it.
+#[test]
+fn an_interactive_plan_is_edited_reviewed_and_run() {
+    let ws = Workspace::new().file("a.txt", "x\n");
+    let root = ws.root.clone();
+    let git = |args: &[&str]| git_fixed(&root, args);
+    if git(&["init", "-q", "-b", "main"]).is_none() {
+        eprintln!("git is not available: skipped");
+        return;
+    }
+    // The application's own Git reads the repository's identity.
+    git(&["config", "user.name", "Test"]).unwrap();
+    git(&["config", "user.email", "test@example.invalid"]).unwrap();
+    for (file, subject) in [("a.txt", "First"), ("b.txt", "Second"), ("c.txt", "Third")] {
+        std::fs::write(ws.root.join(file), subject).unwrap();
+        git(&["add", file]).unwrap();
+        git(&["commit", "-q", "-m", subject]).unwrap();
+    }
+    let base = git(&["rev-parse", "HEAD~2"]).unwrap().trim().to_owned();
+    let mut h = opened(&ws);
+    h.state_mut().ide.set_workspace_trust(true).unwrap();
+    h.state_mut().show_view("vcs");
+    wait_until(&mut h, "the repository", |app| {
+        app.ide.vcs_repositories().iter().any(|r| r.initialised)
+    });
+    let repo = h.state().ide.vcs_repositories()[0].root.clone();
+    let offer = h
+        .state_mut()
+        .ide
+        .vcs_operations(&repo)
+        .into_iter()
+        .find(|o| o.target.repository)
+        .unwrap();
+    let at = offer
+        .operations
+        .iter()
+        .position(|o| {
+            o.params
+                .iter()
+                .any(|p| matches!(p.kind, ide_vcs::ParamKind::Plan { .. }))
+        })
+        .expect("an operation with a plan");
+    let mut form = ide_workbench::model::vcs_form::OperationForm::new(offer, at);
+    h.state_mut().dialog = Some(super::super::Dialog::VcsOperation(Box::new(form.clone())));
+    frames(&mut h, 4);
+    h.get_by_label_contains("fill in the fields above");
+    form.set("base", base);
+    h.state_mut().dialog = Some(super::super::Dialog::VcsOperation(Box::new(form)));
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let has = |h: &Harness<'static, AxiomApp>, a: &str, b: &str| {
+        h.query_all(by().label_contains(a))
+            .any(|n| n.accesskit_node().label().is_some_and(|l| l.contains(b)))
+    };
+    while !has(&h, "Move Up", "Third") {
+        assert!(Instant::now() < deadline, "the plan's items");
+        h.step();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    frames(&mut h, 2);
+    assert!(has(&h, "Action for", "Second"));
+    assert!(has(&h, "New message for", "Third"));
+    // Third before Second.
+    h.query_all(by().label_contains("Move Up"))
+        .find(|n| {
+            n.accesskit_node()
+                .label()
+                .is_some_and(|l| l.contains("Third"))
+        })
+        .unwrap()
+        .click();
+    frames(&mut h, 3);
+    let plan = match &h.state().dialog {
+        Some(super::super::Dialog::VcsOperation(f)) => f.values["plan"].clone(),
+        _ => panic!("the form closed"),
+    };
+    let lines: Vec<&str> = plan.lines().collect();
+    assert_eq!(lines.len(), 2, "{plan}");
+    assert!(lines.iter().all(|l| l.split(' ').count() == 2), "{plan}");
+    h.get_by_label("Review").click();
+    wait_until(&mut h, "the plan", |app| {
+        matches!(
+            &app.dialog,
+            Some(super::super::Dialog::VcsOperation(f))
+                if matches!(f.stage, ide_workbench::model::vcs_form::Stage::Review(_))
+        )
+    });
+    frames(&mut h, 3);
+    h.get_by_label("Rewrites commits.");
+    h.get_by_label("You will be asked to confirm before it runs.");
+    h.get_by_label("Confirm and Run").click();
+    wait_until(&mut h, "the rebase", |_| {
+        git_fixed(&ws.root, &["log", "--format=%s"]).as_deref() == Some("Second\nThird\nFirst\n")
+    });
+}
+
 /// UI-005: Keyboard Shortcuts lists the key map and edits it through the
 /// core; the toolbar shows the new key at once, and Reset restores it.
 #[test]

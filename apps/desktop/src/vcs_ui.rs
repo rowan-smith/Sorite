@@ -179,8 +179,15 @@ fn draw(
             r.widget_info(|| WidgetInfo::labeled(Role::Status, true, hover));
         }
     });
-    if view.running > 0 {
-        ui.weak(format!("{} operations running…", view.running));
+    // Each running operation with its progress, and Cancel.
+    for (run, summary) in &view.runs {
+        ui.horizontal(|ui| {
+            let r = ui.label(egui::RichText::new(summary).color(style::colors(ui.ctx()).muted));
+            r.widget_info(|| WidgetInfo::labeled(Role::Status, true, summary));
+            if icons::button(ui, Icon::Stop, &format!("Cancel {summary}")).clicked() {
+                asks.push(Ask::Intent(Intent::CancelRun(*run)));
+            }
+        });
     }
     // The provider's operations, as it groups them.
     if let Some(offer) = &view.offer
