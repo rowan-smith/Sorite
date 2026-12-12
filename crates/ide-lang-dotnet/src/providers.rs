@@ -34,8 +34,8 @@ const MAX_PROJECT_FILE: u64 = 1024 * 1024;
 /// Largest `global.json` read.
 const MAX_GLOBAL_JSON: u64 = 64 * 1024;
 /// Largest TRX file read, and how many are read per run.
-const MAX_TRX: u64 = 16 * 1024 * 1024;
-const MAX_TRX_FILES: usize = 64;
+pub(crate) const MAX_TRX: u64 = 16 * 1024 * 1024;
+pub(crate) const MAX_TRX_FILES: usize = 64;
 /// XML nodes parsed per file.
 const MAX_XML_NODES: u32 = 200_000;
 /// SDK folders listed.
@@ -47,7 +47,7 @@ fn id(text: &str) -> ProviderId {
     ProviderId::parse(text).expect("bundled provider ids are valid")
 }
 
-fn read_small(path: &Path, max: u64) -> Option<String> {
+pub(crate) fn read_small(path: &Path, max: u64) -> Option<String> {
     let meta = std::fs::symlink_metadata(path).ok()?;
     if !meta.is_file() || meta.len() > max {
         return None;
@@ -56,7 +56,7 @@ fn read_small(path: &Path, max: u64) -> Option<String> {
 }
 
 /// XML without DTDs (so without external entities) and with a node limit.
-fn parse_xml(text: &str) -> Result<roxmltree::Document<'_>, String> {
+pub(crate) fn parse_xml(text: &str) -> Result<roxmltree::Document<'_>, String> {
     let options = roxmltree::ParsingOptions {
         allow_dtd: false,
         nodes_limit: MAX_XML_NODES,
@@ -944,7 +944,7 @@ impl DotnetTasks {
 /// worker node or the MSBuild server (on by default from SDK 11) started by
 /// one task could otherwise be used by a concurrent build in another task,
 /// which then fails when the first task ends and its group is killed.
-fn dotnet_env() -> BTreeMap<String, String> {
+pub(crate) fn dotnet_env() -> BTreeMap<String, String> {
     BTreeMap::from([
         ("DOTNET_CLI_TELEMETRY_OPTOUT".to_owned(), "1".to_owned()),
         ("DOTNET_NOLOGO".to_owned(), "1".to_owned()),
@@ -995,7 +995,7 @@ fn needs_evaluation(note: &str) -> bool {
 /// A project file of the project, read again for what the descriptor does
 /// not carry (whether it is an MTP test application). Files outside the
 /// project folder (`/…`) are not read.
-fn project_file(project: &ProjectDescriptor, file: &str) -> Option<CsProject> {
+pub(crate) fn project_file(project: &ProjectDescriptor, file: &str) -> Option<CsProject> {
     (!file.starts_with('/') && !file.starts_with("sln:"))
         .then(|| read_csproj(&project.root, file, false))
 }
@@ -1003,7 +1003,7 @@ fn project_file(project: &ProjectDescriptor, file: &str) -> Option<CsProject> {
 static RESULTS: AtomicU64 = AtomicU64::new(0);
 
 /// A fresh folder for one run's TRX files, outside the workspace.
-fn results_dir() -> PathBuf {
+pub(crate) fn results_dir() -> PathBuf {
     std::env::temp_dir().join(format!(
         "axiom-trx-{}-{}",
         std::process::id(),
@@ -1016,7 +1016,35 @@ impl LanguageProvider for DotnetTasks {
         &self.id
     }
     fn roles(&self) -> &[ProviderRole] {
-        &[ProviderRole::Tasks]
+        &[ProviderRole::Tasks, ProviderRole::Tests]
+    }
+    fn test_files(
+        &self,
+        project: &ProjectDescriptor,
+        snapshot: &WorkspaceSnapshot,
+    ) -> Vec<ide_language_api::testing::TestFile> {
+        crate::testing::test_files(project, snapshot)
+    }
+    fn discover_tests(
+        &self,
+        _project: &ProjectDescriptor,
+        source: &ide_language_api::testing::TestSource,
+    ) -> Vec<ide_language_api::testing::TestItem> {
+        crate::testing::discover(source.path, source.context, source.text)
+    }
+    fn resolve_tests(
+        &self,
+        project: &ProjectDescriptor,
+        request: &ide_language_api::testing::TestRequest,
+    ) -> Result<TaskPlan, ProviderError> {
+        crate::testing::plan(project, request)
+    }
+    fn debug_tests(
+        &self,
+        project: &ProjectDescriptor,
+        selection: &ide_language_api::testing::TestSelection,
+    ) -> Result<ide_language_api::testing::TestDebug, ProviderError> {
+        crate::testing::debug_plan(project, selection)
     }
     fn tasks(&self, project: &ProjectDescriptor) -> Result<Vec<TaskDescriptor>, ProviderError> {
         let task = |id: String, label: String, target: Option<String>, action| TaskDescriptor {
@@ -1371,7 +1399,7 @@ impl OutputParser for DotnetParser {
 
 /// `path(line,col[,endLine,endCol]): error CODE: message [project]`, or a
 /// diagnostic with no position (`project.csproj : error NU1101: …`).
-fn msbuild_diagnostic(line: &str) -> Option<TaskDiagnostic> {
+pub(crate) fn msbuild_diagnostic(line: &str) -> Option<TaskDiagnostic> {
     let line = line.trim();
     let (head, severity, tail) = [
         (": error ", TaskSeverity::Error),
@@ -1494,7 +1522,7 @@ pub(crate) fn parse_trx(text: &str) -> Result<Vec<TestResult>, String> {
 }
 
 /// The first `in /path/File.cs:line 12` frame of a .NET stack trace.
-fn stack_location(trace: &str) -> Option<(PathBuf, u32)> {
+pub(crate) fn stack_location(trace: &str) -> Option<(PathBuf, u32)> {
     trace.lines().find_map(|frame| {
         let (_, rest) = frame.split_once(" in ")?;
         let (path, line) = rest.rsplit_once(":line ")?;

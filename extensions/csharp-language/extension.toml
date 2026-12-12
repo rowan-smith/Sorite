@@ -49,6 +49,7 @@ project = "sorite.csharp/project"
 toolchain = "sorite.csharp/toolchain"
 semantic = "sorite.csharp/csharp-ls"
 tasks = "sorite.csharp/dotnet"
+tests = "sorite.csharp/dotnet"
 debug = "sorite.csharp/netcoredbg"
 prediction = "sorite.csharp/predict"
 
