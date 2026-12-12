@@ -258,6 +258,8 @@ pub struct AxiomApp {
     artifact_tabs: artifacts_ui::ArtifactTabs,
     diff_tabs: diff_ui::DiffTabs,
     history_tabs: vcs_history_ui::HistoryTabs,
+    /// Markdown previews and their hosts (NF-021).
+    pub(crate) previews: markdown_preview_ui::Previews,
     merge_panes: merge_ui::MergePanes,
     /// Start again once the window has closed (Restart Sorite).
     restart: bool,
@@ -356,6 +358,7 @@ impl AxiomApp {
             artifact_tabs: Default::default(),
             diff_tabs: Default::default(),
             history_tabs: Default::default(),
+            previews: Default::default(),
             merge_panes: Default::default(),
             restart: false,
             toolbar_open: None,
@@ -1071,6 +1074,7 @@ impl AxiomApp {
             toolbar::PROJECTS => self.toolbar_open = Some(Slot::Project),
             toolbar::BRANCHES => self.toolbar_open = Some(Slot::Branch),
             "vcs.history" => self.show_repository_history(),
+            "markdown.preview" => self.open_markdown_preview(),
             "vcs.fileHistory" => {
                 if let Some(path) = self
                     .active()
@@ -2158,6 +2162,10 @@ impl AxiomApp {
                 }
                 TabKey::History(id) => {
                     self.history_pane(&mut pane_ui, id, pane);
+                    continue;
+                }
+                TabKey::Preview(doc) => {
+                    self.preview_pane(&mut pane_ui, doc, pane);
                     continue;
                 }
             };
@@ -3648,11 +3656,16 @@ impl eframe::App for AxiomApp {
         }
         self.follow_locations();
         self.follow_vcs_runs();
+        if self.previews.parent.is_none() && !self.previews.tabs.is_empty() {
+            self.previews.parent = markdown_preview_ui::x11_window(frame);
+        }
+        self.follow_previews(&ctx);
         self.shell_frame(ui);
 
         // Before the dialog draws: it may move focus into itself.
         self.dialog_focus.track(&ctx, self.dialog.is_some());
         self.dialogs(&ctx);
+        self.previews_after_frame();
         self.follow_notifications(&ctx);
         self.transient_notifications(&ctx);
         self.perf_hooks(&ctx, frame);
@@ -3711,6 +3724,8 @@ mod extensions_ui;
 mod artifacts_ui;
 #[path = "diff_ui.rs"]
 mod diff_ui;
+#[path = "markdown_preview_ui.rs"]
+mod markdown_preview_ui;
 #[path = "merge_ui.rs"]
 mod merge_ui;
 #[path = "vcs_history_ui.rs"]

@@ -30,6 +30,8 @@ struct Host {
     loaded: bool,
     shown: bool,
     embedded: Option<u64>,
+    /// The workbench window this preview is placed in.
+    parent: Option<gtk::gdk::Window>,
     page_limit: RateLimit,
 }
 
@@ -178,6 +180,7 @@ fn build() -> Result<(), String> {
             loaded: false,
             shown: false,
             embedded: None,
+            parent: None,
             page_limit: RateLimit::new(Instant::now()),
         });
     });
@@ -214,7 +217,20 @@ fn reveal(host: &Host, target: &Target) {
 fn page_message(body: &str) {
     let Some(event) = page::page_event(body) else { return };
     let mut allowed = false;
-    with_host(|host| allowed = host.page_limit.take(Instant::now()).is_ok());
+    with_host(|host| {
+        allowed = host.page_limit.take(Instant::now()).is_ok();
+        // A click or Escape hands the keyboard back to the workbench (a
+        // click moves its caret; Escape leaves the preview), as the
+        // WebView workbench's preview does.
+        if allowed
+            && !matches!(event, PageEvent::Missing(_))
+            && let Some(parent) = &host.parent
+        {
+            host.window.set_accept_focus(false);
+            parent.focus(0);
+            keys_to_workbench(host, true);
+        }
+    });
     if !allowed {
         // The page speaks too fast: drop it, never the channel.
         return;
@@ -247,7 +263,12 @@ fn handle(message: ToHost) {
             }
         }
         ToHost::Focus => {
+            keys_to_workbench(host, false);
+            host.window.set_accept_focus(true);
             host.window.present();
+            if let Some(own) = host.window.window() {
+                own.focus(0);
+            }
             let _ = host.view.focus();
         }
         ToHost::Ping { n } => say(&FromHost::Pong { n }),
@@ -293,8 +314,9 @@ fn place(host: &mut Host, parent: Option<u64>, x: i32, y: i32, width: u32, heigh
     let (w, h) = (logical(width as i32).max(1), logical(height as i32).max(1));
     match parent {
         Some(xid) if host.embedded != Some(xid) => {
-            if embed(host, xid) {
+            if let Some(parent) = embed(host, xid) {
                 host.embedded = Some(xid);
+                host.parent = Some(parent);
             }
         }
         None if host.embedded.is_some() => {
@@ -312,18 +334,33 @@ fn place(host: &mut Host, parent: Option<u64>, x: i32, y: i32, width: u32, heigh
 }
 
 /// Put the preview's window inside the workbench's X11 window.
-fn embed(host: &Host, xid: u64) -> bool {
-    let Some(display) = gtk::gdk::Display::default() else { return false };
-    let Ok(display) = display.downcast::<gdkx11::X11Display>() else {
-        // Not X11 (Wayland): the preview stays a window of its own.
-        return false;
-    };
+fn embed(host: &Host, xid: u64) -> Option<gtk::gdk::Window> {
+    let display = gtk::gdk::Display::default()?;
+    // Not X11 (Wayland): the preview stays a window of its own.
+    let display = display.downcast::<gdkx11::X11Display>().ok()?;
     host.window.set_decorated(false);
     host.window.set_skip_taskbar_hint(true);
     host.window.set_skip_pager_hint(true);
+    // The keyboard stays with the workbench until it hands it over
+    // ([`ToHost::Focus`]); a click in the page does not take it.
+    host.window.set_accept_focus(false);
     host.window.realize();
-    let Some(own) = host.window.window() else { return false };
+    let own = host.window.window()?;
     let parent = gdkx11::X11Window::foreign_new_for_display(&display, xid);
-    own.reparent(parent.upcast_ref::<gtk::gdk::Window>(), 0, 0);
-    true
+    let parent: gtk::gdk::Window = parent.upcast();
+    own.reparent(&parent, 0, 0);
+    keys_to_workbench(host, true);
+    Some(parent)
+}
+
+/// Under X11 a key goes to the window under the pointer when it is inside
+/// the focused window, so a page under a resting pointer would swallow
+/// the workbench's typing. While the workbench has the keyboard, the
+/// preview's window does not select key events, and they pass on to the
+/// workbench window that holds it.
+fn keys_to_workbench(host: &Host, workbench: bool) {
+    let Some(own) = host.window.window() else { return };
+    let keys = gtk::gdk::EventMask::KEY_PRESS_MASK | gtk::gdk::EventMask::KEY_RELEASE_MASK;
+    let events = own.events();
+    own.set_events(if workbench { events - keys } else { events | keys });
 }

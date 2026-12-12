@@ -1355,6 +1355,10 @@ impl AxiomApp {
                 let (name, hover) = self.history_tab_info(id);
                 Some((name, FileIcon::File, false, hover))
             }
+            TabKey::Preview(doc) => {
+                let (name, hover) = self.preview_tab_info(doc)?;
+                Some((name, FileIcon::File, false, hover))
+            }
         }
     }
 
@@ -1386,6 +1390,7 @@ impl AxiomApp {
             TabAction::Close(group, TabKey::Artifact(id)) => self.close_artifact_tab(group, id),
             TabAction::Close(group, TabKey::Comparison(id)) => self.close_comparison_tab(group, id),
             TabAction::Close(group, TabKey::History(id)) => self.close_history_tab(group, id),
+            TabAction::Close(group, TabKey::Preview(doc)) => self.close_preview_tab(group, doc),
             TabAction::Pin(group, doc, pinned) => self.shell.groups.pin(group, &doc, pinned),
             TabAction::Split(doc) => {
                 if self.shell.groups.split(doc) {
