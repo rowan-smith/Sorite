@@ -136,7 +136,7 @@ pub const BUNDLED_EXTENSIONS: &[&str] = &[
     include_str!("../../../extensions/keymaps/intellij/extension.toml"),
     include_str!("../../../extensions/languages/rust/extension.toml"),
     include_str!("../../../extensions/languages/dotnet/extension.toml"),
-    include_str!("../../../extensions/python-language/extension.toml"),
+    include_str!("../../../extensions/languages/python/extension.toml"),
     include_str!("../../../extensions/java-language/extension.toml"),
     include_str!("../../../extensions/javascript-language/extension.toml"),
     include_str!("../../../extensions/cpp-language/extension.toml"),
