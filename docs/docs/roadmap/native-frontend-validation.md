@@ -55,6 +55,7 @@ One row per claim that could not be verified where it should have been. Every ro
 | PV-10 | The native version control views (NF-019) in a real window on Windows and macOS, at 150 % and 200 %, and with a screen reader: changes list, comparison and merge editors, history graph, line annotations, operation forms | No physical machine, tester or assistive technology; Linux under Xvfb only | kittest tests on three systems in CI (names, roles, keyboard); real-window screenshots on Linux | A person on each system, and NVDA, VoiceOver and Orca | NF-027 |
 | PV-11 | The native AI window (NF-020) in a real window on Windows and macOS, at 150 % and 200 %, and with a screen reader: the conversation, the preview and approval dialogs, the review dialog, the agent's steps, inline suggestions | No physical machine, tester or assistive technology; Linux under Xvfb only, with a local fake provider | kittest tests on three systems in CI (names, roles, keyboard, slow and lost provider); real-window screenshots on Linux | A person on each system, and NVDA, VoiceOver and Orca, against a real provider | NF-027 |
 | PV-12 | The native Markdown preview (NF-021) on Wayland (its own window), on Windows and macOS (an arrangement chosen by measurement), on physical hardware at 150 % and 200 %, and with a screen reader reading the page | No Wayland session, Windows or macOS arrangement, physical machine or assistive technology; Linux X11 under Xvfb only | Fake-host window tests on three systems in CI; the real host under Xvfb in CI; reclamation measured on a Linux VM | A Wayland desktop, a person on each system, and Orca, NVDA and VoiceOver | NF-027 |
+| PV-13 | Extension web panels (NF-022) on Windows and macOS (macOS: isolated host in its own window, WebContent sandbox and non-persistent store checked), on Wayland, and the hostile-page test on each system | No Windows or macOS host, Wayland session or physical machine; Linux X11 under Xvfb only | The real host with a hostile page under Xvfb in CI; fake-host tests of one process per extension on three systems | A Windows and a macOS host build, a Mac to verify the sandbox, and a Wayland desktop | NF-027 |
 
 ## Requests for shared-crate changes
 
@@ -2150,6 +2151,50 @@ Every close left only `axiom` in the tree; the limit (15 MiB) holds on Linux. Wi
 **Pending verification.** PV-12 added (Wayland window, Windows and macOS arrangements, physical hardware, a screen reader in the page). No row is cleared.
 
 **Limitations and unverified behaviour.** See [limitations](./limitations.md#native-workbench-in-progress): Linux only; images as placeholders; WebKit's link tooltip is its own window and the workbench's tooltips are covered by the preview; not yet an extension.
+
+## NF-022: Extension user interface {#nf-022-extension-ui}
+
+What an extension can put on screen in the native workbench: its commands on the toolbar and in the Explorer's and tab menus, its declared views drawn by the window's own tree, its status items' text, and (built and tested, not yet reachable) a web panel in its own sandboxed host. Design: [extension user interface](../architecture/extension-ui.md), including the macOS security review; ADR 0084 §6 (proposed) amended for panels.
+
+**Owner decision** (Dec 14): build the web panel boundary on the preview host now, with no manifest field; no extension can declare a page until the Tier 3 page contract.
+
+**Commits** (`nf(022)`): 0ffbb91 declared views; cc33e56 views without a grant, shadowing, unregistering (after NF-R19); 1810c96 contributed commands; a2ce09d status items (after NF-R20); bd5d3ef web panel boundary; f2f508c confirmation, slow source and scenes; and the close-out.
+
+**Requests to Phase 3.** NF-R19 (layout view ids accept presentation ids; 16aa738) and NF-R20 (`request_status_text` / `status_text`, run as the contributor; c2aae19). Both landed and were merged.
+
+**Changed files.**
+
+- **Model** (`crates/ide-workbench/src/model/`): `declarative.rs` (new: the WebView's tree model, panels shown or hidden, paging), `views.rs` (contributed views in the catalogue, interned ids up to 512), `commands.rs` (`contributed`), `status.rs` (`Texts`, `entries_with`), `events.rs` (invalidation kinds).
+- **Views** (`apps/desktop/src/`): `contributed_ui.rs` (new), `panel_hosts.rs` (new), `toolbar_ui.rs`, `explorer.rs`, `shell_ui.rs`, `components.rs`, `app.rs`; tests `contributed_tests.rs` (new).
+- **Channel and host**: `crates/ide-preview-channel/src/panel.rs` (new), channel version 2; `apps/preview-host` `--panel` mode; real-host test.
+
+**Requirement to evidence.**
+
+| Requirement | Evidence |
+|---|---|
+| Extensions view (list, enable, details, contributions) | Done in EM-005 ([native Extensions view](#native-extensions-view)) |
+| Contributed commands, menus and keys through the one command path | `an_extensions_commands_join_the_toolbar_explorer_and_tab_menus`, `surfaces_add_only_extensions_commands_enabled_by_their_scene`; keys and the palette already in NF-011; real window (below) |
+| Declared views only as far as the contracts define | Tree drawn; other models say not available (`only_trees_are_drawn`); `a_contributed_tree_view_is_shown_named_driven_by_keys_and_paged`, `an_extensions_view_without_a_grant_says_why_and_an_unregistered_one_leaves` |
+| Capability status text (NF-011 gap) | `a_contributed_status_item_shows_its_capabilitys_text_as_plain_text` |
+| Web panels: sandboxed, typed channel, own data, one process per extension, never shared | Real host: `an_extension_panel_reaches_nothing_but_its_channel_and_keeps_its_data_to_itself`; fake host: `one_host_per_extension_and_messages_reach_only_their_own`, `bad_ids_extra_hosts_and_oversized_pages_are_refused`, `a_host_without_a_sandbox_or_that_breaks_the_rules_is_forgotten`; channel `messages_are_bounded_both_ways_and_delivered_as_strings`, `only_the_panel_is_navigable_and_ids_are_plain`, `the_policy_comes_first_and_refuses_every_fetch` |
+| macOS arrangement with a written review | [Security review](../architecture/extension-ui.md#macos-arrangement-for-panels-security-review): isolated host in its own window (proposed); refused until verified (PV-13) |
+| Contributions cannot draw over a confirmation | `a_confirmation_keeps_the_keyboard_from_a_contributed_view`; the preview's covered rule (NF-021) |
+| Nothing runs while hidden | `requests` stays 0 while hidden (first window test); status items asked once, not per frame |
+| Slow and lost sources | `a_slow_contributed_view_shows_loading_never_blocks_and_then_says_why` (every frame under 250 ms, typing goes on, the time limit gives a reason) |
+| Keyboard and accessibility | First window test (tree role and name, roving focus, arrows, Enter); `assert_every_control_named` |
+| Scenes in both themes | `the_contributed_view_scene_in_both_themes` (`contributed-{dark,light}-tree.scene`) |
+
+**Hostile page, real host** (Linux x86_64 VM, Xvfb, WebKitGTK 2.52.6, run as root; two extensions at once, then a fresh host): file, loopback, preview-scheme, own-origin and other-extension-origin fetches, XHR, WebSocket and a worker were refused; images, frames, `window.open`, a beacon and navigation reached nothing (a loopback listener heard 0 connections); `window.sorite` could not be replaced; no bridge but `window.sorite` was present; the other extension's and the earlier host's `localStorage` and cookies were empty; a 5,000-byte message was dropped; of 2,000 flood messages 121 to 123 passed (burst 120 plus refill). Control run: with the panel policy relaxed (`connect-src *`, `worker-src *`) the own-scheme fetch was reached, so the test sees what the policy allows; the loopback fetch was still refused, for a reason not established here.
+
+**Ported WebView tests.** `declarativeTree.test.ts` (9 of 9): the registry list and a removed view (window tests: the view joins the catalogue and leaves when unregistered); children under expanded rows, keyboard moves, names by label and cells (model tests); tree role and roving focus, markup as text, next page, origin and pending state (window tests); data cut (`says_when_data_was_cut`).
+
+**Checked by hand** in a real window (Linux, Xvfb), with a local extension contributing two insert-text commands to the palette, toolbar, tab and Explorer menus: the toolbar's Extension Commands button lists the toolbar command and runs it; the tab menu and the Explorer menu list both after their own entries and run them. Screenshots `unified-ui/nf022-commands-0[1-3]-*`. Declared views and status items are covered by the window tests and scenes: no bundled extension contributes one yet.
+
+**Unified UI.** Contributed views take their dock and the shared tool window frame (registry-driven, no per-view code, as the agentic workbench plan asks); contributed menu entries follow the surface's own entries after a separator; the toolbar keeps room for its one extension button before fitting its own items; status items follow the bar's order and its menu.
+
+**Pending verification.** PV-13 added (panels on Windows, macOS and Wayland). No row is cleared.
+
+**Limitations.** See [limitations](./limitations.md#native-workbench-in-progress): only the tree model; no main menu entries; Explorer commands run on the active document; no extension can open a panel yet; panels Linux only.
 
 ## Test inventory
 

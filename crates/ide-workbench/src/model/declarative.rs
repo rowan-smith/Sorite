@@ -489,6 +489,19 @@ mod tests {
     }
 
     #[test]
+    fn says_when_data_was_cut() {
+        let mut page = TreePage {
+            rows: sample(),
+            next: Some("2".into()),
+            truncated: false,
+            attribution: String::new(),
+        };
+        assert_eq!(truncation_note(&page), None);
+        page.truncated = true;
+        assert!(truncation_note(&page).is_some_and(|n| n.contains("cut or cleaned")));
+    }
+
+    #[test]
     fn only_trees_are_drawn() {
         assert!(drawable(ViewModelKind::Tree));
         for k in [

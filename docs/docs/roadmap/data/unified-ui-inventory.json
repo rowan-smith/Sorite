@@ -1392,11 +1392,11 @@
    "native_entry": ""
   },
   "DeclarativeView": {
-   "native": "missing",
+   "native": "partial",
    "place": "Tool window drawn from a capability's data",
    "package": "NF-022",
-   "note": "",
-   "native_entry": ""
+   "note": "contributed_ui.rs on model::declarative: the tree model is drawn (as in the WebView); lists, tables, forms, text and Markdown say they are not available",
+   "native_entry": "views::contributed_views"
   },
   "DiffView": {
    "native": "working",

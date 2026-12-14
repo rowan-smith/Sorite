@@ -156,16 +156,17 @@ fn build(mode: Mode) -> Result<(), String> {
     let serving = served.clone();
     // One scheme, one address, one policy: the preview's or the panel's.
     // A panel host never registers the preview's scheme.
-    let (scheme, url, policy, script) = if panel {
-        (panel::SCHEME, panel::PAGE_URL, panel::POLICY, panel::SCRIPT)
+    let (scheme, policy, script) = if panel {
+        (panel::SCHEME, panel::POLICY, panel::SCRIPT)
     } else {
-        (
-            page::SCHEME,
-            page::PAGE_URL,
-            page::CONTENT_POLICY,
-            page::SCRIPT,
-        )
+        (page::SCHEME, page::CONTENT_POLICY, page::SCRIPT)
     };
+    // A panel's own origin: `sorite-panel://<extension id>`.
+    let url = match &mode {
+        Mode::Panel(id) => panel::page_url(id),
+        Mode::Preview => page::PAGE_URL.to_owned(),
+    };
+    let (serves, loads, extension) = (url.clone(), url, mode.clone());
     let view = wry::WebViewBuilder::new()
         // Incognito: the data store lives in memory in this process only,
         // so nothing is kept and no other host's page can read it.
@@ -177,7 +178,7 @@ fn build(mode: Mode) -> Result<(), String> {
         .with_initialization_script(script)
         .with_custom_protocol(scheme.into(), move |_, request| {
             let asked = request.uri().to_string();
-            let (status, body) = if asked == url {
+            let (status, body) = if asked == serves {
                 (200, serving.lock().map(|s| s.clone()).unwrap_or_default())
             } else {
                 (404, String::new())
@@ -190,12 +191,9 @@ fn build(mode: Mode) -> Result<(), String> {
                 .body(Cow::Owned(body.into_bytes()))
                 .unwrap_or_else(|_| wry::http::Response::new(Cow::Borrowed(&[][..])))
         })
-        .with_navigation_handler(move |to| {
-            if panel {
-                panel::navigation_allowed(&to)
-            } else {
-                page::navigation_allowed(&to)
-            }
+        .with_navigation_handler(move |to| match &extension {
+            Mode::Panel(id) => panel::navigation_allowed(&to, id),
+            Mode::Preview => page::navigation_allowed(&to),
         })
         .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
         .with_ipc_handler(move |request| {
@@ -206,7 +204,7 @@ fn build(mode: Mode) -> Result<(), String> {
             }
         })
         .with_on_page_load_handler(move |event, at| {
-            if matches!(event, wry::PageLoadEvent::Finished) && at == url {
+            if matches!(event, wry::PageLoadEvent::Finished) && at == loads {
                 with_host(loaded);
             }
         })
@@ -313,7 +311,9 @@ fn handle(message: ToHost) {
             }
             host.loaded = false;
             host.loading = Some(generation);
-            let _ = host.view.load_url(panel::PAGE_URL);
+            if let Mode::Panel(id) = &host.mode {
+                let _ = host.view.load_url(&panel::page_url(id));
+            }
         }
         ToHost::PanelMessage { data } => {
             if host.loaded {

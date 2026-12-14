@@ -62,6 +62,7 @@ module.exports = {
         'architecture/lazy-loading',
         'architecture/profiles',
         'architecture/extensions',
+        'architecture/extension-ui',
         'architecture/theming',
         'architecture/appearance-packs',
         'architecture/ai',

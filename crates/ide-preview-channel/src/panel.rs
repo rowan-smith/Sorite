@@ -1,7 +1,8 @@
 //! An extension's web panel (NF-022): the preview host's second use.
 //!
 //! A panel host is the same program started with `--panel <extension>`.
-//! It serves one document, the extension's own, at one address, under a
+//! It serves one document, the extension's own, at one address of the
+//! extension's own origin, under a
 //! content policy that lets the page run its own inline script and style
 //! and nothing else: no fetch, socket, frame, worker, form, plugin or
 //! remote image. The page talks only through `window.sorite.post(text)`,
@@ -21,8 +22,12 @@ use crate::Limits;
 /// register the preview's scheme at all.
 pub const SCHEME: &str = "sorite-panel";
 
-/// The one address a panel is served at.
-pub const PAGE_URL: &str = "sorite-panel://panel/index.html";
+/// The one address an extension's panel is served at: its own origin
+/// (`sorite-panel://<extension id>`), so no two extensions' pages share
+/// one even in name. The id was checked by [`valid_extension`].
+pub fn page_url(extension: &str) -> String {
+    format!("{SCHEME}://{extension}/index.html")
+}
 
 /// A panel's content policy, sent as a response header and repeated at
 /// the top of the document (a page can add policies, which only narrow
@@ -90,10 +95,10 @@ pub fn from_page(body: &str) -> Option<String> {
     (body.len() <= Limits::MAX_FROM_PANEL).then(|| body.to_owned())
 }
 
-/// Whether a panel host may let the engine navigate to `url`: only the
-/// panel itself.
-pub fn navigation_allowed(url: &str) -> bool {
-    url == PAGE_URL || url == "about:blank"
+/// Whether `extension`'s panel host may let the engine navigate to
+/// `url`: only its panel itself.
+pub fn navigation_allowed(url: &str, extension: &str) -> bool {
+    url == page_url(extension) || url == "about:blank"
 }
 
 #[cfg(test)]
@@ -127,15 +132,17 @@ mod tests {
 
     #[test]
     fn only_the_panel_is_navigable_and_ids_are_plain() {
-        assert!(navigation_allowed(PAGE_URL));
+        assert_eq!(page_url("acme.one"), "sorite-panel://acme.one/index.html");
+        assert!(navigation_allowed(&page_url("acme.one"), "acme.one"));
         for url in [
             "sorite-preview://page/index.html",
             "file:///etc/passwd",
             "http://127.0.0.1/",
-            "sorite-panel://panel/other.html",
+            "sorite-panel://acme.one/other.html",
+            "sorite-panel://acme.two/index.html",
             "javascript:alert(1)",
         ] {
-            assert!(!navigation_allowed(url), "{url}");
+            assert!(!navigation_allowed(url, "acme.one"), "{url}");
         }
         assert!(valid_extension("acme.panels"));
         for bad in [

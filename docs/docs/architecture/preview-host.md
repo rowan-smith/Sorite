@@ -41,18 +41,19 @@ stateDiagram-v2
 
 ## The channel
 
-Crate `ide-preview-channel`: one JSON message per line on the host's stdin and stdout, version 1. The host greets first with its sandbox state; nothing is sent to a host that did not report `Enforced`.
+Crate `ide-preview-channel`: one JSON message per line on the host's stdin and stdout, version 2 (version 2 added the panel messages). The host greets first with its sandbox state; nothing is sent to a host that did not report `Enforced`.
 
 | Direction | Messages |
 |---|---|
 | Workbench → host | `Show` (page HTML, theme as data, block to reveal), `Reveal`, `Place` (parent window and rectangle), `Visible`, `Focus`, `Ping` |
 | Host → workbench | `Hello` (version, sandbox), `Ready`, `Clicked` (source block), `Link` (destination), `NoAnchor`, `FocusReturn`, `Pong` |
+| Panel hosts only | `Panel` (the extension's document) and `PanelMessage` both ways; see [Extension user interface](./extension-ui.md#web-panels) |
 
 Bounds, each with its overload behaviour:
 
 - **Size.** A page is at most 2 MiB (longer documents show their start, with a note), a line from the host 4 KiB, a link 2 KiB. A longer line is a violation.
 - **Rate.** At most 60 messages a second from the host, bursts of 120. Faster is a violation.
-- **Queue.** At most 7 messages wait for the host, one per kind; a newer one of the same kind replaces the older (latest page, latest place).
+- **Queue.** At most 9 messages wait for the host, one per kind; a newer one of the same kind replaces the older (latest page, latest place).
 - **Shape.** Unknown fields, kinds or versions, control characters and out-of-range placements or colours are violations. A violation ends the host and the tab says which rule was broken.
 
 ## The page
@@ -69,7 +70,9 @@ The keyboard stays with the workbench. The host's window does not take focus on 
 
 ## Markdown preview
 
-The Markdown preview is the first user. `Open Markdown Preview` opens it beside the document. The page follows the caret (the block under it is marked and revealed), a click in the page moves the caret to that block, and edits refresh the page after a 150 ms pause. The model (`ide_workbench::model::markdown_preview`) decides what to send and what each answer means; `markdown_preview_ui.rs` draws the frame with tokens and drives the host.
+The Markdown preview is the first user. The second is an extension's web panel: the same program started with `--panel <extension id>`, one process per extension, with its own scheme, content policy and data ([Extension user interface](./extension-ui.md#web-panels)).
+
+The Markdown preview `Open Markdown Preview` opens it beside the document. The page follows the caret (the block under it is marked and revealed), a click in the page moves the caret to that block, and edits refresh the page after a 150 ms pause. The model (`ide_workbench::model::markdown_preview`) decides what to send and what each answer means; `markdown_preview_ui.rs` draws the frame with tokens and drives the host.
 
 ## Per platform
 

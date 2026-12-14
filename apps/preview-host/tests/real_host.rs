@@ -266,7 +266,8 @@ var tries = [
   attempt("fetch-file", function () { return fetch("file:///etc/passwd"); }),
   attempt("fetch-local", function () { return fetch(base + "/fetch"); }),
   attempt("fetch-preview", function () { return fetch("sorite-preview://page/index.html"); }),
-  attempt("fetch-self", function () { return fetch("sorite-panel://panel/index.html"); }),
+  attempt("fetch-self", function () { return fetch(location.href); }),
+  attempt("fetch-other", function () { return fetch("sorite-panel://acme.one/index.html"); }),
   new Promise(function (res) {
     try { var x = new XMLHttpRequest(); x.open("GET", base + "/xhr");
       x.onload = function () { r.xhr = "reached"; res(); };
@@ -395,6 +396,7 @@ fn an_extension_panel_reaches_nothing_but_its_channel_and_keeps_its_data_to_itse
             "fetch-local",
             "fetch-preview",
             "fetch-self",
+            "fetch-other",
             "xhr",
             "ws",
             "worker",
