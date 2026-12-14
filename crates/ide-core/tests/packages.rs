@@ -594,3 +594,33 @@ fn runs_are_bounded_and_stop_when_trust_is_withdrawn() {
     f.ide.set_workspace_trust(false).unwrap();
     assert_eq!(finished(&mut f, run), PackageRunState::Cancelled);
 }
+
+#[test]
+fn commands_plan_for_each_project_and_cancel_runs() {
+    let mut f = fixture(true);
+    f.ide.execute_command("packages.restore", None).unwrap();
+    let plans = f.ide.package_plans();
+    assert_eq!(plans.len(), 1);
+    assert_eq!(plans[0].project, PROJECT);
+    assert!(f.ide.package_runs().is_empty(), "planning runs nothing");
+    // pkgx has no outdated report: the reason is the error.
+    let refused = f
+        .ide
+        .execute_command("packages.outdated", None)
+        .unwrap_err();
+    assert!(refused.contains("pkgx cannot do that"), "{refused}");
+    assert!(f.ide.execute_command("packages.cancel", None).is_err());
+    let plan = f
+        .ide
+        .plan_package_operation(
+            PROJECT,
+            PackageRequest::Remove {
+                name: "slow".into(),
+                member: None,
+            },
+        )
+        .unwrap();
+    let run = f.ide.run_package_operation(plan.id, ALL).unwrap();
+    f.ide.execute_command("packages.cancel", None).unwrap();
+    assert_eq!(finished(&mut f, run), PackageRunState::Cancelled);
+}

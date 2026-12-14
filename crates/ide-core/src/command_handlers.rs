@@ -8,6 +8,7 @@ use crate::Ide;
 use crate::commands::{NativeCall, NativeFn, NativeHandler, ids};
 use crate::documents::DocumentId;
 use crate::semantics;
+use ide_languages::packages::PackageRequest;
 use ide_languages::testing::TestSelection;
 
 /// (id, owning subsystem, handler).
@@ -159,6 +160,30 @@ const NATIVE: &[(&str, &str, NativeFn)] = &[
     }),
     (ids::DEPENDENCIES_COUNTERPART, "dependencies", |ide, c| {
         ide.go_to_dependency_counterpart(need(c)?)
+    }),
+    (ids::PACKAGES_OUTDATED, "dependencies", |ide, _| {
+        plan_for_each_project(ide, PackageRequest::Outdated)
+    }),
+    (ids::PACKAGES_AUDIT, "dependencies", |ide, _| {
+        plan_for_each_project(ide, PackageRequest::Audit)
+    }),
+    (ids::PACKAGES_RESTORE, "dependencies", |ide, _| {
+        plan_for_each_project(ide, PackageRequest::Restore)
+    }),
+    (ids::PACKAGES_CANCEL, "dependencies", |ide, _| {
+        let running: Vec<u64> = ide
+            .package_runs()
+            .into_iter()
+            .filter(|r| r.state == crate::package_ops::PackageRunState::Running)
+            .map(|r| r.id)
+            .collect();
+        if running.is_empty() {
+            return Err("no package operation is running".into());
+        }
+        for run in running {
+            ide.cancel_package_operation(run);
+        }
+        Ok(())
     }),
     (ids::TEST_RUN_AT_CURSOR, "test_explorer", |ide, c| {
         let (project, item) = test_at_cursor(ide, need(c)?)?;
@@ -355,6 +380,26 @@ fn each_dependency_project(
     }
     for project in projects {
         step(ide, &project)?;
+    }
+    Ok(())
+}
+
+/// Plan `request` for every project with a dependencies provider. The
+/// plans wait for the person's review and consent; a project whose
+/// ecosystem has no tool for it is skipped, and when none has one the
+/// reasons are the error.
+fn plan_for_each_project(ide: &mut Ide, request: PackageRequest) -> Result<(), String> {
+    let mut planned = 0;
+    let mut refused = Vec::new();
+    each_dependency_project(ide, |ide, project| {
+        match ide.plan_package_operation(project, request.clone()) {
+            Ok(_) => planned += 1,
+            Err(why) => refused.push(why),
+        }
+        Ok(())
+    })?;
+    if planned == 0 {
+        return Err(refused.join("; "));
     }
     Ok(())
 }

@@ -168,6 +168,25 @@ pub mod ids {
     pub const DEPENDENCIES_CANCEL: &str = "dependencies.cancel";
     /// From a dependency in a manifest to its lockfile entry, and back.
     pub const DEPENDENCIES_COUNTERPART: &str = "dependencies.goToCounterpart";
+    /// Search the project's registry (Phase 3 029; a frontend asks for
+    /// the words and shows the plan for consent).
+    pub const PACKAGES_SEARCH: &str = "packages.search";
+    /// Add a package (a frontend asks for the project, name, version and
+    /// kind; the change comes back as a proposal to review).
+    pub const PACKAGES_ADD: &str = "packages.add";
+    /// Update the selected dependency (a frontend picks it and the version).
+    pub const PACKAGES_UPDATE: &str = "packages.update";
+    /// Remove the selected dependency (a frontend picks it).
+    pub const PACKAGES_REMOVE: &str = "packages.remove";
+    /// Plan an outdated report for each project; runs nothing until the
+    /// person consents.
+    pub const PACKAGES_OUTDATED: &str = "packages.outdated";
+    /// Plan a vulnerability audit for each project.
+    pub const PACKAGES_AUDIT: &str = "packages.audit";
+    /// Plan a restore for each project.
+    pub const PACKAGES_RESTORE: &str = "packages.restore";
+    /// Stop running package operations.
+    pub const PACKAGES_CANCEL: &str = "packages.cancel";
 }
 
 /// Who registered a command.
@@ -444,7 +463,7 @@ fn builtin_category(id: &str) -> &'static str {
         "extensions" => "Extensions",
         "artifact" => "View",
         "test" => "Run",
-        "dependencies" => "Workspace",
+        "dependencies" | "packages" => "Workspace",
         _ => "Other",
     }
 }
@@ -526,6 +545,16 @@ fn builtin_meta(id: &str) -> CommandMeta {
         // Reading manifests and lockfiles runs nothing.
         ids::DEPENDENCIES_REFRESH,
         ids::DEPENDENCIES_CANCEL,
+        // Package commands only plan (or cancel); running a plan needs
+        // trust and the person's consent, checked when it runs.
+        ids::PACKAGES_SEARCH,
+        ids::PACKAGES_ADD,
+        ids::PACKAGES_UPDATE,
+        ids::PACKAGES_REMOVE,
+        ids::PACKAGES_OUTDATED,
+        ids::PACKAGES_AUDIT,
+        ids::PACKAGES_RESTORE,
+        ids::PACKAGES_CANCEL,
         // Servers only run in trusted folders; restarting elsewhere is a
         // harmless no-op, so it needs no trust of its own.
         ids::RESTART_SERVERS,
@@ -673,7 +702,15 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::DEPENDENCIES_REFRESH
         | ids::DEPENDENCIES_RESOLVE
         | ids::DEPENDENCIES_CANCEL
-        | ids::DEPENDENCIES_COUNTERPART => vec!["sorite.language.dependencies"],
+        | ids::DEPENDENCIES_COUNTERPART
+        | ids::PACKAGES_SEARCH
+        | ids::PACKAGES_ADD
+        | ids::PACKAGES_UPDATE
+        | ids::PACKAGES_REMOVE
+        | ids::PACKAGES_OUTDATED
+        | ids::PACKAGES_AUDIT
+        | ids::PACKAGES_RESTORE
+        | ids::PACKAGES_CANCEL => vec!["sorite.language.dependencies"],
         ids::GOTO_DEFINITION
         | ids::FIND_REFERENCES
         | ids::GOTO_IMPLEMENTATIONS
@@ -817,6 +854,14 @@ impl CommandRegistry {
                 ids::DEPENDENCIES_COUNTERPART,
                 "Go to Lockfile Entry or Manifest",
             ),
+            (ids::PACKAGES_SEARCH, "Search Packages…"),
+            (ids::PACKAGES_ADD, "Add Package…"),
+            (ids::PACKAGES_UPDATE, "Update Package…"),
+            (ids::PACKAGES_REMOVE, "Remove Package…"),
+            (ids::PACKAGES_OUTDATED, "Check for Outdated Packages"),
+            (ids::PACKAGES_AUDIT, "Audit Packages for Vulnerabilities"),
+            (ids::PACKAGES_RESTORE, "Restore Packages"),
+            (ids::PACKAGES_CANCEL, "Cancel Package Operations"),
             (ids::FOCUS_EDITOR, "Focus Editor"),
             (ids::EXPLAIN_SELECTION, "AI: Explain Selection"),
             (ids::AI_CHAT, "AI: Toggle Chat"),

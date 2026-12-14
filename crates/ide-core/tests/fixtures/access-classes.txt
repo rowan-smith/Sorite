@@ -76,6 +76,14 @@ command language.showIncomingCalls Command
 command language.showOutgoingCalls Command
 command language.showSubtypes Command
 command language.showSupertypes Command
+command packages.add Command
+command packages.audit Command
+command packages.cancel Command
+command packages.outdated Command
+command packages.remove Command
+command packages.restore Command
+command packages.search Command
+command packages.update Command
 command run.debug Command
 command run.editConfigurations Command
 command run.rerun Command
