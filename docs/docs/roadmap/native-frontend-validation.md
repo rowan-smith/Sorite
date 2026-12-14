@@ -2088,7 +2088,7 @@ The native workbench's AI: a registered tool window on the right bar with Chat a
 
 ## NF-021: Preview host and Markdown preview {#nf-021-preview-host}
 
-The native workbench's first web content: the Markdown preview, shown by an isolated preview host (`axiom-preview-host`) that owns one WebKitGTK view, talks to the workbench over a typed, bounded channel, and is ended when its tab closes. Design: [preview host](../architecture/preview-host.md) and the proposed [ADR 0083](../adr/0083-preview-host-arrangement-per-platform.md) (arrangement per platform).
+The native workbench's first web content: the Markdown preview, shown by an isolated preview host (`axiom-preview-host`) that owns one WebKitGTK view, talks to the workbench over a typed, bounded channel, and is ended when its tab closes. Design: [preview host](../architecture/preview-host.md) and the proposed [ADR 0084](../adr/0084-preview-host-arrangement-per-platform.md) (arrangement per platform).
 
 **Commits** (`nf(021)`): 8e06f39 channel, host and model; 3633de3 preview tab; 3ba0f38 window tests with a fake host; a6229b2 CI job and real host test; 83f3e4d reclamation workload and the `XAUTHORITY` fix; and the close-out. Owner fixes on this branch during the package: c3c51c3 (X11 handles gated to Linux, formatting) and 007ea5a (one shared sandbox preflight for both hosts).
 
@@ -2103,7 +2103,7 @@ The native workbench's first web content: the Markdown preview, shown by an isol
 
 **Decisions.**
 
-- Linux X11 embeds the host's window by reparenting; Wayland uses the host's own window (fallback); Windows and macOS refuse with a reason until measured there (ADR 0083, proposed).
+- Linux X11 embeds the host's window by reparenting; Wayland uses the host's own window (fallback); Windows and macOS refuse with a reason until measured there (ADR 0084, proposed).
 - The host is a separate package so WebKitGTK never links into `axiom`; it reuses the WebView candidate's sandbox preflight and vendored Wry.
 - The keyboard stays with the workbench: on X11 the embedded window gets no key events until the workbench hands focus over, because X11 sends keys to the window under the pointer.
 - The preview hides under dialogs, popups and the palette (it is never focusable under a confirmation) and shrinks above transient notifications.
@@ -2114,7 +2114,7 @@ The native workbench's first web content: the Markdown preview, shown by an isol
 
 | Requirement | Evidence |
 |---|---|
-| `PreviewHost` interface with the per-platform arrangements | `preview_host.rs`; host `place` (X11 embed, else own window); refusal outside Linux; ADR 0083 |
+| `PreviewHost` interface with the per-platform arrangements | `preview_host.rs`; host `place` (X11 embed, else own window); refusal outside Linux; ADR 0084 |
 | Created on first show, ended on close or hidden timeout, never warm | `a_markdown_preview_opens_beside_its_document_and_its_host_lives_only_with_it`, `a_hidden_preview_is_hidden_then_ended_and_comes_back_when_shown` |
 | Crash and hang detection with reload | `a_crashed_hung_or_rule_breaking_host_is_ended_and_reloads` (crash, hang, oversize, flood, wrong version; every frame under 500 ms) |
 | Typed, versioned, bounded channel; host ended on violation | channel tests `the_host_may_say_only_what_is_listed_within_its_limits`, `the_rate_limit_allows_a_burst_then_the_average`, `a_slow_host_gets_only_the_latest_of_each_kind`, `lines_are_read_within_their_limit`, `the_first_message_is_a_greeting_of_this_version`; the window test above |

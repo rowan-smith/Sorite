@@ -1,4 +1,4 @@
-# 0083: Preview host arrangement per platform
+# 0084: Preview host arrangement per platform
 
 - Status: Proposed (2026-12-14), implemented in NF-021, for the owner's review at checkpoint C (NF-026).
 - Date: 2026-12-14

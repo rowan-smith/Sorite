@@ -4,7 +4,7 @@ title: Preview host
 
 # Preview host
 
-The native workbench draws no web content itself. Content that needs a browser engine, starting with the Markdown preview, is shown by a **preview host**: a separate Sorite process (`axiom-preview-host`) that owns one WebView, talks to the workbench over a small typed channel, and is ended when its tab closes. Design: [ADR 0044 §5](../adr/0044-native-workbench-and-editor.md#5-webviews-on-demand) and, per platform, [ADR 0083](../adr/0083-preview-host-arrangement-per-platform.md) (proposed).
+The native workbench draws no web content itself. Content that needs a browser engine, starting with the Markdown preview, is shown by a **preview host**: a separate Sorite process (`axiom-preview-host`) that owns one WebView, talks to the workbench over a small typed channel, and is ended when its tab closes. Design: [ADR 0044 §5](../adr/0044-native-workbench-and-editor.md#5-webviews-on-demand) and, per platform, [ADR 0084](../adr/0084-preview-host-arrangement-per-platform.md) (proposed).
 
 ## Four different things
 
@@ -79,4 +79,4 @@ The Markdown preview is the first user. `Open Markdown Preview` opens it beside 
 | Linux, Wayland | Isolated host, its own window beside the workbench | Built, not exercised |
 | Windows, macOS | None yet: the host refuses with a reason | Unavailable until built and measured |
 
-Measurements and the reasons are in [ADR 0083](../adr/0083-preview-host-arrangement-per-platform.md) and the [NF-021 ledger](../roadmap/native-frontend-validation.md#nf-021-preview-host).
+Measurements and the reasons are in [ADR 0084](../adr/0084-preview-host-arrangement-per-platform.md) and the [NF-021 ledger](../roadmap/native-frontend-validation.md#nf-021-preview-host).
