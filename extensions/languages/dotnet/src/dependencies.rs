@@ -15,6 +15,7 @@ use ide_language_api::dependencies::{
     DependencyFile, DependencyGraph, DependencyKind, DependencySource, Facts, FileRole,
     GraphBuilder, Location, Origin, PackageInfo, ResolveCommand, ResolvedOutput,
 };
+use ide_language_api::packages::{PackageAnswer, PackageOutput, PackagePlan, PackageRequest};
 use ide_language_api::prelude::{
     Invocation, LanguageProvider, ProjectDescriptor, ProviderError, ProviderId, ProviderRole,
     WorkspaceSnapshot,
@@ -65,25 +66,21 @@ impl LanguageProvider for NuGetDependencies {
         project: &ProjectDescriptor,
         _folder: &Path,
     ) -> Result<ResolveCommand, ProviderError> {
-        // The solution (or the one project) of the folder: `dotnet list`
-        // refuses a folder holding several.
-        let mut entries: Vec<String> = std::fs::read_dir(&project.root)
-            .map(|d| {
-                d.flatten()
-                    .filter_map(|e| e.file_name().into_string().ok())
-                    .collect()
-            })
-            .unwrap_or_default();
-        entries.sort();
-        let lower = |s: &String| s.to_ascii_lowercase();
-        let target = entries
-            .iter()
-            .find(|e| lower(e).ends_with(".sln") || lower(e).ends_with(".slnx"))
-            .or_else(|| entries.iter().find(|e| lower(e).ends_with(".csproj")))
-            .cloned();
+        let target = list_target(&project.root);
         let mut args = vec!["list".to_owned()];
         args.extend(target);
-        args.extend(["package", "--include-transitive", "--format", "json"].map(String::from));
+        // Since the .NET 10 SDK, `dotnet list package` restores first (running
+        // MSBuild) unless told not to; listing must never restore.
+        args.extend(
+            [
+                "package",
+                "--include-transitive",
+                "--no-restore",
+                "--format",
+                "json",
+            ]
+            .map(String::from),
+        );
         Ok(ResolveCommand {
             invocation: Invocation {
                 program: PathBuf::from("dotnet"),
@@ -92,7 +89,7 @@ impl LanguageProvider for NuGetDependencies {
                 env: dotnet_env(),
             },
             output_file: None,
-            requires: "the .NET SDK and a restore of the projects (run the restore task first); listing never restores"
+            requires: "the .NET SDK 10 or newer (--no-restore) and a restore of the projects (run the restore task first); listing never restores"
                 .into(),
         })
     }
@@ -102,6 +99,23 @@ impl LanguageProvider for NuGetDependencies {
         output: &ResolvedOutput<'_>,
     ) -> Result<DependencyGraph, ProviderError> {
         resolved(output.text, output.files)
+    }
+    fn plan_package(
+        &self,
+        project: &ProjectDescriptor,
+        request: &PackageRequest,
+        files: &[DependencySource<'_>],
+        _folder: &Path,
+    ) -> Result<PackagePlan, ProviderError> {
+        crate::packages::plan(list_target(&project.root), request, files)
+    }
+    fn read_package_output(
+        &self,
+        _project: &ProjectDescriptor,
+        request: &PackageRequest,
+        output: &PackageOutput<'_>,
+    ) -> Result<PackageAnswer, ProviderError> {
+        crate::packages::read(request, output)
     }
 }
 
@@ -117,6 +131,25 @@ fn stem(rel: &str) -> &str {
 /// The project's `.csproj` files (its targets), each one's
 /// `packages.lock.json`, and the `Directory.Packages.props` files above
 /// them.
+/// The solution (or the one project) of the folder, by file name:
+/// `dotnet list` and `dotnet restore` refuse a folder holding several.
+pub(crate) fn list_target(root: &Path) -> Option<String> {
+    let mut entries: Vec<String> = std::fs::read_dir(root)
+        .map(|d| {
+            d.flatten()
+                .filter_map(|e| e.file_name().into_string().ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    entries.sort();
+    let lower = |s: &String| s.to_ascii_lowercase();
+    entries
+        .iter()
+        .find(|e| lower(e).ends_with(".sln") || lower(e).ends_with(".slnx"))
+        .or_else(|| entries.iter().find(|e| lower(e).ends_with(".csproj")))
+        .cloned()
+}
+
 pub(crate) fn files(
     project: &ProjectDescriptor,
     snapshot: &WorkspaceSnapshot,

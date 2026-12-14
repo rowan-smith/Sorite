@@ -527,3 +527,63 @@ fn requirements_are_edited_as_text_and_audited_by_pip_audit() {
     };
     assert!(versions.contains(&"2.7".to_owned()), "{versions:?}");
 }
+
+const CSPROJ: &str = r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Newtonsoft.Json" Version="12.0.1" />
+  </ItemGroup>
+</Project>
+"#;
+
+#[test]
+#[ignore = "real tool: the .NET SDK and nuget.org"]
+fn nuget_changes_edit_the_project_file_and_audits_read_the_restore() {
+    if !have("dotnet", &["--version"]) {
+        return;
+    }
+    let mut f = Fixture::new(&[("lib.csproj", CSPROJ), ("Class1.cs", "")], &[]);
+    // Before a restore the report cannot be produced: unavailable.
+    let PackageRunState::Failed(why) = f.run(PackageRequest::Audit, ALL) else {
+        panic!("unavailable")
+    };
+    assert!(why.contains("the audit is unavailable"), "{why}");
+
+    let project = f.read("lib.csproj");
+    let state = f.run(add("Humanizer.Core", Some("2.14.1")), ALL);
+    assert_eq!(f.proposed(state), ["lib.csproj"]);
+    assert_eq!(f.read("lib.csproj"), project);
+
+    assert_eq!(f.run(PackageRequest::Restore, ALL), PackageRunState::Done);
+    let PackageRunState::Answered(PackageAnswer::Audit(report)) = f.run(PackageRequest::Audit, ALL)
+    else {
+        panic!("an audit")
+    };
+    assert!(
+        report
+            .findings
+            .iter()
+            .any(|a| a.package == "Newtonsoft.Json" && a.id.starts_with("GHSA-")),
+        "{report:?}"
+    );
+    let PackageRunState::Answered(PackageAnswer::Outdated(outdated)) =
+        f.run(PackageRequest::Outdated, ALL)
+    else {
+        panic!("outdated")
+    };
+    assert!(
+        outdated.iter().any(|p| p.name == "Newtonsoft.Json"),
+        "{outdated:?}"
+    );
+    let PackageRunState::Answered(PackageAnswer::Versions(versions)) = f.run(
+        PackageRequest::Versions {
+            name: "Newtonsoft.Json".into(),
+        },
+        ALL,
+    ) else {
+        panic!("versions")
+    };
+    assert!(versions.contains(&"12.0.1".to_owned()), "{versions:?}");
+}
