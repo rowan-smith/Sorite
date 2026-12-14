@@ -1,0 +1,739 @@
+//! Package operations (Phase 3 029, proposed ADR 0086).
+//!
+//! Search, version lists, outdated packages, audits, adds, updates,
+//! removals and restores, through each ecosystem's own package manager.
+//! The language provider plans ([`LanguageProvider::plan_package`]); this
+//! module decides and runs:
+//!
+//! - **Plan first.** [`Ide::plan_package_operation`] asks the provider and
+//!   keeps the plan for review: its commands, the files it edits itself,
+//!   whether it reaches the network, and what project or package code it
+//!   may run. Nothing runs.
+//! - **Consent and trust.** [`Ide::run_package_operation`] runs a reviewed
+//!   plan only in a trusted folder, and only with the person's consent to
+//!   the network and to the code it may run, when the plan says it needs
+//!   them.
+//! - **Changes are previewed, never made directly.** An add, update or
+//!   remove runs on a bounded copy of the project; the difference in its
+//!   files becomes an [`EditProposal`] the person reviews and applies like
+//!   any other change (it then opens as unsaved edits). Restores run in
+//!   place: they change installed packages, not files.
+//! - **Queries** (search, versions, outdated, audit) run in the project and
+//!   their output is read by the provider. An audit that could not run
+//!   fails with the reason; it never reads as "no advisories".
+//! - Output is redacted and bounded, kept with the run, and not shared with
+//!   AI features.
+
+use std::collections::{BTreeSet, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, TryRecvError};
+use std::time::Duration;
+
+use ide_languages::dependencies::DependencySource;
+use ide_languages::packages::{PackageAnswer, PackageOutput, PackagePlan, PackageRequest, Preview};
+use ide_languages::provider::{CancelToken, LanguageProvider, ProjectDescriptor};
+
+use crate::dependencies::{ToolError, ToolRun, run_tool};
+use crate::session::Ide;
+use crate::transaction::{ChangeTarget, EditProposal, FileChange, ProposalSource, TextChange};
+
+/// How long one command of an operation may run.
+pub const OPERATION_TIME: Duration = Duration::from_secs(600);
+/// Output read from one command.
+pub const MAX_OPERATION_OUTPUT: usize = 16 * 1024 * 1024;
+/// Output lines kept with a run.
+pub const MAX_OUTPUT_LINES: usize = 200;
+/// Runs kept (finished ones are dropped oldest first).
+pub const MAX_RUNS: usize = 8;
+/// Plans waiting for review.
+pub const MAX_PLANS: usize = 16;
+/// Files and bytes copied to preview a change.
+pub const MAX_COPY_FILES: usize = 20_000;
+pub const MAX_COPY_BYTES: u64 = 512 * 1024 * 1024;
+/// Largest file compared after a change.
+const MAX_COMPARED: u64 = 32 * 1024 * 1024;
+/// Folders never copied: build output, installed packages, version control.
+const SKIPPED: &[&str] = &[
+    ".git",
+    ".hg",
+    ".svn",
+    "target",
+    "node_modules",
+    ".venv",
+    "venv",
+    "__pycache__",
+    "build",
+    "obj",
+    "bin",
+    ".gradle",
+    "dist",
+    "out",
+    "vcpkg_installed",
+    ".pnpm-store",
+    ".yarn/cache",
+];
+
+/// A plan waiting for the person, as [`Ide::plan_package_operation`]
+/// returns it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackagePlanView {
+    pub id: u64,
+    pub project: String,
+    pub request: PackageRequest,
+    pub label: String,
+    /// The commands, as text.
+    pub commands: Vec<String>,
+    /// Files the provider edits itself (relative to the project root).
+    pub edits: Vec<String>,
+    pub network: bool,
+    pub hooks: Option<String>,
+    pub preview: Preview,
+    pub requires: String,
+    pub notes: Vec<String>,
+}
+
+/// What the person allowed for one run.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PackageConsent {
+    /// The commands may reach registries.
+    pub network: bool,
+    /// The commands may run project or package code (lifecycle scripts,
+    /// build scripts, recipes).
+    pub code: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PackageRunState {
+    Running,
+    /// A query's answer.
+    Answered(PackageAnswer),
+    /// A change to review: apply it with [`Ide::apply_reviewed`] (or with
+    /// its file operations, [`Ide::apply_reviewed_with_resources`]).
+    Proposed(Box<EditProposal>),
+    /// The change left every file as it was.
+    Unchanged,
+    /// A restore finished.
+    Done,
+    Failed(String),
+    Cancelled,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackageRun {
+    pub id: u64,
+    pub project: String,
+    pub label: String,
+    pub request: PackageRequest,
+    pub state: PackageRunState,
+    /// Redacted, last [`MAX_OUTPUT_LINES`].
+    pub output: Vec<String>,
+    pub notes: Vec<String>,
+}
+
+struct StoredPlan {
+    view: PackagePlanView,
+    plan: PackagePlan,
+    descriptor: ProjectDescriptor,
+    provider: Arc<dyn LanguageProvider>,
+    folder: tempfile::TempDir,
+}
+
+struct RunEntry {
+    run: PackageRun,
+    rx: Option<Receiver<Outcome>>,
+    cancel: CancelToken,
+    _folder: Option<tempfile::TempDir>,
+}
+
+/// A file a change touches, read on the worker.
+struct Changed {
+    path: PathBuf,
+    /// The original text and its version on disk; `None` for a new file.
+    before: Option<(String, crate::fsio::Fingerprint)>,
+    /// `None`: the change deletes it.
+    after: Option<String>,
+}
+
+enum Result_ {
+    Answer(PackageAnswer),
+    Changes(Vec<Changed>),
+    Done,
+}
+
+struct Outcome {
+    result: Result<Result_, String>,
+    output: Vec<String>,
+}
+
+/// Package operations: state of the dependencies subsystem.
+#[derive(Default)]
+pub(crate) struct PackageOps {
+    plans: VecDeque<StoredPlan>,
+    runs: VecDeque<RunEntry>,
+    next: u64,
+}
+
+impl std::fmt::Debug for PackageOps {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PackageOps")
+            .field("plans", &self.plans.len())
+            .field("runs", &self.runs.len())
+            .finish()
+    }
+}
+
+impl PackageOps {
+    fn id(&mut self) -> u64 {
+        self.next += 1;
+        self.next
+    }
+
+    /// Take finished runs' results. Returns whether anything changed.
+    pub(crate) fn poll(&mut self) -> bool {
+        let mut changed = false;
+        for entry in &mut self.runs {
+            let Some(rx) = &entry.rx else { continue };
+            let outcome = match rx.try_recv() {
+                Ok(outcome) => outcome,
+                Err(TryRecvError::Empty) => continue,
+                Err(TryRecvError::Disconnected) => Outcome {
+                    result: Err("the worker stopped".into()),
+                    output: Vec::new(),
+                },
+            };
+            entry.rx = None;
+            entry._folder = None;
+            entry.run.output = outcome.output;
+            entry.run.state =
+                if entry.cancel.is_cancelled() {
+                    PackageRunState::Cancelled
+                } else {
+                    match outcome.result {
+                        Ok(Result_::Answer(answer)) => PackageRunState::Answered(answer.bounded()),
+                        Ok(Result_::Done) => PackageRunState::Done,
+                        Ok(Result_::Changes(changes)) if changes.is_empty() => {
+                            PackageRunState::Unchanged
+                        }
+                        Ok(Result_::Changes(changes)) => PackageRunState::Proposed(Box::new(
+                            proposal(&entry.run.label, &entry.run.notes, changes),
+                        )),
+                        Err(why) if why == "cancelled" => PackageRunState::Cancelled,
+                        Err(why) => PackageRunState::Failed(why),
+                    }
+                };
+            changed = true;
+        }
+        changed
+    }
+
+    /// Stop every run (trust taken away, shutdown). Returns whether any
+    /// was running.
+    pub(crate) fn cancel_all(&mut self, mut stop: impl FnMut(&str) -> bool) -> bool {
+        let mut any = false;
+        for entry in &self.runs {
+            if entry.rx.is_some() && stop(&entry.run.project) {
+                entry.cancel.cancel();
+                any = true;
+            }
+        }
+        any
+    }
+}
+
+/// The reviewed change: each file replaced whole, against the text and
+/// version the preview read; new files created; deleted files as file
+/// operations.
+fn proposal(label: &str, notes: &[String], changes: Vec<Changed>) -> EditProposal {
+    let mut files = Vec::new();
+    let mut resources = Vec::new();
+    for c in changes {
+        match (c.before, c.after) {
+            (Some((before, version)), Some(after)) => files.push(FileChange {
+                target: ChangeTarget::File {
+                    path: c.path,
+                    version: Some(version),
+                },
+                edits: vec![TextChange::chars(0..before.chars().count(), after).expecting(before)],
+            }),
+            (None, Some(after)) => files.push(FileChange {
+                target: ChangeTarget::NewFile { path: c.path },
+                edits: vec![TextChange::chars(0..0, after)],
+            }),
+            (Some(_), None) => resources.push(crate::resources::ResourceOp::Delete {
+                path: c.path,
+                discard_unsaved: false,
+            }),
+            (None, None) => {}
+        }
+    }
+    EditProposal {
+        title: label.to_owned(),
+        source: ProposalSource::User,
+        explanation: "The package manager made this change in a copy of the project; nothing in the project has changed yet.".into(),
+        evidence: notes.to_vec(),
+        changes: files,
+        resources,
+    }
+}
+
+impl Ide {
+    /// What `request` would do in `project`: the provider's plan, kept for
+    /// review. Runs nothing.
+    pub fn plan_package_operation(
+        &mut self,
+        project: &str,
+        request: PackageRequest,
+    ) -> Result<PackagePlanView, String> {
+        let (descriptor, provider) = self.dependency_provider(project)?;
+        let folder = tempfile::Builder::new()
+            .prefix("sorite-packages-")
+            .tempdir()
+            .map_err(|e| format!("could not make a temporary folder: {e}"))?;
+        let texts = crate::dependencies::project_sources(
+            &descriptor,
+            provider.as_ref(),
+            &self.snapshot_limits,
+        );
+        let sources: Vec<DependencySource<'_>> = texts
+            .iter()
+            .map(|(f, t)| DependencySource {
+                path: &f.path,
+                role: f.role,
+                text: t,
+            })
+            .collect();
+        let plan = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            provider.plan_package(&descriptor, &request, &sources, folder.path())
+        }))
+        .map_err(|_| "the dependencies provider panicked".to_string())?
+        .map_err(|e| e.to_string())?;
+        plan.check()?;
+        if request.changes_project() && plan.preview != Preview::Files {
+            return Err("the provider cannot preview this change, so it is not offered".into());
+        }
+        let ops = self.package_ops();
+        let id = ops.id();
+        let view = PackagePlanView {
+            id,
+            project: project.to_owned(),
+            label: plan.label.clone(),
+            commands: plan
+                .steps
+                .iter()
+                .map(|s| {
+                    let mut words = vec![s.program.display().to_string()];
+                    words.extend(s.args.iter().cloned());
+                    ide_process::redact(&words.join(" "))
+                })
+                .collect(),
+            edits: plan.edits.iter().map(|e| e.path.clone()).collect(),
+            network: plan.network,
+            hooks: plan.hooks.clone(),
+            preview: plan.preview.clone(),
+            requires: plan.requires.clone(),
+            notes: plan.notes.clone(),
+            request,
+        };
+        if ops.plans.len() >= MAX_PLANS {
+            ops.plans.pop_front();
+        }
+        ops.plans.push_back(StoredPlan {
+            view: view.clone(),
+            plan,
+            descriptor,
+            provider,
+            folder,
+        });
+        Ok(view)
+    }
+
+    /// Run the reviewed plan `plan` with `consent`. Needs a trusted folder,
+    /// and consent to the network and to project or package code when the
+    /// plan says it needs them.
+    pub fn run_package_operation(
+        &mut self,
+        plan: u64,
+        consent: PackageConsent,
+    ) -> Result<u64, String> {
+        let index = self
+            .package_ops()
+            .plans
+            .iter()
+            .position(|p| p.view.id == plan)
+            .ok_or("review the operation again")?;
+        {
+            let stored = &self.package_ops().plans[index];
+            let root = stored.descriptor.root.clone();
+            let label = stored.view.label.clone();
+            let network = stored.plan.network;
+            let hooks = stored.plan.hooks.clone();
+            let cx = self.parts(std::time::Instant::now()).cx;
+            if !cx.may_execute_in(&root) {
+                return Err(format!(
+                    "{label} runs the project's package manager: trust the folder first"
+                ));
+            }
+            if network && !consent.network {
+                return Err(format!("{label} reaches the network: allow it to run"));
+            }
+            if let Some(code) = hooks
+                && !consent.code
+            {
+                return Err(format!("{label} may run code ({code}): allow it to run"));
+            }
+        }
+        let stored = self.package_ops().plans.remove(index).expect("found above");
+        let project = stored.view.project.clone();
+        if self
+            .package_ops()
+            .runs
+            .iter()
+            .any(|r| r.rx.is_some() && r.run.project == project && r.run.request.changes_project())
+            && stored.view.request.changes_project()
+        {
+            return Err("another change to this project's packages is running".into());
+        }
+        let environment = self.task_environment(Some(&stored.descriptor));
+        let limits = self.snapshot_limits.clone();
+        let cancel = CancelToken::new();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let waker = Arc::clone(&self.waker);
+        let supervisor = self.dependency_supervisor();
+        let job = OperationJob {
+            plan: stored.plan,
+            request: stored.view.request.clone(),
+            descriptor: stored.descriptor,
+            provider: stored.provider,
+            folder: stored.folder.path().to_path_buf(),
+            path: environment.path,
+            homes: environment.homes,
+            limits,
+            cancel: cancel.clone(),
+            supervisor,
+        };
+        std::thread::Builder::new()
+            .name("package-operation".into())
+            .spawn(move || {
+                let _ = tx.send(job.run());
+                waker();
+            })
+            .map_err(|e| format!("could not start: {e}"))?;
+        let ops = self.package_ops();
+        let id = ops.id();
+        while ops.runs.len() >= MAX_RUNS {
+            match ops.runs.iter().position(|r| r.rx.is_none()) {
+                Some(i) => {
+                    ops.runs.remove(i);
+                }
+                None => break,
+            }
+        }
+        ops.runs.push_back(RunEntry {
+            run: PackageRun {
+                id,
+                project,
+                label: stored.view.label,
+                request: stored.view.request,
+                state: PackageRunState::Running,
+                output: Vec::new(),
+                notes: stored.view.notes,
+            },
+            rx: Some(rx),
+            cancel,
+            _folder: Some(stored.folder),
+        });
+        self.mark_dependencies();
+        Ok(id)
+    }
+
+    /// Plans waiting for review.
+    pub fn package_plans(&mut self) -> Vec<PackagePlanView> {
+        self.package_ops()
+            .plans
+            .iter()
+            .map(|p| p.view.clone())
+            .collect()
+    }
+
+    /// Forget a plan the person declined.
+    pub fn discard_package_plan(&mut self, plan: u64) {
+        self.package_ops().plans.retain(|p| p.view.id != plan);
+    }
+
+    /// Recent runs, oldest first.
+    pub fn package_runs(&mut self) -> Vec<PackageRun> {
+        self.package_ops()
+            .runs
+            .iter()
+            .map(|r| r.run.clone())
+            .collect()
+    }
+
+    pub fn cancel_package_operation(&mut self, run: u64) {
+        if let Some(r) = self.package_ops().runs.iter().find(|r| r.run.id == run) {
+            r.cancel.cancel();
+        }
+    }
+}
+
+struct OperationJob {
+    plan: PackagePlan,
+    request: PackageRequest,
+    descriptor: ProjectDescriptor,
+    provider: Arc<dyn LanguageProvider>,
+    folder: PathBuf,
+    path: Vec<PathBuf>,
+    homes: Vec<(String, PathBuf)>,
+    limits: ide_languages::provider::SnapshotLimits,
+    cancel: CancelToken,
+    supervisor: ide_process::Supervisor,
+}
+
+impl OperationJob {
+    fn run(self) -> Outcome {
+        let mut output = Vec::new();
+        let result = self.run_into(&mut output);
+        if output.len() > MAX_OUTPUT_LINES {
+            output.drain(..output.len() - MAX_OUTPUT_LINES);
+        }
+        Outcome { result, output }
+    }
+
+    fn run_into(&self, output: &mut Vec<String>) -> Result<Result_, String> {
+        let root = &self.descriptor.root;
+        let changes = self.request.changes_project();
+        let copy = if changes {
+            let dir = self.folder.join("project");
+            let copied = copy_project(root, &dir, &self.cancel)?;
+            Some((dir, copied))
+        } else {
+            None
+        };
+        let base = copy.as_ref().map_or(root.as_path(), |(d, _)| d.as_path());
+        for edit in &self.plan.edits {
+            let path = base.join(&edit.path);
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            std::fs::write(&path, &edit.text)
+                .map_err(|e| format!("could not write {}: {e}", edit.path))?;
+        }
+        let mut last = None;
+        for (i, step) in self.plan.steps.iter().enumerate() {
+            if self.cancel.is_cancelled() {
+                return Err("cancelled".into());
+            }
+            let report = run_tool(&ToolRun {
+                invocation: step,
+                root,
+                cwd_base: base,
+                path: &self.path,
+                homes: &self.homes,
+                supervisor: &self.supervisor,
+                cancel: &self.cancel,
+                owner: format!("packages:{}", self.provider.id()),
+                deadline: OPERATION_TIME,
+                limit: MAX_OPERATION_OUTPUT,
+                stderr_lines: 40,
+            })
+            .map_err(|e| match e {
+                ToolError::Cancelled => "cancelled".to_owned(),
+                ToolError::Refused(why) => why,
+                ToolError::Failed(why) => format!("{why}. This needs {}", self.plan.requires),
+            })?;
+            let stdout = String::from_utf8_lossy(&report.stdout).into_owned();
+            let is_last = i + 1 == self.plan.steps.len();
+            // A query's answer is read, not echoed; other output is kept.
+            if !(is_last && !changes && self.request != PackageRequest::Restore) {
+                output.extend(stdout.lines().map(ide_process::redact));
+            }
+            output.extend(report.stderr_tail.iter().cloned());
+            if report.stdout_truncated {
+                return Err(format!(
+                    "the tool printed more than {} MiB",
+                    MAX_OPERATION_OUTPUT / (1024 * 1024)
+                ));
+            }
+            let query = is_last && !changes && self.request != PackageRequest::Restore;
+            if !report.success && !(query && !stdout.trim().is_empty()) {
+                let why = report
+                    .stderr_tail
+                    .iter()
+                    .rev()
+                    .map(|l| l.trim())
+                    .find(|l| !l.is_empty())
+                    .unwrap_or("no message")
+                    .to_owned();
+                return Err(format!(
+                    "{} failed ({}): {why}",
+                    self.plan.label, report.status
+                ));
+            }
+            last = Some((stdout, report.success));
+        }
+        if let Some((dir, copied)) = &copy {
+            return compare(root, dir, copied).map(Result_::Changes);
+        }
+        if self.request == PackageRequest::Restore {
+            return Ok(Result_::Done);
+        }
+        let (stdout, success) = last.unwrap_or_default();
+        let text = match &self.plan.output_file {
+            Some(name) => {
+                if name.contains("..") || Path::new(name).is_absolute() {
+                    return Err("the output file is outside the host's folder".into());
+                }
+                let path = self.folder.join(name);
+                let meta =
+                    std::fs::metadata(&path).map_err(|_| "the tool wrote no answer".to_string())?;
+                if meta.len() > MAX_OPERATION_OUTPUT as u64 {
+                    return Err("the tool's answer is larger than its bound".into());
+                }
+                std::fs::read_to_string(&path).map_err(|e| e.to_string())?
+            }
+            None => stdout,
+        };
+        let files = crate::dependencies::project_sources(
+            &self.descriptor,
+            self.provider.as_ref(),
+            &self.limits,
+        );
+        let sources: Vec<DependencySource<'_>> = files
+            .iter()
+            .map(|(f, t)| DependencySource {
+                path: &f.path,
+                role: f.role,
+                text: t,
+            })
+            .collect();
+        let out = PackageOutput {
+            text: &text,
+            success,
+            files: &sources,
+        };
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.provider
+                .read_package_output(&self.descriptor, &self.request, &out)
+        }))
+        .map_err(|_| "the dependencies provider panicked".to_string())?
+        .map(Result_::Answer)
+        .map_err(|e| match self.request {
+            PackageRequest::Audit => format!("the audit is unavailable: {e}"),
+            _ => e.to_string(),
+        })
+    }
+}
+
+/// Copy `root` into `to` for a preview, skipping build output, installed
+/// packages and version control, without following links. Returns the
+/// relative paths copied.
+fn copy_project(root: &Path, to: &Path, cancel: &CancelToken) -> Result<BTreeSet<PathBuf>, String> {
+    let mut copied = BTreeSet::new();
+    let mut bytes = 0u64;
+    let mut stack = vec![PathBuf::new()];
+    while let Some(rel) = stack.pop() {
+        if cancel.is_cancelled() {
+            return Err("cancelled".into());
+        }
+        let dir = root.join(&rel);
+        std::fs::create_dir_all(to.join(&rel)).map_err(|e| e.to_string())?;
+        let entries = std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let child = rel.join(&name);
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_symlink() {
+                continue;
+            }
+            if kind.is_dir() {
+                let text = child.to_string_lossy().replace('\\', "/");
+                if SKIPPED
+                    .iter()
+                    .any(|s| *s == name.to_string_lossy() || *s == text)
+                {
+                    continue;
+                }
+                stack.push(child);
+            } else if kind.is_file() {
+                let len = entry.metadata().map(|m| m.len()).unwrap_or(0);
+                bytes += len;
+                if copied.len() >= MAX_COPY_FILES || bytes > MAX_COPY_BYTES {
+                    return Err(format!(
+                        "the project is too large to preview in a copy (more than {MAX_COPY_FILES} files or {} MiB outside build and package folders)",
+                        MAX_COPY_BYTES / (1024 * 1024)
+                    ));
+                }
+                std::fs::copy(entry.path(), to.join(&child))
+                    .map_err(|e| format!("could not copy {}: {e}", child.display()))?;
+                copied.insert(child);
+            }
+        }
+    }
+    Ok(copied)
+}
+
+/// The files the operation changed in the copy, against the project.
+fn compare(root: &Path, copy: &Path, copied: &BTreeSet<PathBuf>) -> Result<Vec<Changed>, String> {
+    let mut now = BTreeSet::new();
+    let mut stack = vec![PathBuf::new()];
+    while let Some(rel) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(copy.join(&rel)) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let child = rel.join(&name);
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
+                let text = child.to_string_lossy().replace('\\', "/");
+                if !SKIPPED
+                    .iter()
+                    .any(|s| *s == name.to_string_lossy() || *s == text)
+                {
+                    stack.push(child);
+                }
+            } else if kind.is_file() && now.len() < MAX_COPY_FILES * 2 {
+                now.insert(child);
+            }
+        }
+    }
+    let mut changes = Vec::new();
+    for rel in copied.union(&now) {
+        let original = root.join(rel);
+        let after_path = copy.join(rel);
+        let after = if now.contains(rel) {
+            if std::fs::metadata(&after_path).map(|m| m.len()).unwrap_or(0) > MAX_COMPARED {
+                continue;
+            }
+            Some(std::fs::read(&after_path).map_err(|e| e.to_string())?)
+        } else {
+            None
+        };
+        let before = if copied.contains(rel) {
+            let (bytes, version) = crate::fsio::read_bounded(&original, MAX_COMPARED as usize)
+                .map_err(|e| format!("could not read {}: {e:?}", rel.display()))?;
+            Some((bytes, version))
+        } else {
+            None
+        };
+        if before.as_ref().map(|(b, _)| b) == after.as_ref() {
+            continue;
+        }
+        let text =
+            |b: Vec<u8>| String::from_utf8(b).map_err(|_| format!("{} is not text", rel.display()));
+        changes.push(Changed {
+            path: original,
+            before: match before {
+                Some((b, v)) => Some((text(b)?, v)),
+                None => None,
+            },
+            after: after.map(text).transpose()?,
+        });
+    }
+    Ok(changes)
+}

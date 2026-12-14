@@ -36,7 +36,8 @@ use crate::task::{TaskAction, TaskPlan};
 /// ([`LanguageProvider::coverage`], [`crate::testing::CoverageSetup`]); 3.5
 /// added the dependencies role ([`ProviderRole::Dependencies`],
 /// [`crate::dependencies`], with package details in
-/// [`crate::dependencies::PackageInfo`]).
+/// [`crate::dependencies::PackageInfo`]); 3.6 added package operations
+/// ([`LanguageProvider::plan_package`], [`crate::packages`]).
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -771,6 +772,40 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
         _project: &ProjectDescriptor,
         _output: &crate::dependencies::ResolvedOutput<'_>,
     ) -> Result<crate::dependencies::DependencyGraph, ProviderError> {
+        Err(ProviderError::unsupported(
+            self.id(),
+            ProviderRole::Dependencies,
+        ))
+    }
+
+    /// What `request` would run and change in `project` (Phase 3 029).
+    /// Plans only: nothing runs, nothing is fetched; `files` are the
+    /// project's dependency files with their text (for edits the provider
+    /// makes itself). `folder` is the host's private folder for an output
+    /// file. A request the ecosystem has no tool for is refused with
+    /// [`ProviderError::Invalid`] and the reason.
+    fn plan_package(
+        &self,
+        _project: &ProjectDescriptor,
+        _request: &crate::packages::PackageRequest,
+        _files: &[crate::dependencies::DependencySource<'_>],
+        _folder: &Path,
+    ) -> Result<crate::packages::PackagePlan, ProviderError> {
+        Err(ProviderError::unsupported(
+            self.id(),
+            ProviderRole::Dependencies,
+        ))
+    }
+
+    /// Read what the plan's last command printed for a query (search,
+    /// versions, outdated, audit). Pure. An audit that did not run is an
+    /// error, never an empty report.
+    fn read_package_output(
+        &self,
+        _project: &ProjectDescriptor,
+        _request: &crate::packages::PackageRequest,
+        _output: &crate::packages::PackageOutput<'_>,
+    ) -> Result<crate::packages::PackageAnswer, ProviderError> {
         Err(ProviderError::unsupported(
             self.id(),
             ProviderRole::Dependencies,

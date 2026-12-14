@@ -58,8 +58,8 @@ pub use session::{
     SemanticStatus,
 };
 pub use session::{
-    coverage, debug, dependencies, fileops, history, prediction, project_requirements, recovery,
-    replica, resources, roots, search, semantics, symbols, tasks, templates, terminals,
+    coverage, debug, dependencies, fileops, history, package_ops, prediction, project_requirements,
+    recovery, replica, resources, roots, search, semantics, symbols, tasks, templates, terminals,
     test_explorer, tool_discovery, toolchain_install, transaction, vcs, watch,
 };
 

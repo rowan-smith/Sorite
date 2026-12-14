@@ -14,6 +14,7 @@
 mod capability;
 pub mod dependencies;
 mod language;
+pub mod packages;
 pub mod predict;
 #[cfg(feature = "tree-sitter")]
 mod predict_syntax;
