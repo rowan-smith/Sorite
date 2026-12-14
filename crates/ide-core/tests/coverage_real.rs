@@ -87,24 +87,46 @@ fn have(program: &str, args: &[&str]) -> bool {
     ok
 }
 
-/// The project with tests whose id or root contains `fragment`.
-fn project(ide: &Ide, fragment: &str) -> String {
-    let projects = ide.test_projects();
-    projects
-        .iter()
-        .find(|p| {
-            (p.id.contains(fragment) || p.root.to_string_lossy().contains(fragment)) && p.tests > 0
-        })
-        .unwrap_or_else(|| panic!("no project with tests like {fragment}: {projects:?}"))
-        .id
-        .clone()
+/// The project with tests whose id or root contains `fragment`, once
+/// static discovery has found them.
+fn project(ide: &mut Ide, fragment: &str) -> String {
+    let like = |p: &ide_core::test_explorer::TestProject| {
+        (p.id.contains(fragment) || p.root.to_string_lossy().contains(fragment)) && p.tests > 0
+    };
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        ide.poll(Instant::now());
+        if let Some(p) = ide.test_projects().iter().find(|p| like(p)) {
+            return p.id.clone();
+        }
+        assert!(
+            Instant::now() < deadline,
+            "no project with tests like {fragment}: {:?}",
+            ide.test_projects()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// Run with coverage; `covered` and `uncovered` are one-based lines of
 /// `source`.
 fn check(f: &Fixture, fragment: &str, source: &str, covered: u32, uncovered: u32, seconds: u64) {
+    check_with(f, fragment, source, covered, uncovered, seconds, |_, _| {});
+}
+
+/// [`check`], with `prepare` run on the project before the coverage run.
+fn check_with(
+    f: &Fixture,
+    fragment: &str,
+    source: &str,
+    covered: u32,
+    uncovered: u32,
+    seconds: u64,
+    prepare: impl FnOnce(&mut Ide, &str),
+) {
     let mut ide = f.open();
-    let project = project(&ide, fragment);
+    let project = project(&mut ide, fragment);
+    prepare(&mut ide, &project);
     let run = ide
         .run_tests_with_coverage(&project, TestSelection::All)
         .unwrap();
@@ -275,6 +297,67 @@ fn java_coverage_through_jacoco() {
         "package shop;\n\nimport static org.junit.jupiter.api.Assertions.assertEquals;\n\nimport org.junit.jupiter.api.Test;\n\nclass CartTest {\n    @Test\n    void adds() {\n        assertEquals(3, Cart.total(1, 2));\n    }\n}\n",
     );
     check(&f, "shop", "src/main/java/shop/Cart.java", 5, 9, 900);
+}
+
+#[test]
+#[ignore = "needs Gradle and a JDK it runs on"]
+fn java_coverage_through_jacoco_in_gradle() {
+    if !have("gradle", &["--version"]) {
+        return;
+    }
+    // A JDK the installed Gradle runs on, as in tests_real (CI: 17).
+    let jdk = std::env::var("TESTS_GRADLE_JDK").unwrap_or_else(|_| "21".into());
+    let f = Fixture::new("store");
+    f.write(
+        "settings.gradle",
+        "rootProject.name = 'store'\ninclude 'app'\n",
+    );
+    f.write(".java-version", &format!("{jdk}\n"));
+    f.write(
+        "app/build.gradle",
+        &format!(
+            "plugins {{ id 'java' }}
+java {{ toolchain {{ languageVersion = JavaLanguageVersion.of({jdk}) }} }}
+repositories {{ mavenCentral() }}
+dependencies {{
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.11.4'
+}}
+test {{ useJUnitPlatform() }}
+"
+        ),
+    );
+    f.write(
+        "app/src/main/java/shop/Cart.java",
+        "package shop;\n\npublic class Cart {\n    public static int total(int a, int b) {\n        return a + b;\n    }\n\n    public static int unused() {\n        return 7;\n    }\n}\n",
+    );
+    f.write(
+        "app/src/test/java/shop/CartTest.java",
+        "package shop;\n\nimport static org.junit.jupiter.api.Assertions.assertEquals;\n\nimport org.junit.jupiter.api.Test;\n\nclass CartTest {\n    @Test\n    void adds() {\n        assertEquals(3, Cart.total(1, 2));\n    }\n}\n",
+    );
+    check_with(
+        &f,
+        "store",
+        "app/src/main/java/shop/Cart.java",
+        5,
+        9,
+        900,
+        |ide, project| {
+            // Requirement files are read when toolchains are first asked for.
+            ide.project_toolchains();
+            let project = project.to_string();
+            wait(ide, "the project's JDK", 60, |ide| {
+                let descriptor = match ide.projects() {
+                    ProjectsState::Ready(r) => r.projects.iter().find(|p| p.id == project).cloned(),
+                    _ => None,
+                };
+                ide.task_environment(descriptor.as_ref())
+                    .homes
+                    .iter()
+                    .any(|(_, home)| home.to_string_lossy().contains(jdk.as_str()))
+            });
+        },
+    );
 }
 
 // ---- JavaScript: Jest ----------------------------------------------------------------

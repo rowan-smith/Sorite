@@ -232,6 +232,9 @@ pub(crate) struct CoverageState {
     entries: VecDeque<Entry>,
     pending: Vec<Pending>,
     next: u64,
+    /// Results that became ready in this tick, to check against unsaved
+    /// documents.
+    arrived: Vec<CoverageRunId>,
 }
 
 impl std::fmt::Debug for CoverageState {
@@ -249,6 +252,7 @@ impl CoverageState {
             entries: VecDeque::new(),
             pending: Vec::new(),
             next: 1,
+            arrived: Vec::new(),
         }
     }
 
@@ -321,6 +325,7 @@ impl CoverageState {
                 e.run.reports = loaded.reports;
                 e.files = loaded.files;
                 e.run.state = CoverageRunState::Ready;
+                self.arrived.push(id);
             }
             Err(reason) => e.run.state = CoverageRunState::Failed(reason),
         }
@@ -383,8 +388,9 @@ impl CoverageState {
 }
 
 impl Subsystem for CoverageState {
-    fn poll(&mut self, cx: &mut Cx<'_>) {
-        self.take_readings(cx);
+    fn poll(&mut self, _cx: &mut Cx<'_>) {
+        // Readings are taken in `Ide::coverage_tick`, which also checks
+        // them against unsaved documents before anyone can read them.
     }
 
     fn roots_changed(&mut self, cx: &mut Cx<'_>) {
@@ -1043,21 +1049,11 @@ impl crate::Ide {
         let crate::session::Parts {
             mut cx, coverage, ..
         } = self.parts(std::time::Instant::now());
-        let before: Vec<CoverageRunId> = coverage
-            .entries
-            .iter()
-            .filter(|e| e.run.state == CoverageRunState::Ready)
-            .map(|e| e.run.id)
-            .collect();
         coverage.take_readings(&mut cx);
         // A result that just arrived for a file with unsaved edits
         // describes the file on disk, not the editor's text.
-        let arrived: Vec<CoverageRunId> = coverage
-            .entries
-            .iter()
-            .filter(|e| e.run.state == CoverageRunState::Ready && !before.contains(&e.run.id))
-            .map(|e| e.run.id)
-            .collect();
+        let arrived = std::mem::take(&mut coverage.arrived);
+        let mut changed = false;
         for id in arrived {
             if let Some(e) = coverage.entry_mut(id) {
                 for path in &dirty {
@@ -1066,9 +1062,13 @@ impl crate::Ide {
                     {
                         kept.stale = true;
                         e.run.stale_files += 1;
+                        changed = true;
                     }
                 }
             }
+        }
+        if changed {
+            cx.mark(Invalidation::Coverage);
         }
     }
 

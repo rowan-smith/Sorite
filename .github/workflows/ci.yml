@@ -399,11 +399,13 @@ jobs:
           TESTS_GRADLE_JDK: "17"
         run: cargo test --locked -p ide-core --test tests_real -- --ignored --test-threads=1
       - name: Coverage against each ecosystem's coverage tool (Phase 3 027)
-        # cargo llvm-cov, coverlet, coverage.py, JaCoCo through Maven, Jest
-        # and gcovr. A missing tool fails here instead of skipping.
+        # cargo llvm-cov, coverlet, coverage.py, JaCoCo through Maven and
+        # Gradle, Jest and gcovr. A missing tool fails here instead of
+        # skipping. Gradle runs on JDK 17, as in tests_real.
         if: ${{ !cancelled() }}
         env:
-          COVERAGE_REAL_REQUIRED: "1"
+          TESTS_GRADLE_JDK: "17"
+          COVERAGE_REAL_REQUIRED: "1""
           DOTNET_CLI_TELEMETRY_OPTOUT: "1"
           DOTNET_NOLOGO: "1"
         run: cargo test --locked -p ide-core --test coverage_real -- --ignored --test-threads=1

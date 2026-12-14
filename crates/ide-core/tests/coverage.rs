@@ -1,6 +1,7 @@
 //! Phase 3 027: coverage against synthetic tests providers (two
 //! registrants: one writes its report with the tests, one in a report
-//! step). Runs and their test results, editor marks, stale files, report
+//! step). Runs and their test results, editor marks, stale files (edited,
+//! unsaved, changed on disk), report
 //! paths outside the workspace, comparison, imports (good, malformed and
 //! too large), trust and provider refusals, cancellation, the bound on
 //! kept results, and a run that leaves no report.
@@ -103,6 +104,32 @@ fn a_coverage_run_reports_tests_and_marks_lines() {
     assert!(marks.stale);
     assert_eq!(f.ide.coverage_run(run.id).unwrap().stale_files, 1);
     assert!(f.ide.coverage_files(run.id)[0].stale);
+}
+
+#[test]
+fn a_file_changed_outside_the_editor_or_unsaved_is_stale() {
+    // Changed on disk after the run: the watcher marks it stale.
+    let mut f = fixture(true);
+    let report = lcov(&f, 0);
+    let run = coverage_of(&mut f, &report);
+    assert_eq!(run.state, CoverageRunState::Ready, "{run:?}");
+    assert!(!f.ide.coverage_files(run.id)[0].stale);
+    f.write("app/shop/cart.spect", &format!("{CART}test more\n"));
+    wait(&mut f.ide, "stale coverage", |ide| {
+        ide.coverage_files(run.id)[0].stale
+    });
+
+    // Unsaved when the result arrives: stale from the start.
+    let mut f = fixture(true);
+    let doc = f
+        .ide
+        .open_file(&f.root.join("app/shop/cart.spect"))
+        .unwrap();
+    f.ide.edit(doc, EditCommand::Insert("x".into()));
+    let report = lcov(&f, 0);
+    let run = coverage_of(&mut f, &report);
+    assert_eq!(run.state, CoverageRunState::Ready, "{run:?}");
+    assert!(f.ide.coverage_marks(doc).unwrap().stale);
 }
 
 #[test]

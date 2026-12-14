@@ -262,6 +262,8 @@ pub fn fixture(trusted: bool) -> Fixture {
         ("app/shop/spec.proj", ""),
         ("app/shop/cart.spect", CART),
         ("app/shop/nested/more.spect", "test deep\n"),
+        // Six levels below the project root, as Java packages are.
+        ("app/shop/nested/a/b/c/d/far.spect", "test far\n"),
         ("tools/spek.proj", ""),
         ("tools/lint.spekt", "test lints\n"),
     ] {

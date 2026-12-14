@@ -1365,7 +1365,10 @@ impl crate::Ide {
                 Some((p, provider))
             })
             .collect();
-        let limits = self.snapshot_limits.clone();
+        // Test sources sit deeper than project manifests (Java packages,
+        // build modules): the same entry bound, a deeper folder bound.
+        let mut limits = self.snapshot_limits.clone();
+        limits.max_depth = limits.max_depth.max(TEST_SCAN_DEPTH);
         let crate::session::Parts {
             mut cx,
             test_explorer,
@@ -1468,6 +1471,10 @@ fn read_source(path: &std::path::Path) -> Option<String> {
 }
 
 // ---- continuous testing (Phase 3 027, P2) ----------------------------------------------
+
+/// Folder levels below a project root that static test discovery lists
+/// (the workspace snapshot's entry bound still applies).
+pub const TEST_SCAN_DEPTH: usize = 12;
 
 /// How long files must stay unchanged before a continuous run starts.
 pub const CONTINUOUS_QUIET: Duration = Duration::from_millis(1_500);

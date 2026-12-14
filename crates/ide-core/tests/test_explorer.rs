@@ -26,7 +26,7 @@ fn static_discovery_marks_and_filters_need_no_trust_and_runs_do() {
     let projects = f.ide.test_projects();
     let ids: Vec<&str> = projects.iter().map(|p| p.id.as_str()).collect();
     assert_eq!(ids, [SHOP, "test.spek/p#tools"], "both registrants");
-    assert_eq!(projects[0].tests, 7, "{projects:?}");
+    assert_eq!(projects[0].tests, 8, "{projects:?}");
     assert!(projects.iter().all(|p| !p.listed));
 
     // The tree: file suites, tests below them, nested folders included.
@@ -34,6 +34,12 @@ fn static_discovery_marks_and_filters_need_no_trust_and_runs_do() {
         .ide
         .test_node(SHOP, "nested/more.spect::deep")
         .expect("a test in a nested folder");
+    // Six levels down, deeper than project discovery lists.
+    assert!(
+        f.ide
+            .test_node(SHOP, "nested/a/b/c/d/far.spect::far")
+            .is_some()
+    );
     assert_eq!(nested.item.parent.as_deref(), Some("nested/more.spect"));
     assert_eq!(nested.status, TestStatus::Unknown);
 
@@ -96,8 +102,9 @@ fn results_take_the_worst_ignore_filtered_skips_and_never_guess() {
             all.without_result,
             all.unexpected
         ),
-        // Counted per test: `cases` once, as failed.
-        (2, 2, 1, 1, 2, 1),
+        // Counted per test: `cases` once, as failed. Without a result:
+        // `quiet`, `deep` and `far`.
+        (2, 2, 1, 1, 3, 1),
         "{all:?}"
     );
     assert_eq!(status(&f.ide, "adds"), TestStatus::Passed);
