@@ -261,6 +261,8 @@ fn view_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"-._/".contains(&b))
+        // Never path-like: no empty, `.` or `..` segment.
+        && id.split('/').all(|s| !s.is_empty() && s != "." && s != "..")
 }
 
 impl WorkbenchState {
@@ -1072,7 +1074,17 @@ mod tests {
 
         // Still refused: other characters and overlong ids.
         let defaults = WorkbenchLayout::default();
-        for bad in ["a b", "x\ny", "café", &"v".repeat(97), ""] {
+        for bad in [
+            "a b",
+            "x\ny",
+            "café",
+            &"v".repeat(97),
+            "",
+            "../x",
+            "a//b",
+            "/a",
+            "a/./b",
+        ] {
             let mut layout = WorkbenchLayout {
                 activity: bad.to_owned(),
                 ..WorkbenchLayout::default()

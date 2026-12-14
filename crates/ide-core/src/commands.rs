@@ -159,6 +159,15 @@ pub mod ids {
     pub const TEST_TOGGLE_CONTINUOUS: &str = "test.toggleContinuous";
     /// Pause or resume continuous testing for this session.
     pub const TEST_PAUSE_CONTINUOUS: &str = "test.pauseContinuous";
+    /// Read every project's dependency graph from its manifests and
+    /// lockfiles (Phase 3 028; runs nothing).
+    pub const DEPENDENCIES_REFRESH: &str = "dependencies.refresh";
+    /// Ask each project's build tool for the graph it resolves.
+    pub const DEPENDENCIES_RESOLVE: &str = "dependencies.resolve";
+    /// Stop running resolutions.
+    pub const DEPENDENCIES_CANCEL: &str = "dependencies.cancel";
+    /// From a dependency in a manifest to its lockfile entry, and back.
+    pub const DEPENDENCIES_COUNTERPART: &str = "dependencies.goToCounterpart";
 }
 
 /// Who registered a command.
@@ -435,6 +444,7 @@ fn builtin_category(id: &str) -> &'static str {
         "extensions" => "Extensions",
         "artifact" => "View",
         "test" => "Run",
+        "dependencies" => "Workspace",
         _ => "Other",
     }
 }
@@ -513,6 +523,9 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::TEST_CLEAR_COVERAGE,
         ids::TEST_TOGGLE_CONTINUOUS,
         ids::TEST_PAUSE_CONTINUOUS,
+        // Reading manifests and lockfiles runs nothing.
+        ids::DEPENDENCIES_REFRESH,
+        ids::DEPENDENCIES_CANCEL,
         // Servers only run in trusted folders; restarting elsewhere is a
         // harmless no-op, so it needs no trust of its own.
         ids::RESTART_SERVERS,
@@ -535,12 +548,15 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::TEST_RUN_AT_CURSOR,
         ids::TEST_DEBUG_AT_CURSOR,
         ids::TEST_RUN_WITH_COVERAGE,
+        // Runs the project's build tool, which may use the network.
+        ids::DEPENDENCIES_RESOLVE,
     ];
     if editor.contains(&id)
         || [
             ids::SHOW_LISTING,
             ids::TEST_RUN_AT_CURSOR,
             ids::TEST_DEBUG_AT_CURSOR,
+            ids::DEPENDENCIES_COUNTERPART,
         ]
         .contains(&id)
     {
@@ -585,6 +601,7 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::SHOW_LISTING,
         ids::TEST_RUN_AT_CURSOR,
         ids::TEST_DEBUG_AT_CURSOR,
+        ids::DEPENDENCIES_COUNTERPART,
     ]
     .contains(&id)
     {
@@ -653,6 +670,10 @@ fn builtin_meta(id: &str) -> CommandMeta {
         | ids::TEST_RUN_WITH_COVERAGE
         | ids::TEST_TOGGLE_CONTINUOUS
         | ids::TEST_PAUSE_CONTINUOUS => vec!["sorite.language.tests"],
+        ids::DEPENDENCIES_REFRESH
+        | ids::DEPENDENCIES_RESOLVE
+        | ids::DEPENDENCIES_CANCEL
+        | ids::DEPENDENCIES_COUNTERPART => vec!["sorite.language.dependencies"],
         ids::GOTO_DEFINITION
         | ids::FIND_REFERENCES
         | ids::GOTO_IMPLEMENTATIONS
@@ -788,6 +809,13 @@ impl CommandRegistry {
             (
                 ids::TEST_PAUSE_CONTINUOUS,
                 "Pause or Resume Continuous Testing",
+            ),
+            (ids::DEPENDENCIES_REFRESH, "Refresh Dependencies"),
+            (ids::DEPENDENCIES_RESOLVE, "Resolve Dependency Graph"),
+            (ids::DEPENDENCIES_CANCEL, "Cancel Dependency Resolution"),
+            (
+                ids::DEPENDENCIES_COUNTERPART,
+                "Go to Lockfile Entry or Manifest",
             ),
             (ids::FOCUS_EDITOR, "Focus Editor"),
             (ids::EXPLAIN_SELECTION, "AI: Explain Selection"),

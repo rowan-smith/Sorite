@@ -188,6 +188,7 @@ fn the_page_reads_the_core_list() {
             "toolchains",
             "ai",
             "preview",
+            "dependencies",
             "problems",
             "locations",
             "tasks",

@@ -2040,6 +2040,10 @@ impl Ide {
         if self.serves_structure(id) && self.structured_definition(id) {
             return Ok(());
         }
+        // A dependency in a manifest goes to its lockfile entry, and back.
+        if self.go_to_dependency_counterpart(id).is_ok() {
+            return Ok(());
+        }
         if self.serves_structure(id)
             && let Some(list) = self.pattern_locations(id)
         {
@@ -2172,6 +2176,13 @@ impl Ide {
 
     pub fn close_locations(&mut self) {
         self.semantic.locations = None;
+    }
+
+    /// Offer `list` to choose from, as definitions do (other subsystems'
+    /// navigation, such as dependency manifests and lockfiles).
+    pub(crate) fn show_locations(&mut self, list: LocationList) {
+        self.semantic.touched = true;
+        self.semantic.locations = Some(list);
     }
 
     /// Go to entry `index` of the location list (which stays open).

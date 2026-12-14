@@ -59,6 +59,7 @@ pub const REFRESH_KINDS: &[&str] = &[
     "ai",
     "extensions",
     "tests",
+    "dependencies",
 ];
 
 pub const RESERVED_IDS: &[&str] = &[
@@ -226,6 +227,18 @@ pub enum ViewData {
     Failed(String),
 }
 
+/// The state of a status item's requested text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", content = "value", rename_all = "camelCase")]
+pub enum StatusData {
+    Pending,
+    Ready {
+        text: String,
+        tooltip: Option<String>,
+    },
+    Failed(String),
+}
+
 /// One registration of any kind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Presentation {
@@ -313,6 +326,10 @@ impl PresentationRegistry {
 
     pub fn status_items(&self) -> &[StatusItemDescriptor] {
         &self.status
+    }
+
+    pub fn status_item(&self, id: &str) -> Option<&StatusItemDescriptor> {
+        self.status.iter().find(|s| s.id == id)
     }
 
     pub fn settings_sections(&self) -> &[SettingsSectionDescriptor] {
@@ -556,6 +573,10 @@ fn builtin_entries() -> Vec<Presentation> {
         ),
         view("ai", "AI", Right, cap("ai")),
         view("preview", "Markdown Preview", Right, cap("markdownPreview")),
+        // The dependency graph (Phase 3 028), offered once a project has a
+        // dependencies provider; its packages also appear as nodes of the
+        // project tool window (unified UI U7, U11).
+        view("dependencies", "Dependencies", Right, cap("dependencies")),
         view("problems", "Problems", Bottom, Vec::new()),
         view("locations", "References", Bottom, Vec::new()),
         view("tasks", "Tasks", Bottom, ws()),
@@ -586,7 +607,7 @@ fn builtin_entries() -> Vec<Presentation> {
     all.push(activity(
         "sorite.activity.secondary",
         "Secondary side bar",
-        &["ai", "preview"],
+        &["ai", "preview", "dependencies"],
     ));
     all.push(activity(
         "sorite.activity.panel",
@@ -831,6 +852,38 @@ pub fn contributor_caller(
 /// no grants).
 pub const NOT_INSTALLED: &str = "not-installed";
 
+/// Largest status item answer accepted, in bytes.
+pub const MAX_STATUS_BYTES: usize = 4 * 1024;
+
+/// Parse a capability result as a status item's text: `{"text": ..,
+/// "tooltip": ..}`, a JSON string, or the content as plain text. Both are
+/// made [`plain_text`].
+pub fn status_from_result(content: &str) -> Result<(String, Option<String>), String> {
+    if content.len() > MAX_STATUS_BYTES {
+        return Err(format!(
+            "the status text is larger than {} KiB",
+            MAX_STATUS_BYTES / 1024
+        ));
+    }
+    match serde_json::from_str::<Value>(content) {
+        Ok(Value::Object(map)) => {
+            let text = map
+                .get("text")
+                .and_then(Value::as_str)
+                .ok_or("the status answer has no `text`")?;
+            let tooltip = match map.get("tooltip") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(t)) => Some(plain_text(t)),
+                Some(_) => return Err("the status answer's `tooltip` is not text".into()),
+            };
+            Ok((plain_text(text), tooltip))
+        }
+        Ok(Value::String(text)) => Ok((plain_text(&text), None)),
+        Ok(_) => Err("the status answer is not text".into()),
+        Err(_) => Ok((plain_text(content), None)),
+    }
+}
+
 /// Parse a capability result as a tree page and bound it.
 pub fn tree_from_result(
     content: &str,
@@ -906,32 +959,44 @@ impl Ide {
         };
         let source = source.clone();
         let origin = descriptor.origin.clone();
-        // A view becoming visible wakes the extensions waiting for it.
-        self.activate_extensions(
-            &ide_extensions::ActivationEvent::View(view.to_owned()),
-            None,
-        );
-        let extensions = self.extensions();
-        let caller = contributor_caller(&origin, |id| extensions.install_of(id.as_str()).cloned())
-            .ok_or_else(|| {
-                format!(
-                    "{} cannot be asked for data: it has no caller identity",
-                    origin_label(&origin)
-                )
-            })?;
         let args = match page {
             Some(cursor) => serde_json::json!({ "page": cursor }),
             None => serde_json::json!({}),
         };
-        // The query runs as the view's contributor, never as the person who
-        // looks at it: a contributed view gets its contributor's grants and
-        // limits, not the person's permissions.
+        self.ask_as_contributor(view, &origin, &source, args)
+    }
+
+    /// Call `source` for the surface `surface` (a view or status item) as
+    /// its contributor. The surface becoming visible wakes the extensions
+    /// waiting for it (`onView`, one namespace for both kinds).
+    fn ask_as_contributor(
+        &mut self,
+        surface: &str,
+        origin: &Origin,
+        source: &str,
+        args: Value,
+    ) -> Result<crate::capabilities::CallTicket, String> {
+        self.activate_extensions(
+            &ide_extensions::ActivationEvent::View(surface.to_owned()),
+            None,
+        );
+        let extensions = self.extensions();
+        let caller = contributor_caller(origin, |id| extensions.install_of(id.as_str()).cloned())
+            .ok_or_else(|| {
+            format!(
+                "{} cannot be asked for data: it has no caller identity",
+                origin_label(origin)
+            )
+        })?;
+        // The query runs as the contributor, never as the person who looks
+        // at it: a contributed view or status item gets its contributor's
+        // grants and limits, not the person's permissions.
         let cx = ide_contracts::CallContext::new(
             caller,
             ide_contracts::CancelToken::new(),
             ide_contracts::Deadline::NONE,
         );
-        self.call_capability(&cx, &source, args)
+        self.call_capability(&cx, source, args)
             .map_err(|e| e.message)
     }
 
@@ -959,6 +1024,59 @@ impl Ide {
         {
             Ok(page) => ViewData::Ready(page),
             Err(why) => ViewData::Failed(why),
+        }
+    }
+
+    /// Ask for the text of a status item whose text is a capability query
+    /// ([`StatusText::Capability`]), as its contributor, exactly as
+    /// [`Ide::request_view_data`] asks for a view's page: the same grants,
+    /// refusal and cancellation ([`Ide::cancel_capability`]). Nothing is
+    /// queried for an item no frontend shows. A shown item asks again when
+    /// `Presentation` or `Registry{Presentation}` is marked.
+    pub fn request_status_text(
+        &mut self,
+        item: &str,
+    ) -> Result<crate::capabilities::CallTicket, String> {
+        let descriptor = self
+            .presentation
+            .status_item(item)
+            .ok_or_else(|| format!("no status item `{item}` is registered"))?;
+        let StatusText::Capability(source) = &descriptor.text else {
+            return Err(format!("`{item}` is drawn by Sorite itself"));
+        };
+        let source = source.clone();
+        let origin = descriptor.origin.clone();
+        self.ask_as_contributor(item, &origin, &source, serde_json::json!({}))
+    }
+
+    /// The state of the text asked for by [`Ide::request_status_text`]:
+    /// pending, ready (plain text of at most [`MAX_TEXT`] characters, the
+    /// tooltip falling back to the item's own), or failed.
+    pub fn status_text(
+        &mut self,
+        item: &str,
+        ticket: crate::capabilities::CallTicket,
+    ) -> StatusData {
+        let Some(result) = self.poll_capability(ticket) else {
+            return if self.capability_call_pending(ticket) {
+                StatusData::Pending
+            } else {
+                StatusData::Failed("the request is unknown or has already been answered".into())
+            };
+        };
+        let fallback = self
+            .presentation
+            .status_item(item)
+            .and_then(|s| s.tooltip.clone());
+        match result
+            .map_err(|e| e.message)
+            .and_then(|output| status_from_result(&output.content))
+        {
+            Ok((text, tooltip)) => StatusData::Ready {
+                text,
+                tooltip: tooltip.or(fallback),
+            },
+            Err(why) => StatusData::Failed(why),
         }
     }
 }

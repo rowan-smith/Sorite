@@ -12,6 +12,7 @@
 //! any ecosystem crate (checked by `tests/dependencies.rs`).
 
 mod capability;
+pub mod dependencies;
 mod language;
 pub mod predict;
 #[cfg(feature = "tree-sitter")]

@@ -33,6 +33,10 @@ command debug.stepOver Command
 command debug.stop Command
 command debug.stopAll Command
 command debug.toggleBreakpoint Command
+command dependencies.cancel Command
+command dependencies.goToCounterpart Command
+command dependencies.refresh Command
+command dependencies.resolve Command
 command edit.find Command
 command edit.redo Command
 command edit.replace Command

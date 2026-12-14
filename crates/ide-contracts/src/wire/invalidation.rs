@@ -4,8 +4,8 @@ use super::{ContractVersion, DocumentId, ExecutionTarget, RootId};
 
 /// Version of the invalidation vocabulary. 1.1 added `Toolchains`,
 /// `Output` and `RegistryKind::OutputChannels` (PF-011); 1.2 added
-/// `Notifications` (NF-R8); 1.3 added `RunConfigurations` (Phase 3 018); 1.4 added `Appearance` (NF-R13); 1.5 added `Artifacts` (Phase 3 021); 1.6 added `ExtensionSettings` (EM-004A); 1.7 added `Decorations` (EM-005A); 1.8 added `Tests` (Phase 3 026); 1.9 added `Coverage` (Phase 3 027).
-pub const INVALIDATION_VERSION: ContractVersion = ContractVersion::new(1, 9);
+/// `Notifications` (NF-R8); 1.3 added `RunConfigurations` (Phase 3 018); 1.4 added `Appearance` (NF-R13); 1.5 added `Artifacts` (Phase 3 021); 1.6 added `ExtensionSettings` (EM-004A); 1.7 added `Decorations` (EM-005A); 1.8 added `Tests` (Phase 3 026); 1.9 added `Coverage` (Phase 3 027); 1.10 added `Dependencies` (Phase 3 028).
+pub const INVALIDATION_VERSION: ContractVersion = ContractVersion::new(1, 10);
 
 /// Most setting ids one `ExtensionSettings` value names; more is sent as
 /// an empty list, meaning every setting of the extension.
@@ -110,6 +110,9 @@ pub enum Invalidation {
     /// Coverage results, or whether a covered file is stale, changed
     /// (since 1.9).
     Coverage,
+    /// A project's dependency graph was read, resolved, failed or went
+    /// stale (since 1.10).
+    Dependencies,
 }
 
 /// Which registry changed.

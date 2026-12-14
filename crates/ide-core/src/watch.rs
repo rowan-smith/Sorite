@@ -573,6 +573,7 @@ impl Ide {
         self.run_configs_paths_changed(&changed, rescan);
         for path in &changed {
             self.coverage_file_changed(path);
+            self.dependency_file_changed(path, true);
         }
         self.continuous_paths_changed(&changed);
         if rules {

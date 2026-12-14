@@ -33,7 +33,9 @@ use crate::task::{TaskAction, TaskPlan};
 /// adapters that are servers ([`AdapterTransport`]) and their child
 /// sessions; 3.3 added the tests role ([`ProviderRole::Tests`],
 /// [`crate::testing`]) and module debugging; 3.4 added coverage runs
-/// ([`LanguageProvider::coverage`], [`crate::testing::CoverageSetup`]).
+/// ([`LanguageProvider::coverage`], [`crate::testing::CoverageSetup`]); 3.5
+/// added the dependencies role ([`ProviderRole::Dependencies`],
+/// [`crate::dependencies`]).
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -42,7 +44,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 4);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 5);
 
 /// Stable, qualified provider name: `publisher.extension/local-name`, e.g.
 /// `sorite.rust/project`.
@@ -104,10 +106,13 @@ pub enum ProviderRole {
     AiContext,
     /// Test discovery and runs (Phase 3 026).
     Tests,
+    /// Dependency graphs from manifests, lockfiles and the ecosystem's
+    /// resolver (Phase 3 028).
+    Dependencies,
 }
 
 impl ProviderRole {
-    pub const ALL: [ProviderRole; 8] = [
+    pub const ALL: [ProviderRole; 9] = [
         ProviderRole::Project,
         ProviderRole::Toolchain,
         ProviderRole::Semantic,
@@ -116,6 +121,7 @@ impl ProviderRole {
         ProviderRole::Prediction,
         ProviderRole::AiContext,
         ProviderRole::Tests,
+        ProviderRole::Dependencies,
     ];
 
     pub fn label(self) -> &'static str {
@@ -128,6 +134,7 @@ impl ProviderRole {
             ProviderRole::Prediction => "prediction",
             ProviderRole::AiContext => "ai_context",
             ProviderRole::Tests => "tests",
+            ProviderRole::Dependencies => "dependencies",
         }
     }
 }
@@ -714,6 +721,59 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
         _selection: &crate::testing::TestSelection,
     ) -> Result<crate::testing::TestDebug, ProviderError> {
         Err(ProviderError::unsupported(self.id(), ProviderRole::Tests))
+    }
+
+    // ---- dependencies (Phase 3 028) -------------------------------------------
+
+    /// Manifests and lockfiles of `project` (the snapshot is of the project
+    /// root). Lists; reads nothing.
+    fn dependency_files(
+        &self,
+        _project: &ProjectDescriptor,
+        _snapshot: &WorkspaceSnapshot,
+    ) -> Vec<crate::dependencies::DependencyFile> {
+        Vec::new()
+    }
+
+    /// The graph the files say, with [`crate::dependencies::Facts::Declared`]
+    /// or [`crate::dependencies::Facts::Locked`]. Pure: no files, no
+    /// processes, no network.
+    fn read_dependencies(
+        &self,
+        _project: &ProjectDescriptor,
+        _files: &[crate::dependencies::DependencySource<'_>],
+    ) -> Result<crate::dependencies::DependencyGraph, ProviderError> {
+        Err(ProviderError::unsupported(
+            self.id(),
+            ProviderRole::Dependencies,
+        ))
+    }
+
+    /// The ecosystem tool that prints the graph it resolves. The host runs
+    /// it only on request, in a trusted folder; `folder` is the host's
+    /// private folder for an output file.
+    fn resolve_dependencies(
+        &self,
+        _project: &ProjectDescriptor,
+        _folder: &Path,
+    ) -> Result<crate::dependencies::ResolveCommand, ProviderError> {
+        Err(ProviderError::unsupported(
+            self.id(),
+            ProviderRole::Dependencies,
+        ))
+    }
+
+    /// Read what the resolving tool printed, with
+    /// [`crate::dependencies::Facts::Resolved`]. Pure.
+    fn read_resolved(
+        &self,
+        _project: &ProjectDescriptor,
+        _output: &crate::dependencies::ResolvedOutput<'_>,
+    ) -> Result<crate::dependencies::DependencyGraph, ProviderError> {
+        Err(ProviderError::unsupported(
+            self.id(),
+            ProviderRole::Dependencies,
+        ))
     }
 
     /// Read a local the debug adapter `adapter_id` reported (its type name

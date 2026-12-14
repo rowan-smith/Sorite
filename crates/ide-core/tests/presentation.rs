@@ -23,7 +23,7 @@ use ide_core::config::ConfigPaths;
 use ide_core::invalidations::{Invalidation, RegistryKind};
 use ide_core::presentation::{
     Cell, Dock, MAX_DEPTH, MAX_PER_ORIGIN, MAX_ROWS, MAX_TEXT, Presentation, PresentationError,
-    Side, StatusItemDescriptor, StatusText, TreePage, TreeRow, ViewContent, ViewData,
+    Side, StatusData, StatusItemDescriptor, StatusText, TreePage, TreeRow, ViewContent, ViewData,
     ViewDescriptor, ViewModelKind,
 };
 use ide_core::{Ide, IdeOptions};
@@ -557,5 +557,112 @@ fn many_contributions_cost_nothing_while_hidden() {
         f.ide.wait_for_background(Duration::from_millis(2));
     }
     assert_eq!(CALLS.with(std::cell::Cell::get), before);
-    assert_eq!(f.ide.presentation().views().len(), 14 + MAX_PER_ORIGIN);
+    // 15 built-in views (Dependencies since Phase 3 028).
+    assert_eq!(f.ide.presentation().views().len(), 15 + MAX_PER_ORIGIN);
+}
+
+fn status_item(id: &str, source: &str, origin: Origin) -> Presentation {
+    Presentation::StatusItem(StatusItemDescriptor {
+        id: id.into(),
+        side: Side::Right,
+        priority: 0,
+        command: None,
+        text: StatusText::Capability(source.into()),
+        tooltip: Some("Fallback".into()),
+        origin,
+    })
+}
+
+fn wait_status(
+    ide: &mut Ide,
+    item: &str,
+    ticket: CallTicket,
+) -> Result<(String, Option<String>), String> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        match ide.status_text(item, ticket) {
+            StatusData::Ready { text, tooltip } => return Ok((text, tooltip)),
+            StatusData::Failed(why) => return Err(why),
+            StatusData::Pending => {}
+        }
+        ide.poll(Instant::now());
+        ide.wait_for_background(Duration::from_millis(5));
+        assert!(Instant::now() < deadline, "timed out");
+    }
+}
+
+/// NF-R20: a status item's capability text is asked for lazily, as its
+/// contributor, and arrives as bounded plain text.
+#[test]
+fn a_status_items_text_is_lazy_plain_and_bounded() {
+    let mut f = fixture();
+    f.ide.register_capability(tree_query("acme.items")).unwrap();
+    f.ide
+        .register_presentation(status_item("test.status", "acme.items", Origin::BuiltIn))
+        .unwrap();
+    let before = CALLS.with(std::cell::Cell::get);
+    for _ in 0..5 {
+        f.ide.poll(Instant::now());
+        f.ide.wait_for_background(Duration::from_millis(2));
+    }
+    assert_eq!(
+        CALLS.with(std::cell::Cell::get),
+        before,
+        "nothing runs unasked"
+    );
+
+    let mut ask = |content: String| {
+        ANSWER.with(|a| *a.borrow_mut() = content);
+        let ticket = f.ide.request_status_text("test.status").unwrap();
+        let got = wait_status(&mut f.ide, "test.status", ticket);
+        ANSWER.with(|a| a.borrow_mut().clear());
+        // The answered ticket is gone.
+        assert!(matches!(
+            f.ide.status_text("test.status", ticket),
+            StatusData::Failed(_)
+        ));
+        got
+    };
+    assert_eq!(
+        ask(json!({"text": "3 ok", "tooltip": "All\u{7} fine"}).to_string()).unwrap(),
+        ("3 ok".into(), Some("All fine".into()))
+    );
+    // No tooltip in the answer: the item's own.
+    assert_eq!(
+        ask(json!({"text": "<b>x</b>\n"}).to_string()).unwrap(),
+        ("<b>x</b>".into(), Some("Fallback".into()))
+    );
+    assert_eq!(ask(json!("plain").to_string()).unwrap().0, "plain");
+    assert_eq!(ask("not json".into()).unwrap().0, "not json");
+    assert_eq!(
+        ask(json!({"text": "y".repeat(3 * MAX_TEXT)}).to_string())
+            .unwrap()
+            .0
+            .chars()
+            .count(),
+        MAX_TEXT
+    );
+    assert!(ask(json!({"tooltip": "no text"}).to_string()).is_err());
+    assert!(ask(json!([1, 2]).to_string()).is_err());
+    assert!(ask("z".repeat(64 * 1024)).is_err());
+
+    // Built-in items are drawn by Sorite; unknown items do not exist.
+    let builtin = f.ide.presentation().status_items()[0].id.clone();
+    assert!(f.ide.request_status_text(&builtin).is_err());
+    assert!(f.ide.request_status_text("acme.views/none").is_err());
+}
+
+/// A contributed status item runs as its contributor, which holds no
+/// grants: refused before the handler runs.
+#[test]
+fn a_contributed_status_item_gets_only_its_contributors_grants() {
+    let mut f = fixture();
+    f.ide.register_capability(tree_query("acme.items")).unwrap();
+    f.ide
+        .register_presentation(status_item("acme.views/s", "acme.items", acme()))
+        .unwrap();
+    let before = CALLS.with(std::cell::Cell::get);
+    let refused = f.ide.request_status_text("acme.views/s").unwrap_err();
+    assert!(refused.contains("holds no grant"), "{refused}");
+    assert_eq!(CALLS.with(std::cell::Cell::get), before);
 }

@@ -13,6 +13,7 @@ pub mod structured;
 pub mod syntax;
 pub mod syntax_service;
 
+pub use ide_language_api::dependencies;
 /// The provider contract and its models live in `ide-language-api`
 /// (ADR 0042) and are re-exported here.
 pub use ide_language_api::predict;
