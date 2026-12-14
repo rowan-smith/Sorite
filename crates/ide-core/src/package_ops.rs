@@ -493,7 +493,15 @@ struct OperationJob {
 impl OperationJob {
     fn run(self) -> Outcome {
         let mut output = Vec::new();
-        let result = self.run_into(&mut output);
+        let mut result = self.run_into(&mut output);
+        // "Not checked" never reads as "nothing found".
+        if self.request == PackageRequest::Audit
+            && let Err(why) = &result
+            && why != "cancelled"
+            && !why.starts_with("the audit is unavailable")
+        {
+            result = Err(format!("the audit is unavailable: {why}"));
+        }
         if output.len() > MAX_OUTPUT_LINES {
             output.drain(..output.len() - MAX_OUTPUT_LINES);
         }
@@ -535,20 +543,30 @@ impl OperationJob {
                 owner: format!("packages:{}", self.provider.id()),
                 deadline: OPERATION_TIME,
                 limit: MAX_OPERATION_OUTPUT,
-                stderr_lines: 40,
+                stderr_lines: if self.plan.answer_on_stderr {
+                    ide_languages::packages::MAX_ERROR_LINES
+                } else {
+                    40
+                },
             })
             .map_err(|e| match e {
                 ToolError::Cancelled => "cancelled".to_owned(),
                 ToolError::Refused(why) => why,
                 ToolError::Failed(why) => format!("{why}. This needs {}", self.plan.requires),
             })?;
-            let stdout = String::from_utf8_lossy(&report.stdout).into_owned();
             let is_last = i + 1 == self.plan.steps.len();
+            let stdout = if is_last && self.plan.answer_on_stderr {
+                report.stderr_tail.join("\n")
+            } else {
+                String::from_utf8_lossy(&report.stdout).into_owned()
+            };
             // A query's answer is read, not echoed; other output is kept.
             if !(is_last && !changes && self.request != PackageRequest::Restore) {
                 output.extend(stdout.lines().map(ide_process::redact));
             }
-            output.extend(report.stderr_tail.iter().cloned());
+            if !(is_last && self.plan.answer_on_stderr) {
+                output.extend(report.stderr_tail.iter().cloned());
+            }
             if report.stdout_truncated {
                 return Err(format!(
                     "the tool printed more than {} MiB",
@@ -618,10 +636,7 @@ impl OperationJob {
         }))
         .map_err(|_| "the dependencies provider panicked".to_string())?
         .map(Result_::Answer)
-        .map_err(|e| match self.request {
-            PackageRequest::Audit => format!("the audit is unavailable: {e}"),
-            _ => e.to_string(),
-        })
+        .map_err(|e| e.to_string())
     }
 }
 

@@ -22,6 +22,8 @@ pub const MAX_RESULTS: usize = 1_000;
 pub const MAX_STEPS: usize = 4;
 /// Most files a plan edits itself.
 pub const MAX_EDITS: usize = 8;
+/// Lines of standard error kept when a plan reads its answer there.
+pub const MAX_ERROR_LINES: usize = 20_000;
 /// Longest text a plan writes into one file.
 pub const MAX_EDIT: usize = 4 * 1024 * 1024;
 
@@ -123,6 +125,9 @@ pub struct PackagePlan {
     /// A file in the host's folder the last command writes its answer to,
     /// instead of standard output.
     pub output_file: Option<String>,
+    /// The last command prints its answer on standard error (`cargo update
+    /// --dry-run`); up to [`MAX_ERROR_LINES`] lines are read.
+    pub answer_on_stderr: bool,
     /// What running it needs, for refusals ("cargo-audit (cargo install
     /// cargo-audit)").
     pub requires: String,
@@ -132,6 +137,66 @@ pub struct PackagePlan {
 }
 
 impl PackagePlan {
+    /// A query: one command whose output is read; changes nothing.
+    pub fn query(label: impl Into<String>, step: Invocation, requires: impl Into<String>) -> Self {
+        PackagePlan {
+            label: label.into(),
+            edits: Vec::new(),
+            steps: vec![step],
+            network: true,
+            hooks: None,
+            preview: Preview::None("a query changes nothing".into()),
+            output_file: None,
+            answer_on_stderr: false,
+            requires: requires.into(),
+            notes: Vec::new(),
+        }
+    }
+
+    /// A change to the project's files: previewed in a copy.
+    pub fn change(
+        label: impl Into<String>,
+        steps: Vec<Invocation>,
+        requires: impl Into<String>,
+    ) -> Self {
+        PackagePlan {
+            label: label.into(),
+            edits: Vec::new(),
+            steps,
+            network: true,
+            hooks: None,
+            preview: Preview::Files,
+            output_file: None,
+            answer_on_stderr: false,
+            requires: requires.into(),
+            notes: Vec::new(),
+        }
+    }
+
+    /// A restore: runs in the project, changes installed packages.
+    pub fn restore(
+        label: impl Into<String>,
+        step: Invocation,
+        hooks: Option<String>,
+        requires: impl Into<String>,
+    ) -> Self {
+        PackagePlan {
+            label: label.into(),
+            edits: Vec::new(),
+            steps: vec![step],
+            network: true,
+            hooks,
+            preview: Preview::None(
+                "a restore installs or fetches packages; it does not change the project's files"
+                    .into(),
+            ),
+            output_file: None,
+            answer_on_stderr: false,
+            requires: requires.into(),
+            notes: Vec::new(),
+        }
+    }
+
     /// Bounds and shape: a plan that breaks them is refused.
     pub fn check(&self) -> Result<(), String> {
         if self.steps.len() > MAX_STEPS {
@@ -305,6 +370,7 @@ mod tests {
             hooks: None,
             preview: Preview::Files,
             output_file: None,
+            answer_on_stderr: false,
             requires: String::new(),
             notes: Vec::new(),
         }

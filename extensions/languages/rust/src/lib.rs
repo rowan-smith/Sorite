@@ -10,6 +10,7 @@ use ide_language_api::prelude::{LanguageProvider, ServerConfig};
 use ide_language_api::support::ServerProvider;
 
 mod dependencies;
+mod packages;
 mod predict;
 mod providers;
 mod requirements;

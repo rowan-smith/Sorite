@@ -75,6 +75,7 @@ impl Pkgx {
             hooks: None,
             preview: Preview::Files,
             output_file: None,
+            answer_on_stderr: false,
             requires: "the pkgx tool".into(),
             notes: Vec::new(),
         }
@@ -431,7 +432,10 @@ fn a_change_runs_in_a_copy_and_comes_back_for_review() {
         .find(|d| d.path == manifest)
         .map(|d| d.id)
         .unwrap();
-    assert_eq!(f.ide.document(doc).unwrap().text.text(), "left 1\nright 2\n");
+    assert_eq!(
+        f.ide.document(doc).unwrap().text.text(),
+        "left 1\nright 2\n"
+    );
     assert_eq!(fs::read_to_string(&manifest).unwrap(), "left 1\n");
 }
 
