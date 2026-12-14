@@ -587,3 +587,69 @@ fn nuget_changes_edit_the_project_file_and_audits_read_the_restore() {
     };
     assert!(versions.contains(&"12.0.1".to_owned()), "{versions:?}");
 }
+
+const POM: &str = r#"<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>dev.sorite</groupId>
+  <artifactId>shop</artifactId>
+  <version>1</version>
+  <dependencies>
+    <dependency>
+      <groupId>com.google.guava</groupId>
+      <artifactId>guava</artifactId>
+      <version>30.0-jre</version>
+    </dependency>
+  </dependencies>
+</project>
+"#;
+
+#[test]
+#[ignore = "real tool: Maven and Maven Central"]
+fn maven_edits_the_pom_and_reports_updates() {
+    if !have("mvn", &["--version"]) {
+        return;
+    }
+    let mut f = Fixture::new(&[("pom.xml", POM)], &[]);
+    let plan = f
+        .ide
+        .plan_package_operation(&f.project, add("junit:junit", Some("4.13.2")))
+        .unwrap();
+    assert!(!plan.network);
+    let state = f.run(add("junit:junit", Some("4.13.2")), ALL);
+    assert_eq!(f.proposed(state), ["pom.xml"]);
+    assert_eq!(f.read("pom.xml"), POM);
+
+    let PackageRunState::Answered(PackageAnswer::Outdated(outdated)) =
+        f.run(PackageRequest::Outdated, ALL)
+    else {
+        panic!("outdated")
+    };
+    let guava = outdated
+        .iter()
+        .find(|p| p.name == "com.google.guava:guava")
+        .unwrap_or_else(|| panic!("{outdated:?}"));
+    assert_eq!(guava.current.as_deref(), Some("30.0-jre"));
+    assert_eq!(f.run(PackageRequest::Restore, ALL), PackageRunState::Done);
+
+    let refused = f
+        .ide
+        .plan_package_operation(&f.project, PackageRequest::Audit)
+        .unwrap_err();
+    assert!(refused.contains("no built-in audit"), "{refused}");
+}
+
+#[test]
+#[ignore = "real project: Gradle build files (no tool runs)"]
+fn gradle_scripts_are_edited_as_text() {
+    let script = "plugins {\n    java\n}\n\nrepositories {\n    mavenCentral()\n}\n\ndependencies {\n    implementation(\"com.google.guava:guava:30.0-jre\")\n}\n";
+    let mut f = Fixture::new(
+        &[
+            ("settings.gradle.kts", "rootProject.name = \"shop\"\n"),
+            ("build.gradle.kts", script),
+        ],
+        &[],
+    );
+    let state = f.run(add("junit:junit", Some("4.13.2")), ALL);
+    assert_eq!(f.proposed(state), ["build.gradle.kts"]);
+    assert_eq!(f.read("build.gradle.kts"), script);
+}

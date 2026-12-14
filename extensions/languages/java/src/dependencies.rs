@@ -17,6 +17,7 @@ use ide_language_api::dependencies::{
     DependencyFile, DependencyGraph, DependencyKind, DependencySource, Facts, FileRole,
     GraphBuilder, Location, Origin, PackageInfo, ResolveCommand, ResolvedOutput,
 };
+use ide_language_api::packages::{PackageAnswer, PackageOutput, PackagePlan, PackageRequest};
 use ide_language_api::prelude::{
     Invocation, LanguageProvider, ProjectDescriptor, ProviderError, ProviderId, ProviderRole,
     WorkspaceSnapshot,
@@ -29,7 +30,7 @@ use crate::tasks::{maven_args, program};
 /// The dependency plugin that prints JSON (3.7.0 on), pinned.
 const MAVEN_TREE: &str = "org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree";
 const TREE_FILE: &str = "dependency-tree.json";
-const CATALOG: &str = "gradle/libs.versions.toml";
+pub(crate) const CATALOG: &str = "gradle/libs.versions.toml";
 
 fn re(cell: &'static OnceLock<Regex>, pattern: &str) -> &'static Regex {
     cell.get_or_init(|| Regex::new(pattern).expect("valid pattern"))
@@ -127,6 +128,23 @@ impl LanguageProvider for JvmDependencies {
         output: &ResolvedOutput<'_>,
     ) -> Result<DependencyGraph, ProviderError> {
         resolved(output.text, output.files)
+    }
+    fn plan_package(
+        &self,
+        project: &ProjectDescriptor,
+        request: &PackageRequest,
+        files: &[DependencySource<'_>],
+        folder: &Path,
+    ) -> Result<PackagePlan, ProviderError> {
+        crate::packages::plan(&project.root, request, files, folder)
+    }
+    fn read_package_output(
+        &self,
+        _project: &ProjectDescriptor,
+        request: &PackageRequest,
+        output: &PackageOutput<'_>,
+    ) -> Result<PackageAnswer, ProviderError> {
+        crate::packages::read(request, output)
     }
 }
 
@@ -241,19 +259,22 @@ struct Pom<'a> {
     doc: roxmltree::Document<'a>,
 }
 
-fn child<'a, 'i>(node: roxmltree::Node<'a, 'i>, tag: &str) -> Option<roxmltree::Node<'a, 'i>> {
+pub(crate) fn child<'a, 'i>(
+    node: roxmltree::Node<'a, 'i>,
+    tag: &str,
+) -> Option<roxmltree::Node<'a, 'i>> {
     node.children()
         .find(|n| n.is_element() && n.has_tag_name(tag))
 }
 
-fn text_of(node: Option<roxmltree::Node<'_, '_>>) -> Option<String> {
+pub(crate) fn text_of(node: Option<roxmltree::Node<'_, '_>>) -> Option<String> {
     node.and_then(|n| n.text())
         .map(str::trim)
         .filter(|t| !t.is_empty())
         .map(str::to_owned)
 }
 
-fn parse_pom(text: &str) -> Result<roxmltree::Document<'_>, String> {
+pub(crate) fn parse_pom(text: &str) -> Result<roxmltree::Document<'_>, String> {
     let options = roxmltree::ParsingOptions {
         allow_dtd: false,
         nodes_limit: 200_000,
@@ -487,7 +508,7 @@ fn maven(files: &[DependencySource<'_>]) -> Result<Build, ProviderError> {
 // ---- Gradle ---------------------------------------------------------------------------
 
 /// Byte ranges of `//` and `/* */` comments (strings are not tracked).
-fn comments(text: &str) -> Vec<Range<usize>> {
+pub(crate) fn comments(text: &str) -> Vec<Range<usize>> {
     static COMMENT: OnceLock<Regex> = OnceLock::new();
     re(&COMMENT, r"(?s)/\*.*?\*/|(?m)(?:^|[^:])//[^\n]*")
         .find_iter(text)
