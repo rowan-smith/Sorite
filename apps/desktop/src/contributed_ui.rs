@@ -285,3 +285,24 @@ fn user_text(ui: &mut egui::Ui, labels: &mut Labels, text: &str, color: egui::Co
     response.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
     labels.paint(ui.painter(), rect.min, &l);
 }
+
+impl AxiomApp {
+    /// Run a command an extension contributed to a surface through the
+    /// one command path: the core judges it for the surface's `scene` and
+    /// runs it as its contributor; a frontend command comes back here.
+    pub(super) fn run_contributed(
+        &mut self,
+        id: &str,
+        active: Option<ide_core::documents::DocumentId>,
+        scene: &ide_workbench::model::commands::Scene,
+        ctx: &egui::Context,
+    ) {
+        use ide_workbench::model::commands::{Ran, run};
+        match run(&mut self.ide, id, active, scene) {
+            Ran::Done => {}
+            Ran::Frontend(id) => self.run_command(&id, ctx),
+            Ran::Refused(why) => self.notify(super::Notice::Warning(why)),
+        }
+        ctx.request_repaint();
+    }
+}

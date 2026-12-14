@@ -67,6 +67,7 @@ fn tab_menu(
     group: usize,
     doc: TabKey,
     pinned: bool,
+    extra: &[wb_commands::Entry],
     actions: &mut Vec<TabAction>,
 ) {
     if ui.button(if pinned { "Unpin" } else { "Pin" }).clicked() {
@@ -80,6 +81,13 @@ fn tab_menu(
     if ui.button("Close").clicked() {
         actions.push(TabAction::Close(group, doc));
         ui.close();
+    }
+    // What extensions add, after the tab's own entries.
+    if !extra.is_empty() {
+        ui.separator();
+    }
+    if let Some(id) = crate::components::contributed_entries(ui, extra) {
+        actions.push(TabAction::Command(id, doc));
     }
 }
 
@@ -201,6 +209,9 @@ enum TabAction {
     Split(TabKey),
     Reorder(usize, TabKey, TabKey),
     Move(TabDrag, usize, Option<usize>),
+    /// Run a command an extension adds to the tab menu, on that tab's
+    /// document (NF-022).
+    Command(String, TabKey),
 }
 
 /// What a view header or rail asks for.
@@ -895,13 +906,21 @@ impl AxiomApp {
                         "Only local files are under version control.".into(),
                     )),
                 },
+                ExplorerAction::Command(id, folder) => {
+                    let scene = Scene {
+                        explorer_file: !folder,
+                        explorer_folder: folder,
+                        ..self.command_scene()
+                    };
+                    self.run_contributed(&id, self.active(), &scene, ui.ctx());
+                }
                 ExplorerAction::CopyPath(key) => {
                     let text = ide_workbench::model::files::place_text(&self.ide, &key);
                     ui.ctx().copy_text(text);
                 }
                 ExplorerAction::OpenDocument(doc) => {
                     let group = self.group_of(doc);
-                    self.tab_action(TabAction::Activate(group, doc.into()));
+                    self.tab_action(TabAction::Activate(group, doc.into()), ui.ctx());
                 }
                 ExplorerAction::CloseDocument(doc) => {
                     // Closed in every group that shows it, as the row
@@ -915,7 +934,7 @@ impl AxiomApp {
                         .position(|g| g.tabs.contains(&doc))
                     {
                         let before = self.shell.groups.groups.len();
-                        self.tab_action(TabAction::Close(group, doc));
+                        self.tab_action(TabAction::Close(group, doc), ui.ctx());
                         if self.shell.groups.groups.len() == before
                             && self.shell.groups.groups[group].tabs.contains(&doc)
                         {
@@ -926,9 +945,11 @@ impl AxiomApp {
                 }
                 ExplorerAction::PinDocument(doc, pinned) => {
                     let group = self.group_of(doc);
-                    self.tab_action(TabAction::Pin(group, doc.into(), pinned));
+                    self.tab_action(TabAction::Pin(group, doc.into(), pinned), ui.ctx());
                 }
-                ExplorerAction::SplitDocument(doc) => self.tab_action(TabAction::Split(doc.into())),
+                ExplorerAction::SplitDocument(doc) => {
+                    self.tab_action(TabAction::Split(doc.into()), ui.ctx())
+                }
                 ExplorerAction::ShowInFiles(key) => {
                     self.explorer.set_view(View::Files);
                     let explorer = &self.explorer;
@@ -1094,7 +1115,7 @@ impl AxiomApp {
             panes.push((g, gui.available_rect_before_wrap()));
         }
         for action in actions {
-            self.tab_action(action);
+            self.tab_action(action, ui.ctx());
         }
         if let Some(key) = reveal {
             // A place in the breadcrumbs: shown in the Project tool window.
@@ -1240,6 +1261,28 @@ impl AxiomApp {
     fn tab_strip(&mut self, ui: &mut egui::Ui, group: usize) -> Vec<TabAction> {
         let mut actions = Vec::new();
         let g = self.shell.groups.groups[group].clone();
+        // Extensions' tab menu entries, judged for each tab's document.
+        let base = self.command_scene();
+        let tab_extras: Vec<Vec<wb_commands::Entry>> = g
+            .tabs
+            .iter()
+            .map(|key| {
+                let doc = match key {
+                    TabKey::Document(doc) => self.ide.document(*doc),
+                    _ => None,
+                };
+                let scene = Scene {
+                    editor: doc.is_some(),
+                    selection: doc.is_some_and(|d| !d.selection.is_empty()),
+                    ..base
+                };
+                wb_commands::contributed(
+                    self.ide.commands().iter(),
+                    MenuLocation::TabContext,
+                    &scene,
+                )
+            })
+            .collect();
         let t = style::tokens(ui.ctx());
         let c = style::colors(ui.ctx());
         let height = t.sizes.editor_tabs;
@@ -1300,7 +1343,13 @@ impl AxiomApp {
                         }
                         let pinned = tab.pinned;
                         components::context_menu(ui, &response, |ui| {
-                            tab_menu(ui, group, *doc, pinned, &mut actions);
+                            let extra = g
+                                .tabs
+                                .iter()
+                                .position(|k| k == doc)
+                                .and_then(|i| tab_extras.get(i))
+                                .map_or(&[][..], Vec::as_slice);
+                            tab_menu(ui, group, *doc, pinned, extra, &mut actions);
                         });
                     }
                 });
@@ -1383,7 +1432,7 @@ impl AxiomApp {
             .unwrap_or(groups.active)
     }
 
-    fn tab_action(&mut self, action: TabAction) {
+    fn tab_action(&mut self, action: TabAction, ctx: &egui::Context) {
         match action {
             TabAction::Activate(group, key) => {
                 self.shell.groups.focus_group(group);
@@ -1398,6 +1447,19 @@ impl AxiomApp {
             TabAction::Close(group, TabKey::History(id)) => self.close_history_tab(group, id),
             TabAction::Close(group, TabKey::Preview(doc)) => self.close_preview_tab(group, doc),
             TabAction::Pin(group, doc, pinned) => self.shell.groups.pin(group, &doc, pinned),
+            TabAction::Command(id, key) => {
+                let doc = match key {
+                    TabKey::Document(doc) => Some(doc),
+                    _ => None,
+                };
+                let d = doc.and_then(|d| self.ide.document(d));
+                let scene = Scene {
+                    editor: d.is_some(),
+                    selection: d.is_some_and(|d| !d.selection.is_empty()),
+                    ..self.command_scene()
+                };
+                self.run_contributed(&id, doc, &scene, ctx);
+            }
             TabAction::Split(doc) => {
                 if self.shell.groups.split(doc) {
                     let group = self.shell.groups.active;

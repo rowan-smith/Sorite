@@ -18,6 +18,10 @@ use ide_core::ai::tools::{
 };
 use ide_core::ai_tools::ToolSession;
 use ide_core::capabilities::{Capability, CapabilityHandler, CostHints, NativeCapability, budget};
+use ide_core::commands::{
+    CommandAction, CommandContext, CommandDescriptor, CommandHandler, CommandMeta, CommandSource,
+    MenuLocation,
+};
 use ide_core::contracts::{CapabilityDescriptor, ContractId, ExtensionId, Origin};
 use ide_core::presentation::{Dock, Presentation, ViewContent, ViewDescriptor, ViewModelKind};
 use ide_workbench::model::declarative::Data;
@@ -268,4 +272,91 @@ fn an_extensions_view_without_a_grant_says_why_and_an_unregistered_one_leaves() 
     frames(&mut h, 4);
     assert!(!h.state().available_views().contains("acme.views/items"));
     assert!(h.state().contributed.get("acme.views/items").is_none());
+}
+
+fn insert_command(id: &str, title: &str, text: &str, menus: &[MenuLocation]) -> CommandDescriptor {
+    CommandDescriptor {
+        id: id.into(),
+        title: title.into(),
+        shortcut: None,
+        source: CommandSource::Extension("acme.tools".into()),
+        handler: CommandHandler::Declarative(CommandAction::InsertText(text.into())),
+        meta: CommandMeta {
+            when: vec![CommandContext::Editor],
+            menus: menus.to_vec(),
+            ..CommandMeta::default()
+        },
+    }
+}
+
+/// Commands an extension places on the toolbar, the Explorer's menu and a
+/// tab's menu appear after the surface's own entries, are judged for that
+/// surface, and run through the one command path as their contributor.
+#[test]
+fn an_extensions_commands_join_the_toolbar_explorer_and_tab_menus() {
+    let (mut h, ws) = launch();
+    let refused = h.state_mut().ide.register_commands([
+        insert_command(
+            "acme.tools/stamp",
+            "Insert Stamp",
+            "STAMP",
+            &[MenuLocation::Toolbar, MenuLocation::TabContext],
+        ),
+        insert_command(
+            "acme.tools/note",
+            "Insert Note",
+            "NOTE",
+            &[MenuLocation::ExplorerContext],
+        ),
+    ]);
+    assert!(refused.is_empty(), "{refused:?}");
+    let main = ws.root.join("src/main.rs");
+    h.state_mut().open_file(&main);
+    frames(&mut h, 4);
+    let doc = h.state().active().expect("main.rs is open");
+    let text = |h: &Harness<'static, AxiomApp>| {
+        h.state().ide.document(doc).unwrap().text.text().to_string()
+    };
+
+    // The toolbar: one menu button with the extension's command.
+    h.get_by_label("Extension Commands").click();
+    frames(&mut h, 4);
+    assert_every_control_named(h.root().accesskit_node());
+    h.get_by_label("Insert Stamp").click();
+    frames(&mut h, 3);
+    assert!(text(&h).starts_with("STAMP"), "{}", text(&h));
+
+    // The tab's menu: after Pin, Split Right and Close.
+    h.get_by_role_and_label(Role::Tab, "main.rs, modified")
+        .click_secondary();
+    frames(&mut h, 4);
+    assert!(
+        h.query_by_label("Insert Note").is_none(),
+        "placed only where its manifest says"
+    );
+    h.get_by_label("Insert Stamp").click();
+    frames(&mut h, 3);
+    assert!(text(&h).starts_with("STAMPSTAMP"), "{}", text(&h));
+
+    // The Explorer's menu on a folder: the note command, enabled because
+    // an editor is open (its context), run on the active document.
+    h.state_mut().show_view("explorer");
+    frames(&mut h, 3);
+    h.get_by_role_and_label(Role::TreeItem, "src")
+        .click_secondary();
+    frames(&mut h, 4);
+    assert!(h.query_by_label("Insert Stamp").is_none());
+    h.get_by_label("Insert Note").click();
+    frames(&mut h, 3);
+    assert!(text(&h).starts_with("STAMPSTAMPNOTE"), "{}", text(&h));
+
+    // Unregistered: gone from every surface.
+    let origin = CommandSource::Extension("acme.tools".into());
+    assert!(
+        h.state_mut()
+            .ide
+            .unregister_command("acme.tools/stamp", &origin)
+    );
+    frames(&mut h, 3);
+    assert!(h.query_by_label("Extension Commands").is_none());
 }

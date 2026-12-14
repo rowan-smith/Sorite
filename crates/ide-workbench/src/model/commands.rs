@@ -122,6 +122,26 @@ pub fn entries(registry: &CommandRegistry, menu: MenuLocation, scene: &Scene) ->
         .collect()
 }
 
+/// Commands extensions contribute to `menu` (the toolbar, the Explorer's
+/// and a tab's context menus), as the WebView workbench adds them after
+/// its own entries; enabled by the surface's `scene` (NF-022).
+pub fn contributed<'a>(
+    commands: impl IntoIterator<Item = &'a CommandDescriptor>,
+    menu: MenuLocation,
+    scene: &Scene,
+) -> Vec<Entry> {
+    listed_in(commands, menu)
+        .into_iter()
+        .filter(|c| matches!(c.source, ide_core::commands::CommandSource::Extension(_)))
+        .map(|c| Entry {
+            id: c.id.clone(),
+            label: c.title.clone(),
+            shortcut: c.shortcut.clone(),
+            enabled: enabled_in(c, scene),
+        })
+        .collect()
+}
+
 /// One listed command, as a menu shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
@@ -183,6 +203,32 @@ mod tests {
         );
         stat.meta.permission = CommandPermission::Trusted;
         [wrap, stat]
+    }
+
+    #[test]
+    fn surfaces_add_only_extensions_commands_enabled_by_their_scene() {
+        let [wrap, stat] = pair();
+        let mut own = command(
+            "file.reveal",
+            "Reveal",
+            &[],
+            &[MenuLocation::ExplorerContext],
+        );
+        own.source = CommandSource::BuiltIn;
+        let all = [wrap, stat, own];
+        let folder = Scene {
+            explorer_folder: true,
+            ..scene()
+        };
+        let got = contributed(&all, MenuLocation::ExplorerContext, &folder);
+        assert_eq!(got.len(), 1, "built-in entries are the surface's own");
+        assert_eq!((got[0].id.as_str(), got[0].enabled), ("ext.stat", false));
+        let file = Scene {
+            explorer_file: true,
+            ..scene()
+        };
+        assert!(contributed(&all, MenuLocation::ExplorerContext, &file)[0].enabled);
+        assert!(contributed(&all, MenuLocation::TabContext, &file).is_empty());
     }
 
     #[test]

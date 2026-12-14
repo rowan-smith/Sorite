@@ -9,6 +9,7 @@
 use eframe::egui::{self, Color32, Key as EKey, Role, Sense, WidgetInfo};
 use ide_core::Ide;
 use ide_core::documents::DocumentId;
+use ide_workbench::model::commands;
 use ide_workbench::model::explorer::{Explorer, Key, Kind, Nav, Row, Run};
 
 use crate::labels::Labels;
@@ -41,6 +42,9 @@ pub enum ExplorerAction {
     History(Key, bool),
     /// A version control ask about an entry (NF-019).
     Vcs(Key, bool, VcsAsk),
+    /// Run a command an extension adds to the Explorer's menu, on a file
+    /// (false) or a folder (true) (NF-022).
+    Command(String, bool),
 }
 
 /// What the explorer asks version control about an entry.
@@ -123,7 +127,13 @@ fn logical_menu(ui: &mut egui::Ui, row: &Row, actions: &mut Vec<ExplorerAction>)
 
 /// The menu of a row (`Explorer.tsx` entry menu): where new entries go is
 /// the folder itself, or a file's folder.
-fn row_menu(ui: &mut egui::Ui, ide: &Ide, row: &Row, actions: &mut Vec<ExplorerAction>) {
+fn row_menu(
+    ui: &mut egui::Ui,
+    ide: &Ide,
+    row: &Row,
+    editor: bool,
+    actions: &mut Vec<ExplorerAction>,
+) {
     let dir = if row.folder {
         row.key.clone()
     } else {
@@ -218,6 +228,25 @@ fn row_menu(ui: &mut egui::Ui, ide: &Ide, row: &Row, actions: &mut Vec<ExplorerA
     if ui.button("Copy Path").clicked() {
         actions.push(ExplorerAction::CopyPath(row.key.clone()));
         ui.close();
+    }
+    // What extensions add, after the Explorer's own entries.
+    let scene = commands::Scene {
+        workspace: true,
+        editor,
+        explorer_file: !row.folder,
+        explorer_folder: row.folder,
+        ..Default::default()
+    };
+    let extra = commands::contributed(
+        ide.commands().iter(),
+        ide_core::commands::MenuLocation::ExplorerContext,
+        &scene,
+    );
+    if !extra.is_empty() {
+        ui.separator();
+    }
+    if let Some(id) = crate::components::contributed_entries(ui, &extra) {
+        actions.push(ExplorerAction::Command(id, row.folder));
     }
 }
 
@@ -462,7 +491,7 @@ pub fn show(
                 }
             }
             if row.kind == Kind::File {
-                response.context_menu(|ui| row_menu(ui, ide, &row, &mut actions));
+                response.context_menu(|ui| row_menu(ui, ide, &row, active.is_some(), &mut actions));
             } else {
                 response.context_menu(|ui| logical_menu(ui, &row, &mut actions));
             }

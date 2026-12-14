@@ -172,7 +172,15 @@ impl AxiomApp {
                 },
             }
         };
-        let available = ui.available_width();
+        // Commands extensions add to the toolbar: one menu button after
+        // the toolbar's own items, its room kept before they are fitted.
+        let scene = self.command_scene();
+        let extra = ide_workbench::model::commands::contributed(
+            self.ide.commands().iter(),
+            ide_core::commands::MenuLocation::Toolbar,
+            &scene,
+        );
+        let available = ui.available_width() - if extra.is_empty() { 0.0 } else { side + gap };
         let fit_all = |wordmark: bool| -> Vec<Fit> {
             entries
                 .iter()
@@ -286,7 +294,18 @@ impl AxiomApp {
                 egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&more));
             }
         }
+        let mut contributed = None;
+        if !extra.is_empty() {
+            let button = icons::button(ui, Icon::Extensions, "Extension Commands");
+            egui::Popup::menu(&button).show(|ui| {
+                ui.set_min_width(t.sizes.popup_min);
+                contributed = crate::components::contributed_entries(ui, &extra);
+            });
+        }
         let ctx = ui.ctx().clone();
+        if let Some(id) = contributed {
+            self.run_contributed(&id, self.active(), &scene, &ctx);
+        }
         for action in actions {
             match action {
                 Action::Command(id) => self.run_command(&id, &ctx),

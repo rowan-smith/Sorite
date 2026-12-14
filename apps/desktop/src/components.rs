@@ -1175,3 +1175,27 @@ pub fn tree_row(
         key,
     }
 }
+
+/// Commands extensions add to a menu, after the surface's own entries
+/// (NF-022): their titles as the core registered
+/// them, disabled where the surface's scene does not hold their context.
+/// The id of the one clicked.
+pub fn contributed_entries(
+    ui: &mut egui::Ui,
+    entries: &[ide_workbench::model::commands::Entry],
+) -> Option<String> {
+    if entries.is_empty() {
+        return None;
+    }
+    let mut clicked = None;
+    for e in entries {
+        if ui
+            .add_enabled(e.enabled, egui::Button::new(&e.label))
+            .clicked()
+        {
+            clicked = Some(e.id.clone());
+            ui.close();
+        }
+    }
+    clicked
+}
