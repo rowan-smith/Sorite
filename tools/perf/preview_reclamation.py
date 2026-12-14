@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""NF-021: Markdown preview reclamation in the native window.
+
+Runs `axiom --perf-workload preview` on a folder with a Markdown file and
+samples the whole process tree (workbench, preview host and its web
+processes) from /proc at each of the workload's marks:
+
+    before      README.md open, no preview yet
+    open_N      the preview of cycle N shows its page (N = 1, 20, 100)
+    after_N     30 s after cycle N's preview was closed
+
+and prints one JSON report: PSS at each mark, the processes present, the
+open time of the first preview and of the later ones, and how far each
+`after_N` is above `before` (the task's limit is 15 MiB).
+
+Linux only (/proc). Needs a display (run it under `xvfb-run -a`) and the
+preview host next to the binary (`axiom-preview-host`, built from
+apps/preview-host with the same CARGO_TARGET_DIR) or in AXIOM_PREVIEW_HOST.
+
+    xvfb-run -a python3 tools/perf/preview_reclamation.py target/perf/release/axiom
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import queue
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+PAGE = 4096
+LIMIT_MIB = 15.0
+MARKS = ["before", "open_1", "after_1", "open_20", "after_20", "open_100", "after_100"]
+
+
+def readme() -> str:
+    """A Markdown file with the kinds of blocks the preview draws."""
+    parts = ["# Preview reclamation\n\nA file for the `preview` workload.\n"]
+    for i in range(40):
+        parts.append(
+            f"## Section {i}\n\nSome *emphasis*, **strong** text, `code` and a "
+            f"[link](#section-{(i + 1) % 40}).\n\n"
+            f"- item one\n- item two\n  - nested\n\n"
+            f"```rust\nfn section_{i}() -> u32 {{\n    {i}\n}}\n```\n\n"
+            f"| a | b |\n|---|---|\n| {i} | {i * i} |\n\n> A quote in section {i}.\n"
+        )
+    return "\n".join(parts)
+
+
+def tree(root: int) -> list[int]:
+    kids: dict[int, list[int]] = {}
+    for d in Path("/proc").iterdir():
+        if d.name.isdigit():
+            try:
+                ppid = int((d / "stat").read_text().rsplit(")", 1)[1].split()[1])
+                kids.setdefault(ppid, []).append(int(d.name))
+            except (OSError, ValueError, IndexError):
+                pass
+    out, stack = [], [root]
+    while stack:
+        p = stack.pop()
+        out.append(p)
+        stack.extend(kids.get(p, []))
+    return out
+
+
+def sample(root: int) -> dict:
+    pss = 0
+    names: list[str] = []
+    for pid in tree(root):
+        try:
+            for line in Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines():
+                if line.startswith("Pss:"):
+                    pss += int(line.split()[1])
+            names.append(Path(f"/proc/{pid}/comm").read_text().strip())
+        except (OSError, ValueError, IndexError):
+            pass
+    return {"pss_mib": round(pss / 1024, 1), "processes": sorted(names)}
+
+
+def run(binary: str, tmp: Path, timeout: float) -> dict:
+    folder = tmp / "ws"
+    folder.mkdir()
+    (folder / "README.md").write_text(readme())
+    cfg = tmp / "cfg"
+    cfg.mkdir()
+    (cfg / "trust.toml").write_text(f"trusted = [{json.dumps(str(folder.resolve()))}]\n")
+    env = dict(os.environ, AXIOM_CONFIG_DIR=str(cfg))
+    proc = subprocess.Popen(
+        [binary, "--perf-workload", "preview", str(folder)],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env,
+    )
+    lines: queue.Queue = queue.Queue()
+
+    def read() -> None:
+        assert proc.stdout
+        for line in proc.stdout:
+            lines.put(line)
+        lines.put(None)
+
+    threading.Thread(target=read, daemon=True).start()
+    marks: dict[str, dict] = {}
+    report: dict | None = None
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            line = lines.get(timeout=1)
+        except queue.Empty:
+            continue
+        if line is None:
+            break
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            msg = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if "progress" in msg:
+            marks[msg["progress"]] = sample(proc.pid)
+            print(f"{msg['progress']}: {marks[msg['progress']]['pss_mib']} MiB", file=sys.stderr)
+        elif msg.get("metric") == "workload":
+            report = msg
+    if proc.poll() is None:
+        proc.kill()
+    proc.wait()
+    out: dict = {"ok": bool(report and report.get("ok")), "workload": report, "marks": marks}
+    if "before" in marks:
+        base = marks["before"]["pss_mib"]
+        out["above_before_mib"] = {
+            m: round(marks[m]["pss_mib"] - base, 1) for m in MARKS[1:] if m in marks
+        }
+        out["within_limit"] = all(
+            out["above_before_mib"].get(f"after_{n}", float("inf")) <= LIMIT_MIB
+            for n in (1, 20, 100)
+        )
+    return out
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("binary", help="the native axiom binary")
+    parser.add_argument("--timeout", type=float, default=900.0)
+    args = parser.parse_args()
+    if not Path("/proc/self/smaps_rollup").exists():
+        print("needs Linux /proc", file=sys.stderr)
+        return 2
+    with tempfile.TemporaryDirectory(prefix="preview-reclamation-") as tmp:
+        out = run(args.binary, Path(tmp), args.timeout)
+    print(json.dumps(out, indent=1))
+    return 0 if out["ok"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

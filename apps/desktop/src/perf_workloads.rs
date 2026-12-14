@@ -48,6 +48,10 @@ enum Until {
     /// bound decoration provider (EM-006: rainbow extensions measured in
     /// the window); at once when none is bound.
     Decorated,
+    /// NF-021: the active document's Markdown preview shows its page.
+    PreviewShown,
+    /// NF-021: no preview tab is left (its host has been told to end).
+    NoPreview,
 }
 
 #[derive(Debug, Clone)]
@@ -73,6 +77,11 @@ enum Action {
     SwitchFolder(&'static str),
     /// Record frame intervals from now on (`true`) or stop.
     Frames(bool),
+    /// NF-021: open the active document's Markdown preview, as the
+    /// command does.
+    OpenPreview,
+    /// NF-021: close every preview tab, as its tab's close button does.
+    ClosePreviews,
     /// Show the active document in two panes.
     Split,
     /// Carets at the ends of these lines (0-based), in the focused pane.
@@ -516,6 +525,47 @@ fn script(name: &str) -> Option<VecDeque<Op>> {
             ops.push_back(op(Action::Frames(false), Until::Drawn, None));
             ops.push_back(mark("end"));
         }
+        "preview" => {
+            // NF-021: reclamation. The preview of a Markdown file is opened
+            // and closed 100 times; the driver
+            // (tools/perf/preview_reclamation.py) samples the process
+            // tree's memory before, while open and 30 s after the close of
+            // cycles 1, 20 and 100.
+            ops.push_back(op(
+                Action::Open("README.md"),
+                Until::Active("README.md"),
+                None,
+            ));
+            ops.push_back(op(
+                Action::None,
+                Until::Elapsed(Duration::from_secs(5)),
+                None,
+            ));
+            ops.push_back(mark("before"));
+            for cycle in 1..=100 {
+                let label = if cycle == 1 { "first_open" } else { "open" };
+                ops.push_back(op(Action::OpenPreview, Until::PreviewShown, Some(label)));
+                let marks = match cycle {
+                    1 => Some(("open_1", "after_1")),
+                    20 => Some(("open_20", "after_20")),
+                    100 => Some(("open_100", "after_100")),
+                    _ => None,
+                };
+                if let Some((open, _)) = marks {
+                    ops.push_back(mark(open));
+                }
+                ops.push_back(op(Action::ClosePreviews, Until::NoPreview, None));
+                if let Some((_, after)) = marks {
+                    ops.push_back(op(
+                        Action::None,
+                        Until::Elapsed(Duration::from_secs(30)),
+                        None,
+                    ));
+                    ops.push_back(mark(after));
+                }
+            }
+            ops.push_back(mark("end"));
+        }
         "idle" => {
             // A settled file for 10 s: what still happens (frames drawn).
             ops.push_back(op(Action::Open("main.rs"), Until::Active("main.rs"), None));
@@ -870,6 +920,24 @@ impl AxiomApp {
                 let w = self.perf.workload.as_mut().expect("checked");
                 w.frames = on.then(|| (Vec::new(), Some(now)));
             }
+            Action::OpenPreview => self.open_markdown_preview(),
+            Action::ClosePreviews => {
+                let open: Vec<(usize, ide_workbench::model::shell::TabKey)> = self
+                    .shell
+                    .groups
+                    .groups
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(g, group)| group.tabs.iter().map(move |t| (g, *t)))
+                    .filter(|(_, t)| matches!(t, ide_workbench::model::shell::TabKey::Preview(_)))
+                    .collect();
+                // Last group first: closing a group's only tab removes it.
+                for (group, tab) in open.into_iter().rev() {
+                    if let ide_workbench::model::shell::TabKey::Preview(doc) = tab {
+                        self.close_preview_tab(group, doc);
+                    }
+                }
+            }
         }
         let w = self.perf.workload.as_mut().expect("checked");
         if error.is_some() {
@@ -967,6 +1035,12 @@ impl AxiomApp {
                 .turns
                 .iter()
                 .any(|t| t.text.contains(text)),
+            Until::PreviewShown => self.active().is_some_and(|doc| {
+                self.previews.tabs.get(&doc).is_some_and(|t| {
+                    t.model.stage == ide_workbench::model::markdown_preview::Stage::Shown
+                })
+            }),
+            Until::NoPreview => self.previews.tabs.is_empty(),
             Until::PreviewOpen => matches!(self.dialog, Some(Dialog::AiPreview { .. })),
             Until::MoreDiagnostics(n) => {
                 self.active().is_some()
@@ -1113,6 +1187,7 @@ mod tests {
             "search",
             "notifications",
             "decorations",
+            "preview",
         ] {
             let ops = script(name).unwrap_or_else(|| panic!("{name}"));
             assert!(

@@ -30,6 +30,19 @@ use ide_process::{EnvPolicy, Input, OutputMode, Owner, ProcessHandle, ProcessSpe
 pub(crate) const HOST_PROGRAM: &str = "axiom-preview-host";
 
 /// Overrides where the host program is (tests use a fake host).
+/// Display variables the host needs that the secrets filter drops.
+const DISPLAY_ACCESS: &[&str] = &["XAUTHORITY"];
+
+/// The [`DISPLAY_ACCESS`] variables that are set, to pass on explicitly.
+fn display_access(
+    get: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+    DISPLAY_ACCESS
+        .iter()
+        .filter_map(|name| get(name).map(|v| ((*name).into(), v)))
+        .collect()
+}
+
 pub(crate) const HOST_ENV: &str = "AXIOM_PREVIEW_HOST";
 
 /// What happened to a host, delivered to the view.
@@ -112,6 +125,12 @@ impl PreviewHost {
         let mut spec = ProcessSpec::new(program, std::env::temp_dir(), owner).args(args);
         // A window needs the display variables; secrets never reach it.
         spec.env_policy = EnvPolicy::InheritWithoutSecrets;
+        // The X authority file's path is named like a secret and so is
+        // dropped by that policy, but without it the host cannot open the
+        // display on most desktops. It is a path to the user's own
+        // display cookie, which the host needs to draw at all.
+        spec.env
+            .extend(display_access(|name| std::env::var_os(name)));
         spec.stdin = Input::Piped;
         spec.stdout = OutputMode::Piped;
         let waker = wake.clone();
@@ -345,3 +364,20 @@ fn supervise(
 /// Why a host ended after being hidden: not a failure, the view starts a
 /// new one when shown again.
 pub(crate) const HIDDEN_END: &str = "hidden";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Regression (NF-021 measurement run): `XAUTHORITY` looks like a
+    /// secret to the environment filter, and without it the host could
+    /// not open an X display that needs a cookie, so no preview showed.
+    #[test]
+    fn the_display_cookie_path_reaches_the_host_and_nothing_else_is_added() {
+        let set = display_access(|name| {
+            matches!(name, "XAUTHORITY" | "API_TOKEN").then(|| "/run/user/1/xauth".into())
+        });
+        assert_eq!(set, vec![("XAUTHORITY".into(), "/run/user/1/xauth".into())]);
+        assert!(display_access(|_| None).is_empty());
+    }
+}
