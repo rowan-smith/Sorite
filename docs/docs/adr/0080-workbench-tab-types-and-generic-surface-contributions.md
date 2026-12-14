@@ -1,6 +1,6 @@
 # 0080: Workspace tab types and generic workbench surface contributions
 
-- Status: **Proposed** (2026-12-12), awaiting the owner's review. Not in force; nothing is implemented.
+- Status: **Accepted in principle** by the owner on 2026-12-12 (plan approved as recommended, decisions D1 to D11); formal acceptance at AW-010. Before: Proposed (2026-12-12). Nothing is implemented.
 - Date: 2026-12-12
 - Builds on [0044](./0044-native-workbench-and-editor.md) (native workbench), [0051](./0051-contribution-registries.md) (contribution registries), [0052](./0052-core-invalidation-events.md) (invalidations), [0055](./0055-extension-platform.md) (extension platform), [0071](./0071-first-party-functionality-as-bundled-extensions.md) and [0072](./0072-extension-deactivation-enablement-and-resource-attribution.md); specification: [Unified agentic workbench, section 6](../architecture/platform/agentic-workbench.md#6-shared-contribution-mechanisms-adr-0080); plan: [Agentic workbench plan](../roadmap/agentic-workbench.md)
 
@@ -41,3 +41,7 @@ Database consoles, HTTP requests, Services logs and profiler captures will need 
 ## Validation
 
 AW-002 and AW-003: registry tests (bounds, duplicates, reserved ids, origin attribution, unregister on deactivation); workbench model tests for split, move, pin, maximise, close and restore of a synthetic tab type without a window; restoration tests proving no activation before a placeholder is shown; subject context tests proving forged subject ids are refused.
+
+## Owner decision (2026-12-12)
+
+Accepted in principle with the [agentic workbench plan](../roadmap/agentic-workbench.md#owner-decision-2026-12-12), approved as recommended (decisions D1 to D11). Formal acceptance at the AW-010 checkpoint.

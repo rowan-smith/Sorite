@@ -1,8 +1,8 @@
-# Unified agentic workbench queue (AW-001 to AW-014) — proposed, not approved
+# Unified agentic workbench queue (AW-001 to AW-014) — approved, not started
 
-Requested by the owner on 2026-12-12 ("Proposal: Unified Agentic Workbench"). **Proposed; nothing in this queue starts until the owner approves the plan** (/docs/docs/roadmap/agentic-workbench.md, section 8). Planning only: no implementation, no change to accepted access policies, no extension runtime, no frontend architecture change, no change to running queues.
+Requested by the owner on 2026-12-12 ("Proposal: Unified Agentic Workbench"); **approved on 2026-12-12 as recommended**, decisions D1 to D11 included (/docs/docs/roadmap/agentic-workbench.md#owner-decision-2026-12-12). Nothing in this queue starts before its placement in Phase 4 (points marked "AW" in `../phase-4/README.md`). No change to accepted access policies, no extension runtime, no frontend architecture change, no change to running queues.
 
-Plan: /docs/docs/roadmap/agentic-workbench.md. Specification: /docs/docs/architecture/platform/agentic-workbench.md. Assessment: /docs/docs/roadmap/agentic-workbench-assessment.md. ADRs 0080, 0081, 0082 (proposed). Builds on the approved agentic operation queue (`../agentic/`, ADRs 0076 and 0077): the AI debugger-control exclusion stays until AG-006 and agentic debugging reaches normal sessions only after AG-012.
+Plan: /docs/docs/roadmap/agentic-workbench.md. Specification: /docs/docs/architecture/platform/agentic-workbench.md. Assessment: /docs/docs/roadmap/agentic-workbench-assessment.md. ADRs 0080, 0081, 0082 (accepted in principle; formal acceptance at AW-010). Builds on the approved agentic operation queue (`../agentic/`, ADRs 0076 and 0077): the AI debugger-control exclusion stays until AG-006 and agentic debugging reaches normal sessions only after AG-012.
 
 ## Worker protocol
 
@@ -35,6 +35,6 @@ Stage C — integration and validation
 - 013 Performance and resource validation
 - 014 Final checkpoint (STOP)
 
-## Placement (proposed, decision D1)
+## Placement (approved, D1)
 
 Inside Phase 4 (see the plan, section 4): AW-001 to AW-003 after P4-001, alongside AG Stage A (P4-010 restores contributed tabs after AW-002); AW-004 to AW-009 after AG-006 is accepted; AW-010 before P4-033; AW-011 and AW-012 after the P4-034 checkpoint with AG Stage C; packaging as `sorite.ai` in EM-011 (amended); AW-013 and AW-014 before P4-040, after AG-019. Phase 4H and Phase 5 receive amendments only. Nothing changes in Phase 3, 036, NF-020 or NF-022.

@@ -72,3 +72,7 @@ Plan: /docs/docs/roadmap/agentic-operation.md. Specification: /docs/docs/archite
 ## Completion
 
 Run the checks the CI strategy selects for the changed crates, record commands, outcomes and limitations in the ledger section for this package, update canonical documentation, and delete this file in the same commit (`agentic(AG-005): ...`).
+
+## Amendment 2026-12-12: unified agentic workbench (ADRs 0080, 0081, 0082)
+
+Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-workbench.md#owner-decision-2026-12-12, queue /next-impl/agentic-workbench/). Closing a conversation tab, hiding the Sessions or Agents window, or restoring a layout never triggers interruption, cleanup or revocation. On shutdown, cleanup drains every live agent session and the AI host writes an "interrupted" summary turn to the run's conversation; nothing resumes at the next start.
