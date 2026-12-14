@@ -105,6 +105,13 @@ impl LanguageProvider for CppTasks {
     ) -> Result<ide_language_api::testing::TestDebug, ProviderError> {
         crate::testing::debug_plan(project, selection)
     }
+    fn coverage(
+        &self,
+        project: &ProjectDescriptor,
+        folder: &std::path::Path,
+    ) -> Result<ide_language_api::testing::CoverageSetup, ProviderError> {
+        crate::testing::coverage(project, folder)
+    }
 
     fn tasks(&self, project: &ProjectDescriptor) -> Result<Vec<TaskDescriptor>, ProviderError> {
         let task = |id: String, label: String, target: Option<String>, action| TaskDescriptor {

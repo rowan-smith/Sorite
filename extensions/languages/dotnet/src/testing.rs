@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use ide_language_api::prelude::*;
-use ide_language_api::testing::{CodeSyntax, TestFile, TestRef, code_only};
+use ide_language_api::testing::{CodeSyntax, CoverageSetup, TestFile, TestRef, code_only};
 
 use crate::providers::{
     MAX_TRX, MAX_TRX_FILES, dotnet_env, msbuild_diagnostic, mtp_test_runner, parse_xml,
@@ -479,6 +479,20 @@ fn entry(project: &ProjectDescriptor) -> Option<String> {
     }
 }
 
+/// coverlet's VSTest data collector (the `coverlet.collector` package the
+/// `dotnet new` test templates reference).
+const COLLECT_COVERAGE: [&str; 2] = ["--collect", "XPlat Code Coverage"];
+
+/// A coverage run: coverlet writes `<guid>/coverage.cobertura.xml` in the
+/// host's folder, used as the results directory.
+pub(crate) fn coverage(folder: &Path) -> CoverageSetup {
+    CoverageSetup {
+        reports: vec![folder.to_path_buf()],
+        requires: "the coverlet.collector package in each test project (the `dotnet new` test templates reference it); Microsoft.Testing.Platform projects are not covered yet".into(),
+        ..Default::default()
+    }
+}
+
 /// The plan to run a selection of a project's tests.
 pub(crate) fn plan(
     project: &ProjectDescriptor,
@@ -493,13 +507,25 @@ pub(crate) fn plan(
             ));
         }
         TestRequest::Run(selection) => selection,
+        TestRequest::Coverage { selection, .. } => selection,
+        TestRequest::CoverageReport { .. } => {
+            return Err(ProviderError::Invalid(
+                ".NET coverage is one step: coverlet runs with the tests".into(),
+            ));
+        }
+    };
+    // Coverage: coverlet's data collector writes Cobertura XML into the
+    // results directory, so the host's run folder is that directory.
+    let coverage = match request {
+        TestRequest::Coverage { folder, .. } => Some(folder.clone()),
+        _ => None,
     };
     let selected = selected(project, selection)?;
     let projects: BTreeMap<String, String> = test_projects(project)
         .into_iter()
         .map(|(csproj, _)| (project_name(&csproj).to_ascii_lowercase(), csproj))
         .collect();
-    let dir = results_dir();
+    let dir = coverage.clone().unwrap_or_else(results_dir);
     let runner = mtp_test_runner(&project.root);
     let (args, single) = if selected.len() == 1 {
         let (csproj, names) = selected.iter().next().expect("one");
@@ -513,6 +539,12 @@ pub(crate) fn plan(
             "--results-directory".to_owned(),
             dir.to_string_lossy().into_owned(),
         ];
+        if file.mtp && coverage.is_some() {
+            return Err(ProviderError::Invalid(format!(
+                "{csproj} runs on Microsoft.Testing.Platform; Sorite runs coverage through \
+                 coverlet on VSTest test projects only"
+            )));
+        }
         let args = if file.mtp {
             let mut args = if runner {
                 vec!["test".to_owned(), "--project".to_owned(), csproj.clone()]
@@ -543,6 +575,9 @@ pub(crate) fn plan(
             args.extend(results);
             if !names.is_empty() {
                 args.extend(["--filter".to_owned(), vstest_filter(&names)]);
+            }
+            if coverage.is_some() {
+                args.extend(COLLECT_COVERAGE.map(str::to_owned));
             }
             args.push("-nologo".to_owned());
             args
@@ -589,6 +624,9 @@ pub(crate) fn plan(
         ];
         if !names.is_empty() {
             args.extend(["--filter".to_owned(), vstest_filter(&names)]);
+        }
+        if coverage.is_some() {
+            args.extend(COLLECT_COVERAGE.map(str::to_owned));
         }
         args.push("-nologo".to_owned());
         (args, None)

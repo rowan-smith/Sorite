@@ -73,6 +73,9 @@ breakpoints
 # Subsystem: test trees, results with bounded history and test runs
 # (Phase 3 026).
 test_explorer
+# Subsystem: coverage runs, imported reports, editor marks and run
+# comparison (Phase 3 027).
+coverage
 # Subsystem: appearance selection, built-in icon packs, overrides, the key
 # interner and classification rules (NF-R13, ADR 0065).
 appearance

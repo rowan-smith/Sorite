@@ -19,7 +19,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use ide_language_api::prelude::*;
-use ide_language_api::testing::{CodeSyntax, MAX_TEST_ITEMS, TestFile, TestRef, code_only};
+use ide_language_api::testing::{
+    CodeSyntax, CoverageSetup, MAX_TEST_ITEMS, TestFile, TestRef, code_only,
+};
 
 use crate::providers::{
     MAX_JUNIT, MAX_XML_NODES, VENV_DIRS, default_python, python_env, results_file, traceback_frame,
@@ -328,7 +330,42 @@ fn args(
             "-q".to_owned(),
         ]);
     };
+    if let TestRequest::Coverage { selection, folder } = request {
+        // coverage.py runs the same runner module, measuring branches; its
+        // data goes to the host's folder, and the report step writes LCOV.
+        let run = args(
+            project,
+            runner,
+            &TestRequest::Run(selection.clone()),
+            report,
+        )?;
+        let mut out = vec![
+            "-m".to_owned(),
+            "coverage".to_owned(),
+            "run".to_owned(),
+            format!("--data-file={}", folder.join(COVERAGE_DATA).display()),
+            "--branch".to_owned(),
+        ];
+        out.extend(run);
+        return Ok(out);
+    }
+    if let TestRequest::CoverageReport { folder } = request {
+        return Ok(vec![
+            "-m".to_owned(),
+            "coverage".to_owned(),
+            "lcov".to_owned(),
+            format!("--data-file={}", folder.join(COVERAGE_DATA).display()),
+            "-o".to_owned(),
+            folder.join(COVERAGE_REPORT).to_string_lossy().into_owned(),
+            // A file that ran but is gone (generated, deleted) is skipped.
+            "-i".to_owned(),
+        ]);
+    }
     match (runner, request) {
+        // Answered above.
+        (_, TestRequest::Coverage { .. } | TestRequest::CoverageReport { .. }) => {
+            Err(ProviderError::Invalid("not a plain test request".into()))
+        }
         (Runner::Pytest, TestRequest::List) => Ok(vec![
             "-m".into(),
             "pytest".into(),
@@ -386,11 +423,38 @@ fn args(
     }
 }
 
+/// coverage.py's data file and the LCOV report, in the host's run folder.
+const COVERAGE_DATA: &str = "coverage.data";
+const COVERAGE_REPORT: &str = "lcov.info";
+
+/// A coverage run: coverage.py around the project's runner, then
+/// `coverage lcov`.
+pub(crate) fn coverage(folder: &Path) -> CoverageSetup {
+    CoverageSetup {
+        reports: vec![folder.join(COVERAGE_REPORT)],
+        report_step: true,
+        requires: "coverage.py in the project's interpreter (`python -m pip install coverage`)"
+            .into(),
+        ..Default::default()
+    }
+}
+
 pub(crate) fn plan(
     project: &ProjectDescriptor,
     request: &TestRequest,
 ) -> Result<TaskPlan, ProviderError> {
     let runner = runner(&project.root);
+    if let TestRequest::CoverageReport { .. } = request {
+        return Ok(TaskPlan {
+            invocation: Invocation {
+                program: interpreter(project),
+                args: args(project, runner, request, Path::new(""))?,
+                cwd: project.root.clone(),
+                env: python_env(project),
+            },
+            parser: Box::new(RawOutput),
+        });
+    }
     let report = results_file();
     let args = args(project, runner, request, &report)?;
     Ok(TaskPlan {

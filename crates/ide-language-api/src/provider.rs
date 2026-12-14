@@ -32,7 +32,8 @@ use crate::task::{TaskAction, TaskPlan};
 /// debuggee's environment and working folder to [`DebugConfig`]; 3.2 added
 /// adapters that are servers ([`AdapterTransport`]) and their child
 /// sessions; 3.3 added the tests role ([`ProviderRole::Tests`],
-/// [`crate::testing`]) and module debugging.
+/// [`crate::testing`]) and module debugging; 3.4 added coverage runs
+/// ([`LanguageProvider::coverage`], [`crate::testing::CoverageSetup`]).
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -41,7 +42,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 3);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 4);
 
 /// Stable, qualified provider name: `publisher.extension/local-name`, e.g.
 /// `sorite.rust/project`.
@@ -690,6 +691,19 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
         _project: &ProjectDescriptor,
         _request: &crate::testing::TestRequest,
     ) -> Result<TaskPlan, ProviderError> {
+        Err(ProviderError::unsupported(self.id(), ProviderRole::Tests))
+    }
+
+    /// How a coverage run of `project` uses `folder`, the host's empty
+    /// run folder (contract 3.4). The run itself is
+    /// [`crate::testing::TestRequest::Coverage`] through
+    /// [`LanguageProvider::resolve_tests`]. Refuse with a reason the user
+    /// can act on when the ecosystem's coverage tool cannot be used here.
+    fn coverage(
+        &self,
+        _project: &ProjectDescriptor,
+        _folder: &Path,
+    ) -> Result<crate::testing::CoverageSetup, ProviderError> {
         Err(ProviderError::unsupported(self.id(), ProviderRole::Tests))
     }
 

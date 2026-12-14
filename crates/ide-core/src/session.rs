@@ -92,6 +92,9 @@ pub mod templates;
 #[path = "test_explorer.rs"]
 pub mod test_explorer;
 
+#[path = "coverage.rs"]
+pub mod coverage;
+
 #[path = "supporting.rs"]
 pub(crate) mod supporting;
 
@@ -541,6 +544,7 @@ pub struct Ide {
     pub(crate) notifications: crate::notifications::Notifications,
     pub(crate) run_configs: crate::run_configs::RunConfigState,
     pub(crate) test_explorer: crate::test_explorer::TestExplorer,
+    pub(crate) coverage: crate::coverage::CoverageState,
     pub(crate) breakpoints: crate::breakpoints::BreakpointStore,
     pub(crate) appearance: crate::appearance::Appearance,
     pub(crate) artifacts: crate::artifacts::ArtifactState,
@@ -778,6 +782,7 @@ impl Ide {
             notifications: crate::notifications::Notifications::default(),
             run_configs: crate::run_configs::RunConfigState::new(&paths),
             test_explorer: crate::test_explorer::TestExplorer::new(),
+            coverage: crate::coverage::CoverageState::new(),
             breakpoints: crate::breakpoints::BreakpointStore::new(&paths),
             appearance: crate::appearance::Appearance::new(
                 settings.appearance.clone(),
@@ -1605,6 +1610,7 @@ impl Ide {
         self.decorations.edited(id.0, first_line, revision);
         if let Some(path) = self.documents.get(&id).map(|d| d.path.clone()) {
             self.tests_document_edited(&path);
+            self.coverage_file_changed(&path);
         }
         let Some(doc) = self.documents.get_mut(&id) else {
             return;
@@ -2779,6 +2785,7 @@ impl Ide {
         self.subsystems_poll(now);
         self.decorations_tick();
         self.tests_tick(now);
+        self.coverage_tick();
         self.ai_tick(now);
         self.start_queued_tasks_if_any();
         self.debug_tick(now, &mut events);
@@ -4468,6 +4475,7 @@ pub(crate) struct Parts<'a> {
     pub(crate) artifacts: &'a mut crate::artifacts::ArtifactState,
     pub(crate) decorations: &'a mut crate::decorations::Decorations,
     pub(crate) test_explorer: &'a mut crate::test_explorer::TestExplorer,
+    pub(crate) coverage: &'a mut crate::coverage::CoverageState,
 }
 
 impl Ide {
@@ -4497,6 +4505,7 @@ impl Ide {
             artifacts: &mut self.artifacts,
             decorations: &mut self.decorations,
             test_explorer: &mut self.test_explorer,
+            coverage: &mut self.coverage,
         }
     }
 
@@ -4521,8 +4530,9 @@ impl Ide {
             artifacts,
             decorations,
             test_explorer,
+            coverage,
         } = self.parts(now);
-        let all: [&mut dyn Subsystem; 12] = [
+        let all: [&mut dyn Subsystem; 13] = [
             tasks,
             terminals,
             vcs,
@@ -4535,6 +4545,7 @@ impl Ide {
             artifacts,
             decorations,
             test_explorer,
+            coverage,
         ];
         for subsystem in all {
             step(subsystem, &mut cx);

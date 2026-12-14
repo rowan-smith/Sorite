@@ -14,11 +14,11 @@
 //! JVM started suspended under the build, which is not supported yet.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use ide_language_api::prelude::*;
-use ide_language_api::testing::{CodeSyntax, TestFile, TestRef, code_only};
+use ide_language_api::testing::{CodeSyntax, CoverageSetup, TestFile, TestRef, code_only};
 
 use crate::providers::BuildKind;
 use crate::tasks::{
@@ -381,15 +381,85 @@ fn report_dir(project: &ProjectDescriptor, module: &str, kind: BuildKind) -> Pat
     }
 }
 
+/// The JaCoCo release the coverage runs use (Maven goals and Gradle's
+/// plugin), pinned so a run does not depend on the newest release.
+const JACOCO: &str = "0.8.16";
+/// The init script Gradle coverage runs apply, in the host's folder.
+const GRADLE_INIT: &str = "sorite-coverage.gradle";
+
+/// A coverage run with JaCoCo: Maven through the plugin's goals (no change
+/// to the POM), Gradle through an init script the host writes, which
+/// applies the `jacoco` plugin to every Java project and writes each
+/// XML report into the host's folder.
+pub(crate) fn coverage(
+    project: &ProjectDescriptor,
+    folder: &Path,
+) -> Result<CoverageSetup, ProviderError> {
+    let requires =
+        "Maven or Gradle with network access to fetch JaCoCo, or JaCoCo in the local repository"
+            .to_owned();
+    match BuildKind::of(&project.root) {
+        BuildKind::Maven => {
+            let mut reports: Vec<PathBuf> = modules(project)
+                .into_iter()
+                .map(|(m, _)| {
+                    let base = if m == "." {
+                        project.root.clone()
+                    } else {
+                        project.root.join(m)
+                    };
+                    base.join("target/site/jacoco/jacoco.xml")
+                })
+                .take(ide_language_api::testing::MAX_COVERAGE_REPORTS)
+                .collect();
+            if reports.is_empty() {
+                reports.push(project.root.join("target/site/jacoco/jacoco.xml"));
+            }
+            Ok(CoverageSetup {
+                reports,
+                requires,
+                ..Default::default()
+            })
+        }
+        BuildKind::Gradle => {
+            let out = folder
+                .to_string_lossy()
+                .replace('\\', "/")
+                .replace('\'', "\\'");
+            let script = format!(
+                "allprojects {{\n    plugins.withId('java') {{\n        apply plugin: 'jacoco'\n        jacoco {{ toolVersion = '{JACOCO}' }}\n        tasks.withType(Test).configureEach {{ finalizedBy 'jacocoTestReport' }}\n        tasks.named('jacocoTestReport') {{\n            reports {{\n                xml.required = true\n                xml.outputLocation = file('{out}/jacoco' + project.path.replace(':', '-') + '.xml')\n            }}\n        }}\n    }}\n}}\n"
+            );
+            Ok(CoverageSetup {
+                files: vec![(GRADLE_INIT.to_owned(), script)],
+                reports: vec![folder.to_path_buf()],
+                requires,
+                ..Default::default()
+            })
+        }
+        BuildKind::Standalone => Err(ProviderError::Invalid(
+            "coverage runs through Maven or Gradle; this folder has neither".into(),
+        )),
+    }
+}
+
 pub(crate) fn plan(
     project: &ProjectDescriptor,
     request: &TestRequest,
 ) -> Result<TaskPlan, ProviderError> {
-    let TestRequest::Run(selection) = request else {
-        return Err(ProviderError::Invalid(
-            "Java test listing comes from the source; Maven and Gradle list tests only by running them"
-                .into(),
-        ));
+    let (selection, coverage) = match request {
+        TestRequest::Run(selection) => (selection, None),
+        TestRequest::Coverage { selection, folder } => (selection, Some(folder.as_path())),
+        TestRequest::CoverageReport { .. } => {
+            return Err(ProviderError::Invalid(
+                "Java coverage is one step: JaCoCo reports after the tests".into(),
+            ));
+        }
+        TestRequest::List => {
+            return Err(ProviderError::Invalid(
+                "Java test listing comes from the source; Maven and Gradle list tests only by running them"
+                    .into(),
+            ));
+        }
     };
     let kind = BuildKind::of(&project.root);
     let selected = selected(project, selection)?;
@@ -400,7 +470,21 @@ pub(crate) fn plan(
     let whole = matches!(selection, TestSelection::All);
     let (program, args) = match kind {
         BuildKind::Maven => {
-            let mut args = maven_args(&["test"]);
+            let mut args = match coverage {
+                // JaCoCo's agent around the tests, then its XML report in
+                // each module's `target/site/jacoco`. Failing tests must
+                // not stop the build before the report.
+                Some(_) => {
+                    let mut args = maven_args(&[
+                        &format!("org.jacoco:jacoco-maven-plugin:{JACOCO}:prepare-agent"),
+                        "test",
+                        &format!("org.jacoco:jacoco-maven-plugin:{JACOCO}:report"),
+                    ]);
+                    args.push("-Dmaven.test.failure.ignore=true".to_owned());
+                    args
+                }
+                None => maven_args(&["test"]),
+            };
             if !whole && selected.len() < all_modules.max(1) && !selected.contains_key(".") {
                 let list: Vec<&str> = selected.keys().map(String::as_str).collect();
                 args.extend(["-pl".to_owned(), list.join(","), "-am".to_owned()]);
@@ -441,6 +525,10 @@ pub(crate) fn plan(
             // A filter a module has no tests for is not a failure.
             if !whole {
                 tasks.push("--continue".to_owned());
+            }
+            if let Some(folder) = coverage {
+                tasks.push("--init-script".to_owned());
+                tasks.push(folder.join(GRADLE_INIT).to_string_lossy().into_owned());
             }
             (
                 program(&project.root, "gradlew", "gradle"),

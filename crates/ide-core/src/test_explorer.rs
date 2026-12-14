@@ -298,6 +298,10 @@ pub enum TestRunKind {
     Run(TestSelection),
     /// The build before debugging, then the debug session.
     Debug(TestSelection),
+    /// A run with the ecosystem's coverage tool (Phase 3 027): results
+    /// as [`TestRunKind::Run`]; the coverage itself is in
+    /// [`crate::coverage`].
+    Coverage(TestSelection),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -551,7 +555,8 @@ impl TestExplorer {
     ) -> TestRunId {
         let id = TestRunId(self.next_run);
         self.next_run += 1;
-        if let (TestRunKind::Run(selection), Some(tests)) = (&kind, self.projects.get_mut(project))
+        if let (TestRunKind::Run(selection) | TestRunKind::Coverage(selection), Some(tests)) =
+            (&kind, self.projects.get_mut(project))
         {
             for covered in tests.covered(selection) {
                 if let Some(node) = tests.nodes.get_mut(&covered) {
@@ -654,7 +659,7 @@ impl TestExplorer {
                         tests.replace_listing(outcome.discovered);
                     }
                 }
-                TestRunKind::Run(selection) => {
+                TestRunKind::Run(selection) | TestRunKind::Coverage(selection) => {
                     let covered = tests.covered(selection);
                     let mut reported = BTreeSet::new();
                     for item in outcome.discovered {
@@ -1013,7 +1018,7 @@ pub(crate) fn request_of(kind: &TestRunKind) -> Option<TestRequest> {
     match kind {
         TestRunKind::List => Some(TestRequest::List),
         TestRunKind::Run(selection) => Some(TestRequest::Run(selection.clone())),
-        TestRunKind::Debug(_) => None,
+        TestRunKind::Debug(_) | TestRunKind::Coverage(_) => None,
     }
 }
 
@@ -1170,7 +1175,9 @@ impl crate::Ide {
                 format!("Test: {}", ids[0].id)
             }
             TestRunKind::Run(TestSelection::Items(ids)) => format!("Test: {} selected", ids.len()),
-            TestRunKind::Debug(_) => unreachable!("request_of refused it"),
+            TestRunKind::Debug(_) | TestRunKind::Coverage(_) => {
+                unreachable!("request_of refused it")
+            }
         };
         let task = self.run_tests_task(project, label, request)?;
         let now = Instant::now();
