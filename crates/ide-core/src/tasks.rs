@@ -762,6 +762,7 @@ impl Ide {
         self.tasks.configs = configs;
         self.mark(Invalidation::Tasks);
         self.tests_projects_changed();
+        self.dependencies_projects_changed();
     }
 
     // ---- running ----------------------------------------------------------

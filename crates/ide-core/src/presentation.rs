@@ -59,6 +59,7 @@ pub const REFRESH_KINDS: &[&str] = &[
     "ai",
     "extensions",
     "tests",
+    "dependencies",
 ];
 
 pub const RESERVED_IDS: &[&str] = &[
@@ -556,6 +557,10 @@ fn builtin_entries() -> Vec<Presentation> {
         ),
         view("ai", "AI", Right, cap("ai")),
         view("preview", "Markdown Preview", Right, cap("markdownPreview")),
+        // The dependency graph (Phase 3 028), offered once a project has a
+        // dependencies provider; its packages also appear as nodes of the
+        // project tool window (unified UI U7, U11).
+        view("dependencies", "Dependencies", Right, cap("dependencies")),
         view("problems", "Problems", Bottom, Vec::new()),
         view("locations", "References", Bottom, Vec::new()),
         view("tasks", "Tasks", Bottom, ws()),
@@ -586,7 +591,7 @@ fn builtin_entries() -> Vec<Presentation> {
     all.push(activity(
         "sorite.activity.secondary",
         "Secondary side bar",
-        &["ai", "preview"],
+        &["ai", "preview", "dependencies"],
     ));
     all.push(activity(
         "sorite.activity.panel",

@@ -76,6 +76,9 @@ test_explorer
 # Subsystem: coverage runs, imported reports, editor marks and run
 # comparison (Phase 3 027).
 coverage
+# Subsystem: dependency graphs read from manifests and lockfiles, resolutions
+# by the ecosystem's tool, analysis and navigation spots (Phase 3 028).
+dependencies
 # Subsystem: appearance selection, built-in icon packs, overrides, the key
 # interner and classification rules (NF-R13, ADR 0065).
 appearance

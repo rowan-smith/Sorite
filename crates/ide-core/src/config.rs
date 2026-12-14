@@ -1074,7 +1074,17 @@ mod tests {
 
         // Still refused: other characters and overlong ids.
         let defaults = WorkbenchLayout::default();
-        for bad in ["a b", "x\ny", "café", &"v".repeat(97), "", "../x", "a//b", "/a", "a/./b"] {
+        for bad in [
+            "a b",
+            "x\ny",
+            "café",
+            &"v".repeat(97),
+            "",
+            "../x",
+            "a//b",
+            "/a",
+            "a/./b",
+        ] {
             let mut layout = WorkbenchLayout {
                 activity: bad.to_owned(),
                 ..WorkbenchLayout::default()

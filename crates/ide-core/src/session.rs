@@ -95,6 +95,9 @@ pub mod test_explorer;
 #[path = "coverage.rs"]
 pub mod coverage;
 
+#[path = "dependencies.rs"]
+pub mod dependencies;
+
 #[path = "supporting.rs"]
 pub(crate) mod supporting;
 
@@ -545,6 +548,7 @@ pub struct Ide {
     pub(crate) run_configs: crate::run_configs::RunConfigState,
     pub(crate) test_explorer: crate::test_explorer::TestExplorer,
     pub(crate) coverage: crate::coverage::CoverageState,
+    pub(crate) dependencies: crate::dependencies::DependencyState,
     pub(crate) breakpoints: crate::breakpoints::BreakpointStore,
     pub(crate) appearance: crate::appearance::Appearance,
     pub(crate) artifacts: crate::artifacts::ArtifactState,
@@ -783,6 +787,7 @@ impl Ide {
             run_configs: crate::run_configs::RunConfigState::new(&paths),
             test_explorer: crate::test_explorer::TestExplorer::new(),
             coverage: crate::coverage::CoverageState::new(),
+            dependencies: crate::dependencies::DependencyState::new(),
             breakpoints: crate::breakpoints::BreakpointStore::new(&paths),
             appearance: crate::appearance::Appearance::new(
                 settings.appearance.clone(),
@@ -1611,6 +1616,7 @@ impl Ide {
         if let Some(path) = self.documents.get(&id).map(|d| d.path.clone()) {
             self.tests_document_edited(&path);
             self.coverage_file_changed(&path);
+            self.dependency_file_changed(&path, false);
         }
         let Some(doc) = self.documents.get_mut(&id) else {
             return;
@@ -4478,6 +4484,7 @@ pub(crate) struct Parts<'a> {
     pub(crate) decorations: &'a mut crate::decorations::Decorations,
     pub(crate) test_explorer: &'a mut crate::test_explorer::TestExplorer,
     pub(crate) coverage: &'a mut crate::coverage::CoverageState,
+    pub(crate) dependencies: &'a mut crate::dependencies::DependencyState,
 }
 
 impl Ide {
@@ -4508,6 +4515,7 @@ impl Ide {
             decorations: &mut self.decorations,
             test_explorer: &mut self.test_explorer,
             coverage: &mut self.coverage,
+            dependencies: &mut self.dependencies,
         }
     }
 
@@ -4533,8 +4541,9 @@ impl Ide {
             decorations,
             test_explorer,
             coverage,
+            dependencies,
         } = self.parts(now);
-        let all: [&mut dyn Subsystem; 13] = [
+        let all: [&mut dyn Subsystem; 14] = [
             tasks,
             terminals,
             vcs,
@@ -4548,6 +4557,7 @@ impl Ide {
             decorations,
             test_explorer,
             coverage,
+            dependencies,
         ];
         for subsystem in all {
             step(subsystem, &mut cx);

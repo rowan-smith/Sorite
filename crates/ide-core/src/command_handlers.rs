@@ -136,6 +136,30 @@ const NATIVE: &[(&str, &str, NativeFn)] = &[
             }
         }
     }),
+    (ids::DEPENDENCIES_REFRESH, "dependencies", |ide, _| {
+        each_dependency_project(ide, |ide, project| ide.request_dependencies(project))
+    }),
+    (ids::DEPENDENCIES_RESOLVE, "dependencies", |ide, _| {
+        each_dependency_project(ide, |ide, project| ide.resolve_dependencies(project))
+    }),
+    (ids::DEPENDENCIES_CANCEL, "dependencies", |ide, _| {
+        let running: Vec<String> = ide
+            .dependency_projects()
+            .into_iter()
+            .filter(|p| p.resolve == crate::dependencies::ResolveState::Running)
+            .map(|p| p.id)
+            .collect();
+        if running.is_empty() {
+            return Err("no dependency resolution is running".into());
+        }
+        for project in running {
+            ide.cancel_dependency_resolution(&project);
+        }
+        Ok(())
+    }),
+    (ids::DEPENDENCIES_COUNTERPART, "dependencies", |ide, c| {
+        ide.go_to_dependency_counterpart(need(c)?)
+    }),
     (ids::TEST_RUN_AT_CURSOR, "test_explorer", |ide, c| {
         let (project, item) = test_at_cursor(ide, need(c)?)?;
         ide.run_tests(&project, TestSelection::Items(vec![item]))
@@ -315,6 +339,26 @@ fn each_test_project<T>(
 
 /// The test or suite declared on the cursor's line, else the nearest one
 /// declared above it (the test the cursor is in).
+/// Run `step` for every project with a dependencies provider; the first
+/// error stops it.
+fn each_dependency_project(
+    ide: &mut Ide,
+    mut step: impl FnMut(&mut Ide, &str) -> Result<(), String>,
+) -> Result<(), String> {
+    let projects: Vec<String> = ide
+        .dependency_projects()
+        .into_iter()
+        .map(|p| p.id)
+        .collect();
+    if projects.is_empty() {
+        return Err("no project has a dependencies provider".into());
+    }
+    for project in projects {
+        step(ide, &project)?;
+    }
+    Ok(())
+}
+
 fn test_at_cursor(
     ide: &Ide,
     doc: DocumentId,
