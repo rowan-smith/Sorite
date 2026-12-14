@@ -61,7 +61,7 @@ fn join(dir: &str, rest: &str) -> String {
 
 /// `rel` (a folder relative to a workspace root) matches a `members`
 /// pattern: `*` matches one path component, other components literally.
-fn member_matches(pattern: &str, rel: &str) -> bool {
+pub(crate) fn member_matches(pattern: &str, rel: &str) -> bool {
     let pattern = pattern.trim_end_matches('/');
     let p: Vec<&str> = pattern.split('/').filter(|c| *c != ".").collect();
     let r: Vec<&str> = rel.split('/').collect();
@@ -566,7 +566,7 @@ impl CargoTasks {
 
 /// Environment for Cargo tasks: never let rustup download a toolchain the
 /// project selects, and keep output free of colour codes.
-fn cargo_env() -> BTreeMap<String, String> {
+pub(crate) fn cargo_env() -> BTreeMap<String, String> {
     BTreeMap::from([
         ("RUSTUP_AUTO_INSTALL".to_owned(), "0".to_owned()),
         ("CARGO_TERM_COLOR".to_owned(), "never".to_owned()),

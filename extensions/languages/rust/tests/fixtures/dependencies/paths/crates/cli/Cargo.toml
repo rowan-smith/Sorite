@@ -1,0 +1,10 @@
+[package]
+name = "cli"
+version = "1.0.0"
+edition = "2021"
+
+[dependencies]
+core = { package = "core-lib", path = "../core" }
+
+[dev-dependencies]
+macros = { path = "../macros" }

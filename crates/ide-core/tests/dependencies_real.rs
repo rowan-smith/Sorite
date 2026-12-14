@@ -1,0 +1,242 @@
+//! Phase 3 028: dependency graphs against each ecosystem's real tool. Each
+//! slice reads the graph statically (no process), resolves it with the
+//! ecosystem's tool on request, and compares the two; the project's files
+//! are never changed by resolving.
+//!
+//! Opt-in (`#[ignore]`): `cargo test -p ide-core --test dependencies_real
+//! -- --ignored --test-threads=1`. A slice whose tools are missing says so
+//! and stops, unless `DEPENDENCIES_REAL_REQUIRED` is set, as the
+//! real-toolchains CI job does.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use ide_core::config::ConfigPaths;
+use ide_core::dependencies::{DependencyView, Facts, ReadState, ResolveState};
+use ide_core::{Ide, IdeOptions, ProjectsState};
+
+struct Fixture {
+    _dir: tempfile::TempDir,
+    root: PathBuf,
+    config: PathBuf,
+}
+
+impl Fixture {
+    /// A copy of `source` (a fixture folder in the repository).
+    fn copy(name: &str, source: &Path) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join(name);
+        copy_dir(source, &root);
+        Fixture {
+            root: ide_core::workspace::canonicalize(&root).unwrap(),
+            config: dir.path().join("config"),
+            _dir: dir,
+        }
+    }
+
+    fn open(&self) -> Ide {
+        let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(&self.config)));
+        ide.open_workspace(&self.root).unwrap();
+        ide.set_workspace_trust(true).unwrap();
+        ide.request_projects().unwrap();
+        wait(&mut ide, "project discovery", 60, |ide| {
+            matches!(ide.projects(), ProjectsState::Ready(_))
+        });
+        ide
+    }
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+fn repo(rel: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(rel)
+}
+
+fn wait(ide: &mut Ide, what: &str, seconds: u64, mut done: impl FnMut(&Ide) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(seconds);
+    loop {
+        ide.poll(Instant::now());
+        if done(ide) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Whether `program args` runs; when not, the slice stops (or fails in CI).
+fn have(program: &str, args: &[&str]) -> bool {
+    let ok = std::process::Command::new(program)
+        .args(args)
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if !ok {
+        assert!(
+            std::env::var_os("DEPENDENCIES_REAL_REQUIRED").is_none(),
+            "`{program} {}` is needed here",
+            args.join(" ")
+        );
+        eprintln!("`{program} {}` not available; skipped", args.join(" "));
+    }
+    ok
+}
+
+fn run(program: &str, args: &[&str], cwd: &Path) {
+    let out = std::process::Command::new(program)
+        .args(args)
+        .current_dir(cwd)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{program} {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// The project with a dependencies provider at `rel` (`""` for the root).
+fn project(ide: &Ide, root: &Path, rel: &str) -> String {
+    let want = if rel.is_empty() {
+        root.to_path_buf()
+    } else {
+        root.join(rel)
+    };
+    ide.dependency_projects()
+        .into_iter()
+        .find(|p| p.root == want)
+        .unwrap_or_else(|| {
+            panic!(
+                "no dependencies project at {rel:?}: {:?}",
+                ide.dependency_projects()
+            )
+        })
+        .id
+}
+
+fn read(ide: &mut Ide, project: &str) -> std::sync::Arc<DependencyView> {
+    ide.request_dependencies(project).unwrap();
+    wait(ide, "the static graph", 60, |ide| {
+        ide.dependency_projects()
+            .iter()
+            .any(|p| p.id == project && matches!(p.state, ReadState::Ready | ReadState::Failed(_)))
+    });
+    let state = ide
+        .dependency_projects()
+        .into_iter()
+        .find(|p| p.id == project)
+        .unwrap()
+        .state;
+    assert_eq!(state, ReadState::Ready);
+    ide.declared_dependency_graph(project).unwrap()
+}
+
+fn resolve(ide: &mut Ide, project: &str, seconds: u64) -> ResolveState {
+    ide.resolve_dependencies(project).unwrap();
+    wait(ide, "the resolution", seconds, |ide| {
+        ide.dependency_projects()
+            .iter()
+            .any(|p| p.id == project && !matches!(p.resolve, ResolveState::Running))
+    });
+    ide.dependency_projects()
+        .into_iter()
+        .find(|p| p.id == project)
+        .unwrap()
+        .resolve
+}
+
+/// `name@version` of every package, and `from -> to` of every edge.
+fn shape(view: &DependencyView) -> (BTreeSet<String>, BTreeSet<String>) {
+    let g = &view.graph;
+    let name = |i: usize| {
+        let p = &g.packages[i];
+        format!("{}@{}", p.name, p.version.as_deref().unwrap_or("?"))
+    };
+    (
+        (0..g.packages.len()).map(name).collect(),
+        g.edges
+            .iter()
+            .map(|e| format!("{} -> {} {:?}", name(e.from), name(e.to), e.kind))
+            .collect(),
+    )
+}
+
+/// Every file under `root`, with its text (to check nothing was written).
+fn files(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut out = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                if path.file_name().is_some_and(|n| n != "target") {
+                    stack.push(path);
+                }
+            } else {
+                let bytes = fs::read(&path).unwrap();
+                out.push((path, bytes));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+#[test]
+#[ignore = "needs Cargo"]
+fn cargo_metadata_resolves_what_the_lockfile_pins() {
+    if !have("cargo", &["--version"]) {
+        return;
+    }
+    let f = Fixture::copy(
+        "cargo",
+        &repo("extensions/languages/rust/tests/fixtures/dependencies/paths"),
+    );
+    // Path dependencies only: no network.
+    run("cargo", &["generate-lockfile", "--offline"], &f.root);
+    let before = files(&f.root);
+    let mut ide = f.open();
+    let project = project(&ide, &f.root, "");
+    let locked = read(&mut ide, &project);
+    assert_eq!(locked.graph.facts, Facts::Locked);
+    assert_eq!(resolve(&mut ide, &project, 120), ResolveState::Done);
+    let resolved = ide.dependency_graph(&project).unwrap();
+    assert_eq!(resolved.graph.facts, Facts::Resolved);
+    assert_eq!(shape(&locked), shape(&resolved));
+    assert!(shape(&resolved).1.contains("cli@1.0.0 -> macros@0.1.0 Dev"));
+    assert!(
+        shape(&resolved)
+            .1
+            .contains("core-lib@1.0.0 -> macros@0.1.0 Build")
+    );
+    assert_eq!(files(&f.root), before, "resolving changed no file");
+
+    // A lockfile Cargo would have to update: resolving fails with Cargo's
+    // reason and the lockfile stays as it was.
+    let manifest = f.root.join("crates/macros/Cargo.toml");
+    let text = fs::read_to_string(&manifest).unwrap();
+    fs::write(&manifest, text.replace("0.1.0", "0.2.0")).unwrap();
+    let lock = fs::read(f.root.join("Cargo.lock")).unwrap();
+    let mut ide = f.open();
+    let project = self::project(&ide, &f.root, "");
+    read(&mut ide, &project);
+    let ResolveState::Failed(why) = resolve(&mut ide, &project, 120) else {
+        panic!("an out-of-date lockfile resolves only by rewriting it");
+    };
+    assert!(why.contains("lock"), "{why}");
+    assert_eq!(fs::read(f.root.join("Cargo.lock")).unwrap(), lock);
+}
