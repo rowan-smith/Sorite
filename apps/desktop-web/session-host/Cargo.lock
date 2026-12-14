@@ -644,6 +644,7 @@ dependencies = [
  "regex",
  "roxmltree",
  "serde_json",
+ "toml",
  "tree-sitter",
  "tree-sitter-java",
 ]

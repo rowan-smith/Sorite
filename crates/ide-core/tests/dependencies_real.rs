@@ -189,8 +189,16 @@ fn files(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
             let path = entry.unwrap().path();
             if path.is_dir() {
                 if path.file_name().is_some_and(|n| {
-                    !["target", "node_modules", ".venv", "obj", "bin"]
-                        .contains(&n.to_str().unwrap_or(""))
+                    ![
+                        "target",
+                        "node_modules",
+                        ".venv",
+                        "obj",
+                        "bin",
+                        ".gradle",
+                        "build",
+                    ]
+                    .contains(&n.to_str().unwrap_or(""))
                 }) {
                     stack.push(path);
                 }
@@ -441,4 +449,88 @@ fn dotnet_list_reports_what_the_lockfiles_pin() {
             .contains("App reaches Microsoft.Extensions.DependencyInjection.Abstractions@8.0.0")
     );
     assert_eq!(files(&f.root), before, "listing changed no file");
+}
+
+/// Edges that are not [`Edge::indirect`], as [`shape`] names them.
+///
+/// [`Edge::indirect`]: ide_core::languages::dependencies::Edge::indirect
+fn direct(view: &DependencyView) -> BTreeSet<String> {
+    let g = &view.graph;
+    let name = |i: usize| {
+        let p = &g.packages[i];
+        format!("{}@{}", p.name, p.version.as_deref().unwrap_or("?"))
+    };
+    g.edges
+        .iter()
+        .filter(|e| !e.indirect)
+        .map(|e| format!("{} -> {} {:?}", name(e.from), name(e.to), e.kind))
+        .collect()
+}
+
+fn jvm_slice(
+    fixture: &str,
+    program: &str,
+) -> (
+    std::sync::Arc<DependencyView>,
+    std::sync::Arc<DependencyView>,
+) {
+    let f = Fixture::copy(
+        fixture,
+        &repo("extensions/languages/java/tests/fixtures/dependencies").join(fixture),
+    );
+    let before = files(&f.root);
+    let mut ide = f.open();
+    let project = project(&ide, &f.root, "");
+    let declared = read(&mut ide, &project);
+    assert_eq!(
+        resolve(&mut ide, &project, 600),
+        ResolveState::Done,
+        "{program}"
+    );
+    let resolved = ide.dependency_graph(&project).unwrap();
+    assert_eq!(resolved.graph.facts, Facts::Resolved);
+    assert!(
+        resolved.graph.missing.is_empty(),
+        "{:?}",
+        resolved.graph.missing
+    );
+    // Every edge the build files state directly is one the tool resolved.
+    let resolved_edges = direct(&resolved);
+    for edge in direct(&declared) {
+        assert!(
+            resolved_edges.contains(&edge),
+            "{edge} not in {resolved_edges:?}"
+        );
+    }
+    assert_eq!(files(&f.root), before, "resolving changed no file");
+    (declared, resolved)
+}
+
+#[test]
+#[ignore = "needs Maven and Maven Central"]
+fn maven_resolves_what_the_poms_declare() {
+    if !have("mvn", &["--version"]) {
+        return;
+    }
+    let (declared, resolved) = jvm_slice("maven", "mvn");
+    assert_eq!(declared.graph.facts, Facts::Declared);
+    // Mediation: the library's commons-text gets the app's commons-lang3.
+    assert!(
+        direct(&resolved).contains("commons-text@1.12.0 -> commons-lang3@3.17.0 Normal"),
+        "{:?}",
+        direct(&resolved)
+    );
+}
+
+#[test]
+#[ignore = "needs Gradle and Maven Central"]
+fn gradle_resolves_what_its_lockfiles_pin() {
+    if !have("gradle", &["--version"]) {
+        return;
+    }
+    let (locked, resolved) = jvm_slice("gradle", "gradle");
+    assert_eq!(locked.graph.facts, Facts::Locked);
+    let (locked_packages, _) = shape(&locked);
+    let (packages, _) = shape(&resolved);
+    assert_eq!(packages, locked_packages);
 }

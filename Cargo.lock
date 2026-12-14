@@ -1966,6 +1966,7 @@ dependencies = [
  "roxmltree",
  "serde_json",
  "tempfile",
+ "toml",
  "tree-sitter",
  "tree-sitter-java",
 ]

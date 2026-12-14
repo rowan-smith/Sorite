@@ -15,6 +15,7 @@ use ide_language_api::prelude::{LanguageProvider, ServerConfig};
 
 pub mod bytecode;
 pub mod debug;
+mod dependencies;
 pub mod jvm;
 mod model;
 mod predict;
@@ -65,6 +66,7 @@ pub fn providers() -> Vec<Arc<dyn LanguageProvider>> {
         Arc::new(tasks::JavaTasks::new()),
         Arc::new(debug::JavaDebug::new()),
         Arc::new(predict::JavaPrediction::new()),
+        Arc::new(dependencies::JvmDependencies::new()),
     ]
 }
 
