@@ -72,9 +72,60 @@ Running needs workspace trust. Debugging takes one of three forms from the provi
 
 The debug session is an ordinary one, with the debugger's own checks.
 
+## Coverage
+
+A coverage run is a test run through the ecosystem's own coverage tool, followed by reading the standard report it writes. Phase 3 027 added it; design decision: proposed [ADR 0083](../adr/0083-coverage-and-continuous-testing.md).
+
+| Ecosystem | Tool | Report |
+|---|---|---|
+| Rust | `cargo llvm-cov` (needs cargo-llvm-cov and the `llvm-tools` component) | LCOV |
+| .NET | coverlet through VSTest (`--collect "XPlat Code Coverage"`) | Cobertura |
+| Python | coverage.py (`coverage run --branch`, then `coverage lcov`) | LCOV |
+| Java | JaCoCo 0.8.16: Maven goals, or a Gradle init script the host writes | JaCoCo XML |
+| JavaScript and TypeScript | Jest or Vitest coverage, `lcovonly` | LCOV |
+| C and C++ | gcovr after CTest, on a build configured with `--coverage` | Cobertura |
+
+```mermaid
+sequenceDiagram
+    participant UI as Frontend
+    participant Cov as Coverage subsystem
+    participant TE as Test explorer
+    participant P as Language provider
+    UI->>Cov: test.runWithCoverage
+    Cov->>P: coverage(project, folder)
+    Cov->>TE: run tests (TestRequest::Coverage)
+    TE-->>Cov: run finished
+    opt report step
+        Cov->>TE: TestRequest::CoverageReport
+    end
+    Cov->>Cov: read reports on a worker (ide-coverage)
+    Cov-->>UI: Invalidation::Coverage
+```
+
+- **Reports.** The `ide-coverage` crate reads LCOV, Cobertura and JaCoCo into lines (hits, branches) and functions. A report is bounded (64 MiB, 20,000 files) and malformed reports say why. Any report can also be imported (`test.importCoverage`).
+- **Files.** Report paths are matched to files in the open folders, exactly or by a unique path suffix. Ambiguous paths are dropped, not guessed.
+- **Marks.** `Ide::coverage_marks(doc)` gives each line covered, partial (some branches missed) or uncovered, plus the file's totals. `Ide::coverage_files(run)` gives the per-file summary.
+- **Stale.** A file edited, unsaved, or changed on disk after the run started is marked stale; its marks stay, labelled.
+- **Comparison.** `Ide::compare_coverage(a, b)` lists per-file changes and up to 1,000 lines that changed state.
+- **Bounds.** Four results are kept; each run reads at most 32 reports.
+
+:::note
+A tool that is missing, or a project it cannot cover, fails the run with a sentence saying what coverage needs there. .NET projects on Microsoft.Testing.Platform are refused for now.
+:::
+
+## Continuous testing (experimental)
+
+Continuous testing reruns tests after changes. It is off unless the `[tests] continuous` setting (or `test.toggleContinuous`) turns it on.
+
+- Saves and file events start a run after 1.5 s of quiet. Hidden and ignored files do not count.
+- A changed test file reruns its suites; any other change reruns all tests of the project.
+- One continuous run at a time: a newer change cancels it and starts again once it has stopped.
+- `test.pauseContinuous` pauses it for the session. It needs a trusted workspace; otherwise it shows as blocked.
+- `Ide::continuous_tests()` gives the state, which the `sorite.status.tests` status item shows only while it is on.
+
 ## Frontends
 
-The Tests view is registered as `tests` in the primary side bar. A frontend offers it when it reports the `tests` capability, that is, when a project has a tests provider. `Ide::test_marks(doc)` gives the gutter marks of a document. The native workbench draws the view, the gutter icons and the results in the Run tool ([unified UI](../roadmap/unified-ui.md)); the WebView workbench is not extended.
+The Tests view is registered as `tests` in the primary side bar. A frontend offers it when it reports the `tests` capability, that is, when a project has a tests provider. `Ide::test_marks(doc)` gives the gutter marks of a document. Coverage is drawn from `Ide::coverage_marks(doc)` as gutter and line decorations through theme tokens, with the summary in the Tests tool window. The native workbench draws the view, the gutter icons and the results in the Run tool ([unified UI](../roadmap/unified-ui.md)); the WebView workbench is not extended.
 
 ## Limits
 

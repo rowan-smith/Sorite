@@ -426,8 +426,10 @@ pub(crate) fn coverage(
                 .to_string_lossy()
                 .replace('\\', "/")
                 .replace('\'', "\\'");
+            // Everything goes through the project (`p`): in an init
+            // script a bare `apply` targets the Gradle object and fails.
             let script = format!(
-                "allprojects {{\n    plugins.withId('java') {{\n        apply plugin: 'jacoco'\n        jacoco {{ toolVersion = '{JACOCO}' }}\n        tasks.withType(Test).configureEach {{ finalizedBy 'jacocoTestReport' }}\n        tasks.named('jacocoTestReport') {{\n            reports {{\n                xml.required = true\n                xml.outputLocation = file('{out}/jacoco' + project.path.replace(':', '-') + '.xml')\n            }}\n        }}\n    }}\n}}\n"
+                "allprojects {{ p ->\n    p.plugins.withId('java') {{\n        p.apply plugin: 'jacoco'\n        p.jacoco {{ toolVersion = '{JACOCO}' }}\n        p.tasks.withType(Test).configureEach {{ finalizedBy 'jacocoTestReport' }}\n        p.tasks.named('jacocoTestReport') {{\n            reports {{\n                xml.required = true\n                xml.outputLocation = p.file('{out}/jacoco' + p.path.replace(':', '-') + '.xml')\n            }}\n        }}\n    }}\n}}\n"
             );
             Ok(CoverageSetup {
                 files: vec![(GRADLE_INIT.to_owned(), script)],

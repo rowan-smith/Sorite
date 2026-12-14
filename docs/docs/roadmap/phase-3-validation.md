@@ -2238,3 +2238,59 @@ run, so it is recorded as a runner timing failure to watch, not as
 fixed. The confirming run is the extension modularisation's extended
 run, recorded in
 [its ledger section](extension-management-validation.md#modularisation).
+
+## 027 — Coverage and opt-in continuous testing
+
+**Result:** done in the core and the six language modules. Coverage marks in the editor gutter, the summary in the Tests tool window and the continuous-testing status item are drawn by the native workbench, as the unified-UI amendment says (U8, U17); the WebView workbench is not extended. Design: [Test explorer: coverage](../architecture/testing.md#coverage); proposed [ADR 0083](../adr/0083-coverage-and-continuous-testing.md).
+
+**Commits:** `baa53ae` (contract 3.4, `ide-coverage`, coverage subsystem, providers), `7faafc2` (continuous testing, commands, status item), `53caa35` (real tests and CI step), then the close-out (this change).
+
+### What was built
+
+- **Contract** (`ide-language-api` 3.4): `TestRequest::Coverage` and `TestRequest::CoverageReport`, `LanguageProvider::coverage` returning `CoverageSetup` (files to write first, report paths, an optional report step, and what coverage needs). Bounded: 4 files of 64 KiB, 16 report paths.
+- **Reports** (new crate `ide-coverage`, dependency `roxmltree`, already used by the workspace): LCOV, Cobertura and JaCoCo into one model of lines, branches and functions. No I/O. Bounded size, file, record and function counts; XML internal subsets refused, external DTDs never fetched.
+- **Subsystem** (`ide-core/src/coverage.rs`, `Ide` field `coverage`, `Invalidation::Coverage`, vocabulary 1.9): coverage runs through the test explorer's tasks (trust, supervision, cancellation), an optional report step, reports read on a worker, path matching inside the open folders (exact, then a unique suffix, never a guess), per-file summaries, line marks (covered, partial, uncovered), stale marking (edited, unsaved, or changed on disk after the run), comparison, import, and 4 kept results.
+- **Providers:** Rust `cargo llvm-cov` (LCOV); .NET coverlet through VSTest (Cobertura; Microsoft.Testing.Platform refused); Python coverage.py run, then `coverage lcov`; Java JaCoCo 0.8.16 through Maven goals or a Gradle init script; Jest and Vitest `lcovonly`; C and C++ gcovr after CTest (Cobertura).
+- **Continuous testing** (in the test explorer): setting `[tests] continuous`, off by default; saves and file events, 1.5 s quiet, changed test files' suites or all tests, one run at a time, cancel and restart on a newer change, session pause, trust required, status item `sorite.status.tests` only while on.
+- **Commands:** `test.runWithCoverage` (trusted), `test.importCoverage`, `test.compareCoverage`, `test.clearCoverage`, `test.toggleContinuous`, `test.pauseContinuous`, with handlers and access classes.
+- **CI:** the real-toolchains job installs cargo-llvm-cov 0.9.4, `llvm-tools`, coverage 7.18.0 and gcovr 8.9, and runs `coverage_real` with `COVERAGE_REAL_REQUIRED`, so a missing tool fails instead of skipping.
+
+### Tests
+
+| Requirement | Evidence |
+|---|---|
+| Real coverage, six ecosystems, known hit and miss | `coverage_real`: `rust_coverage_through_cargo_llvm_cov`, `dotnet_coverage_through_coverlet`, `python_coverage_through_coverage_py`, `java_coverage_through_jacoco` (Maven) and `java_coverage_through_jacoco_in_gradle`, `javascript_coverage_through_jest`, `cpp_coverage_through_gcovr`. Each checks the called function's line covered, the other's uncovered, totals between 0 and 100 % |
+| Stale revisions | each real slice edits the file and checks it is stale; `coverage` `a_coverage_run_reports_tests_and_marks_lines` (edited) and `a_file_changed_outside_the_editor_or_unsaved_is_stale` |
+| Malformed and large reports | `ide-coverage` `malformed_and_unrecognised_reports_say_why`, `large_reports_are_bounded`, `entity_definitions_are_refused`; `coverage` `imports_read_standard_reports_and_refuse_bad_ones` |
+| Formats, merging, comparison | `lcov_lines_branches_and_functions`, `records_of_one_file_from_several_binaries_merge`, `cobertura_with_an_external_document_type`, `jacoco_lines_branches_and_overloads`; `two_results_compare_line_by_line` |
+| Report step, cancel, bounds, refusals | `a_report_step_runs_after_the_tests_and_reads_the_folder`, `a_cancelled_run_reads_nothing`, `only_the_newest_results_are_kept`, `runs_need_trust_and_a_willing_provider`, `no_report_says_what_coverage_needs` |
+| No background run without opt-in | `test_explorer` `continuous_testing_is_off_until_turned_on` |
+| Debounce, selection, cancel, pause | `continuous_testing_runs_the_changed_test_file_or_everything`, `a_newer_change_cancels_the_continuous_run_and_pausing_stops_it` |
+| Trust | `continuous_testing_needs_trust`, `runs_need_trust_and_a_willing_provider` |
+| Second registrant | the synthetic providers of `tests_support` (`test.spec/p`, `test.spek/p`) implement coverage |
+
+Local runs: `coverage_real` with `--ignored` and `COVERAGE_REAL_REQUIRED=1`, all seven slices together, passed (27 s) with Rust 1.97.0 and cargo-llvm-cov 0.9.4, .NET SDK 10.0.115 with coverlet.collector 6.0.4, Python 3.13.18 with pytest 9.1.1 and coverage 7.18.0, Maven 3.9.11 and Gradle 8.14.3 on JDK 21 with JaCoCo 0.8.16, Node.js 22 with Jest 30.2.0, and CMake 3.28.3 with g++ 13.3 and gcovr 8.9. `tests_real` (all six slices) passes. `coverage` (9, five runs in a row), `test_explorer` (10, three runs in a row), `ide-coverage` (7), the language modules' tests, `ide-core` lib, `commands`, `access`, `presentation`, `capabilities` and `subsystems` pass. Clippy `-D warnings` and `cargo fmt` are clean, and the `tools/ci` tests pass.
+
+:::note
+Locally, `tests_real`'s Rust slice fails when `CARGO_TARGET_DIR` is exported to the shell that runs it, because the fixture's own `cargo test` then shares the workspace's build folder. It passes without it, with or without the changes here. CI does not set the variable.
+:::
+
+### Fixes found on the way
+
+- **Static test discovery depth (026).** Discovery listed test sources with the project scan's depth of 4 folders, so tests under real Java packages (`src/test/java/com/acme/...`) or in Gradle modules were found only by runs. It now lists 12 levels, with the same 20,000-entry bound. Regression: the `test_explorer` fixture has a test six levels down.
+- **Gradle coverage.** The init script applied JaCoCo to the Gradle object, which Gradle refuses; it now applies through each project.
+- **Unsaved files.** A result read in the subsystem's own poll skipped the check for unsaved documents, so a file with unsaved edits could show fresh coverage. Results are now taken only in the coverage tick, which checks them first.
+
+### Limits
+
+- .NET projects on Microsoft.Testing.Platform are refused for coverage with a reason; coverage runs through VSTest and coverlet only.
+- C and C++ coverage needs a build configured with `--coverage`; the run says so when gcovr finds no data.
+- JaCoCo counts instructions, so its line and branch figures are kept but marked as not exact.
+- Rust function names in LCOV are mangled symbols.
+- Imported reports show only files that match the open folders.
+- Continuous testing is P2 and experimental. Deleted files do not start a run. Pause lasts for the session only.
+- **Unified UI:** coverage gutter and line decorations through theme tokens, the summary in the Tests tool window and the status item are for the native workbench; the core gives `coverage_marks`, `coverage_files`, `compare_coverage` and `continuous_tests`.
+
+### Extended CI {#027-ci}
+
+To be recorded.
