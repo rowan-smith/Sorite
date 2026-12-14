@@ -533,7 +533,9 @@ fn start_never(
 /// says why instead of waiting on.
 #[test]
 fn a_slow_contributed_view_shows_loading_never_blocks_and_then_says_why() {
-    let (mut h, ws) = launch();
+    // A plain text file: no language server, whose failure on a system
+    // without one would be another alert.
+    let (mut h, ws) = launch_in(Workspace::new().file("notes.txt", "notes\n"));
     let mut slow = query("test.wait", start_never);
     slow.descriptor.limits = budget(1024 * 1024, 1024 * 1024, 10, Duration::from_millis(800));
     let ide = &mut h.state_mut().ide;
@@ -546,8 +548,8 @@ fn a_slow_contributed_view_shows_loading_never_blocks_and_then_says_why() {
         };
     }
     ide.register_presentation(view).unwrap();
-    let main = ws.root.join("src/main.rs");
-    h.state_mut().open_file(&main);
+    let notes = ws.root.join("notes.txt");
+    h.state_mut().open_file(&notes);
     frames(&mut h, 3);
     h.state_mut().show_view("test.slow");
     frames(&mut h, 4);
@@ -561,9 +563,9 @@ fn a_slow_contributed_view_shows_loading_never_blocks_and_then_says_why() {
     let doc = h.state().active().unwrap();
     let before = h.state().ide.document(doc).unwrap().revision();
     // Typing in the editor goes on meanwhile.
-    h.get_by_label("Editor: main.rs").click();
+    h.get_by_label("Editor: notes.txt").click();
     frames(&mut h, 2);
-    h.get_by_label("Editor: main.rs").type_text("x");
+    h.get_by_label("Editor: notes.txt").type_text("x");
     frames(&mut h, 3);
     assert_ne!(h.state().ide.document(doc).unwrap().revision(), before);
     wait_until(&mut h, "the call to run out of time", |app| {
