@@ -1,0 +1,61 @@
+# tree
+Button "Application Menu"
+Button "Application Menu"
+ComboBox "Switch Project…"
+Button "Search Everywhere"
+ComboBox "Select Run Configuration…"
+Button "Run"
+Button "Start or Continue Debugging"
+Button "Settings…"
+Button "Trusted"
+Button "Sharing <state>"
+Tab "Project"
+Tab "Search"
+Tab "Version Control"
+Tab "Problems"
+Tab "Debug"
+Tab "Run"
+Tab "Terminal"
+Tab "Test Items"
+Tab "AI Assistant"
+Tab "Notifications"
+Tab "Structure"
+Label "Project"
+Button "Project view actions"
+Button "Follow Active File"
+Button "Open Files View"
+Button "All Files View"
+Button "Project View"
+TreeItem "No <root> provider describes this folder. Showing its files."
+TreeItem "src"
+Splitter "Resize Project"
+Tab "Problems"
+Tab "Debug"
+Tab "Run"
+Tab "Terminal"
+Tab "References"
+Tab "Output"
+Tab "Test Items"
+Button "Close panel"
+Button "Test Items view actions"
+Label "From built-in"
+TreeItem "First, 3"
+TreeItem "Second"
+Button "Load More"
+Splitter "Resize Test Items"
+Label "Sorite"
+Label "Intelligence by design"
+Label "Open a file from the Project tool window. Press Ctrl+Shift+A to search files, symbols and actions."
+Tree "Test Items"
+# fills
+0 0 1280 44 #eef1f5ff
+528 8 180 28 #ffffffff
+0 776 1280 24 #e8edf3ff
+0 44 48 736 #e8edf3ff
+4 48 tab 36 #0000000a
+4 740 tab 36 #0000000a
+1232 44 48 736 #e8edf3ff
+40 44 260 736 #eef1f5ff
+300 552 944 228 #eef1f5ff
+724 560 tab 20 #dce7faff
+300 44 944 504 #f8f9fbff

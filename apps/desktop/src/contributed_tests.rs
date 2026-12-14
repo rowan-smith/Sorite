@@ -124,7 +124,10 @@ fn acme() -> Origin {
 }
 
 fn launch() -> (Harness<'static, AxiomApp>, Workspace) {
-    let ws = Workspace::new().file("src/main.rs", "fn main() {}\n");
+    launch_in(Workspace::new().file("src/main.rs", "fn main() {}\n"))
+}
+
+fn launch_in(ws: Workspace) -> (Harness<'static, AxiomApp>, Workspace) {
     let mut h = ws.open();
     wait_until(&mut h, "the folder to open", |app| {
         app.ide.workspace().is_some()
@@ -471,4 +474,149 @@ fn a_contributed_status_item_shows_its_capabilitys_text_as_plain_text() {
         .unwrap();
     frames(&mut h, 3);
     assert!(shows_text(&h, "<b>3 queued</b>"), "the other item stays");
+}
+
+/// A contributed view cannot act under a confirmation: with its row
+/// focused and a confirmation open, Enter goes to the confirmation's
+/// default (Cancel), and the row's action does not run.
+#[test]
+fn a_confirmation_keeps_the_keyboard_from_a_contributed_view() {
+    let (mut h, ws) = launch();
+    let main = ws.root.join("src/main.rs");
+    h.state_mut().open_file(&main);
+    frames(&mut h, 3);
+    let doc = h.state().active().expect("main.rs is open");
+    h.state_mut().show_view("test.items");
+    wait_until(&mut h, "the tree to arrive", |app| ready(app, "test.items"));
+    frames(&mut h, 3);
+    h.get_by_label("First, 3").focus();
+    frames(&mut h, 2);
+    press(&mut h, Modifiers::NONE, Key::ArrowDown);
+    frames(&mut h, 3);
+    let focused = h
+        .state()
+        .contributed
+        .get("test.items")
+        .unwrap()
+        .focused
+        .clone();
+    assert_eq!(focused.as_deref(), Some("b"), "the row has the keyboard");
+    let before = h.state().shell.layout().right_visible;
+    h.state_mut().dialog = Some(super::super::Dialog::ConfirmSchemaDownload {
+        doc,
+        url: "https://example.com/schema.json".into(),
+    });
+    frames(&mut h, 5);
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    frames(&mut h, 4);
+    assert!(h.state().dialog.is_none(), "Cancel took the key");
+    assert_eq!(
+        h.state().shell.layout().right_visible,
+        before,
+        "the row's action did not run"
+    );
+}
+
+fn start_never(
+    _: &mut ToolSession<'_>,
+    _: u64,
+    _: &ToolInput,
+    _: &ToolLimits,
+    _: Option<&ExecutionPlan>,
+) -> Result<ToolStart, ToolError> {
+    Ok(ToolStart::Pending)
+}
+
+/// NF-008's slow and lost source, for a contributed view: a capability
+/// that never answers. The view says it is loading, the window keeps
+/// drawing and taking input, and when the call's time runs out the view
+/// says why instead of waiting on.
+#[test]
+fn a_slow_contributed_view_shows_loading_never_blocks_and_then_says_why() {
+    let (mut h, ws) = launch();
+    let mut slow = query("test.wait", start_never);
+    slow.descriptor.limits = budget(1024 * 1024, 1024 * 1024, 10, Duration::from_millis(800));
+    let ide = &mut h.state_mut().ide;
+    ide.register_capability(slow).unwrap();
+    let mut view = tree_view("test.slow", "Slow Items", Dock::Bottom, Origin::BuiltIn);
+    if let Presentation::View(v) = &mut view {
+        v.content = ViewContent::Declarative {
+            model: ViewModelKind::Tree,
+            source: "test.wait".into(),
+        };
+    }
+    ide.register_presentation(view).unwrap();
+    let main = ws.root.join("src/main.rs");
+    h.state_mut().open_file(&main);
+    frames(&mut h, 3);
+    h.state_mut().show_view("test.slow");
+    frames(&mut h, 4);
+    assert!(h.query_by_label("Loading…").is_some(), "pending is shown");
+    // Frames go on while the call is pending: no frame waits on it.
+    for _ in 0..20 {
+        let at = std::time::Instant::now();
+        h.step();
+        assert!(at.elapsed() < Duration::from_millis(250), "a frame waited");
+    }
+    let doc = h.state().active().unwrap();
+    let before = h.state().ide.document(doc).unwrap().revision();
+    // Typing in the editor goes on meanwhile.
+    h.get_by_label("Editor: main.rs").click();
+    frames(&mut h, 2);
+    h.get_by_label("Editor: main.rs").type_text("x");
+    frames(&mut h, 3);
+    assert_ne!(h.state().ide.document(doc).unwrap().revision(), before);
+    wait_until(&mut h, "the call to run out of time", |app| {
+        matches!(
+            app.contributed.get("test.slow").map(|p| &p.data),
+            Some(Data::Failed(_))
+        )
+    });
+    frames(&mut h, 3);
+    assert!(h.query_by_label("Loading…").is_none());
+    let alert = h.get_by_role(Role::Alert);
+    assert!(
+        !alert
+            .accesskit_node()
+            .label()
+            .unwrap_or_default()
+            .is_empty()
+    );
+}
+
+/// The contributed tree in both themes as a scene summary (roles, names
+/// and fills; text runs left out). After an intended change:
+/// `UPDATE_SNAPSHOTS=1 xvfb-run -a cargo test -p axiom-desktop contributed::the_contributed_view_scene`.
+#[test]
+fn the_contributed_view_scene_in_both_themes() {
+    for theme in ["dark", "light"] {
+        let ws = Workspace::new()
+            .file("src/main.rs", "fn main() {}\n")
+            .settings(&format!("theme = \"builtin.{theme}\"\n"));
+        let (mut h, ws) = launch_in(ws);
+        h.state_mut().show_view("test.items");
+        wait_until(&mut h, "the tree to arrive", |app| ready(app, "test.items"));
+        frames(&mut h, 4);
+        let scene: String = super::shell::scene_summary(&h, &ws)
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("TextRun "))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("snapshots")
+            .join(format!("contributed-{theme}-tree.scene"));
+        if std::env::var_os("UPDATE_SNAPSHOTS").is_some() {
+            std::fs::write(&path, &scene).unwrap();
+            continue;
+        }
+        let expected = std::fs::read_to_string(&path).unwrap_or_else(|e| {
+            panic!("{}: {e}; write it with UPDATE_SNAPSHOTS=1", path.display())
+        });
+        if let Err(diff) = super::kit::compare_scenes(&expected, &scene) {
+            panic!(
+                "the {theme} contributed view differs from {}:\n{diff}",
+                path.display()
+            );
+        }
+    }
 }

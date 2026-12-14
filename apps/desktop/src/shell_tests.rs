@@ -938,7 +938,7 @@ fn the_version_control_scenes_in_both_themes() {
     }
 }
 
-fn scene_summary(h: &Harness<'static, AxiomApp>, ws: &Workspace) -> String {
+pub(super) fn scene_summary(h: &Harness<'static, AxiomApp>, ws: &Workspace) -> String {
     let root_name = ws.root.file_name().unwrap().to_string_lossy().into_owned();
     // The AI view names the settings file, in a temporary folder.
     let temp = ws
