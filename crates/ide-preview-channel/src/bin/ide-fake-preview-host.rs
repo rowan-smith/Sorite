@@ -4,7 +4,9 @@
 //! `ide-fake-preview-host MODE LOG` where MODE is one of
 //! `ok`, `refuse`, `wrong-version`, `crash-on-show`, `hang`, `oversize`,
 //! `flood`, `click:<src>`, `link:<dest>`, `escape`; every message received
-//! is appended to LOG as its `t` tag, one per line.
+//! is appended to LOG as its `t` tag, one per line. Further arguments
+//! (`--panel <extension>`) are ignored; a panel's page echoes each
+//! message as `echo:<data>`.
 
 use std::io::Write;
 
@@ -61,7 +63,9 @@ fn main() {
                 .unwrap_or("?");
             let detail = match &message {
                 ToHost::Visible { shown } => format!(" {shown}"),
-                ToHost::Show { generation, .. } => format!(" {generation}"),
+                ToHost::Show { generation, .. } | ToHost::Panel { generation, .. } => {
+                    format!(" {generation}")
+                }
                 _ => String::new(),
             };
             if let Ok(mut f) = std::fs::OpenOptions::new()
@@ -92,6 +96,11 @@ fn main() {
                 }
             }
             ToHost::Ping { n } => say(&FromHost::Pong { n }),
+            // A panel: ready, and its page echoes what it is told.
+            ToHost::Panel { generation, .. } => say(&FromHost::Ready { generation }),
+            ToHost::PanelMessage { data } => say(&FromHost::PanelMessage {
+                data: format!("echo:{data}"),
+            }),
             _ => {}
         }
     }

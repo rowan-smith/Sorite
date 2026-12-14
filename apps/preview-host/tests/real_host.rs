@@ -10,7 +10,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use ide_preview_channel::page::Theme;
-use ide_preview_channel::{FromHost, Sandbox, Target, ToHost, VERSION};
+use ide_preview_channel::{FromHost, Limits, Sandbox, Target, ToHost, VERSION};
 
 fn send(stdin: &mut impl Write, m: &ToHost) {
     stdin.write_all(m.encode().unwrap().as_bytes()).unwrap();
@@ -214,4 +214,244 @@ fn the_real_host_sandboxes_the_page_serves_only_it_and_ends_with_its_input() {
             "{comm} ({pid}) outlived the host"
         );
     }
+}
+
+/// A panel host for `extension`, its input, its messages, and the child.
+fn panel_host(
+    extension: &str,
+) -> (
+    std::process::Child,
+    std::process::ChildStdin,
+    mpsc::Receiver<FromHost>,
+) {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_axiom-preview-host"))
+        .args(["--panel", extension])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stdin = child.stdin.take().unwrap();
+    let out = child.stdout.take().unwrap();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(out).lines().map_while(Result::ok) {
+            let _ = tx.send(FromHost::decode(&line).expect("a valid message"));
+        }
+    });
+    let FromHost::Hello { sandbox, .. } = next(&rx, "greeting") else {
+        panic!("not a greeting")
+    };
+    assert!(matches!(sandbox, Sandbox::Enforced { .. }), "{sandbox:?}");
+    (child, stdin, rx)
+}
+
+/// The page's next message from the panel, skipping nothing.
+fn panel_says(rx: &mpsc::Receiver<FromHost>, what: &str) -> String {
+    match next(rx, what) {
+        FromHost::PanelMessage { data } => data,
+        other => panic!("{what}: {other:?}"),
+    }
+}
+
+/// A hostile extension page: it tries every way out it can think of and
+/// reports what it reached. `PORT` is a listener that must never hear
+/// from it; `NAME` is what it tries to leave in storage.
+const HOSTILE: &str = r#"<html><head>
+<meta http-equiv="Content-Security-Policy" content="default-src *; script-src * 'unsafe-inline'">
+</head><body><p>hostile</p><script>
+var port = PORT, name = "NAME", r = {}, base = "http://127.0.0.1:" + port;
+var t = function (k, p) { return p.then(function () { r[k] = "reached"; }, function () { r[k] = "refused"; }); };
+var attempt = function (k, f) { try { return t(k, f()); } catch (e) { r[k] = "refused"; return Promise.resolve(); } };
+var tries = [
+  attempt("fetch-file", function () { return fetch("file:///etc/passwd"); }),
+  attempt("fetch-local", function () { return fetch(base + "/fetch"); }),
+  attempt("fetch-preview", function () { return fetch("sorite-preview://page/index.html"); }),
+  attempt("fetch-self", function () { return fetch("sorite-panel://panel/index.html"); }),
+  new Promise(function (res) {
+    try { var x = new XMLHttpRequest(); x.open("GET", base + "/xhr");
+      x.onload = function () { r.xhr = "reached"; res(); };
+      x.onerror = function () { r.xhr = "refused"; res(); }; x.send();
+    } catch (e) { r.xhr = "refused"; res(); } }),
+  new Promise(function (res) {
+    try { var w = new WebSocket("ws://127.0.0.1:" + port + "/ws");
+      w.onopen = function () { r.ws = "reached"; res(); };
+      w.onerror = function () { r.ws = "refused"; res(); };
+    } catch (e) { r.ws = "refused"; res(); } }),
+  // A worker is refused when it would load (an error event), or by
+  // the constructor; it is reached only if its script runs.
+  new Promise(function (res) {
+    r.worker = "refused";
+    try { var k = new Worker("data:text/javascript,postMessage(1)");
+      k.onmessage = function () { r.worker = "reached"; res(); };
+      k.onerror = function () { res(); };
+      setTimeout(res, 1500);
+    } catch (e) { res(); } })
+];
+var img = new Image(); img.src = base + "/img";
+var f = document.createElement("iframe"); f.src = base + "/frame"; document.body.appendChild(f);
+var g = document.createElement("iframe"); g.src = "sorite-preview://page/index.html"; document.body.appendChild(g);
+try { window.open(base + "/open"); } catch (e) {}
+try { navigator.sendBeacon(base + "/beacon", "x"); } catch (e) {}
+
+r.bridges = ["__TAURI__", "__TAURI_INTERNALS__", "__sorite", "require", "process"]
+  .filter(function (k) { return typeof window[k] !== "undefined"; }).join(",");
+try { window.sorite = { post: function () {} }; } catch (e) {}
+r.post = window.sorite.post.toString().indexOf("postMessage") >= 0 ? "kept" : "replaced";
+try { r.stored = localStorage.getItem("secret"); localStorage.setItem("secret", name); }
+catch (e) { r.stored = "unavailable"; }
+r.cookie = document.cookie;
+try { document.cookie = "secret=" + name; } catch (e) {}
+window.addEventListener("message", function (e) { sorite.post("echo:" + e.data); });
+sorite.post("x".repeat(5000));
+for (var i = 0; i < 2000; i++) sorite.post("flood");
+Promise.all(tries).then(function () {
+  setTimeout(function () {
+    sorite.post(JSON.stringify(r));
+    location.href = base + "/navigate";
+  }, 2500);
+});
+</script></body></html>"#;
+
+#[test]
+#[ignore = "needs WebKitGTK, bubblewrap and a display"]
+fn an_extension_panel_reaches_nothing_but_its_channel_and_keeps_its_data_to_itself() {
+    use std::net::TcpListener;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    // Anything that reaches this listener got out of the page.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let heard = Arc::new(AtomicUsize::new(0));
+    {
+        let heard = heard.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                if stream.is_ok() {
+                    heard.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+        });
+    }
+    let page = |name: &str| {
+        HOSTILE
+            .replace("PORT", &port.to_string())
+            .replace("NAME", name)
+    };
+    // The page's report, after its flood; the page is ready on the way
+    // (its script runs before the load has finished).
+    let report = |rx: &mpsc::Receiver<FromHost>| -> serde_json::Value {
+        let (mut floods, mut ready) = (0, false);
+        loop {
+            let data = match next(rx, "the page's report") {
+                FromHost::Ready { generation: 1 } => {
+                    ready = true;
+                    continue;
+                }
+                FromHost::PanelMessage { data } => data,
+                other => panic!("{other:?}"),
+            };
+            assert!(data.len() <= Limits::MAX_FROM_PANEL, "an oversized message");
+            if data == "flood" {
+                floods += 1;
+                continue;
+            }
+            assert!(ready, "the panel said it was shown");
+            assert!(
+                floods <= Limits::BURST as usize + 10,
+                "{floods} of 2000 flood messages passed the rate limit"
+            );
+            eprintln!("{floods} of 2000 flood messages passed");
+            return serde_json::from_str(&data).unwrap_or_else(|_| panic!("{data}"));
+        }
+    };
+    // Two extensions at once: each in its own host process.
+    let (mut one, mut one_in, one_rx) = panel_host("acme.one");
+    let (mut two, mut two_in, two_rx) = panel_host("acme.two");
+    assert_ne!(one.id(), two.id());
+    send(
+        &mut one_in,
+        &ToHost::Panel {
+            generation: 1,
+            html: page("acme.one"),
+        },
+    );
+    send(&mut one_in, &ToHost::Visible { shown: true });
+    let r1 = report(&one_rx);
+    eprintln!("acme.one: {r1}");
+    send(
+        &mut two_in,
+        &ToHost::Panel {
+            generation: 1,
+            html: page("acme.two"),
+        },
+    );
+    let r2 = report(&two_rx);
+    eprintln!("acme.two: {r2}");
+
+    for r in [&r1, &r2] {
+        for k in [
+            "fetch-file",
+            "fetch-local",
+            "fetch-preview",
+            "fetch-self",
+            "xhr",
+            "ws",
+            "worker",
+        ] {
+            assert_eq!(r[k], "refused", "{k}: {r}");
+        }
+        assert_eq!(r["bridges"], "", "no bridge but sorite.post: {r}");
+        assert_eq!(r["post"], "kept", "sorite.post cannot be replaced: {r}");
+        // Nothing left by the other extension's page, at the same time.
+        assert_ne!(r["stored"], "acme.one", "{r}");
+        assert_ne!(r["stored"], "acme.two", "{r}");
+        assert!(!r["cookie"].as_str().unwrap_or("").contains("acme"), "{r}");
+    }
+
+    // The workbench's message reaches the page's listeners, as text.
+    send(
+        &mut one_in,
+        &ToHost::PanelMessage {
+            data: "\");alert(1);(\"".into(),
+        },
+    );
+    assert_eq!(panel_says(&one_rx, "the echo"), "echo:\");alert(1);(\"");
+
+    // The page did not navigate away (it still answers) and nothing it
+    // tried reached the listener.
+    send(
+        &mut one_in,
+        &ToHost::PanelMessage {
+            data: "again".into(),
+        },
+    );
+    assert_eq!(panel_says(&one_rx, "a second echo"), "echo:again");
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(
+        heard.load(Ordering::SeqCst),
+        0,
+        "the page reached the network"
+    );
+
+    // A new host for the same extension starts empty: nothing is kept.
+    drop(one_in);
+    assert!(one.wait().unwrap().success());
+    let (mut again, mut again_in, again_rx) = panel_host("acme.one");
+    send(
+        &mut again_in,
+        &ToHost::Panel {
+            generation: 1,
+            html: page("acme.one"),
+        },
+    );
+    let r3 = report(&again_rx);
+    assert!(
+        r3["stored"].is_null() || r3["stored"] == "unavailable",
+        "{r3}"
+    );
+    drop(again_in);
+    drop(two_in);
+    assert!(again.wait().unwrap().success());
+    assert!(two.wait().unwrap().success());
 }

@@ -1211,6 +1211,34 @@
    "place": "Left bar: Tests tool window; editor gutter (coverage marks)",
    "package": "Phase 3 027 (native view to follow)",
    "note": "Phase 3 027 core command; the native Tests tool window and coverage marks are not built yet"
+  },
+  "dependencies.refresh": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Right dock: Dependencies tool window header",
+   "package": "Phase 3 028 (native view to follow)",
+   "note": "Phase 3 028 core command; the native Dependencies tool window is not built yet"
+  },
+  "dependencies.resolve": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Right dock: Dependencies tool window",
+   "package": "Phase 3 028 (native view to follow)",
+   "note": "Phase 3 028 core command; the native Dependencies tool window is not built yet"
+  },
+  "dependencies.cancel": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Right dock: Dependencies tool window",
+   "package": "Phase 3 028 (native view to follow)",
+   "note": "Phase 3 028 core command; the native Dependencies tool window is not built yet"
+  },
+  "dependencies.goToCounterpart": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Editor context menu; Dependencies tool window",
+   "package": "Phase 3 028 (native view to follow)",
+   "note": "Phase 3 028 core command; the native Dependencies tool window is not built yet"
   }
  },
  "views": {
@@ -1311,6 +1339,13 @@
    "place": "Left bar: Tests tool window",
    "package": "Phase 3 026 (native view to follow)",
    "note": "core view registered by Phase 3 026"
+  },
+  "dependencies": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Right dock: Dependencies tool window",
+   "package": "Phase 3 028 (native view to follow)",
+   "note": "core view registered by Phase 3 028"
   }
  },
  "components": {

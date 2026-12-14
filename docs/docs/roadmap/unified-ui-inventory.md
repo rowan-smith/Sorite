@@ -10,7 +10,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 **Native state:** *working* means the native application reaches it from the model or the core; *partial* means it is reached but drawn by the egui application's own older view or only part of it is there; *missing* means the native application has no entry point yet. Every registered command is also reached from the command palette, which becomes Search Everywhere's actions (UI-005).
 
-Totals: 204 working, 9 partial, 17 missing.
+Totals: 204 working, 9 partial, 22 missing.
 
 ## Commands
 
@@ -248,6 +248,10 @@ Totals: 204 working, 9 partial, 17 missing.
 
 | Command | Id | Native today | WebView today | State | Unified place | Package |
 |---|---|---|---|---|---|---|
+| Cancel Dependency Resolution | `dependencies.cancel` | none | palette, main menu | missing | Right dock: Dependencies tool window | Phase 3 028 (native view to follow) |
+| Go to Lockfile Entry or Manifest | `dependencies.goToCounterpart` | none | palette, main menu, editor menu | missing | Editor context menu; Dependencies tool window | Phase 3 028 (native view to follow) |
+| Refresh Dependencies | `dependencies.refresh` | none | palette, main menu | missing | Right dock: Dependencies tool window header | Phase 3 028 (native view to follow) |
+| Resolve Dependency Graph | `dependencies.resolve` | none | palette, main menu | missing | Right dock: Dependencies tool window | Phase 3 028 (native view to follow) |
 | Add Folder to Workspace… | `workspace.addFolder` | palette | page command (palette) | working | Application menu; project selector | UI-005 |
 | Allow Sharing This Folder with AI | `workspace.allowSharing` | palette, application menu | palette, main menu | working | Status bar: trust and sharing item; project tool window: folder menu | UI-004 |
 | Turn Off Sharing This Folder with AI | `workspace.denySharing` | palette, application menu | palette, main menu | working | Status bar: trust and sharing item; project tool window: folder menu | UI-004 |
@@ -270,6 +274,7 @@ Totals: 204 working, 9 partial, 17 missing.
 | Development Environment | `toolchains` | none (the egui app's Dev Environment list) | missing | Settings: Build, execution and deployment; Development Environment tool window | NF-023 |  |
 | AI | `ai` | right bar (AI Assistant): Chat and Agent tabs | working | Right bar: AI assistance | NF-020 | model::ai, ai_ui.rs (NF-020) |
 | Markdown Preview | `preview` | palette, application menu | working | Editor workspace: Markdown preview tab | NF-021 | model::markdown_preview, markdown_preview_ui.rs on the isolated preview host (NF-021); Linux X11 only, elsewhere refused with a reason |
+| Dependencies | `dependencies` | none | missing | Right dock: Dependencies tool window | Phase 3 028 (native view to follow) | core view registered by Phase 3 028 |
 | Problems | `problems` | left bar, bottom group (bottom dock) | working | Bottom dock: Problems | NF-015 | model::problems, problems_ui.rs (NF-015) |
 | References | `locations` | bottom dock tab; off the bar by default | working | Bottom dock: usages | NF-019 | model::references, references_ui.rs (NF-019): grouped by file on the shared tree rows |
 | Tasks | `tasks` | left bar, bottom group (Run, bottom dock) | partial | Bottom dock: Run | NF-016 | Run window on model::tasks (NF-016); its problem and test lists still use toolkit labels |

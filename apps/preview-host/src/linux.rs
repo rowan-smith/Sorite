@@ -8,17 +8,20 @@ use std::time::Instant;
 
 use gtk::prelude::*;
 use ide_preview_channel::page::{self, PageEvent, Theme};
+use ide_preview_channel::panel;
 use ide_preview_channel::{
     FromHost, Limits, RateLimit, Sandbox, Target, ToHost, VERSION, read_line,
 };
 use wry::WebViewBuilderExtUnix;
 
+use crate::Mode;
 use crate::sandbox;
 
 /// The page being served, shared with the engine's scheme handler.
 type Served = Arc<Mutex<String>>;
 
 struct Host {
+    mode: Mode,
     window: gtk::Window,
     view: wry::WebView,
     served: Served,
@@ -83,7 +86,7 @@ fn sandbox_state() -> Sandbox {
     }
 }
 
-pub fn run() {
+pub fn run(mode: Mode) {
     let sandbox = sandbox_state();
     let refused = matches!(sandbox, Sandbox::Refused { .. });
     say(&FromHost::Hello {
@@ -106,7 +109,7 @@ pub fn run() {
         eprintln!("preview host: no display");
         std::process::exit(3);
     }
-    if let Err(e) = build() {
+    if let Err(e) = build(mode) {
         eprintln!("preview host: {e}");
         std::process::exit(4);
     }
@@ -133,9 +136,13 @@ pub fn run() {
     gtk::main();
 }
 
-fn build() -> Result<(), String> {
+fn build(mode: Mode) -> Result<(), String> {
     let window = gtk::Window::new(gtk::WindowType::Toplevel);
-    window.set_title("Markdown Preview");
+    let panel = matches!(mode, Mode::Panel(_));
+    match &mode {
+        Mode::Preview => window.set_title("Markdown Preview"),
+        Mode::Panel(id) => window.set_title(&format!("Extension panel: {id}")),
+    }
     window.set_default_size(640, 720);
     window.connect_delete_event(|window, _| {
         // Closing the separate window hides it; the workbench decides
@@ -147,16 +154,30 @@ fn build() -> Result<(), String> {
     window.add(&container);
     let served: Served = Arc::new(Mutex::new(String::new()));
     let serving = served.clone();
+    // One scheme, one address, one policy: the preview's or the panel's.
+    // A panel host never registers the preview's scheme.
+    let (scheme, url, policy, script) = if panel {
+        (panel::SCHEME, panel::PAGE_URL, panel::POLICY, panel::SCRIPT)
+    } else {
+        (
+            page::SCHEME,
+            page::PAGE_URL,
+            page::CONTENT_POLICY,
+            page::SCRIPT,
+        )
+    };
     let view = wry::WebViewBuilder::new()
+        // Incognito: the data store lives in memory in this process only,
+        // so nothing is kept and no other host's page can read it.
         .with_incognito(true)
         .with_devtools(false)
         .with_hotkeys_zoom(false)
         .with_clipboard(false)
         .with_back_forward_navigation_gestures(false)
-        .with_initialization_script(page::SCRIPT)
-        .with_custom_protocol(page::SCHEME.into(), move |_, request| {
-            let url = request.uri().to_string();
-            let (status, body) = if url == page::PAGE_URL {
+        .with_initialization_script(script)
+        .with_custom_protocol(scheme.into(), move |_, request| {
+            let asked = request.uri().to_string();
+            let (status, body) = if asked == url {
                 (200, serving.lock().map(|s| s.clone()).unwrap_or_default())
             } else {
                 (404, String::new())
@@ -164,16 +185,28 @@ fn build() -> Result<(), String> {
             wry::http::Response::builder()
                 .status(status)
                 .header("Content-Type", "text/html; charset=utf-8")
-                .header("Content-Security-Policy", page::CONTENT_POLICY)
+                .header("Content-Security-Policy", policy)
                 .header("Cache-Control", "no-store")
                 .body(Cow::Owned(body.into_bytes()))
                 .unwrap_or_else(|_| wry::http::Response::new(Cow::Borrowed(&[][..])))
         })
-        .with_navigation_handler(|url| page::navigation_allowed(&url))
+        .with_navigation_handler(move |to| {
+            if panel {
+                panel::navigation_allowed(&to)
+            } else {
+                page::navigation_allowed(&to)
+            }
+        })
         .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
-        .with_ipc_handler(|request| page_message(request.body()))
-        .with_on_page_load_handler(|event, url| {
-            if matches!(event, wry::PageLoadEvent::Finished) && url == page::PAGE_URL {
+        .with_ipc_handler(move |request| {
+            if panel {
+                panel_message(request.body());
+            } else {
+                page_message(request.body());
+            }
+        })
+        .with_on_page_load_handler(move |event, at| {
+            if matches!(event, wry::PageLoadEvent::Finished) && at == url {
                 with_host(loaded);
             }
         })
@@ -181,6 +214,7 @@ fn build() -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     HOST.with(|h| {
         *h.borrow_mut() = Some(Host {
+            mode,
             window,
             view,
             served,
@@ -255,8 +289,37 @@ fn page_message(body: &str) {
     });
 }
 
+/// A message from an extension's panel page: bounded and rate limited,
+/// then passed on as opaque text. Too fast or too long: dropped.
+fn panel_message(body: &str) {
+    let Some(data) = panel::from_page(body) else {
+        return;
+    };
+    let mut allowed = false;
+    with_host(|host| allowed = host.page_limit.take(Instant::now()).is_ok());
+    if allowed {
+        say(&FromHost::PanelMessage { data });
+    }
+}
+
 fn handle(message: ToHost) {
     with_host(|host| match message {
+        // Each mode takes only its own pages.
+        ToHost::Show { .. } | ToHost::Reveal { .. } if host.mode != Mode::Preview => {}
+        ToHost::Panel { .. } | ToHost::PanelMessage { .. } if host.mode == Mode::Preview => {}
+        ToHost::Panel { generation, html } => {
+            if let Ok(mut served) = host.served.lock() {
+                *served = panel::document(&html);
+            }
+            host.loaded = false;
+            host.loading = Some(generation);
+            let _ = host.view.load_url(panel::PAGE_URL);
+        }
+        ToHost::PanelMessage { data } => {
+            if host.loaded {
+                let _ = host.view.evaluate_script(&panel::deliver(&data));
+            }
+        }
         ToHost::Show {
             generation,
             html,

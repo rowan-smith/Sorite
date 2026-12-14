@@ -321,7 +321,11 @@ impl Preview {
             },
             FromHost::NoAnchor { id } => (Some(Action::Note(format!("No heading #{id}"))), None),
             FromHost::FocusReturn => (Some(Action::ReturnFocus), None),
-            FromHost::Ready { .. } | FromHost::Hello { .. } | FromHost::Pong { .. } => (None, None),
+            // A panel's message never comes from a preview host; ignored.
+            FromHost::Ready { .. }
+            | FromHost::Hello { .. }
+            | FromHost::Pong { .. }
+            | FromHost::PanelMessage { .. } => (None, None),
         }
     }
 

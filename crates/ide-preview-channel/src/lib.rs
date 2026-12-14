@@ -17,16 +17,19 @@
 //! the rules are tested and fuzzed with the workspace.
 //!
 //! [`page`] holds the preview page: its content policy, its theme and the
-//! small first-party script that reports clicks and links.
+//! small first-party script that reports clicks and links. [`panel`]
+//! holds the same host's second use: an extension's web panel (NF-022),
+//! one host process per extension, never shared.
 
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
 pub mod page;
+pub mod panel;
 
 /// The channel version both sides must speak.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 /// The limits of the channel. Every one is enforced on decode.
 #[derive(Debug)]
@@ -53,7 +56,12 @@ impl Limits {
     pub const BURST: u32 = 120;
     /// Messages to the host waiting to be written: at most one of each
     /// kind ([`Outbox`]).
-    pub const QUEUE: usize = 7;
+    pub const QUEUE: usize = 9;
+    /// The largest message the workbench gives a panel's page.
+    pub const MAX_TO_PANEL: usize = 64 * 1024;
+    /// The largest message a panel's page may send; the rest of a host's
+    /// line is the envelope. A longer one is dropped by the host.
+    pub const MAX_FROM_PANEL: usize = 3 * 1024;
 }
 
 /// What the workbench tells a preview host.
@@ -88,6 +96,13 @@ pub enum ToHost {
     Focus,
     /// Answer with [`FromHost::Pong`]; a host that does not is hung.
     Ping { n: u64 },
+    /// A panel host (started with `--panel`): show this document, the
+    /// extension's own, under the panel's content policy
+    /// ([`panel::POLICY`]). Ignored by a preview host.
+    Panel { generation: u64, html: String },
+    /// A panel host: hand this text to the page's `message` listeners.
+    /// The newest waiting one replaces an older one ([`Outbox`]).
+    PanelMessage { data: String },
 }
 
 /// Something a page can be asked to bring into view.
@@ -118,6 +133,10 @@ pub enum FromHost {
     FocusReturn,
     /// The answer to [`ToHost::Ping`].
     Pong { n: u64 },
+    /// A panel's page said this (at most [`Limits::MAX_FROM_PANEL`]
+    /// bytes). Opaque to the workbench: it is handed to the panel's
+    /// owner, never shown, run or parsed as anything but data.
+    PanelMessage { data: String },
 }
 
 /// Whether the page's processes are sandboxed.
@@ -192,6 +211,12 @@ impl FromHost {
             Self::NoAnchor { id } if !plain(id, Limits::MAX_LINK) => {
                 return Err(Violation::OutOfBounds("the anchor"));
             }
+            Self::PanelMessage { data } if data.len() > Limits::MAX_FROM_PANEL => {
+                return Err(Violation::TooLong {
+                    limit: Limits::MAX_FROM_PANEL,
+                    got: data.len(),
+                });
+            }
             _ => {}
         }
         Ok(())
@@ -247,6 +272,18 @@ impl ToHost {
                     });
                 }
                 theme.check()?;
+            }
+            Self::Panel { html, .. } if html.len() > Limits::MAX_HTML => {
+                return Err(Violation::TooLong {
+                    limit: Limits::MAX_HTML,
+                    got: html.len(),
+                });
+            }
+            Self::PanelMessage { data } if data.len() > Limits::MAX_TO_PANEL => {
+                return Err(Violation::TooLong {
+                    limit: Limits::MAX_TO_PANEL,
+                    got: data.len(),
+                });
             }
             Self::Reveal {
                 target: Target::Anchor { id },
