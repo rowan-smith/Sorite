@@ -23,8 +23,12 @@ use ide_core::commands::{
     MenuLocation,
 };
 use ide_core::contracts::{CapabilityDescriptor, ContractId, ExtensionId, Origin};
-use ide_core::presentation::{Dock, Presentation, ViewContent, ViewDescriptor, ViewModelKind};
+use ide_core::presentation::{
+    Dock, Presentation, Side, StatusItemDescriptor, StatusText, ViewContent, ViewDescriptor,
+    ViewModelKind,
+};
 use ide_workbench::model::declarative::Data;
+use ide_workbench::model::status;
 use serde_json::{Value, json};
 
 use super::super::AxiomApp;
@@ -59,9 +63,21 @@ fn start_tree(
 }
 
 fn tree_query() -> Capability {
+    query("test.items", start_tree)
+}
+
+type Start = fn(
+    &mut ToolSession<'_>,
+    u64,
+    &ToolInput,
+    &ToolLimits,
+    Option<&ExecutionPlan>,
+) -> Result<ToolStart, ToolError>;
+
+fn query(id: &str, start: Start) -> Capability {
     Capability {
         descriptor: CapabilityDescriptor {
-            id: "test.items".into(),
+            id: id.into(),
             version: 1,
             contract: ContractId::parse("sorite.capability.query").unwrap(),
             description: "A synthetic tree.".into(),
@@ -80,7 +96,7 @@ fn tree_query() -> Capability {
         handler: CapabilityHandler::Native(NativeCapability::Query {
             owner: "tests",
             validate: validate::page,
-            start: start_tree,
+            start,
         }),
     }
 }
@@ -238,20 +254,9 @@ fn an_extensions_view_without_a_grant_says_why_and_an_unregistered_one_leaves() 
         )
     });
     frames(&mut h, 3);
-    let texts: Vec<String> = h
-        .query_all_by_role(Role::Label)
-        .filter_map(|n| n.accesskit_node().value().or(n.accesskit_node().label()))
-        .collect();
-    let l = h.state().shell.layout().clone();
     assert!(
         shows_text(&h, "From extension acme.views"),
-        "{texts:?} {} {} {:?}",
-        l.activity,
-        l.sidebar_visible,
-        h.state()
-            .contributed
-            .get("acme.views/items")
-            .map(|p| &p.data)
+        "the contributor is named"
     );
     let alert = h.get_by_role(Role::Alert);
     let why = alert.accesskit_node().label().unwrap_or_default();
@@ -359,4 +364,111 @@ fn an_extensions_commands_join_the_toolbar_explorer_and_tab_menus() {
     );
     frames(&mut h, 3);
     assert!(h.query_by_label("Extension Commands").is_none());
+}
+
+fn start_status(
+    _: &mut ToolSession<'_>,
+    _: u64,
+    _: &ToolInput,
+    _: &ToolLimits,
+    _: Option<&ExecutionPlan>,
+) -> Result<ToolStart, ToolError> {
+    Ok(ToolStart::Done(ToolOutput {
+        content: json!({"text": "<b>3 queued</b>", "tooltip": "Jobs waiting"}).to_string(),
+        items: 1,
+        ..ToolOutput::default()
+    }))
+}
+
+/// A status item whose text a capability answers: asked once when it is
+/// registered, drawn as plain text with its contributor in the tooltip,
+/// offered in the bar's menu; an extension's item without a grant is
+/// never drawn (NF-R20).
+#[test]
+fn a_contributed_status_item_shows_its_capabilitys_text_as_plain_text() {
+    let (mut h, _ws) = launch();
+    let ide = &mut h.state_mut().ide;
+    ide.register_capability(query("test.status", start_status))
+        .unwrap();
+    ide.register_presentation(Presentation::StatusItem(StatusItemDescriptor {
+        id: "test.queue".into(),
+        side: Side::Left,
+        priority: 90,
+        command: None,
+        text: StatusText::Capability("test.status".into()),
+        tooltip: None,
+        origin: Origin::BuiltIn,
+    }))
+    .unwrap();
+    wait_until(&mut h, "the item's text", |app| {
+        status::shown_entries(
+            &app.ide,
+            None,
+            &app.shell.layout().options,
+            &app.status_texts,
+        )
+        .iter()
+        .any(|e| e.id == "test.queue")
+    });
+    frames(&mut h, 3);
+    let asked = h.state().status_texts.requests;
+    assert_eq!(asked, 1, "asked once");
+    let entries = status::shown_entries(
+        &h.state().ide,
+        None,
+        &h.state().shell.layout().options,
+        &h.state().status_texts,
+    );
+    let e = entries.iter().find(|e| e.id == "test.queue").unwrap();
+    assert_eq!(e.text, "<b>3 queued</b>", "markup stays text");
+    assert_eq!(e.tooltip, "Jobs waiting\nFrom built-in");
+    assert!(shows_text(&h, "<b>3 queued</b>"), "drawn on the bar");
+    assert!(
+        status::choices(&h.state().ide)
+            .iter()
+            .any(|(id, _)| id == "test.queue"),
+        "the bar's menu can hide it"
+    );
+    frames(&mut h, 10);
+    assert_eq!(
+        h.state().status_texts.requests,
+        asked,
+        "not asked every frame"
+    );
+
+    // An extension's item without a grant: asked, refused by the core,
+    // never drawn; unregistered, it is forgotten.
+    let item = |origin| {
+        Presentation::StatusItem(StatusItemDescriptor {
+            id: "acme.views/queue".into(),
+            side: Side::Right,
+            priority: 90,
+            command: None,
+            text: StatusText::Capability("test.status".into()),
+            tooltip: None,
+            origin,
+        })
+    };
+    h.state_mut()
+        .ide
+        .register_presentation(item(acme()))
+        .unwrap();
+    // The registry changed: both items are asked again.
+    wait_until(&mut h, "the refusal", |app| {
+        app.status_texts.requests == asked + 2
+    });
+    frames(&mut h, 5);
+    let entries = status::shown_entries(
+        &h.state().ide,
+        None,
+        &h.state().shell.layout().options,
+        &h.state().status_texts,
+    );
+    assert!(!entries.iter().any(|e| e.id == "acme.views/queue"));
+    h.state_mut()
+        .ide
+        .unregister_presentation("acme.views/queue", &acme())
+        .unwrap();
+    frames(&mut h, 3);
+    assert!(shows_text(&h, "<b>3 queued</b>"), "the other item stays");
 }

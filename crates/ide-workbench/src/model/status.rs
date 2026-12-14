@@ -7,10 +7,11 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use ide_core::capabilities::CallTicket;
 use ide_core::contracts::wire::ExecutionTarget;
 use ide_core::documents::DocumentId;
 use ide_core::languages::lsp::ServiceState;
-use ide_core::presentation::{Side, StatusText};
+use ide_core::presentation::{Side, StatusData, StatusText};
 use ide_core::targets::TargetState;
 use ide_core::trust::{DecisionSource, Permission, Resolved};
 use ide_core::vcs::{RepoStatus, VcsRepositoryView};
@@ -35,16 +36,24 @@ pub struct Entry {
 
 /// The status bar for the active document, left items then right ones,
 /// each side by ascending priority then id (the registry's rule).
-/// Contributed items whose text comes from a capability are drawn by
-/// NF-022; until then they are left out.
+/// Built-in items only; see [`entries_with`] for contributed ones.
 pub fn entries(ide: &Ide, active: Option<DocumentId>) -> Vec<Entry> {
+    entries_with(ide, active, &Texts::default())
+}
+
+/// The bar with contributed items whose text a capability answered
+/// (NF-022): an item is left out until its first answer, and a failed
+/// one shows nothing (its reason is in its tooltip only once it had text).
+pub fn entries_with(ide: &Ide, active: Option<DocumentId>, texts: &Texts) -> Vec<Entry> {
     let mut items: Vec<_> = ide.presentation().status_items().iter().collect();
     items.sort_by(|a, b| (a.side, a.priority, &a.id).cmp(&(b.side, b.priority, &b.id)));
     let mut entries: Vec<Entry> = items
         .into_iter()
-        .filter(|i| i.text == StatusText::BuiltIn)
         .filter_map(|item| {
-            let mut e = built_in(ide, active, &item.id)?;
+            let mut e = match &item.text {
+                StatusText::BuiltIn => built_in(ide, active, &item.id)?,
+                StatusText::Capability(_) => texts.entry(item)?,
+            };
             e.side = item.side;
             if e.command.is_none() {
                 e.command.clone_from(&item.command);
@@ -57,6 +66,104 @@ pub fn entries(ide: &Ide, active: Option<DocumentId>) -> Vec<Entry> {
         .collect();
     entries.extend(file_format(ide, active));
     entries
+}
+
+/// The text of contributed status items, asked of their capabilities
+/// through the core (NF-R20) and kept between answers.
+#[derive(Debug, Default)]
+pub struct Texts {
+    items: BTreeMap<String, Text>,
+    /// Requests made (tests count them).
+    pub requests: u64,
+}
+
+#[derive(Debug, Default)]
+struct Text {
+    ticket: Option<CallTicket>,
+    /// The last answer: text and tooltip.
+    shown: Option<(String, Option<String>)>,
+    /// Why the last request failed.
+    failed: Option<String>,
+}
+
+impl Texts {
+    /// Ask again for every contributed item when `changed` (the registry
+    /// or a presentation invalidation), ask for new items, forget items
+    /// no longer registered, and take answers. Returns whether any answer
+    /// is still awaited.
+    pub fn follow(&mut self, ide: &mut Ide, changed: bool) -> bool {
+        let ids: Vec<String> = ide
+            .presentation()
+            .status_items()
+            .iter()
+            .filter(|i| matches!(i.text, StatusText::Capability(_)))
+            .map(|i| i.id.clone())
+            .collect();
+        self.items.retain(|id, text| {
+            let keep = ids.contains(id);
+            if !keep && let Some(ticket) = text.ticket {
+                ide.cancel_capability(ticket);
+            }
+            keep
+        });
+        for id in ids {
+            let fresh = !self.items.contains_key(&id);
+            let text = self.items.entry(id.clone()).or_default();
+            if (fresh || changed) && text.ticket.is_none() {
+                self.requests += 1;
+                match ide.request_status_text(&id) {
+                    Ok(ticket) => text.ticket = Some(ticket),
+                    Err(why) => text.failed = Some(why),
+                }
+            }
+        }
+        let mut waiting = false;
+        for (id, text) in &mut self.items {
+            let Some(ticket) = text.ticket else {
+                continue;
+            };
+            match ide.status_text(id, ticket) {
+                StatusData::Pending => waiting = true,
+                StatusData::Ready { text: t, tooltip } => {
+                    text.ticket = None;
+                    text.failed = None;
+                    text.shown = Some((t, tooltip));
+                }
+                StatusData::Failed(why) => {
+                    text.ticket = None;
+                    text.failed = Some(why);
+                }
+            }
+        }
+        waiting
+    }
+
+    /// The entry of a contributed item, once it has text. An empty answer
+    /// hides it. The tooltip names who contributed it; a failure after
+    /// earlier text keeps that text and says the newer request failed.
+    fn entry(&self, item: &ide_core::presentation::StatusItemDescriptor) -> Option<Entry> {
+        let text = self.items.get(&item.id)?;
+        let (shown, tooltip) = text.shown.as_ref()?;
+        if shown.is_empty() {
+            return None;
+        }
+        let from = ide_core::capabilities::origin_label(&item.origin);
+        let mut tip = match tooltip.as_deref().or(item.tooltip.as_deref()) {
+            Some(t) if !t.is_empty() => format!("{t}\nFrom {from}"),
+            _ => format!("From {from}"),
+        };
+        if let Some(why) = &text.failed {
+            tip.push_str(&format!("\nNot updated: {why}"));
+        }
+        Some(Entry {
+            id: item.id.clone(),
+            side: item.side,
+            text: shown.clone(),
+            tooltip: tip,
+            command: None,
+            problem: text.failed.is_some(),
+        })
+    }
 }
 
 /// Items off the bar until the person shows them: the Git item repeats
@@ -102,13 +209,17 @@ pub fn set_visible(id: &str, shown: bool, options: &mut BTreeMap<String, String>
 /// The items a person can show or hide, with their names, in the
 /// registry's order: the built-in items the bar knows how to draw,
 /// except the ones that are always shown.
-pub fn choices(ide: &Ide) -> Vec<(String, &'static str)> {
+pub fn choices(ide: &Ide) -> Vec<(String, String)> {
     let mut items: Vec<_> = ide.presentation().status_items().iter().collect();
     items.sort_by(|a, b| (a.side, a.priority, &a.id).cmp(&(b.side, b.priority, &b.id)));
     items
         .into_iter()
-        .filter(|i| i.text == StatusText::BuiltIn && !ALWAYS_SHOWN.contains(&i.id.as_str()))
-        .filter_map(|i| title(&i.id).map(|t| (i.id.clone(), t)))
+        .filter(|i| !ALWAYS_SHOWN.contains(&i.id.as_str()))
+        .filter_map(|i| match &i.text {
+            StatusText::BuiltIn => title(&i.id).map(|t| (i.id.clone(), t.to_owned())),
+            // A contributed item: its id, which names its contributor.
+            StatusText::Capability(_) => Some((i.id.clone(), i.id.clone())),
+        })
         .collect()
 }
 
@@ -136,8 +247,9 @@ pub fn shown_entries(
     ide: &Ide,
     active: Option<DocumentId>,
     options: &BTreeMap<String, String>,
+    texts: &Texts,
 ) -> Vec<Entry> {
-    let mut e = entries(ide, active);
+    let mut e = entries_with(ide, active, texts);
     e.retain(|e| visible(&e.id, options));
     e
 }

@@ -262,6 +262,8 @@ pub struct AxiomApp {
     pub(crate) previews: markdown_preview_ui::Previews,
     /// Contributed declarative views on screen (NF-022).
     pub(crate) contributed: ide_workbench::model::declarative::Panels,
+    /// Text of contributed status items (NF-022, NF-R20).
+    pub(crate) status_texts: ide_workbench::model::status::Texts,
     merge_panes: merge_ui::MergePanes,
     /// Start again once the window has closed (Restart Sorite).
     restart: bool,
@@ -362,6 +364,7 @@ impl AxiomApp {
             history_tabs: Default::default(),
             previews: Default::default(),
             contributed: Default::default(),
+            status_texts: Default::default(),
             merge_panes: Default::default(),
             restart: false,
             toolbar_open: None,

@@ -1011,8 +1011,12 @@ impl AxiomApp {
     /// The core's status items in its order; clicking one runs its
     /// command.
     pub(super) fn status_bar(&mut self, ui: &mut egui::Ui) {
-        let mut entries =
-            status::shown_entries(&self.ide, self.active(), &self.shell.layout().options);
+        let mut entries = status::shown_entries(
+            &self.ide,
+            self.active(),
+            &self.shell.layout().options,
+            &self.status_texts,
+        );
         // Running operations (UI-006), first on the left.
         if let Some(e) = ide_workbench::model::notifications::status_entry(&self.notifications) {
             entries.insert(0, e);

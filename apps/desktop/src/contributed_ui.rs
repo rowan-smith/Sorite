@@ -61,6 +61,15 @@ impl AxiomApp {
         }) {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
+        // Contributed status items: asked when registered and again when
+        // the registry or a presentation invalidation says they changed.
+        let before = self.status_texts.requests;
+        let waiting = self.status_texts.follow(&mut self.ide, presentation);
+        if waiting {
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        } else if self.status_texts.requests != before {
+            ctx.request_repaint();
+        }
     }
 
     /// The views shown this frame: contributed ones ask for data; hidden
