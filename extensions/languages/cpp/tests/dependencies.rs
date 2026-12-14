@@ -309,7 +309,8 @@ fn resolved_output_keeps_direct_edges_and_kinds() {
                 "2": {"ref": "spdlog/1.14.1", "require": "spdlog/1.14.1", "direct": true, "build": false, "test": false},
                 "3": {"ref": "cmake/3.30.1", "require": "cmake/3.30.1", "direct": true, "build": true, "test": false},
                 "4": {"ref": "gtest/1.15.0", "require": "gtest/1.15.0", "direct": true, "build": false, "test": true}}},
-        "1": {"ref": "fmt/10.2.1#r", "name": "fmt", "version": "10.2.1", "remote": "conancenter", "recipe": "Downloaded", "dependencies": {}},
+        "1": {"ref": "fmt/10.2.1#r", "name": "fmt", "version": "10.2.1", "remote": "conancenter", "recipe": "Downloaded",
+              "license": "MIT", "homepage": "https://github.com/fmtlib/fmt", "package_folder": null, "dependencies": {}},
         "2": {"ref": "spdlog/1.14.1#r", "name": "spdlog", "version": "1.14.1", "remote": "conancenter", "recipe": "Downloaded",
               "dependencies": {"1": {"ref": "fmt/10.2.1", "require": "fmt/[>=10 <11]", "direct": true, "build": false, "test": false}}},
         "3": {"ref": "cmake/3.30.1#r", "name": "cmake", "version": "3.30.1", "remote": "conancenter", "recipe": "Downloaded", "dependencies": {}},
@@ -332,6 +333,15 @@ fn resolved_output_keeps_direct_edges_and_kinds() {
             "spdlog@1.14.1 -> fmt@10.2.1 Normal",
         ]
     );
+    let fmt = &g.packages[g.find("fmt@10.2.1").unwrap()].info;
+    assert_eq!(
+        (
+            fmt.license.as_deref(),
+            fmt.homepage.as_deref(),
+            fmt.files.as_deref()
+        ),
+        (Some("MIT"), Some("https://github.com/fmtlib/fmt"), None)
+    );
     let spdlog = g.find("spdlog@1.14.1").unwrap();
     let e = g.edges.iter().find(|e| e.from == spdlog).unwrap();
     assert_eq!(e.requested.as_deref(), Some("[>=10 <11]"));
@@ -340,7 +350,7 @@ fn resolved_output_keeps_direct_edges_and_kinds() {
     let t = texts(&root);
     let files = sources(&t);
     let vcpkg = r#"{
-        "fmt:x64-linux": {"name": "fmt", "version": "12.2.1", "port-version": 0,
+        "fmt:x64-linux": {"name": "fmt", "version": "12.2.1", "port-version": 0, "license": "MIT",
             "dependencies": [{"name": "vcpkg-cmake", "triplet": "x64-linux", "host": true}]},
         "spdlog:x64-linux": {"name": "spdlog", "version": "1.17.0", "port-version": 1,
             "dependencies": [{"name": "fmt", "triplet": "x64-linux"}]},
@@ -361,6 +371,13 @@ fn resolved_output_keeps_direct_edges_and_kinds() {
             "shop@1.0.0 -> vcpkg-cmake@2026-11-09 Build",
             "spdlog@1.17.0#1 -> fmt@12.2.1 Normal",
         ]
+    );
+    assert_eq!(
+        g.packages[g.find("fmt@12.2.1").unwrap()]
+            .info
+            .license
+            .as_deref(),
+        Some("MIT")
     );
     // The optional feature's gtest was not asked for: not missing.
     assert!(g.missing.is_empty(), "{:?}", g.missing);

@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use ide_language_api::dependencies::{
     DependencyFile, DependencyGraph, DependencyKind, DependencySource, Facts, FileRole,
-    GraphBuilder, Location, Origin, ResolveCommand, ResolvedOutput,
+    GraphBuilder, Location, Origin, PackageInfo, ResolveCommand, ResolvedOutput,
 };
 use ide_language_api::prelude::{
     Invocation, LanguageProvider, ProjectDescriptor, ProviderError, ProviderId, ProviderRole,
@@ -30,9 +30,26 @@ const LIST_INSTALLED: &str = r#"import json, sys
 from importlib import metadata
 out = []
 for d in metadata.distributions():
-    name = d.metadata["Name"]
-    if name:
-        out.append({"name": name, "version": d.version, "requires": list(d.requires or [])})
+    m = d.metadata
+    name = m.get("Name")
+    if not name:
+        continue
+    urls = {}
+    for u in m.get_all("Project-URL") or []:
+        label, _, url = u.partition(",")
+        urls[label.strip().lower()] = url.strip()
+    top = (d.read_text("top_level.txt") or "").split()
+    files = None
+    for f in d.files or []:
+        first = f.parts[0] if f.parts else ""
+        if (top and first == top[0]) or (not top and first and "." not in first):
+            files = str(d.locate_file(first))
+            break
+    out.append({"name": name, "version": d.version, "requires": list(d.requires or []),
+        "summary": m.get("Summary"), "license": m.get("License-Expression") or m.get("License"),
+        "homepage": m.get("Home-page") or urls.get("homepage"),
+        "repository": urls.get("source") or urls.get("repository"),
+        "documentation": urls.get("documentation"), "files": files})
 json.dump({"python": sys.version.split()[0], "installed": out}, sys.stdout)
 "#;
 
@@ -824,12 +841,27 @@ pub(crate) fn resolved(
             Some(v) => format!("{name}@{v}"),
             None => name.to_owned(),
         };
-        b.package(
+        let i = b.package(
             &id,
             written,
             version,
             Origin::Registry(Some("installed".into())),
-        )
+        )?;
+        let text = |k: &str| d.get(k).and_then(Value::as_str).map(str::to_owned);
+        b.info(
+            i,
+            PackageInfo {
+                description: text("summary"),
+                // Old metadata puts the whole licence text here: keep a
+                // first line only.
+                license: text("license").map(|l| l.lines().next().unwrap_or("").to_owned()),
+                homepage: text("homepage"),
+                repository: text("repository"),
+                documentation: text("documentation"),
+                files: text("files"),
+            },
+        );
+        Some(i)
     };
     let mut queue: Vec<(usize, String)> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();

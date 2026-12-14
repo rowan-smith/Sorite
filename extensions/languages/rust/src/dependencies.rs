@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use ide_language_api::dependencies::{
     DependencyFile, DependencyGraph, DependencyKind, DependencySource, Facts, FileRole,
-    GraphBuilder, Location, Origin, ResolveCommand, ResolvedOutput,
+    GraphBuilder, Location, Origin, PackageInfo, ResolveCommand, ResolvedOutput,
 };
 use ide_language_api::prelude::{
     Invocation, LanguageProvider, ProjectDescriptor, ProviderError, ProviderId, ProviderRole,
@@ -667,6 +667,21 @@ pub(crate) fn resolved(
         let Some(i) = b.package(&id, name, version, origin) else {
             continue;
         };
+        let text = |k: &str| p.get(k).and_then(Value::as_str).map(str::to_owned);
+        b.info(
+            i,
+            PackageInfo {
+                description: text("description"),
+                license: text("license"),
+                homepage: text("homepage"),
+                repository: text("repository"),
+                documentation: text("documentation"),
+                // The package's own folder (its sources, in Cargo's cache
+                // for registry packages).
+                files: text("manifest_path")
+                    .and_then(|m| m.rsplit_once(['/', '\\']).map(|(d, _)| d.to_owned())),
+            },
+        );
         if member
             && let Some(m) = ws
                 .as_ref()

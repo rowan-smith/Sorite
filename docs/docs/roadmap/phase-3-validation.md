@@ -2293,4 +2293,68 @@ Locally, `tests_real`'s Rust slice fails when `CARGO_TARGET_DIR` is exported to 
 
 ### Extended CI {#027-ci}
 
+Run [49340801485](https://github.com/rowan-smith/Sorite/actions/runs/49340801485) on `dd734ae`: real toolchains (with `coverage_real`), .NET SDK 10.0 and 11.0, licences and advisories, the unsafe boundary check, the documentation build and the WebView candidate on Linux, macOS and Windows passed. The three Rust jobs failed on one test only, `proposals::writers_are_enumerated_and_agents_only_propose`: the list of modules that write to disk lacked `coverage.rs`, which writes coverage files the providers ask for. Fixed in `9402ff8` (the list names it, with the reason); the next extended run, on the 028 close-out, covers it. Dev builds were skipped because the run failed.
+
+## 028 — Dependency discovery, manifest/lockfile navigation and graphs
+
+**Result:** done in the core and the six language modules, for all eleven ecosystems. The Dependencies tool window (right side, U11) and the Dependencies nodes in the project tool window (U7) are drawn by the native workbench, as the unified-UI amendment says; the WebView workbench is not extended. Design: [Dependency graphs](../architecture/dependencies.md); proposed [ADR 0085](../adr/0085-dependency-graphs.md).
+
+**Commits:** `6136b00` (contract 3.5, subsystem, analysis, navigation, commands, view), `660556b` (Cargo, real-test harness and CI step), `f0467fb` (npm, pnpm, Yarn), `748a692` (uv, Poetry, requirements files), `7c88750` (CI installs uv, Conan and Yarn 1), `2b3503b` (NuGet), `63554bd` (Maven, Gradle), `b6c60c0` (Conan, vcpkg), then the close-out (this change: package details and inspection, docs, ADR).
+
+### What was built
+
+- **Contract** (`ide_language_api::dependencies`, contract 3.5): files and roles, key-path and byte-range locations, packages with origins, edges with requested constraint, kind and location, `missing` requirements with reasons, `indirect` edges, notes, and `Facts` (declared, locked, resolved). A builder keeps the bounds: 64 files of 32 MiB, 50,000 packages, 500,000 edges, 10,000 missing, 64 MiB of tool output.
+- **Subsystem** (`ide-core/src/dependencies.rs`, `Ide` field `dependencies`, `Invalidation::Dependencies`, vocabulary 1.10): lazy reads on a worker, re-reads on watcher events, stale on edits, trusted supervised resolution (300 s, cancellable, output file in a host folder), analysis (depth, duplicates, cycles, paths), locations to editor ranges with the core's JSON, TOML, YAML and XML readers, counterpart navigation, and `dependency_versions` as the manifest completion hook.
+- **Package details:** `PackageInfo` (description, licence, homepage, repository, documentation, file location) as files and tools state them; `Ide::dependency_package` and `Ide::inspect_dependency` (artifact inspection inside the open folders, folders to the frontend, caches outside refused). Filled by Cargo, npm, pnpm, Python, NuGet, Maven, Conan and vcpkg.
+- **Commands:** `dependencies.refresh`, `dependencies.resolve` (trusted), `dependencies.cancel`, `dependencies.goToCounterpart` (editor context), with handlers and access classes. View `dependencies` registered on the right.
+- **Providers**, chosen by each language's `dependencies` manifest key:
+
+| Ecosystem | Static | Resolved |
+|---|---|---|
+| Cargo | `Cargo.toml` workspaces, `Cargo.lock` | `cargo metadata --locked` |
+| npm, pnpm, Yarn 1, Yarn Berry | `package.json` workspaces, `pnpm-workspace.yaml`, each lockfile | `npm ls`, `pnpm list`, `yarn list`, `yarn info` |
+| uv, Poetry, pip | PEP 621 and 735, `tool.uv`, `tool.poetry`, `requirements*.txt`, `uv.lock`, `poetry.lock` | the selected interpreter's `importlib.metadata` |
+| NuGet | `.csproj`, central versions, `packages.lock.json` | `dotnet list package --include-transitive --format json` |
+| Maven | poms with modules, parents, properties, `dependencyManagement`, scopes | `dependency:tree` JSON (plugin 3.8.1) |
+| Gradle | scripts as text, `libs.versions.toml`, `gradle.lockfile` | `gradle dependencies` in every included project |
+| Conan | `conanfile.txt`, `conanfile.py` as text, `conan.lock` | `conan graph info --format=json` |
+| vcpkg | `vcpkg.json` (host tools, features, overrides) | `vcpkg depend-info --format=json` |
+
+- **Dependency:** `saphyr-parser` for pnpm's YAML lockfiles (the workspace's YAML reader, already used for supporting files); `toml` in the Java module for the Gradle version catalog (already a workspace dependency).
+- **CI:** the real-toolchains job installs uv 0.11.32, Conan 2.32.0 and Yarn 1.22.22, detects a Conan profile, uses the runner's vcpkg, and runs `dependencies_real` with `DEPENDENCIES_REAL_REQUIRED`, so a missing tool fails instead of skipping.
+
+### Tests
+
+| Requirement | Evidence |
+|---|---|
+| Fixtures for each ecosystem | language-module `dependencies` tests: Rust 5, JavaScript 7, Python 6, .NET 4, Java 5, C and C++ 6. npm, pnpm, Yarn 1, uv, Poetry, NuGet, Gradle and Conan lockfiles were written by the real tools; Yarn Berry's is handwritten |
+| Conflicting versions, cycles | `ide-core` `dependencies` `graphs_are_read_only_when_asked_and_say_what_their_facts_are` (two versions of one package, a cycle nothing reaches); unit tests `depth_duplicates_and_cycles`, `paths_go_through_each_direct_dependent` |
+| Lockfile navigation, completion hook | `manifests_and_lockfiles_navigate_to_each_other`, `key_paths_find_their_ranges`; `dependency_versions` in the first test |
+| Huge and invalid graphs | `a_long_chain_and_a_large_cycle_stay_bounded`, `invalid_and_refused_graphs_fail_with_a_reason`; `a_huge_lockfile_is_bounded` (Rust, JavaScript, Python); each module's invalid-file test |
+| No network on open | the first test: nothing read on open, reading needs no trust and starts no process; `file_changes_read_again_and_edits_mark_stale` |
+| Actual graph when authorised | `resolving_needs_trust_runs_the_tool_and_goes_stale_without_rerunning`, `a_resolution_can_be_cancelled_and_a_failed_one_says_what_it_needs`, and the real slices below |
+| Second registrant | the core tests register two synthetic languages (`test.depa/p`, `test.depb/p`) through the same manifest key |
+| Commands | `the_commands_read_every_project`; command and access-class fixtures |
+| Source, docs and artifact inspection | `package_details_say_where_the_files_are_and_inspect_them` (archive inspected, folder handed over, cache outside refused, missing files not offered); real slices check the files Cargo, Python, NuGet and Maven state, and that a Maven JAR in `~/.m2` is refused for inspection |
+
+`dependencies_real` (opt-in): `cargo_metadata_resolves_what_the_lockfile_pins`, `npm_ls_lists_what_the_lockfile_pins`, `pnpm_list_lists_what_the_lockfile_pins`, `yarn_list_lists_what_the_lockfile_pins`, `a_uv_environment_holds_what_uv_lock_pins`, `a_poetry_environment_holds_what_poetry_lock_pins`, `dotnet_list_reports_what_the_lockfiles_pin`, `maven_resolves_what_the_poms_declare`, `gradle_resolves_what_its_lockfiles_pin`, `conan_graph_info_resolves_what_conan_lock_pins`, `vcpkg_depend_info_resolves_what_vcpkg_json_declares`. Each reads the static graph, resolves with the tool, compares, and checks that resolving changed no project file.
+
+Local runs: `dependencies_real` with `--ignored`, all slices together, passed (13 s) with Rust 1.97.0, npm 10.9.9, pnpm 10.28.0, Yarn 1.22.22, uv 0.11.32, Poetry 2.4.3, .NET SDK 10.0.115, Maven 3.9.11 and Gradle 8.14.3 on JDK 21, and Conan 2.32.0. The vcpkg slice **was not run locally** (it skipped: vcpkg is not installed here, and running a bootstrapped copy was not permitted in this environment); its output format was checked by hand against vcpkg 2026-11-30, and the slice runs in CI, where `DEPENDENCIES_REAL_REQUIRED` makes a missing vcpkg fail. `ide-core` `dependencies` (8), the language modules' `dependencies` tests, `ide-core` lib, `commands`, `access`, `capabilities` and `languages` pass. Clippy `-D warnings` and `cargo fmt` are clean, and the `tools/ci` tests pass.
+
+### Fixes found on the way
+
+- **Gradle's `dependencies` is a help task.** Named alone it reports the root project only, so resolution names every included project (`:app:dependencies`); the real slice found it.
+
+### Limits
+
+- Gradle scripts and `conanfile.py` are read as text; dependencies they compute appear only after resolving, and conditional requirements are listed as if always required. The graph says so.
+- `conan.lock` and `gradle.lockfile` list packages without edges: undeclared packages hang off the project as indirect edges.
+- vcpkg has no lockfile, so its static graph holds constraints only. Features not asked for are not resolved.
+- `dotnet list package` needs a restore first and never restores. Python resolution reports the selected environment, which can differ from the lockfile until synced.
+- A package archive outside the open folders (a JAR in `~/.m2`) is not inspected; ADR 0085 asks the owner whether package caches may be read. Yarn and Gradle state no package details or files; Conan states files only once a binary is in its cache.
+- Providers from extensions wait for an approved extension runtime (P4-036).
+- **Unified UI:** the tool window, project-tree nodes and editor actions are for the native workbench; the core gives `dependency_projects`, `request_dependencies`, `dependency_graph`, `declared_dependency_graph`, `resolve_dependencies`, `cancel_dependency_resolution`, `clear_resolved_dependencies`, `dependency_paths`, `dependency_locations`, `dependency_at`, `dependency_counterparts`, `go_to_dependency_counterpart`, `dependency_versions`, `dependency_package` and `inspect_dependency`.
+
+### Extended CI {#028-ci}
+
 To be recorded.

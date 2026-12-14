@@ -35,7 +35,8 @@ use crate::task::{TaskAction, TaskPlan};
 /// [`crate::testing`]) and module debugging; 3.4 added coverage runs
 /// ([`LanguageProvider::coverage`], [`crate::testing::CoverageSetup`]); 3.5
 /// added the dependencies role ([`ProviderRole::Dependencies`],
-/// [`crate::dependencies`]).
+/// [`crate::dependencies`], with package details in
+/// [`crate::dependencies::PackageInfo`]).
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its

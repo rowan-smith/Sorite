@@ -19,7 +19,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ide_core::config::ConfigPaths;
-use ide_core::dependencies::{DependencyKind, Facts, Origin, ReadState, ResolveState};
+use ide_core::dependencies::{
+    DependencyKind, Facts, Origin, PackageInfo, PackageInspection, ReadState, ResolveState,
+};
 use ide_core::languages::LanguageId;
 use ide_core::languages::dependencies::{
     DependencyFile, DependencyGraph, DependencySource, FileRole, GraphBuilder, Location,
@@ -292,11 +294,22 @@ impl LanguageProvider for Deps {
         } else {
             output.text.lines().map(str::to_owned).collect()
         };
+        // An optional third word says where the package's files are.
         for line in lines {
-            let (n, v) = line.split_once(' ').unwrap_or((&line, ""));
+            let mut words = line.split(' ');
+            let n = words.next().unwrap_or("");
+            let v = words.next().unwrap_or("");
             let p = b
                 .package(&format!("{n}@{v}"), n, Some(v), Origin::Registry(None))
                 .unwrap();
+            b.info(
+                p,
+                PackageInfo {
+                    license: Some("MIT".into()),
+                    files: words.next().map(str::to_owned),
+                    ..PackageInfo::default()
+                },
+            );
             b.edge(root, p, DependencyKind::Normal, None, None);
         }
         Ok(b.finish())
@@ -753,4 +766,72 @@ fn the_commands_read_every_project() {
         f.ide.document(lock).unwrap().selection.head,
         at(DEPS_LOCK, "\"left@1.2.0\"")
     );
+}
+
+#[test]
+fn package_details_say_where_the_files_are_and_inspect_them() {
+    let mut f = fixture(true);
+    let outside = tempfile::tempdir().unwrap();
+    let far = outside.path().join("far.jar");
+    let jar = {
+        use std::io::Write;
+        let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        w.start_file("a.txt", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        w.write_all(b"a").unwrap();
+        w.finish().unwrap().into_inner()
+    };
+    fs::write(&far, &jar).unwrap();
+    f.write("tools/vendor/near.jar", "");
+    fs::write(f.root.join("tools/vendor/near.jar"), &jar).unwrap();
+    f.write("tools/vendor/dir/x.txt", "x");
+    f.write(
+        "tools/.resolved.txt",
+        &format!(
+            "near 1.0 vendor/near.jar\ndir 1.0 vendor/dir\ngone 1.0 vendor/none\nfar 1.0 {}\nbare 1.0\n",
+            far.display()
+        ),
+    );
+    read(&mut f, TOOLS);
+    f.ide.resolve_dependencies(TOOLS).unwrap();
+    wait(&mut f.ide, "the resolution", |ide| {
+        ide.dependency_projects()
+            .iter()
+            .any(|p| p.id == TOOLS && p.resolve == ResolveState::Done)
+    });
+    let view = f.ide.dependency_graph(TOOLS).unwrap();
+    let details =
+        |f: &Fixture, id: &str| f.ide.dependency_package(TOOLS, index(&view, id)).unwrap();
+    let near = details(&f, "near@1.0");
+    assert_eq!(near.info.license.as_deref(), Some("MIT"));
+    let files = near.files.unwrap();
+    assert_eq!(
+        (files.path.clone(), files.archive, files.inside),
+        (f.root.join("tools/vendor/near.jar"), true, true)
+    );
+    // Files that are not there, or not said, are not offered.
+    assert_eq!(details(&f, "gone@1.0").files, None);
+    assert_eq!(details(&f, "bare@1.0").files, None);
+
+    // An archive in the open folders goes to the artifact inspectors; a
+    // folder is handed to the frontend; a cache outside is refused.
+    let near = index(&view, "near@1.0");
+    assert!(matches!(
+        f.ide.inspect_dependency(TOOLS, near),
+        Ok(PackageInspection::Artifact(_))
+    ));
+    assert_eq!(
+        f.ide.inspect_dependency(TOOLS, index(&view, "dir@1.0")),
+        Ok(PackageInspection::Folder(f.root.join("tools/vendor/dir")))
+    );
+    let far_err = f
+        .ide
+        .inspect_dependency(TOOLS, index(&view, "far@1.0"))
+        .unwrap_err();
+    assert!(far_err.contains("outside the open folders"), "{far_err}");
+    let gone_err = f
+        .ide
+        .inspect_dependency(TOOLS, index(&view, "gone@1.0"))
+        .unwrap_err();
+    assert!(gone_err.contains("not on this machine"), "{gone_err}");
 }

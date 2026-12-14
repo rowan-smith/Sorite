@@ -16,7 +16,7 @@ use std::sync::OnceLock;
 
 use ide_language_api::dependencies::{
     DependencyFile, DependencyGraph, DependencyKind, DependencySource, Facts, FileRole,
-    GraphBuilder, Location, Origin, ResolveCommand, ResolvedOutput,
+    GraphBuilder, Location, Origin, PackageInfo, ResolveCommand, ResolvedOutput,
 };
 use ide_language_api::prelude::{
     Invocation, LanguageProvider, ProjectDescriptor, ProviderError, ProviderId, ProviderRole,
@@ -711,7 +711,23 @@ fn conan_graph(
                 _ => Origin::Registry(Some(remote.unwrap_or("Conan").to_owned())),
             };
             let id = format!("{name}@{}", version.as_deref().unwrap_or("?"));
-            b.package(&id, &name, version.as_deref(), origin)
+            let i = b.package(&id, &name, version.as_deref(), origin);
+            if let Some(i) = i {
+                let text = |k: &str| node.get(k).and_then(Value::as_str).map(str::to_owned);
+                b.info(
+                    i,
+                    PackageInfo {
+                        description: text("description"),
+                        license: license(node.get("license")),
+                        homepage: text("homepage"),
+                        repository: text("url"),
+                        documentation: None,
+                        // Set once the binary is in Conan's cache.
+                        files: text("package_folder"),
+                    },
+                );
+            }
+            i
         };
         if let Some(i) = i {
             index.insert(key.clone(), i);
@@ -796,6 +812,17 @@ fn vcpkg_graph(
         });
         let id = format!("{name}@{}", version.as_deref().unwrap_or("?"));
         if let Some(i) = b.package(&id, name, version.as_deref(), vcpkg_origin()) {
+            b.info(
+                i,
+                PackageInfo {
+                    license: license(port.get("license")),
+                    homepage: port
+                        .get("homepage")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                    ..PackageInfo::default()
+                },
+            );
             index.insert(name.to_owned(), i);
         }
     }
@@ -855,6 +882,18 @@ fn vcpkg_graph(
         }
     }
     Ok(b.finish())
+}
+
+/// A licence as a string, or a list of them (Conan allows a tuple).
+fn license(value: Option<&Value>) -> Option<String> {
+    match value? {
+        Value::String(s) => Some(s.clone()),
+        Value::Array(a) => {
+            let names: Vec<&str> = a.iter().filter_map(Value::as_str).collect();
+            (!names.is_empty()).then(|| names.join(" AND "))
+        }
+        _ => None,
+    }
 }
 
 #[cfg(test)]

@@ -10,12 +10,12 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use ide_language_api::dependencies::{
     DependencyFile, DependencyGraph, DependencyKind, DependencySource, Facts, FileRole,
-    GraphBuilder, Location, Origin, ResolveCommand, ResolvedOutput,
+    GraphBuilder, Location, Origin, PackageInfo, ResolveCommand, ResolvedOutput,
 };
 use ide_language_api::prelude::{
     Invocation, LanguageProvider, ProjectDescriptor, ProviderError, ProviderId, ProviderRole,
@@ -954,7 +954,41 @@ fn maven_tree(b: &Build, text: &str) -> Result<DependencyGraph, ProviderError> {
             "Maven wrote no dependency tree".into(),
         ));
     }
+    // Maven has just put each resolved artifact in the local repository.
+    let jars: Vec<(usize, String)> = g
+        .packages()
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p.origin != Origin::Member)
+        .filter_map(|(i, p)| {
+            let key = p.id.split('@').next()?;
+            Some((i, local_jar(key, p.version.as_deref()?)?))
+        })
+        .collect();
+    for (i, jar) in jars {
+        g.info(
+            i,
+            PackageInfo {
+                files: Some(jar),
+                ..PackageInfo::default()
+            },
+        );
+    }
     Ok(g.finish())
+}
+
+/// `group:artifact` at `version` in the default local repository
+/// (`~/.m2/repository`); the host checks the file exists, since
+/// `settings.xml` can move the repository.
+fn local_jar(key: &str, version: &str) -> Option<String> {
+    let (group, artifact) = key.split_once(':')?;
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
+    let mut path = PathBuf::from(home).join(".m2").join("repository");
+    path.extend(group.split('.'));
+    path.push(artifact);
+    path.push(version);
+    path.push(format!("{artifact}-{version}.jar"));
+    path.to_str().map(str::to_owned)
 }
 
 /// `gradle dependencies`: per project, each configuration's tree; the

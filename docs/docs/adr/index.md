@@ -94,6 +94,7 @@ Since the Phase 3 013E checkpoint (2026-12-10) every ADR listed here is accepted
 | [0081](./0081-conversations-agent-runs-and-execution-authority.md) | Conversations, agent runs and execution authority | Accepted in principle 2026-12-12; formal at AW-010 |
 | [0082](./0082-sorite-ai-bundled-extension.md) | Sorite AI as a bundled first-party extension | Accepted in principle 2026-12-12; formal at AW-010 |
 | [0083](./0083-coverage-and-continuous-testing.md) | Coverage through ecosystem tools, and opt-in continuous testing | Proposed |
+| [0085](./0085-dependency-graphs.md) | Dependency graphs with labelled facts, resolved only on request | Proposed |
 
 ## Template
 

@@ -212,6 +212,23 @@ fn files(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     out
 }
 
+/// Where `name`'s files are, per the resolved graph: (archive, inside the
+/// open folders), and its stated licence.
+fn files_of(ide: &Ide, project: &str, name: &str) -> (bool, bool, Option<String>) {
+    let view = ide.dependency_graph(project).unwrap();
+    let i = view
+        .graph
+        .packages
+        .iter()
+        .position(|p| p.name == name)
+        .unwrap_or_else(|| panic!("no {name}"));
+    let details = ide.dependency_package(project, i).unwrap();
+    let files = details
+        .files
+        .unwrap_or_else(|| panic!("{name}: no files ({:?})", details.info.files));
+    (files.archive, files.inside, details.info.license)
+}
+
 #[test]
 #[ignore = "needs Cargo"]
 fn cargo_metadata_resolves_what_the_lockfile_pins() {
@@ -234,6 +251,9 @@ fn cargo_metadata_resolves_what_the_lockfile_pins() {
     assert_eq!(resolved.graph.facts, Facts::Resolved);
     assert_eq!(shape(&locked), shape(&resolved));
     assert!(shape(&resolved).1.contains("cli@1.0.0 -> macros@0.1.0 Dev"));
+    // cargo metadata says where each package's sources are.
+    let (archive, inside, _) = files_of(&ide, &project, "macros");
+    assert!(!archive && inside);
     assert!(
         shape(&resolved)
             .1
@@ -368,6 +388,10 @@ fn python_slice(fixture: &str, program: &str, install: &[&str], env: &[(&str, &s
         "{:?}",
         resolved.graph.missing
     );
+    // The environment says where each package is installed, and its licence.
+    let (archive, _, license) = files_of(&ide, &project, "attrs");
+    assert!(!archive);
+    assert_eq!(license.as_deref(), Some("MIT"));
     assert_eq!(files(&f.root), before, "listing changed no file");
 }
 
@@ -448,6 +472,9 @@ fn dotnet_list_reports_what_the_lockfiles_pin() {
         reach(&resolved)
             .contains("App reaches Microsoft.Extensions.DependencyInjection.Abstractions@8.0.0")
     );
+    // The restore's package folder, outside the open folders.
+    let (archive, inside, _) = files_of(&ide, &project, "Newtonsoft.Json");
+    assert!(!archive && !inside);
     assert_eq!(files(&f.root), before, "listing changed no file");
 }
 
@@ -501,6 +528,20 @@ fn jvm_slice(
             resolved_edges.contains(&edge),
             "{edge} not in {resolved_edges:?}"
         );
+    }
+    if program == "mvn" {
+        // The JAR Maven put in its local repository: an archive outside the
+        // open folders, so inspecting it is refused with the reason.
+        let (archive, inside, _) = files_of(&ide, &project, "commons-lang3");
+        assert!(archive && !inside);
+        let i = resolved
+            .graph
+            .packages
+            .iter()
+            .position(|p| p.name == "commons-lang3")
+            .unwrap();
+        let why = ide.inspect_dependency(&project, i).unwrap_err();
+        assert!(why.contains("outside the open folders"), "{why}");
     }
     assert_eq!(files(&f.root), before, "resolving changed no file");
     (declared, resolved)

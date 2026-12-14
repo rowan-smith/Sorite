@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use ide_language_api::dependencies::{
     DependencyFile, DependencyGraph, DependencyKind, DependencySource, Facts, FileRole,
-    GraphBuilder, Location, Origin, ResolveCommand, ResolvedOutput,
+    GraphBuilder, Location, Origin, PackageInfo, ResolveCommand, ResolvedOutput,
 };
 use ide_language_api::prelude::{
     Invocation, LanguageProvider, ProjectDescriptor, ProviderError, ProviderId, ProviderRole,
@@ -515,6 +515,18 @@ fn npm_locked(ws: &Workspace, lock: &DependencySource<'_>) -> Result<DependencyG
         let version = entry.get("version").and_then(Value::as_str);
         let origin = npm_origin(entry.get("resolved").and_then(Value::as_str), false);
         if let Some(i) = b.package(&package_id(name, version), name, version, origin) {
+            b.info(
+                i,
+                PackageInfo {
+                    license: entry
+                        .get("license")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                    // Its install folder, relative to the project root.
+                    files: Some(key.clone()),
+                    ..PackageInfo::default()
+                },
+            );
             at.insert(key.as_str(), i);
         }
     }
@@ -1151,15 +1163,28 @@ fn pnpm_list(ws: &Workspace, importers: &[Value]) -> DependencyGraph {
                             Some(r) => npm_origin(Some(r), false),
                             None => Origin::Registry(Some("npm".into())),
                         };
-                        (
-                            b.package(
-                                &package_id(name, Some(version)),
-                                name,
-                                Some(version),
-                                origin,
-                            ),
-                            None,
-                        )
+                        let i = b.package(
+                            &package_id(name, Some(version)),
+                            name,
+                            Some(version),
+                            origin,
+                        );
+                        if let Some(i) = i {
+                            let text =
+                                |k: &str| child.get(k).and_then(Value::as_str).map(str::to_owned);
+                            b.info(
+                                i,
+                                PackageInfo {
+                                    description: text("description"),
+                                    license: text("license"),
+                                    homepage: text("homepage"),
+                                    repository: text("repository"),
+                                    files: text("path"),
+                                    ..PackageInfo::default()
+                                },
+                            );
+                        }
+                        (i, None)
                     };
                     let Some(to) = to else { continue };
                     add_edge(&mut b, ws, member, from, to, dep, *kind);

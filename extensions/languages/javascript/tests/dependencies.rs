@@ -116,6 +116,12 @@ fn every_lockfile_pins_the_same_workspace_graph() {
             .find(|e| e.from == shop && e.to == debug)
             .unwrap();
         assert_eq!(edge.requested.as_deref(), Some("^4.3.0"), "{name}");
+        if name == "npm" {
+            // package-lock.json says where it is installed, and its licence.
+            let info = &g.packages[debug].info;
+            assert_eq!(info.files.as_deref(), Some("node_modules/debug"));
+            assert_eq!(info.license.as_deref(), Some("MIT"));
+        }
         assert_eq!(
             edge.location,
             Some(Location::key("package.json", &["dependencies", "debug"])),

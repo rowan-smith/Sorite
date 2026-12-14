@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use ide_language_api::dependencies::{
     DependencyFile, DependencyGraph, DependencyKind, DependencySource, Facts, FileRole,
-    GraphBuilder, Location, Origin, ResolveCommand, ResolvedOutput,
+    GraphBuilder, Location, Origin, PackageInfo, ResolveCommand, ResolvedOutput,
 };
 use ide_language_api::prelude::{
     Invocation, LanguageProvider, ProjectDescriptor, ProviderError, ProviderId, ProviderRole,
@@ -572,6 +572,7 @@ fn locked(
             }
         }
     }
+    restored_folders(&mut b);
     Ok(b.finish())
 }
 
@@ -666,5 +667,43 @@ pub(crate) fn resolved(
             }
         }
     }
+    restored_folders(&mut b);
     Ok(b.finish())
+}
+
+/// Where a restore puts each NuGet package: `NUGET_PACKAGES`, else
+/// `~/.nuget/packages`, then the lower-case id and version. The host
+/// checks the folder exists (a `nuget.config` can move it).
+fn restored_folders(b: &mut GraphBuilder) {
+    let Some(root) = std::env::var_os("NUGET_PACKAGES")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .or_else(|| std::env::var_os("USERPROFILE"))
+                .map(|h| PathBuf::from(h).join(".nuget").join("packages"))
+        })
+    else {
+        return;
+    };
+    let folders: Vec<(usize, String)> = b
+        .packages()
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p.origin == nuget())
+        .filter_map(|(i, p)| {
+            let folder = root
+                .join(p.name.to_ascii_lowercase())
+                .join(p.version.as_deref()?.to_ascii_lowercase());
+            Some((i, folder.to_str()?.to_owned()))
+        })
+        .collect();
+    for (i, files) in folders {
+        b.info(
+            i,
+            PackageInfo {
+                files: Some(files),
+                ..PackageInfo::default()
+            },
+        );
+    }
 }
