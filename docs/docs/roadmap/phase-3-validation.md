@@ -2357,4 +2357,54 @@ Local runs: `dependencies_real` with `--ignored`, all slices together, passed (1
 
 ### Extended CI {#028-ci}
 
+Run [49358985162](https://github.com/rowan-smith/Sorite/actions/runs/49358985162) on `1d4760d` (extended, with dev builds; the earlier run 49358101632 was cancelled after the path-lookup fix):
+
+- **Passed:** Plan, Rust (Linux), real toolchains (including `dependencies_real` with vcpkg), .NET SDK 10 and 11, WebView candidate on Linux, Windows and macOS, documentation build, licences and advisories, unsafe boundary.
+- **Failed:** Rust (Windows): the Conan test `without_a_lock_conanfile_txt_declares_and_a_stale_lock_misses` edited `conanfile.txt` with a pattern that ended in `\n`, which a Windows checkout (CRLF) does not have, so the requirement was never added. The test now edits without the line ending and asserts the edit happened (`5df1c1b`); the reader itself handles CRLF.
+- **Not run:** Rust (macOS) was cancelled before any step ran; the dev builds were skipped because the run had failed. Both are re-run with 029's extended CI.
+
+**Found by 029:** since the .NET 10 SDK, `dotnet list package` restores before listing unless given `--no-restore`, so the NuGet resolution ran a restore (MSBuild) despite this page saying listing never restores. It now passes `--no-restore` (`695d3ee`); the provider test and the real slice pass with it. This needs the .NET 10 SDK or newer for resolving.
+
+## 029 — Package management, version browsing and vulnerability information
+
+**Result:** done in the core and the six language modules, for every ecosystem the package names, with the capabilities each tool has; the ones it lacks are refused with the reason. The actions on the Dependencies nodes and in the dependency tool window (U7), and the review of changes in the editor workspace, are drawn by the native workbench, as the unified-UI amendment says; the WebView workbench is not extended. Design: [Package operations](../architecture/package-operations.md); proposed [ADR 0086](../adr/0086-package-operations.md).
+
+**Commits:** `2791663` (contract 3.6 and core), `695fa18` (Cargo), `bd58723` (npm, pnpm, Yarn; real slices and CI step), `aba2eec` (uv, Poetry, requirements files), `695d3ee` (NuGet; `--no-restore` for listing), `9ba0296` (Maven, Gradle), `6de628e` (Conan, vcpkg), `e5064b0` (commands), `7eae3b2` (notifications), then the close-out (this change: docs, ADR, ledger).
+
+### What was built
+
+- **Contract** (`ide_language_api::packages`, contract 3.6, additive): `PackageRequest` (search, versions, outdated, audit, add, update, remove, restore), `PackagePlan` (commands, whole-file edits, network, hooks, preview, output file, what it needs, notes) with its bounds check, and answers (`FoundPackage`, versions, `OutdatedPackage`, `AuditReport` of `Advisory` with severity, affected and fixed versions, link). Provider methods `plan_package` and `read_package_output`, unsupported by default.
+- **Core** (`ide-core/src/package_ops.rs`, state in the dependencies subsystem): plans kept for review; runs need trust, network consent and code consent as the plan says; changes run in a bounded copy (20,000 files, 512 MiB, no build output, installed packages, version control or symbolic links) and come back as an `EditProposal` with fingerprints (new and deleted files as file operations); queries and restores in place; supervised commands (10 minutes, 16 MiB output, secrets out of the environment, programs found through the task service's path); redacted, bounded output; one change per project at a time; trust revocation cancels; `Invalidation::Dependencies`; progress, outcome and cancel through the notification service.
+- **Commands:** `packages.outdated`, `packages.audit`, `packages.restore` (plan per project), `packages.cancel`, and frontend `packages.search`, `packages.add`, `packages.update`, `packages.remove`, with handlers and access classes.
+- **Providers:** see the table on the design page. Highlights: Cargo with a CVSS 3.1 base-score computation for RustSec severities; npm, pnpm and Yarn 2+ change only `package.json` and the lockfile with scripts off; uv with `--no-sync` and `uv audit`; requirements files edited as text, audited by pip-audit, restored only into the project's own environment; NuGet with `--no-restore`; Maven and Gradle build files edited as text in their own layout and dialect; Conan `conanfile.txt` edits, `conan search` and `conan graph outdated`; vcpkg `add port` and text removals.
+- **CI:** the real-toolchains job installs cargo-audit 0.23.0 and pip-audit 2.10.1 and runs `packages_real` with `PACKAGES_REAL_REQUIRED`.
+
+### Tests
+
+| Requirement | Evidence |
+|---|---|
+| Controlled fixtures, second registrant | `ide-core` `packages` (9) with the synthetic `test.pkgx/p` provider and `ide-fake-proc` scripts: no network or registry |
+| Permission denial | `planning_runs_nothing_and_running_needs_trust_and_consent` (untrusted, no network consent) |
+| Hook sentinel | `code_runs_only_with_consent_and_a_run_can_be_cancelled` (synthetic); `npm_changes_never_run_scripts_and_a_restore_needs_consent` (a real `postinstall` writes a sentinel: not on add, refused without code consent, written by the consented restore) |
+| Preview, manifest change | `a_change_runs_in_a_copy_and_comes_back_for_review`, `a_file_changed_after_the_preview_is_not_overwritten`; every real slice checks the proposal's files and that the project is unchanged |
+| Failed mutation | `a_failed_change_leaves_the_project_alone`; real Cargo and npm adds of packages that do not exist |
+| Cancel | synthetic slow step, from the API, the command and the notification |
+| Audit unavailable vs finding | `queries_answer_and_an_audit_that_cannot_run_is_not_clean`; real: Cargo (no lockfile, broken manifest) and npm (no lockfile) and NuGet (before a restore) are unavailable; RustSec, npm, pnpm, Yarn 1, uv, pip-audit and NuGet report real advisories |
+| Notifications, commands | `runs_report_through_notifications_and_cancel_from_them`, `commands_plan_for_each_project_and_cancel_runs`; command and access-class fixtures |
+| Per-ecosystem parsing and planning | unit tests in each module's `packages.rs` (Rust 4, JavaScript 6, Python 5, .NET 2, Java 4, C and C++ 3) over handwritten samples in each tool's shape |
+
+`packages_real` (opt-in, public registries): Cargo changes and queries, Cargo audit, npm, pnpm, Yarn 1, uv, Poetry, requirements files with pip-audit, NuGet, Maven, Gradle (project discovery and edit only; no tool runs), Conan, vcpkg. No personal credentials are used; the Conan audit that needs one is refused.
+
+Local runs: every `packages_real` slice passed except vcpkg, with cargo-audit 0.23.0, npm 10.9.9, pnpm 10.28.0, Yarn 1.22.22, uv 0.11.32, Poetry 2.4.3, pip-audit 2.10.1, .NET SDK 10.0.115, Maven 3.9.11, Gradle 8.14.3 and Conan 2.32.0. The vcpkg slice **was not run locally** (vcpkg cannot be run here); it runs in CI. Yarn 2+ was **not run anywhere**: its commands and output shapes follow Yarn's documentation and are covered by unit tests only. `ide-core` lib, `packages`, `dependencies`, `commands`, `access`, `capabilities`, `subsystems` and `notifications` pass; the session host builds; clippy and `cargo fmt` are clean.
+
+### Limits
+
+- **Missing capabilities, refused with reasons:** versions for Cargo and vcpkg; outdated for Yarn 2+, Gradle and vcpkg; audits for Poetry, Maven, Gradle, Conan and vcpkg; search for Python, Maven and Gradle; restore for Gradle; edits of `conanfile.py`; updates of vcpkg ports.
+- **Previews that install or restore:** Yarn 1 installs into the copy with scripts off; `dotnet package update` restores in the copy and asks for code consent. ADR 0086 asks the owner about both kinds of open gap.
+- **Text edits** do not update lockfiles (`gradle.lockfile`, `conan.lock`); the plan names the stale file.
+- `uv audit` is a preview command in uv 0.11 and gives no severities; pip-audit audits only pinned lines; NuGet reports severity and link but no title or fixed version.
+- **Unified UI:** the actions, dialogs and review are for the native workbench; the core gives `plan_package_operation`, `run_package_operation`, `package_plans`, `discard_package_plan`, `package_runs`, `cancel_package_operation` and the commands above.
+
+### Extended CI {#029-ci}
+
 To be recorded.

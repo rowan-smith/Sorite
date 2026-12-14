@@ -50,6 +50,7 @@ module.exports = {
         'architecture/artifact-inspection',
         'architecture/testing',
         'architecture/dependencies',
+        'architecture/package-operations',
         'architecture/lazy-loading',
         'architecture/profiles',
         'architecture/extensions',
