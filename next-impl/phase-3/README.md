@@ -45,7 +45,6 @@ For every package from 013D on: shared vocabulary comes from `ide-contracts` onc
 - 023 — Java bytecode viewer and Java decompiler (depends 014, 021)
 - 024 — Rust and C/C++ assembly, disassembly and IR (depends 016, 017, 021)
 - 025 — Python bytecode and generated JavaScript viewers (depends 015, 017, 021)
-- 028 — Dependency discovery, manifest/lockfile navigation and graphs (depends 005, 013, 014, 015, 016, 017)
 - 029 — Package management, version browsing and vulnerability information (depends 028)
 - 030 — IDE resource monitor and service controls (depends 003, 006, 019, 021, 026, 028)
 - 031 — Shared profiling, flame graphs and benchmark infrastructure (depends 005, 018, 019, 030)

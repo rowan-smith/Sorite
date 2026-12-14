@@ -1,0 +1,13 @@
+{
+  "name": "shop",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": ["packages/*"],
+  "dependencies": {
+    "debug": "^4.3.0",
+    "util": "*"
+  },
+  "devDependencies": {
+    "is-odd": "^3.0.1"
+  }
+}

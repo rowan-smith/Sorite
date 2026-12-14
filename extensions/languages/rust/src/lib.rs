@@ -9,6 +9,7 @@ use std::sync::Arc;
 use ide_language_api::prelude::{LanguageProvider, ServerConfig};
 use ide_language_api::support::ServerProvider;
 
+mod dependencies;
 mod predict;
 mod providers;
 mod requirements;
@@ -33,6 +34,7 @@ pub fn providers() -> Vec<Arc<dyn LanguageProvider>> {
         Arc::new(providers::RustToolchain::new()),
         Arc::new(providers::CargoTasks::new()),
         Arc::new(providers::RustDebug::new()),
+        Arc::new(dependencies::CargoDependencies::new()),
         Arc::new(predict::RustPrediction::new()),
         Arc::new(
             ServerProvider::new("sorite.rust/rust-analyzer", rust_analyzer())

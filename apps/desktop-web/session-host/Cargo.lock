@@ -644,6 +644,7 @@ dependencies = [
  "regex",
  "roxmltree",
  "serde_json",
+ "toml",
  "tree-sitter",
  "tree-sitter-java",
 ]
@@ -657,6 +658,7 @@ dependencies = [
  "ide-toolchains",
  "regex",
  "roxmltree",
+ "saphyr-parser",
  "serde_json",
  "tree-sitter",
  "tree-sitter-javascript",

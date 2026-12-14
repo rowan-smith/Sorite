@@ -1,0 +1,3 @@
+# runtime
+python-dateutil==2.9.0.post0
+attrs>=23  # classes

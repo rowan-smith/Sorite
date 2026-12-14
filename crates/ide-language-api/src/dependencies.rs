@@ -173,6 +173,32 @@ pub struct Package {
     /// Where the package itself is declared or pinned (a member's
     /// manifest, a lockfile entry).
     pub locations: Vec<Location>,
+    /// What a file or the tool said about the package; empty when nothing
+    /// did.
+    pub info: PackageInfo,
+}
+
+/// What is known about a package besides its name and version, each part
+/// only when a file or the tool states it (never looked up).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PackageInfo {
+    /// One line.
+    pub description: Option<String>,
+    /// As stated (an SPDX expression or a name).
+    pub license: Option<String>,
+    pub homepage: Option<String>,
+    pub repository: Option<String>,
+    pub documentation: Option<String>,
+    /// Where the package's files are on this machine, as the tool or
+    /// lockfile says: a folder or an archive, absolute or relative to the
+    /// project root. The host checks it exists before using it.
+    pub files: Option<String>,
+}
+
+impl PackageInfo {
+    pub fn is_empty(&self) -> bool {
+        *self == PackageInfo::default()
+    }
 }
 
 /// `from` depends on `to` (indexes into [`DependencyGraph::packages`]).
@@ -339,9 +365,31 @@ impl GraphBuilder {
             version: version.map(short),
             origin,
             locations: Vec::new(),
+            info: PackageInfo::default(),
         });
         self.index.insert(id, i);
         Some(i)
+    }
+
+    /// What is known about package `i`: parts already set stay, the
+    /// others are filled in, each bounded to [`MAX_TEXT`] bytes.
+    pub fn info(&mut self, i: usize, info: PackageInfo) {
+        let Some(p) = self.graph.packages.get_mut(i) else {
+            return;
+        };
+        let fill = |have: &mut Option<String>, new: Option<String>| {
+            if have.is_none() {
+                *have = new
+                    .filter(|t| !t.trim().is_empty())
+                    .map(|t| short(t.trim()));
+            }
+        };
+        fill(&mut p.info.description, info.description);
+        fill(&mut p.info.license, info.license);
+        fill(&mut p.info.homepage, info.homepage);
+        fill(&mut p.info.repository, info.repository);
+        fill(&mut p.info.documentation, info.documentation);
+        fill(&mut p.info.files, info.files);
     }
 
     /// The index of the package with `id`, if added.

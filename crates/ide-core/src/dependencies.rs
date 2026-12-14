@@ -35,7 +35,7 @@ use ide_languages::structured::{self, Format};
 use crate::session::Ide;
 use crate::subsystem::{Cx, Subsystem};
 
-pub use ide_languages::dependencies::{DependencyKind, Facts, Origin};
+pub use ide_languages::dependencies::{DependencyKind, Facts, Origin, PackageInfo};
 
 /// How long a resolving tool may run (a first Maven or Gradle resolution
 /// downloads plugins).
@@ -48,6 +48,34 @@ pub const MAX_CYCLE_LENGTH: usize = 64;
 pub const MAX_PATHS: usize = 16;
 /// Folder levels below a project root listed for its dependency files.
 const SCAN_DEPTH: usize = 8;
+
+/// What [`Ide::dependency_package`] knows about a package.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackageDetails {
+    pub info: PackageInfo,
+    /// Present only when the files exist.
+    pub files: Option<PackageFiles>,
+}
+
+/// Where a package's files are on this machine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackageFiles {
+    pub path: PathBuf,
+    /// A file (JAR, wheel, package archive) rather than a folder.
+    pub archive: bool,
+    /// Inside one of the open folders.
+    pub inside: bool,
+}
+
+/// What [`Ide::inspect_dependency`] opened.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PackageInspection {
+    /// An artifact inspection, as [`Ide::inspect_artifact`] starts it.
+    Artifact(crate::artifacts::ArtifactId),
+    /// A folder for the frontend to show (its files open read-only when
+    /// outside the open folders).
+    Folder(PathBuf),
+}
 
 /// A range in one of a project's files.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1192,6 +1220,55 @@ impl Ide {
         spots
     }
 
+    /// What is known about `package` in `project`'s newest graph, and where
+    /// its files are when they exist on this machine.
+    pub fn dependency_package(&self, project: &str, package: usize) -> Option<PackageDetails> {
+        let view = self.dependency_graph(project)?;
+        let p = view.graph.packages.get(package)?;
+        let root = &self.dependencies.projects.get(project)?.descriptor.root;
+        let files = p.info.files.as_deref().and_then(|f| {
+            let path = root.join(f);
+            let meta = std::fs::metadata(&path).ok()?;
+            Some(PackageFiles {
+                inside: self.owner_root_respelled(&path).is_some(),
+                archive: meta.is_file(),
+                path,
+            })
+        });
+        Some(PackageDetails {
+            info: p.info.clone(),
+            files,
+        })
+    }
+
+    /// Opens `package`'s files for inspection: an archive inside the open
+    /// folders goes to the artifact inspectors (read-only, bounded); a
+    /// folder is returned for the frontend to show. Archives outside the
+    /// open folders (package caches) are refused with the reason.
+    pub fn inspect_dependency(
+        &mut self,
+        project: &str,
+        package: usize,
+    ) -> Result<PackageInspection, String> {
+        let details = self
+            .dependency_package(project, package)
+            .ok_or("the package is not in the graph")?;
+        let files = details.files.ok_or(
+            "where this package's files are is not known, or they are not on this machine: resolve the graph after installing or restoring",
+        )?;
+        if !files.archive {
+            return Ok(PackageInspection::Folder(files.path));
+        }
+        if !files.inside {
+            return Err(format!(
+                "{} is outside the open folders; artifacts are inspected only inside them (open its folder to inspect it)",
+                files.path.display()
+            ));
+        }
+        self.inspect_artifact(&files.path)
+            .map(PackageInspection::Artifact)
+    }
+
     /// What is written at char `offset` of `path`: a requirement or a
     /// package entry, in the newest graph of the project that read it.
     pub fn dependency_at_path(&self, path: &Path, offset: usize) -> Option<DependencyHit> {
@@ -1458,7 +1535,7 @@ impl ResolveJob {
                 .iter()
                 .find(|(n, _)| n == "PATH")
                 .map(|(_, v)| std::ffi::OsString::from(v));
-            ide_toolchains::find_on_path(&invocation.program.to_string_lossy(), own.as_deref())
+            crate::tasks::on_service_path(&invocation.program.to_string_lossy(), own.as_deref())
                 .ok_or_else(|| {
                     failed(format!(
                         "`{}` was not found on PATH",

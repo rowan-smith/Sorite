@@ -2161,6 +2161,7 @@ dependencies = [
  "roxmltree",
  "serde_json",
  "tempfile",
+ "toml",
  "tree-sitter",
  "tree-sitter-java",
 ]
@@ -2174,6 +2175,7 @@ dependencies = [
  "ide-toolchains",
  "regex",
  "roxmltree",
+ "saphyr-parser",
  "serde_json",
  "tempfile",
  "tree-sitter",

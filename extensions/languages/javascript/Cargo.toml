@@ -15,6 +15,9 @@ ide-toolchains.workspace = true
 serde_json.workspace = true
 roxmltree.workspace = true
 regex.workspace = true
+# pnpm and Yarn 2+ lockfiles are YAML: the same event parser the IDE's
+# structured reader uses (aliases never expanded).
+saphyr-parser.workspace = true
 tree-sitter.workspace = true
 tree-sitter-javascript.workspace = true
 tree-sitter-typescript.workspace = true

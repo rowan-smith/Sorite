@@ -1855,7 +1855,7 @@ fn prepare(
                 path_var
             }
         };
-        ide_toolchains::find_on_path(&program, path.as_deref())
+        on_service_path(&program, path.as_deref())
             .ok_or_else(|| format!("`{program}` was not found on PATH"))?
     };
     let owner = Owner {
@@ -2341,4 +2341,14 @@ mod masking_tests {
         assert_eq!(used, 10);
         assert_eq!(secret_overlap(&secrets), 5);
     }
+}
+
+/// `program` on `path`, the PATH the toolchain service built for a task or
+/// a provider's command ([`crate::Ide::task_environment`]). Every lookup of a
+/// provider-named command goes through here.
+pub(crate) fn on_service_path(
+    program: &str,
+    path: Option<&std::ffi::OsStr>,
+) -> Option<std::path::PathBuf> {
+    ide_toolchains::find_on_path(program, path)
 }
