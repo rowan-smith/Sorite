@@ -624,3 +624,43 @@ fn commands_plan_for_each_project_and_cancel_runs() {
     f.ide.execute_command("packages.cancel", None).unwrap();
     assert_eq!(finished(&mut f, run), PackageRunState::Cancelled);
 }
+
+#[test]
+fn runs_report_through_notifications_and_cancel_from_them() {
+    let mut f = fixture(true);
+    let state = run(&mut f, PackageRequest::Audit, ALL);
+    assert!(matches!(state, PackageRunState::Answered(_)));
+    f.ide.poll(Instant::now());
+    let done = f
+        .ide
+        .notifications_since(0)
+        .changed
+        .iter()
+        .find(|n| n.title == "Audit")
+        .cloned()
+        .expect("a notification for the run");
+    assert!(done.finished);
+    assert_eq!(done.text, "0 advisories (pkgx advisories)");
+
+    let plan = f
+        .ide
+        .plan_package_operation(
+            PROJECT,
+            PackageRequest::Remove {
+                name: "slow".into(),
+                member: None,
+            },
+        )
+        .unwrap();
+    let run = f.ide.run_package_operation(plan.id, ALL).unwrap();
+    let id = f
+        .ide
+        .notifications_since(0)
+        .changed
+        .iter()
+        .find(|n| n.title == "Remove slow" && !n.finished)
+        .map(|n| n.id)
+        .unwrap();
+    f.ide.cancel_notification(id).unwrap();
+    assert_eq!(finished(&mut f, run), PackageRunState::Cancelled);
+}

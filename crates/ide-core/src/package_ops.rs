@@ -429,6 +429,7 @@ impl Ide {
                 None => break,
             }
         }
+        let title = stored.view.label.clone();
         ops.runs.push_back(RunEntry {
             run: PackageRun {
                 id,
@@ -444,7 +445,51 @@ impl Ide {
             _folder: Some(stored.folder),
         });
         self.mark_dependencies();
+        // Progress and the outcome go through the notification service;
+        // cancelling the notification cancels the run.
+        let mut spec = crate::notifications::NotificationSpec::new(
+            crate::notifications::NotificationLevel::Info,
+            crate::notifications::NotificationSource::Subsystem("dependencies"),
+            title,
+            "Running",
+        );
+        spec.progress = Some(crate::notifications::NotificationProgress {
+            fraction: None,
+            cancellable: true,
+        });
+        spec.awaited = true;
+        spec.key = Some(format!("package:{id}"));
+        self.notify_operation(spec, Some(crate::notifications::Operation::Package(id)));
         Ok(id)
+    }
+
+    /// Finish a run's notification once it has an outcome.
+    pub(crate) fn sync_package_notification(
+        &mut self,
+        id: crate::notifications::NotificationId,
+        run: u64,
+    ) {
+        use crate::notifications::NotificationLevel as L;
+        let Some(state) = self
+            .package_ops()
+            .runs
+            .iter()
+            .find(|r| r.run.id == run)
+            .map(|r| r.run.state.clone())
+        else {
+            self.finish_notification(id, L::Info, "No longer tracked");
+            return;
+        };
+        let (level, text) = match state {
+            PackageRunState::Running => return,
+            PackageRunState::Answered(answer) => (L::Success, answer_summary(&answer)),
+            PackageRunState::Proposed(_) => (L::Success, "A change is ready to review".into()),
+            PackageRunState::Unchanged => (L::Info, "No file changed".into()),
+            PackageRunState::Done => (L::Success, "Finished".into()),
+            PackageRunState::Failed(why) => (L::Error, why),
+            PackageRunState::Cancelled => (L::Info, "Cancelled".into()),
+        };
+        self.finish_notification(id, level, &text);
     }
 
     /// Plans waiting for review.
@@ -474,6 +519,25 @@ impl Ide {
         if let Some(r) = self.package_ops().runs.iter().find(|r| r.run.id == run) {
             r.cancel.cancel();
         }
+    }
+}
+
+/// One line for a query's answer.
+fn answer_summary(answer: &PackageAnswer) -> String {
+    let count = |n: usize, one: &str, many: &str| match n {
+        1 => format!("1 {one}"),
+        n => format!("{n} {many}"),
+    };
+    match answer {
+        PackageAnswer::Found(v) => count(v.len(), "package found", "packages found"),
+        PackageAnswer::Versions(v) => count(v.len(), "version", "versions"),
+        PackageAnswer::Outdated(v) => count(v.len(), "outdated package", "outdated packages"),
+        PackageAnswer::Audit(r) => format!(
+            "{} ({})",
+            count(r.findings.len(), "advisory", "advisories"),
+            r.source
+        ),
+        PackageAnswer::Done => "Finished".into(),
     }
 }
 
