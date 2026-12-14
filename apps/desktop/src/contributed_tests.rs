@@ -18,7 +18,7 @@ use ide_core::ai::tools::{
 };
 use ide_core::ai_tools::ToolSession;
 use ide_core::capabilities::{Capability, CapabilityHandler, CostHints, NativeCapability, budget};
-use ide_core::contracts::{CapabilityDescriptor, ContractId, Origin};
+use ide_core::contracts::{CapabilityDescriptor, ContractId, ExtensionId, Origin};
 use ide_core::presentation::{Dock, Presentation, ViewContent, ViewDescriptor, ViewModelKind};
 use ide_workbench::model::declarative::Data;
 use serde_json::{Value, json};
@@ -95,6 +95,12 @@ fn tree_view(id: &str, title: &str, dock: Dock, origin: Origin) -> Presentation 
         refresh_on: vec!["vcs".into()],
         origin,
     })
+}
+
+fn acme() -> Origin {
+    Origin::Extension {
+        id: ExtensionId::parse("acme.views").unwrap(),
+    }
 }
 
 fn launch() -> (Harness<'static, AxiomApp>, Workspace) {
@@ -204,4 +210,62 @@ fn a_contributed_tree_view_is_shown_named_driven_by_keys_and_paged() {
     let asked = h.state().contributed.requests;
     frames(&mut h, 5);
     assert_eq!(h.state().contributed.requests, asked);
+}
+
+#[test]
+fn an_extensions_view_without_a_grant_says_why_and_an_unregistered_one_leaves() {
+    let (mut h, _ws) = launch();
+    h.state_mut()
+        .ide
+        .register_presentation(tree_view(
+            "acme.views/items",
+            "Acme Items",
+            Dock::Left,
+            acme(),
+        ))
+        .unwrap();
+    frames(&mut h, 3);
+    assert!(h.state().available_views().contains("acme.views/items"));
+    h.state_mut().show_view("acme.views/items");
+    wait_until(&mut h, "the refusal", |app| {
+        matches!(
+            app.contributed.get("acme.views/items").map(|p| &p.data),
+            Some(Data::Failed(_))
+        )
+    });
+    frames(&mut h, 3);
+    let texts: Vec<String> = h
+        .query_all_by_role(Role::Label)
+        .filter_map(|n| n.accesskit_node().value().or(n.accesskit_node().label()))
+        .collect();
+    let l = h.state().shell.layout().clone();
+    assert!(
+        shows_text(&h, "From extension acme.views"),
+        "{texts:?} {} {} {:?}",
+        l.activity,
+        l.sidebar_visible,
+        h.state()
+            .contributed
+            .get("acme.views/items")
+            .map(|p| &p.data)
+    );
+    let alert = h.get_by_role(Role::Alert);
+    let why = alert.accesskit_node().label().unwrap_or_default();
+    assert!(why.contains("holds no grant"), "{why}");
+
+    // A view may not shadow a first-party one.
+    let mut fake = tree_view("explorer", "Fake", Dock::Left, acme());
+    if let Presentation::View(v) = &mut fake {
+        v.id = "explorer".into();
+    }
+    assert!(h.state_mut().ide.register_presentation(fake).is_err());
+
+    // Unregistered: it leaves the window and gives its data back.
+    h.state_mut()
+        .ide
+        .unregister_presentation("acme.views/items", &acme())
+        .unwrap();
+    frames(&mut h, 4);
+    assert!(!h.state().available_views().contains("acme.views/items"));
+    assert!(h.state().contributed.get("acme.views/items").is_none());
 }
