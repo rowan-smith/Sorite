@@ -405,7 +405,7 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           TESTS_GRADLE_JDK: "17"
-          COVERAGE_REAL_REQUIRED: "1""
+          COVERAGE_REAL_REQUIRED: "1"
           DOTNET_CLI_TELEMETRY_OPTOUT: "1"
           DOTNET_NOLOGO: "1"
         run: cargo test --locked -p ide-core --test coverage_real -- --ignored --test-threads=1
