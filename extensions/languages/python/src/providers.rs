@@ -44,7 +44,7 @@ const LOCK_FILES: &[&str] = &[
     "pylock.toml",
 ];
 
-fn id(text: &str) -> ProviderId {
+pub(crate) fn id(text: &str) -> ProviderId {
     ProviderId::parse(text).expect("bundled provider ids are valid")
 }
 

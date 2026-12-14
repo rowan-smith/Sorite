@@ -10,6 +10,7 @@ use std::sync::Arc;
 use ide_language_api::prelude::{LanguageProvider, ServerConfig};
 
 pub mod bytecode;
+mod dependencies;
 mod environments;
 mod predict;
 mod providers;
@@ -46,6 +47,7 @@ pub fn providers() -> Vec<Arc<dyn LanguageProvider>> {
         Arc::new(providers::PythonTasks::new()),
         Arc::new(providers::PythonDebug::new()),
         Arc::new(predict::PythonPrediction::new()),
+        Arc::new(dependencies::PythonDependencies::new()),
     ]
 }
 

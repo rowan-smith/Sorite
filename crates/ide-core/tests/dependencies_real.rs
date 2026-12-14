@@ -97,8 +97,13 @@ fn have(program: &str, args: &[&str]) -> bool {
 }
 
 fn run(program: &str, args: &[&str], cwd: &Path) {
+    run_with(program, args, cwd, &[]);
+}
+
+fn run_with(program: &str, args: &[&str], cwd: &Path, env: &[(&str, &str)]) {
     let out = std::process::Command::new(program)
         .args(args)
+        .envs(env.iter().copied())
         .current_dir(cwd)
         .output()
         .unwrap();
@@ -185,7 +190,7 @@ fn files(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
             if path.is_dir() {
                 if path
                     .file_name()
-                    .is_some_and(|n| n != "target" && n != "node_modules")
+                    .is_some_and(|n| n != "target" && n != "node_modules" && n != ".venv")
                 {
                     stack.push(path);
                 }
@@ -309,5 +314,68 @@ fn yarn_list_lists_what_the_lockfile_pins() {
             "--ignore-scripts",
             "--no-progress",
         ],
+    );
+}
+
+/// Install the locked packages into the project's `.venv` with `install`,
+/// then compare what the interpreter has installed with the locked graph:
+/// every installed package and edge is locked (the lock may hold more,
+/// for other Python versions and extras).
+fn python_slice(fixture: &str, program: &str, install: &[&str], env: &[(&str, &str)]) {
+    if !have(program, &["--version"]) {
+        return;
+    }
+    let f = Fixture::copy(
+        fixture,
+        &repo("extensions/languages/python/tests/fixtures/dependencies").join(fixture),
+    );
+    run_with(program, install, &f.root, env);
+    let before = files(&f.root);
+    let mut ide = f.open();
+    let project = project(&ide, &f.root, "");
+    let locked = read(&mut ide, &project);
+    assert_eq!(locked.graph.facts, Facts::Locked);
+    assert_eq!(resolve(&mut ide, &project, 120), ResolveState::Done);
+    let resolved = ide.dependency_graph(&project).unwrap();
+    assert_eq!(resolved.graph.facts, Facts::Resolved);
+    let (locked_packages, locked_edges) = shape(&locked);
+    let (packages, edges) = shape(&resolved);
+    assert!(
+        packages.is_subset(&locked_packages),
+        "{packages:?} not in {locked_packages:?}"
+    );
+    assert!(
+        edges.is_subset(&locked_edges),
+        "{edges:?} not in {locked_edges:?}"
+    );
+    for edge in [
+        "shop@1.0.0 -> attrs@26.1.0 Normal",
+        "shop@1.0.0 -> python-dateutil@2.9.0.post0 Normal",
+        "python-dateutil@2.9.0.post0 -> six@1.17.0 Normal",
+    ] {
+        assert!(edges.contains(edge), "{edge}: {edges:?}");
+    }
+    assert!(
+        resolved.graph.missing.is_empty(),
+        "{:?}",
+        resolved.graph.missing
+    );
+    assert_eq!(files(&f.root), before, "listing changed no file");
+}
+
+#[test]
+#[ignore = "needs uv and the package index"]
+fn a_uv_environment_holds_what_uv_lock_pins() {
+    python_slice("uv", "uv", &["sync", "--frozen"], &[]);
+}
+
+#[test]
+#[ignore = "needs Poetry and the package index"]
+fn a_poetry_environment_holds_what_poetry_lock_pins() {
+    python_slice(
+        "poetry",
+        "poetry",
+        &["install", "--no-root", "--no-interaction"],
+        &[("POETRY_VIRTUALENVS_IN_PROJECT", "true")],
     );
 }
