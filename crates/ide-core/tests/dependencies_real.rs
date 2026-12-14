@@ -188,10 +188,10 @@ fn files(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
         for entry in fs::read_dir(&dir).unwrap() {
             let path = entry.unwrap().path();
             if path.is_dir() {
-                if path
-                    .file_name()
-                    .is_some_and(|n| n != "target" && n != "node_modules" && n != ".venv")
-                {
+                if path.file_name().is_some_and(|n| {
+                    !["target", "node_modules", ".venv", "obj", "bin"]
+                        .contains(&n.to_str().unwrap_or(""))
+                }) {
                     stack.push(path);
                 }
             } else {
@@ -378,4 +378,67 @@ fn a_poetry_environment_holds_what_poetry_lock_pins() {
         &["install", "--no-root", "--no-interaction"],
         &[("POETRY_VIRTUALENVS_IN_PROJECT", "true")],
     );
+}
+
+/// What each of the project's own packages reaches, by `name@version`.
+fn reach(view: &DependencyView) -> BTreeSet<String> {
+    let g = &view.graph;
+    let name = |i: usize| {
+        let p = &g.packages[i];
+        match &p.version {
+            Some(v) => format!("{}@{v}", p.name),
+            None => p.name.clone(),
+        }
+    };
+    let mut out = BTreeSet::new();
+    for root in &view.analysis.roots {
+        let mut seen = BTreeSet::new();
+        let mut stack = vec![*root];
+        while let Some(i) = stack.pop() {
+            for e in g.edges.iter().filter(|e| e.from == i) {
+                if seen.insert(e.to) {
+                    stack.push(e.to);
+                }
+            }
+        }
+        for i in seen {
+            out.insert(format!("{} reaches {}", name(*root), name(i)));
+        }
+    }
+    out
+}
+
+#[test]
+#[ignore = "needs the .NET SDK and nuget.org"]
+fn dotnet_list_reports_what_the_lockfiles_pin() {
+    if !have("dotnet", &["--version"]) {
+        return;
+    }
+    let f = Fixture::copy(
+        "shop",
+        &repo("extensions/languages/dotnet/tests/fixtures/dependencies/shop"),
+    );
+    run("dotnet", &["restore", "--locked-mode"], &f.root);
+    let before = files(&f.root);
+    let mut ide = f.open();
+    let project = project(&ide, &f.root, "");
+    let locked = read(&mut ide, &project);
+    assert_eq!(
+        locked.graph.facts,
+        Facts::Locked,
+        "{:?}",
+        locked.graph.notes
+    );
+    assert_eq!(resolve(&mut ide, &project, 300), ResolveState::Done);
+    let resolved = ide.dependency_graph(&project).unwrap();
+    assert_eq!(resolved.graph.facts, Facts::Resolved);
+    // dotnet list does not say which package brings a transitive one: the
+    // graphs agree on what each project reaches.
+    assert_eq!(shape(&locked).0, shape(&resolved).0);
+    assert_eq!(reach(&locked), reach(&resolved));
+    assert!(
+        reach(&resolved)
+            .contains("App reaches Microsoft.Extensions.DependencyInjection.Abstractions@8.0.0")
+    );
+    assert_eq!(files(&f.root), before, "listing changed no file");
 }

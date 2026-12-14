@@ -52,6 +52,7 @@ tasks = "sorite.csharp/dotnet"
 tests = "sorite.csharp/dotnet"
 debug = "sorite.csharp/netcoredbg"
 prediction = "sorite.csharp/predict"
+dependencies = "sorite.csharp/dependencies"
 
 # Solution and MSBuild files open as plain text.
 [[contributes.languages]]

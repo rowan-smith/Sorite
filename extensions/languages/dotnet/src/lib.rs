@@ -11,6 +11,7 @@ use ide_language_api::prelude::{LanguageProvider, ServerConfig};
 use ide_language_api::support::ServerProvider;
 
 pub mod assembly;
+mod dependencies;
 mod predict;
 mod providers;
 mod requirements;
@@ -44,6 +45,7 @@ pub fn providers() -> Vec<Arc<dyn LanguageProvider>> {
         Arc::new(providers::DotnetTasks::new()),
         Arc::new(providers::DotnetDebug::new()),
         Arc::new(predict::CSharpPrediction::new()),
+        Arc::new(dependencies::NuGetDependencies::new()),
         Arc::new(ServerProvider::new("sorite.csharp/csharp-ls", csharp_ls())),
     ]
 }
