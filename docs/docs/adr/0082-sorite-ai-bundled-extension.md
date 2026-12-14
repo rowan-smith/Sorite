@@ -1,6 +1,6 @@
 # 0082: Sorite AI as a bundled first-party extension
 
-- Status: **Proposed** (2026-12-12), awaiting the owner's review. Not in force; nothing is implemented.
+- Status: **Accepted in principle** by the owner on 2026-12-12 (plan approved as recommended, decisions D1 to D11); formal acceptance at AW-010. Before: Proposed (2026-12-12). Nothing is implemented.
 - Date: 2026-12-12
 - Builds on [0056](./0056-ai-platform-and-interoperability.md), [0069](./0069-hosting-first-party-executable-providers.md), [0070](./0070-extension-metadata-classification-and-discovery.md), [0071](./0071-first-party-functionality-as-bundled-extensions.md), [0072](./0072-extension-deactivation-enablement-and-resource-attribution.md), [0074](./0074-declarative-extension-settings.md), [0078](./0078-extension-source-layout.md), [0080](./0080-workbench-tab-types-and-generic-surface-contributions.md) and [0081](./0081-conversations-agent-runs-and-execution-authority.md); specification: [Unified agentic workbench, section 7](../architecture/platform/agentic-workbench.md#7-extension-boundary-adr-0082)
 
@@ -31,3 +31,7 @@ The owner asked to evaluate delivering the user-facing AI functionality as a fir
 ## Validation
 
 EM-011 amendment and AW-004: disabled-is-dead tests (no thread, timer, registry entry, cache, file handle or process; no network), dependency tests (provider disable leaves views working; `sorite.ai` disable lists providers), migration tests for the AI-off setting, and AW-013 measurements of start-up, idle memory and typing latency with Sorite AI disabled, enabled-idle and in use.
+
+## Owner decision (2026-12-12)
+
+Accepted in principle with the [agentic workbench plan](../roadmap/agentic-workbench.md#owner-decision-2026-12-12), approved as recommended (decisions D1 to D11). Formal acceptance at the AW-010 checkpoint.

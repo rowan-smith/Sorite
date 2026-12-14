@@ -37,6 +37,7 @@ The Phase 3 invariants in /docs/docs/roadmap/phase-3.md still hold: authoritativ
 
 - 001: Phase 3 reconciliation, architecture review and dogfooding corpus (`001-phase3-reconciliation-dogfood-corpus.md`; depends: Phase 3 package 039 accepted by the owner)
 - AG Stages A and B: `../agentic/` AG-001 to AG-012 (agent sessions, ownership, access integration, cleanup; then controlled agentic debugging); checkpoints at AG-006 (architecture and access-policy decision) and AG-012 (agentic debugging accepted for normal sessions). While a checkpoint waits, P4-002 to P4-025 may continue; P4-026, P4-027, P4-033 and P4-034 wait for AG-012 unless the owner decides otherwise
+- AW Stages A and B: `../agentic-workbench/` AW-001 to AW-003 (generic workbench mechanisms: tab types, subject contexts, badges, step progress) alongside AG Stage A; AW-004 to AW-009 (Sorite AI contributions, conversation store, bounded run set, Sessions window, conversation tab, Agents window) after AG-006 is accepted; AW-010 checkpoint before P4-033. P4-010 restores contributed tabs and needs AW-002. While AW-010 waits, P4-002 to P4-032 may continue
 - 002: Semantic fact model: authoritative and approximate knowledge (`002-semantic-fact-model.md`; depends: P4-001)
 - 003: Persistent index store, schema versioning and corruption recovery (`003-persistent-index-store.md`; depends: P4-002)
 - 004: Indexing coordinator: scheduling, invalidation, recovery and status (`004-indexing-coordinator.md`; depends: P4-003)
@@ -78,6 +79,7 @@ The Phase 3 invariants in /docs/docs/roadmap/phase-3.md still hold: authoritativ
 - 034: AI workflows grounded in deterministic evidence (`034-ai-workflows-evidence.md`; depends: P4-033, P4-030)
   - **Checkpoint: stop for owner review.** Database (if approved), differentiation features and AI (028–034): security review of new data flows and owner confirmation of which experimental features stay enabled.
 - AG Stage C (part): `../agentic/` AG-013, AG-014, AG-015, AG-017 (testing and coverage, profiling and listings, language intelligence and VCS and package proposals, HTTP client)
+- AW-011 and AW-012: `../agentic-workbench/` (engineering integration and provenance; concurrency, conflicts and worktree evaluation with a decision request)
 - EM Stages B and C: `../extension-management/` EM-007 to EM-016 (first-party modularity, disable contract, scopes, diagnostics); checkpoints at EM-013 and EM-016
 - 035: Extension API maturity (`035-extension-api-maturity.md`; depends: P4-001; EM-016)
 - DS Stage A (if it did not run before 028): `../docker-services/` DS-001 to DS-006; checkpoint at DS-006
@@ -89,6 +91,7 @@ The Phase 3 invariants in /docs/docs/roadmap/phase-3.md still hold: authoritativ
 - 039: Remote, SSH and WSL development: contract and assessment (`039-remote-development-assessment.md`; depends: P4-037, P4-038)
 - DS Stages D and E: `../docker-services/` DS-017 to DS-022; checkpoint at DS-022 (DS-023 waits for a runtime decision)
 - AG-018 (only if database tooling is approved and P4-029 is complete; otherwise deferred explicitly), then AG-019 final agentic checkpoint. Gated or optional AG packages unfinished here move behind P4-043 with the owner's agreement and never block P4-040 to P4-043
+- AW-013 (performance and resource validation; needs EM-011's `sorite.ai` packaging) and AW-014 final agentic workbench checkpoint, before P4-040
 - 040: Reliability, recovery and failure isolation (`040-reliability-recovery.md`; depends: P4-001 to P4-037 as delivered)
 - 041: Security and privacy review of Phase 4 (`041-security-privacy-review.md`; depends: P4-040)
 - 042: Cross-platform validation and compatibility matrix verification (`042-cross-platform-validation.md`; depends: P4-041)
@@ -102,3 +105,7 @@ Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md). Every P
 ## Amendment 2026-12-12: agentic operation (ADRs 0076, 0077)
 
 Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-operation.md, queue /next-impl/agentic/). Agentic operation packages live in `../agentic/` (AG-001 to AG-019) and are taken at the points marked "AG" in the order above, lowest remaining AG file first, by the Phase 4 queue owner; commits `agentic(AG-NNN): …`. Stages A and B start after P4-001 and before P4-026, P4-027, P4-033 and P4-034. The AI debugger-control exclusion stays in force until AG-006, and agentic debugging is not available in normal sessions until AG-012. Optional or gated AG packages (AG-016, AG-018) never block approved work. AG-002's session-addressed debugger refactor may already have landed in Phase 3 with the Phase 3 queue owner's agreement; AG-001 checks.
+
+## Amendment 2026-12-12: unified agentic workbench (ADRs 0080, 0081, 0082)
+
+Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-workbench.md#owner-decision-2026-12-12). Agentic workbench packages live in `../agentic-workbench/` (AW-001 to AW-014) and are taken at the points marked "AW" in the order above by the Phase 4 queue owner, with views coordinated with the native frontend queue owner; commits `workbench(AW-NNN): …`. Stops at AW-010, AW-012's decision request and AW-014. Amended packages: P4-010, P4-033, P4-034, P4-035, P4-040, P4-041; AG-003, AG-005, AG-010; EM-011. Nothing changes in Phase 3, 036 or NF-020.

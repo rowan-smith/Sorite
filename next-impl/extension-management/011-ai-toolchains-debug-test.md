@@ -73,3 +73,7 @@ Plan and audit: /docs/docs/roadmap/extension-management.md (approved 2026-12-11 
 ## Amendment 2026-12-12: agentic operation (ADRs 0076, 0077)
 
 Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-operation.md, queue /next-impl/agentic/). Disabling AI (or the AI provider kind an agent run uses) ends every agent session through AG-005 cleanup and leaves no agent subsystem, registry entry, thread or timer (the AI-disabled guarantee). Debug and test bindings stay person-owned; agent access to them is decided by ADR 0077 at AG-006 and AG-012, not here.
+
+## Amendment 2026-12-12: unified agentic workbench (ADRs 0080, 0081, 0082)
+
+Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-workbench.md#owner-decision-2026-12-12, queue /next-impl/agentic-workbench/). Adds the bundled extension `sorite.ai` (category `ai`; ADR 0082): it takes over, with unchanged ids, the Sessions view, Agents view, conversation tab type, AI commands, context actions, settings and status item that AW-004 registered through the AI host. The existing AI-off setting becomes `sorite.ai`'s enablement through a one-time idempotent migration. Each model provider extension declares a dependency on `sorite.ai`, and stays independently enabled and disabled. Disabled-is-dead tests also cover the conversation store (closed, files kept), the run set (empty) and the contributed views and tab type (unregistered; open conversation tabs become inert placeholders).

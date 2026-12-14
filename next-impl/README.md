@@ -107,6 +107,8 @@ Identifiers are unique across queues: Phase 3 keeps its bare numbers (inserted p
 
 `agentic/` holds AG-001 to AG-019 for agent sessions and controlled agentic debugging (/docs/docs/roadmap/agentic-operation.md; ADR 0076 accepted in principle, ADR 0077 direction accepted in principle, both formally decided at AG-006). It is worked **inside Phase 4** by the Phase 4 queue owner at the points marked "AG" in `phase-4/README.md`: Stages A and B after P4-001 and before P4-026, P4-027, P4-033 and P4-034; Stage C after P4-034, with AG-016 after DS-016 and AG-018 only if database tooling is approved. Phase 3 036 is unchanged. AG-002's session-addressed debugger refactor may land earlier in Phase 3 only with the Phase 3 queue owner's agreement and without agent access or a security policy change. The AI debugger-control exclusion stays in force until AG-006, and agentic debugging reaches normal sessions only after AG-012. Identifiers use the prefix AG; commits `agentic(AG-NNN): …`.
 
+`agentic-workbench/` holds AW-001 to AW-014 for the unified agentic workbench: generic tab types and surface contributions, persistent conversations, the Sessions and Agents tool windows and conversation tabs, and Sorite AI as a bundled extension (/docs/docs/roadmap/agentic-workbench.md; ADRs 0080 to 0082 accepted in principle 2026-12-12, formally at AW-010). It is worked **inside Phase 4** by the Phase 4 queue owner at the points marked "AW" in `phase-4/README.md`, building on the AG queue and never changing its gates. Identifiers use the prefix AW; commits `workbench(AW-NNN): …`.
+
 ### Checkpoint protocol
 
 At every package marked as a checkpoint, stop and record in the phase ledger:
@@ -147,6 +149,7 @@ Do not continue until the owner approves. No critical correctness, security or d
 - P5-020: End of Phase 5. The final integrated acceptance follows only with the owner's approval.
 - DS-006, DS-010, DS-016, DS-022: Docker services stages A, B, C and D/E (see `docker-services/README.md`); while one waits, Phase 4 packages that do not depend on it continue.
 - AG-006, AG-012, AG-019: agentic operation stages A, B and C (see `agentic/README.md`); while one waits, Phase 4 packages that do not depend on it continue.
+- AW-010, AW-014 (and AW-012's decision request): unified agentic workbench (see `agentic-workbench/README.md`); while one waits, Phase 4 packages that do not depend on it continue.
 - EM-006, EM-013, EM-016, EM-018: extension management stages A, B, C and D (see `extension-management/README.md`). EM-006 sits between Phase 3 packages 025 and 026; EM-013 and EM-016 before P4-035.
 - FINAL-001: End of the planned programme. Further work is ticket-driven.
 

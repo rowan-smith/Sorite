@@ -119,3 +119,7 @@ Per EM-005 as amended: settings cog beside Enable/Disable only for extensions wi
 ## Amendment 2026-12-11: owner clarifications (ADR 0074 accepted)
 
 ADR 0074 accepted with clarifications: EM-004A is the prerequisite for the settings view; scope precedence with source shown and only declared scopes offered; reset removes overrides (theme-bound colours: the appearance override); no credentials in ordinary settings and none in search or diagnostics; disabled extensions configurable and previewable without activation; keyboard navigation, accessible colour controls and keyboard colour reordering; return to the Extensions list restores query, filters, sort, selection and scroll; frame replacement and breadcrumb stay a reusable component. No custom extension UI, runtime or replacement settings framework.
+
+## Amendment 2026-12-12: unified agentic workbench (ADRs 0080, 0081, 0082)
+
+Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-workbench.md#owner-decision-2026-12-12, queue /next-impl/agentic-workbench/). Note only, no change of scope: tab type descriptors, subject contexts, view badges and step progress arrive with ADR 0080 in Phase 4 (AW-002, AW-003). Views moved onto the presentation registry here should keep their placement free of per-view special cases so that AW-002 can extend the same path.

@@ -81,3 +81,7 @@ Requested by the owner on 2026-12-11. The rules for every package (unified-ui.md
 ## Amendment 2026-12-11: appearance and icon packs
 
 Requested by the owner on 2026-12-11; ADR 0065 accepted with conditions the same day (/docs/docs/adr/0065-appearance-packs-and-semantic-icons.md). Specification /docs/docs/architecture/appearance-packs.md; order of work /docs/docs/roadmap/appearance-packs.md#4-order-of-work-in-the-queues. Verify the appearance targets (specification section 12) with total resource accounting, with and without a third-party pack: startup, settled memory, large tree, scrolling and live switching. They are targets to verify, not results.
+
+## Amendment 2026-12-12: unified agentic workbench (ADRs 0080, 0081, 0082)
+
+Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-workbench.md#owner-decision-2026-12-12, queue /next-impl/agentic-workbench/). UI performance verification includes long conversations, streaming and the Agents window while agents run.

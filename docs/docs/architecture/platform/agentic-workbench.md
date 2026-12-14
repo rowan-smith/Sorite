@@ -5,9 +5,9 @@ sidebar_label: Agentic workbench
 
 # Unified agentic workbench
 
-:::caution[Status: proposed 2026-12-12, awaiting the owner's review]
+:::caution[Status: approved plan 2026-12-12, not implemented]
 
-Requested by the owner on 2026-12-12 ("Proposal: Unified Agentic Workbench"). Planning only: **nothing here is built or in force.** Proposed with [ADR 0080](../../adr/0080-workbench-tab-types-and-generic-surface-contributions.md) (generic workbench contributions), [ADR 0081](../../adr/0081-conversations-agent-runs-and-execution-authority.md) (conversations, agent runs and execution authority) and [ADR 0082](../../adr/0082-sorite-ai-bundled-extension.md) (Sorite AI as a bundled extension). Plan, audit, placement and owner decisions: [Agentic workbench plan](../../roadmap/agentic-workbench.md). Security and performance: [assessment](../../roadmap/agentic-workbench-assessment.md). Queue: `/next-impl/agentic-workbench/` (AW-001 to AW-014).
+Requested by the owner on 2026-12-12 ("Proposal: Unified Agentic Workbench") and approved the same day as recommended ([owner decision](../../roadmap/agentic-workbench.md#owner-decision-2026-12-12)); ADRs 0080 to 0082 are accepted in principle, formally at AW-010. **Nothing here is built yet.** Decided with [ADR 0080](../../adr/0080-workbench-tab-types-and-generic-surface-contributions.md) (generic workbench contributions), [ADR 0081](../../adr/0081-conversations-agent-runs-and-execution-authority.md) (conversations, agent runs and execution authority) and [ADR 0082](../../adr/0082-sorite-ai-bundled-extension.md) (Sorite AI as a bundled extension). Plan, audit, placement and owner decisions: [Agentic workbench plan](../../roadmap/agentic-workbench.md). Security and performance: [assessment](../../roadmap/agentic-workbench-assessment.md). Queue: `/next-impl/agentic-workbench/` (AW-001 to AW-014).
 
 This specification **builds on** the approved [agentic operation](./agentic-operation.md) architecture (ADRs 0076 and 0077, AG-001 to AG-019) and does not replace or weaken any part of it. The AI debugger-control exclusion stays in force until AG-006; agentic debugging reaches normal sessions only after AG-012.
 
@@ -47,7 +47,7 @@ The words below are used with exactly these meanings in this specification, the 
 | **Workspace resource** | Documents, proposals, debug sessions, breakpoints, tasks, test runs, processes, captures, files | Their existing subsystems, with ownership tags (AG-002) | As today | n/a |
 | **View** | Sessions tool window, conversation tab, Agents tool window | `ide-workbench` read models, drawn by `apps/desktop` | Layout only | Never |
 
-**Naming in the interface.** The owner's brief calls the left tool window "Sessions". Inside Sorite "agent session" already names the ADR 0076 authority record. To keep both clear, the interface shows the left window as **Sessions** and its items as **conversations**, and shows ADR 0076 records as **authorisations** ("Authorised for 30 minutes: tests, debugging"). Decision D2 in the plan asks the owner to confirm or choose "Conversations" as the window title.
+**Naming in the interface.** The owner's brief calls the left tool window "Sessions". Inside Sorite "agent session" already names the ADR 0076 authority record. To keep both clear, the interface shows the left window as **Sessions** and its items as **conversations**, and shows ADR 0076 records as **authorisations** ("Authorised for 30 minutes: tests, debugging"). The owner confirmed the title "Sessions" (decision D2).
 
 ## 4. Lifecycle models
 
@@ -93,7 +93,7 @@ stateDiagram-v2
 
 ### 4.3 Concurrency
 
-- The AI host holds a bounded set of runs. Proposed defaults (decision D6): at most **2 live agent runs per workspace and 4 across all windows**, plus at most 1 delegated child per run. Chat answers (no tools) are not agent runs and are bounded by the existing scheduler.
+- The AI host holds a bounded set of runs. Defaults (decision D6): at most **2 live agent runs per workspace and 4 across all windows**, plus at most 1 delegated child per run. Chat answers (no tools) are not agent runs and are bounded by the existing scheduler.
 - **One state-changing run per root at a time.** Several runs may read concurrently; only one may hold a charter with state-changing classes over the same root. A second asks the person to end, wait for or take over the first.
 - ADR 0076's aggregate budgets and D4 (one live agent-owned debug session globally) are unchanged and apply across all runs.
 - **Ordinary work uses one run.** Delegation is not used unless the person asks for it or the plan step needs isolation; Phase 4 delivers no automatic multi-agent planner (decision D8).
@@ -102,7 +102,7 @@ stateDiagram-v2
 
 - Agents never write files: every change is a proposal (ADR 0058, `ide_core::proposals`). Proposals already carry base revisions and file versions and are checked on submission and again at approval. A proposal whose base moved because the person or another run changed the file is shown as **stale**, never silently rebased or force-applied; the person can ask the run to regenerate it.
 - **Workspace revision tracking.** Each agent run records the workspace revision vector it reasoned over (per-root epochs, document versions it read, VCS head per repository). The Agents window shows when that vector is out of date ("files changed since this run read them"). Nothing is recomputed automatically.
-- **Isolated changes and worktrees.** A run may be scoped to a separate worktree only when the VCS provider offers an isolated working copy capability (Git worktrees today), the worktree is added as a workspace root with its own trust, and the charter names that root. This is evaluated in AW-012 and needs the owner's separate approval before implementation (decision D7); until then runs act through proposals in the person's working copy.
+- **Isolated changes and worktrees.** A run may be scoped to a separate worktree only when the VCS provider offers an isolated working copy capability (Git worktrees today), the worktree is added as a workspace root with its own trust, and the charter names that root. This is evaluated in AW-012 and needs the owner's separate approval before implementation (decision D7, approved as evaluation only); until then runs act through proposals in the person's working copy.
 
 ## 5. Views
 
@@ -139,7 +139,7 @@ All three views are `ide-workbench` read models drawn by `apps/desktop`, registe
 
 ### 5.4 The NF-020 AI Assistant window
 
-NF-020 (in progress on the native frontend branch) builds the native AI Assistant right tool window with Chat and Agent tabs over today's single chat and single agent run. It stays as built. At AW-009 (decision D3, recommended):
+NF-020 (in progress on the native frontend branch) builds the native AI Assistant right tool window with Chat and Agent tabs over today's single chat and single agent run. It stays as built. At AW-009 (decision D3, approved):
 
 - the Chat tab is replaced by conversation tabs (an "Ask" command opens or focuses the most recent conversation tab, or a new one);
 - the Agent tab becomes the Agents tool window, which takes over the right-bar slot and the `ai` view id is retired with a layout migration;
@@ -275,6 +275,7 @@ Full assessment: [Agentic workbench assessment](../../roadmap/agentic-workbench-
 - Conversation persistence grants nothing; resumed conversations need new charters; restored tabs cannot start runs.
 - Approvals only in reserved first-party chrome, never in the transcript; model text cannot create a control.
 - References are resolved by the core to typed records; paths from model text become links only for files in the core's file list that are not secret (as NF-020).
+- Conversations are persisted by default (decision D5) with a one-click off switch, per-conversation delete and export, and 90-day retention of archived conversations after their last activity.
 - The store is private per-user storage, outside every workspace, so a cloned repository cannot inject conversations; owner-only permissions (ADR 0064 E-01 path on Windows until the credential store lands); bounded sizes; no secrets in exports by default.
 - A conversation of workspace A opened in workspace B shows history but cannot attach resources or start runs against A's roots.
 - The AI debugger-control exclusion, AG-006 and AG-012 gates, external agent gating (D11 of the agentic plan) and every Services and database gate are unchanged.

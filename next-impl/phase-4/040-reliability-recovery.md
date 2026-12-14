@@ -91,3 +91,7 @@ Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundati
 ## Amendment 2026-12-12: agentic operation (ADRs 0076, 0077)
 
 Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-operation.md, queue /next-impl/agentic/). Include agent sessions in failure isolation and recovery: adapter, debuggee and Sorite crashes during an agent session leave no agent breakpoints and no agent-owned processes where the platform allows (record per platform), audit records survive or fail closed, and takeover after a crash reconciles state before transfer.
+
+## Amendment 2026-12-12: unified agentic workbench (ADRs 0080, 0081, 0082)
+
+Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-workbench.md#owner-decision-2026-12-12, queue /next-impl/agentic-workbench/). Reliability work includes the conversation store (corruption, full disk, retention), concurrent agent runs, restoration of contributed tabs and disabling Sorite AI under load.

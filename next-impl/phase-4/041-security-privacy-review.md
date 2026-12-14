@@ -106,3 +106,7 @@ Requested by the owner on 2026-12-11; ADR 0065 accepted with conditions the same
 ## Amendment 2026-12-12: agentic operation (ADRs 0076, 0077)
 
 Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-operation.md, queue /next-impl/agentic/). Review agentic operation against /docs/docs/roadmap/agentic-operation-security.md (threats T1 to T23, mandatory tests 1 to 18): the charter rule, the DAP allow-list, the verified adapter inspection policy, breakpoint evaluation exclusions, alternative paths through existing agent tools, effective fingerprints, aggregate budgets, audit storage and fail-closed behaviour, HTTP destination binding and Docker ownership.
+
+## Amendment 2026-12-12: unified agentic workbench (ADRs 0080, 0081, 0082)
+
+Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-workbench.md#owner-decision-2026-12-12, queue /next-impl/agentic-workbench/). The security review includes the agentic workbench threats W1 to W14 (/docs/docs/roadmap/agentic-workbench-assessment.md) and the privacy of persisted conversations (decision D5).
