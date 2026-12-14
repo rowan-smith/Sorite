@@ -1535,7 +1535,7 @@ impl ResolveJob {
                 .iter()
                 .find(|(n, _)| n == "PATH")
                 .map(|(_, v)| std::ffi::OsString::from(v));
-            ide_toolchains::find_on_path(&invocation.program.to_string_lossy(), own.as_deref())
+            crate::tasks::on_service_path(&invocation.program.to_string_lossy(), own.as_deref())
                 .ok_or_else(|| {
                     failed(format!(
                         "`{}` was not found on PATH",
