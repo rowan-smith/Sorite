@@ -12,6 +12,7 @@ use ide_language_api::prelude::{LanguageProvider, ServerConfig};
 pub mod bytecode;
 mod dependencies;
 mod environments;
+mod packages;
 mod predict;
 mod providers;
 mod requirements;

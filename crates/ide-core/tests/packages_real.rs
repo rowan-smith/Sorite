@@ -413,3 +413,117 @@ fn yarn_classic_changes_are_previewed_and_audits_answer() {
         "{report:?}"
     );
 }
+
+const UV_PROJECT: &str = "[project]\nname = \"pyu\"\nversion = \"0.1.0\"\nrequires-python = \">=3.9\"\ndependencies = [\"idna==2.7\"]\n";
+
+#[test]
+#[ignore = "real tool: uv and PyPI"]
+fn uv_changes_lock_without_installing_and_audits_read_osv() {
+    if !have("uv", &["--version"]) {
+        return;
+    }
+    let mut f = Fixture::new(&[("pyproject.toml", UV_PROJECT)], &[("uv", &["lock"])]);
+    let manifest = f.read("pyproject.toml");
+    let state = f.run(add("six", Some("1.16.0")), ALL);
+    assert_eq!(f.proposed(state), ["pyproject.toml", "uv.lock"]);
+    assert_eq!(f.read("pyproject.toml"), manifest);
+    assert!(!f.root.join(".venv").exists(), "nothing was installed");
+
+    let PackageRunState::Answered(PackageAnswer::Outdated(outdated)) =
+        f.run(PackageRequest::Outdated, ALL)
+    else {
+        panic!("outdated")
+    };
+    let idna = outdated.iter().find(|p| p.name == "idna").unwrap();
+    assert_eq!(idna.current.as_deref(), Some("2.7"));
+
+    let PackageRunState::Answered(PackageAnswer::Audit(report)) = f.run(PackageRequest::Audit, ALL)
+    else {
+        panic!("an audit")
+    };
+    assert!(
+        report
+            .findings
+            .iter()
+            .any(|a| a.package == "idna" && a.version.as_deref() == Some("2.7")),
+        "{report:?}"
+    );
+
+    let refused = f
+        .ide
+        .plan_package_operation(
+            &f.project,
+            PackageRequest::Search {
+                query: "idna".into(),
+            },
+        )
+        .unwrap_err();
+    assert!(refused.contains("no search API"), "{refused}");
+}
+
+#[test]
+#[ignore = "real tool: Poetry and PyPI"]
+fn poetry_changes_only_lock() {
+    if !have("poetry", &["--version"]) {
+        return;
+    }
+    let mut f = Fixture::new(
+        &[(
+            "pyproject.toml",
+            "[project]\nname = \"pyp\"\nversion = \"0.1.0\"\nrequires-python = \">=3.9\"\ndependencies = [\"idna (==2.7)\"]\n\n[tool.poetry]\npackage-mode = false\n",
+        )],
+        &[("poetry", &["lock"])],
+    );
+    let state = f.run(add("six", Some("1.16.0")), ALL);
+    assert_eq!(f.proposed(state), ["poetry.lock", "pyproject.toml"]);
+    let PackageRunState::Answered(PackageAnswer::Outdated(outdated)) =
+        f.run(PackageRequest::Outdated, ALL)
+    else {
+        panic!("outdated")
+    };
+    assert!(outdated.iter().any(|p| p.name == "idna"), "{outdated:?}");
+}
+
+#[test]
+#[ignore = "real tool: pip-audit, pip and PyPI"]
+fn requirements_are_edited_as_text_and_audited_by_pip_audit() {
+    if !have("pip-audit", &["--version"]) {
+        return;
+    }
+    // A project found by its pyproject.toml (tool settings only) whose
+    // packages are listed in requirements.txt.
+    let mut f = Fixture::new(
+        &[
+            ("pyproject.toml", "[tool.black]\nline-length = 100\n"),
+            ("requirements.txt", "idna==2.7\n"),
+        ],
+        &[],
+    );
+    let plan = f
+        .ide
+        .plan_package_operation(&f.project, add("six", Some("1.16.0")))
+        .unwrap();
+    assert!(!plan.network, "a text edit needs no network");
+    let state = f.run(add("six", Some("1.16.0")), ALL);
+    assert_eq!(f.proposed(state), ["requirements.txt"]);
+    assert_eq!(f.read("requirements.txt"), "idna==2.7\n");
+
+    let PackageRunState::Answered(PackageAnswer::Audit(report)) = f.run(PackageRequest::Audit, ALL)
+    else {
+        panic!("an audit")
+    };
+    assert!(
+        report.findings.iter().any(|a| a.package == "idna"),
+        "{report:?}"
+    );
+
+    let PackageRunState::Answered(PackageAnswer::Versions(versions)) = f.run(
+        PackageRequest::Versions {
+            name: "idna".into(),
+        },
+        ALL,
+    ) else {
+        panic!("versions")
+    };
+    assert!(versions.contains(&"2.7".to_owned()), "{versions:?}");
+}

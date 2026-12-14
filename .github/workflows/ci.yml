@@ -232,7 +232,7 @@ jobs:
           python-version: "3.13"
       - run: |
           # uv and Conan: dependency graphs (Phase 3 028).
-          python -m pip install pytest==9.1.1 debugpy==1.8.22 poetry==2.4.3 coverage==7.18.0 gcovr==8.9 uv==0.11.32 conan==2.32.0
+          python -m pip install pytest==9.1.1 debugpy==1.8.22 poetry==2.4.3 coverage==7.18.0 gcovr==8.9 uv==0.11.32 conan==2.32.0 pip-audit==2.10.1
           npm install --global pyright@1.1.414
       # Node.js 22 pinned: run_configs_real runs TypeScript with
       # --experimental-strip-types (22.6 or newer).
