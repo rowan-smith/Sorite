@@ -122,6 +122,18 @@ class Impact(unittest.TestCase):
         self.assertFalse(p["rust"], "the separate workspace does not widen the Rust jobs")
         self.assertFalse(p["dependencies"])
 
+    def test_preview_host_changes_select_its_job(self):
+        p = plan("push", ["apps/preview-host/src/linux.rs"], ref="refs/heads/x")
+        self.assertTrue(p["preview_host"])
+        self.assertFalse(p["rust"], "a separate package does not widen the Rust jobs")
+        self.assertFalse(p["web"])
+        self.assertIn("Preview host (Linux)", p["required_jobs"])
+        p = plan("push", ["crates/ide-preview-channel/src/lib.rs"], ref="refs/heads/x")
+        self.assertTrue(p["preview_host"] and p["rust"])
+        p = plan("push", ["apps/desktop-web/vendor/wry/src/lib.rs"], ref="refs/heads/x")
+        self.assertTrue(p["preview_host"] and p["web"], "the patched Wry is shared")
+        self.assertFalse(plan("push", ["crates/ide-text/src/lib.rs"], ref="refs/heads/x")["preview_host"])
+
     def test_core_change_revalidates_web_candidate(self):
         self.assertTrue(plan("push", ["crates/ide-text/src/lib.rs"], ref="refs/heads/x")["web"])
         self.assertTrue(plan("push", ["crates/ide-ai/src/lib.rs"], ref="refs/heads/x")["web"],
@@ -229,7 +241,7 @@ class Required(unittest.TestCase):
                     "Real toolchains (opt-in tests)", ".NET SDK 10.0 (opt-in tests)",
                     ".NET SDK 11.0 (opt-in tests)", "Licences and advisories", "Documentation build",
                     "WebView candidate (Linux)", "WebView candidate (macos-latest)",
-                    "WebView candidate (windows-latest)"]:
+                    "WebView candidate (windows-latest)", "Preview host (Linux)"]:
             self.assertIn(job, p["required_jobs"])
 
     def test_required_names_match_the_workflow(self):
@@ -241,7 +253,7 @@ class Required(unittest.TestCase):
             for n in names
         ]
         every = ci.required_jobs({k: True for k in ("rust", "other_os", "platform_lint", "real_toolchains",
-                                                     "dependencies", "docs", "web")})
+                                                     "dependencies", "docs", "web", "preview_host")})
         for job in every:
             matched = [p for p in patterns if p.match(job)]
             self.assertTrue(matched, f"{job!r} is not a job name in ci.yml")

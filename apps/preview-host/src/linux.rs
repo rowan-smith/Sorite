@@ -9,7 +9,9 @@ use std::time::Instant;
 
 use gtk::prelude::*;
 use ide_preview_channel::page::{self, PageEvent, Theme};
-use ide_preview_channel::{FromHost, Limits, RateLimit, Sandbox, Target, ToHost, VERSION, read_line};
+use ide_preview_channel::{
+    FromHost, Limits, RateLimit, Sandbox, Target, ToHost, VERSION, read_line,
+};
 use wry::WebViewBuilderExtUnix;
 
 use crate::sandbox;
@@ -42,7 +44,11 @@ thread_local! {
 /// Write one message to the workbench. Messages are short and checked.
 fn say(message: &FromHost) {
     let mut out = std::io::stdout().lock();
-    if out.write_all(message.encode().as_bytes()).and_then(|()| out.flush()).is_err() {
+    if out
+        .write_all(message.encode().as_bytes())
+        .and_then(|()| out.flush())
+        .is_err()
+    {
         // The workbench is gone.
         std::process::exit(0);
     }
@@ -56,15 +62,21 @@ fn sandbox_state() -> Sandbox {
         std::env::var_os(sandbox::DISABLE_ENV).is_some(),
     );
     match state {
-        Ok(sandbox::SandboxState::On) => Sandbox::Enforced { how: "bubblewrap and seccomp for every web process".into() },
-        Ok(sandbox::SandboxState::Flatpak) => Sandbox::Enforced { how: "the Flatpak portal's sub-sandbox".into() },
+        Ok(sandbox::SandboxState::On) => Sandbox::Enforced {
+            how: "bubblewrap and seccomp for every web process".into(),
+        },
+        Ok(sandbox::SandboxState::Flatpak) => Sandbox::Enforced {
+            how: "the Flatpak portal's sub-sandbox".into(),
+        },
         Ok(sandbox::SandboxState::OffByUser) => Sandbox::Refused {
             reason: format!(
                 "Previews need the web process sandbox, and {} turns it off.\nUnset it to show previews.",
                 sandbox::DISABLE_ENV
             ),
         },
-        Ok(sandbox::SandboxState::NotApplicable) => Sandbox::Refused { reason: "No sandbox for this engine.".into() },
+        Ok(sandbox::SandboxState::NotApplicable) => Sandbox::Refused {
+            reason: "No sandbox for this engine.".into(),
+        },
         Err(problem) => {
             let mut reason = problem.diagnostics();
             reason.truncate(Limits::MAX_REASON);
@@ -79,7 +91,10 @@ fn sandbox_state() -> Sandbox {
 pub fn run() {
     let sandbox = sandbox_state();
     let refused = matches!(sandbox, Sandbox::Refused { .. });
-    say(&FromHost::Hello { version: VERSION, sandbox });
+    say(&FromHost::Hello {
+        version: VERSION,
+        sandbox,
+    });
     if refused {
         // Load nothing; wait to be ended.
         let mut stdin = std::io::stdin().lock();
@@ -215,7 +230,9 @@ fn reveal(host: &Host, target: &Target) {
 
 /// A message from the untrusted page: read, limited, passed on.
 fn page_message(body: &str) {
-    let Some(event) = page::page_event(body) else { return };
+    let Some(event) = page::page_event(body) else {
+        return;
+    };
     let mut allowed = false;
     with_host(|host| {
         allowed = host.page_limit.take(Instant::now()).is_ok();
@@ -245,7 +262,12 @@ fn page_message(body: &str) {
 
 fn handle(message: ToHost) {
     with_host(|host| match message {
-        ToHost::Show { generation, html, theme, reveal: wanted } => show(host, generation, &html, theme, wanted),
+        ToHost::Show {
+            generation,
+            html,
+            theme,
+            reveal: wanted,
+        } => show(host, generation, &html, theme, wanted),
         ToHost::Reveal { target } => {
             if host.loaded {
                 reveal(host, &target);
@@ -253,7 +275,13 @@ fn handle(message: ToHost) {
                 host.pending = Some(target);
             }
         }
-        ToHost::Place { parent, x, y, width, height } => place(host, parent, x, y, width, height),
+        ToHost::Place {
+            parent,
+            x,
+            y,
+            width,
+            height,
+        } => place(host, parent, x, y, width, height),
         ToHost::Visible { shown } => {
             host.shown = shown;
             if shown {
@@ -304,7 +332,9 @@ fn show(host: &mut Host, generation: u64, html: &str, theme: Theme, wanted: Opti
 }
 
 fn page_background(theme: &Theme) -> wry::RGBA {
-    let hex = |i: usize| u8::from_str_radix(theme.background.get(i..i + 2).unwrap_or("00"), 16).unwrap_or(0);
+    let hex = |i: usize| {
+        u8::from_str_radix(theme.background.get(i..i + 2).unwrap_or("00"), 16).unwrap_or(0)
+    };
     (hex(1), hex(3), hex(5), 255)
 }
 
@@ -359,8 +389,14 @@ fn embed(host: &Host, xid: u64) -> Option<gtk::gdk::Window> {
 /// preview's window does not select key events, and they pass on to the
 /// workbench window that holds it.
 fn keys_to_workbench(host: &Host, workbench: bool) {
-    let Some(own) = host.window.window() else { return };
+    let Some(own) = host.window.window() else {
+        return;
+    };
     let keys = gtk::gdk::EventMask::KEY_PRESS_MASK | gtk::gdk::EventMask::KEY_RELEASE_MASK;
     let events = own.events();
-    own.set_events(if workbench { events - keys } else { events | keys });
+    own.set_events(if workbench {
+        events - keys
+    } else {
+        events | keys
+    });
 }

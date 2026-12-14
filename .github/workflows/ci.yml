@@ -60,6 +60,7 @@ jobs:
       dependencies: ${{ steps.plan.outputs.dependencies }}
       docs: ${{ steps.plan.outputs.docs }}
       web: ${{ steps.plan.outputs.web }}
+      preview_host: ${{ steps.plan.outputs.preview_host }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -716,6 +717,52 @@ jobs:
       - run: npm ci
       - run: npm run build
 
+  preview-host:
+    # The isolated preview host (NF-021, ADR 0044 section 5): its own Cargo
+    # package outside the workspace, so the workbench never links a
+    # browser engine. Built on the WebView candidate's patched Wry.
+    name: Preview host (Linux)
+    needs: plan
+    if: needs.plan.outputs.preview_host == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: apps/preview-host
+    steps:
+      - uses: actions/checkout@v4
+      - name: WebKitGTK, sandbox helpers and Xvfb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev xvfb bubblewrap xdg-dbus-proxy
+      - name: Install the toolchain pinned in rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/preview-host
+      - name: Format, lint and tests (sandbox preflight included)
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+      - name: The real host under Xvfb, as the unprivileged runner user
+        # Asserts the page's web process runs in its own PID, network,
+        # mount and user namespaces under seccomp, that the page's own
+        # script never runs, and that the host ends with its web
+        # processes when its input closes.
+        run: |
+          id
+          cargo build --locked
+          BIN="$PWD/target/debug/axiom-preview-host"
+          # Ubuntu 24.04 confines unprivileged user namespaces with
+          # AppArmor: the same profile the WebView job gives its binary.
+          if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ]; then
+            printf 'abi <abi/4.0>,\ninclude <tunables/global>\n\nprofile axiom-preview-host %s flags=(unconfined) {\n  userns,\n}\n' \
+              "$BIN" | sudo tee /etc/apparmor.d/axiom-preview-host
+            sudo apparmor_parser -r /etc/apparmor.d/axiom-preview-host
+          fi
+          xvfb-run -a -s "-screen 0 1280x900x24" cargo test --locked -- --ignored --nocapture
+
   web-candidate:
     # Phase 2.5 WebView candidate (ADR 0027): separate Cargo workspace and
     # npm package, tested against the real ide-core.
@@ -1041,7 +1088,7 @@ jobs:
 
   result:
     name: CI result
-    needs: [plan, unsafe-boundary, rust-linux, other-platforms, real-toolchains, dotnet-sdks, dependencies, docs, web-candidate, web-other-platforms]
+    needs: [plan, unsafe-boundary, rust-linux, other-platforms, real-toolchains, dotnet-sdks, dependencies, docs, web-candidate, web-other-platforms, preview-host]
     if: always()
     runs-on: ubuntu-slim
     timeout-minutes: 5
