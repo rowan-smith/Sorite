@@ -513,4 +513,4 @@ Same machine (4 CPUs, Xvfb for the window), same harness, release builds of 83eb
 
 ### CI {#modularisation-ci}
 
-To be recorded.
+Extended run [48922569458](https://github.com/rowan-smith/Sorite/actions/runs/48922569458) on f0982a0, with dev builds: **all jobs passed**. That covers Rust and the WebView candidate on Linux, macOS and Windows, real toolchains (including every `tests_real` slice and the Jest test debugged through js-debug), .NET SDK 10.0 and 11.0, documentation, licences and advisories, the unsafe boundary check, and the four WebView dev builds. The macOS fake language server timeout seen in the 026 run did not recur.
