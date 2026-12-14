@@ -92,8 +92,21 @@ impl SandboxProblem {
     }
 }
 
+/// Check the platform sandbox prerequisites before either WebKit host
+/// starts. This is a system security preflight, not workspace tool
+/// discovery; both hosts must use the same check and inherited PATH.
+#[cfg(target_os = "linux")]
+pub fn preflight_current(disabled: bool) -> Result<SandboxState, SandboxProblem> {
+    preflight(
+        Path::new(BWRAP),
+        std::env::var_os("PATH").as_deref(),
+        Path::new("/.flatpak-info"),
+        disabled,
+    )
+}
+
 /// Decide the sandbox state for this process. `bwrap` and `path` are
-/// parameters for tests; the app passes [`BWRAP`] and `$PATH`.
+/// parameters for tests; production hosts use `preflight_current`.
 pub fn preflight(
     bwrap: &Path,
     path: Option<&std::ffi::OsStr>,

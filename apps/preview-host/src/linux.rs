@@ -3,7 +3,6 @@
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::io::Write;
-use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -55,12 +54,7 @@ fn say(message: &FromHost) {
 }
 
 fn sandbox_state() -> Sandbox {
-    let state = sandbox::preflight(
-        Path::new(sandbox::BWRAP),
-        std::env::var_os("PATH").as_deref(),
-        Path::new("/.flatpak-info"),
-        std::env::var_os(sandbox::DISABLE_ENV).is_some(),
-    );
+    let state = sandbox::preflight_current(std::env::var_os(sandbox::DISABLE_ENV).is_some());
     match state {
         Ok(sandbox::SandboxState::On) => Sandbox::Enforced {
             how: "bubblewrap and seccomp for every web process".into(),
@@ -79,10 +73,11 @@ fn sandbox_state() -> Sandbox {
         },
         Err(problem) => {
             let mut reason = problem.diagnostics();
-            reason.truncate(Limits::MAX_REASON);
-            while !reason.is_char_boundary(reason.len()) {
-                reason.pop();
+            let mut end = reason.len().min(Limits::MAX_REASON);
+            while !reason.is_char_boundary(end) {
+                end -= 1;
             }
+            reason.truncate(end);
             Sandbox::Refused { reason }
         }
     }
