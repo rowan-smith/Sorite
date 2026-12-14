@@ -403,11 +403,18 @@ jobs:
         # Static graph read, then the tool's resolved graph on request,
         # compared; resolving must change no project file.
         if: ${{ !cancelled() }}
+        # Conan needs a default profile; vcpkg is the runner image's copy
+        # (VCPKG_INSTALLATION_ROOT).
         env:
           DEPENDENCIES_REAL_REQUIRED: "1"
           DOTNET_CLI_TELEMETRY_OPTOUT: "1"
           DOTNET_NOLOGO: "1"
-        run: cargo test --locked -p ide-core --test dependencies_real -- --ignored --test-threads=1
+        run: |
+          conan profile detect --exist-ok
+          export VCPKG_ROOT="$VCPKG_INSTALLATION_ROOT"
+          export PATH="$VCPKG_ROOT:$PATH"
+          vcpkg version
+          cargo test --locked -p ide-core --test dependencies_real -- --ignored --test-threads=1
       - name: Coverage against each ecosystem's coverage tool (Phase 3 027)
         # cargo llvm-cov, coverlet, coverage.py, JaCoCo through Maven and
         # Gradle, Jest and gcovr. A missing tool fails here instead of

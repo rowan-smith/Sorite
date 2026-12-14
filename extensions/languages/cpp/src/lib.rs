@@ -20,6 +20,7 @@ use std::sync::Arc;
 use ide_language_api::prelude::{LanguageProvider, ServerConfig};
 
 mod debug;
+mod dependencies;
 mod model;
 mod predict;
 mod providers;
@@ -57,6 +58,7 @@ pub fn providers() -> Vec<Arc<dyn LanguageProvider>> {
         Arc::new(tasks::CppTasks::new()),
         Arc::new(debug::NativeDebug::new()),
         Arc::new(predict::CppPrediction::new()),
+        Arc::new(dependencies::NativeDependencies::new()),
     ]
 }
 

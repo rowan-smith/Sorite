@@ -534,3 +534,85 @@ fn gradle_resolves_what_its_lockfiles_pin() {
     let (packages, _) = shape(&resolved);
     assert_eq!(packages, locked_packages);
 }
+
+fn native_slice(
+    fixture: &str,
+) -> (
+    std::sync::Arc<DependencyView>,
+    std::sync::Arc<DependencyView>,
+) {
+    let f = Fixture::copy(
+        fixture,
+        &repo("extensions/languages/cpp/tests/fixtures/dependencies").join(fixture),
+    );
+    let before = files(&f.root);
+    let mut ide = f.open();
+    let project = project(&ide, &f.root, "");
+    let declared = read(&mut ide, &project);
+    assert_eq!(resolve(&mut ide, &project, 600), ResolveState::Done);
+    let resolved = ide.dependency_graph(&project).unwrap();
+    assert_eq!(resolved.graph.facts, Facts::Resolved);
+    assert!(
+        resolved.graph.missing.is_empty(),
+        "{:?}",
+        resolved.graph.missing
+    );
+    assert_eq!(files(&f.root), before, "resolving changed no file");
+    (declared, resolved)
+}
+
+/// `name` of each package the project itself depends on, with the kind.
+fn own(view: &DependencyView, optional: bool) -> BTreeSet<String> {
+    let g = &view.graph;
+    g.edges
+        .iter()
+        .filter(|e| g.packages[e.from].origin == ide_core::dependencies::Origin::Member)
+        .filter(|e| {
+            !e.indirect && (optional || e.kind != ide_core::dependencies::DependencyKind::Optional)
+        })
+        .map(|e| format!("{} {:?}", g.packages[e.to].name, e.kind))
+        .collect()
+}
+
+#[test]
+#[ignore = "needs Conan 2 with a default profile and Conan Center"]
+fn conan_graph_info_resolves_what_conan_lock_pins() {
+    if !have("conan", &["profile", "path", "default"]) {
+        return;
+    }
+    let (locked, resolved) = native_slice("conan");
+    assert_eq!(locked.graph.facts, Facts::Locked);
+    let resolved_edges = direct(&resolved);
+    for edge in direct(&locked) {
+        assert!(
+            resolved_edges.contains(&edge),
+            "{edge} not in {resolved_edges:?}"
+        );
+    }
+    let (locked_packages, _) = shape(&locked);
+    let (packages, _) = shape(&resolved);
+    assert_eq!(packages, locked_packages);
+    // The edge the lockfile cannot record, from Conan's graph.
+    assert!(
+        direct(&resolved).contains("spdlog@1.14.1 -> fmt@10.2.1 Normal"),
+        "{:?}",
+        direct(&resolved)
+    );
+}
+
+#[test]
+#[ignore = "needs vcpkg (VCPKG_ROOT) and its registry"]
+fn vcpkg_depend_info_resolves_what_vcpkg_json_declares() {
+    if !have("vcpkg", &["version"]) {
+        return;
+    }
+    let (declared, resolved) = native_slice("vcpkg");
+    assert_eq!(declared.graph.facts, Facts::Declared);
+    // The feature is not asked for, so its gtest is not resolved.
+    assert_eq!(own(&resolved, true), own(&declared, false));
+    assert!(
+        reach(&resolved).iter().any(|p| p.contains(" reaches fmt@")),
+        "{:?}",
+        reach(&resolved)
+    );
+}
