@@ -253,12 +253,14 @@ impl WorkbenchLayout {
 }
 
 /// A view or activity id: short, ASCII letters, digits and `-` or `.`.
+/// A view id a layout may name: the built-in ids and every id the
+/// presentation registry accepts from extensions (`acme.views/items`).
 fn view_id(id: &str) -> bool {
     !id.is_empty()
-        && id.len() <= 32
+        && id.len() <= 96
         && id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-._/".contains(&b))
 }
 
 impl WorkbenchState {
@@ -1045,6 +1047,42 @@ pub(crate) fn write_config_file(path: &Path, text: &str) -> Result<(), ConfigErr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn layouts_keep_contributed_view_ids() {
+        // NF-R19: extension views are namespaced (`acme.views/items`); a
+        // layout that shows or moves one keeps it.
+        let id = "acme.views/items_list";
+        let mut layout = WorkbenchLayout {
+            activity: id.into(),
+            right_activity: id.into(),
+            panel_activity: id.into(),
+            ..WorkbenchLayout::default()
+        };
+        layout.docks.insert(id.into(), "right".into());
+        layout.order.push(id.into());
+        layout.bar.insert(id.into(), true);
+        let kept = layout.clone().clamped();
+        assert_eq!(kept.activity, id);
+        assert_eq!(kept.right_activity, id);
+        assert_eq!(kept.panel_activity, id);
+        assert_eq!(kept.docks.get(id).map(String::as_str), Some("right"));
+        assert_eq!(kept.order, [id]);
+        assert_eq!(kept.bar.get(id), Some(&true));
+
+        // Still refused: other characters and overlong ids.
+        let defaults = WorkbenchLayout::default();
+        for bad in ["a b", "x\ny", "café", &"v".repeat(97), ""] {
+            let mut layout = WorkbenchLayout {
+                activity: bad.to_owned(),
+                ..WorkbenchLayout::default()
+            };
+            layout.docks.insert(bad.to_owned(), "left".into());
+            let clamped = layout.clamped();
+            assert_eq!(clamped.activity, defaults.activity, "{bad:?}");
+            assert!(clamped.docks.is_empty(), "{bad:?}");
+        }
+    }
 
     #[test]
     fn native_settings_default_parse_and_refuse_unknown_keys() {
