@@ -183,7 +183,10 @@ fn files(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
         for entry in fs::read_dir(&dir).unwrap() {
             let path = entry.unwrap().path();
             if path.is_dir() {
-                if path.file_name().is_some_and(|n| n != "target") {
+                if path
+                    .file_name()
+                    .is_some_and(|n| n != "target" && n != "node_modules")
+                {
                     stack.push(path);
                 }
             } else {
@@ -239,4 +242,72 @@ fn cargo_metadata_resolves_what_the_lockfile_pins() {
     };
     assert!(why.contains("lock"), "{why}");
     assert_eq!(fs::read(f.root.join("Cargo.lock")).unwrap(), lock);
+}
+
+/// Install with `install` (the lockfile frozen), then compare the locked
+/// graph with what the package manager lists.
+fn node_slice(fixture: &str, program: &str, install: &[&str]) {
+    if !have(program, &["--version"]) {
+        return;
+    }
+    let f = Fixture::copy(
+        fixture,
+        &repo("extensions/languages/javascript/tests/fixtures/dependencies").join(fixture),
+    );
+    run(program, install, &f.root);
+    let before = files(&f.root);
+    let mut ide = f.open();
+    let project = project(&ide, &f.root, "");
+    let locked = read(&mut ide, &project);
+    assert_eq!(locked.graph.facts, Facts::Locked);
+    assert_eq!(resolve(&mut ide, &project, 180), ResolveState::Done);
+    let resolved = ide.dependency_graph(&project).unwrap();
+    assert_eq!(resolved.graph.facts, Facts::Resolved);
+    assert_eq!(
+        shape(&locked),
+        shape(&resolved),
+        "{fixture}: {:?}",
+        resolved.graph.notes
+    );
+    assert!(
+        shape(&resolved)
+            .1
+            .contains("shop@1.0.0 -> is-odd@3.0.1 Dev")
+    );
+    assert_eq!(files(&f.root), before, "listing changed no file");
+}
+
+#[test]
+#[ignore = "needs npm and the registry"]
+fn npm_ls_lists_what_the_lockfile_pins() {
+    node_slice(
+        "npm",
+        "npm",
+        &["ci", "--ignore-scripts", "--no-audit", "--no-fund"],
+    );
+}
+
+#[test]
+#[ignore = "needs pnpm and the registry"]
+fn pnpm_list_lists_what_the_lockfile_pins() {
+    node_slice(
+        "pnpm",
+        "pnpm",
+        &["install", "--frozen-lockfile", "--ignore-scripts"],
+    );
+}
+
+#[test]
+#[ignore = "needs Yarn 1 and the registry"]
+fn yarn_list_lists_what_the_lockfile_pins() {
+    node_slice(
+        "yarn",
+        "yarn",
+        &[
+            "install",
+            "--frozen-lockfile",
+            "--ignore-scripts",
+            "--no-progress",
+        ],
+    );
 }
