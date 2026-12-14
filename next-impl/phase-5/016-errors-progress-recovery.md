@@ -80,3 +80,7 @@ Notification, progress and error surfaces; recovery flows from P4-040.
 ## Amendment 2026-12-11: unified UI integration
 
 Requested by the owner on 2026-12-11. The rules for every package (unified-ui.md#rules) apply. Phase 5 is now the **polish phase** of the unified UI. The reference is /docs/docs/roadmap/unified-ui.md and the prototype, which replace the Architect values in this file (colours, sizes, rail contents, settings grouping); the frontend is the native workbench (ADR 0044), so WebView-specific wording here (React, CSS, Vitest, bundle size) reads as its native equivalent. Start from the inventory in unified-ui-validation.md: verify what earlier packages delivered, finish what is missing, polish, and never rebuild a complete area; if nothing remains, record the evidence and close. Delivered earlier: the notification service and centre, shared progress and shared loading, empty, error and unavailable states (UI-003, UI-006). Remaining here: review of every failure and long operation for clarity, cancellation and recovery.
+
+## Amendment 2026-12-12: unified agentic workbench (ADRs 0080, 0081, 0082)
+
+Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-workbench.md#owner-decision-2026-12-12, queue /next-impl/agentic-workbench/). Conversation and agent progress, failure and recovery messages follow the shared feedback patterns (step progress, notification centre).

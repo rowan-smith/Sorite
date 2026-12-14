@@ -88,3 +88,7 @@ Approved by the owner with ADR 0063. Phase 3 018 raised the number of tasks that
 ## Amendment 2026-12-11: debug sessions (ADR 0066)
 
 Approved by the owner at the Phase 3 019 checkpoint. Four live debug sessions at once (`MAX_LIVE_SESSIONS`, child sessions included) is provisional. Review it together with task concurrency (the four-task limit above), language-service resource use and the shared resource governance of this package, as a governed budget rather than a constant.
+
+## Amendment 2026-12-12: unified agentic workbench (ADRs 0080, 0081, 0082)
+
+Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-workbench.md#owner-decision-2026-12-12, queue /next-impl/agentic-workbench/). Agent-owned process trees, the conversation store and the AI run set are governed resources with stated bounds; Sorite AI disabled must leave no AI thread, timer, cache or process.

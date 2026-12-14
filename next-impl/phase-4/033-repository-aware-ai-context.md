@@ -104,3 +104,7 @@ A real adapter still needs its own ADR and the owner's separate approval; no ext
 ## Amendment 2026-12-12: agentic operation (ADRs 0076, 0077)
 
 Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-operation.md, queue /next-impl/agentic/). This package runs after AG-012. Native tools added here are capability entries reachable inside an agent session only through its charter, with caller, charter, ownership and generation propagated through nested calls; no tool may become a path around a charter (amendment 3). Index-backed context is read-only and keeps existing sharing and sensitivity rules.
+
+## Amendment 2026-12-12: unified agentic workbench (ADRs 0080, 0081, 0082)
+
+Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-workbench.md#owner-decision-2026-12-12, queue /next-impl/agentic-workbench/). Context sources and agent tools are invoked from conversations (conversation tab and its runs) as well as today's entry points, through the same registries; references to symbols, graphs and inspections are typed records the core resolves (AW-008, AW-011). Shared context is labelled with the provenance taxonomy of the agentic workbench specification (section 9).

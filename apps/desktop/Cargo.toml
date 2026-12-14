@@ -45,6 +45,11 @@ arboard = { version = "3.7", default-features = false }
 [target.'cfg(target_os = "macos")'.dependencies]
 muda = { version = "0.22.2", default-features = false }
 
+# Windows CI and remote desktops can lack an OpenGL 2 driver.
+# Reuse eframe's wgpu backend on Windows; other targets retain glow.
+[target.'cfg(windows)'.dependencies]
+eframe = { workspace = true, features = ["wgpu"] }
+
 [dev-dependencies]
 egui_kittest.workspace = true
 # The synthetic execution target (PF-006A) for the shell's slow and

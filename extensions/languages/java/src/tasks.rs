@@ -105,6 +105,13 @@ impl LanguageProvider for JavaTasks {
     ) -> Result<ide_language_api::testing::TestDebug, ProviderError> {
         crate::testing::debug_plan(project, selection)
     }
+    fn coverage(
+        &self,
+        project: &ProjectDescriptor,
+        folder: &std::path::Path,
+    ) -> Result<ide_language_api::testing::CoverageSetup, ProviderError> {
+        crate::testing::coverage(project, folder)
+    }
     fn task_home_variables(&self) -> &[(&'static str, &'static str)] {
         &[("JAVA_HOME", "java")]
     }

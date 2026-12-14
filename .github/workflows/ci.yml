@@ -23,7 +23,7 @@ on:
         type: boolean
         default: false
       dev_builds:
-        description: Also build experimental, unsigned WebView archives for Linux, Windows and macOS
+        description: Also build experimental, unsigned WebView and native archives for Linux, Windows and macOS
         type: boolean
         default: false
 
@@ -908,7 +908,7 @@ jobs:
   web-dev-builds:
     # Experimental, unsigned builds of the WebView workbench for testing on
     # real hardware. Built after every push whose CI result passed and that
-    # touched the WebView app, and in a manual run with dev_builds ticked
+    # affected either desktop frontend, and in a manual run with dev_builds ticked
     # (after its CI result passes too). The archives are this run's
     # artifacts (14 days): no release, no tag, no signing credentials, not
     # part of CI result. See docs/docs/development/web-dev-builds.md.
@@ -916,7 +916,7 @@ jobs:
     needs: [plan, result]
     if: >-
       always() && needs.result.result == 'success' &&
-      ((github.event_name == 'push' && needs.plan.outputs.web == 'true') ||
+      ((github.event_name == 'push' && (needs.plan.outputs.web == 'true' || contains(format(' {0} ', needs.plan.outputs.packages), ' axiom-desktop '))) ||
        (github.event_name == 'workflow_dispatch' && inputs.dev_builds))
     strategy:
       fail-fast: false
@@ -1009,14 +1009,14 @@ jobs:
   native-dev-builds:
     # Experimental, unsigned builds of the native workbench (ADR 0044),
     # beside the WebView builds and on the same rules: after a push whose
-    # CI result passed and that touched the native app, or in a manual run
+    # CI result passed and that affected either desktop frontend, or in a manual run
     # with dev_builds ticked. Run artifacts only (14 days): no release, no
     # tag, no signing. See docs/docs/development/native-benchmarks.md.
     name: Native dev build (${{ matrix.target }})
     needs: [plan, result]
     if: >-
       always() && needs.result.result == 'success' &&
-      ((github.event_name == 'push' && contains(format(' {0} ', needs.plan.outputs.packages), ' axiom-desktop ')) ||
+      ((github.event_name == 'push' && (needs.plan.outputs.web == 'true' || contains(format(' {0} ', needs.plan.outputs.packages), ' axiom-desktop '))) ||
        (github.event_name == 'workflow_dispatch' && inputs.dev_builds))
     strategy:
       fail-fast: false

@@ -25,6 +25,7 @@ members = [
     "extensions/version-control/git",
     "crates/ide-artifacts",
     "crates/ide-artifacts-native",
+    "crates/ide-coverage",
     "extensions/editor/rainbow",
     "crates/ide-schemas",
     "crates/ide-toolchains",
@@ -56,6 +57,7 @@ default-members = [
     "extensions/version-control/git",
     "crates/ide-artifacts",
     "crates/ide-artifacts-native",
+    "crates/ide-coverage",
     "extensions/editor/rainbow",
     "crates/ide-schemas",
     "crates/ide-toolchains",
@@ -99,6 +101,7 @@ ide-vcs = { path = "crates/ide-vcs" }
 ide-vcs-git = { path = "extensions/version-control/git" }
 ide-artifacts = { path = "crates/ide-artifacts" }
 ide-artifacts-native = { path = "crates/ide-artifacts-native" }
+ide-coverage = { path = "crates/ide-coverage" }
 ide-editor-decorations = { path = "extensions/editor/rainbow" }
 ide-schemas = { path = "crates/ide-schemas" }
 ide-toolchains = { path = "crates/ide-toolchains" }

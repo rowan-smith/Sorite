@@ -86,3 +86,7 @@ ide-core layout persistence, recovery records, lifecycle docs (architecture/life
 ## Amendment 2026-12-11: unified UI integration
 
 Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. User-interface parts are built natively on the unified shell. **Place: shell persistence (U4).** Restoration includes the unified layout: tool-window sizes and visibility, selected views, dock tab, editor groups and focus.
+
+## Amendment 2026-12-12: unified agentic workbench (ADRs 0080, 0081, 0082)
+
+Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-workbench.md#owner-decision-2026-12-12, queue /next-impl/agentic-workbench/). Session restore includes editor groups and tabs, and for contributed tab types (ADR 0080 decision 3) stores `(type, instance, restore token ≤ 512 bytes)`. Restoration creates inert placeholders only: nothing is activated, loaded or contacted until a placeholder is first shown, and then only its owning service resolves it. Placeholders of disabled extensions say so and stay inert (at most 16 per window). Depends additionally on AW-002. Tests: restoring 20 conversation tabs causes no extension activation, no provider contact and no network.

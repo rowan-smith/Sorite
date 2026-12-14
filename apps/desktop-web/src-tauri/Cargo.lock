@@ -1724,6 +1724,7 @@ dependencies = [
  "ide-artifacts",
  "ide-artifacts-native",
  "ide-contracts",
+ "ide-coverage",
  "ide-debug",
  "ide-editor-decorations",
  "ide-extensions",
@@ -1746,6 +1747,13 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "toml",
+]
+
+[[package]]
+name = "ide-coverage"
+version = "0.1.0"
+dependencies = [
+ "roxmltree",
 ]
 
 [[package]]

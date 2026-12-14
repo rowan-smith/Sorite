@@ -571,6 +571,10 @@ impl Ide {
         self.toolchains_paths_changed(&changed);
         self.requirements_paths_changed(&changed);
         self.run_configs_paths_changed(&changed, rescan);
+        for path in &changed {
+            self.coverage_file_changed(path);
+        }
+        self.continuous_paths_changed(&changed);
         if rules {
             for root in &mut self.roots {
                 root.tree.remark_ignored();

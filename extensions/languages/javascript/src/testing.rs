@@ -421,10 +421,19 @@ pub(crate) fn plan(
     project: &ProjectDescriptor,
     request: &TestRequest,
 ) -> Result<TaskPlan, ProviderError> {
-    let TestRequest::Run(selection) = request else {
-        return Err(ProviderError::Invalid(
-            "JavaScript test listing comes from the source".into(),
-        ));
+    let (selection, coverage) = match request {
+        TestRequest::Run(selection) => (selection, None),
+        TestRequest::Coverage { selection, folder } => (selection, Some(folder)),
+        TestRequest::CoverageReport { .. } => {
+            return Err(ProviderError::Invalid(
+                "JavaScript coverage is one step: the runner reports it".into(),
+            ));
+        }
+        TestRequest::List => {
+            return Err(ProviderError::Invalid(
+                "JavaScript test listing comes from the source".into(),
+            ));
+        }
     };
     let (rel, runner, files, pattern) = selection_plan(project, selection)?;
     let dir = if rel == "." {
@@ -436,6 +445,25 @@ pub(crate) fn plan(
     let report = crate::tasks::report_path("tests");
     let mut args = vec![script.to_string_lossy().into_owned()];
     args.extend(runner_args(runner, &report, &files, pattern.as_deref()));
+    if let Some(folder) = coverage {
+        // The runner's own coverage (Istanbul for Jest, V8 for Vitest),
+        // as LCOV in the host's folder; Jest's `--` starts path patterns.
+        let folder = folder.to_string_lossy();
+        let flags = match runner {
+            "vitest" => vec![
+                "--coverage.enabled=true".to_owned(),
+                "--coverage.reporter=lcovonly".to_owned(),
+                format!("--coverage.reportsDirectory={folder}"),
+            ],
+            _ => vec![
+                "--coverage".to_owned(),
+                "--coverageReporters=lcovonly".to_owned(),
+                format!("--coverageDirectory={folder}"),
+            ],
+        };
+        let at = args.iter().position(|a| a == "--").unwrap_or(args.len());
+        args.splice(at..at, flags);
+    }
     let mut inner = JsParser::new(project.root.clone());
     inner.cwd = dir.clone();
     Ok(TaskPlan {
@@ -451,6 +479,15 @@ pub(crate) fn plan(
             report: Some(report),
         }),
     })
+}
+
+/// A coverage run: the runner writes `lcov.info` in the host's folder.
+pub(crate) fn coverage(folder: &std::path::Path) -> ide_language_api::testing::CoverageSetup {
+    ide_language_api::testing::CoverageSetup {
+        reports: vec![folder.join("lcov.info")],
+        requires: "Jest (coverage built in) or Vitest with @vitest/coverage-v8 installed".into(),
+        ..Default::default()
+    }
 }
 
 /// Debugging launches the runner's script under Node in one process.

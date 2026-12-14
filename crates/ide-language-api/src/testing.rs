@@ -144,6 +144,48 @@ pub enum TestRequest {
     /// Run the selection; the parser reports
     /// [`crate::task::ParsedItem::Test`] with ids as names.
     Run(TestSelection),
+    /// Run the selection with the ecosystem's coverage tool (contract
+    /// 3.4), reporting results as [`TestRequest::Run`] does. `folder` is
+    /// the host's empty, private folder for this run: the tool writes its
+    /// data and reports there where it can (see [`CoverageSetup`]).
+    Coverage {
+        selection: TestSelection,
+        folder: PathBuf,
+    },
+    /// Turn the data a coverage run left in `folder` into a report, when
+    /// [`CoverageSetup::report_step`] asks for it. Runs after the tests,
+    /// whatever their outcome; its parser reports nothing the host needs.
+    CoverageReport { folder: PathBuf },
+}
+
+/// Most files a provider asks the host to write for a coverage run.
+pub const MAX_COVERAGE_FILES: usize = 4;
+/// Largest such file, in bytes.
+pub const MAX_COVERAGE_FILE: usize = 64 * 1024;
+/// Most report locations a provider names.
+pub const MAX_COVERAGE_REPORTS: usize = 16;
+
+/// How a project's coverage run is set up (contract 3.4), as
+/// [`crate::provider::LanguageProvider::coverage`] describes it for the
+/// host's run folder. The provider uses the ecosystem's own coverage tool;
+/// the host reads the standard report it leaves (LCOV, Cobertura XML or
+/// JaCoCo XML), so no language knowledge enters the host.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CoverageSetup {
+    /// Files the host writes into the run folder before the run, by plain
+    /// file name (a build tool's init script). At most
+    /// [`MAX_COVERAGE_FILES`], each at most [`MAX_COVERAGE_FILE`] bytes.
+    pub files: Vec<(String, String)>,
+    /// Where the reports appear, absolute: a file, or a folder searched a
+    /// few levels deep for report files. Only files written after the run
+    /// started count, so an old report is never shown as new. At most
+    /// [`MAX_COVERAGE_REPORTS`].
+    pub reports: Vec<PathBuf>,
+    /// The host runs [`TestRequest::CoverageReport`] after the tests.
+    pub report_step: bool,
+    /// What must be installed for coverage to work, shown when no report
+    /// appears (`cargo-llvm-cov and the llvm-tools component`).
+    pub requires: String,
 }
 
 /// How the tests of a selection are debugged.

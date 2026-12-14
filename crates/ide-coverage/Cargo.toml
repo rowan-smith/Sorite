@@ -1,0 +1,16 @@
+[package]
+name = "ide-coverage"
+description = "Code coverage reports in the standard formats (LCOV, Cobertura XML, JaCoCo XML): bounded readers and one shared model. UI-free; never runs anything."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Cobertura and JaCoCo reports are XML; already used for JUnit reports.
+roxmltree.workspace = true
+
+[lints]
+workspace = true

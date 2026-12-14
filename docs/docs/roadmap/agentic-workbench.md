@@ -5,9 +5,9 @@ sidebar_label: Agentic workbench plan
 
 # Unified agentic workbench: plan
 
-:::caution[Status: proposed 2026-12-12, awaiting the owner's review]
+:::caution[Status: approved 2026-12-12, not implemented]
 
-Requested by the owner on 2026-12-12 ("Proposal: Unified Agentic Workbench"). This is planning only: no feature implementation, no change to accepted access policies, no extension runtime, no frontend architecture change and no change to running queues. Amendments to existing packages are **proposed** in section 6 and are applied only after approval.
+Requested by the owner on 2026-12-12 ("Proposal: Unified Agentic Workbench") and **approved the same day as recommended**, decisions D1 to D11 included ([owner decision](#owner-decision-2026-12-12)). ADRs 0080 to 0082 are accepted in principle, with formal acceptance at AW-010. Nothing is implemented; the queue starts at its Phase 4 placement. No change to accepted access policies, no extension runtime, no frontend architecture change and no change to running queues. The amendments of section 6 are applied.
 
 :::
 
@@ -15,9 +15,9 @@ Requested by the owner on 2026-12-12 ("Proposal: Unified Agentic Workbench"). Th
 |---|---|
 | [Specification](../architecture/platform/agentic-workbench.md) | Entities, lifecycles, views, contribution mechanisms, extension boundary, capability integration, provenance, performance |
 | [Security and performance assessment](./agentic-workbench-assessment.md) | Threats W1 to W14, mandatory tests, performance risks and the measurement plan |
-| [ADR 0080](../adr/0080-workbench-tab-types-and-generic-surface-contributions.md) (proposed) | Workspace tab types, lazy restoration, subject contexts, view badges, structured progress |
-| [ADR 0081](../adr/0081-conversations-agent-runs-and-execution-authority.md) (proposed) | Conversations, agent runs and execution authority |
-| [ADR 0082](../adr/0082-sorite-ai-bundled-extension.md) (proposed) | Sorite AI as a bundled first-party extension |
+| [ADR 0080](../adr/0080-workbench-tab-types-and-generic-surface-contributions.md) (accepted in principle) | Workspace tab types, lazy restoration, subject contexts, view badges, structured progress |
+| [ADR 0081](../adr/0081-conversations-agent-runs-and-execution-authority.md) (accepted in principle) | Conversations, agent runs and execution authority |
+| [ADR 0082](../adr/0082-sorite-ai-bundled-extension.md) (accepted in principle) | Sorite AI as a bundled first-party extension |
 | `/next-impl/agentic-workbench/` | Packages AW-001 to AW-014 |
 
 ## 1. Summary and recommendation
@@ -136,7 +136,7 @@ flowchart LR
 | AW-013 Performance and resource validation | AW-011, AW-012; EM-011 |
 | AW-014 Final checkpoint | AW-013; AG-019 |
 
-## 6. Proposed amendments to existing packages (applied only on approval)
+## 6. Amendments to existing packages (applied 2026-12-12)
 
 | Package | Proposed amendment |
 |---|---|
@@ -158,7 +158,7 @@ flowchart LR
 | Risk | Mitigation |
 |---|---|
 | Confusing "Sessions" (conversations) with ADR 0076 "agent sessions" | Interface terms of spec section 3; D2 |
-| Conversation persistence stores sensitive text | Private per-user storage, retention, delete and export controls; D5 keeps today's opt-in until the owner decides |
+| Conversation persistence stores sensitive text | Private per-user storage, retention, delete and export controls; one-click off switch (D5) |
 | Concurrent runs conflict or exhaust resources | Limits, one state-changing run per root, stale proposals, aggregate budgets |
 | Generic mechanisms grow into a UI framework | ADR 0080 limited to four mechanisms, each with a non-AI consumer test; no layout engine |
 | NF-020 rework | Its components, transcript and confirmations are reused; only its container changes (D3) |
@@ -184,3 +184,23 @@ flowchart LR
 ## 9. What this plan does not do
 
 No implementation, no change to the access rule or to ADR 0076/0077 gates, no change to 036, NF-020, NF-022 or any running queue, no executable extension runtime, no external agent protocol, no remote targets, no change to ADR 0044 or to the frozen WebView workbench.
+
+## Owner decision (2026-12-12)
+
+The owner approved the plan **as recommended** (decision card, 2026-12-12 04:10 UTC):
+
+| # | Decision |
+|---|---|
+| D1 | Placement option A: Phase 4, interleaved with the AG queue (section 4); no change to Phase 3, 036, NF-020 or NF-022 |
+| D2 | The left window is titled **Sessions**; its items are conversations; ADR 0076 records are shown as authorisations |
+| D3 | NF-020's AI Assistant view is replaced at AW-009: chat moves to conversation tabs, the agent tab becomes the Agents window; NF-020 components are reused |
+| D4 | ADRs 0080, 0081 and 0082 accepted in principle; formal acceptance at AW-010 |
+| D5 | **Conversations are persisted by default** in private local per-user storage, with a one-click off switch, per-conversation delete and export, and retention of archived conversations for 90 days after their last activity. This replaces today's opt-in `[ai] keep_history` default for the new conversation store (AW-005); the setting remains the off switch |
+| D6 | 2 live agent runs per workspace, 4 in total, 1 delegated child per run, one state-changing run per root |
+| D7 | Worktree isolation evaluated in AW-012 only; implementation needs a separate approval |
+| D8 | Delegated child runs only on the person's request or a plan step needing isolation; no automatic multi-agent planner in Phase 4 |
+| D9 | Existing tab kinds migrate to contributed types only when their package is next touched |
+| D10 | Sorite AI code stays compiled in under `crates/`; revisited at P4-035 |
+| D11 | Layout presets optional, in Phase 5 (P5-005) |
+
+Recorded in ADRs 0080 to 0082, the specification, the queue README and the amended packages of section 6 (AG-003, AG-005, AG-010, EM-011, NF-022 note, P4-010, P4-033, P4-034, P4-035, P4-040, P4-041, P4H-007, P4H-009, P4H-010, P4H-017, P5-005, P5-016, P5-017, P5-018), and in the Phase 4 order.

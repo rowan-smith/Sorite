@@ -1046,6 +1046,13 @@ impl LanguageProvider for DotnetTasks {
     ) -> Result<ide_language_api::testing::TestDebug, ProviderError> {
         crate::testing::debug_plan(project, selection)
     }
+    fn coverage(
+        &self,
+        _project: &ProjectDescriptor,
+        folder: &std::path::Path,
+    ) -> Result<ide_language_api::testing::CoverageSetup, ProviderError> {
+        Ok(crate::testing::coverage(folder))
+    }
     fn tasks(&self, project: &ProjectDescriptor) -> Result<Vec<TaskDescriptor>, ProviderError> {
         let task = |id: String, label: String, target: Option<String>, action| TaskDescriptor {
             id,

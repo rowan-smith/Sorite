@@ -626,6 +626,17 @@ fn builtin_entries() -> Vec<Presentation> {
         tooltip: None,
         origin: Origin::BuiltIn,
     }));
+    // Continuous testing (Phase 3 027, P2): shown only while it is on and
+    // running or waiting; clicking pauses or resumes it.
+    all.push(Presentation::StatusItem(StatusItemDescriptor {
+        id: "sorite.status.tests".into(),
+        side: Side::Left,
+        priority: 50,
+        command: Some(crate::commands::ids::TEST_PAUSE_CONTINUOUS.into()),
+        text: StatusText::BuiltIn,
+        tooltip: None,
+        origin: Origin::BuiltIn,
+    }));
     for (i, id) in [
         "sorite.status.caret",
         "sorite.status.language",

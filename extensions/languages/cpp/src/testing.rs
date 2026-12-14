@@ -319,6 +319,25 @@ pub(crate) fn plan(
     request: &TestRequest,
 ) -> Result<TaskPlan, ProviderError> {
     let build = build_folder(project)?;
+    if let TestRequest::CoverageReport { folder } = request {
+        // gcovr reads the counters the instrumented tests left next to
+        // the objects and writes Cobertura XML.
+        return Ok(TaskPlan {
+            invocation: Invocation {
+                program: PathBuf::from("gcovr"),
+                args: vec![
+                    "--root".to_owned(),
+                    project.root.to_string_lossy().into_owned(),
+                    "--cobertura".to_owned(),
+                    folder.join(COVERAGE_REPORT).to_string_lossy().into_owned(),
+                    build.to_string_lossy().into_owned(),
+                ],
+                cwd: project.root.clone(),
+                env: Default::default(),
+            },
+            parser: Box::new(RawOutput),
+        });
+    }
     let mut args = vec![
         "--test-dir".to_owned(),
         build.to_string_lossy().into_owned(),
@@ -330,7 +349,10 @@ pub(crate) fn plan(
     let listing = matches!(request, TestRequest::List);
     match request {
         TestRequest::List => args.push("--show-only=json-v1".to_owned()),
-        TestRequest::Run(selection) => {
+        TestRequest::CoverageReport { .. } => {
+            return Err(ProviderError::Invalid("answered above".into()));
+        }
+        TestRequest::Run(selection) | TestRequest::Coverage { selection, .. } => {
             let report = report_path("ctest");
             inner.report = Some(ctest_report(report.clone()));
             args.extend([
@@ -356,6 +378,25 @@ pub(crate) fn plan(
             stdout: String::new(),
             cut: false,
         }),
+    })
+}
+
+/// gcovr's report in the host's folder.
+const COVERAGE_REPORT: &str = "coverage.cobertura.xml";
+
+/// A coverage run: CTest runs the instrumented tests, then gcovr reports.
+/// The Debug build must be configured with coverage flags; Sorite does not
+/// change the project's build.
+pub(crate) fn coverage(
+    project: &ProjectDescriptor,
+    folder: &std::path::Path,
+) -> Result<ide_language_api::testing::CoverageSetup, ProviderError> {
+    build_folder(project)?;
+    Ok(ide_language_api::testing::CoverageSetup {
+        reports: vec![folder.join(COVERAGE_REPORT)],
+        report_step: true,
+        requires: "gcovr (`python -m pip install gcovr`) and a Debug build configured with coverage flags (for example `-DCMAKE_C_FLAGS=--coverage -DCMAKE_CXX_FLAGS=--coverage`)".into(),
+        ..Default::default()
     })
 }
 

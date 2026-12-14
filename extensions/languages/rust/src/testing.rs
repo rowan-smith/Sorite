@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use ide_language_api::prelude::*;
-use ide_language_api::testing::{CodeSyntax, TestFile, TestRef, code_only};
+use ide_language_api::testing::{CodeSyntax, CoverageSetup, TestFile, TestRef, code_only};
 use serde_json::Value;
 
 const RUST: CodeSyntax = CodeSyntax {
@@ -307,6 +307,19 @@ fn split_id(id: &str) -> Option<(&str, &str)> {
     Some((root, name))
 }
 
+/// The LCOV report `cargo llvm-cov` writes in the run folder.
+pub(crate) const COVERAGE_REPORT: &str = "lcov.info";
+
+/// A coverage run: `cargo llvm-cov` (the ecosystem's coverage tool, built
+/// on rustc's own instrumentation) writes LCOV in the host's folder.
+pub(crate) fn coverage(folder: &Path) -> CoverageSetup {
+    CoverageSetup {
+        reports: vec![folder.join(COVERAGE_REPORT)],
+        requires: "cargo-llvm-cov (`cargo install cargo-llvm-cov`) and the llvm-tools component (`rustup component add llvm-tools`)".into(),
+        ..Default::default()
+    }
+}
+
 /// Cargo arguments to list or run tests. Everything named comes from an
 /// id and is checked; nothing becomes an option.
 pub(crate) fn args(
@@ -314,6 +327,26 @@ pub(crate) fn args(
     request: &TestRequest,
 ) -> Result<Vec<String>, ProviderError> {
     let invalid = || ProviderError::Invalid("not a test of this project".into());
+    if let TestRequest::Coverage { selection, folder } = request {
+        // `cargo llvm-cov` takes `cargo test`'s arguments; it has no JSON
+        // messages, and the test output is the same.
+        let run = args(project, &TestRequest::Run(selection.clone()))?;
+        let mut out = vec![
+            "llvm-cov".to_owned(),
+            "--lcov".to_owned(),
+            "--output-path".to_owned(),
+            folder.join(COVERAGE_REPORT).to_string_lossy().into_owned(),
+        ];
+        let split = run.iter().position(|a| a == "--").unwrap_or(run.len());
+        out.extend(
+            run[1..split]
+                .iter()
+                .filter(|a| *a != "--message-format=json")
+                .cloned(),
+        );
+        out.extend(run[split..].iter().cloned());
+        return Ok(out);
+    }
     let all = || {
         vec![
             "test".to_owned(),
@@ -328,6 +361,11 @@ pub(crate) fn args(
     let (mut args, filters, exact) = match request {
         TestRequest::List => (all(), Vec::new(), false),
         TestRequest::Run(TestSelection::All) => (all(), Vec::new(), false),
+        TestRequest::Coverage { .. } | TestRequest::CoverageReport { .. } => {
+            return Err(ProviderError::Invalid(
+                "Rust coverage is one step: `cargo llvm-cov`".into(),
+            ));
+        }
         TestRequest::Run(TestSelection::Items(refs)) => {
             let mut by_package: BTreeMap<String, BTreeSet<Vec<String>>> = BTreeMap::new();
             let mut filters = Vec::new();

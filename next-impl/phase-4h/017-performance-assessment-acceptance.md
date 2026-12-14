@@ -85,3 +85,7 @@ All Phase 4H data.
 ## Amendment 2026-12-11: unified UI integration
 
 Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. The assessment reports the unified UI's cost over time: the UI-001 baseline, each checkpoint and the post-Phase 4 build, as the before-and-after comparison U24 requires.
+
+## Amendment 2026-12-12: unified agentic workbench (ADRs 0080, 0081, 0082)
+
+Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-workbench.md#owner-decision-2026-12-12, queue /next-impl/agentic-workbench/). The assessment includes the agentic workbench measurement plan (/docs/docs/roadmap/agentic-workbench-assessment.md#5-measurement-plan-advisory) and AW-013's results.

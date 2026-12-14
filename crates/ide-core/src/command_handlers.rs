@@ -105,6 +105,37 @@ const NATIVE: &[(&str, &str, NativeFn)] = &[
         }
         Ok(())
     }),
+    (ids::TEST_RUN_WITH_COVERAGE, "coverage", |ide, _| {
+        each_test_project(ide, |ide, project| {
+            ide.run_tests_with_coverage(project, TestSelection::All)
+        })
+    }),
+    (ids::TEST_CLEAR_COVERAGE, "coverage", |ide, _| {
+        if ide.coverage_runs().is_empty() {
+            return Err("there is no coverage to clear".into());
+        }
+        ide.clear_coverage();
+        Ok(())
+    }),
+    (ids::TEST_TOGGLE_CONTINUOUS, "test_explorer", |ide, _| {
+        let on = ide.settings().tests.continuous;
+        ide.set_continuous_tests(!on);
+        Ok(())
+    }),
+    (ids::TEST_PAUSE_CONTINUOUS, "test_explorer", |ide, _| {
+        use crate::test_explorer::ContinuousState;
+        match ide.continuous_tests().state {
+            ContinuousState::Off => Err("continuous testing is off".into()),
+            ContinuousState::Paused => {
+                ide.set_continuous_tests_paused(false);
+                Ok(())
+            }
+            _ => {
+                ide.set_continuous_tests_paused(true);
+                Ok(())
+            }
+        }
+    }),
     (ids::TEST_RUN_AT_CURSOR, "test_explorer", |ide, c| {
         let (project, item) = test_at_cursor(ide, need(c)?)?;
         ide.run_tests(&project, TestSelection::Items(vec![item]))

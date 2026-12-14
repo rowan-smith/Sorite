@@ -36,6 +36,8 @@ crossbeam-channel.workspace = true
 ide-ai.workspace = true
 ide-artifacts.workspace = true
 ide-artifacts-native.workspace = true
+# Coverage reports in the standard formats (Phase 3 027).
+ide-coverage.workspace = true
 # First-party computed editor decorations (ADR 0073), compiled in by the
 # `editor-decorations` feature like the language ecosystem crates.
 ide-editor-decorations = { workspace = true, optional = true }

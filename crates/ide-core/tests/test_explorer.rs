@@ -6,288 +6,19 @@
 //! edited files; listings; results kept across a new discovery; and the
 //! `test.*` commands.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+mod tests_support;
 
-use ide_core::config::ConfigPaths;
-use ide_core::languages::LanguageId;
-use ide_core::languages::provider::{
-    CancelToken, Invocation, LanguageProvider, OutputParser, OutputStream, ParsedItem,
-    ProjectDescriptor, ProviderError, ProviderId, ProviderRole, TaskPlan, TestOutcome, TestResult,
-    WorkspaceSnapshot,
+use tests_support::*;
+
+use std::path::Path;
+
+use ide_core::ProjectsState;
+use ide_core::languages::testing::{TestKind, TestRef, TestSelection};
+use ide_core::test_explorer::{
+    CONTINUOUS_QUIET, ContinuousState, MAX_TEST_HISTORY, TestFilter, TestRunState, TestStatus,
 };
-use ide_core::languages::testing::{
-    TestFile, TestItem, TestKind, TestRef, TestRequest, TestSelection, TestSource,
-};
-use ide_core::test_explorer::{MAX_TEST_HISTORY, TestFilter, TestRunId, TestRunState, TestStatus};
 use ide_core::text::{EditCommand, Selection};
-use ide_core::{Ide, IdeOptions, ProjectsState};
-
-fn built(package: &str, bin: &str) -> PathBuf {
-    let exe = std::env::current_exe().unwrap();
-    let dir = exe.parent().unwrap().parent().unwrap();
-    let path = dir.join(format!("{bin}{}", std::env::consts::EXE_SUFFIX));
-    if !path.exists() {
-        let status = std::process::Command::new(env!("CARGO"))
-            .args(["build", "-p", package, "--bin", bin])
-            .status()
-            .unwrap();
-        assert!(status.success());
-    }
-    path
-}
-
-/// Language `lang`: projects marked by `<lang>.proj`, tests declared as
-/// `test NAME` lines in `*.<lang>t` files (id `<file>::NAME`). Runs print
-/// the lines of `results.txt` (`PASS id`, `FAIL id message`, `SKIP id`,
-/// `ERR id`, `SLEEP ms`) for the selected tests, and `SKIP id` for every
-/// other result line, as runners report filtered-out tests. Listings print
-/// `FOUND id` for each line of `found.txt`.
-#[derive(Debug)]
-struct Spec {
-    id: ProviderId,
-    lang: &'static str,
-    proc: PathBuf,
-}
-
-impl LanguageProvider for Spec {
-    fn id(&self) -> &ProviderId {
-        &self.id
-    }
-    fn roles(&self) -> &[ProviderRole] {
-        &[ProviderRole::Project, ProviderRole::Tests]
-    }
-    fn discover_projects(
-        &self,
-        snapshot: &WorkspaceSnapshot,
-        _: &CancelToken,
-    ) -> Result<Vec<ProjectDescriptor>, ProviderError> {
-        let marker = format!("{}.proj", self.lang);
-        Ok(snapshot
-            .files()
-            .filter(|e| e.file_name() == marker)
-            .map(|e| ProjectDescriptor {
-                id: format!("{}#{}", self.id, e.folder()),
-                provider: self.id.clone(),
-                root: snapshot.absolute(e.folder()),
-                language: LanguageId::new(self.lang),
-                toolchain: None,
-                targets: Vec::new(),
-            })
-            .collect())
-    }
-    fn test_files(&self, _: &ProjectDescriptor, snapshot: &WorkspaceSnapshot) -> Vec<TestFile> {
-        let suffix = format!(".{}t", self.lang);
-        snapshot
-            .files()
-            .filter(|e| e.path.ends_with(&suffix))
-            .map(|e| TestFile {
-                path: e.path.clone(),
-                context: String::new(),
-            })
-            .collect()
-    }
-    fn discover_tests(&self, _: &ProjectDescriptor, source: &TestSource) -> Vec<TestItem> {
-        let mut items = vec![TestItem::suite(source.path, source.path, None)];
-        for (n, line) in source.text.lines().enumerate() {
-            if let Some(name) = line.strip_prefix("test ") {
-                items.push(
-                    TestItem::test(
-                        format!("{}::{name}", source.path),
-                        name,
-                        Some(source.path.to_owned()),
-                    )
-                    .at(source.path, u32::try_from(n + 1).unwrap()),
-                );
-            }
-        }
-        items
-    }
-    fn resolve_tests(
-        &self,
-        project: &ProjectDescriptor,
-        request: &TestRequest,
-    ) -> Result<TaskPlan, ProviderError> {
-        let read = |name: &str| fs::read_to_string(project.root.join(name)).unwrap_or_default();
-        let mut steps = Vec::new();
-        match request {
-            TestRequest::List => {
-                for id in read("found.txt").lines() {
-                    steps.push(format!("out:FOUND {id}"));
-                }
-            }
-            TestRequest::Run(selection) => {
-                let wanted = |id: &str| match selection {
-                    TestSelection::All => true,
-                    TestSelection::Items(items) => items.iter().any(|r| {
-                        r.id == id
-                            || (r.kind == TestKind::Suite && id.starts_with(&format!("{}::", r.id)))
-                    }),
-                };
-                for line in read("results.txt").lines() {
-                    let mut words = line.splitn(3, ' ');
-                    let (verb, id) = (words.next().unwrap(), words.next().unwrap_or(""));
-                    if verb == "SLEEP" {
-                        steps.push(format!("sleep:{id}"));
-                    } else if wanted(id) {
-                        steps.push(format!("out:{line}"));
-                    } else {
-                        steps.push(format!("out:SKIP {id}"));
-                    }
-                }
-            }
-        }
-        let mut args = vec!["script".to_owned()];
-        args.extend(steps);
-        Ok(TaskPlan {
-            invocation: Invocation {
-                program: self.proc.clone(),
-                args,
-                cwd: project.root.clone(),
-                env: Default::default(),
-            },
-            parser: Box::new(Lines),
-        })
-    }
-}
-
-#[derive(Debug)]
-struct Lines;
-
-impl OutputParser for Lines {
-    fn line(&mut self, _: OutputStream, line: &str, out: &mut Vec<ParsedItem>) {
-        let mut words = line.splitn(3, ' ');
-        let (verb, id) = (words.next().unwrap_or(""), words.next().unwrap_or(""));
-        let outcome = match verb {
-            "PASS" => TestOutcome::Passed,
-            "FAIL" => TestOutcome::Failed,
-            "SKIP" => TestOutcome::Skipped,
-            "ERR" => TestOutcome::Errored,
-            "FOUND" => {
-                let label = id.rsplit("::").next().unwrap_or(id);
-                out.push(ParsedItem::Discovered(TestItem::test(id, label, None)));
-                return;
-            }
-            _ => return,
-        };
-        let mut result = TestResult::new(id, outcome);
-        result.message = words.next().map(str::to_owned);
-        out.push(ParsedItem::Test(result));
-    }
-}
-
-fn manifest(lang: &str) -> String {
-    format!(
-        "manifest_version = 2\nid = \"test.{lang}\"\nname = \"{lang}\"\nversion = \"0.1.0\"\nengine = \"^0.1\"\n\
-         [[contributes.languages]]\nid = \"{lang}\"\nname = \"{lang}\"\nextensions = [\"{lang}t\"]\n\
-         providers = {{ project = \"test.{lang}/p\", tests = \"test.{lang}/p\" }}\n"
-    )
-}
-
-struct Fixture {
-    _dir: tempfile::TempDir,
-    root: PathBuf,
-    ide: Ide,
-}
-
-impl Fixture {
-    fn write(&self, rel: &str, text: &str) {
-        let path = self.root.join(rel);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-}
-
-const CART: &str = "test adds\ntest wrong\n\ntest cases\ntest quiet\ntest later\ntest broken\n";
-
-/// Project `shop` (language `spec`, nested at `app/shop`) and project
-/// `tools` (language `spek`).
-fn fixture(trusted: bool) -> Fixture {
-    let dir = tempfile::tempdir().unwrap();
-    let root = ide_core::workspace::canonicalize(dir.path())
-        .unwrap()
-        .join("work");
-    for (path, text) in [
-        ("app/shop/spec.proj", ""),
-        ("app/shop/cart.spect", CART),
-        ("app/shop/nested/more.spect", "test deep\n"),
-        ("tools/spek.proj", ""),
-        ("tools/lint.spekt", "test lints\n"),
-    ] {
-        let path = root.join(path);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-    let proc = built("ide-process", "ide-fake-proc");
-    let mut options = IdeOptions::new(ConfigPaths::at(dir.path().join("config")));
-    options.extra_extensions = ["spec", "spek"].iter().map(|l| manifest(l)).collect();
-    options.providers = ["spec", "spek"]
-        .into_iter()
-        .map(|lang| {
-            Arc::new(Spec {
-                id: ProviderId::parse(&format!("test.{lang}/p")).unwrap(),
-                lang,
-                proc: proc.clone(),
-            }) as Arc<dyn LanguageProvider>
-        })
-        .collect();
-    let mut ide = Ide::new(options);
-    ide.open_workspace(&root).unwrap();
-    if trusted {
-        ide.set_workspace_trust(true).unwrap();
-    }
-    ide.request_projects().unwrap();
-    wait(&mut ide, "discovery", |ide| {
-        matches!(ide.projects(), ProjectsState::Ready(_))
-    });
-    wait(&mut ide, "static test discovery", |ide| {
-        let projects = ide.test_projects();
-        projects.len() == 2 && projects.iter().all(|p| p.scanned)
-    });
-    Fixture {
-        _dir: dir,
-        root,
-        ide,
-    }
-}
-
-fn wait(ide: &mut Ide, what: &str, mut done: impl FnMut(&Ide) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while !done(ide) {
-        assert!(Instant::now() < deadline, "timed out waiting for {what}");
-        ide.poll(Instant::now());
-        ide.wait_for_background(Duration::from_millis(20));
-    }
-}
-
-fn finish(ide: &mut Ide, run: TestRunId) -> ide_core::test_explorer::TestRun {
-    wait(ide, "the test run", |ide| {
-        ide.test_run(run)
-            .is_some_and(|r| r.state != TestRunState::Running)
-    });
-    ide.test_run(run).unwrap()
-}
-
-const SHOP: &str = "test.spec/p#app/shop";
-
-fn id(name: &str) -> String {
-    format!("cart.spect::{name}")
-}
-
-fn status(ide: &Ide, name: &str) -> TestStatus {
-    ide.test_node(SHOP, &id(name)).unwrap().status
-}
-
-fn results(f: &Fixture, lines: &[&str]) {
-    f.write("app/shop/results.txt", &(lines.join("\n") + "\n"));
-}
-
-fn run_all(f: &mut Fixture) -> ide_core::test_explorer::TestRun {
-    let run = f.ide.run_tests(SHOP, TestSelection::All).unwrap();
-    finish(&mut f.ide, run)
-}
+use std::time::{Duration, Instant};
 
 #[test]
 fn static_discovery_marks_and_filters_need_no_trust_and_runs_do() {
@@ -495,7 +226,7 @@ fn editing_marks_results_stale_and_rescans_the_file() {
 fn a_listing_adds_what_the_tool_knows() {
     let mut f = fixture(true);
     f.write(
-        "app/shop/found.txt",
+        "app/shop/.found.txt",
         "cart.spect::adds\ncart.spect::generated\n",
     );
     assert!(f.ide.execute_command("test.discover", None).is_ok());
@@ -516,7 +247,7 @@ fn a_listing_adds_what_the_tool_knows() {
 fn the_commands_run_all_projects_and_the_test_at_the_cursor() {
     let mut f = fixture(true);
     results(&f, &["PASS cart.spect::adds", "FAIL cart.spect::wrong no"]);
-    f.write("tools/results.txt", "PASS lint.spekt::lints\n");
+    f.write("tools/.results.txt", "PASS lint.spekt::lints\n");
     assert!(
         f.ide
             .execute_command("test.rerunFailed", None)
@@ -558,4 +289,149 @@ fn the_commands_run_all_projects_and_the_test_at_the_cursor() {
     });
     let at = f.ide.test_runs().last().cloned().unwrap();
     assert_eq!((at.failed, at.passed, at.skipped), (1, 0, 0), "{at:?}");
+}
+
+// ---- continuous testing (Phase 3 027, P2) -------------------------------------
+
+fn save_edit(f: &mut Fixture, rel: &str, text: &str) {
+    let doc = f.ide.open_file(&f.root.join(rel)).unwrap();
+    f.ide.edit(doc, EditCommand::Insert(text.into()));
+    f.ide.save(doc).unwrap();
+}
+
+/// The next continuous run (one not seen before), once it has finished.
+fn continuous_run(f: &mut Fixture) -> ide_core::test_explorer::TestRun {
+    let seen: Vec<_> = f.ide.test_runs().iter().map(|r| r.id).collect();
+    let mut run = None;
+    wait(&mut f.ide, "a continuous run", |ide| {
+        if let ContinuousState::Running { run: r, .. } = ide.continuous_tests().state
+            && !seen.contains(&r)
+        {
+            run = Some(r);
+        }
+        run.is_some()
+    });
+    finish(&mut f.ide, run.unwrap())
+}
+
+#[test]
+fn continuous_testing_is_off_until_turned_on() {
+    let mut f = fixture(true);
+    results(&f, &["PASS cart.spect::adds"]);
+    assert_eq!(f.ide.continuous_tests().state, ContinuousState::Off);
+    save_edit(&mut f, "app/shop/cart.spect", "test more\n");
+    let deadline = Instant::now() + CONTINUOUS_QUIET * 2;
+    while Instant::now() < deadline {
+        f.ide.poll(Instant::now());
+        f.ide.wait_for_background(Duration::from_millis(50));
+    }
+    assert!(f.ide.test_runs().is_empty(), "nothing runs by default");
+    assert_eq!(f.ide.continuous_tests().runs, 0);
+}
+
+#[test]
+fn continuous_testing_runs_the_changed_test_file_or_everything() {
+    let mut f = fixture(true);
+    results(
+        &f,
+        &["PASS cart.spect::adds", "PASS nested/more.spect::deep"],
+    );
+    f.ide.set_continuous_tests(true);
+    assert!(f.ide.settings().tests.continuous, "saved as a setting");
+    assert_eq!(f.ide.continuous_tests().state, ContinuousState::Idle);
+
+    // A test file: only its tests run, once the changes settle.
+    save_edit(&mut f, "app/shop/cart.spect", "test more\n");
+    assert_eq!(
+        f.ide.continuous_tests().state,
+        ContinuousState::Waiting { projects: 1 }
+    );
+    let run = continuous_run(&mut f);
+    assert_eq!(
+        run.kind,
+        ide_core::test_explorer::TestRunKind::Run(TestSelection::Items(vec![TestRef::suite(
+            "cart.spect"
+        )]))
+    );
+    assert_eq!(status(&f.ide, "adds"), TestStatus::Passed);
+
+    // Another file of the project: every test runs. (The file watcher
+    // may still report the earlier save, which starts a run of the test
+    // file first.)
+    f.write("app/shop/lib.src", "code\n");
+    save_edit(&mut f, "app/shop/lib.src", "more ");
+    let mut kinds = Vec::new();
+    while kinds.len() < 3 {
+        let run = continuous_run(&mut f);
+        kinds.push(run.kind);
+        if kinds.last()
+            == Some(&ide_core::test_explorer::TestRunKind::Run(
+                TestSelection::All,
+            ))
+        {
+            break;
+        }
+    }
+    assert_eq!(
+        kinds.last(),
+        Some(&ide_core::test_explorer::TestRunKind::Run(
+            TestSelection::All
+        )),
+        "{kinds:?}"
+    );
+    assert!(f.ide.continuous_tests().runs >= 2);
+}
+
+#[test]
+fn a_newer_change_cancels_the_continuous_run_and_pausing_stops_it() {
+    let mut f = fixture(true);
+    results(&f, &["SLEEP 20000", "PASS cart.spect::adds"]);
+    f.ide.set_continuous_tests(true);
+    save_edit(&mut f, "app/shop/cart.spect", "test more\n");
+    let mut first = None;
+    wait(&mut f.ide, "the first continuous run", |ide| {
+        if let ContinuousState::Running { run, .. } = ide.continuous_tests().state {
+            first = Some(run);
+        }
+        first.is_some()
+    });
+    let first = first.unwrap();
+    save_edit(&mut f, "app/shop/cart.spect", "test again\n");
+    wait(
+        &mut f.ide,
+        "the replacement run",
+        |ide| matches!(ide.continuous_tests().state, ContinuousState::Running { run, .. } if run != first),
+    );
+    assert_eq!(
+        f.ide.test_run(first).unwrap().state,
+        TestRunState::Cancelled
+    );
+    assert_eq!(f.ide.continuous_tests().cancelled, 1);
+    let ContinuousState::Running { run: second, .. } = f.ide.continuous_tests().state else {
+        unreachable!()
+    };
+
+    // Pausing cancels the run and ignores changes until resumed.
+    f.ide.set_continuous_tests_paused(true);
+    assert_eq!(f.ide.continuous_tests().state, ContinuousState::Paused);
+    finish(&mut f.ide, second);
+    assert_eq!(
+        f.ide.test_run(second).unwrap().state,
+        TestRunState::Cancelled
+    );
+    save_edit(&mut f, "app/shop/cart.spect", "test paused\n");
+    assert_eq!(f.ide.continuous_tests().state, ContinuousState::Paused);
+    f.ide.set_continuous_tests_paused(false);
+    assert_eq!(f.ide.continuous_tests().state, ContinuousState::Idle);
+}
+
+#[test]
+fn continuous_testing_needs_trust() {
+    let mut f = fixture(false);
+    f.ide.set_continuous_tests(true);
+    save_edit(&mut f, "app/shop/cart.spect", "test more\n");
+    wait(&mut f.ide, "the refusal", |ide| {
+        matches!(ide.continuous_tests().state, ContinuousState::Blocked(_))
+    });
+    assert!(f.ide.test_runs().is_empty());
 }

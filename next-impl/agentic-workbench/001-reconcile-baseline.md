@@ -8,11 +8,11 @@ Confirm what NF-020, NF-022, Phase 3 036, P4-001 and AG Stage A actually deliver
 
 ## Relevant architectural context
 
-Plan: /docs/docs/roadmap/agentic-workbench.md. Specification: /docs/docs/architecture/platform/agentic-workbench.md. Assessment: /docs/docs/roadmap/agentic-workbench-assessment.md. ADRs 0080, 0081, 0082 (proposed 2026-12-12; this package does not start before the owner approves the plan). Builds on the approved agentic operation plan (ADRs 0076, 0077; /next-impl/agentic/), ADRs 0044, 0051 to 0056, 0058, 0071, 0072, 0074, 0078 and the unified UI rules (/docs/docs/roadmap/unified-ui.md#rules).
+Plan: /docs/docs/roadmap/agentic-workbench.md. Specification: /docs/docs/architecture/platform/agentic-workbench.md. Assessment: /docs/docs/roadmap/agentic-workbench-assessment.md. ADRs 0080, 0081, 0082 (accepted in principle 2026-12-12; formal acceptance at AW-010). Owner decision: /docs/docs/roadmap/agentic-workbench.md#owner-decision-2026-12-12 (D1 to D11 as recommended, D5 conversations persisted by default). Builds on the approved agentic operation plan (ADRs 0076, 0077; /next-impl/agentic/), ADRs 0044, 0051 to 0056, 0058, 0071, 0072, 0074, 0078 and the unified UI rules (/docs/docs/roadmap/unified-ui.md#rules).
 
 ## Dependencies and prerequisites
 
-- Owner approval of the plan; Phase 4 P4-001 complete.
+- Phase 4 P4-001 complete (plan approved 2026-12-12).
 - NF-020 and NF-022 complete (or their state recorded); Phase 3 036 complete.
 
 ## Existing implementation to inspect or reuse

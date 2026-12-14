@@ -298,6 +298,10 @@ pub enum TestRunKind {
     Run(TestSelection),
     /// The build before debugging, then the debug session.
     Debug(TestSelection),
+    /// A run with the ecosystem's coverage tool (Phase 3 027): results
+    /// as [`TestRunKind::Run`]; the coverage itself is in
+    /// [`crate::coverage`].
+    Coverage(TestSelection),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -374,6 +378,8 @@ pub(crate) struct TestExplorer {
     edited: BTreeMap<(String, String), Instant>,
     /// Files whose scan said their test list was cut.
     pub(crate) truncated: bool,
+    /// Opt-in continuous testing (P2).
+    continuous: Continuous,
 }
 
 impl std::fmt::Debug for TestExplorer {
@@ -396,6 +402,7 @@ impl TestExplorer {
             generation: 0,
             edited: BTreeMap::new(),
             truncated: false,
+            continuous: Continuous::default(),
         }
     }
 
@@ -551,7 +558,8 @@ impl TestExplorer {
     ) -> TestRunId {
         let id = TestRunId(self.next_run);
         self.next_run += 1;
-        if let (TestRunKind::Run(selection), Some(tests)) = (&kind, self.projects.get_mut(project))
+        if let (TestRunKind::Run(selection) | TestRunKind::Coverage(selection), Some(tests)) =
+            (&kind, self.projects.get_mut(project))
         {
             for covered in tests.covered(selection) {
                 if let Some(node) = tests.nodes.get_mut(&covered) {
@@ -654,7 +662,7 @@ impl TestExplorer {
                         tests.replace_listing(outcome.discovered);
                     }
                 }
-                TestRunKind::Run(selection) => {
+                TestRunKind::Run(selection) | TestRunKind::Coverage(selection) => {
                     let covered = tests.covered(selection);
                     let mut reported = BTreeSet::new();
                     for item in outcome.discovered {
@@ -1013,7 +1021,7 @@ pub(crate) fn request_of(kind: &TestRunKind) -> Option<TestRequest> {
     match kind {
         TestRunKind::List => Some(TestRequest::List),
         TestRunKind::Run(selection) => Some(TestRequest::Run(selection.clone())),
-        TestRunKind::Debug(_) => None,
+        TestRunKind::Debug(_) | TestRunKind::Coverage(_) => None,
     }
 }
 
@@ -1170,7 +1178,9 @@ impl crate::Ide {
                 format!("Test: {}", ids[0].id)
             }
             TestRunKind::Run(TestSelection::Items(ids)) => format!("Test: {} selected", ids.len()),
-            TestRunKind::Debug(_) => unreachable!("request_of refused it"),
+            TestRunKind::Debug(_) | TestRunKind::Coverage(_) => {
+                unreachable!("request_of refused it")
+            }
         };
         let task = self.run_tests_task(project, label, request)?;
         let now = Instant::now();
@@ -1417,6 +1427,7 @@ impl crate::Ide {
                 test_explorer.rescanned(&mut cx, &project, &file, items);
             }
         }
+        self.continuous_tick(now);
         for (run, task) in self.test_explorer.waiting() {
             let Some(outcome) = self.tasks.finished_tests(task) else {
                 continue;
@@ -1454,4 +1465,274 @@ fn read_source(path: &std::path::Path) -> Option<String> {
         return None;
     }
     std::fs::read_to_string(path).ok()
+}
+
+// ---- continuous testing (Phase 3 027, P2) ----------------------------------------------
+
+/// How long files must stay unchanged before a continuous run starts.
+pub const CONTINUOUS_QUIET: Duration = Duration::from_millis(1_500);
+/// Changed files remembered per project; more mean "everything changed".
+pub const MAX_CONTINUOUS_FILES: usize = 256;
+
+/// `[tests]` settings.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct TestSettings {
+    /// Run the affected tests after files change (P2, experimental). Off
+    /// unless the user turns it on: nothing runs in the background by
+    /// default.
+    pub continuous: bool,
+}
+
+/// What continuous testing is doing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ContinuousState {
+    /// Turned off in the settings.
+    Off,
+    Paused,
+    /// On, nothing changed.
+    Idle,
+    /// Files changed; a run starts once they stay unchanged for
+    /// [`CONTINUOUS_QUIET`].
+    Waiting {
+        projects: usize,
+    },
+    Running {
+        run: TestRunId,
+        project: String,
+    },
+    /// On, but cannot run here.
+    Blocked(String),
+}
+
+/// Continuous testing as the status bar shows it (P2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContinuousStatus {
+    pub state: ContinuousState,
+    /// Continuous runs started this session.
+    pub runs: u64,
+    /// Continuous runs cancelled because files changed again.
+    pub cancelled: u64,
+}
+
+/// Changes of one project since its last continuous run.
+#[derive(Debug, Default, Clone)]
+struct Changed {
+    /// Test files (by the provider's list), project-relative.
+    test_files: BTreeSet<String>,
+    /// A file that is not a test file changed (or too many changed): run
+    /// every test of the project.
+    everything: bool,
+}
+
+#[derive(Debug, Default)]
+struct Continuous {
+    paused: bool,
+    changed: BTreeMap<String, Changed>,
+    last_change: Option<Instant>,
+    running: Option<(TestRunId, String)>,
+    /// A newer change cancelled the running run; wait for it to end.
+    cancelling: bool,
+    blocked: Option<String>,
+    runs: u64,
+    cancelled: u64,
+}
+
+impl TestExplorer {
+    /// A file of a project with tests changed on disk.
+    fn continuous_changed(&mut self, path: &Path, now: Instant) -> bool {
+        let Some((project, file)) = self.locate(path) else {
+            return false;
+        };
+        let test_file = self.context_of(&project, &file).is_some();
+        let changed = self.continuous.changed.entry(project).or_default();
+        if test_file && changed.test_files.len() < MAX_CONTINUOUS_FILES {
+            changed.test_files.insert(file);
+        } else {
+            changed.everything = true;
+        }
+        self.continuous.last_change = Some(now);
+        true
+    }
+
+    /// The suites and tests declared in `file` that are not inside another
+    /// one in the same file.
+    fn tops_in(&self, project: &str, file: &str) -> Vec<ide_languages::testing::TestRef> {
+        let Some(tests) = self.projects.get(project) else {
+            return Vec::new();
+        };
+        let ids = tests.files.get(file).cloned().unwrap_or_default();
+        ids.iter()
+            .filter_map(|id| tests.nodes.get(id))
+            .filter(|n| n.item.parent.as_ref().is_none_or(|p| !ids.contains(p)))
+            .map(|n| ide_languages::testing::TestRef {
+                id: n.item.id.clone(),
+                kind: n.item.kind,
+            })
+            .collect()
+    }
+}
+
+impl crate::Ide {
+    /// Continuous testing's state (P2).
+    pub fn continuous_tests(&self) -> ContinuousStatus {
+        let c = &self.test_explorer.continuous;
+        let state = if !self.settings.tests.continuous {
+            ContinuousState::Off
+        } else if c.paused {
+            ContinuousState::Paused
+        } else if let Some((run, project)) = &c.running {
+            ContinuousState::Running {
+                run: *run,
+                project: project.clone(),
+            }
+        } else if let Some(reason) = &c.blocked {
+            ContinuousState::Blocked(reason.clone())
+        } else if !c.changed.is_empty() {
+            ContinuousState::Waiting {
+                projects: c.changed.len(),
+            }
+        } else {
+            ContinuousState::Idle
+        };
+        ContinuousStatus {
+            state,
+            runs: c.runs,
+            cancelled: c.cancelled,
+        }
+    }
+
+    /// Turn continuous testing on or off (saved in the settings). Turning
+    /// it off cancels a continuous run and forgets pending changes.
+    pub fn set_continuous_tests(&mut self, enabled: bool) {
+        if self.settings.tests.continuous != enabled {
+            self.settings.tests.continuous = enabled;
+            self.persist_settings();
+        }
+        if !enabled {
+            self.stop_continuous();
+        }
+        self.mark(Invalidation::Tests);
+    }
+
+    /// Pause or resume continuous testing for this session. Pausing
+    /// cancels a continuous run and forgets pending changes.
+    pub fn set_continuous_tests_paused(&mut self, paused: bool) {
+        self.test_explorer.continuous.paused = paused;
+        if paused {
+            self.stop_continuous();
+        }
+        self.mark(Invalidation::Tests);
+    }
+
+    fn stop_continuous(&mut self) {
+        let c = &mut self.test_explorer.continuous;
+        c.changed.clear();
+        c.last_change = None;
+        c.blocked = None;
+        if let Some((run, _)) = c.running.take() {
+            self.cancel_test_run(run);
+        }
+    }
+
+    /// Files changed on disk (saved, or changed by another program).
+    pub(crate) fn continuous_paths_changed(&mut self, paths: &[PathBuf]) {
+        if !self.settings.tests.continuous || self.test_explorer.continuous.paused {
+            return;
+        }
+        let now = Instant::now();
+        let mut any = false;
+        for path in paths {
+            // Hidden files (an editor's temporary save, tool state) and
+            // ignored ones are not the project's code.
+            let hidden = path
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with('.'));
+            if hidden || self.exclusions.status(path, false).ignored() {
+                continue;
+            }
+            any |= self.test_explorer.continuous_changed(path, now);
+        }
+        if any {
+            self.mark(Invalidation::Tests);
+        }
+    }
+
+    /// Owner turn: start, cancel or finish continuous runs.
+    pub(crate) fn continuous_tick(&mut self, now: Instant) {
+        if !self.settings.tests.continuous || self.test_explorer.continuous.paused {
+            return;
+        }
+        // A continuous run that ended frees the slot.
+        if let Some((run, _)) = &self.test_explorer.continuous.running
+            && self
+                .test_explorer
+                .run(*run)
+                .is_none_or(|r| r.state != TestRunState::Running)
+        {
+            self.test_explorer.continuous.running = None;
+            self.test_explorer.continuous.cancelling = false;
+            self.mark(Invalidation::Tests);
+        }
+        let c = &self.test_explorer.continuous;
+        let Some(last) = c.last_change else {
+            return;
+        };
+        if c.changed.is_empty() || now.saturating_duration_since(last) < CONTINUOUS_QUIET {
+            return;
+        }
+        // Files changed again while a run was going: its results are
+        // already outdated. Cancel it and start once it has stopped; one
+        // continuous run at a time.
+        if let Some((run, _)) = c.running.clone() {
+            if !c.cancelling {
+                self.test_explorer.continuous.cancelling = true;
+                self.test_explorer.continuous.cancelled += 1;
+                self.cancel_test_run(run);
+            }
+            return;
+        }
+        let Some((project, changed)) = self.test_explorer.continuous.changed.pop_first() else {
+            return;
+        };
+        if self.test_explorer.continuous.changed.is_empty() {
+            self.test_explorer.continuous.last_change = None;
+        }
+        let Some(root) = self.test_explorer.root_of(&project).map(Path::to_path_buf) else {
+            return;
+        };
+        let crate::session::Parts { cx, .. } = self.parts(now);
+        if !cx.may_execute_in(&root) {
+            self.test_explorer.continuous.blocked =
+                Some("the workspace is not trusted to run its tests".into());
+            self.test_explorer.continuous.changed.clear();
+            self.test_explorer.continuous.last_change = None;
+            self.mark(Invalidation::Tests);
+            return;
+        }
+        let selection = if changed.everything {
+            TestSelection::All
+        } else {
+            let refs: Vec<_> = changed
+                .test_files
+                .iter()
+                .flat_map(|f| self.test_explorer.tops_in(&project, f))
+                .collect();
+            if refs.is_empty() {
+                TestSelection::All
+            } else {
+                TestSelection::Items(refs)
+            }
+        };
+        match self.run_tests(&project, selection) {
+            Ok(run) => {
+                let c = &mut self.test_explorer.continuous;
+                c.running = Some((run, project));
+                c.blocked = None;
+                c.runs += 1;
+            }
+            Err(reason) => self.test_explorer.continuous.blocked = Some(reason),
+        }
+        self.mark(Invalidation::Tests);
+    }
 }

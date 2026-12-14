@@ -1,6 +1,6 @@
 # 0081: Conversations, agent runs and execution authority
 
-- Status: **Proposed** (2026-12-12), awaiting the owner's review. Not in force; nothing is implemented.
+- Status: **Accepted in principle** by the owner on 2026-12-12 (plan approved as recommended, decisions D1 to D11); formal acceptance at AW-010. Before: Proposed (2026-12-12). Nothing is implemented.
 - Date: 2026-12-12
 - Builds on [0026](./0026-ai-tools-and-agent.md) (AI tools and agent), [0053](./0053-caller-identity-and-access-classes.md), [0054](./0054-subsystem-ownership.md), [0056](./0056-ai-platform-and-interoperability.md), [0058](./0058-unified-proposals.md) and [0076](./0076-bounded-agent-sessions.md) (bounded agent sessions, accepted in principle); specification: [Unified agentic workbench, sections 3 and 4](../architecture/platform/agentic-workbench.md#3-entities-and-terms)
 
@@ -15,7 +15,7 @@ Today the core's AI session holds one chat and at most one agent run per window,
 3. **Persistence carries no authority.** A conversation stores turns, references, the model choice and run summaries, never a charter, grant or token. Reopening or restoring a conversation starts nothing.
 4. **Resume is a new run.** Continuing a conversation starts a new agent run with bounded history as context, previewed and shared under the existing grants. Any authority needs a new charter approved in first-party chrome (ADR 0076 D10: no reusable charters).
 5. **Lifecycles are owned by services.** The AI host owns runs; the agent session subsystem owns authority; subsystems own resources. Closing a tab, hiding a window or restoring a layout never starts, stops or changes a run. Runs end by outcome, explicit action, ADR 0076 revocation triggers, AI being disabled, or shutdown (then shown as interrupted, never resumed).
-6. **Bounded concurrency.** The AI host holds a bounded set of runs keyed by `RunId` (proposed defaults: 2 live runs per workspace, 4 in total, 1 delegated child per run), and **at most one run per root may hold state-changing classes**. ADR 0076 aggregate budgets and the global limit of one agent-owned debug session apply across all runs.
+6. **Bounded concurrency.** The AI host holds a bounded set of runs keyed by `RunId` (defaults approved as decision D6: 2 live runs per workspace, 4 in total, 1 delegated child per run), and **at most one run per root may hold state-changing classes**. ADR 0076 aggregate budgets and the global limit of one agent-owned debug session apply across all runs.
 7. **Changes stay proposals.** Agent changes are proposals bound to base revisions and file versions (ADR 0058); stale proposals are shown as stale and never rebased silently. Each run records the workspace revision vector it read so views can show when it is out of date.
 8. **Indicators are derived** from run and agent session state, never stored as truth in the conversation.
 
@@ -31,8 +31,12 @@ Today the core's AI session holds one chat and at most one agent run per window,
 
 - `ide_core::ai_session` moves from a single `Agent.run` to a bounded run set, and gains a conversation store; NF-020's single-chat model is generalised (AW-005, AW-006).
 - The existing history file is migrated into one conversation on first use.
-- Whether conversations persist by default is a privacy decision for the owner (plan decision D5); the existing opt-in default stays until decided.
+- Conversations persist by default (owner decision D5, 2026-12-12): private local storage, one-click off switch (the existing `[ai] keep_history` setting), per-conversation delete and export, archived conversations kept 90 days after last activity.
 
 ## Validation
 
 AW-005 and AW-006: store tests (bounds, corruption, retention, owner-only permissions, migration), concurrency tests (limits, one state-changing run per root), authority tests (resumed and restored conversations hold no rights; charter required again), lifecycle tests (closing views never stops runs; shutdown marks interrupted), and AI-disabled tests (no store, no thread, no file opened).
+
+## Owner decision (2026-12-12)
+
+Accepted in principle with the [agentic workbench plan](../roadmap/agentic-workbench.md#owner-decision-2026-12-12), approved as recommended (decisions D1 to D11). Formal acceptance at the AW-010 checkpoint.
