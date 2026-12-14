@@ -574,6 +574,7 @@ impl Ide {
         for path in &changed {
             self.coverage_file_changed(path);
         }
+        self.continuous_paths_changed(&changed);
         if rules {
             for root in &mut self.roots {
                 root.tree.remark_ignored();

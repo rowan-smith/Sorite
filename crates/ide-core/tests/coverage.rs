@@ -40,7 +40,7 @@ fn lcov(f: &Fixture, line5: u32) -> String {
 }
 
 fn coverage_of(f: &mut Fixture, report: &str) -> ide_core::coverage::CoverageRun {
-    f.write("app/shop/coverage.src", report);
+    f.write("app/shop/.coverage.src", report);
     let run = f
         .ide
         .run_tests_with_coverage(SHOP, TestSelection::All)
@@ -109,13 +109,13 @@ fn a_coverage_run_reports_tests_and_marks_lines() {
 fn a_report_step_runs_after_the_tests_and_reads_the_folder() {
     let mut f = fixture(true);
     f.write(
-        "tools/coverage.src",
+        "tools/.coverage.src",
         &format!(
             "SF:{}\nDA:1,0\nend_of_record\n",
             f.root.join("tools/lint.spekt").display()
         ),
     );
-    f.write("tools/results.txt", "PASS lint.spekt::lints\n");
+    f.write("tools/.results.txt", "PASS lint.spekt::lints\n");
     let run = f
         .ide
         .run_tests_with_coverage("test.spek/p#tools", TestSelection::All)
@@ -221,7 +221,7 @@ fn runs_need_trust_and_a_willing_provider() {
 fn no_report_says_what_coverage_needs() {
     let mut f = fixture(true);
     results(&f, &["PASS cart.spect::adds"]);
-    // `coverage.src` missing: the tool writes nothing.
+    // `.coverage.src` missing: the tool writes nothing.
     let run = f
         .ide
         .run_tests_with_coverage(SHOP, TestSelection::All)
@@ -238,7 +238,7 @@ fn a_cancelled_run_reads_nothing() {
     let mut f = fixture(true);
     results(&f, &["SLEEP 5000", "PASS cart.spect::adds"]);
     let report = lcov(&f, 0);
-    f.write("app/shop/coverage.src", &report);
+    f.write("app/shop/.coverage.src", &report);
     let run = f
         .ide
         .run_tests_with_coverage(SHOP, TestSelection::All)

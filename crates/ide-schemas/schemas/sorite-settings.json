@@ -72,6 +72,14 @@
     "keymap": {"type": "string", "description": "Base keymap, `publisher.extension/id` of a contributed keymap, such as `sorite.keymap-intellij/intellij`; unset uses Sorite's keys. `[keybindings]` still win."},
     "keybindings": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Shortcut overrides: command id to key chord such as `Ctrl+Shift+F`; an empty string removes the default."},
     "prediction": {"type": "object", "description": "Predictive debugging (`[prediction]`)."},
+    "tests": {
+      "type": "object",
+      "description": "Tests (`[tests]`).",
+      "additionalProperties": false,
+      "properties": {
+        "continuous": {"type": "boolean", "description": "Run the affected tests after files change (experimental). Off by default."}
+      }
+    },
     "history": {"type": "object", "description": "Local history bounds and exclusions (`[history]`)."},
     "language": {
       "type": "object",

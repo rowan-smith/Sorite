@@ -654,6 +654,8 @@ pub struct Settings {
     pub toolchains: ToolchainsSettings,
     /// The native app (`[native]`); the WebView app ignores it.
     pub native: NativeSettings,
+    /// Tests (`[tests]`): opt-in continuous testing.
+    pub tests: crate::test_explorer::TestSettings,
     /// Icon packs, colour theme, icon size, high contrast and overrides
     /// (`[appearance]`, ADR 0065).
     pub appearance: crate::appearance::AppearanceSettings,
@@ -909,6 +911,7 @@ impl Default for Settings {
             schemas: SchemasSettings::default(),
             toolchains: ToolchainsSettings::default(),
             native: NativeSettings::default(),
+            tests: crate::test_explorer::TestSettings::default(),
             appearance: Default::default(),
             extensions: BTreeMap::new(),
         }

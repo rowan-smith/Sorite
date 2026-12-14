@@ -35,10 +35,10 @@ pub fn built(package: &str, bin: &str) -> PathBuf {
 
 /// Language `lang`: projects marked by `<lang>.proj`, tests declared as
 /// `test NAME` lines in `*.<lang>t` files (id `<file>::NAME`). Runs print
-/// the lines of `results.txt` (`PASS id`, `FAIL id message`, `SKIP id`,
+/// the lines of `.results.txt` (`PASS id`, `FAIL id message`, `SKIP id`,
 /// `ERR id`, `SLEEP ms`) for the selected tests, and `SKIP id` for every
 /// other result line, as runners report filtered-out tests. Listings print
-/// `FOUND id` for each line of `found.txt`.
+/// `FOUND id` for each line of `.found.txt`.
 #[derive(Debug)]
 pub struct Spec {
     pub id: ProviderId,
@@ -115,16 +115,16 @@ impl LanguageProvider for Spec {
         let mut steps = Vec::new();
         match request {
             TestRequest::List => {
-                for id in read("found.txt").lines() {
+                for id in read(".found.txt").lines() {
                     steps.push(format!("out:FOUND {id}"));
                 }
             }
-            // Coverage: `spec` copies `coverage.src` into the folder with
+            // Coverage: `spec` copies `.coverage.src` into the folder with
             // the tests (one step); `spek` copies it in a report step.
             TestRequest::CoverageReport { folder } => {
                 steps.push(format!(
                     "copy:{}=>{}",
-                    project.root.join("coverage.src").display(),
+                    project.root.join(".coverage.src").display(),
                     folder.join("report.info").display()
                 ));
             }
@@ -134,7 +134,7 @@ impl LanguageProvider for Spec {
                 {
                     steps.push(format!(
                         "copy:{}=>{}",
-                        project.root.join("coverage.src").display(),
+                        project.root.join(".coverage.src").display(),
                         folder.join("lcov.info").display()
                     ));
                 }
@@ -145,7 +145,7 @@ impl LanguageProvider for Spec {
                             || (r.kind == TestKind::Suite && id.starts_with(&format!("{}::", r.id)))
                     }),
                 };
-                for line in read("results.txt").lines() {
+                for line in read(".results.txt").lines() {
                     let mut words = line.splitn(3, ' ');
                     let (verb, id) = (words.next().unwrap(), words.next().unwrap_or(""));
                     if verb == "SLEEP" {
@@ -330,7 +330,7 @@ pub fn status(ide: &Ide, name: &str) -> TestStatus {
 }
 
 pub fn results(f: &Fixture, lines: &[&str]) {
-    f.write("app/shop/results.txt", &(lines.join("\n") + "\n"));
+    f.write("app/shop/.results.txt", &(lines.join("\n") + "\n"));
 }
 
 pub fn run_all(f: &mut Fixture) -> ide_core::test_explorer::TestRun {

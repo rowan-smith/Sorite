@@ -1819,6 +1819,7 @@ impl Ide {
                 if !self.documents[&id].is_dirty() {
                     self.history_capture_document(id, "Saved");
                 }
+                self.continuous_paths_changed(std::slice::from_ref(&path));
                 Ok(())
             }
             Err(crate::fsio::WriteError::Conflict(external)) => {
@@ -3157,6 +3158,7 @@ impl Ide {
                 }
                 self.debug_document_touched();
                 events.push(IdeEvent::Saved(id));
+                self.continuous_paths_changed(std::slice::from_ref(&path));
                 if !self.documents[&id].is_dirty() {
                     self.history_capture_document(id, "Saved");
                 }

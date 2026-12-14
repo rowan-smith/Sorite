@@ -147,6 +147,18 @@ pub mod ids {
     pub const TEST_RUN_AT_CURSOR: &str = "test.runAtCursor";
     /// Debug the test or suite declared at the cursor.
     pub const TEST_DEBUG_AT_CURSOR: &str = "test.debugAtCursor";
+    /// Run every project's tests with its coverage tool (Phase 3 027).
+    pub const TEST_RUN_WITH_COVERAGE: &str = "test.runWithCoverage";
+    /// Read a coverage report file (a frontend picks it).
+    pub const TEST_IMPORT_COVERAGE: &str = "test.importCoverage";
+    /// Compare two coverage results (a frontend picks them).
+    pub const TEST_COMPARE_COVERAGE: &str = "test.compareCoverage";
+    /// Forget the coverage results.
+    pub const TEST_CLEAR_COVERAGE: &str = "test.clearCoverage";
+    /// Turn continuous testing on or off (P2, saved in the settings).
+    pub const TEST_TOGGLE_CONTINUOUS: &str = "test.toggleContinuous";
+    /// Pause or resume continuous testing for this session.
+    pub const TEST_PAUSE_CONTINUOUS: &str = "test.pauseContinuous";
 }
 
 /// Who registered a command.
@@ -494,6 +506,13 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::REMOVE_ALL_BREAKPOINTS,
         ids::INSPECT_ARTIFACT,
         ids::COMPARE_ARTIFACTS,
+        // Reading reports and continuous testing's switches run nothing;
+        // continuous runs check trust when they start.
+        ids::TEST_IMPORT_COVERAGE,
+        ids::TEST_COMPARE_COVERAGE,
+        ids::TEST_CLEAR_COVERAGE,
+        ids::TEST_TOGGLE_CONTINUOUS,
+        ids::TEST_PAUSE_CONTINUOUS,
         // Servers only run in trusted folders; restarting elsewhere is a
         // harmless no-op, so it needs no trust of its own.
         ids::RESTART_SERVERS,
@@ -515,6 +534,7 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::TEST_DISCOVER,
         ids::TEST_RUN_AT_CURSOR,
         ids::TEST_DEBUG_AT_CURSOR,
+        ids::TEST_RUN_WITH_COVERAGE,
     ];
     if editor.contains(&id)
         || [
@@ -606,7 +626,7 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::DEBUG_START | ids::DEBUG_SELECTED => Some("debug"),
         ids::DEBUG_STOP | ids::DEBUG_STOP_ALL | ids::RUN_STOP => Some("stop"),
         ids::RUN_RERUN | ids::TEST_RERUN_FAILED => Some("refresh"),
-        ids::TEST_RUN_ALL | ids::TEST_RUN_AT_CURSOR => Some("play"),
+        ids::TEST_RUN_ALL | ids::TEST_RUN_AT_CURSOR | ids::TEST_RUN_WITH_COVERAGE => Some("play"),
         ids::TEST_DEBUG_AT_CURSOR => Some("debug"),
         ids::TEST_CANCEL => Some("stop"),
         ids::EDIT_CONFIGURATIONS => Some("settings"),
@@ -629,7 +649,10 @@ fn builtin_meta(id: &str) -> CommandMeta {
         | ids::TEST_RERUN_FAILED
         | ids::TEST_DISCOVER
         | ids::TEST_RUN_AT_CURSOR
-        | ids::TEST_DEBUG_AT_CURSOR => vec!["sorite.language.tests"],
+        | ids::TEST_DEBUG_AT_CURSOR
+        | ids::TEST_RUN_WITH_COVERAGE
+        | ids::TEST_TOGGLE_CONTINUOUS
+        | ids::TEST_PAUSE_CONTINUOUS => vec!["sorite.language.tests"],
         ids::GOTO_DEFINITION
         | ids::FIND_REFERENCES
         | ids::GOTO_IMPLEMENTATIONS
@@ -754,6 +777,18 @@ impl CommandRegistry {
             (ids::TEST_CANCEL, "Cancel Test Runs"),
             (ids::TEST_RUN_AT_CURSOR, "Run Test at Cursor"),
             (ids::TEST_DEBUG_AT_CURSOR, "Debug Test at Cursor"),
+            (ids::TEST_RUN_WITH_COVERAGE, "Run All Tests with Coverage"),
+            (ids::TEST_IMPORT_COVERAGE, "Import Coverage Report…"),
+            (ids::TEST_COMPARE_COVERAGE, "Compare Coverage…"),
+            (ids::TEST_CLEAR_COVERAGE, "Clear Coverage"),
+            (
+                ids::TEST_TOGGLE_CONTINUOUS,
+                "Toggle Continuous Testing (Experimental)",
+            ),
+            (
+                ids::TEST_PAUSE_CONTINUOUS,
+                "Pause or Resume Continuous Testing",
+            ),
             (ids::FOCUS_EDITOR, "Focus Editor"),
             (ids::EXPLAIN_SELECTION, "AI: Explain Selection"),
             (ids::AI_CHAT, "AI: Toggle Chat"),

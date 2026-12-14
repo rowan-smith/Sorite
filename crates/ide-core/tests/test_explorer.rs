@@ -14,8 +14,11 @@ use std::path::Path;
 
 use ide_core::ProjectsState;
 use ide_core::languages::testing::{TestKind, TestRef, TestSelection};
-use ide_core::test_explorer::{MAX_TEST_HISTORY, TestFilter, TestRunState, TestStatus};
+use ide_core::test_explorer::{
+    CONTINUOUS_QUIET, ContinuousState, MAX_TEST_HISTORY, TestFilter, TestRunState, TestStatus,
+};
 use ide_core::text::{EditCommand, Selection};
+use std::time::{Duration, Instant};
 
 #[test]
 fn static_discovery_marks_and_filters_need_no_trust_and_runs_do() {
@@ -223,7 +226,7 @@ fn editing_marks_results_stale_and_rescans_the_file() {
 fn a_listing_adds_what_the_tool_knows() {
     let mut f = fixture(true);
     f.write(
-        "app/shop/found.txt",
+        "app/shop/.found.txt",
         "cart.spect::adds\ncart.spect::generated\n",
     );
     assert!(f.ide.execute_command("test.discover", None).is_ok());
@@ -244,7 +247,7 @@ fn a_listing_adds_what_the_tool_knows() {
 fn the_commands_run_all_projects_and_the_test_at_the_cursor() {
     let mut f = fixture(true);
     results(&f, &["PASS cart.spect::adds", "FAIL cart.spect::wrong no"]);
-    f.write("tools/results.txt", "PASS lint.spekt::lints\n");
+    f.write("tools/.results.txt", "PASS lint.spekt::lints\n");
     assert!(
         f.ide
             .execute_command("test.rerunFailed", None)
@@ -286,4 +289,149 @@ fn the_commands_run_all_projects_and_the_test_at_the_cursor() {
     });
     let at = f.ide.test_runs().last().cloned().unwrap();
     assert_eq!((at.failed, at.passed, at.skipped), (1, 0, 0), "{at:?}");
+}
+
+// ---- continuous testing (Phase 3 027, P2) -------------------------------------
+
+fn save_edit(f: &mut Fixture, rel: &str, text: &str) {
+    let doc = f.ide.open_file(&f.root.join(rel)).unwrap();
+    f.ide.edit(doc, EditCommand::Insert(text.into()));
+    f.ide.save(doc).unwrap();
+}
+
+/// The next continuous run (one not seen before), once it has finished.
+fn continuous_run(f: &mut Fixture) -> ide_core::test_explorer::TestRun {
+    let seen: Vec<_> = f.ide.test_runs().iter().map(|r| r.id).collect();
+    let mut run = None;
+    wait(&mut f.ide, "a continuous run", |ide| {
+        if let ContinuousState::Running { run: r, .. } = ide.continuous_tests().state
+            && !seen.contains(&r)
+        {
+            run = Some(r);
+        }
+        run.is_some()
+    });
+    finish(&mut f.ide, run.unwrap())
+}
+
+#[test]
+fn continuous_testing_is_off_until_turned_on() {
+    let mut f = fixture(true);
+    results(&f, &["PASS cart.spect::adds"]);
+    assert_eq!(f.ide.continuous_tests().state, ContinuousState::Off);
+    save_edit(&mut f, "app/shop/cart.spect", "test more\n");
+    let deadline = Instant::now() + CONTINUOUS_QUIET * 2;
+    while Instant::now() < deadline {
+        f.ide.poll(Instant::now());
+        f.ide.wait_for_background(Duration::from_millis(50));
+    }
+    assert!(f.ide.test_runs().is_empty(), "nothing runs by default");
+    assert_eq!(f.ide.continuous_tests().runs, 0);
+}
+
+#[test]
+fn continuous_testing_runs_the_changed_test_file_or_everything() {
+    let mut f = fixture(true);
+    results(
+        &f,
+        &["PASS cart.spect::adds", "PASS nested/more.spect::deep"],
+    );
+    f.ide.set_continuous_tests(true);
+    assert!(f.ide.settings().tests.continuous, "saved as a setting");
+    assert_eq!(f.ide.continuous_tests().state, ContinuousState::Idle);
+
+    // A test file: only its tests run, once the changes settle.
+    save_edit(&mut f, "app/shop/cart.spect", "test more\n");
+    assert_eq!(
+        f.ide.continuous_tests().state,
+        ContinuousState::Waiting { projects: 1 }
+    );
+    let run = continuous_run(&mut f);
+    assert_eq!(
+        run.kind,
+        ide_core::test_explorer::TestRunKind::Run(TestSelection::Items(vec![TestRef::suite(
+            "cart.spect"
+        )]))
+    );
+    assert_eq!(status(&f.ide, "adds"), TestStatus::Passed);
+
+    // Another file of the project: every test runs. (The file watcher
+    // may still report the earlier save, which starts a run of the test
+    // file first.)
+    f.write("app/shop/lib.src", "code\n");
+    save_edit(&mut f, "app/shop/lib.src", "more ");
+    let mut kinds = Vec::new();
+    while kinds.len() < 3 {
+        let run = continuous_run(&mut f);
+        kinds.push(run.kind);
+        if kinds.last()
+            == Some(&ide_core::test_explorer::TestRunKind::Run(
+                TestSelection::All,
+            ))
+        {
+            break;
+        }
+    }
+    assert_eq!(
+        kinds.last(),
+        Some(&ide_core::test_explorer::TestRunKind::Run(
+            TestSelection::All
+        )),
+        "{kinds:?}"
+    );
+    assert!(f.ide.continuous_tests().runs >= 2);
+}
+
+#[test]
+fn a_newer_change_cancels_the_continuous_run_and_pausing_stops_it() {
+    let mut f = fixture(true);
+    results(&f, &["SLEEP 20000", "PASS cart.spect::adds"]);
+    f.ide.set_continuous_tests(true);
+    save_edit(&mut f, "app/shop/cart.spect", "test more\n");
+    let mut first = None;
+    wait(&mut f.ide, "the first continuous run", |ide| {
+        if let ContinuousState::Running { run, .. } = ide.continuous_tests().state {
+            first = Some(run);
+        }
+        first.is_some()
+    });
+    let first = first.unwrap();
+    save_edit(&mut f, "app/shop/cart.spect", "test again\n");
+    wait(
+        &mut f.ide,
+        "the replacement run",
+        |ide| matches!(ide.continuous_tests().state, ContinuousState::Running { run, .. } if run != first),
+    );
+    assert_eq!(
+        f.ide.test_run(first).unwrap().state,
+        TestRunState::Cancelled
+    );
+    assert_eq!(f.ide.continuous_tests().cancelled, 1);
+    let ContinuousState::Running { run: second, .. } = f.ide.continuous_tests().state else {
+        unreachable!()
+    };
+
+    // Pausing cancels the run and ignores changes until resumed.
+    f.ide.set_continuous_tests_paused(true);
+    assert_eq!(f.ide.continuous_tests().state, ContinuousState::Paused);
+    finish(&mut f.ide, second);
+    assert_eq!(
+        f.ide.test_run(second).unwrap().state,
+        TestRunState::Cancelled
+    );
+    save_edit(&mut f, "app/shop/cart.spect", "test paused\n");
+    assert_eq!(f.ide.continuous_tests().state, ContinuousState::Paused);
+    f.ide.set_continuous_tests_paused(false);
+    assert_eq!(f.ide.continuous_tests().state, ContinuousState::Idle);
+}
+
+#[test]
+fn continuous_testing_needs_trust() {
+    let mut f = fixture(false);
+    f.ide.set_continuous_tests(true);
+    save_edit(&mut f, "app/shop/cart.spect", "test more\n");
+    wait(&mut f.ide, "the refusal", |ide| {
+        matches!(ide.continuous_tests().state, ContinuousState::Blocked(_))
+    });
+    assert!(f.ide.test_runs().is_empty());
 }
