@@ -1,0 +1,415 @@
+//! Phase 3 029: package operations against each ecosystem's real tool and
+//! registry. Each slice plans, consents and runs through the core as the
+//! frontend does; changes run in a copy and come back as a proposal while
+//! the project stays as it was.
+//!
+//! Opt-in (`#[ignore]`): `cargo test -p ide-core --test packages_real --
+//! --ignored --test-threads=1`. These reach public registries. A slice
+//! whose tools are missing says so and stops, unless
+//! `PACKAGES_REAL_REQUIRED` is set, as the real-toolchains CI job does.
+
+use std::fs;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use ide_core::config::ConfigPaths;
+use ide_core::languages::dependencies::DependencyKind;
+use ide_core::languages::packages::{PackageAnswer, PackageRequest, Preview};
+use ide_core::package_ops::{PackageConsent, PackageRunState};
+use ide_core::{Ide, IdeOptions, ProjectsState};
+
+const ALL: PackageConsent = PackageConsent {
+    network: true,
+    code: true,
+};
+
+struct Fixture {
+    _dir: tempfile::TempDir,
+    root: PathBuf,
+    ide: Ide,
+    project: String,
+}
+
+impl Fixture {
+    /// A project made of `files`, prepared by `setup` (a lockfile), then
+    /// opened and trusted.
+    fn new(files: &[(&str, &str)], setup: &[(&str, &[&str])]) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let root = ide_core::workspace::canonicalize(dir.path())
+            .unwrap()
+            .join("work");
+        for (path, text) in files {
+            let path = root.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+        for (program, args) in setup {
+            let out = std::process::Command::new(program)
+                .args(*args)
+                .current_dir(&root)
+                .env_remove("CARGO_TARGET_DIR")
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{program} {args:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+        let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(dir.path().join("config"))));
+        ide.open_workspace(&root).unwrap();
+        ide.set_workspace_trust(true).unwrap();
+        ide.request_projects().unwrap();
+        wait(&mut ide, "project discovery", 60, |ide| {
+            matches!(ide.projects(), ProjectsState::Ready(_))
+                && ide.dependency_projects().iter().any(|p| p.root == root)
+        });
+        let project = ide
+            .dependency_projects()
+            .into_iter()
+            .find(|p| p.root == root)
+            .unwrap()
+            .id;
+        Fixture {
+            _dir: dir,
+            root,
+            ide,
+            project,
+        }
+    }
+
+    fn run(&mut self, request: PackageRequest, consent: PackageConsent) -> PackageRunState {
+        let plan = self
+            .ide
+            .plan_package_operation(&self.project, request)
+            .unwrap();
+        let run = self.ide.run_package_operation(plan.id, consent).unwrap();
+        let mut state = PackageRunState::Running;
+        wait(&mut self.ide, "the operation", 300, |ide| {
+            state = ide
+                .package_runs()
+                .into_iter()
+                .find(|r| r.id == run)
+                .unwrap()
+                .state;
+            state != PackageRunState::Running
+        });
+        state
+    }
+
+    fn read(&self, path: &str) -> String {
+        fs::read_to_string(self.root.join(path)).unwrap()
+    }
+
+    /// The file names a proposal changes, sorted.
+    fn proposed(&mut self, state: PackageRunState) -> Vec<String> {
+        let PackageRunState::Proposed(proposal) = state else {
+            panic!("a proposal, not {state:?}")
+        };
+        let mut names: Vec<String> = self
+            .ide
+            .preview_proposal(&proposal)
+            .unwrap()
+            .iter()
+            .map(|p| p.path.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+}
+
+fn wait(ide: &mut Ide, what: &str, seconds: u64, mut done: impl FnMut(&mut Ide) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(seconds);
+    while !done(ide) {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        ide.poll(Instant::now());
+        ide.wait_for_background(Duration::from_millis(20));
+    }
+}
+
+/// Whether `program args` runs; when not, the slice stops (or fails in CI).
+fn have(program: &str, args: &[&str]) -> bool {
+    let ok = std::process::Command::new(program)
+        .args(args)
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if !ok {
+        assert!(
+            std::env::var_os("PACKAGES_REAL_REQUIRED").is_none(),
+            "`{program} {}` is needed here",
+            args.join(" ")
+        );
+        eprintln!("`{program} {}` not available; skipped", args.join(" "));
+    }
+    ok
+}
+
+fn add(name: &str, version: Option<&str>) -> PackageRequest {
+    PackageRequest::Add {
+        name: name.into(),
+        version: version.map(str::to_owned),
+        kind: DependencyKind::Normal,
+        member: None,
+    }
+}
+
+const CARGO_TOML: &str = "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nitoa = \"1.0.0\"\nsmallvec = \"=1.6.0\"\n";
+
+#[test]
+#[ignore = "real tool: cargo and crates.io"]
+fn cargo_changes_are_previewed_in_a_copy_and_queries_answer() {
+    if !have("cargo", &["--version"]) {
+        return;
+    }
+    let mut f = Fixture::new(
+        &[("Cargo.toml", CARGO_TOML), ("src/lib.rs", "")],
+        &[
+            ("cargo", &["generate-lockfile"]),
+            (
+                "cargo",
+                &["update", "--package", "itoa", "--precise", "1.0.0"],
+            ),
+        ],
+    );
+    let manifest = f.read("Cargo.toml");
+    let lock = f.read("Cargo.lock");
+
+    // Add: the copy changes, the project does not.
+    let state = f.run(add("ryu", Some("1")), ALL);
+    assert_eq!(f.proposed(state), ["Cargo.lock", "Cargo.toml"]);
+    assert_eq!(f.read("Cargo.toml"), manifest);
+    assert_eq!(f.read("Cargo.lock"), lock);
+
+    // A crate that does not exist fails, and the project stays.
+    let PackageRunState::Failed(why) = f.run(add("sorite-no-such-crate-zzqx", None), ALL) else {
+        panic!("a failure")
+    };
+    assert!(why.contains("sorite-no-such-crate-zzqx"), "{why}");
+    assert_eq!(f.read("Cargo.toml"), manifest);
+
+    // Search.
+    let PackageRunState::Answered(PackageAnswer::Found(found)) = f.run(
+        PackageRequest::Search {
+            query: "serde".into(),
+        },
+        ALL,
+    ) else {
+        panic!("a search")
+    };
+    assert!(found.iter().any(|p| p.name == "serde"), "{found:?}");
+
+    // Outdated: itoa is locked at 1.0.0 under `1.0.0`.
+    let PackageRunState::Answered(PackageAnswer::Outdated(outdated)) =
+        f.run(PackageRequest::Outdated, ALL)
+    else {
+        panic!("outdated")
+    };
+    let itoa = outdated.iter().find(|p| p.name == "itoa").unwrap();
+    assert_eq!(itoa.current.as_deref(), Some("1.0.0"));
+    assert_ne!(itoa.wanted.as_deref(), Some("1.0.0"));
+    assert_eq!(f.read("Cargo.lock"), lock, "a dry run changes nothing");
+
+    // Versions: Cargo has no command; refused with the reason.
+    let refused = f
+        .ide
+        .plan_package_operation(
+            &f.project,
+            PackageRequest::Versions {
+                name: "itoa".into(),
+            },
+        )
+        .unwrap_err();
+    assert!(refused.contains("Cargo cannot"), "{refused}");
+}
+
+#[test]
+#[ignore = "real tool: cargo-audit and the RustSec database"]
+fn cargo_audit_reports_rustsec_advisories() {
+    if !have("cargo", &["audit", "--version"]) {
+        return;
+    }
+    let mut f = Fixture::new(
+        &[("Cargo.toml", CARGO_TOML), ("src/lib.rs", "")],
+        &[("cargo", &["generate-lockfile"])],
+    );
+    let PackageRunState::Answered(PackageAnswer::Audit(report)) = f.run(PackageRequest::Audit, ALL)
+    else {
+        panic!("an audit")
+    };
+    assert!(report.source.contains("RustSec"), "{}", report.source);
+    let smallvec: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|a| a.package == "smallvec")
+        .collect();
+    assert!(!smallvec.is_empty(), "{report:?}");
+    assert!(smallvec.iter().all(|a| a.id.starts_with("RUSTSEC-")));
+    assert!(
+        smallvec
+            .iter()
+            .all(|a| a.version.as_deref() == Some("1.6.0"))
+    );
+
+    // Without a lockfile, cargo audit cannot run: unavailable, not clean.
+    fs::remove_file(f.root.join("Cargo.lock")).unwrap();
+    fs::write(f.root.join("Cargo.toml"), "not toml [").unwrap();
+    let PackageRunState::Failed(why) = f.run(PackageRequest::Audit, ALL) else {
+        panic!("unavailable")
+    };
+    assert!(why.contains("the audit is unavailable"), "{why}");
+}
+
+const HOOK: &str = r#"{"name":"hooky","version":"1.0.0","private":true,"scripts":{"postinstall":"node -e \"require('fs').writeFileSync('hook.sentinel','ran')\""},"dependencies":{"minimist":"0.0.8"}}"#;
+
+#[test]
+#[ignore = "real tool: npm and the npm registry"]
+fn npm_changes_never_run_scripts_and_a_restore_needs_consent() {
+    if !have("npm", &["--version"]) || !have("node", &["--version"]) {
+        return;
+    }
+    let mut f = Fixture::new(
+        &[("package.json", HOOK)],
+        &[(
+            "npm",
+            &[
+                "install",
+                "--package-lock-only",
+                "--ignore-scripts",
+                "--no-audit",
+                "--no-fund",
+            ],
+        )],
+    );
+    let sentinel = f.root.join("hook.sentinel");
+    let manifest = f.read("package.json");
+
+    let state = f.run(add("left-pad", Some("1.3.0")), ALL);
+    assert_eq!(f.proposed(state), ["package-lock.json", "package.json"]);
+    assert_eq!(f.read("package.json"), manifest);
+    assert!(!sentinel.exists(), "a change runs no lifecycle script");
+
+    let PackageRunState::Failed(_) = f.run(add("sorite-no-such-package-zzqx", None), ALL) else {
+        panic!("a failure")
+    };
+
+    let PackageRunState::Answered(PackageAnswer::Versions(versions)) = f.run(
+        PackageRequest::Versions {
+            name: "left-pad".into(),
+        },
+        ALL,
+    ) else {
+        panic!("versions")
+    };
+    assert!(versions.contains(&"1.3.0".to_owned()), "{versions:?}");
+
+    let PackageRunState::Answered(PackageAnswer::Outdated(outdated)) =
+        f.run(PackageRequest::Outdated, ALL)
+    else {
+        panic!("outdated")
+    };
+    assert!(
+        outdated.iter().any(|p| p.name == "minimist"),
+        "{outdated:?}"
+    );
+
+    let PackageRunState::Answered(PackageAnswer::Audit(report)) = f.run(PackageRequest::Audit, ALL)
+    else {
+        panic!("an audit")
+    };
+    assert!(
+        report
+            .findings
+            .iter()
+            .any(|a| a.package == "minimist" && a.id.starts_with("GHSA-")),
+        "{report:?}"
+    );
+
+    // The restore runs the project's postinstall: it says so and needs
+    // consent to run code.
+    let plan = f
+        .ide
+        .plan_package_operation(&f.project, PackageRequest::Restore)
+        .unwrap();
+    assert!(plan.hooks.as_deref().unwrap().contains("postinstall"));
+    assert!(matches!(plan.preview, Preview::None(_)));
+    let refused = f
+        .ide
+        .run_package_operation(
+            plan.id,
+            PackageConsent {
+                network: true,
+                code: false,
+            },
+        )
+        .unwrap_err();
+    assert!(refused.contains("may run code"), "{refused}");
+    assert!(!sentinel.exists());
+    assert_eq!(f.run(PackageRequest::Restore, ALL), PackageRunState::Done);
+    assert!(sentinel.exists(), "the restore ran the hook, with consent");
+
+    // Without a lockfile npm audit cannot answer: unavailable, not clean.
+    fs::remove_file(f.root.join("package-lock.json")).unwrap();
+    let PackageRunState::Failed(why) = f.run(PackageRequest::Audit, ALL) else {
+        panic!("unavailable")
+    };
+    assert!(why.contains("the audit is unavailable"), "{why}");
+}
+
+#[test]
+#[ignore = "real tool: pnpm and the npm registry"]
+fn pnpm_changes_touch_only_the_manifest_and_lockfile() {
+    if !have("pnpm", &["--version"]) {
+        return;
+    }
+    let mut f = Fixture::new(
+        &[(
+            "package.json",
+            r#"{"name":"p","version":"1.0.0","dependencies":{"minimist":"0.0.8"}}"#,
+        )],
+        &[("pnpm", &["install", "--lockfile-only", "--ignore-scripts"])],
+    );
+    let state = f.run(add("left-pad", Some("1.3.0")), ALL);
+    assert_eq!(f.proposed(state), ["package.json", "pnpm-lock.yaml"]);
+    assert!(!f.root.join("node_modules").exists());
+    let PackageRunState::Answered(PackageAnswer::Audit(report)) = f.run(PackageRequest::Audit, ALL)
+    else {
+        panic!("an audit")
+    };
+    assert!(
+        report.findings.iter().any(|a| a.package == "minimist"),
+        "{report:?}"
+    );
+}
+
+#[test]
+#[ignore = "real tool: Yarn 1 and the npm registry"]
+fn yarn_classic_changes_are_previewed_and_audits_answer() {
+    if !have("yarn", &["--version"])
+        || !std::process::Command::new("yarn")
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.stdout.starts_with(b"1."))
+    {
+        return;
+    }
+    let mut f = Fixture::new(
+        &[(
+            "package.json",
+            r#"{"name":"y","version":"1.0.0","license":"MIT","dependencies":{"minimist":"0.0.8"}}"#,
+        )],
+        &[(
+            "yarn",
+            &["install", "--ignore-scripts", "--non-interactive"],
+        )],
+    );
+    let state = f.run(add("left-pad", Some("1.3.0")), ALL);
+    assert_eq!(f.proposed(state), ["package.json", "yarn.lock"]);
+    let PackageRunState::Answered(PackageAnswer::Audit(report)) = f.run(PackageRequest::Audit, ALL)
+    else {
+        panic!("an audit")
+    };
+    assert!(
+        report.findings.iter().any(|a| a.package == "minimist"),
+        "{report:?}"
+    );
+}
