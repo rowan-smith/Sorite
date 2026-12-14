@@ -674,11 +674,11 @@
    "note": ""
   },
   "markdown.preview": {
-   "native": "missing",
-   "native_entry": "none",
+   "native": "working",
+   "native_entry": "palette, application menu",
    "place": "Editor workspace: Markdown preview tab",
    "package": "NF-021",
-   "note": ""
+   "note": "model::markdown_preview, markdown_preview_ui.rs on the isolated preview host (NF-021); Linux X11 only, elsewhere refused with a reason"
   },
   "run.selectTarget": {
    "native": "working",
@@ -1222,11 +1222,11 @@
    "note": "model::ai, ai_ui.rs (NF-020)"
   },
   "preview": {
-   "native": "missing",
-   "native_entry": "none",
+   "native": "working",
+   "native_entry": "palette, application menu",
    "place": "Editor workspace: Markdown preview tab",
    "package": "NF-021",
-   "note": ""
+   "note": "model::markdown_preview, markdown_preview_ui.rs on the isolated preview host (NF-021); Linux X11 only, elsewhere refused with a reason"
   },
   "problems": {
    "native": "working",
@@ -1364,10 +1364,10 @@
    "native_entry": ""
   },
   "MarkdownPreview": {
-   "native": "missing",
+   "native": "working",
    "place": "Editor workspace: Markdown preview tab",
    "package": "NF-021",
-   "note": "",
+   "note": "model::markdown_preview, markdown_preview_ui.rs on the isolated preview host (NF-021); Linux X11 only, elsewhere refused with a reason",
    "native_entry": ""
   },
   "MergePane": {

@@ -95,6 +95,7 @@ Since the Phase 3 013E checkpoint (2026-12-10) every ADR listed here is accepted
 | [0080](./0080-workbench-tab-types-and-generic-surface-contributions.md) | Workspace tab types and generic workbench surface contributions | Proposed (agentic workbench plan) |
 | [0081](./0081-conversations-agent-runs-and-execution-authority.md) | Conversations, agent runs and execution authority | Proposed (agentic workbench plan) |
 | [0082](./0082-sorite-ai-bundled-extension.md) | Sorite AI as a bundled first-party extension | Proposed (agentic workbench plan) |
+| [0083](./0083-preview-host-arrangement-per-platform.md) | Preview host arrangement per platform | Proposed (NF-021) |
 
 ## Template
 

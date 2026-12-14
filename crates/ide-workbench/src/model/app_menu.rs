@@ -114,6 +114,7 @@ pub fn structure() -> Vec<Node> {
                 C("view.splitEditor"),
                 C("view.togglePinEditor"),
                 C("view.reopenClosedEditor"),
+                C("markdown.preview"),
                 S,
                 C("view.toggleStickyScroll"),
                 M(

@@ -117,3 +117,14 @@ Right-click in the editor, or press **Shift+F10** or the menu key, for the langu
 ### Links and schemas
 
 **Go to Definition** (**F12**, or Ctrl+click) on a Markdown link opens its target. A JSON or YAML file that names a remote schema shows **Schema: download** in the status bar. Clicking it, or **Download Schema** in the palette, asks before anything is downloaded.
+
+## Markdown preview
+
+With a Markdown file open, run **Open Markdown Preview** (palette, or **View** menu). The preview opens in a tab beside the file and follows it:
+
+- Moving the caret marks and scrolls to the block under it; clicking a block in the preview puts the caret there.
+- Edits show after a short pause.
+- A link to a file in the folder opens that file (at its heading, if the link names one); a web link is not opened, only noted.
+- **Tab** moves the keyboard into the preview and **Escape** returns it to the editor. **Reload** restarts a preview that stopped.
+
+Scripts in the file never run, and images show a placeholder. The preview runs in a separate, sandboxed process that ends when you close the tab, so it gives its memory back. It is available on Linux only for now; elsewhere the tab says so ([preview host](../architecture/preview-host.md)).

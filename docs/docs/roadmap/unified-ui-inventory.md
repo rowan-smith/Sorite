@@ -10,7 +10,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 **Native state:** *working* means the native application reaches it from the model or the core; *partial* means it is reached but drawn by the egui application's own older view or only part of it is there; *missing* means the native application has no entry point yet. Every registered command is also reached from the command palette, which becomes Search Everywhere's actions (UI-005).
 
-Totals: 201 working, 9 partial, 13 missing.
+Totals: 204 working, 9 partial, 10 missing.
 
 ## Commands
 
@@ -208,7 +208,7 @@ Totals: 201 working, 9 partial, 13 missing.
 | Fold All | `editor.foldAll` | palette, application menu, key, gutter | none (native shell only) | working | Editor: gutter and keys; View > Folding | NF-013 |
 | Unfold | `editor.unfold` | palette, application menu, key, gutter | none (native shell only) | working | Editor: gutter and keys; View > Folding | NF-013 |
 | Unfold All | `editor.unfoldAll` | palette, application menu, key, gutter | none (native shell only) | working | Editor: gutter and keys; View > Folding | NF-013 |
-| Open Markdown Preview | `markdown.preview` | none | page command (palette) | missing | Editor workspace: Markdown preview tab | NF-021 |
+| Open Markdown Preview | `markdown.preview` | palette, application menu | page command (palette) | working | Editor workspace: Markdown preview tab | NF-021 |
 | Command Palette | `view.commandPalette` | palette, application menu, key | palette, main menu, key | working | Search Everywhere: actions (one picker) | UI-005 |
 | Toggle Distraction-Free Mode | `view.distractionFree` | palette, application menu | page command (palette) | working | Application menu: View | UI-005 |
 | Focus Editor | `view.focusEditor` | palette, key | palette, main menu, key | working | Keys | UI-004 |
@@ -263,7 +263,7 @@ Totals: 201 working, 9 partial, 13 missing.
 | Outline | `outline` | right bar (Structure) | working | Right bar, contextual: Structure; breadcrumbs | NF-014 | Filter, fold, follow caret, keyboard tree |
 | Development Environment | `toolchains` | none (the egui app's Dev Environment list) | missing | Settings: Build, execution and deployment; Development Environment tool window | NF-023 |  |
 | AI | `ai` | right bar (AI Assistant): Chat and Agent tabs | working | Right bar: AI assistance | NF-020 | model::ai, ai_ui.rs (NF-020) |
-| Markdown Preview | `preview` | none | missing | Editor workspace: Markdown preview tab | NF-021 |  |
+| Markdown Preview | `preview` | palette, application menu | working | Editor workspace: Markdown preview tab | NF-021 | model::markdown_preview, markdown_preview_ui.rs on the isolated preview host (NF-021); Linux X11 only, elsewhere refused with a reason |
 | Problems | `problems` | left bar, bottom group (bottom dock) | working | Bottom dock: Problems | NF-015 | model::problems, problems_ui.rs (NF-015) |
 | References | `locations` | bottom dock tab; off the bar by default | working | Bottom dock: usages | NF-019 | model::references, references_ui.rs (NF-019): grouped by file on the shared tree rows |
 | Tasks | `tasks` | left bar, bottom group (Run, bottom dock) | partial | Bottom dock: Run | NF-016 | Run window on model::tasks (NF-016); its problem and test lists still use toolkit labels |
@@ -311,7 +311,7 @@ Totals: 201 working, 9 partial, 13 missing.
 | `FindBar` | Find and replace in the active document, through the core's search (the same matching as the egui editor). | working | Editor: find bar | NF-019 | workflows::find_bar on the shared toggles and icon buttons (NF-019) |
 | `HistoryPanel` | Local history and recent file operations (Phase 3 task 004). | working | Left bar, registered: Local history | UI-007 | NF-012 |
 | `Locations` | Definitions and references from the core's language services. | working | Bottom dock: usages | NF-019 | model::references, references_ui.rs (NF-019) |
-| `MarkdownPreview` | The Markdown preview view: the active Markdown document rendered by the core as inert HTML (no script, nothing fetched), kept in step with the editor. | missing | Editor workspace: Markdown preview tab | NF-021 |  |
+| `MarkdownPreview` | The Markdown preview view: the active Markdown document rendered by the core as inert HTML (no script, nothing fetched), kept in step with the editor. | working | Editor workspace: Markdown preview tab | NF-021 | model::markdown_preview, markdown_preview_ui.rs on the isolated preview host (NF-021); Linux X11 only, elsewhere refused with a reason |
 | `MergePane` | The three-way merge editor's pane: the provider-labelled sides above the file's own editor, which is the editable result. | working | Editor workspace: merge editor | NF-019 | Merge pane above the result editor (NF-019 slice 4) |
 | `Outline` | The outline view and the breadcrumbs above the editor. | working | Right bar, contextual: Structure; breadcrumbs | NF-014 | Structure tool window: model::structure, structure_ui.rs |
 | `Problems` | The Problems panel: the folder's diagnostics from the core, most severe files first. | working | Bottom dock: Problems | NF-015 | problems_ui.rs on model::problems (NF-015) |

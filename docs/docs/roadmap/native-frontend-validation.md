@@ -54,6 +54,7 @@ One row per claim that could not be verified where it should have been. Every ro
 | PV-9 | The native Explorer and Local History in a real window on the three systems: pointer and keyboard, file choosers for workspace folders, a large tree on real disks | No physical machine; NF-012 was checked headless only | `explorer_tests.rs` (7 tests) on the CI runners of the three systems; `explorer_scale` on the VM; used in a real window on Linux under Xvfb at checkpoint B | A manual pass on each system; `explorer_scale` on physical machines | NF-027 |
 | PV-10 | The native version control views (NF-019) in a real window on Windows and macOS, at 150 % and 200 %, and with a screen reader: changes list, comparison and merge editors, history graph, line annotations, operation forms | No physical machine, tester or assistive technology; Linux under Xvfb only | kittest tests on three systems in CI (names, roles, keyboard); real-window screenshots on Linux | A person on each system, and NVDA, VoiceOver and Orca | NF-027 |
 | PV-11 | The native AI window (NF-020) in a real window on Windows and macOS, at 150 % and 200 %, and with a screen reader: the conversation, the preview and approval dialogs, the review dialog, the agent's steps, inline suggestions | No physical machine, tester or assistive technology; Linux under Xvfb only, with a local fake provider | kittest tests on three systems in CI (names, roles, keyboard, slow and lost provider); real-window screenshots on Linux | A person on each system, and NVDA, VoiceOver and Orca, against a real provider | NF-027 |
+| PV-12 | The native Markdown preview (NF-021) on Wayland (its own window), on Windows and macOS (an arrangement chosen by measurement), on physical hardware at 150 % and 200 %, and with a screen reader reading the page | No Wayland session, Windows or macOS arrangement, physical machine or assistive technology; Linux X11 under Xvfb only | Fake-host window tests on three systems in CI; the real host under Xvfb in CI; reclamation measured on a Linux VM | A Wayland desktop, a person on each system, and Orca, NVDA and VoiceOver | NF-027 |
 
 ## Requests for shared-crate changes
 
@@ -2084,6 +2085,71 @@ The native workbench's AI: a registered tool window on the right bar with Chat a
 - The review dialog lists edits beside one document of the proposed text.
 - An unchecked checkbox is faint on some backgrounds.
 - Checked in a real window on Linux under Xvfb only, with a fake local provider, up to the agent's plan approval (screenshots `unified-ui/nf020-ai-0[1-5]-*`); nothing was verified with a screen reader.
+
+## NF-021: Preview host and Markdown preview {#nf-021-preview-host}
+
+The native workbench's first web content: the Markdown preview, shown by an isolated preview host (`axiom-preview-host`) that owns one WebKitGTK view, talks to the workbench over a typed, bounded channel, and is ended when its tab closes. Design: [preview host](../architecture/preview-host.md) and the proposed [ADR 0083](../adr/0083-preview-host-arrangement-per-platform.md) (arrangement per platform).
+
+**Commits** (`nf(021)`): 8e06f39 channel, host and model; 3633de3 preview tab; 3ba0f38 window tests with a fake host; a6229b2 CI job and real host test; 83f3e4d reclamation workload and the `XAUTHORITY` fix; and the close-out. Owner fixes on this branch during the package: c3c51c3 (X11 handles gated to Linux, formatting) and 007ea5a (one shared sandbox preflight for both hosts).
+
+**Changed files.**
+
+- **Channel** (`crates/ide-preview-channel`, new): messages, limits, `Outbox`, `RateLimit`, `read_line`, the page document, content policy, theme and page script (`page.rs`), and the fake host for tests (`src/bin/ide-fake-preview-host.rs`).
+- **Host** (`apps/preview-host`, new package outside the workspace with its own lockfile): `main.rs` (refuses outside Linux), `linux.rs` (sandbox check, wry view, scheme handler, X11 embedding, focus), `tests/real_host.rs`.
+- **Model** (`crates/ide-workbench/src/model/markdown_preview.rs`, new): stages, page sending per revision and theme, caret follow, host answers to actions, status texts, theme from tokens; `shell.rs` (`TabKey::Preview`, command `markdown.preview`).
+- **Views** (`apps/desktop/src/`): `preview_host.rs` (process, supervision, ping, hidden end), `markdown_preview_ui.rs` (tab, frame, placement, focus, toasts), `app.rs`, `shell_ui.rs`, `notifications_ui.rs`, `perf_workloads.rs` (`preview`), `preview_tests.rs`.
+- **CI**: job *Preview host (Linux)* (format, lint, tests, then the real host under Xvfb); `tools/ci/selection.py` selects it for the host, the channel and the vendored Wry.
+- **Measurement**: `tools/perf/preview_reclamation.py`, data `data/native-frontend-nf021-reclamation.json`.
+
+**Decisions.**
+
+- Linux X11 embeds the host's window by reparenting; Wayland uses the host's own window (fallback); Windows and macOS refuse with a reason until measured there (ADR 0083, proposed).
+- The host is a separate package so WebKitGTK never links into `axiom`; it reuses the WebView candidate's sandbox preflight and vendored Wry.
+- The keyboard stays with the workbench: on X11 the embedded window gets no key events until the workbench hands focus over, because X11 sends keys to the window under the pointer.
+- The preview hides under dialogs, popups and the palette (it is never focusable under a confirmation) and shrinks above transient notifications.
+- The scheme handler serves only the page. Images show the WebView's placeholder; a trust-checked resource route waits until a preview needs one.
+- `XAUTHORITY` is passed to the host explicitly: the secrets filter drops it because of its name, and without it the host cannot open most X displays (found by the reclamation run, regression test `the_display_cookie_path_reaches_the_host_and_nothing_else_is_added`).
+
+**Requirement to evidence.**
+
+| Requirement | Evidence |
+|---|---|
+| `PreviewHost` interface with the per-platform arrangements | `preview_host.rs`; host `place` (X11 embed, else own window); refusal outside Linux; ADR 0083 |
+| Created on first show, ended on close or hidden timeout, never warm | `a_markdown_preview_opens_beside_its_document_and_its_host_lives_only_with_it`, `a_hidden_preview_is_hidden_then_ended_and_comes_back_when_shown` |
+| Crash and hang detection with reload | `a_crashed_hung_or_rule_breaking_host_is_ended_and_reloads` (crash, hang, oversize, flood, wrong version; every frame under 500 ms) |
+| Typed, versioned, bounded channel; host ended on violation | channel tests `the_host_may_say_only_what_is_listed_within_its_limits`, `the_rate_limit_allows_a_burst_then_the_average`, `a_slow_host_gets_only_the_latest_of_each_kind`, `lines_are_read_within_their_limit`, `the_first_message_is_a_greeting_of_this_version`; the window test above |
+| Channel fuzzing | `fuzzed_lines_never_panic_and_accepted_ones_keep_their_bounds` (40,000 inputs) |
+| Strict content policy, navigation refused, scripts off | `the_page_refuses_scripts_fetches_and_navigation`; real host: the page's own script does not run |
+| Sandbox verified before content loads, refusal explained | `a_refused_sandbox_is_explained_and_nothing_is_loaded`; real host: `WebKitWebProcess` in new pid, net and mount namespaces (user namespace when not root), seccomp 2, no new privileges |
+| Unprivileged sandbox run | CI job *Preview host (Linux)* runs the real host as the runner's user |
+| Markdown parity: scroll sync and links | `the_caret_is_followed_block_by_block`, `clicks_and_links_in_the_page_move_the_caret_and_open_files`, `classifies_links_anchors_local_files_web_links` |
+| Focus hand-over, no focus under a confirmation | `markdown_preview_ui.rs` (`preview_covered`); checked by hand in a real window (below) |
+| Reclamation over 1, 20 and 100 cycles; open time | `tools/perf/preview_reclamation.py` (below) |
+| Nothing polls while hidden | the hidden window test (no ping while hidden); `pages_are_sent_once_per_revision_and_theme_and_only_with_a_sandbox` |
+| Theme as data, both variants | `the_page_theme_comes_from_the_tokens_in_both_variants`, `the_theme_follows_light_and_dark` |
+
+**Ported WebView tests.** `markdownPreviewModel.test.ts` (3 of 3): `finds_the_carets_block`, `classifies_links_anchors_local_files_web_links`, and the UTF-16 conversion case inside the model tests.
+
+**Measurements** (advisory; Linux x86_64 cloud VM, 4 vCPU Xeon 2.30 GHz, 16 GiB, no GPU, Xvfb 1600×1000, scale 1, software rendering, WebKitGTK 2.52.6, run as root; release build; two runs; data in `data/native-frontend-nf021-reclamation.json`):
+
+| | Run 1 | Run 2 |
+|---|---|---|
+| Process tree before (README open) | 134.7 MiB | 134.7 MiB |
+| While open (host, 2 bwrap, web and network process) | +159.7 to +160.2 MiB | +160.0 to +160.5 MiB |
+| 30 s after closing cycle 1 / 20 / 100 | +0.7 / +1.3 / +1.5 MiB | +0.8 / +1.5 / +1.6 MiB |
+| Open time, first / median of 99 / slowest | 297 / 297 / 470 ms | 288 / 300 / 398 ms |
+
+Every close left only `axiom` in the tree; the limit (15 MiB) holds on Linux. Windows and macOS were not measured, because the preview is unavailable there.
+
+**Checked by hand** in a real window (Linux, Xvfb): the preview opens beside its document in the theme's colours; a click in the page moves the caret; the caret marks its block; typing updates the page; the keyboard stays in the editor with the pointer over the page; a file link opens the file at its heading; a web link shows a note above the preview; Reload. Screenshots `unified-ui/nf021-preview-0[1-5]-*`.
+
+**Unified UI.** The preview is an editor-workspace tab beside its document (U8), opened by the registered command `markdown.preview`. Its frame (header, Reload, status lines for starting, loading, unavailable and stopped) uses tokens and the shared header; the page gets the theme as data. The inventory's `markdown.preview` command (palette and the View menu, added beside Reopen Closed Editor), `preview` view and `MarkdownPreview` component are working (totals: 204 working, 9 partial, 10 missing).
+
+**Extension gap.** The owner's amendment makes Markdown preview a bundled extension, enabled by default, under the ADR 0072 disable contract. EM-008 (binding bundled features to their extensions) is not done, so the preview has no manifest or Extensions entry yet and cannot be disabled; it is recorded for EM-008.
+
+**Pending verification.** PV-12 added (Wayland window, Windows and macOS arrangements, physical hardware, a screen reader in the page). No row is cleared.
+
+**Limitations and unverified behaviour.** See [limitations](./limitations.md#native-workbench-in-progress): Linux only; images as placeholders; WebKit's link tooltip is its own window and the workbench's tooltips are covered by the preview; not yet an extension.
 
 ## Test inventory
 

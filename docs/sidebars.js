@@ -68,6 +68,7 @@ module.exports = {
         'architecture/security',
         'architecture/desktop-web',
         'architecture/native-frontend',
+        'architecture/preview-host',
         'architecture/notifications',
         'architecture/native-rendering',
         {
