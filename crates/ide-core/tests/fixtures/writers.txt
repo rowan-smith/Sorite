@@ -12,10 +12,12 @@
 # step. trust: the trust store. vcs_merge: the user's merge choices.
 # workspace: workspace definition files. artifacts: a private temporary
 # copy of an inspected artifact for an external tool (022); never the
-# workspace file.
+# workspace file. coverage: a coverage run's helper files (027; plain file
+# names, bounded) in its own private temporary folder; never the workspace.
 artifacts.rs disk
 breakpoints.rs disk
 config.rs disk
+coverage.rs disk
 fileops.rs disk
 fsio.rs disk
 history.rs disk
