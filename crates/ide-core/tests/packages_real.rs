@@ -653,3 +653,68 @@ fn gradle_scripts_are_edited_as_text() {
     assert_eq!(f.proposed(state), ["build.gradle.kts"]);
     assert_eq!(f.read("build.gradle.kts"), script);
 }
+
+#[test]
+#[ignore = "real tool: Conan 2 and ConanCenter"]
+fn conan_edits_conanfile_txt_and_reads_remotes() {
+    if !have("conan", &["--version"]) {
+        return;
+    }
+    let txt = "[requires]\nzlib/1.2.13\n\n[generators]\nCMakeDeps\n";
+    let mut f = Fixture::new(&[("conanfile.txt", txt), ("CMakeLists.txt", "")], &[]);
+    let state = f.run(add("fmt", Some("10.2.1")), ALL);
+    assert_eq!(f.proposed(state), ["conanfile.txt"]);
+    assert_eq!(f.read("conanfile.txt"), txt);
+
+    let PackageRunState::Answered(PackageAnswer::Versions(versions)) = f.run(
+        PackageRequest::Versions {
+            name: "zlib".into(),
+        },
+        ALL,
+    ) else {
+        panic!("versions")
+    };
+    assert!(versions.contains(&"1.2.13".to_owned()), "{versions:?}");
+    let PackageRunState::Answered(PackageAnswer::Outdated(outdated)) =
+        f.run(PackageRequest::Outdated, ALL)
+    else {
+        panic!("outdated")
+    };
+    let zlib = outdated.iter().find(|p| p.name == "zlib").unwrap();
+    assert_eq!(zlib.current.as_deref(), Some("1.2.13"));
+    let refused = f
+        .ide
+        .plan_package_operation(&f.project, PackageRequest::Audit)
+        .unwrap_err();
+    assert!(refused.contains("personal token"), "{refused}");
+}
+
+#[test]
+#[ignore = "real tool: vcpkg"]
+fn vcpkg_adds_ports_with_its_own_command() {
+    if std::env::var_os("VCPKG_ROOT").is_none() {
+        assert!(
+            std::env::var_os("PACKAGES_REAL_REQUIRED").is_none(),
+            "VCPKG_ROOT is needed here"
+        );
+        eprintln!("VCPKG_ROOT not set; skipped");
+        return;
+    }
+    if !have("vcpkg", &["version"]) {
+        return;
+    }
+    let manifest = "{\n  \"name\": \"app\",\n  \"version\": \"1.0.0\",\n  \"dependencies\": [\n    \"fmt\"\n  ]\n}\n";
+    let mut f = Fixture::new(&[("vcpkg.json", manifest), ("CMakeLists.txt", "")], &[]);
+    let state = f.run(add("zlib", None), ALL);
+    assert_eq!(f.proposed(state), ["vcpkg.json"]);
+    assert_eq!(f.read("vcpkg.json"), manifest);
+    let PackageRunState::Answered(PackageAnswer::Found(found)) = f.run(
+        PackageRequest::Search {
+            query: "zlib".into(),
+        },
+        ALL,
+    ) else {
+        panic!("a search")
+    };
+    assert!(found.iter().any(|p| p.name == "zlib"), "{found:?}");
+}
