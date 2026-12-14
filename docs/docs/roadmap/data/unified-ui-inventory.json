@@ -1169,6 +1169,48 @@
    "place": "Left bar: Tests tool window; editor gutter",
    "package": "Phase 3 026 (native view to follow)",
    "note": "Phase 3 026 core command; the native Tests tool window is not built yet"
+  },
+  "test.runWithCoverage": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Left bar: Tests tool window; editor gutter (coverage marks)",
+   "package": "Phase 3 027 (native view to follow)",
+   "note": "Phase 3 027 core command; the native Tests tool window and coverage marks are not built yet"
+  },
+  "test.importCoverage": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Left bar: Tests tool window; editor gutter (coverage marks)",
+   "package": "Phase 3 027 (native view to follow)",
+   "note": "Phase 3 027 core command; the native Tests tool window and coverage marks are not built yet"
+  },
+  "test.compareCoverage": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Left bar: Tests tool window; editor gutter (coverage marks)",
+   "package": "Phase 3 027 (native view to follow)",
+   "note": "Phase 3 027 core command; the native Tests tool window and coverage marks are not built yet"
+  },
+  "test.clearCoverage": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Left bar: Tests tool window; editor gutter (coverage marks)",
+   "package": "Phase 3 027 (native view to follow)",
+   "note": "Phase 3 027 core command; the native Tests tool window and coverage marks are not built yet"
+  },
+  "test.toggleContinuous": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Left bar: Tests tool window; editor gutter (coverage marks)",
+   "package": "Phase 3 027 (native view to follow)",
+   "note": "Phase 3 027 core command; the native Tests tool window and coverage marks are not built yet"
+  },
+  "test.pauseContinuous": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Left bar: Tests tool window; editor gutter (coverage marks)",
+   "package": "Phase 3 027 (native view to follow)",
+   "note": "Phase 3 027 core command; the native Tests tool window and coverage marks are not built yet"
   }
  },
  "views": {
@@ -1567,6 +1609,13 @@
    "place": "Status bar: the running configuration",
    "package": "Native run configurations",
    "note": "The selected configuration and how many sessions run; its tooltip says why it cannot run. Click to choose another"
+  },
+  "sorite.status.tests": {
+   "native": "missing",
+   "place": "Status bar, contextual (continuous testing on)",
+   "package": "Phase 3 027 (native view to follow)",
+   "note": "Phase 3 027 core item; drawn natively with the Tests tool window",
+   "native_entry": "none"
   }
  },
  "settings": {},

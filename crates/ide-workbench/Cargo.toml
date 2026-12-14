@@ -16,11 +16,13 @@ ide-vcs.workspace = true
 ide-terminal.workspace = true
 # The preview channel (NF-021): messages to and from an isolated preview host.
 ide-preview-channel.workspace = true
+# The wire kind of an invalidation, matched against a contributed view's
+# `refresh_on` (NF-022); already in the tree through ide-core.
+serde_json.workspace = true
 
 [dev-dependencies]
 # The synthetic execution target (PF-006A) for the workspace boundary tests.
 ide-core = { workspace = true, features = ["testing"] }
-serde_json.workspace = true
 tempfile.workspace = true
 
 [lints]

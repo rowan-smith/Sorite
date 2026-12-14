@@ -84,12 +84,22 @@ pub struct Effects {
     /// The installed extensions, their states, grants or settings changed:
     /// the Extensions view and an open extension settings page read again.
     pub extensions: bool,
+    /// The wire kinds of the batch's invalidations (`vcs`, `diagnostics`,
+    /// ...): a shown contributed view pulls again when one is in its
+    /// `refresh_on` (PF-010).
+    pub kinds: BTreeSet<String>,
 }
 
 /// Route one drained batch. Bounded by the batch, which the core bounds.
 pub fn route(batch: impl IntoIterator<Item = Invalidation>, views: &mut ViewSet) -> Effects {
     let mut fx = Effects::default();
     for inv in batch {
+        if let Some(kind) = serde_json::to_value(&inv)
+            .ok()
+            .and_then(|v| v.get("kind")?.as_str().map(str::to_owned))
+        {
+            fx.kinds.insert(kind);
+        }
         for id in views_for(&inv) {
             fx.views.insert(id);
             views.invalidate(id);

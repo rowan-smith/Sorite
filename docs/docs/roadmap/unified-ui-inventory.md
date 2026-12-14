@@ -10,7 +10,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 **Native state:** *working* means the native application reaches it from the model or the core; *partial* means it is reached but drawn by the egui application's own older view or only part of it is there; *missing* means the native application has no entry point yet. Every registered command is also reached from the command palette, which becomes Search Everywhere's actions (UI-005).
 
-Totals: 204 working, 9 partial, 10 missing.
+Totals: 204 working, 9 partial, 17 missing.
 
 ## Commands
 
@@ -157,11 +157,17 @@ Totals: 204 working, 9 partial, 10 missing.
 | Run Task… | `tasks.runTask` | palette, application menu | palette, main menu | working | Toolbar: run configuration selector and Run | UI-005 |
 | Run Test Task | `tasks.test` | palette, application menu | palette, main menu | working | Toolbar: run configuration selector and Run | UI-005 |
 | Cancel Test Runs | `test.cancel` | none | palette, main menu | missing | Left bar: Tests tool window; editor gutter | Phase 3 026 (native view to follow) |
+| Clear Coverage | `test.clearCoverage` | none | palette, main menu | missing | Left bar: Tests tool window; editor gutter (coverage marks) | Phase 3 027 (native view to follow) |
+| Compare Coverage… | `test.compareCoverage` | none | palette, main menu | missing | Left bar: Tests tool window; editor gutter (coverage marks) | Phase 3 027 (native view to follow) |
 | Debug Test at Cursor | `test.debugAtCursor` | none | palette, main menu, editor menu | missing | Left bar: Tests tool window; editor gutter | Phase 3 026 (native view to follow) |
 | Discover Tests | `test.discover` | none | palette, main menu | missing | Left bar: Tests tool window; editor gutter | Phase 3 026 (native view to follow) |
+| Import Coverage Report… | `test.importCoverage` | none | palette, main menu | missing | Left bar: Tests tool window; editor gutter (coverage marks) | Phase 3 027 (native view to follow) |
+| Pause or Resume Continuous Testing | `test.pauseContinuous` | none | palette, main menu | missing | Left bar: Tests tool window; editor gutter (coverage marks) | Phase 3 027 (native view to follow) |
 | Rerun Failed Tests | `test.rerunFailed` | none | palette, main menu | missing | Left bar: Tests tool window; editor gutter | Phase 3 026 (native view to follow) |
 | Run All Tests | `test.runAll` | none | palette, main menu | missing | Left bar: Tests tool window; editor gutter | Phase 3 026 (native view to follow) |
 | Run Test at Cursor | `test.runAtCursor` | none | palette, main menu, editor menu | missing | Left bar: Tests tool window; editor gutter | Phase 3 026 (native view to follow) |
+| Run All Tests with Coverage | `test.runWithCoverage` | none | palette, main menu | missing | Left bar: Tests tool window; editor gutter (coverage marks) | Phase 3 027 (native view to follow) |
+| Toggle Continuous Testing (Experimental) | `test.toggleContinuous` | none | palette, main menu | missing | Left bar: Tests tool window; editor gutter (coverage marks) | Phase 3 027 (native view to follow) |
 
 ### Search
 
@@ -279,6 +285,7 @@ Totals: 204 working, 9 partial, 10 missing.
 | profile | `sorite.status.profile` | status bar, only when not the generic profile | working | Status bar, contextual | UI-004 | Rowan 02:10Z: shown only when relevant (UI-004) |
 | vcs | `sorite.status.vcs` | toolbar; status bar when shown | working | Toolbar: branch selector (not repeated in the status bar) | UI-005 | Off the status bar by default since the UI-008 polish (the toolbar shows the branch); the bar's menu shows it again |
 | run | `sorite.status.run` | status bar | working | Status bar: the running configuration | Native run configurations | The selected configuration and how many sessions run; its tooltip says why it cannot run. Click to choose another |
+| tests | `sorite.status.tests` | none | missing | Status bar, contextual (continuous testing on) | Phase 3 027 (native view to follow) | Phase 3 027 core item; drawn natively with the Tests tool window |
 | caret | `sorite.status.caret` | status bar | working | Status bar: cursor position | UI-004 |  |
 | language | `sorite.status.language` | status bar | working | Status bar: language mode | UI-004 |  |
 | language service | `sorite.status.language_service` | status bar | working | Status bar: analysis state | UI-004 |  |

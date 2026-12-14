@@ -21,7 +21,7 @@ use ide_workbench::model::focus::Region;
 use ide_workbench::model::palette::{self, Mode, Outcome, Palette};
 use ide_workbench::model::shell::{ShellRun, TabKey, offered};
 use ide_workbench::model::status;
-use ide_workbench::model::views::{self, Dock, VIEWS};
+use ide_workbench::model::views::{self, Dock};
 
 use super::{AxiomApp, NameKind};
 use crate::components;
@@ -229,10 +229,12 @@ impl AxiomApp {
 
     /// The views this window can show now, in the default order.
     pub(super) fn available_views(&self) -> HashSet<&'static str> {
-        VIEWS
-            .iter()
+        // First-party views drawn natively, and every contributed one
+        // (drawn by the window's own components), when the core offers it.
+        views::all_views()
+            .into_iter()
+            .filter(|v| v.declarative.is_some() || NATIVE_VIEWS.contains(&v.id))
             .map(|v| v.id)
-            .filter(|id| NATIVE_VIEWS.contains(id))
             .filter(|id| offered(&self.ide, id, &|c| self.has_capability(c)))
             .collect()
     }
@@ -366,6 +368,7 @@ impl AxiomApp {
         }
 
         let shown = self.shell.views.frame(&layout, &avail);
+        self.contributed_shown(&shown);
         for s in &shown {
             if s.build && s.id == "ai" {
                 self.ide.with_ai(|ai, ide| ai.load_history(ide));
@@ -555,6 +558,9 @@ impl AxiomApp {
             "outline" => self.structure_view(ui),
             "extensions" => self.extensions_view(ui),
             "vcs" => self.vcs_view(ui),
+            _ if views::view_def(id).is_some_and(|v| v.declarative.is_some()) => {
+                self.contributed_view(ui, id);
+            }
             _ => {
                 ui.weak("This view is not available in the native workbench yet.");
             }
@@ -1823,20 +1829,20 @@ fn activity_bar(
                 ui.scope_id().with("bar-menu"),
                 Sense::click(),
             );
-            let mut entry = |ui: &mut egui::Ui, v: &'static views::ViewDef, dock| {
+            let mut entry = |ui: &mut egui::Ui, v: views::ViewDef, dock| {
                 let selected = shown_in(dock) == Some(v.id);
                 if let Some(a) = rail_button(ui, v, selected, right, badge(v.id).as_deref()) {
                     actions.push(a);
                 }
             };
             ui.vertical_centered(|ui| {
-                let groups: [(&[&'static views::ViewDef], Dock); 2] = if right {
+                let groups: [(&[views::ViewDef], Dock); 2] = if right {
                     [(&bars.right, Dock::Right), (&[], Dock::Bottom)]
                 } else {
                     [(&bars.left, Dock::Left), (&bars.bottom, Dock::Bottom)]
                 };
                 for v in groups[0].0 {
-                    entry(ui, v, groups[0].1);
+                    entry(ui, *v, groups[0].1);
                 }
                 let foot = groups[1].0;
                 if !foot.is_empty() {
@@ -1847,7 +1853,7 @@ fn activity_bar(
                         ui.add_space(gap);
                     }
                     for v in foot {
-                        entry(ui, v, groups[1].1);
+                        entry(ui, *v, groups[1].1);
                     }
                 }
             });
@@ -1872,7 +1878,7 @@ fn activity_bar(
 
 fn rail_button(
     ui: &mut egui::Ui,
-    v: &'static views::ViewDef,
+    v: views::ViewDef,
     shown: bool,
     right: bool,
     badge: Option<&str>,
@@ -1983,11 +1989,7 @@ fn view_header(
     action
 }
 
-fn panel_tabs(
-    ui: &mut egui::Ui,
-    listed: &[&'static views::ViewDef],
-    shown: &str,
-) -> Option<ViewAction> {
+fn panel_tabs(ui: &mut egui::Ui, listed: &[views::ViewDef], shown: &str) -> Option<ViewAction> {
     let mut action = None;
     // The dock's tabs are its tool window header: the header's height.
     let height = style::sizes(ui.ctx()).panel_header;

@@ -4,11 +4,16 @@
 //! the same rules, plus [`ViewSet`]: views are built lazily, only when
 //! shown, and a hidden view does no work (its counters prove it).
 //!
-//! Adapter: [`VIEWS`] is a static table until the presentation registry
-//! (PF-010) lists views; then the table becomes the registry's first-party
-//! entries and this module only places them.
+//! [`VIEWS`] are the window's first-party views. Views that extensions
+//! contribute through the core's presentation registry (PF-010) join them
+//! through [`set_contributed`] (NF-022) and are placed by the same rules:
+//! nothing here special-cases a view by id.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Mutex;
+
+use ide_core::presentation::{PresentationRegistry, ViewContent, ViewModelKind};
 
 use ide_core::config::WorkbenchLayout;
 
@@ -50,6 +55,9 @@ pub struct ViewDef {
     /// are reached through the View menu, the palette and the bar's own
     /// menu until the user puts them on the bar ([`BarChoices`]).
     pub bar: bool,
+    /// `Some` for a view an extension contributed: drawn by the window's
+    /// own components from the data of the core's capability (PF-010).
+    pub declarative: Option<ViewModelKind>,
 }
 
 const fn view(id: &'static str, title: &'static str, dock: Dock, bar: bool) -> ViewDef {
@@ -58,7 +66,80 @@ const fn view(id: &'static str, title: &'static str, dock: Dock, bar: bool) -> V
         title,
         dock,
         bar,
+        declarative: None,
     }
+}
+
+/// Distinct contributed ids and titles kept for the process (each is
+/// stored once, whatever the number of registrations). Past this, further
+/// contributed views are not offered.
+pub const MAX_INTERNED: usize = 512;
+
+static INTERNED: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
+
+/// `text` as a string that lives as long as the process, stored once.
+/// None when [`MAX_INTERNED`] distinct strings are already kept.
+fn intern(text: &str) -> Option<&'static str> {
+    let mut set = INTERNED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(kept) = set.get(text) {
+        return Some(kept);
+    }
+    if set.len() >= MAX_INTERNED {
+        return None;
+    }
+    let kept: &'static str = Box::leak(text.to_owned().into_boxed_str());
+    set.insert(kept);
+    Some(kept)
+}
+
+thread_local! {
+    /// The contributed views of the window on this (the interface) thread.
+    static CONTRIBUTED: RefCell<Vec<ViewDef>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The views extensions contribute in `registry`, as the window places
+/// them: declarative views only (an isolated view is refused by the core
+/// until an enforceable boundary exists), never one that shadows a
+/// first-party view, off the activity bar by default (U6, U11: the person
+/// puts it there; it is reachable through the View menu and the palette).
+pub fn contributed_views(registry: &PresentationRegistry) -> Vec<ViewDef> {
+    registry
+        .views()
+        .iter()
+        .filter(|v| VIEWS.iter().all(|b| b.id != v.id))
+        .filter_map(|v| {
+            let ViewContent::Declarative { model, .. } = &v.content else {
+                return None;
+            };
+            Some(ViewDef {
+                id: intern(&v.id)?,
+                title: intern(&v.title)?,
+                dock: match v.default_dock {
+                    ide_core::presentation::Dock::Left => Dock::Left,
+                    ide_core::presentation::Dock::Right => Dock::Right,
+                    ide_core::presentation::Dock::Bottom => Dock::Bottom,
+                },
+                bar: false,
+                declarative: Some(*model),
+            })
+        })
+        .collect()
+}
+
+/// Set the contributed views of this thread's window (the host calls it
+/// when the presentation registry changes).
+pub fn set_contributed(views: Vec<ViewDef>) {
+    CONTRIBUTED.with(|c| *c.borrow_mut() = views);
+}
+
+/// Every view this thread's window knows: [`VIEWS`], then the
+/// contributed ones in the registry's order.
+pub fn all_views() -> Vec<ViewDef> {
+    let mut all = VIEWS.to_vec();
+    CONTRIBUTED.with(|c| all.extend(c.borrow().iter().copied()));
+    all
 }
 
 /// Every view, in default order. The ids are the WebView workbench's
@@ -136,11 +217,11 @@ pub fn set_on_bar(layout: &mut WorkbenchLayout, id: &str, on: bool) {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ActivityBars {
     /// Left bar, top group: views of the left tool window.
-    pub left: Vec<&'static ViewDef>,
+    pub left: Vec<ViewDef>,
     /// Left bar, bottom group: views of the bottom dock.
-    pub bottom: Vec<&'static ViewDef>,
+    pub bottom: Vec<ViewDef>,
     /// Right bar: views of the right tool window.
-    pub right: Vec<&'static ViewDef>,
+    pub right: Vec<ViewDef>,
 }
 
 /// The views on `dock`'s bar group: the ones the user keeps there, plus
@@ -150,7 +231,7 @@ pub fn bar_entries(
     layout: &WorkbenchLayout,
     dock: Dock,
     available: &dyn Fn(&str) -> bool,
-) -> Vec<&'static ViewDef> {
+) -> Vec<ViewDef> {
     // The view the dock shows, or would show again when expanded.
     let current = if dock_visible(layout, dock) {
         active_in(layout, dock, available)
@@ -171,8 +252,12 @@ pub fn activity_bars(layout: &WorkbenchLayout, available: &dyn Fn(&str) -> bool)
     }
 }
 
-pub fn view_def(id: &str) -> Option<&'static ViewDef> {
-    VIEWS.iter().find(|v| v.id == id)
+pub fn view_def(id: &str) -> Option<ViewDef> {
+    VIEWS
+        .iter()
+        .find(|v| v.id == id)
+        .copied()
+        .or_else(|| CONTRIBUTED.with(|c| c.borrow().iter().find(|v| v.id == id).copied()))
 }
 
 pub fn dock_of(layout: &WorkbenchLayout, id: &str) -> Dock {
@@ -189,14 +274,16 @@ pub fn views_in(
     layout: &WorkbenchLayout,
     dock: Dock,
     available: &dyn Fn(&str) -> bool,
-) -> Vec<&'static ViewDef> {
+) -> Vec<ViewDef> {
+    let all = all_views();
     let rank = |id: &str| match layout.order.iter().position(|o| o == id) {
         Some(i) => i,
-        None => layout.order.len() + VIEWS.iter().position(|v| v.id == id).unwrap_or(0),
+        None => layout.order.len() + all.iter().position(|v| v.id == id).unwrap_or(0),
     };
-    let mut views: Vec<_> = VIEWS
+    let mut views: Vec<_> = all
         .iter()
         .filter(|v| available(v.id) && dock_of(layout, v.id) == dock)
+        .copied()
         .collect();
     views.sort_by_key(|v| rank(v.id));
     views
@@ -467,7 +554,7 @@ mod tests {
     fn all(_: &str) -> bool {
         true
     }
-    fn ids(views: Vec<&'static ViewDef>) -> Vec<&'static str> {
+    fn ids(views: Vec<ViewDef>) -> Vec<&'static str> {
         views.iter().map(|v| v.id).collect()
     }
 

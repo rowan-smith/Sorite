@@ -3461,6 +3461,9 @@ mod project_window;
 #[path = "preview_tests.rs"]
 mod preview;
 
+#[path = "contributed_tests.rs"]
+mod contributed;
+
 /// NF-008: the application's views reach files, processes and paths only
 /// through the core and the workbench model's resources.
 #[test]
@@ -3482,6 +3485,7 @@ fn views_reach_files_only_through_the_core() {
         "explorer_tests.rs",
         "components_tests.rs",
         "preview_tests.rs",
+        "contributed_tests.rs",
         "ui_kit.rs",
     ];
     let problems = check(&src, &skip, ALLOWED);

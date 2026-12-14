@@ -260,6 +260,8 @@ pub struct AxiomApp {
     history_tabs: vcs_history_ui::HistoryTabs,
     /// Markdown previews and their hosts (NF-021).
     pub(crate) previews: markdown_preview_ui::Previews,
+    /// Contributed declarative views on screen (NF-022).
+    pub(crate) contributed: ide_workbench::model::declarative::Panels,
     merge_panes: merge_ui::MergePanes,
     /// Start again once the window has closed (Restart Sorite).
     restart: bool,
@@ -359,6 +361,7 @@ impl AxiomApp {
             diff_tabs: Default::default(),
             history_tabs: Default::default(),
             previews: Default::default(),
+            contributed: Default::default(),
             merge_panes: Default::default(),
             restart: false,
             toolbar_open: None,
@@ -397,6 +400,8 @@ impl AxiomApp {
                     .map(perf_workloads::Workload::new),
             },
         };
+        // Views extensions contribute join the window's catalogue.
+        views::set_contributed(views::contributed_views(app.ide.presentation()));
         if let Some(reason) = app.shell.layouts.damaged.take() {
             app.notify(Notice::Warning(format!(
                 "The window layout was reset to the default: {reason}"
@@ -1421,6 +1426,7 @@ impl AxiomApp {
         if fx.extensions {
             self.extensions.stale();
         }
+        self.follow_contributed(ctx, fx.presentation, &fx.kinds);
         for (doc, view) in &mut self.views {
             if fx
                 .semantics
@@ -3722,6 +3728,8 @@ mod extensions_ui;
 
 #[path = "artifacts_ui.rs"]
 mod artifacts_ui;
+#[path = "contributed_ui.rs"]
+mod contributed_ui;
 #[path = "diff_ui.rs"]
 mod diff_ui;
 #[path = "markdown_preview_ui.rs"]
