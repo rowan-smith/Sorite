@@ -2593,7 +2593,7 @@ Still missing natively: coverage import and compare (they need file pickers) and
 
 **Run window.** The problem and test lists are shared tree rows with keyboard navigation and accessible names, and the task editor uses the shared dialog and fields (`3c4b48a`). The inventory entries `tasks`, `TasksPanel` and `TaskEditor` are now working. The rows in earlier sections that say these use toolkit labels describe checkpoint C as it was.
 
-**Parity inventory.** 245 working, 4 partial, 3 missing, from 214, 7 and 23 at checkpoint C ([inventory](./unified-ui-inventory.md)).
+**Parity inventory.** 245 working, 7 partial, 10 missing, from 214, 7 and 23 at checkpoint C ([inventory](./unified-ui-inventory.md)). Of the open entries, 3 partial and 7 missing are Phase 3 034 (HTTP Requests and Documentation), which arrived after these conditions and have no native windows yet.
 
 ### Condition 2: performance {#nf-026-perf}
 

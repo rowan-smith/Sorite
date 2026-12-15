@@ -10,7 +10,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 **Native state:** *working* means the native application reaches it from the model or the core; *partial* means it is reached but drawn by the egui application's own older view or only part of it is there; *missing* means the native application has no entry point yet. Every registered command is also reached from the command palette, which becomes Search Everywhere's actions (UI-005).
 
-Totals: 245 working, 4 partial, 3 missing.
+Totals: 245 working, 7 partial, 10 missing.
 
 ## Commands
 
@@ -147,6 +147,12 @@ Totals: 245 working, 4 partial, 3 missing.
 
 | Command | Id | Native today | WebView today | State | Unified place | Package |
 |---|---|---|---|---|---|---|
+| HTTP: Cancel Requests | `http.cancelRequests` | palette | palette, main menu | partial | Right dock: HTTP Requests tool window; Send lens on each request line of a .http file | Phase 3 034 (native view to follow) |
+| HTTP: Clear History | `http.clearHistory` | palette | palette, main menu | partial | Right dock: HTTP Requests tool window; Send lens on each request line of a .http file | Phase 3 034 (native view to follow) |
+| HTTP: Copy Request as cURL | `http.copyAsCurl` | none | palette, main menu | missing | Right dock: HTTP Requests tool window; Send lens on each request line of a .http file | Phase 3 034 (native view to follow) |
+| HTTP: Export Exchange… | `http.exportExchange` | none | palette, main menu | missing | Right dock: HTTP Requests tool window; Send lens on each request line of a .http file | Phase 3 034 (native view to follow) |
+| HTTP: Select Environment… | `http.selectEnvironment` | none | palette, main menu | missing | Right dock: HTTP Requests tool window; Send lens on each request line of a .http file | Phase 3 034 (native view to follow) |
+| HTTP: Send Request | `http.sendRequest` | palette | palette, main menu | partial | Right dock: HTTP Requests tool window; Send lens on each request line of a .http file | Phase 3 034 (native view to follow) |
 | Compare Benchmark Runs… | `profiling.compareBenchmarks` | Profiler Benchmarks tab (pick two runs) | palette, main menu | working | Bottom panel: Profiler | Phase 3 031 / NF checkpoint C |
 | Compare Profiles… | `profiling.compareProfiles` | Profiler Compare tab | palette, main menu | working | Bottom panel: Profiler | Phase 3 031 / NF checkpoint C |
 | Export Profile… | `profiling.exportProfile` | Profiler list row (Export) | palette, main menu | working | Bottom panel: Profiler | Phase 3 031 / NF checkpoint C |
@@ -219,6 +225,8 @@ Totals: 245 working, 4 partial, 3 missing.
 | Compare Artifacts… | `artifact.compare` | palette, application menu, artifact tab header | palette, main menu | working | editor tab (artifact view) | Native artifacts (Phase 3 021-025) |
 | Inspect Artifact | `artifact.inspect` | palette, application menu, project tool window file menu | palette, main menu, Explorer menu | working | editor tab (artifact view) | Native artifacts (Phase 3 021-025) |
 | Show Compiler Listing… | `artifact.showListing` | editor context menu, palette | palette, main menu, editor menu | working | editor tab (listing view) | Native artifacts (Phase 3 021-025) |
+| Documentation: Fetch Web Page… | `documentation.fetchPage` | none | palette, main menu | missing | Right dock: Documentation tool window | Phase 3 034 (native view to follow) |
+| Documentation: Show for Symbol | `documentation.showSymbol` | none | palette, main menu | missing | Right dock: Documentation tool window | Phase 3 034 (native view to follow) |
 | Fold | `editor.fold` | palette, application menu, key, gutter | none (native shell only) | working | Editor: gutter and keys; View > Folding | NF-013 |
 | Fold All | `editor.foldAll` | palette, application menu, key, gutter | none (native shell only) | working | Editor: gutter and keys; View > Folding | NF-013 |
 | Unfold | `editor.unfold` | palette, application menu, key, gutter | none (native shell only) | working | Editor: gutter and keys; View > Folding | NF-013 |
@@ -291,6 +299,8 @@ Totals: 245 working, 4 partial, 3 missing.
 | Markdown Preview | `preview` | palette, application menu | working | Editor workspace: Markdown preview tab | NF-021 | model::markdown_preview, markdown_preview_ui.rs on the isolated preview host (NF-021); Linux X11 only, elsewhere refused with a reason |
 | Dependencies | `dependencies` | Right bar: Dependencies | working | Right dock: Dependencies tool window | Phase 3 028-029 / NF checkpoint C | dependencies_ui.rs on model::dependencies_view (graph, package plans, consent, runs) |
 | Resources | `resources` | View menu (hidden by default) | working | Right dock: Resources tool window | Phase 3 030 | resources_ui.rs on model::resource_monitor; samples only while shown |
+| HTTP Requests | `http` | none | missing | Right dock: HTTP Requests tool window; Send lens on each request line of a .http file | Phase 3 034 (native view to follow) | core view registered by Phase 3 034 |
+| Documentation | `documentation` | none | missing | Right dock: Documentation tool window | Phase 3 034 (native view to follow) | core view registered by Phase 3 034 |
 | Problems | `problems` | left bar, bottom group (bottom dock) | working | Bottom dock: Problems | NF-015 | model::problems, problems_ui.rs (NF-015) |
 | References | `locations` | bottom dock tab; off the bar by default | working | Bottom dock: usages | NF-019 | model::references, references_ui.rs (NF-019): grouped by file on the shared tree rows |
 | Tasks | `tasks` | left bar, bottom group (Run, bottom dock) | working | Bottom dock: Run | NF-016 / NF checkpoint C | Run window on model::tasks; problem and test lists are shared tree rows (result_list) |

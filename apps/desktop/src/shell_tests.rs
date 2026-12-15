@@ -2123,6 +2123,14 @@ fn the_working_side_of_a_comparison_is_edited_in_place() {
     std::fs::write(ws.root.join("a.txt"), "one\nTWO\nthree\n").unwrap();
     let mut h = opened(&ws);
     let path = ws.root.join("a.txt");
+    // The repository is found and read in the background (slow on the
+    // Windows runner): compare once its status has the change.
+    wait_until(&mut h, "the change, settled", |app| {
+        app.ide
+            .vcs_repositories()
+            .iter()
+            .any(|r| r.changes == 1 && !r.refreshing)
+    });
     h.state_mut().open_comparison(&path, None);
     let ready = |hunks: usize| {
         move |app: &AxiomApp| {

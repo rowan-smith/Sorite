@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use ide_core::config::ConfigPaths;
-use ide_core::languages::provider::TaskAction;
+use ide_core::languages::provider::{OutputStream, TaskAction};
 use ide_core::tasks::{TaskCommand, TaskConfig};
 use ide_core::testing::TestTarget;
 use ide_core::{Ide, IdeOptions};
@@ -60,10 +60,17 @@ fn a_flood_of_output_is_read_in_bounded_steps_and_kept_bounded() {
         let view = tasks.view(&r.ide);
         let finished = view.run().is_some_and(|v| !v.state.is_active());
         let before = tasks.output().map_or(0, |b| b.offset);
+        // What this step can read: when the reader falls behind (a slow
+        // runner), the core's bounded buffer drops older output and the
+        // offset jumps by the dropped bytes, which are not read.
+        let skipped = r
+            .ide
+            .task_output_since(run, OutputStream::Stdout, before, READ_PER_FRAME)
+            .map_or(0, |c| c.skipped);
         let more = tasks.sync_output(&r.ide);
         let after = tasks.output().map_or(0, |b| b.offset);
         assert!(
-            after - before <= READ_PER_FRAME as u64,
+            after - before <= READ_PER_FRAME as u64 + skipped,
             "one step reads at most its bound"
         );
         if finished && !more {

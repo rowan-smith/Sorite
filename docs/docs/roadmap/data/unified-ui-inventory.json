@@ -1344,6 +1344,62 @@
    "place": "Bottom panel: Profiler",
    "package": "Phase 3 031 / NF checkpoint C",
    "note": ""
+  },
+  "http.sendRequest": {
+   "native": "partial",
+   "native_entry": "palette",
+   "place": "Right dock: HTTP Requests tool window; Send lens on each request line of a .http file",
+   "package": "Phase 3 034 (native view to follow)",
+   "note": "Phase 3 034 core command, reached from Search Everywhere; the native HTTP Requests tool window is not built yet"
+  },
+  "http.cancelRequests": {
+   "native": "partial",
+   "native_entry": "palette",
+   "place": "Right dock: HTTP Requests tool window; Send lens on each request line of a .http file",
+   "package": "Phase 3 034 (native view to follow)",
+   "note": "Phase 3 034 core command, reached from Search Everywhere; the native HTTP Requests tool window is not built yet"
+  },
+  "http.clearHistory": {
+   "native": "partial",
+   "native_entry": "palette",
+   "place": "Right dock: HTTP Requests tool window; Send lens on each request line of a .http file",
+   "package": "Phase 3 034 (native view to follow)",
+   "note": "Phase 3 034 core command, reached from Search Everywhere; the native HTTP Requests tool window is not built yet"
+  },
+  "http.selectEnvironment": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Right dock: HTTP Requests tool window; Send lens on each request line of a .http file",
+   "package": "Phase 3 034 (native view to follow)",
+   "note": "Phase 3 034 frontend command; the native HTTP Requests tool window is not built yet"
+  },
+  "http.copyAsCurl": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Right dock: HTTP Requests tool window; Send lens on each request line of a .http file",
+   "package": "Phase 3 034 (native view to follow)",
+   "note": "Phase 3 034 frontend command; the native HTTP Requests tool window is not built yet"
+  },
+  "http.exportExchange": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Right dock: HTTP Requests tool window; Send lens on each request line of a .http file",
+   "package": "Phase 3 034 (native view to follow)",
+   "note": "Phase 3 034 frontend command; the native HTTP Requests tool window is not built yet"
+  },
+  "documentation.showSymbol": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Right dock: Documentation tool window",
+   "package": "Phase 3 034 (native view to follow)",
+   "note": "Phase 3 034 frontend command; the native Documentation tool window is not built yet"
+  },
+  "documentation.fetchPage": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Right dock: Documentation tool window",
+   "package": "Phase 3 034 (native view to follow)",
+   "note": "Phase 3 034 frontend command; the native Documentation tool window is not built yet"
   }
  },
  "views": {
@@ -1465,6 +1521,20 @@
    "place": "Bottom panel: Profiler",
    "package": "Phase 3 031 / NF checkpoint C",
    "note": "profiler_ui.rs on model::profiler (list, hotspots, flame, compare, benchmarks)"
+  },
+  "http": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Right dock: HTTP Requests tool window; Send lens on each request line of a .http file",
+   "package": "Phase 3 034 (native view to follow)",
+   "note": "core view registered by Phase 3 034"
+  },
+  "documentation": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Right dock: Documentation tool window",
+   "package": "Phase 3 034 (native view to follow)",
+   "note": "core view registered by Phase 3 034"
   }
  },
  "components": {
