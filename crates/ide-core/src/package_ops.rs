@@ -115,8 +115,24 @@ pub enum PackageRunState {
     Unchanged,
     /// A restore finished.
     Done,
+    /// The operation is not available here: its tool, plugin or
+    /// credentials are not set up, or a prerequisite is missing.
+    Unavailable(String),
+    /// It ran and broke.
     Failed(String),
     Cancelled,
+}
+
+/// The four outcomes of an audit, kept distinct: an audit that did not
+/// check everything is never reported as clean.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuditStatus {
+    /// Every package was checked ([`AuditReport::is_complete`]).
+    Successful,
+    /// The source answered, but some packages were not checked.
+    Incomplete,
+    Unavailable,
+    Failed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -129,6 +145,28 @@ pub struct PackageRun {
     /// Redacted, last [`MAX_OUTPUT_LINES`].
     pub output: Vec<String>,
     pub notes: Vec<String>,
+    /// The commands that ran, redacted: with an audit report's source,
+    /// where its answer came from.
+    pub commands: Vec<String>,
+}
+
+impl PackageRun {
+    /// For a finished audit, which of the four outcomes it had; `None`
+    /// for other requests and for runs not finished or cancelled.
+    pub fn audit_status(&self) -> Option<AuditStatus> {
+        if self.request != PackageRequest::Audit {
+            return None;
+        }
+        match &self.state {
+            PackageRunState::Answered(PackageAnswer::Audit(r)) if r.is_complete() => {
+                Some(AuditStatus::Successful)
+            }
+            PackageRunState::Answered(PackageAnswer::Audit(_)) => Some(AuditStatus::Incomplete),
+            PackageRunState::Unavailable(_) => Some(AuditStatus::Unavailable),
+            PackageRunState::Answered(_) | PackageRunState::Failed(_) => Some(AuditStatus::Failed),
+            _ => None,
+        }
+    }
 }
 
 struct StoredPlan {
@@ -159,6 +197,7 @@ enum Result_ {
     Answer(PackageAnswer),
     Changes(Vec<Changed>),
     Done,
+    Unavailable(String),
 }
 
 struct Outcome {
@@ -212,6 +251,7 @@ impl PackageOps {
                     match outcome.result {
                         Ok(Result_::Answer(answer)) => PackageRunState::Answered(answer.bounded()),
                         Ok(Result_::Done) => PackageRunState::Done,
+                        Ok(Result_::Unavailable(why)) => PackageRunState::Unavailable(why),
                         Ok(Result_::Changes(changes)) if changes.is_empty() => {
                             PackageRunState::Unchanged
                         }
@@ -307,7 +347,14 @@ impl Ide {
             provider.plan_package(&descriptor, &request, &sources, folder.path())
         }))
         .map_err(|_| "the dependencies provider panicked".to_string())?
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| {
+            // A refused audit is unavailable, said so.
+            if request == PackageRequest::Audit {
+                format!("the audit is unavailable: {e}")
+            } else {
+                e.to_string()
+            }
+        })?;
         plan.check()?;
         if request.changes_project() && plan.preview != Preview::Files {
             return Err("the provider cannot preview this change, so it is not offered".into());
@@ -411,6 +458,7 @@ impl Ide {
             limits,
             cancel: cancel.clone(),
             supervisor,
+            before: std::sync::OnceLock::new(),
         };
         std::thread::Builder::new()
             .name("package-operation".into())
@@ -439,6 +487,7 @@ impl Ide {
                 state: PackageRunState::Running,
                 output: Vec::new(),
                 notes: stored.view.notes,
+                commands: stored.view.commands,
             },
             rx: Some(rx),
             cancel,
@@ -482,10 +531,15 @@ impl Ide {
         };
         let (level, text) = match state {
             PackageRunState::Running => return,
+            PackageRunState::Answered(PackageAnswer::Audit(r)) if !r.is_complete() => (
+                L::Warning,
+                format!("Incomplete: {}", answer_summary(&PackageAnswer::Audit(r))),
+            ),
             PackageRunState::Answered(answer) => (L::Success, answer_summary(&answer)),
             PackageRunState::Proposed(_) => (L::Success, "A change is ready to review".into()),
             PackageRunState::Unchanged => (L::Info, "No file changed".into()),
             PackageRunState::Done => (L::Success, "Finished".into()),
+            PackageRunState::Unavailable(why) => (L::Warning, format!("Unavailable: {why}")),
             PackageRunState::Failed(why) => (L::Error, why),
             PackageRunState::Cancelled => (L::Info, "Cancelled".into()),
         };
@@ -532,9 +586,19 @@ fn answer_summary(answer: &PackageAnswer) -> String {
         PackageAnswer::Found(v) => count(v.len(), "package found", "packages found"),
         PackageAnswer::Versions(v) => count(v.len(), "version", "versions"),
         PackageAnswer::Outdated(v) => count(v.len(), "outdated package", "outdated packages"),
-        PackageAnswer::Audit(r) => format!(
+        PackageAnswer::Audit(r) if r.is_complete() => format!(
             "{} ({})",
             count(r.findings.len(), "advisory", "advisories"),
+            r.source
+        ),
+        PackageAnswer::Audit(r) => format!(
+            "{}, {} ({})",
+            count(r.findings.len(), "advisory", "advisories"),
+            count(
+                r.unchecked.len(),
+                "package not checked",
+                "packages not checked"
+            ),
             r.source
         ),
         PackageAnswer::Done => "Finished".into(),
@@ -552,28 +616,39 @@ struct OperationJob {
     limits: ide_languages::provider::SnapshotLimits,
     cancel: CancelToken,
     supervisor: ide_process::Supervisor,
+    before: std::sync::OnceLock<Option<std::time::SystemTime>>,
 }
 
 impl OperationJob {
     fn run(self) -> Outcome {
         let mut output = Vec::new();
-        let mut result = self.run_into(&mut output);
-        // "Not checked" never reads as "nothing found".
-        if self.request == PackageRequest::Audit
-            && let Err(why) = &result
-            && why != "cancelled"
-            && !why.starts_with("the audit is unavailable")
-        {
-            result = Err(format!("the audit is unavailable: {why}"));
-        }
+        let result = self.run_into(&mut output);
         if output.len() > MAX_OUTPUT_LINES {
             output.drain(..output.len() - MAX_OUTPUT_LINES);
         }
         Outcome { result, output }
     }
 
+    /// Where the answer is read from, when not standard output, with the
+    /// file's modification time before the run (a file in the project may
+    /// be left over from an earlier run).
+    fn answer_file(&self) -> Option<(PathBuf, Option<std::time::SystemTime>)> {
+        let path = match (&self.plan.output_file, &self.plan.project_output) {
+            // Both are relative paths inside their folder ([`PackagePlan::check`]).
+            (Some(name), _) => self.folder.join(name),
+            (_, Some(rel)) => self.descriptor.root.join(rel),
+            _ => return None,
+        };
+        let before = self
+            .before
+            .get_or_init(|| std::fs::metadata(&path).and_then(|m| m.modified()).ok());
+        Some((path, *before))
+    }
+
     fn run_into(&self, output: &mut Vec<String>) -> Result<Result_, String> {
         let root = &self.descriptor.root;
+        // Note the answer file's time before anything runs.
+        let _ = self.answer_file();
         let changes = self.request.changes_project();
         let copy = if changes {
             let dir = self.folder.join("project");
@@ -596,7 +671,7 @@ impl OperationJob {
             if self.cancel.is_cancelled() {
                 return Err("cancelled".into());
             }
-            let report = run_tool(&ToolRun {
+            let report = match run_tool(&ToolRun {
                 invocation: step,
                 root,
                 cwd_base: base,
@@ -612,12 +687,20 @@ impl OperationJob {
                 } else {
                     40
                 },
-            })
-            .map_err(|e| match e {
-                ToolError::Cancelled => "cancelled".to_owned(),
-                ToolError::Refused(why) => why,
-                ToolError::Failed(why) => format!("{why}. This needs {}", self.plan.requires),
-            })?;
+            }) {
+                Ok(report) => report,
+                Err(ToolError::Cancelled) => return Err("cancelled".into()),
+                Err(ToolError::Refused(why)) => return Err(why),
+                Err(ToolError::Missing(why)) => {
+                    return Ok(Result_::Unavailable(format!(
+                        "{why}. This needs {}",
+                        self.plan.requires
+                    )));
+                }
+                Err(ToolError::Failed(why)) => {
+                    return Err(format!("{why}. This needs {}", self.plan.requires));
+                }
+            };
             let is_last = i + 1 == self.plan.steps.len();
             let stdout = if is_last && self.plan.answer_on_stderr {
                 report.stderr_tail.join("\n")
@@ -638,7 +721,23 @@ impl OperationJob {
                 ));
             }
             let query = is_last && !changes && self.request != PackageRequest::Restore;
-            if !report.success && !(query && !stdout.trim().is_empty()) {
+            if !report.success
+                && let Some(marker) = self.plan.unavailable.iter().find(|u| {
+                    stdout.contains(&u.marker)
+                        || report.stderr_tail.iter().any(|l| l.contains(&u.marker))
+                })
+            {
+                return Ok(Result_::Unavailable(marker.reason.clone()));
+            }
+            // A query whose tool exits non-zero when it finds something
+            // still answers, on standard output or in its file.
+            let answered = !stdout.trim().is_empty()
+                || self.answer_file().is_some_and(|(path, before)| {
+                    std::fs::metadata(&path)
+                        .and_then(|m| m.modified())
+                        .is_ok_and(|now| Some(now) != before)
+                });
+            if !report.success && !(query && answered) {
                 let why = report
                     .stderr_tail
                     .iter()
@@ -661,14 +760,14 @@ impl OperationJob {
             return Ok(Result_::Done);
         }
         let (stdout, success) = last.unwrap_or_default();
-        let text = match &self.plan.output_file {
-            Some(name) => {
-                if name.contains("..") || Path::new(name).is_absolute() {
-                    return Err("the output file is outside the host's folder".into());
-                }
-                let path = self.folder.join(name);
+        let text = match self.answer_file() {
+            Some((path, before)) => {
                 let meta =
                     std::fs::metadata(&path).map_err(|_| "the tool wrote no answer".to_string())?;
+                // A report left by an earlier run is not this run's answer.
+                if meta.modified().ok() == before && before.is_some() {
+                    return Err("the tool wrote no new answer".into());
+                }
                 if meta.len() > MAX_OPERATION_OUTPUT as u64 {
                     return Err("the tool's answer is larger than its bound".into());
                 }

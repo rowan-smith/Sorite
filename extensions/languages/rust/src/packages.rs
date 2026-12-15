@@ -294,10 +294,10 @@ fn audit(text: &str) -> Result<AuditReport, ProviderError> {
         .and_then(Value::as_u64)
         .map(|n| format!(", {n} advisories"))
         .unwrap_or_default();
-    Ok(AuditReport {
-        source: format!("cargo audit (RustSec advisory database{database})"),
+    Ok(AuditReport::new(
+        format!("cargo audit (RustSec advisory database{database})"),
         findings,
-    })
+    ))
 }
 
 /// The severity of a CVSS v3 vector's base score (FIRST's CVSS v3.1

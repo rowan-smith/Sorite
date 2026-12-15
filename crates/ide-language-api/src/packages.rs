@@ -1,4 +1,7 @@
-//! Package operations (Phase 3 029, contract 3.6): search, versions,
+//! Package operations (Phase 3 029, contract 3.6; 3.7 added incomplete
+//! audits, [`AuditReport::unchecked`], tool answers that mean
+//! "unavailable here", [`PackagePlan::unavailable`], and answers read from
+//! a file in the project, [`PackagePlan::project_output`]): search, versions,
 //! outdated packages, audits, and adding, updating, removing and restoring
 //! packages with the ecosystem's own package manager.
 //!
@@ -11,7 +14,11 @@
 //! pure.
 //!
 //! An audit that could not run is an error, never an empty report: "no
-//! advisories" and "not checked" stay distinct.
+//! advisories" and "not checked" stay distinct. The host reports four
+//! outcomes: unavailable (the tool, its plugin or its credentials are not
+//! set up, or a prerequisite such as a lockfile is missing), failed (it
+//! ran and broke), incomplete (it answered, but some packages were not
+//! checked) and successful.
 
 use crate::dependencies::{DependencyKind, DependencySource};
 use crate::provider::Invocation;
@@ -26,6 +33,8 @@ pub const MAX_EDITS: usize = 8;
 pub const MAX_ERROR_LINES: usize = 20_000;
 /// Longest text a plan writes into one file.
 pub const MAX_EDIT: usize = 4 * 1024 * 1024;
+/// Most [`Unavailable`] markers a plan names.
+pub const MAX_MARKERS: usize = 8;
 
 /// What the person asked for.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -105,6 +114,17 @@ pub enum Preview {
     None(String),
 }
 
+/// Text in a failed command's output that means the operation is not
+/// available here, rather than broken: a missing token, a plugin that is
+/// not configured, a missing lockfile.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unavailable {
+    /// Matched against standard output and the kept standard error.
+    pub marker: String,
+    /// Shown to the person: why, and what would make it available.
+    pub reason: String,
+}
+
 /// What a provider would do for a request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackagePlan {
@@ -125,6 +145,13 @@ pub struct PackagePlan {
     /// A file in the host's folder the last command writes its answer to,
     /// instead of standard output.
     pub output_file: Option<String>,
+    /// A file in the project (relative to its root) the last command
+    /// writes its answer to, where the tool's own configuration puts it
+    /// and the host cannot move it without editing the build.
+    pub project_output: Option<String>,
+    /// When the last command fails and its output contains a marker, the
+    /// operation is unavailable for the marker's reason, not failed.
+    pub unavailable: Vec<Unavailable>,
     /// The last command prints its answer on standard error (`cargo update
     /// --dry-run`); up to [`MAX_ERROR_LINES`] lines are read.
     pub answer_on_stderr: bool,
@@ -147,6 +174,8 @@ impl PackagePlan {
             hooks: None,
             preview: Preview::None("a query changes nothing".into()),
             output_file: None,
+            project_output: None,
+            unavailable: Vec::new(),
             answer_on_stderr: false,
             requires: requires.into(),
             notes: Vec::new(),
@@ -167,6 +196,8 @@ impl PackagePlan {
             hooks: None,
             preview: Preview::Files,
             output_file: None,
+            project_output: None,
+            unavailable: Vec::new(),
             answer_on_stderr: false,
             requires: requires.into(),
             notes: Vec::new(),
@@ -191,6 +222,8 @@ impl PackagePlan {
                     .into(),
             ),
             output_file: None,
+            project_output: None,
+            unavailable: Vec::new(),
             answer_on_stderr: false,
             requires: requires.into(),
             notes: Vec::new(),
@@ -212,24 +245,45 @@ impl PackagePlan {
             if e.text.len() > MAX_EDIT {
                 return Err(format!("the edit of {} is too large", e.path));
             }
-            let ok = !e.path.is_empty()
-                && !e.path.starts_with('/')
-                && !e.path.contains('\\')
-                && e.path
-                    .split('/')
-                    .all(|s| !s.is_empty() && s != "." && s != "..");
-            if !ok {
+            if !inside(&e.path) {
                 return Err(format!(
                     "the edit path {:?} is not inside the project",
                     e.path
                 ));
             }
         }
+        if self.unavailable.len() > MAX_MARKERS {
+            return Err(format!("the plan names more than {MAX_MARKERS} markers"));
+        }
+        if self.unavailable.iter().any(|u| u.marker.trim().is_empty()) {
+            return Err("an unavailability marker is empty".into());
+        }
+        if let Some(path) = self.project_output.as_ref().or(self.output_file.as_ref())
+            && !inside(path)
+        {
+            return Err(format!(
+                "the output path {path:?} is not inside the project"
+            ));
+        }
+        if self.output_file.is_some() && self.project_output.is_some() {
+            return Err("the plan reads its answer from two files".into());
+        }
         if !self.edits.is_empty() && self.preview != Preview::Files {
             return Err("a plan that edits files must be previewed".into());
         }
         Ok(())
     }
+}
+
+/// A relative path that stays inside the project.
+fn inside(path: &str) -> bool {
+    !path.is_empty()
+        && !path.starts_with('/')
+        && !path.contains('\\')
+        && !path.contains(':')
+        && path
+            .split('/')
+            .all(|s| !s.is_empty() && s != "." && s != "..")
 }
 
 /// A command's output and the project's dependency files, for
@@ -313,14 +367,39 @@ pub struct Advisory {
     pub url: Option<String>,
 }
 
-/// An audit that ran. `findings` empty means the source knows of no
-/// advisory for these packages.
+/// A package, or part of the project, the audit did not check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unchecked {
+    pub package: String,
+    /// As the tool says ("not found in the provider's catalogue").
+    pub reason: String,
+}
+
+/// An audit that ran. `findings` empty with `unchecked` empty means the
+/// source knows of no advisory for these packages; with `unchecked` not
+/// empty the audit is incomplete, never clean.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuditReport {
-    /// Where the advisories come from ("npm audit (GitHub Advisory
-    /// Database)").
+    /// Where the advisories come from, and through which tool ("npm audit
+    /// (npm registry advisories: GitHub Advisory Database)").
     pub source: String,
     pub findings: Vec<Advisory>,
+    pub unchecked: Vec<Unchecked>,
+}
+
+impl AuditReport {
+    pub fn new(source: impl Into<String>, findings: Vec<Advisory>) -> Self {
+        AuditReport {
+            source: source.into(),
+            findings,
+            unchecked: Vec::new(),
+        }
+    }
+
+    /// Every package was checked.
+    pub fn is_complete(&self) -> bool {
+        self.unchecked.is_empty()
+    }
 }
 
 /// What a query command answered.
@@ -342,7 +421,10 @@ impl PackageAnswer {
             PackageAnswer::Found(v) => v.truncate(MAX_RESULTS),
             PackageAnswer::Versions(v) => v.truncate(MAX_RESULTS),
             PackageAnswer::Outdated(v) => v.truncate(MAX_RESULTS),
-            PackageAnswer::Audit(r) => r.findings.truncate(MAX_RESULTS),
+            PackageAnswer::Audit(r) => {
+                r.findings.truncate(MAX_RESULTS);
+                r.unchecked.truncate(MAX_RESULTS);
+            }
             PackageAnswer::Done => {}
         }
         self
@@ -370,6 +452,8 @@ mod tests {
             hooks: None,
             preview: Preview::Files,
             output_file: None,
+            project_output: None,
+            unavailable: Vec::new(),
             answer_on_stderr: false,
             requires: String::new(),
             notes: Vec::new(),
@@ -390,6 +474,22 @@ mod tests {
         let mut p = plan();
         p.edits.clear();
         assert!(p.check().is_err(), "a plan does something");
+        for bad in ["../report.json", "/tmp/r.json", "C:/r.json", ""] {
+            let mut p = plan();
+            p.project_output = Some(bad.into());
+            assert!(p.check().is_err(), "{bad}");
+        }
+        let mut p = plan();
+        p.project_output = Some("build/reports/r.json".into());
+        assert_eq!(p.check(), Ok(()));
+        p.unavailable = vec![
+            Unavailable {
+                marker: "x".into(),
+                reason: "y".into()
+            };
+            MAX_MARKERS + 1
+        ];
+        assert!(p.check().is_err(), "markers are bounded");
     }
 
     #[test]

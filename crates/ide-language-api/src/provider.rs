@@ -37,7 +37,8 @@ use crate::task::{TaskAction, TaskPlan};
 /// added the dependencies role ([`ProviderRole::Dependencies`],
 /// [`crate::dependencies`], with package details in
 /// [`crate::dependencies::PackageInfo`]); 3.6 added package operations
-/// ([`LanguageProvider::plan_package`], [`crate::packages`]).
+/// ([`LanguageProvider::plan_package`], [`crate::packages`]); 3.7 added
+/// incomplete audits and unavailability markers to package operations.
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -46,7 +47,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 5);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 7);
 
 /// Stable, qualified provider name: `publisher.extension/local-name`, e.g.
 /// `sorite.rust/project`.

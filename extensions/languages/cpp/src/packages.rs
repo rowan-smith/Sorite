@@ -4,16 +4,18 @@
 //! text edits of `conanfile.txt` (a `conanfile.py` is code, edited by
 //! hand). vcpkg searches with `vcpkg search`, adds with `vcpkg add port`,
 //! removes by a text edit of `vcpkg.json` and restores with `vcpkg
-//! install`. Audits are refused: `conan audit` needs a personal token from
-//! its provider, and vcpkg has no audit. Plans only; the host runs them.
+//! install`. Conan audits with `conan audit scan` when the person has set
+//! up a token for its audit provider with Conan itself: Sorite never holds,
+//! asks for or passes a token, and without one the audit is unavailable.
+//! vcpkg has no audit. Plans only; the host runs them.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use ide_language_api::dependencies::{DependencyKind, DependencySource};
 use ide_language_api::packages::{
-    FileEdit, FoundPackage, OutdatedPackage, PackageAnswer, PackageOutput, PackagePlan,
-    PackageRequest, not_offered,
+    Advisory, AuditReport, FileEdit, FoundPackage, OutdatedPackage, PackageAnswer, PackageOutput,
+    PackagePlan, PackageRequest, Severity, Unavailable, Unchecked, not_offered,
 };
 use ide_language_api::prelude::{Invocation, ProviderError};
 use serde_json::Value;
@@ -125,9 +127,38 @@ fn conan(
             p
         }
         PackageRequest::Audit => {
-            return refuse(
-                "conan audit needs a personal token from its audit provider, which Sorite does not hold or ask for",
+            // `--severity-level 100.0` turns off Conan's "fail on a
+            // critical score" threshold, so a finding is a finding, not
+            // an error; every advisory is still listed.
+            let mut p = PackagePlan::query(
+                "Audit with conan audit scan (Conan audit provider)",
+                run(
+                    "conan",
+                    strings(&[
+                        "audit",
+                        "scan",
+                        ".",
+                        "--format=json",
+                        "--severity-level",
+                        "100.0",
+                    ]),
+                ),
+                "Conan 2.14 or newer with a default profile, its remotes and a token for its audit provider, set up with Conan (conan audit provider auth)",
             );
+            p.hooks = Some(RECIPES.into());
+            p.notes
+                .push("The token stays with Conan: Sorite does not read, store or pass it".into());
+            p.unavailable = vec![
+                Unavailable {
+                    marker: "Missing authentication token".into(),
+                    reason: "conan audit has no token for its audit provider. Set one up with Conan (conan audit provider auth); Sorite does not hold or ask for tokens".into(),
+                },
+                Unavailable {
+                    marker: "Authentication error (".into(),
+                    reason: "conan audit's provider refused its token (invalid, or not yet validated). Fix it with Conan; Sorite does not handle tokens".into(),
+                },
+            ];
+            p
         }
         PackageRequest::Restore => {
             let mut p = PackagePlan::restore(
@@ -496,8 +527,91 @@ pub(crate) fn read(
                 .collect(),
         )),
         PackageRequest::Outdated => conan_outdated(output.text).map(PackageAnswer::Outdated),
+        PackageRequest::Audit => conan_audit(output.text).map(PackageAnswer::Audit),
         _ => Ok(PackageAnswer::Done),
     }
+}
+
+/// `conan audit scan --format=json`, as Conan 2's audit API documents its
+/// result: `data` maps each scanned `name/version` to `vulnerabilities
+/// {edges [{node {name, description, severity, cvss {preferredBaseScore},
+/// references, vulnerablePackages {edges [{node {fixVersions [{version}]}}]}}}]}`,
+/// or to `error {details}` when it was not scanned; `conan_error` is set
+/// when the whole request failed; `provider_url` names the provider.
+fn conan_audit(text: &str) -> Result<AuditReport, ProviderError> {
+    let json: Value = serde_json::from_str(text.trim())
+        .map_err(|e| ProviderError::Failed(format!("conan audit printed no JSON ({e})")))?;
+    if let Some(e) = json.get("conan_error").and_then(Value::as_str) {
+        return Err(ProviderError::Failed(format!("conan audit failed: {e}")));
+    }
+    let data = json
+        .get("data")
+        .and_then(Value::as_object)
+        .ok_or_else(|| ProviderError::Failed("conan audit printed no scan data".into()))?;
+    let s = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
+    let mut report = AuditReport::new(
+        match s(&json, "provider_url") {
+            Some(url) => format!("conan audit scan (Conan audit provider {url})"),
+            None => {
+                "conan audit scan (Conan audit provider: JFrog Catalog for Conan Center)".into()
+            }
+        },
+        Vec::new(),
+    );
+    for (reference, entry) in data {
+        let (package, version) = match reference.split_once('/') {
+            Some((n, v)) => (n.to_owned(), Some(v.to_owned())),
+            None => (reference.clone(), None),
+        };
+        if let Some(error) = entry.get("error") {
+            report.unchecked.push(Unchecked {
+                package: reference.clone(),
+                reason: s(error, "details").unwrap_or_else(|| "not scanned".into()),
+            });
+            continue;
+        }
+        let edges = entry
+            .get("vulnerabilities")
+            .and_then(|v| v.get("edges"))
+            .and_then(Value::as_array);
+        for node in edges.into_iter().flatten().filter_map(|e| e.get("node")) {
+            let Some(id) = s(node, "name") else { continue };
+            let fixed: Vec<String> = node
+                .get("vulnerablePackages")
+                .and_then(|v| v.get("edges"))
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|e| e.get("node")?.get("fixVersions")?.as_array())
+                .flatten()
+                .filter_map(|f| s(f, "version"))
+                .collect();
+            let url = node
+                .get("references")
+                .and_then(Value::as_array)
+                .and_then(|r| r.first())
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            let description = s(node, "description").unwrap_or_default();
+            report.findings.push(Advisory {
+                package: package.clone(),
+                version: version.clone(),
+                id,
+                severity: s(node, "severity").map_or(Severity::Unknown, |t| Severity::parse(&t)),
+                title: description
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
+                    .chars()
+                    .take(200)
+                    .collect(),
+                affected: None,
+                fixed: (!fixed.is_empty()).then(|| fixed.join(", ")),
+                url,
+            });
+        }
+    }
+    Ok(report)
 }
 
 /// `conan search --format=json`: remote -> `{"name/version": {}}`, or
@@ -651,12 +765,70 @@ mod tests {
             ),
             "[requires]\nfmt/10.2.1\n\n[generators]\nCMakeDeps\n"
         );
-        // A recipe is code; an audit needs a personal token.
+        // A recipe is code: edited by hand.
         let py = [file(CONAN_PY, "class R: requires = 'fmt/10.2.1'\n")];
         assert!(plan(Path::new("/nowhere"), &add(DependencyKind::Normal), &py).is_err());
-        assert!(plan(Path::new("/nowhere"), &PackageRequest::Audit, &files).is_err());
         assert!(package_name("--remote").is_err());
         assert!(version_text("-x").is_err());
+    }
+
+    #[test]
+    fn conan_audits_need_conans_own_token_and_report_what_was_not_scanned() {
+        let files = [file(CONAN_TXT, TXT)];
+        let p = plan(Path::new("/nowhere"), &PackageRequest::Audit, &files).unwrap();
+        assert_eq!(
+            p.steps[0].args,
+            [
+                "audit",
+                "scan",
+                ".",
+                "--format=json",
+                "--severity-level",
+                "100.0"
+            ]
+        );
+        assert!(p.hooks.is_some(), "the graph runs recipes");
+        // The message Conan prints without a token (seen locally, 2.32.0).
+        assert!(p.unavailable.iter().any(|u| {
+            "ERROR: Missing authentication token. Please authenticate and retry."
+                .contains(&u.marker)
+        }));
+        assert!(!p.steps[0].args.iter().any(|a| a.contains("token")));
+
+        // Shaped as Conan's audit API documents its scan result.
+        let text = r#"{
+            "data": {
+                "zlib/1.2.11": {"vulnerabilities": {"totalCount": 1, "edges": [{"node": {
+                    "name": "CVE-2022-37434",
+                    "description": "zlib through 1.2.12 has a heap-based buffer over-read\nmore",
+                    "severity": "Critical",
+                    "cvss": {"preferredBaseScore": 9.8},
+                    "references": ["https://nvd.nist.gov/vuln/detail/CVE-2022-37434"],
+                    "vulnerablePackages": {"edges": [{"node": {"fixVersions": [{"version": "1.2.13"}]}}]}
+                }}]}},
+                "fmt/10.2.1": {"vulnerabilities": {"totalCount": 0, "edges": []}},
+                "private/1.0": {"error": {"details": "Package 'private/1.0' not scanned: Not found."}}
+            },
+            "provider_url": null
+        }"#;
+        let r = conan_audit(text).unwrap();
+        assert_eq!(r.findings.len(), 1);
+        let a = &r.findings[0];
+        assert_eq!(
+            (a.package.as_str(), a.version.as_deref(), a.id.as_str()),
+            ("zlib", Some("1.2.11"), "CVE-2022-37434")
+        );
+        assert_eq!(a.severity, Severity::Critical);
+        assert_eq!(a.fixed.as_deref(), Some("1.2.13"));
+        assert_eq!(
+            a.title,
+            "zlib through 1.2.12 has a heap-based buffer over-read"
+        );
+        assert!(!r.is_complete());
+        assert_eq!(r.unchecked[0].package, "private/1.0");
+        assert!(r.source.contains("Conan Center"));
+        // The whole request failed: not a report.
+        assert!(conan_audit(r#"{"data": {}, "conan_error": "Rate limit exceeded."}"#).is_err());
     }
 
     #[test]

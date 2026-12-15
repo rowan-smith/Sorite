@@ -14,7 +14,7 @@ use std::path::{Component, Path, PathBuf};
 use ide_language_api::dependencies::{DependencyKind, DependencySource};
 use ide_language_api::packages::{
     Advisory, AuditReport, FileEdit, OutdatedPackage, PackageAnswer, PackageOutput, PackagePlan,
-    PackageRequest, Preview, Severity, not_offered,
+    PackageRequest, Preview, Severity, Unchecked, not_offered,
 };
 use ide_language_api::prelude::{Invocation, ProjectDescriptor, ProviderError};
 use serde_json::Value;
@@ -698,10 +698,10 @@ fn uv_audit(text: &str) -> Result<AuditReport, ProviderError> {
             })
         })
         .collect();
-    Ok(AuditReport {
-        source: "uv audit (OSV vulnerability database)".into(),
+    Ok(AuditReport::new(
+        "uv audit (OSV vulnerability database)",
         findings,
-    })
+    ))
 }
 
 fn fixes(v: &Value) -> Option<String> {
@@ -727,10 +727,15 @@ fn pip_audit(text: &str) -> Result<AuditReport, ProviderError> {
     let s = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
     let mut seen = HashSet::new();
     let mut findings = Vec::new();
+    let mut unchecked = Vec::new();
     for dep in deps {
         let Some(package) = s(dep, "name") else {
             continue;
         };
+        if let Some(reason) = s(dep, "skip_reason") {
+            unchecked.push(Unchecked { package, reason });
+            continue;
+        }
         for v in dep
             .get("vulns")
             .and_then(Value::as_array)
@@ -761,6 +766,7 @@ fn pip_audit(text: &str) -> Result<AuditReport, ProviderError> {
     Ok(AuditReport {
         source: "pip-audit (PyPI vulnerability data)".into(),
         findings,
+        unchecked,
     })
 }
 

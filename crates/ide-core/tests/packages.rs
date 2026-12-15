@@ -25,13 +25,13 @@ use ide_core::languages::dependencies::{
 };
 use ide_core::languages::packages::{
     Advisory, AuditReport, FileEdit, FoundPackage, PackageAnswer, PackageOutput, PackagePlan,
-    PackageRequest, Preview, Severity,
+    PackageRequest, Preview, Severity, Unavailable, Unchecked,
 };
 use ide_core::languages::provider::{
     CancelToken, Invocation, LanguageProvider, ProjectDescriptor, ProviderError, ProviderId,
     ProviderRole, WorkspaceSnapshot,
 };
-use ide_core::package_ops::{PackageConsent, PackageRunState};
+use ide_core::package_ops::{AuditStatus, PackageConsent, PackageRunState};
 use ide_core::{Ide, IdeOptions, ProjectsState};
 
 fn built(package: &str, bin: &str) -> PathBuf {
@@ -75,6 +75,8 @@ impl Pkgx {
             hooks: None,
             preview: Preview::Files,
             output_file: None,
+            project_output: None,
+            unavailable: Vec::new(),
             answer_on_stderr: false,
             requires: "the pkgx tool".into(),
             notes: Vec::new(),
@@ -161,11 +163,33 @@ impl LanguageProvider for Pkgx {
                 p
             }
             PackageRequest::Audit => {
-                // `.offline` makes the advisory source unreachable.
-                let mut p = self.plan(
-                    "Audit",
-                    vec![self.step(&["out:AUDIT".into(), "exit:1".into()])],
-                );
+                // `offline` in the lockfile makes the advisory source
+                // unreachable; `tokenless` in the manifest leaves the tool
+                // without credentials; `notool` names a program that is not
+                // installed; `report` writes the answer into the project.
+                let step = if manifest.contains("tokenless") {
+                    self.step(&[
+                        "err:error: no token for the advisory source".into(),
+                        "exit:2".into(),
+                    ])
+                } else if manifest.contains("report") {
+                    self.step(&["copy:pkgs.lock=>report.txt".into()])
+                } else if manifest.contains("stale") {
+                    self.step(&["out:".into()])
+                } else {
+                    self.step(&["out:AUDIT".into(), "exit:1".into()])
+                };
+                let mut p = self.plan("Audit", vec![step]);
+                if manifest.contains("notool") {
+                    p.steps[0].program = "sorite-no-such-audit-tool".into();
+                }
+                if manifest.contains("report") || manifest.contains("stale") {
+                    p.project_output = Some("report.txt".into());
+                }
+                p.unavailable.push(Unavailable {
+                    marker: "no token for the advisory source".into(),
+                    reason: "pkgx has no token; set one up with pkgx itself".into(),
+                });
                 p.preview = Preview::None("a query".into());
                 p
             }
@@ -244,9 +268,13 @@ impl LanguageProvider for Pkgx {
                         "the advisory database could not be fetched".into(),
                     ));
                 }
-                let findings = lock
-                    .map(|l| l.text)
-                    .unwrap_or("")
+                // A report file the tool wrote holds the lockfile's lines.
+                let read = if output.text.starts_with("left") {
+                    output.text
+                } else {
+                    lock.map_or("", |l| l.text)
+                };
+                let findings = read
                     .lines()
                     .filter(|l| l.starts_with("leaky "))
                     .map(|l| Advisory {
@@ -260,9 +288,21 @@ impl LanguageProvider for Pkgx {
                         url: None,
                     })
                     .collect();
+                // Private packages are not in the advisory source.
+                let unchecked = lock
+                    .map(|l| l.text)
+                    .unwrap_or("")
+                    .lines()
+                    .filter(|l| l.starts_with("private-"))
+                    .map(|l| Unchecked {
+                        package: l.split(' ').next().unwrap_or(l).into(),
+                        reason: "not in the advisory source".into(),
+                    })
+                    .collect();
                 Ok(PackageAnswer::Audit(AuditReport {
                     source: "pkgx advisories".into(),
                     findings,
+                    unchecked,
                 }))
             }
             _ => Ok(PackageAnswer::Done),
@@ -563,12 +603,70 @@ fn queries_answer_and_an_audit_that_cannot_run_is_not_clean() {
     };
     assert_eq!(found.findings.len(), 1);
     assert_eq!(found.findings[0].fixed.as_deref(), Some("2"));
-    // Unavailable: a failure that says so, not an empty report.
+    assert_eq!(last_audit(&mut f), Some(AuditStatus::Successful));
+    // Incomplete: some packages were not checked; never clean.
+    fs::write(f.root.join("app/pkgs.lock"), "left 1\nprivate-a 1\n").unwrap();
+    let PackageRunState::Answered(PackageAnswer::Audit(partial)) =
+        run(&mut f, PackageRequest::Audit, ALL)
+    else {
+        panic!("an audit")
+    };
+    assert!(partial.findings.is_empty());
+    assert_eq!(partial.unchecked.len(), 1);
+    assert_eq!(partial.unchecked[0].package, "private-a");
+    assert_eq!(last_audit(&mut f), Some(AuditStatus::Incomplete));
+    // Failed: the tool ran and broke; not an empty report.
     fs::write(f.root.join("app/pkgs.lock"), "offline\n").unwrap();
     let PackageRunState::Failed(why) = run(&mut f, PackageRequest::Audit, ALL) else {
+        panic!("failed")
+    };
+    assert!(why.contains("could not be fetched"), "{why}");
+    assert_eq!(last_audit(&mut f), Some(AuditStatus::Failed));
+    // Unavailable: the tool says it has no credentials (Sorite holds
+    // none), or the tool is not installed.
+    fs::write(f.root.join("app/pkgs.lock"), "left 1\n").unwrap();
+    fs::write(f.root.join("app/pkgs.txt"), "left 1\ntokenless 1\n").unwrap();
+    let PackageRunState::Unavailable(why) = run(&mut f, PackageRequest::Audit, ALL) else {
         panic!("unavailable")
     };
-    assert!(why.starts_with("the audit is unavailable"), "{why}");
+    assert_eq!(why, "pkgx has no token; set one up with pkgx itself");
+    assert_eq!(last_audit(&mut f), Some(AuditStatus::Unavailable));
+    fs::write(f.root.join("app/pkgs.txt"), "left 1\nnotool 1\n").unwrap();
+    let PackageRunState::Unavailable(why) = run(&mut f, PackageRequest::Audit, ALL) else {
+        panic!("unavailable")
+    };
+    assert!(why.contains("sorite-no-such-audit-tool"), "{why}");
+    assert!(why.contains("This needs the pkgx tool"), "{why}");
+    // The runs keep the commands that ran, with the report's source.
+    let commands = f.ide.package_runs().last().unwrap().commands.clone();
+    assert!(
+        commands[0].starts_with("sorite-no-such-audit-tool"),
+        "{commands:?}"
+    );
+}
+
+#[test]
+fn an_answer_written_into_the_project_is_read_only_when_this_run_wrote_it() {
+    let mut f = fixture(true);
+    fs::write(f.root.join("app/pkgs.lock"), "left 1\nleaky 1\n").unwrap();
+    fs::write(f.root.join("app/pkgs.txt"), "left 1\nreport 1\n").unwrap();
+    let PackageRunState::Answered(PackageAnswer::Audit(found)) =
+        run(&mut f, PackageRequest::Audit, ALL)
+    else {
+        panic!("an audit")
+    };
+    assert_eq!(found.findings.len(), 1);
+    assert!(f.root.join("app/report.txt").is_file());
+    // The report from the run before is not this run's answer.
+    fs::write(f.root.join("app/pkgs.txt"), "left 1\nstale 1\n").unwrap();
+    let PackageRunState::Failed(why) = run(&mut f, PackageRequest::Audit, ALL) else {
+        panic!("failed")
+    };
+    assert_eq!(why, "the tool wrote no new answer");
+}
+
+fn last_audit(f: &mut Fixture) -> Option<AuditStatus> {
+    f.ide.package_runs().last().unwrap().audit_status()
 }
 
 #[test]

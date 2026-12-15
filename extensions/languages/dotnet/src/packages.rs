@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use ide_language_api::dependencies::{DependencyKind, DependencySource, FileRole};
 use ide_language_api::packages::{
     Advisory, AuditReport, FoundPackage, OutdatedPackage, PackageAnswer, PackageOutput,
-    PackagePlan, PackageRequest, Severity, not_offered,
+    PackagePlan, PackageRequest, Severity, Unavailable, not_offered,
 };
 use ide_language_api::prelude::{Invocation, ProviderError};
 use serde_json::Value;
@@ -172,6 +172,11 @@ pub(crate) fn plan(
             );
             p.notes
                 .push("Reads the last restore; it never restores".into());
+            // As the .NET 10 SDK says it in the report's problems.
+            p.unavailable.push(Unavailable {
+                marker: "No assets file was found".into(),
+                reason: "the projects have not been restored: run a restore first".into(),
+            });
             p
         }
         PackageRequest::Add {
@@ -482,12 +487,10 @@ fn audit(text: &str) -> Result<AuditReport, ProviderError> {
             });
         }
     }
-    Ok(AuditReport {
-        source:
-            "dotnet list package --vulnerable (NuGet vulnerability data: GitHub Advisory Database)"
-                .into(),
+    Ok(AuditReport::new(
+        "dotnet list package --vulnerable (NuGet vulnerability data: GitHub Advisory Database)",
         findings,
-    })
+    ))
 }
 
 #[cfg(test)]

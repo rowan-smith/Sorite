@@ -13,7 +13,7 @@ use std::path::{Component, Path, PathBuf};
 use ide_language_api::dependencies::{DependencyKind, DependencySource, FileRole};
 use ide_language_api::packages::{
     Advisory, AuditReport, FoundPackage, OutdatedPackage, PackageAnswer, PackageOutput,
-    PackagePlan, PackageRequest, Severity, not_offered,
+    PackagePlan, PackageRequest, Severity, Unavailable, not_offered,
 };
 use ide_language_api::prelude::{Invocation, ProviderError};
 use serde_json::Value;
@@ -240,6 +240,18 @@ pub(crate) fn plan(
             );
             p.notes
                 .push("The audit reads the lockfile: run it after the lockfile is current".into());
+            // Without a lockfile there is nothing to check: unavailable,
+            // never clean (codes as npm 10 and pnpm 10 print them).
+            p.unavailable = vec![
+                Unavailable {
+                    marker: "\"ENOLOCK\"".into(),
+                    reason: "npm audit needs package-lock.json: run a restore (or npm install --package-lock-only) first".into(),
+                },
+                Unavailable {
+                    marker: "ERR_PNPM_AUDIT_NO_LOCKFILE".into(),
+                    reason: "pnpm audit needs pnpm-lock.yaml: run a restore (pnpm install) first".into(),
+                },
+            ];
             p
         }
         PackageRequest::Add {
@@ -699,10 +711,10 @@ fn npm_audit(text: &str, files: &[DependencySource<'_>]) -> Result<AuditReport, 
             });
         }
     }
-    Ok(AuditReport {
-        source: "npm audit (npm registry advisories: GitHub Advisory Database)".into(),
+    Ok(AuditReport::new(
+        "npm audit (npm registry advisories: GitHub Advisory Database)",
         findings,
-    })
+    ))
 }
 
 /// An advisory in the npm audit v1 shape that pnpm and Yarn 1 print.
@@ -742,10 +754,10 @@ fn pnpm_audit(text: &str) -> Result<AuditReport, ProviderError> {
         .get("advisories")
         .and_then(Value::as_object)
         .ok_or_else(|| ProviderError::Failed("pnpm audit printed no advisories".into()))?;
-    Ok(AuditReport {
-        source: "pnpm audit (npm registry advisories: GitHub Advisory Database)".into(),
-        findings: advisories.values().filter_map(v1_advisory).collect(),
-    })
+    Ok(AuditReport::new(
+        "pnpm audit (npm registry advisories: GitHub Advisory Database)",
+        advisories.values().filter_map(v1_advisory).collect(),
+    ))
 }
 
 /// `yarn audit --json` (Yarn 1): `auditAdvisory` lines, then an
@@ -777,10 +789,10 @@ fn yarn_audit(text: &str) -> Result<AuditReport, ProviderError> {
             "yarn audit printed no summary".into(),
         ));
     }
-    Ok(AuditReport {
-        source: "yarn audit (npm registry advisories: GitHub Advisory Database)".into(),
+    Ok(AuditReport::new(
+        "yarn audit (npm registry advisories: GitHub Advisory Database)",
         findings,
-    })
+    ))
 }
 
 /// `yarn npm audit --json` (Yarn 4): one line per package,
@@ -826,10 +838,10 @@ fn berry_audit(text: &str) -> Result<AuditReport, ProviderError> {
             url: text_of(c, "URL"),
         });
     }
-    Ok(AuditReport {
-        source: "yarn npm audit (npm registry advisories: GitHub Advisory Database)".into(),
+    Ok(AuditReport::new(
+        "yarn npm audit (npm registry advisories: GitHub Advisory Database)",
         findings,
-    })
+    ))
 }
 
 #[cfg(test)]

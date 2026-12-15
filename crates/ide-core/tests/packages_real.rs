@@ -250,13 +250,13 @@ fn cargo_audit_reports_rustsec_advisories() {
             .all(|a| a.version.as_deref() == Some("1.6.0"))
     );
 
-    // Without a lockfile, cargo audit cannot run: unavailable, not clean.
+    // A broken manifest: cargo audit runs and fails, never clean.
     fs::remove_file(f.root.join("Cargo.lock")).unwrap();
     fs::write(f.root.join("Cargo.toml"), "not toml [").unwrap();
     let PackageRunState::Failed(why) = f.run(PackageRequest::Audit, ALL) else {
-        panic!("unavailable")
+        panic!("failed")
     };
-    assert!(why.contains("the audit is unavailable"), "{why}");
+    assert!(why.contains("cargo audit"), "{why}");
 }
 
 const HOOK: &str = r#"{"name":"hooky","version":"1.0.0","private":true,"scripts":{"postinstall":"node -e \"require('fs').writeFileSync('hook.sentinel','ran')\""},"dependencies":{"minimist":"0.0.8"}}"#;
@@ -349,10 +349,10 @@ fn npm_changes_never_run_scripts_and_a_restore_needs_consent() {
 
     // Without a lockfile npm audit cannot answer: unavailable, not clean.
     fs::remove_file(f.root.join("package-lock.json")).unwrap();
-    let PackageRunState::Failed(why) = f.run(PackageRequest::Audit, ALL) else {
+    let PackageRunState::Unavailable(why) = f.run(PackageRequest::Audit, ALL) else {
         panic!("unavailable")
     };
-    assert!(why.contains("the audit is unavailable"), "{why}");
+    assert!(why.contains("needs package-lock.json"), "{why}");
 }
 
 #[test]
@@ -546,10 +546,10 @@ fn nuget_changes_edit_the_project_file_and_audits_read_the_restore() {
     }
     let mut f = Fixture::new(&[("lib.csproj", CSPROJ), ("Class1.cs", "")], &[]);
     // Before a restore the report cannot be produced: unavailable.
-    let PackageRunState::Failed(why) = f.run(PackageRequest::Audit, ALL) else {
+    let PackageRunState::Unavailable(why) = f.run(PackageRequest::Audit, ALL) else {
         panic!("unavailable")
     };
-    assert!(why.contains("the audit is unavailable"), "{why}");
+    assert!(why.contains("have not been restored"), "{why}");
 
     let project = f.read("lib.csproj");
     let state = f.run(add("Humanizer.Core", Some("2.14.1")), ALL);
@@ -635,7 +635,10 @@ fn maven_edits_the_pom_and_reports_updates() {
         .ide
         .plan_package_operation(&f.project, PackageRequest::Audit)
         .unwrap_err();
-    assert!(refused.contains("no built-in audit"), "{refused}");
+    // Without Dependency-Check in the pom there is no audit, and Sorite
+    // does not add the plugin.
+    assert!(refused.starts_with("the audit is unavailable"), "{refused}");
+    assert!(refused.contains("does not add plugins"), "{refused}");
 }
 
 #[test]
@@ -682,11 +685,13 @@ fn conan_edits_conanfile_txt_and_reads_remotes() {
     };
     let zlib = outdated.iter().find(|p| p.name == "zlib").unwrap();
     assert_eq!(zlib.current.as_deref(), Some("1.2.13"));
-    let refused = f
-        .ide
-        .plan_package_operation(&f.project, PackageRequest::Audit)
-        .unwrap_err();
-    assert!(refused.contains("personal token"), "{refused}");
+    // conan audit runs, but without a token set up in Conan it is
+    // unavailable (the runner and this machine have none; Sorite never
+    // holds one).
+    let PackageRunState::Unavailable(why) = f.run(PackageRequest::Audit, ALL) else {
+        panic!("unavailable")
+    };
+    assert!(why.contains("no token"), "{why}");
 }
 
 #[test]

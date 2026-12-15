@@ -1566,7 +1566,7 @@ impl ResolveJob {
         .map_err(|e| match e {
             ToolError::Cancelled => "cancelled".to_owned(),
             ToolError::Refused(why) => why,
-            ToolError::Failed(why) => failed(why),
+            ToolError::Missing(why) | ToolError::Failed(why) => failed(why),
         })?;
         if report.stdout_truncated {
             return Err(format!(
@@ -1661,6 +1661,8 @@ pub(crate) enum ToolError {
     Cancelled,
     /// The command may not run as given (outside the project).
     Refused(String),
+    /// The program is not on the PATH.
+    Missing(String),
     /// It could not start, or ran out of time.
     Failed(String),
 }
@@ -1710,7 +1712,7 @@ pub(crate) fn run_tool(run: &ToolRun<'_>) -> Result<ide_process::ExitReport, Too
             .map(|(_, v)| std::ffi::OsString::from(v));
         crate::tasks::on_service_path(&invocation.program.to_string_lossy(), own.as_deref())
             .ok_or_else(|| {
-                ToolError::Failed(format!(
+                ToolError::Missing(format!(
                     "`{}` was not found on PATH",
                     invocation.program.display()
                 ))
