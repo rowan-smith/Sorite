@@ -180,7 +180,17 @@ fn arbitrary_labels_are_bounded_and_never_panic() {
             1 => 0.0,
             _ => (next() % 600) as f32,
         };
+        // Each round is a frame, as in the application: the layout cache
+        // is aged and trimmed at the start of every frame. Without it the
+        // cache kept every round's layouts and the 2-minute campaign grew
+        // to about 6 GB, which ended the CI runner (NF-027).
+        sh.begin_frame();
         let label = sh.label(&text, FG, room);
+        assert!(
+            sh.cached() <= sh.capacity + 64,
+            "round {round}: {} layouts cached",
+            sh.cached()
+        );
         assert!(
             label.glyphs.len() <= LABEL_MAX_CHARS + 1,
             "round {round}: {} glyphs",
