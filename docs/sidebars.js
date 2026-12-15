@@ -98,6 +98,7 @@ module.exports = {
         'performance',
         'development/dependencies',
         'development/unsafe-exceptions',
+        'development/e06-review-package',
         'development/naming',
         'documentation',
       ],
