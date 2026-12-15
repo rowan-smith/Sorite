@@ -50,10 +50,21 @@ fn the_catalogue_lists_categories_kinds_and_scopes() {
         .collect();
     assert!(editor.contains(&"editor.tab_size"), "{editor:?}");
     // Approvals and extension enablement are shown with the command
-    // that changes them, never edited here; AI sharing is not listed.
+    // that changes them, never edited here; AI sharing is not listed,
+    // only the budgets the host enforces (036).
     let sources = all.iter().find(|d| d.key == "toolchains.sources").unwrap();
     assert!(matches!(sources.editable, Editable::ReadOnly { .. }));
-    assert!(all.iter().all(|d| !d.key.starts_with("ai")));
+    assert!(
+        all.iter()
+            .filter(|d| d.key.starts_with("ai"))
+            .all(|d| d.key.starts_with("ai.budgets.") && d.category == SettingCategory::Ai)
+    );
+    assert_eq!(
+        all.iter()
+            .filter(|d| d.key.starts_with("ai.budgets."))
+            .count(),
+        7
+    );
     assert!(all.iter().all(|d| !d.secret));
 }
 

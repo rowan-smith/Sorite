@@ -397,7 +397,8 @@ impl AiSession {
         if objective.is_empty() {
             return Err("describe the objective first".into());
         }
-        let limits = descriptor.limits;
+        // The person's budgets cap every agent, external ones included.
+        let limits = Self::budgets(ide).cap_agent(descriptor.limits);
         let now = Instant::now();
         let run = self
             .runs

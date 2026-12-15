@@ -261,6 +261,23 @@ struct Running {
     scope: WorkspaceScope,
     deadline: Option<Instant>,
     audit: usize,
+    /// Input tokens charged when sent (estimated from the body).
+    charged_input: u64,
+    /// Output bytes streamed, for an estimate when no usage is reported.
+    output_bytes: u64,
+    /// The provider reported usage; the charge is settled.
+    settled: bool,
+}
+
+/// Tokens spent by every request of this service (one AI session), and
+/// the limit the host set. Actual where the provider reports usage,
+/// otherwise estimated ([`crate::context::estimate_tokens`]). Checked
+/// before any request is sent, so it is enforced here, not by a frontend.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TokenBudget {
+    /// `None`: no limit.
+    pub limit: Option<u64>,
+    pub spent: u64,
 }
 
 pub struct AiService {
@@ -273,6 +290,7 @@ pub struct AiService {
     audit_base: usize,
     next_job: u64,
     waker: Arc<dyn Fn() + Send + Sync>,
+    budget: TokenBudget,
 }
 
 impl std::fmt::Debug for AiService {
@@ -302,7 +320,19 @@ impl AiService {
             audit_base: 0,
             next_job: 0,
             waker,
+            budget: TokenBudget::default(),
         }
+    }
+
+    /// The session's token budget and what was spent.
+    pub fn token_budget(&self) -> TokenBudget {
+        self.budget
+    }
+
+    /// Set the session's token limit (`None`: none). Requests already
+    /// running finish; new ones are refused once the limit is reached.
+    pub fn set_token_limit(&mut self, limit: Option<u64>) {
+        self.budget.limit = limit;
     }
 
     pub fn registry(&self) -> &AiRegistry {
@@ -737,7 +767,17 @@ impl AiService {
         if !start_now && self.queue.len() >= self.limits.max_queued {
             return Err(AiError::Busy);
         }
+        let charged_input = crate::context::estimate_tokens(&prepared.body);
+        if let Some(limit) = self.budget.limit
+            && self.budget.spent.saturating_add(charged_input) > limit
+        {
+            return Err(AiError::Denied(format!(
+                "this session's AI budget of {limit} tokens is used up ({} spent, about {charged_input} needed); raise it in Settings > AI assistance",
+                self.budget.spent
+            )));
+        }
         let client = self.registry.client(&prepared.route)?;
+        self.budget.spent = self.budget.spent.saturating_add(charged_input);
         self.next_job += 1;
         let id = AiJobId(self.next_job);
         let bytes_sent = prepared.body.len();
@@ -770,6 +810,9 @@ impl AiService {
             scope: prepared.scope,
             deadline: None,
             audit,
+            charged_input,
+            output_bytes: 0,
+            settled: false,
         };
         if start_now {
             self.start(&mut running, now);
@@ -846,7 +889,32 @@ impl AiService {
                 continue;
             }
             while let Some(event) = job.try_next() {
+                match &event {
+                    AiEvent::Chunk(text) => running.output_bytes += text.len() as u64,
+                    AiEvent::Usage(usage) if !running.settled => {
+                        running.settled = true;
+                        let input = usage.input.actual().unwrap_or(running.charged_input);
+                        let output = usage
+                            .output
+                            .actual()
+                            .unwrap_or(running.output_bytes.div_ceil(3));
+                        self.budget.spent = self
+                            .budget
+                            .spent
+                            .saturating_sub(running.charged_input)
+                            .saturating_add(input)
+                            .saturating_add(output);
+                    }
+                    _ => {}
+                }
                 let terminal = event.is_terminal();
+                if terminal && !running.settled {
+                    running.settled = true;
+                    self.budget.spent = self
+                        .budget
+                        .spent
+                        .saturating_add(running.output_bytes.div_ceil(3));
+                }
                 if terminal {
                     finished.push((*id, outcome_label(&event)));
                 }

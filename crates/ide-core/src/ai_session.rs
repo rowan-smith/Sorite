@@ -318,6 +318,30 @@ impl AiSession {
 
     /// The AI service, created from the global settings the first time it
     /// is needed. No provider is contacted here.
+    /// The budgets in the settings now (defaults without an `[ai]`
+    /// section).
+    fn budgets(ide: &Ide) -> crate::config::AiBudgetSettings {
+        ide.settings()
+            .ai
+            .as_ref()
+            .map(|a| a.budgets.clone())
+            .unwrap_or_default()
+    }
+
+    /// Apply the session token limit from the settings before anything
+    /// is sent, so a change takes effect at the next request.
+    fn sync_budget(&mut self, ide: &Ide) {
+        let limit = Self::budgets(ide).session_limit();
+        if let Some(service) = self.service.as_mut() {
+            service.set_token_limit(limit);
+        }
+    }
+
+    /// Tokens spent this session and the limit, once AI is set up.
+    pub fn token_budget(&self) -> Option<ide_ai::service::TokenBudget> {
+        self.service.as_ref().map(AiService::token_budget)
+    }
+
     pub fn ensure_service(&mut self, ide: &Ide) -> Result<(), String> {
         if self.service.is_none() {
             let Some(settings) = ide.settings().ai.clone() else {
@@ -350,6 +374,7 @@ impl AiSession {
             ));
             self.changed();
         }
+        self.sync_budget(ide);
         Ok(())
     }
 
@@ -591,7 +616,7 @@ impl AiSession {
             pending.instruction.clone(),
             &pending.requests,
             &history,
-            ContextBudget::default(),
+            Self::budgets(ide).context(),
         );
         match result {
             Ok(prepared) => {
@@ -670,6 +695,7 @@ impl AiSession {
             .contains(&Operation::ShareDebuggerState)
             .then(|| Self::debugger_revision(ide))
             .flatten();
+        self.sync_budget(ide);
         let result = match &mut self.service {
             Some(service) => service.send(ide, prepared, Instant::now()),
             None => Err(AiError::Disabled),
@@ -1268,6 +1294,7 @@ impl AiSession {
             return Ok(()); // already asked for exactly this state
         }
         self.drop_ghost();
+        self.sync_budget(ide);
         let Some(service) = self.service.as_mut() else {
             return Err(InlineRefused::Unavailable("AI is not set up".into()));
         };
@@ -1623,7 +1650,7 @@ impl AiSession {
             service,
             ide,
             objective,
-            descriptor.limits,
+            Self::budgets(ide).cap_agent(descriptor.limits),
             accept_unknown_cost,
             Instant::now(),
         )
@@ -1665,6 +1692,7 @@ impl AiSession {
             Instant,
         ) -> Result<(), String>,
     ) -> Result<(), String> {
+        self.sync_budget(ide);
         let (Some(run), Some(service)) = (self.agent.run.as_mut(), self.service.as_mut()) else {
             return Ok(());
         };

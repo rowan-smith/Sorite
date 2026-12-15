@@ -405,6 +405,89 @@ pub struct AiSettings {
     /// (see `ide_ai::context::excluded_by` for the pattern syntax).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub exclude: Vec<String>,
+    /// `[ai.budgets]`: limits the host enforces on every request.
+    #[serde(default, skip_serializing_if = "AiBudgetSettings::is_default")]
+    pub budgets: AiBudgetSettings,
+}
+
+/// `[ai.budgets]`: what AI may use. The host enforces each limit before
+/// anything is sent (a frontend only shows them); values outside the
+/// allowed range are clamped.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct AiBudgetSettings {
+    /// Estimated tokens of context in one request.
+    pub context_tokens: u64,
+    /// Pieces of context in one request.
+    pub context_items: u64,
+    /// Tokens (input and output) over one agent run.
+    pub agent_tokens: u64,
+    /// Tool calls in one agent run.
+    pub agent_tool_calls: u64,
+    /// Minutes one agent run may take.
+    pub agent_minutes: u64,
+    /// Cost of one agent run in the pricing currency, when prices are
+    /// configured; 0 refuses runs whose cost is known to be above zero.
+    pub agent_cost: f64,
+    /// Tokens over the whole session (every request, actual where the
+    /// provider reports usage, otherwise estimated); 0 means no limit.
+    pub session_tokens: u64,
+}
+
+impl Default for AiBudgetSettings {
+    fn default() -> Self {
+        Self {
+            context_tokens: 24_000,
+            context_items: 16,
+            agent_tokens: 200_000,
+            agent_tool_calls: 24,
+            agent_minutes: 10,
+            agent_cost: 1.0,
+            session_tokens: 0,
+        }
+    }
+}
+
+impl AiBudgetSettings {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// The context budget for one request, within the allowed ranges.
+    pub fn context(&self) -> ide_ai::context::ContextBudget {
+        ide_ai::context::ContextBudget {
+            max_tokens: self.context_tokens.clamp(1_000, 200_000),
+            max_items: self.context_items.clamp(1, 64) as usize,
+            ..ide_ai::context::ContextBudget::default()
+        }
+    }
+
+    /// `limits` lowered to these budgets (never raised).
+    pub fn cap_agent(&self, limits: ide_ai::agent::AgentLimits) -> ide_ai::agent::AgentLimits {
+        let cost = if self.agent_cost.is_finite() {
+            (self.agent_cost.clamp(0.0, 1_000.0) * 1_000_000.0) as u64
+        } else {
+            0
+        };
+        ide_ai::agents::cap(
+            limits,
+            ide_ai::agent::AgentLimits {
+                max_iterations: u32::MAX,
+                max_tool_calls: self.agent_tool_calls.clamp(1, 200) as u32,
+                max_tokens: self.agent_tokens.clamp(1_000, 2_000_000),
+                max_context_bytes: usize::MAX,
+                max_tool_output_bytes: usize::MAX,
+                max_wall: std::time::Duration::from_secs(self.agent_minutes.clamp(1, 120) * 60),
+                max_files: usize::MAX,
+                max_cost_micros: Some(cost),
+            },
+        )
+    }
+
+    /// The session token limit, `None` for no limit.
+    pub fn session_limit(&self) -> Option<u64> {
+        (self.session_tokens > 0).then_some(self.session_tokens)
+    }
 }
 
 /// `[ai.inline]`: ghost text. Suggestions always need a per-folder opt-in
@@ -531,6 +614,7 @@ impl AiSettings {
             keep_history: false,
             inline: AiInlineSettings::default(),
             exclude: Vec::new(),
+            budgets: AiBudgetSettings::default(),
         }
     }
 

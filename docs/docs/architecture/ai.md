@@ -255,6 +255,18 @@ Evaluated, not implemented. Google documents an OpenAI-compatible endpoint (`htt
 
 The final outcome (finished, cancelled or failed) is kept outside the event queue, so the UI always sees it, even when the queue is full. Limits are injected through `SchedulerLimits` and `AiLimits`; tests use small values.
 
+### Budgets
+
+The person sets budgets under **Settings > AI assistance** (`[ai.budgets]`, in the settings catalogue). The host enforces them before anything is sent; a frontend only shows them.
+
+| Setting | Default | Enforced where |
+|---|---|---|
+| `context_tokens`, `context_items` | 24,000 estimated tokens, 16 pieces | The context engine's budget for every chat, workflow and edit request |
+| `agent_tokens`, `agent_tool_calls`, `agent_minutes`, `agent_cost` | 200,000, 24, 10 min, 1.0 | Every agent run, built-in or external; budgets only lower the built-in limits, never raise them |
+| `session_tokens` | 0 (no limit) | The AI service refuses any request (chat, inline, workflow, agent turn) that would pass it, with the reason |
+
+Tokens are counted as the provider reports them, otherwise estimated. Writing a budget before AI is set up creates an `[ai]` section that stays switched off. `Ide::ai().token_budget()` gives the session's spent tokens and limit.
+
 ## Context engine
 
 `ide-ai` owns one context engine for every AI feature. It asks the core for each item through a typed call, using what the core already has. There is no separate index and no vector store.
