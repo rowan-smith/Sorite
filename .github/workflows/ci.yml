@@ -440,6 +440,13 @@ jobs:
           # A new seed each run; a failure prints it for replay.
           MANIFEST_FUZZ_SEED: ${{ github.run_id }}
         run: cargo test --locked --release -p ide-extensions --test manifest_fuzz -- --ignored --nocapture
+      - name: Preview channel fuzzing (long campaign, NF-025)
+        if: ${{ !cancelled() }}
+        env:
+          CHANNEL_FUZZ_ITERATIONS: "1000000"
+          # A new seed each run; a failure prints it for replay.
+          CHANNEL_FUZZ_SEED: ${{ github.run_id }}
+        run: cargo test --locked --release -p ide-preview-channel --test channel_fuzz -- --ignored --nocapture
       - name: Rust vertical slice against real Cargo and rust-analyzer
         # Each slice reports even when an earlier one failed.
         if: ${{ !cancelled() }}
