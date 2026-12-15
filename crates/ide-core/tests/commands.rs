@@ -710,3 +710,40 @@ fn context_menus_list_grouped_commands_with_the_palettes_availability_and_run_th
     ide.execute_command("recent.clear", None).unwrap();
     assert!(ide.recent_projects().is_empty());
 }
+
+#[test]
+fn status_items_click_through_registered_commands_and_line_endings_change_on_save() {
+    let (_dir, mut ide, doc) = opened();
+    let items = ide.presentation().status_items().to_vec();
+    for (item, command) in [
+        ("sorite.status.trust", "workspace.showTrust"),
+        ("sorite.status.vcs", "vcs.switchBranch"),
+        ("sorite.status.caret", "go.toLine"),
+        ("sorite.status.language", "editor.changeLanguage"),
+        ("sorite.status.indent", "editor.changeIndentation"),
+        ("sorite.status.eol", "editor.changeLineEndings"),
+        ("sorite.status.activity", "view.showActivity"),
+        ("sorite.status.ai", "ai.toggleChat"),
+    ] {
+        let found = items.iter().find(|i| i.id == item).unwrap();
+        assert_eq!(found.command.as_deref(), Some(command), "{item}");
+    }
+    for item in &items {
+        if let Some(command) = &item.command {
+            assert!(ide.commands().get(command).is_some(), "{command}");
+        }
+    }
+    // Encoding is shown, not converted: no action.
+    let encoding = items
+        .iter()
+        .find(|i| i.id == "sorite.status.encoding")
+        .unwrap();
+    assert!(encoding.command.is_none());
+
+    let path = ide.document(doc).unwrap().path.clone();
+    ide.set_document_line_ending(doc, ide_core::text::LineEnding::Crlf)
+        .unwrap();
+    assert!(ide.document(doc).unwrap().is_dirty());
+    ide.save(doc).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"abc\r\n");
+}

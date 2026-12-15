@@ -269,6 +269,25 @@ pub mod ids {
     pub const SETTINGS_EXPORT: &str = "settings.export";
     /// Import settings from a file the frontend picks.
     pub const SETTINGS_IMPORT: &str = "settings.import";
+    // Status bar items' actions (Phase 3 035), carried out by a frontend
+    // through the core's own setters.
+    /// Pick LF or CRLF ([`crate::Ide::set_document_line_ending`]).
+    pub const CHANGE_LINE_ENDINGS: &str = "editor.changeLineEndings";
+    /// Pick the language for files like this one (a `files.associations`
+    /// entry).
+    pub const CHANGE_LANGUAGE: &str = "editor.changeLanguage";
+    /// Indentation of this language (`editor.tab_size` and
+    /// `editor.insert_spaces` in its language scope).
+    pub const CHANGE_INDENTATION: &str = "editor.changeIndentation";
+    /// Pick a branch or other revision to switch to (the VCS provider's
+    /// operation, reviewed as usual).
+    pub const SWITCH_BRANCH: &str = "vcs.switchBranch";
+    /// Show the folder's trust and sharing decisions.
+    pub const SHOW_TRUST: &str = "workspace.showTrust";
+    /// Show the language services of the active document and their state.
+    pub const LANGUAGE_STATUS: &str = "language.showStatus";
+    /// Show notifications and background activity.
+    pub const SHOW_ACTIVITY: &str = "view.showActivity";
 }
 
 /// Context menu groups, in the order they are shown; a frontend draws a
@@ -636,6 +655,7 @@ fn builtin_category(id: &str) -> &'static str {
         "profiling" | "http" => "Run",
         "documentation" => "View",
         "tabs" => "View",
+        "vcs" => "Workspace",
         "project" | "recent" | "settings" => "File",
         _ => "Other",
     }
@@ -879,8 +899,21 @@ fn builtin_meta(id: &str) -> CommandMeta {
         meta.when.extend([C::Workspace, C::Trusted]);
         meta.permission = CommandPermission::Trusted;
     }
-    if [ids::CUT, ids::COPY, ids::PASTE].contains(&id) {
+    if [
+        ids::CUT,
+        ids::COPY,
+        ids::PASTE,
+        ids::CHANGE_LINE_ENDINGS,
+        ids::CHANGE_LANGUAGE,
+        ids::CHANGE_INDENTATION,
+        ids::LANGUAGE_STATUS,
+    ]
+    .contains(&id)
+    {
         meta.when.push(C::Editor);
+    }
+    if [ids::SWITCH_BRANCH, ids::SHOW_TRUST].contains(&id) {
+        meta.when.push(C::Workspace);
     }
     meta.group = builtin_group(id).to_owned();
     if [
@@ -1153,6 +1186,13 @@ impl CommandRegistry {
             (ids::RECENT_CLEAR, "Clear Recent Projects"),
             (ids::SETTINGS_EXPORT, "Export Settings…"),
             (ids::SETTINGS_IMPORT, "Import Settings…"),
+            (ids::CHANGE_LINE_ENDINGS, "Change Line Endings…"),
+            (ids::CHANGE_LANGUAGE, "Change Language Mode…"),
+            (ids::CHANGE_INDENTATION, "Change Indentation…"),
+            (ids::SWITCH_BRANCH, "Switch Branch…"),
+            (ids::SHOW_TRUST, "Workspace Trust…"),
+            (ids::LANGUAGE_STATUS, "Language Services…"),
+            (ids::SHOW_ACTIVITY, "Show Notifications and Activity"),
             (ids::FOCUS_EDITOR, "Focus Editor"),
             (ids::EXPLAIN_SELECTION, "AI: Explain Selection"),
             (ids::AI_CHAT, "AI: Toggle Chat"),

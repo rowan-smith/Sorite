@@ -145,6 +145,13 @@ recent.reveal | Reveal in File Manager | File | path | None | None | [] | [Recen
 recent.clear | Clear Recent Projects | File | project | None | None | [] | [Palette, MainMenu, RecentProjectContext] | None | [] | core | core
 settings.export | Export Settings… | File | other | None | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
 settings.import | Import Settings… | File | other | None | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+editor.changeLineEndings | Change Line Endings… | Language | other | None | None | [Editor] | [Palette, MainMenu] | None | [] | frontend | frontend
+editor.changeLanguage | Change Language Mode… | Language | other | None | None | [Editor] | [Palette, MainMenu] | None | [] | frontend | frontend
+editor.changeIndentation | Change Indentation… | Language | other | None | None | [Editor] | [Palette, MainMenu] | None | [] | frontend | frontend
+vcs.switchBranch | Switch Branch… | Workspace | vcs | None | None | [Workspace] | [Palette, MainMenu] | None | [] | frontend | frontend
+workspace.showTrust | Workspace Trust… | Workspace | other | None | None | [Workspace] | [Palette, MainMenu] | None | [] | frontend | -
+language.showStatus | Language Services… | Language | other | None | None | [Editor] | [Palette, MainMenu] | None | [] | frontend | frontend
+view.showActivity | Show Notifications and Activity | View | other | None | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
 view.focusEditor | Focus Editor | View | other | None | Some("Ctrl+1") | [] | [Palette, MainMenu] | None | [] | frontend | frontend
 ai.explainSelection | AI: Explain Selection | AI | ai | Some("sparkle") | None | [Editor, Selection] | [Palette, MainMenu, EditorContext] | None | [] | frontend | frontend
 ai.toggleChat | AI: Toggle Chat | AI | ai | Some("sparkle") | Some("Ctrl+Shift+I") | [] | [Palette, MainMenu] | None | [] | frontend | frontend

@@ -50,6 +50,9 @@ command edit.replace Command
 command edit.selectAll Command
 command edit.undo Command
 command edit.undoLastChangeSet Command
+command editor.changeIndentation Command
+command editor.changeLanguage Command
+command editor.changeLineEndings Command
 command editor.showHover Command
 command editor.signatureHelp Command
 command editor.triggerSuggest Command
@@ -93,6 +96,7 @@ command language.renameSymbol Command
 command language.restartServers Command
 command language.showIncomingCalls Command
 command language.showOutgoingCalls Command
+command language.showStatus Command
 command language.showSubtypes Command
 command language.showSupertypes Command
 command packages.add Command
@@ -157,8 +161,10 @@ command test.runAll Command
 command test.runAtCursor Command
 command test.runWithCoverage Command
 command test.toggleContinuous Command
+command vcs.switchBranch Command
 command view.commandPalette Command
 command view.focusEditor Command
+command view.showActivity Command
 command view.toggleDebug Command
 command view.toggleProblems Command
 command view.toggleTasks Command
@@ -166,6 +172,7 @@ command view.toggleTheme Command
 command workspace.allowSharing Command
 command workspace.denySharing Command
 command workspace.restrict Command
+command workspace.showTrust Command
 command workspace.trust Command
 context sorite.context.artifact Query(Content)
 context sorite.context.caret Query(Content)
