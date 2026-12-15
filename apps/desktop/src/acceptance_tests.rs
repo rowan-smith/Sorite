@@ -1573,7 +1573,9 @@ fn the_mixed_workspace_through_the_desktop_app() {
     frames(&mut h, 2);
     assert!(doc_text(h.state(), &rust_lib).contains("net * 12 / 10"));
     assert!(doc_text(h.state(), &py_lib).contains("net * 1.2"));
-    h.get_by_label("Close").click();
+    // The agent's run is over: put the AI tool window away (the egui
+    // panel's Close button before NF-020).
+    h.state_mut().hide_view("ai");
     frames(&mut h, 2);
 
     // ---- An AI outage leaves editing and language features alone --------
