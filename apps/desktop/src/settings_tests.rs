@@ -262,10 +262,20 @@ fn the_languages_page_lists_file_associations() {
     // Below the page's fold where fonts are larger (the macOS runner):
     // brought into view first, as a user scrolls to it.
     h.get_by_label("Open Settings File").scroll_to_me();
-    frames(&mut h, 2);
+    // The scroll animates: click once the button has stopped moving.
+    let mut at = h.get_by_label("Open Settings File").rect();
+    for _ in 0..60 {
+        frames(&mut h, 1);
+        let now = h.get_by_label("Open Settings File").rect();
+        if now == at {
+            break;
+        }
+        at = now;
+    }
     h.get_by_label("Open Settings File").click();
-    frames(&mut h, 4);
-    assert!(!is_open(h.state()), "the dialog makes way for the file");
+    // Opening the file goes through the core, which takes longer on a
+    // loaded runner than a fixed number of frames.
+    wait_until(&mut h, "the dialog to make way for the file", |app| !is_open(app));
 }
 
 /// Settings appear in Search Everywhere and open the dialog on their page.

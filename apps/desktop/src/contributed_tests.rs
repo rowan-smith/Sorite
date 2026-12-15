@@ -537,7 +537,11 @@ fn a_slow_contributed_view_shows_loading_never_blocks_and_then_says_why() {
     // without one would be another alert.
     let (mut h, ws) = launch_in(Workspace::new().file("notes.txt", "notes\n"));
     let mut slow = query("test.wait", start_never);
-    slow.descriptor.limits = budget(1024 * 1024, 1024 * 1024, 10, Duration::from_millis(800));
+    // The call holds for 2.5 s: a frame that waited on it would take
+    // most of that, far beyond the 750 ms allowed a frame below (the
+    // margin is for a loaded runner, where the extended tier runs every
+    // workspace test at once and a plain frame once took over 250 ms).
+    slow.descriptor.limits = budget(1024 * 1024, 1024 * 1024, 10, Duration::from_millis(2500));
     let ide = &mut h.state_mut().ide;
     ide.register_capability(slow).unwrap();
     let mut view = tree_view("test.slow", "Slow Items", Dock::Bottom, Origin::BuiltIn);
@@ -558,7 +562,7 @@ fn a_slow_contributed_view_shows_loading_never_blocks_and_then_says_why() {
     for _ in 0..20 {
         let at = std::time::Instant::now();
         h.step();
-        assert!(at.elapsed() < Duration::from_millis(250), "a frame waited");
+        assert!(at.elapsed() < Duration::from_millis(750), "a frame waited");
     }
     let doc = h.state().active().unwrap();
     let before = h.state().ide.document(doc).unwrap().revision();

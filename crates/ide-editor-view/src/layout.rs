@@ -211,13 +211,34 @@ impl Laid {
         if self.text.is_empty() {
             return (0.0, 0.0, self.row_h);
         }
-        let b = self.cursor(doc, upstream).geometry(&self.layout, 1.0);
-        let row = (b.y0 as f32 / self.row_h).floor().max(0.0);
-        (
-            b.x0 as f32 - self.x0,
-            row * self.row_h - self.y0,
-            self.row_h,
-        )
+        let cursor = self.cursor(doc, upstream);
+        let b = cursor.geometry(&self.layout, 1.0);
+        let (mut x, mut y) = (b.x0 as f32, b.y0 as f32);
+        // The caret belongs to the row of the character it attaches to.
+        // Parley takes the visual neighbour of that character, which for
+        // the first character on a row is the last one on the row before:
+        // in mixed-direction text that put a caret on the wrong row, and
+        // where it did depended on where the line was cut. Keep Parley's
+        // answer on the character's own row; otherwise use the
+        // character's own edge (its leading edge after the caret, its
+        // trailing edge before it).
+        let at = cursor.index();
+        let (cluster, leading) = match cursor.affinity() {
+            Affinity::Upstream if at > 0 => (Cluster::from_byte_index(&self.layout, at - 1), false),
+            _ => (Cluster::from_byte_index(&self.layout, at), true),
+        };
+        if let Some(c) = cluster {
+            let m = c.line().metrics();
+            let top = f32::min(m.block_min_coord, m.content_block_min_coord);
+            let row = |y: f32| (y / self.row_h).floor();
+            if row(y) != row(top) {
+                let left = c.visual_offset().unwrap_or_default();
+                x = if leading != c.is_rtl() { left } else { left + c.advance() };
+                y = top;
+            }
+        }
+        let row = (y / self.row_h).floor().max(0.0);
+        (x - self.x0, row * self.row_h - self.y0, self.row_h)
     }
 
     /// Document byte nearest to a point.

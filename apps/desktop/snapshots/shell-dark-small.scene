@@ -54,6 +54,7 @@ Tab "Run"
 Tab "Terminal"
 Tab "References"
 Tab "Output"
+Tab "Profiler"
 Button "Close panel"
 Button "Problems view actions"
 Button "Show errors"
@@ -92,7 +93,7 @@ MultilineTextInput "Editor: main.rs"
 40 44 124 416 #1c2027ff
 484 44 120 416 #1c2027ff
 492 100 tab 24 #273953ff
-160 232 436 228 #1c2027ff
+160 232 480 228 #1c2027ff
 168 240 tab 20 #273953ff
 160 44 320 184 #171a20ff
 168 52 300 76 #3a3732ff

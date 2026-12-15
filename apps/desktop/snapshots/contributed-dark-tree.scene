@@ -35,6 +35,7 @@ Tab "Run"
 Tab "Terminal"
 Tab "References"
 Tab "Output"
+Tab "Profiler"
 Tab "Test Items"
 Button "Close panel"
 Button "Test Items view actions"
@@ -57,5 +58,5 @@ Tree "Test Items"
 1232 44 48 736 #1b1f26ff
 40 44 260 736 #1c2027ff
 300 552 944 228 #1c2027ff
-724 560 tab 20 #273953ff
+792 560 tab 20 #273953ff
 300 44 944 504 #171a20ff

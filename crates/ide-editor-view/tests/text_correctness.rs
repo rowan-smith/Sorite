@@ -310,10 +310,11 @@ fn text_without_a_script_keeps_the_script_before_the_border() {
 #[test]
 fn an_empty_embedding_does_not_restart_its_level_run() {
     let text = ".14بالعالمe ΕλληνικάΕλληνικά ) 12 (ไทย world 👨👩 \u{2069}\u{2069} ]بالعالم\u{2068}hello)👍🏽שלום...हिन\u{94d}दी\u{202b}\u{202c}\u{2068} \u{200d}\u{2067} 12سلامعليكم 日本語 日本語) עוllo3.14 ไทย 한국어!= हिन\u{94d}दी\u{2069} 12 \u{2069} \u{202b}fn\u{2068}👨\u{200d}👩\u{200d}👧 ह";
-    // Glyphs only: the unbroken line itself shows the caret between the
-    // Hebrew and the Latin text (byte 214) at the end of the row above
-    // (an open caret question in the ledger, not a layout difference).
+    // The carets too: the unbroken line used to show the caret between the
+    // Hebrew and the Latin text (byte 214) at the end of the row above,
+    // because Parley took the visual neighbour on the previous row.
     check(text, 146, Some(590.0)).unwrap();
+    check_carets(text, 146, Some(590.0));
 }
 
 /// Checkpoint C: a resolved bracket pair is the context of the neutral
