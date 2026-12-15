@@ -138,9 +138,19 @@ pub struct BuildArtifact {
 
 /// Turns a tool's output into structured results. Called with each line
 /// (without the line ending, possibly truncated by the host) in the order
-/// the host read it; stdout and stderr are interleaved as they arrive.
+/// the host read it; stdout and stderr are interleaved as they arrive, so
+/// their relative order is not the order the tool wrote them unless the
+/// parser asks for [`OutputParser::merged_output`].
 pub trait OutputParser: Send + fmt::Debug {
     fn line(&mut self, stream: OutputStream, line: &str, out: &mut Vec<ParsedItem>);
+
+    /// The parser needs stdout and stderr in the order the tool wrote them
+    /// (for example a header on stderr that names whose output follows on
+    /// stdout). The host then reads both through one pipe and every line
+    /// arrives as [`OutputStream::Stdout`]. Since contract 3.11.
+    fn merged_output(&self) -> bool {
+        false
+    }
 
     /// The process ended; flush anything pending (for example a multi-line
     /// diagnostic).

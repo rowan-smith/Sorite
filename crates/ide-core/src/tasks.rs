@@ -1879,7 +1879,14 @@ fn prepare(
     spec.env_policy = ide_process::EnvPolicy::InheritWithoutSecrets;
     spec.stdin = Input::Null;
     spec.stdout = OutputMode::Piped;
-    spec.stderr = ErrorMode::Piped;
+    // A parser that needs the order the tool wrote its streams in (a
+    // header on stderr naming whose output follows on stdout) reads one
+    // pipe: two pipes read on two threads interleave as they arrive.
+    spec.stderr = if parser.merged_output() {
+        ErrorMode::Merged
+    } else {
+        ErrorMode::Piped
+    };
     Ok((spec, parser))
 }
 
@@ -1941,6 +1948,9 @@ fn launch(
         handle
             .take_stderr()
             .map(|s| (OutputStream::Stderr, Box::new(s) as Box<dyn Read + Send>)),
+        handle
+            .take_merged()
+            .map(|s| (OutputStream::Stdout, Box::new(s) as Box<dyn Read + Send>)),
     ]
     .into_iter()
     .flatten()

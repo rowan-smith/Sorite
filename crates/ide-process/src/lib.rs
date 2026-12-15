@@ -98,6 +98,10 @@ pub enum ErrorMode {
     Tail,
     /// Handed to the caller, who must drain it (e.g. a task output reader).
     Piped,
+    /// Written into the same pipe as stdout, so the caller reads both in
+    /// the order the child wrote them ([`ProcessHandle::take_merged`]).
+    /// Needs [`OutputMode::Piped`]; separate pipes cannot keep that order.
+    Merged,
 }
 
 /// Everything needed to launch one process.
@@ -415,11 +419,37 @@ impl Supervisor {
             Input::Null => Stdio::null(),
             Input::Piped => Stdio::piped(),
         });
-        command.stdout(match spec.stdout {
-            OutputMode::Null => Stdio::null(),
-            OutputMode::Piped | OutputMode::Capture { .. } => Stdio::piped(),
-        });
-        command.stderr(Stdio::piped());
+        // One pipe for both streams when they are merged: the child's
+        // writes keep their order.
+        let mut merged = None;
+        if spec.stderr == ErrorMode::Merged {
+            if spec.stdout != OutputMode::Piped {
+                return Err(SpawnError::Spawn {
+                    program,
+                    source: std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        "merged stderr needs piped stdout",
+                    ),
+                });
+            }
+            let (reader, writer) = std::io::pipe().map_err(|source| SpawnError::Spawn {
+                program: program.clone(),
+                source,
+            })?;
+            let copy = writer.try_clone().map_err(|source| SpawnError::Spawn {
+                program: program.clone(),
+                source,
+            })?;
+            command.stdout(copy);
+            command.stderr(writer);
+            merged = Some(reader);
+        } else {
+            command.stdout(match spec.stdout {
+                OutputMode::Null => Stdio::null(),
+                OutputMode::Piped | OutputMode::Capture { .. } => Stdio::piped(),
+            });
+            command.stderr(Stdio::piped());
+        }
         platform::prepare(&mut command);
 
         let executable = stats::executable_name(resolved.as_deref().unwrap_or(&spec.program));
@@ -437,6 +467,9 @@ impl Supervisor {
                 }
             }
         })?;
+        // The parent's copies of a merged pipe's writer go now, so the
+        // reader sees the end once the child's tree is gone.
+        drop(command);
         let tree = match platform::Tree::adopt(&child) {
             Ok(tree) => tree,
             Err(err) => {
@@ -569,6 +602,7 @@ impl Supervisor {
             stdin,
             stdout,
             stderr,
+            merged,
         })
     }
 
@@ -711,6 +745,7 @@ pub struct ProcessHandle {
     stdin: Option<ChildStdin>,
     stdout: Option<ChildStdout>,
     stderr: Option<ChildStderr>,
+    merged: Option<std::io::PipeReader>,
 }
 
 impl ProcessHandle {
@@ -733,6 +768,12 @@ impl ProcessHandle {
     /// Standard error, when spawned with [`ErrorMode::Piped`].
     pub fn take_stderr(&mut self) -> Option<ChildStderr> {
         self.stderr.take()
+    }
+
+    /// Standard output and error in one stream, when spawned with
+    /// [`ErrorMode::Merged`].
+    pub fn take_merged(&mut self) -> Option<std::io::PipeReader> {
+        self.merged.take()
     }
 
     /// Kill the whole tree now. Does not wait.

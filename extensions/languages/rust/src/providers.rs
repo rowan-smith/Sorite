@@ -1002,6 +1002,12 @@ fn panic_location(line: &str) -> Option<(PathBuf, u32)> {
 }
 
 impl OutputParser for CargoParser {
+    /// A test run names each binary on stderr (`Running unittests …`)
+    /// before its results on stdout: only one pipe keeps that order.
+    fn merged_output(&self) -> bool {
+        self.binaries.is_some()
+    }
+
     fn line(&mut self, stream: OutputStream, line: &str, out: &mut Vec<ParsedItem>) {
         if stream == OutputStream::Stdout && line.starts_with("{\"reason\":") {
             match serde_json::from_str::<Value>(line) {

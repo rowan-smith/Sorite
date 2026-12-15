@@ -48,13 +48,13 @@ fn an_export_leaves_secrets_out_and_imports_into_another_profile() {
     assert_eq!(export.omitted.len(), 1, "{:?}", export.omitted);
     assert!(export.omitted[0].0.starts_with("schemas.associations"));
     assert!(export.text.contains("Left out: schemas.associations"));
-    for expected in [
-        "tab_size = 2",
-        "tab_size = 8",
-        "reopenLast",
-        "Ctrl+Alt+S",
-        "*.foo",
-    ] {
+    // Chords are stored with the platform's primary modifier.
+    let chord = if cfg!(target_os = "macos") {
+        "Cmd+Alt+S"
+    } else {
+        "Ctrl+Alt+S"
+    };
+    for expected in ["tab_size = 2", "tab_size = 8", "reopenLast", chord, "*.foo"] {
         assert!(
             export.text.contains(expected),
             "{expected}: {}",

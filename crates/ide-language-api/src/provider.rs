@@ -43,7 +43,8 @@ use crate::task::{TaskAction, TaskPlan};
 /// [`LanguageProvider::profile`], [`crate::profiling`]); 3.9 added capture
 /// conversion ([`crate::profiling::ProfilePlan::convert`]) and frame
 /// locations ([`LanguageProvider::locate_profile_frames`]); 3.10 added
-/// `perf script` captures ([`crate::profiling::CaptureFormat::PerfScript`]).
+/// `perf script` captures ([`crate::profiling::CaptureFormat::PerfScript`]);
+/// 3.11 added [`crate::task::OutputParser::merged_output`].
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -52,7 +53,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 10);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 11);
 
 /// Stable, qualified provider name: `publisher.extension/local-name`, e.g.
 /// `sorite.rust/project`.
