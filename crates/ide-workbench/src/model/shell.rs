@@ -37,6 +37,12 @@ pub const SHELL_COMMANDS: &[(&str, &str, &str, &[CommandContext])] = {
         ("editor.moveLineUp", "Move Line Up", "Edit", &[Editor]),
         ("editor.moveLineDown", "Move Line Down", "Edit", &[Editor]),
         ("schema.download", "Download Schema", "Language", &[Editor]),
+        (
+            "file.compareWithSaved",
+            "Compare with Saved",
+            "File",
+            &[Editor],
+        ),
         ("edit.cut", "Cut", "Edit", &[Editor]),
         ("edit.copy", "Copy", "Edit", &[Editor]),
         ("edit.paste", "Paste", "Edit", &[Editor]),

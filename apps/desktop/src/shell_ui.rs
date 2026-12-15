@@ -79,6 +79,12 @@ fn tab_menu(
         actions.push(TabAction::Split(doc));
         ui.close();
     }
+    if let TabKey::Document(id) = doc
+        && ui.button("Compare with Saved").clicked()
+    {
+        actions.push(TabAction::CompareWithSaved(id));
+        ui.close();
+    }
     if ui.button("Close").clicked() {
         actions.push(TabAction::Close(group, doc));
         ui.close();
@@ -213,6 +219,8 @@ enum TabAction {
     /// Run a command an extension adds to the tab menu, on that tab's
     /// document (NF-022).
     Command(String, TabKey),
+    /// Compare the tab's text with the file on disk.
+    CompareWithSaved(DocumentId),
 }
 
 /// What a view header or rail asks for.
@@ -1448,6 +1456,7 @@ impl AxiomApp {
             TabAction::Close(group, TabKey::History(id)) => self.close_history_tab(group, id),
             TabAction::Close(group, TabKey::Preview(doc)) => self.close_preview_tab(group, doc),
             TabAction::Pin(group, doc, pinned) => self.shell.groups.pin(group, &doc, pinned),
+            TabAction::CompareWithSaved(doc) => self.open_compare(doc),
             TabAction::Command(id, key) => {
                 let doc = match key {
                     TabKey::Document(doc) => Some(doc),

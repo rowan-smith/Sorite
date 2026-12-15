@@ -335,7 +335,7 @@ impl AxiomApp {
                 if ui.button("Allow").clicked() {
                     answer = Some(true);
                 }
-                if ui.button("Don't Allow").clicked() {
+                if components::safe_button(ui, "Don't Allow").clicked() {
                     answer = Some(false);
                 }
             },

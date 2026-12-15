@@ -34,3 +34,48 @@ fn a_save_conflict_waits_for_the_open_dialog() {
     assert!(h.state().waiting.is_empty());
     assert!(h.query_by_label("Reload (discard mine)").is_some());
 }
+
+/// Compare with Saved (palette and tab menu) shows the buffer next to the
+/// file on disk.
+#[test]
+fn compare_with_saved_shows_the_file_on_disk() {
+    let ws = Workspace::new().file("src/main.rs", "fn main() {}\n");
+    let mut h = ws.open_file("src/main.rs");
+    type_text(&mut h, "// mine\n");
+    frames(&mut h, 2);
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command("file.compareWithSaved", &ctx);
+    frames(&mut h, 3);
+    let Some(Dialog::Compare { disk, mine, .. }) = &h.state().dialog else {
+        panic!("the comparison opens");
+    };
+    assert_eq!(disk, "fn main() {}\n");
+    assert!(mine.contains("// mine"), "{mine:?}");
+    assert_ne!(disk, mine);
+}
+
+/// A confirmation answers Cancel by default: Enter on a fresh dialog
+/// takes the safe answer, here "Stay restricted".
+#[test]
+fn enter_on_a_fresh_confirmation_takes_the_safe_answer() {
+    let ws = Workspace::new().file("src/main.rs", "fn main() {}\n");
+    let mut h = ws.open();
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    h.state_mut().ide.set_workspace_trust(false).unwrap();
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command("workspace.trust", &ctx);
+    frames(&mut h, 3);
+    assert!(matches!(h.state().dialog, Some(Dialog::ConfirmTrust)));
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    frames(&mut h, 3);
+    assert!(h.state().dialog.is_none(), "Enter answered the dialog");
+    assert!(
+        !h.state()
+            .ide
+            .workspace()
+            .is_some_and(|w| w.trust().is_trusted()),
+        "and the answer was the safe one"
+    );
+}

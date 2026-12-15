@@ -1146,6 +1146,11 @@ impl AxiomApp {
             "vcs.nextConflict" => self.step_conflict(true),
             "vcs.previousConflict" => self.step_conflict(false),
             toolbar::SETTINGS => self.open_settings(None),
+            "file.compareWithSaved" => {
+                if let Some(doc) = self.active() {
+                    self.open_compare(doc);
+                }
+            }
             "view.selectTheme" => {
                 self.open_settings(Some(ide_workbench::model::settings::Category::Appearance))
             }
@@ -2474,7 +2479,7 @@ impl AxiomApp {
                             keep_open = false;
                             self.close_document(id, true);
                         }
-                        if ui.button("Cancel").clicked() {
+                        if crate::components::safe_button(ui, "Cancel").clicked() {
                             keep_open = false;
                         }
                     });
@@ -2508,7 +2513,7 @@ impl AxiomApp {
                             self.allow_close = true;
                             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                         }
-                        if ui.button("Cancel").clicked() {
+                        if crate::components::safe_button(ui, "Cancel").clicked() {
                             keep_open = false;
                         }
                     });
@@ -2547,7 +2552,7 @@ impl AxiomApp {
                         if ui.button("Save As…").clicked() {
                             action = Some(ConflictAction::SaveAs);
                         }
-                        if ui.button("Cancel").clicked() {
+                        if crate::components::safe_button(ui, "Cancel").clicked() {
                             keep_open = false;
                         }
                     });
@@ -2607,7 +2612,7 @@ impl AxiomApp {
                                 self.notify(Notice::Error(err));
                             }
                         }
-                        if ui.button("Stay restricted").clicked() {
+                        if crate::components::safe_button(ui, "Stay restricted").clicked() {
                             keep_open = false;
                         }
                     });
@@ -2648,7 +2653,7 @@ impl AxiomApp {
                     self.labels.show(ui, &message, ui.visuals().text_color());
                     ui.horizontal(|ui| {
                         // Cancel first: the default.
-                        let cancel = ui.button("Cancel");
+                        let cancel = crate::components::safe_button(ui, "Cancel");
                         if cancel.clicked() {
                             keep_open = false;
                         }
@@ -2695,7 +2700,7 @@ impl AxiomApp {
                                 self.notify(Notice::Error(err.to_string()));
                             }
                         }
-                        if ui.button("Cancel").clicked() {
+                        if crate::components::safe_button(ui, "Cancel").clicked() {
                             keep_open = false;
                         }
                     });
@@ -3288,7 +3293,7 @@ impl AxiomApp {
                     ));
                     ui.horizontal(|ui| {
                         // Cancel first: the default (focused) choice.
-                        let cancel = ui.button("Cancel");
+                        let cancel = crate::components::safe_button(ui, "Cancel");
                         if ui.memory(|m| m.focused().is_none()) {
                             cancel.request_focus();
                         }
@@ -3321,7 +3326,7 @@ impl AxiomApp {
                     }
                     ui.horizontal(|ui| {
                         delete = ui.button("Delete").clicked();
-                        if ui.button("Cancel").clicked() {
+                        if crate::components::safe_button(ui, "Cancel").clicked() {
                             keep_open = false;
                         }
                     });
@@ -3357,7 +3362,7 @@ impl AxiomApp {
                             }
                         });
                     }
-                    if ui.button("Later").clicked() {
+                    if crate::components::safe_button(ui, "Later").clicked() {
                         keep_open = false;
                     }
                 });

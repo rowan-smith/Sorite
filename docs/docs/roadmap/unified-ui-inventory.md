@@ -10,7 +10,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 **Native state:** *working* means the native application reaches it from the model or the core; *partial* means it is reached but drawn by the egui application's own older view or only part of it is there; *missing* means the native application has no entry point yet. Every registered command is also reached from the command palette, which becomes Search Everywhere's actions (UI-005).
 
-Totals: 209 working, 12 partial, 23 missing.
+Totals: 210 working, 11 partial, 23 missing.
 
 ## Commands
 
@@ -87,7 +87,7 @@ Totals: 209 working, 12 partial, 23 missing.
 | Exit | `app.exit` | toolbar | none (native shell only) | working | Application menu | UI-005 |
 | Restart Sorite | `app.restart` | toolbar | none (native shell only) | working | Application menu | UI-005 |
 | Close Editor | `file.close` | palette, application menu, key | palette, main menu, tab menu, key | working | Application menu (toolbar); editor tab menu | UI-005 |
-| Compare with Saved | `file.compareWithSaved` | external-change prompt only (Compare) | page command (palette) | partial | Editor tab menu; Search Everywhere actions | NF-024 |
+| Compare with Saved | `file.compareWithSaved` | palette, editor tab menu, external-change prompt (Compare) | page command (palette) | working | Editor tab menu; Search Everywhere actions | NF-024 |
 | Delete File… | `file.delete` | palette, application menu, Project tool window menu | palette, main menu, Explorer menu | working | Project tool window: context menu; application menu | UI-007 |
 | New File | `file.new` | palette, application menu, key, Project tool window menu | palette, main menu, Explorer menu, key | working | Application menu (toolbar) | UI-005 |
 | Open Folder… | `file.openFolder` | palette, application menu, key | palette, main menu, key | working | Application menu (toolbar) | UI-005 |

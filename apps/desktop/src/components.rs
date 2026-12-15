@@ -639,6 +639,19 @@ pub fn notification(
     out
 }
 
+/// The safe answer of a confirmation (Cancel, Stay restricted, Later):
+/// it takes the keyboard focus while nothing in the dialog has it, so
+/// Enter or Space answers it, as the WebView host's native dialogs
+/// default to Cancel (NF-024). Tabbing to another answer keeps focus
+/// there.
+pub fn safe_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
+    let r = ui.button(text);
+    if ui.ctx().memory(|m| m.focused().is_none()) {
+        r.request_focus();
+    }
+    r
+}
+
 /// What a dialog's frame reports.
 pub struct DialogResponse<R> {
     pub inner: R,

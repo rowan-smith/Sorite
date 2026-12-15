@@ -464,11 +464,11 @@
    "note": ""
   },
   "file.compareWithSaved": {
-   "native": "partial",
-   "native_entry": "external-change prompt only (Compare)",
+   "native": "working",
+   "native_entry": "palette, editor tab menu, external-change prompt (Compare)",
    "place": "Editor tab menu; Search Everywhere actions",
    "package": "NF-024",
-   "note": ""
+   "note": "Compares the buffer with the file on disk (NF-024)"
   },
   "file.delete": {
    "native": "working",
