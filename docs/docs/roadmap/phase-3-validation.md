@@ -2367,7 +2367,7 @@ Run [49358985162](https://github.com/rowan-smith/Sorite/actions/runs/49358985162
 
 ## 029 — Package management, version browsing and vulnerability information
 
-**Result:** done in the core and the six language modules, for every ecosystem the package names, with the capabilities each tool has; the ones it lacks are refused with the reason. The actions on the Dependencies nodes and in the dependency tool window (U7), and the review of changes in the editor workspace, are drawn by the native workbench, as the unified-UI amendment says; the WebView workbench is not extended. Design: [Package operations](../architecture/package-operations.md); proposed [ADR 0086](../adr/0086-package-operations.md).
+**Result:** done in the core and the six language modules, for every ecosystem the package names, with the capabilities each tool has; the ones it lacks are refused with the reason. The actions on the Dependencies nodes and in the dependency tool window (U7), and the review of changes in the editor workspace, are drawn by the native workbench, as the unified-UI amendment says; the WebView workbench is not extended. Design: [Package operations](../architecture/package-operations.md); [ADR 0086](../adr/0086-package-operations.md), accepted with amendments on 2026-12-15 ([below](#029-amendments)).
 
 **Commits:** `2791663` (contract 3.6 and core), `695fa18` (Cargo), `bd58723` (npm, pnpm, Yarn; real slices and CI step), `aba2eec` (uv, Poetry, requirements files), `695d3ee` (NuGet; `--no-restore` for listing), `9ba0296` (Maven, Gradle), `6de628e` (Conan, vcpkg), `e5064b0` (commands), `7eae3b2` (notifications), then the close-out (this change: docs, ADR, ledger).
 
@@ -2389,21 +2389,56 @@ Run [49358985162](https://github.com/rowan-smith/Sorite/actions/runs/49358985162
 | Preview, manifest change | `a_change_runs_in_a_copy_and_comes_back_for_review`, `a_file_changed_after_the_preview_is_not_overwritten`; every real slice checks the proposal's files and that the project is unchanged |
 | Failed mutation | `a_failed_change_leaves_the_project_alone`; real Cargo and npm adds of packages that do not exist |
 | Cancel | synthetic slow step, from the API, the command and the notification |
-| Audit unavailable vs finding | `queries_answer_and_an_audit_that_cannot_run_is_not_clean`; real: Cargo (no lockfile, broken manifest) and npm (no lockfile) and NuGet (before a restore) are unavailable; RustSec, npm, pnpm, Yarn 1, uv, pip-audit and NuGet report real advisories |
+| Audit unavailable vs finding | `queries_answer_and_an_audit_that_cannot_run_is_not_clean`; real: npm (no lockfile) and NuGet (before a restore) are unavailable, Cargo with a broken manifest failed; RustSec, npm, pnpm, Yarn 1, uv, pip-audit and NuGet report real advisories (outcomes as amended [below](#029-amendments)) |
 | Notifications, commands | `runs_report_through_notifications_and_cancel_from_them`, `commands_plan_for_each_project_and_cancel_runs`; command and access-class fixtures |
 | Per-ecosystem parsing and planning | unit tests in each module's `packages.rs` (Rust 4, JavaScript 6, Python 5, .NET 2, Java 4, C and C++ 3) over handwritten samples in each tool's shape |
 
-`packages_real` (opt-in, public registries): Cargo changes and queries, Cargo audit, npm, pnpm, Yarn 1, uv, Poetry, requirements files with pip-audit, NuGet, Maven, Gradle (project discovery and edit only; no tool runs), Conan, vcpkg. No personal credentials are used; the Conan audit that needs one is refused.
+`packages_real` (opt-in, public registries): Cargo changes and queries, Cargo audit, npm, pnpm, Yarn 1, uv, Poetry, requirements files with pip-audit, NuGet, Maven, Gradle, Conan, vcpkg. No personal credentials are used.
+
+What the real slices run, so that discovery and edit tests are not read as package-manager coverage:
+
+| Ecosystem | Package manager runs in the real slice | Covered only by discovery, text edits or unit tests |
+|---|---|---|
+| Maven | `mvn` for the outdated report (Versions plugin) and the restore (`dependency:resolve`) | adding, updating and removing (text edits of the pom, no Maven run); Dependency-Check audits (unit tests) |
+| Gradle | **none**: the slice discovers the project and checks a text edit of the build script | every Gradle operation that would run Gradle; Dependency-Check audits (unit tests) |
+| Yarn 2+ | **none anywhere**: not installed | all of it (unit tests over Yarn's documented output) |
+| vcpkg | CI only (`vcpkg add port`, search, install) | |
 
 Local runs: every `packages_real` slice passed except vcpkg, with cargo-audit 0.23.0, npm 10.9.9, pnpm 10.28.0, Yarn 1.22.22, uv 0.11.32, Poetry 2.4.3, pip-audit 2.10.1, .NET SDK 10.0.115, Maven 3.9.11, Gradle 8.14.3 and Conan 2.32.0. The vcpkg slice **was not run locally** (vcpkg cannot be run here); it runs in CI. Yarn 2+ was **not run anywhere**: its commands and output shapes follow Yarn's documentation and are covered by unit tests only. `ide-core` lib, `packages`, `dependencies`, `commands`, `access`, `capabilities`, `subsystems` and `notifications` pass; the session host builds; clippy and `cargo fmt` are clean.
 
 ### Limits
 
-- **Missing capabilities, refused with reasons:** versions for Cargo and vcpkg; outdated for Yarn 2+, Gradle and vcpkg; audits for Poetry, Maven, Gradle, Conan and vcpkg; search for Python, Maven and Gradle; restore for Gradle; edits of `conanfile.py`; updates of vcpkg ports.
-- **Previews that install or restore:** Yarn 1 installs into the copy with scripts off; `dotnet package update` restores in the copy and asks for code consent. ADR 0086 asks the owner about both kinds of open gap.
+- **Missing capabilities, refused with reasons:** versions for Cargo and vcpkg; outdated for Yarn 2+, Gradle and vcpkg; audits for Poetry and vcpkg (Maven, Gradle and Conan audits came with the amendments); search for Python, Maven and Gradle; restore for Gradle; edits of `conanfile.py`; updates of vcpkg ports.
+- **Previews that install or restore:** Yarn 1 installs into the copy with scripts off; `dotnet package update` restores in the copy and asks for code consent (approved by the owner, see below).
 - **Text edits** do not update lockfiles (`gradle.lockfile`, `conan.lock`); the plan names the stale file.
 - `uv audit` is a preview command in uv 0.11 and gives no severities; pip-audit audits only pinned lines; NuGet reports severity and link but no title or fixed version.
 - **Unified UI:** the actions, dialogs and review are for the native workbench; the core gives `plan_package_operation`, `run_package_operation`, `package_plans`, `discard_package_plan`, `package_runs`, `cancel_package_operation` and the commands above.
+
+### Owner amendments (2026-12-15) {#029-amendments}
+
+Rowan approved ADR 0086 with six amendments. The first four are done here; 030 and the checkpoint follow.
+
+**Commits:** `b2fd31a` (configured audits, four outcomes, contract 3.7), `f4f2b6a` (dependency change summaries, the not-a-sandbox wording), then this records change.
+
+1. **Configured audits.** Conan audits with `conan audit scan` when a token is set up in Conan (`--severity-level 100.0` so a critical finding is listed, not raised); Maven with `org.owasp:dependency-check-maven:check` (`aggregate` for multi-module builds) when the root pom declares the plugin, asking for the JSON report on the command line into the host's folder; Gradle with `dependencyCheckAnalyze` (`dependencyCheckAggregate` with included projects) when the root script applies `org.owasp.dependencycheck` and already asks for a JSON report in the default folder. A pom or script that fixes other formats or another report folder is refused, not overridden. Nothing is installed; no build file is edited; no token is read or passed.
+2. **Four outcomes.** Contract 3.7 adds `AuditReport::unchecked` (incomplete), `PackagePlan::unavailable` markers (tool output that means "not set up here") and `PackagePlan::project_output` (a report the tool writes in the project; one left by an earlier run is not read as this run's answer). The core adds `PackageRunState::Unavailable`, `AuditStatus` and `PackageRun::audit_status`, and a missing program is unavailable. Notifications say "Incomplete: ..." and "Unavailable: ..." as warnings. The blanket rewrite of every audit error to "unavailable" is gone: a broken manifest is now a failure. Runs keep their redacted commands, so a report's source and the command that produced it stay together.
+3. **NuGet restore-based previews and dependency changes.** Every proposed change carries a `ChangeSummary`: the provider's graph of the project's dependency files and of the copy's, with packages added, removed and moved, direct or transitive, versions where a lockfile pins them, and the manifests and lockfiles touched. Its lines join the proposal's evidence.
+4. **Not a sandbox.** Every change plan carries `COPY_IS_NOT_A_SANDBOX`, every proposal's explanation says it, and the design page has a warning.
+5. **Contract version.** 029 documented contract 3.6 but left the version constant at 3.5; it is now 3.7.
+
+| Requirement | Evidence |
+|---|---|
+| Four audit outcomes | `queries_answer_and_an_audit_that_cannot_run_is_not_clean` (successful, incomplete, failed, unavailable by a token marker and by a missing program; commands kept) |
+| A stale report is not an answer | `an_answer_written_into_the_project_is_read_only_when_this_run_wrote_it` |
+| Conan audit | unit test over the scan result as Conan's audit API documents it (finding, not-scanned package as unchecked, `conan_error` as failed); real slice: without a token the audit is **unavailable**, using Conan 2.32.0's own message |
+| Dependency-Check | unit tests: declared only in a comment is not configured; multi-module uses `aggregate`; fixed HTML-only formats are refused; Gradle needs the plugin and a JSON format; the report's fields as its JSON template names them, with analysis exceptions as unchecked |
+| Prerequisites named | real: npm without a lockfile, NuGet before a restore are **unavailable** with what to do |
+| Dependency change summary | `a_change_runs_in_a_copy_and_comes_back_for_review` (direct and transitive, files, evidence lines); real: `cargo add ryu` (direct, locked version), `nuget_updates_without_a_version_restore_in_the_copy_and_show_resolved_changes` (`dotnet package update` with `packages.lock.json`: the plan declares code, the project is unchanged, Newtonsoft.Json 12.0.1 moves to a resolved newer version) |
+| Wording | the same test checks the note on change plans and its absence on queries |
+
+Local runs: all 14 `packages_real` slices passed except vcpkg (skipped, not installed here), with the tools listed above. `ide-core` `packages` (10), `commands`, `access`, `notifications`, `dependencies`, the language modules' tests, `ide-languages` provider tests and `ide-extensions` metadata pass; clippy `-D warnings` and `cargo fmt` are clean; the session host builds.
+
+**Not verified with real tools:** a Conan scan with a token (needs a personal token; Sorite has none and asks for none), and any Dependency-Check run (needs the plugin and its NVD data; the first download can exceed the 10-minute command limit). Both parsers follow the tools' documented formats; they are recorded as unit-test coverage only.
 
 ### Extended CI {#029-ci}
 
