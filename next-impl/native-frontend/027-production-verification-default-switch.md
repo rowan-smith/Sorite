@@ -89,3 +89,13 @@ The pending verification table; the hardware kit; the manual protocols; docs/doc
 ## Amendment 2026-12-11: unified UI integration
 
 Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. Production verification covers the unified UI on physical hardware: the U20 measures, and the U21 list (keyboard, focus, names, contrast, scaling, modal focus, small displays) with real assistive technology. Unverified items are never reported as verified.
+
+## Amendment 2026-12-15: checkpoint C conditions (owner)
+
+The owner approved checkpoint C with conditions, so this package is prepared but does not start without the owner's go-ahead.
+
+- **Plan.** Follow [/docs/docs/testing/production-verification.md](../../docs/docs/testing/production-verification.md): what each pending row needs, what is missing (physical machines, a GPU, testers with screen readers and input methods, external timing tools off X11), and the order of the steps.
+- **Popups and accessibility.** Popups inside the window, off-screen accessibility rectangles and long lines in large documents were deferred until real screen-reader results (PV-5). They are not accepted permanently: reassess each one with the PV-5 results, before the switch is proposed.
+- **Missing hardware or testers** are documented as pending rows, never replaced by claims from CI or virtual machines.
+- **Both frontends are kept** (NF-028 amendment). The switch changes the default only. The WebView workbench stays maintained, built and tested.
+- **No default switch** without the owner's separate, explicit approval, quoted in the ledger.
