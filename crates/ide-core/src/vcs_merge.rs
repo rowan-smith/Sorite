@@ -443,7 +443,9 @@ impl Ide {
                         first + 1
                     ));
                 }
-                Some(diff::bytes_token(text.as_bytes()))
+                // What the save wrote (line endings and BOM as on disk),
+                // not the editor's LF text.
+                Some(diff::bytes_token(&d.text.to_bytes()))
             }
             None => None,
         };
