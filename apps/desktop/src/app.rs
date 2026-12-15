@@ -470,7 +470,7 @@ impl AxiomApp {
                     self.open_file(&file);
                 }
                 if !self.ide.recoverable().is_empty() {
-                    self.dialog = Some(Dialog::Recovery);
+                    self.offer_dialog(Dialog::Recovery);
                 }
             }
             Err(err) => self.notify(Notice::Error(err.to_string())),
@@ -2062,13 +2062,12 @@ impl AxiomApp {
             return;
         };
         if !workspace.trust().is_trusted() {
-            let mut trust = false;
-            egui::Frame::new().fill(style::banner(ui.ctx())).inner_margin(style::margin(ui.ctx())).show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label("Restricted mode: files are editable, but language servers and other tools that can run code from this folder are off.");
-                    trust = ui.button("Trust this folder").clicked();
-                });
-            });
+            let trust = crate::components::banner(
+                ui,
+                "Restricted mode: files are editable, but language servers and other tools that can run code from this folder are off.",
+                &["Trust this folder"],
+            )
+            .is_some();
             if trust {
                 self.dialog = Some(Dialog::ConfirmTrust);
             }
@@ -2098,39 +2097,31 @@ impl AxiomApp {
             if let Some(doc) = self.ide.document(active)
                 && doc.disk_state != DiskState::InSync
             {
-                let mut reload = false;
-                let mut keep = false;
-                let mut compare = false;
-                let mut save_as = false;
-                egui::Frame::new()
-                    .fill(style::banner(ui.ctx()))
-                    .inner_margin(style::margin(ui.ctx()))
-                    .show(ui, |ui| {
-                        ui.horizontal_wrapped(|ui| match doc.disk_state {
-                            DiskState::ModifiedOnDisk => {
-                                ui.label("This file changed on disk and you have unsaved changes.");
-                                compare = ui.button("Compare").clicked();
-                                reload = ui.button("Reload from disk…").clicked();
-                                keep = ui.button("Keep mine").clicked();
-                                save_as = ui.button("Save As…").clicked();
-                            }
-                            DiskState::DeletedOnDisk => {
-                                ui.label("This file was deleted on disk. Saving will recreate it.");
-                                keep = ui.button("Dismiss").clicked();
-                            }
-                            DiskState::ReplacedOnDisk => {
-                                ui.label(
-                                    "This path is now a link, folder or special file. Saving there is refused.",
-                                );
-                                save_as = ui.button("Save As…").clicked();
-                            }
-                            DiskState::Inaccessible => {
-                                ui.label("This file can no longer be read. Your buffer is kept.");
-                                save_as = ui.button("Save As…").clicked();
-                            }
-                            DiskState::InSync => {}
-                        });
-                    });
+                // The banner's text and actions per disk state.
+                let (text, actions): (&str, &[&str]) = match doc.disk_state {
+                    DiskState::ModifiedOnDisk => (
+                        "This file changed on disk and you have unsaved changes.",
+                        &["Compare", "Reload from disk…", "Keep mine", "Save As…"],
+                    ),
+                    DiskState::DeletedOnDisk => (
+                        "This file was deleted on disk. Saving will recreate it.",
+                        &["Dismiss"],
+                    ),
+                    DiskState::ReplacedOnDisk => (
+                        "This path is now a link, folder or special file. Saving there is refused.",
+                        &["Save As…"],
+                    ),
+                    DiskState::Inaccessible => (
+                        "This file can no longer be read. Your buffer is kept.",
+                        &["Save As…"],
+                    ),
+                    DiskState::InSync => ("", &[]),
+                };
+                let chosen = crate::components::banner(ui, text, actions).map(|i| actions[i]);
+                let reload = chosen == Some("Reload from disk…");
+                let keep = matches!(chosen, Some("Keep mine" | "Dismiss"));
+                let compare = chosen == Some("Compare");
+                let save_as = chosen == Some("Save As…");
                 if reload {
                     self.dialog = Some(Dialog::ConfirmReload(active));
                 }

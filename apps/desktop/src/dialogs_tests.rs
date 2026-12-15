@@ -79,3 +79,67 @@ fn enter_on_a_fresh_confirmation_takes_the_safe_answer() {
         "and the answer was the safe one"
     );
 }
+
+/// A file changed on disk under unsaved changes: the banner offers
+/// Reload, which asks first (Enter keeps the buffer), then reloads.
+#[test]
+fn an_external_change_is_shown_and_reloading_asks_first() {
+    use ide_core::documents::DiskState;
+    let ws = Workspace::new().file("src/main.rs", "fn main() {}\n");
+    let mut h = ws.open_file("src/main.rs");
+    type_text(&mut h, "// mine\n");
+    frames(&mut h, 2);
+    std::fs::write(ws.path("src/main.rs"), "fn other() {}\n").unwrap();
+    h.state_mut().ide.check_external_changes_async();
+    wait_until(&mut h, "the change to be seen", |app| {
+        app.active()
+            .and_then(|d| app.ide.document(d))
+            .is_some_and(|d| d.disk_state == DiskState::ModifiedOnDisk)
+    });
+    frames(&mut h, 2);
+    assert!(
+        h.query_by_label("This file changed on disk and you have unsaved changes.")
+            .is_some()
+    );
+    h.get_by_label("Reload from disk…").click();
+    frames(&mut h, 3);
+    assert!(matches!(h.state().dialog, Some(Dialog::ConfirmReload(_))));
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    frames(&mut h, 3);
+    let text = |h: &egui_kittest::Harness<'static, super::super::AxiomApp>| {
+        let app = h.state();
+        app.active()
+            .and_then(|d| app.ide.document(d))
+            .map(|d| d.text.text())
+            .unwrap_or_default()
+    };
+    assert!(h.state().dialog.is_none());
+    assert!(text(&h).contains("// mine"), "Cancel kept the buffer");
+    h.get_by_label("Reload from disk…").click();
+    frames(&mut h, 3);
+    h.get_by_label("Reload and discard mine").click();
+    frames(&mut h, 3);
+    assert_eq!(text(&h), "fn other() {}\n");
+}
+
+/// Closing a tab with unsaved changes asks; Enter keeps it open.
+#[test]
+fn closing_an_unsaved_tab_asks_and_cancel_keeps_it() {
+    let ws = Workspace::new().file("src/main.rs", "fn main() {}\n");
+    let mut h = ws.open_file("src/main.rs");
+    type_text(&mut h, "// mine\n");
+    frames(&mut h, 2);
+    press(&mut h, Modifiers::COMMAND, Key::W);
+    frames(&mut h, 3);
+    assert!(matches!(h.state().dialog, Some(Dialog::ConfirmClose(_))));
+    assert!(h.query_by_label("Discard changes").is_some());
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    frames(&mut h, 3);
+    assert!(h.state().dialog.is_none());
+    assert!(h.state().active().is_some(), "the tab stays open");
+    press(&mut h, Modifiers::COMMAND, Key::W);
+    frames(&mut h, 3);
+    h.get_by_label("Discard changes").click();
+    frames(&mut h, 3);
+    assert!(h.state().active().is_none(), "discarded and closed");
+}

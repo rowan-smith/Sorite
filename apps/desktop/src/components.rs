@@ -639,6 +639,29 @@ pub fn notification(
     out
 }
 
+/// A banner above the editor: a message and its actions, on the banner
+/// fill; the message is an alert for assistive technology. Returns the index of
+/// the action chosen.
+pub fn banner(ui: &mut egui::Ui, text: &str, actions: &[&str]) -> Option<usize> {
+    let mut chosen = None;
+    egui::Frame::new()
+        .fill(style::banner(ui.ctx()))
+        .inner_margin(style::margin(ui.ctx()))
+        .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                // The message is the alert; its actions follow it.
+                let message = ui.label(text);
+                message.widget_info(|| WidgetInfo::labeled(Role::Alert, true, text));
+                for (i, a) in actions.iter().enumerate() {
+                    if ui.button(*a).clicked() {
+                        chosen = Some(i);
+                    }
+                }
+            });
+        });
+    chosen
+}
+
 /// The safe answer of a confirmation (Cancel, Stay restricted, Later):
 /// it takes the keyboard focus while nothing in the dialog has it, so
 /// Enter or Space answers it, as the WebView host's native dialogs
