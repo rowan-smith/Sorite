@@ -88,6 +88,14 @@
         "sample_when_hidden": {"type": "boolean", "description": "Keep sampling processes while the Resources view is hidden. Off by default: a hidden monitor takes no samples."}
       }
     },
+    "startup": {
+      "type": "object",
+      "description": "What opens when Sorite starts without a folder named on the command line (`[startup]`).",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {"type": "string", "enum": ["welcome", "reopenLast", "restoreSession"], "default": "welcome", "description": "`welcome` shows the welcome page; `reopenLast` opens the most recent project; `restoreSession` also reopens its editor tabs. A folder named on the command line always wins. Running tasks, debug sessions, terminals and agents are never restored."}
+      }
+    },
     "history": {"type": "object", "description": "Local history bounds and exclusions (`[history]`)."},
     "language": {
       "type": "object",

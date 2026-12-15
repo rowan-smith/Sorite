@@ -646,3 +646,92 @@ impl Ide {
         })
     }
 }
+
+/// What opens when Sorite starts without a folder named on the command
+/// line (`startup.mode`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StartupMode {
+    /// The welcome page.
+    #[default]
+    Welcome,
+    /// The most recently opened project.
+    ReopenLast,
+    /// The most recently opened project and its editor tabs.
+    RestoreSession,
+}
+
+/// `[startup]` settings.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct StartupSettings {
+    pub mode: StartupMode,
+}
+
+/// What a frontend opens at startup. Only places and editor tabs:
+/// running tasks, debug sessions, terminals and agents are never
+/// restored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StartupPlan {
+    /// Show the welcome page; `note` says why a project was not reopened.
+    Welcome { note: Option<String> },
+    /// Open `path` (a folder, or a workspace file when `kind` says so),
+    /// then the files in `tabs`, focusing `active`.
+    Open {
+        path: PathBuf,
+        kind: RecentKind,
+        tabs: Vec<PathBuf>,
+        active: Option<PathBuf>,
+    },
+}
+
+impl Ide {
+    /// What to open at startup. A folder or workspace file named on the
+    /// command line (`explicit`) always wins; otherwise `startup.mode`
+    /// decides. A last project that is gone falls back to the welcome
+    /// page with a note; restored tabs are only files that still exist.
+    pub fn startup_plan(&self, explicit: Option<&Path>) -> StartupPlan {
+        if let Some(path) = explicit {
+            let kind = if path.is_file() {
+                RecentKind::Workspace
+            } else {
+                RecentKind::Folder
+            };
+            return StartupPlan::Open {
+                path: path.to_path_buf(),
+                kind,
+                tabs: Vec::new(),
+                active: None,
+            };
+        }
+        let mode = self.settings.startup.mode;
+        if mode == StartupMode::Welcome {
+            return StartupPlan::Welcome { note: None };
+        }
+        let Some(last) = self.recent.entries.iter().max_by_key(|e| e.opened) else {
+            return StartupPlan::Welcome { note: None };
+        };
+        if availability(last) != Availability::Available {
+            return StartupPlan::Welcome {
+                note: Some(format!(
+                    "{} was not reopened: {} is no longer there",
+                    last.name,
+                    last.path.display()
+                )),
+            };
+        }
+        let (tabs, active) = if mode == StartupMode::RestoreSession {
+            let tabs: Vec<PathBuf> = last.tabs.iter().filter(|t| t.is_file()).cloned().collect();
+            let active = last.active_tab.clone().filter(|a| tabs.contains(a));
+            (tabs, active)
+        } else {
+            (Vec::new(), None)
+        };
+        StartupPlan::Open {
+            path: last.path.clone(),
+            kind: last.kind,
+            tabs,
+            active,
+        }
+    }
+}

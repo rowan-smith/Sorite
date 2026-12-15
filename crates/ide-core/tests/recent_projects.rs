@@ -7,7 +7,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use ide_core::config::{ConfigPaths, WorkbenchState};
-use ide_core::recent_projects::{Availability, MAX_RECENT, project_id};
+use ide_core::recent_projects::{Availability, MAX_RECENT, RecentKind, StartupPlan, project_id};
+use ide_core::settings_catalogue::SettingScope;
 use ide_core::{Ide, IdeOptions};
 
 struct Fixture {
@@ -245,4 +246,84 @@ fn listing_on_the_welcome_page_starts_no_services() {
     assert_eq!(ide.recent_projects().len(), 1);
     assert!(ide.roots().is_empty(), "nothing opened");
     assert_eq!(ide.services_spawned(), 0);
+}
+
+#[test]
+fn startup_follows_the_setting_and_an_explicit_folder_always_wins() {
+    let f = Fixture::new();
+    let (a, b) = (f.project("alpha"), f.project("beta"));
+    fs::write(a.join("main.rs"), "fn main() {}\n").unwrap();
+    {
+        let mut ide = f.ide();
+        ide.open_workspace(&a).unwrap();
+        ide.remember_recent_tabs(
+            &project_id(&a),
+            &[a.join("main.rs"), a.join("README.md")],
+            Some(&a.join("main.rs")),
+        )
+        .unwrap();
+    }
+    let mut ide = f.ide();
+    assert_eq!(ide.startup_plan(None), StartupPlan::Welcome { note: None });
+    assert_eq!(
+        ide.startup_plan(Some(&b)),
+        StartupPlan::Open {
+            path: b.clone(),
+            kind: RecentKind::Folder,
+            tabs: vec![],
+            active: None
+        }
+    );
+
+    ide.set_setting(
+        "startup.mode",
+        &SettingScope::Application,
+        "reopenLast".into(),
+    )
+    .unwrap();
+    assert!(
+        ide.set_setting(
+            "startup.mode",
+            &SettingScope::Application,
+            "everything".into()
+        )
+        .is_err()
+    );
+    let mut ide = f.ide();
+    assert_eq!(
+        ide.startup_plan(None),
+        StartupPlan::Open {
+            path: a.clone(),
+            kind: RecentKind::Folder,
+            tabs: vec![],
+            active: None
+        }
+    );
+
+    ide.set_setting(
+        "startup.mode",
+        &SettingScope::Application,
+        "restoreSession".into(),
+    )
+    .unwrap();
+    // A tab whose file is gone is not restored.
+    fs::remove_file(a.join("README.md")).unwrap();
+    let ide = f.ide();
+    assert_eq!(
+        ide.startup_plan(None),
+        StartupPlan::Open {
+            path: a.clone(),
+            kind: RecentKind::Folder,
+            tabs: vec![a.join("main.rs")],
+            active: Some(a.join("main.rs")),
+        }
+    );
+    assert_eq!(ide.services_spawned(), 0, "planning starts nothing");
+
+    // The last project is gone: the welcome page, saying why.
+    fs::remove_dir_all(&a).unwrap();
+    match f.ide().startup_plan(None) {
+        StartupPlan::Welcome { note: Some(note) } => assert!(note.contains("alpha"), "{note}"),
+        other => panic!("{other:?}"),
+    }
 }

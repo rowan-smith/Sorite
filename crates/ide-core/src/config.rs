@@ -667,6 +667,8 @@ pub struct Settings {
     pub tests: crate::test_explorer::TestSettings,
     /// The resource monitor (`[resources]`).
     pub resources: crate::resource_monitor::ResourceSettings,
+    /// What opens when Sorite starts without a folder named (`[startup]`).
+    pub startup: crate::recent_projects::StartupSettings,
     /// Icon packs, colour theme, icon size, high contrast and overrides
     /// (`[appearance]`, ADR 0065).
     pub appearance: crate::appearance::AppearanceSettings,
@@ -924,6 +926,7 @@ impl Default for Settings {
             native: NativeSettings::default(),
             tests: crate::test_explorer::TestSettings::default(),
             resources: crate::resource_monitor::ResourceSettings::default(),
+            startup: crate::recent_projects::StartupSettings::default(),
             appearance: Default::default(),
             extensions: BTreeMap::new(),
         }
