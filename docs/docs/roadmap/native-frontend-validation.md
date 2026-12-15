@@ -2558,6 +2558,107 @@ Both runs are on 9bbb3c6, the commit with the NF-002 fix. Status when this repor
 
 No job had failed. The final conclusions and the dev-build artifact names are recorded here when the runs finish; until then this checkpoint does not claim them. The last fully green run with all 8 dev builds is [49449166630](https://github.com/rowan-smith/Sorite/actions/runs/49449166630) on 213a966, which predates the NF-002 fix.
 
+## NF-026 conditions: work before NF-027 {#nf-026-conditions}
+
+The owner approved checkpoint C on 2026-12-15 with seven conditions to meet before NF-027. This section records each one. Commits: `b2dcaa1` to `045fb48` on the native branch, with Phase 3 merges `3a8dc7f`, `80bb119` and `0ff6869`.
+
+| Condition | State | Where |
+|---|---|---|
+| 1. Text failures, native views for Phase 3 026 to 029, Run window | Done | Below; screenshots in the project files (`p026-tests-*`, `p028-deps-*`, `p030-resources-*`, `p031-profiler-*`) |
+| 2. Performance regressions | Causes found; cheap ones fixed; the rest recorded for Phase 4H | [Condition 2](#nf-026-perf) |
+| 3. Popups and accessibility deferred to PV-5 | Recorded as not permanent; reassessed before the switch | [Production verification](../testing/production-verification.md) |
+| 4. S-4 and S-5 | Assessed: no new process boundary | [Condition 4](#nf-026-s4-s5) |
+| 5. Keep both frontends | NF-028, the migration specification, architecture and WebView pages updated | `91cd446` |
+| 6. Prepare NF-027 | Verification plan, missing hardware and testers listed | `15bd934`, [production verification](../testing/production-verification.md) |
+| 7. Report | This section | |
+
+### Condition 1: text, views and the Run window
+
+**Generated-text failures.** The checkpoint listed eight failing seeds; on the checkpoint's own code ten failed (1969 and 1999 as well). All ten pass now, on this container's fonts and on the CI font set (`b2dcaa1`, `aea29f7`, `57d280a`). The causes were in the bidi border and stand-in logic of `ide-editor-view` (scripts carried across a piece border, empty embeddings, a number after a bracket pair, override neutrals, a piece ending in spaces) and one in Parley (a caret at a wrapped row's end was placed on the neighbouring row; `Laid::caret` now keeps it on its own character's row). Every seed stays as a test: `the_seeds_open_at_checkpoint_c_stay_fixed`, plus seven minimised tests named after their cause. No input class was excluded and no assertion was weakened.
+
+:::warning Wider search finds four more
+Running 5000 seeds instead of the checkpoint's 2000 finds four more wrapped-text differences (seeds 2883, 3811, 3846, 4467: one glyph lands at a different x). They are new findings, not regressions, and are still open. Command: `SORITE_TEXT_SEEDS=5000 cargo test --release -p ide-editor-view --test text_correctness any_split`.
+:::
+
+**Native views for Phase 3 026 to 031.** All use the core's models only; no logic is duplicated from the WebView.
+
+| Window | Commit | What it shows | Test |
+|---|---|---|---|
+| Tests (left bar) | `be40c63`, `a906d4d` | Test tree by project, suite status rolled up from children, runs, rerun failed, continuous testing, run with coverage and the per-file coverage summary | `test_explorer_tests.rs` |
+| Dependencies (right bar) | `4a76cf7`, `ac4feb7` | Dependency graph per project, resolve, outdated, audit, restore, search, add, update and remove as plans that run only after review and consent | `dependencies_tests.rs` |
+| Resources (View menu) | `51e8cc6`, `7c131b7`, `045fb48` | Each platform's own memory measures; *unavailable* rather than zero | `resources_tests.rs` |
+| Profiler (bottom panel tab) | `48f2ec1`, `ac4feb7` | Captures, hotspots, flame graph, compare, benchmarks | `profiler_tests.rs` |
+
+Still missing natively: coverage import and compare (they need file pickers) and editor coverage marks. The parity inventory lists them.
+
+**Run window.** The problem and test lists are shared tree rows with keyboard navigation and accessible names, and the task editor uses the shared dialog and fields (`3c4b48a`). The inventory entries `tasks`, `TasksPanel` and `TaskEditor` are now working. The rows in earlier sections that say these use toolkit labels describe checkpoint C as it was.
+
+**Parity inventory.** 245 working, 4 partial, 3 missing, from 214, 7 and 23 at checkpoint C ([inventory](./unified-ui-inventory.md)).
+
+### Condition 2: performance {#nf-026-perf}
+
+**How the causes were found.** Callgrind on the release build, the `tabs` workload (209 frames), against the UI-001 baseline built the same way. The app's own frame (`AxiomApp::ui`) cost 3.45 G instructions against 2.29 G for the baseline. The added cost, by function:
+
+| Cause | Instructions over the run | State |
+|---|---|---|
+| Fold markers: `can_fold` re-read indentation of every visible line, every frame | 252 M | Fixed: remembered until the text or tab width changes |
+| Indentation guides: the same reads again | 146 M | Fixed: shares the remembered indentation |
+| File icons: every tab and Explorer row classified its path each frame (a symlink system call and pattern matching) | 255 M | Fixed: remembered per path until settings, files, appearance or extensions change |
+| Computed decorations (rainbow brackets and indents, Phase 3 EM-006): the core rescans the visible block each frame | 200 M | Recorded for Phase 4H: a cross-frame cache needs a decoration generation from the core (an NF-R to Phase 3); it is inside the ADR 0073 budget |
+| Tab strips and Explorer rows drawing more (icons, change marks, contributed items) | about 250 M | Recorded for Phase 4H |
+| Editor paint and line lengths (more decoration layers) | about 800 M | Recorded for Phase 4H |
+
+After the fixes (`c518d4e`), the same run costs 2.86 G instructions (−17 %; the baseline is 2.29 G).
+
+**Before and after, same session.** Release builds of `045fb48` without the caches (before), with them (after), and the UI-001 baseline, three runs each, interleaved; medians of the step medians. The same virtual machine as the checkpoint (4 vCPU, Xvfb, llvmpipe). Advisory only.
+
+| Step | Before | After | UI-001 baseline |
+|---|---|---|---|
+| `tabs` switch, p50 | 10.7 ms | 10.2 ms | 8.5 ms |
+| `scroll` page, p50 | 11.3 ms | 11.1 ms | 9.8 ms |
+| `open50` per open, p50 | 20.7 ms | 20.2 ms | 18.8 ms |
+| `large` (10 MB) open | 90.8 ms | 76.5 ms | 81.4 ms |
+| `large` typing, p50 | 12.2 ms | 12.2 ms | 11.7 ms |
+
+Reading them: the instruction count fell by a sixth, but wall-clock steps moved by less than the run-to-run spread, because software rendering dominates each frame on this machine. Opening and typing in a large file are within the spread of the baseline. `tabs`, `scroll` and `open50` remain 1.3 to 1.7 ms above the baseline; their causes are the recorded rows above. The `scroll` runs overlapped a build for part of the time. Not re-measured here: idle CPU and frame gaps, and the typing frame (see the checkpoint's table).
+
+**For Phase 4H.** Reproduce with `valgrind --tool=callgrind target/perf/release/axiom --perf-workload tabs <workspace>` and compare `AxiomApp::ui` inclusive cost against the UI-001 baseline built the same way. No renderer or framework change is proposed.
+
+### Condition 4: S-4 and S-5 {#nf-026-s4-s5}
+
+**Recommendation: keep the text stack in the main process (no new process boundary), and accept both as residual risks with the mitigations below.** The evidence does not show a reachable memory-safety path from untrusted text that a separate process would contain better than the language does.
+
+**What untrusted text reaches.** File contents, file names, language-server and tool messages, and AI output reach the text stack only as Unicode text. Font bytes never come from a workspace: fonts are the system's or the binary's. Each stage gets the following input, and has the following amount of `unsafe` (a count of the keyword in each crate's source, not a review):
+
+| Stage | Crate | Input from untrusted text | `unsafe` |
+|---|---|---|---|
+| Bidi, line breaking, graphemes | `unicode-bidi` 0.3.18, `icu_segmenter` 2.4, `unicode-segmentation` | The text | 1 (a `repr(transparent)` slice cast); 2 (length-checked loops in the LSTM word breaker); 0 |
+| Shaping | `harfrust` 0.15, `parley` 0.14 | The text, font chosen by script | Forbidden; 0 |
+| Font tables | `skrifa` 0.49, `read-fonts` 0.46 | Glyph ids from shaping | Forbidden |
+| Editor glyph rasteriser | `swash` 0.2.11 (scale and render only) | Glyph ids and size | 54, all in its font-table parser: bounds-checked readers, with unchecked reads at offsets taken from the font's own tables. Its `text` module (the other unchecked conversions) is not called. |
+| Toolkit glyphs (labels, menus) | `epaint` 0.38 (`skrifa`, `harfrust`, `vello_cpu`) | The text | 0, 0, 0; `fearless_simd` (112) takes geometry, not text |
+| Font enumeration and loading | `fontique` 0.13, `memmap2` | None: system font files | 66, 79 (S-5) |
+
+So text drives only safe Rust. The `unsafe` in the stack reads font files, and those come from the system. A glyph id outside a font's range is handled by the checked readers. What text can do is cost time and memory. Those costs are bounded: the editor lays out a line longer than 4 KiB in pieces of about 2 KiB (a joined run keeps up to 16 KiB and a cluster up to 64 KiB together), labels are cut to a bound, and the generated-text, label and drop fuzz tests run in CI (extended: 120 s each).
+
+**What a process boundary would cost.** Shaping is on the typing path: every changed line is shaped before the frame. A separate shaping process would put a round trip, plus copies of glyph runs and atlas images, into each keystroke. It would also add a process to the tree's memory, against the 150 MiB objective. A WebView's text is shaped in its sandboxed web process only because the web engine is built that way. The checkpoint C measurements show that the native workbench's lower memory and latency come largely from not doing that.
+
+**Residual risk.** A logic bug in `swash`'s parser, triggered by a system font with an unusual table and a glyph id that text selects, stays possible. It is not reachable with a workspace's font, because there is none. Severity: low to medium. A memory-safety bug would need a crafted system font, and installing one already requires the user's rights.
+
+**S-5, memory-mapped fonts.** `fontique` maps the font files it loads. Truncating a mapped file in place would raise SIGBUS in the workbench. The files are in system directories (writable only by an administrator) or the user's own font directories (writable only by processes with the user's rights, which can already end the workbench). Package managers replace fonts by writing a new file and renaming it, so the old mapping keeps its file. Severity: low. Recommendation: accept, as for most native applications.
+
+**Follow-ups, no new work needed now.** Keep the generated-text and label fuzz tests in the extended tier. Re-run this count whenever `swash`, `fontique` or `parley` is upgraded (the dependency review in NF-025's register). Revisit the process boundary only if a reachable memory-safety defect in the text stack is found.
+
+### CI
+
+| Run | Commit | Result |
+|---|---|---|
+| [49480119389](https://github.com/rowan-smith/Sorite/actions/runs/49480119389) | `2dd651a`, extended | Failed: the new minimised text tests on all three systems (fonts; fixed in `57d280a`), a settings test and a frame limit under load on Linux |
+| [49486575155](https://github.com/rowan-smith/Sorite/actions/runs/49486575155) | `57d280a`, extended | Failed: workbench view tests, rustfmt (`7b8eeaf`), session-host lock and schema (Phase 3 `fbb615a`), Windows resources test (`7c131b7`); real toolchains: runner shutdown |
+| [49494208215](https://github.com/rowan-smith/Sorite/actions/runs/49494208215) | `7c131b7`, extended | Failed: the parity inventory lacked Phase 3's profiler commands (`c518d4e`), Windows resources total with no supervised process (`045fb48`); real toolchains: runner shutdown |
+
+Results for `045fb48` and later are recorded when the runs finish.
+
 ## Test inventory
 
 The WebView frontend's tests at the NF-001 commit, by group, with the package that ports each one. Counts are generated (see the full list at the end of the [parity list](#parity-list)). Rule 10 of the specification applies: a test is ported, replaced by a native test of the same behaviour, or its removal is justified here.
