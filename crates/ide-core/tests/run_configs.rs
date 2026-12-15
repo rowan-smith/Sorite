@@ -3,9 +3,11 @@
 
 use std::fs;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ide_core::config::ConfigPaths;
+use ide_core::credentials::{CredentialChoice, MemoryStore};
 use ide_core::invalidations::Invalidation;
 use ide_core::runconfig::{EnvEntry, RunConfiguration, RunKind, Scope, Severity};
 use ide_core::{Ide, IdeOptions};
@@ -42,6 +44,9 @@ struct Fixture {
     _dir: tempfile::TempDir,
     root: PathBuf,
     config: PathBuf,
+    /// The credential store sessions of this fixture share (the
+    /// operating system's store stands in for it across sessions).
+    store: Arc<MemoryStore>,
 }
 
 fn fixture(shared: Option<&str>) -> Fixture {
@@ -56,12 +61,19 @@ fn fixture(shared: Option<&str>) -> Fixture {
         _dir: dir,
         root,
         config: base.join("config"),
+        store: Arc::new(MemoryStore::default()),
     }
 }
 
 fn open(f: &Fixture) -> Ide {
-    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(&f.config)));
+    let mut options = IdeOptions::new(ConfigPaths::at(&f.config));
+    options.credentials = CredentialChoice::Store(f.store.clone());
+    let mut ide = Ide::new(options);
     ide.open_workspace(&f.root).unwrap();
+    ide.open_credentials();
+    wait_until(&mut ide, "credentials", |ide| {
+        ide.credential_status().loaded
+    });
     ide
 }
 
@@ -137,19 +149,17 @@ fn shared_and_private_configurations_combine_and_persist_across_sessions() {
         (Scope::Shared, "Frontend")
     );
 
-    // The secret value is only in the owner-only secrets file.
+    // The secret value is only in the credential store: not in either
+    // configuration file nor the names file.
     let shared = fs::read_to_string(f.root.join(".sorite/run.toml")).unwrap();
     let private = fs::read_to_string(f.config.join("run-configurations.toml")).unwrap();
+    let names = fs::read_to_string(f.config.join("credentials.toml")).unwrap();
     assert!(!shared.contains("hunter2") && !private.contains("hunter2"));
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = fs::metadata(f.config.join("run-secrets.toml"))
-            .unwrap()
-            .permissions()
-            .mode();
-        assert_eq!(mode & 0o077, 0, "secrets readable by the owner only");
-    }
+    assert!(
+        names.contains("run/db") && !names.contains("hunter2"),
+        "{names}"
+    );
+    assert!(!f.config.join("run-secrets.toml").exists());
 }
 
 #[test]
@@ -773,64 +783,24 @@ fn a_component_that_never_becomes_ready_fails_after_its_timeout_and_is_stopped()
     );
 }
 
-/// Let other users read `path` (Unix mode 0644; Windows an entry for Everyone).
-fn widen_access(path: &std::path::Path) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o644)).unwrap();
-    }
-    #[cfg(windows)]
-    {
-        let status = std::process::Command::new("icacls")
-            .arg(path)
-            .args(["/grant", "*S-1-1-0:R"])
-            .stdout(std::process::Stdio::null())
-            .status()
-            .unwrap();
-        assert!(status.success());
-    }
-}
-
 #[test]
-fn the_secrets_file_is_private_and_is_made_private_again_when_it_was_not() {
-    let f = fixture(None);
+fn an_old_secrets_file_moves_into_the_credential_store_once() {
+    let f = fixture(Some(SHARED));
+    fs::create_dir_all(&f.config).unwrap();
+    let legacy = ConfigPaths::at(&f.config).run_secrets();
+    fs::write(&legacy, "[secret]\ndb = \"hunter22\"\napi = \"k3y\"\n").unwrap();
     let mut ide = open(&f);
-    ide.set_run_secret("db", Some("hunter22".into())).unwrap();
-    let path = ConfigPaths::at(&f.config).run_secrets();
-    assert!(
-        ide_private_file::is_owner_only(&ide_private_file::open_existing(&path).unwrap()).unwrap()
-    );
-    // Writing again replaces the file; the new one is private too.
-    ide.set_run_secret("api", Some("k3y".into())).unwrap();
-    assert!(
-        ide_private_file::is_owner_only(&ide_private_file::open_existing(&path).unwrap()).unwrap()
-    );
-    drop(ide);
-    widen_access(&path);
-    assert!(
-        !ide_private_file::is_owner_only(&ide_private_file::open_existing(&path).unwrap()).unwrap()
-    );
-    let ide = open(&f);
-    assert!(
-        ide_private_file::is_owner_only(&ide_private_file::open_existing(&path).unwrap()).unwrap(),
-        "made private on load"
-    );
-    let issues = ide.run_configuration_file_issues();
-    assert!(
-        issues
-            .iter()
-            .any(|(p, i)| *p == path && i.severity == Severity::Warning),
-        "{issues:?}"
-    );
+    assert!(!legacy.exists(), "deleted once every value is stored");
     assert_eq!(ide.run_secret_names(), ["api", "db"]);
-    // Already private: loading again reports nothing.
+    assert!(ide.run_configuration("api").unwrap().runnable());
+    assert_eq!(ide.credential_status().problem, None);
+    // The values are in the store under this profile, not in any file.
+    let names = fs::read_to_string(f.config.join("credentials.toml")).unwrap();
+    assert!(!names.contains("hunter22"), "{names}");
+    ide.set_run_secret("db", None).unwrap();
+    assert_eq!(ide.run_secret_names(), ["api"]);
+    assert!(!ide.run_configuration("api").unwrap().runnable());
     drop(ide);
     let ide = open(&f);
-    assert!(
-        !ide.run_configuration_file_issues()
-            .iter()
-            .any(|(p, _)| *p == path),
-        "no warning for a private file"
-    );
+    assert_eq!(ide.run_secret_names(), ["api"], "the removal was kept");
 }

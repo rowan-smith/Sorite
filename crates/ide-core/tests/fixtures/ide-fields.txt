@@ -126,3 +126,6 @@ agent_scans
 # Subsystem: compiled artifact inspection, its provider registry, open
 # artifacts, read-only virtual documents and cache (Phase 3 021).
 artifacts
+# Subsystem: the shared credential service, the operating system store
+# behind a worker thread with deadlines (Phase 3 036)
+credentials

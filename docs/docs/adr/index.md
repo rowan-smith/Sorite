@@ -100,6 +100,7 @@ Since the Phase 3 013E checkpoint (2026-12-10) every ADR listed here is accepted
 | [0088](./0088-profiling.md) | Profiles through each ecosystem's profiler, read and kept privately by the core | Accepted 2026-12-15 |
 | [0089](./0089-http-client-documentation.md) | An HTTP client that sends only what the person asks, and a documentation viewer that runs nothing | Accepted 2026-12-15 (final after two reviews) |
 | [0090](./0090-welcome-recent-projects-templates.md) | Recent projects shared by windows, file-only project templates, and context menus from the command registry | Accepted with amendments 2026-12-15 |
+| [0091](./0091-credential-store.md) | One credential service over the operating system's store | Proposed 2026-12-15 |
 
 ## Template
 

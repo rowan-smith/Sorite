@@ -55,6 +55,7 @@ module.exports = {
         'architecture/profiling',
         'architecture/http-client-documentation',
         'architecture/welcome-and-projects',
+        'architecture/credentials',
         'architecture/lazy-loading',
         'architecture/profiles',
         'architecture/extensions',

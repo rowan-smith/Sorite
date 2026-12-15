@@ -175,7 +175,7 @@ fn a_second_registrant_is_admitted_and_an_unsafe_scaffold_writes_nothing() {
 
 // ---- Tool-based templates (035 amendment) -----------------------------------
 
-use ide_core::project_templates::{GeneratorPreview, GeneratorRunId, GeneratorState};
+use ide_core::project_templates::{GeneratorRunId, GeneratorState};
 use ide_languages::project_templates::{ToolTemplate, ToolTemplates};
 
 fn wait_generator(ide: &mut Ide, id: GeneratorRunId) -> GeneratorState {
@@ -364,7 +364,7 @@ fn a_generator_is_cancellable_and_a_project_with_links_is_refused() {
             Arc::new(&UNIX_TOOLS),
         ))
     );
-    let preview: GeneratorPreview = ide
+    let preview: ide_core::project_templates::GeneratorPreview = ide
         .preview_project_generator("test.tools/unix#slow", "demo", &parent)
         .unwrap();
     let id = ide.run_project_generator(&preview).unwrap();

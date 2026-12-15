@@ -14,7 +14,7 @@ No exception can be granted in the application, `ide-core`, language services, t
 
 | Id | Exception | Module | Platforms | Category | Status |
 |---|---|---|---|---|---|
-| E-01 | Owner-only access list for the run secrets file | `crates/ide-private-file/src/lib.rs`, module `imp::sys` (Windows) | Windows | Security | **Approved** 2026-12-11, temporary |
+| E-01 | Owner-only access list for the run secrets file | none (was `crates/ide-private-file`, deleted) | Windows | Security | **Retired** 2026-12-15 (036) |
 | E-02 | Suspended start before job assignment | `crates/ide-sys/src/windows/job.rs` (proposed) | Windows | Correctness | **Approved in principle** 2026-12-11 |
 | E-03 | Handle-based save publication | `crates/ide-sys/src/windows/fs.rs` (proposed) | Windows | Correctness (data integrity) | Candidate, conditional, **unapproved** |
 | E-04 | Session ownership through `pre_exec` + `setsid` | none | Unix | Correctness | Candidate, **unapproved** |
@@ -24,6 +24,8 @@ No exception can be granted in the application, `ide-core`, language services, t
 The reasoning for each is in the [limitations review](../roadmap/unsafe-exception-review.md). Statuses are defined in ADR 0064 section 9.
 
 ### E-01: owner-only access list (`ide-private-file`)
+
+**Retired 2026-12-15 (Phase 3 036).** Secrets now live in the operating system's credential store ([ADR 0091](../adr/0091-credential-store.md)): Windows Credential Manager through `ide-credentials`, which has no `unsafe` (the platform calls are in the reviewed `keyring` store crates). Without Credential Manager, Windows refuses to save a secret, with the reason; there is no file fallback on Windows. `crates/ide-private-file` is deleted; its Unix helpers (`O_NOFOLLOW` open, `fchmod`, `0600` create) moved into the core's file module without `unsafe`, for the visible Unix-only fallback file. The record below is kept as history.
 
 - **Why.** On Windows a file inherits its folder's access list, which outside the profile often lets every user read it. The run secrets file (ADR 0063) needs a protected list with one entry for the current user, and checking it needs the same calls. No safe API exists in `std` or the tree.
 - **Approved operations:** `GetCurrentProcess`, `OpenProcessToken`, `CloseHandle`, `GetTokenInformation(TokenUser)`, `IsValidSid`, `SetEntriesInAclW`, `SetSecurityInfo`, `GetSecurityInfo`, `GetSecurityDescriptorControl`, `GetAclInformation`, `GetAce`, `EqualSid`, `LocalFree`, and reads of `TOKEN_USER`, the ACE header and `ACCESS_ALLOWED_ACE` fields through pointers those calls returned. Since UP-003 (2026-12-11) the access list is set and read **through the open file** (`SetSecurityInfo`/`GetSecurityInfo` on a handle opened with `WRITE_DAC`/`READ_CONTROL`); the path-based `SetNamedSecurityInfoW`/`GetNamedSecurityInfoW` are removed and no longer approved.

@@ -2607,7 +2607,7 @@ Local results (Linux VM): `cargo test -p ide-profiling` 11 passed; `-p ide-core 
 
 ## 032 — .NET and JVM profiling
 
-**Result:** done for CPU profiles. Java programs are profiled with Java Flight Recorder and .NET programs with `dotnet-trace`. Each captures, reads into the shared model, and opens its hot methods at their source lines. Memory, allocation, GC, thread and counter profiles are not built (P2); no view claims them. Design: [Profiling](../architecture/profiling.md); contract 3.9 is an addendum to [ADR 0088](../adr/0088-profiling.md#addendum-conversion-and-frame-locations-phase-3-032-and-033-proposed), proposed.
+**Result:** done for CPU profiles. Java programs are profiled with Java Flight Recorder and .NET programs with `dotnet-trace`. Each captures, reads into the shared model, and opens its hot methods at their source lines. Memory, allocation, GC, thread and counter profiles are not built (P2); no view claims them. Design: [Profiling](../architecture/profiling.md); contract 3.9 is an addendum to [ADR 0088](../adr/0088-profiling.md#addendum-conversion-and-frame-locations-phase-3-032-and-033-accepted-2026-12-15), proposed.
 
 **Commits:** `57dd6b4` (Flight Recorder reader, every speedscope thread), `b53fcb5` (contract 3.9), `08c0e80` (Java), `1775385` (.NET), this close-out.
 
@@ -2657,7 +2657,7 @@ Local runs (Linux VM): `profiling_real` 6 of 6 passed twice (Node 22, OpenJDK 25
 
 ## 033 — Rust, C/C++, Python and JS/TS profiling
 
-**Result:** done for CPU profiles. Python is profiled with py-spy, TypeScript runs under Node's profiler through type stripping, and Rust, C and C++ are profiled with Linux perf. Each opens its hot function at its source line. Memory, heap and thread profiles were assessed and are not built (P2). Design: [Profiling](../architecture/profiling.md); contract 3.10 extends the proposed [ADR 0088 addendum](../adr/0088-profiling.md#addendum-conversion-and-frame-locations-phase-3-032-and-033-proposed).
+**Result:** done for CPU profiles. Python is profiled with py-spy, TypeScript runs under Node's profiler through type stripping, and Rust, C and C++ are profiled with Linux perf. Each opens its hot function at its source line. Memory, heap and thread profiles were assessed and are not built (P2). Design: [Profiling](../architecture/profiling.md); contract 3.10 extends the proposed [ADR 0088 addendum](../adr/0088-profiling.md#addendum-conversion-and-frame-locations-phase-3-032-and-033-accepted-2026-12-15).
 
 **Commits:** `10e6b84` (Python), `560aa0b` (TypeScript), `831ffef` (perf for Rust and C/C++, contract 3.10), this close-out.
 
@@ -2787,7 +2787,11 @@ Approved with amendments; continue to 036. ADR 0088's addenda (contracts 3.9 and
 
 ### 035 amendments {#035-amendments}
 
-In progress.
+- **Recent-projects lock (`78fc3b1`).** The lock file holds a token (process, time, counter); a window removes the lock only while it still holds that token, and checks it before saving. Stale-lock recovery renames the stale lock aside, re-checks content and age there, and puts back a lock moved by mistake with `hard_link` (which never replaces a file), so an active writer cannot lose its lock to another window. Tests `lock_tests` (2) and `recent_projects` (9).
+- **Capability-aware perf (`2c7dfec`).** `profiling_real` probes `perf record --event cpu-clock -- sleep 0.05`; when it fails the perf slices print `perf: environment unavailable: <reason>` and write it to `SORITE_UNAVAILABLE_REPORT`, which the CI step shows as a warning and in the job summary. `PERF_CAPABLE_REQUIRED=1` (for a capable runner) turns that into a failure. Checked locally with real perf (pass), a refusing fake perf (unavailable, reported) and the fake with the requirement (fails). Parser, provider, permission, cancellation and unsupported-environment tests are unchanged and mandatory. Open: a capable Linux runner for the required real path before final acceptance.
+- **Tool templates (`aa5447c`).** Contract `sorite.project.templates` 1.1 (`TemplateKind::Tool`, `GeneratorPlan`, structured arguments, bounds); providers `cargo-new` (Rust: `--vcs none --offline`, `CARGO_NET_OFFLINE`) and `dotnet-new` (.NET: `--no-restore --no-update-check`, telemetry off). `Ide::preview_project_generator` shows command, folder and destination; `run_project_generator(&preview)` is the consent, re-derived and compared. Runs through the supervised tool runner in a staging folder (120 s, 16 KiB output, cancel), checks the result (2,000 entries, 64 MiB, no links) and renames it in only if the destination is still free. No trust is granted and no service starts. `Invalidation::ProjectGenerators` (1.16). Tests `project_templates` (6, and the real `dotnet new` test, which CI runs with `TEMPLATES_REAL_REQUIRED`).
+- **ADR 0089 reviews (`70dcd15`, `772f26d`).** Masking covers encoded forms of secrets of 6 characters or more (percent-encoding in both cases and form `+`, JSON escapes, Base64 and URL-safe Base64 at all three alignments), at most 16 forms per secret; the history keeps at most 48 MiB in total besides its count limits.
+- **CI split (`cd25006`).** The real-toolchain job runs as 11 legs (from the native frontend thread), with the perf report step and the generator step.
 
 ### CI for 032 to 035 {#032-035-ci}
 
@@ -2807,4 +2811,16 @@ Extended runs on this branch from 032 on. Earlier runs on `c53f180`, `706647b` a
 - The native welcome page, project selector, recent-projects menu, context menus and status bar actions (native frontend thread; core API ready).
 - Terminal ANSI styles, selection and links, IME, screen reader, DPI and keyboard evidence are native frontend work and its PV verification protocols.
 - Window placement, panel sizes and rails stay in `workbench.toml` with last-writer-wins between windows.
-- Tool-based templates (`cargo new`, `dotnet new`) need a decision (they run code). Document encodings are shown, not converted.
+- Document encodings are shown, not converted. (Tool-based templates were approved and built in the [035 amendments](#035-amendments).)
+
+## 036: AI expansion and credentials {#036}
+
+In progress.
+
+### Credential store {#036-credentials}
+
+- One core service, `credentials` ([ADR 0091](../adr/0091-credential-store.md), proposed; [design](../architecture/credentials.md)): Windows Credential Manager, the macOS Keychain and the Secret Service through `keyring-core` 1 and its store crates in the new crate `ide-credentials` (no `unsafe`). A worker thread does every store call with a 20 s deadline per change; refusals and timeouts undo the change and say why; late answers are ignored. Nothing starts until a secret is needed.
+- Unix without a store: the private `0600` file, shown in `Ide::credential_status`. Windows without Credential Manager: saving is refused with the reason, no fallback.
+- Run configuration secrets moved to the service (`run/<name>`); `run-secrets.toml` is migrated once and deleted when every value is stored.
+- **E-01 retired:** `crates/ide-private-file` deleted; register and `unsafe-exceptions.toml` say Retired.
+- Tests: `credentials` unit tests (5: stalled store and deadline, late answer, refusal undone, profiles apart, unavailable refusal and no values printed, Unix fallback private and links refused); `run_configs` (15, including migration); `run_configs_providers` (10); `foundations` (no thread until needed); `ide-credentials` `system_store` (real store; Windows and macOS required, Linux without a Secret Service reports environment unavailable, as here: no session bus).

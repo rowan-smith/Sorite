@@ -95,7 +95,12 @@ fn wait(ide: &mut Ide, what: &str, limit: Duration, mut done: impl FnMut(&Ide) -
 }
 
 fn ide(f: &Fixture) -> Ide {
-    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(&f.config)));
+    let mut options = IdeOptions::new(ConfigPaths::at(&f.config));
+    // Tests never write to the person's own credential store.
+    options.credentials = ide_core::credentials::CredentialChoice::Store(std::sync::Arc::new(
+        ide_core::credentials::MemoryStore::default(),
+    ));
+    let mut ide = Ide::new(options);
     ide.open_workspace(&f.root).unwrap();
     ide.set_workspace_trust(true).unwrap();
     ide.request_projects().unwrap();
