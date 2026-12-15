@@ -63,6 +63,7 @@ fn menu_name(m: &MenuLocation) -> &'static str {
         MenuLocation::ExplorerContext => "Explorer menu",
         MenuLocation::TabContext => "tab menu",
         MenuLocation::Toolbar => "toolbar",
+        MenuLocation::RecentProjectContext => "recent project menu",
     }
 }
 

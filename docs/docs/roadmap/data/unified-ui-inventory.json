@@ -1400,6 +1400,265 @@
    "place": "Right dock: Documentation tool window",
    "package": "Phase 3 034 (native view to follow)",
    "note": "Phase 3 034 frontend command; the native Documentation tool window is not built yet"
+  },
+  "app.newWindow": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Menus by the core registry (context menus, Welcome, status bar)",
+   "package": "Phase 3 035 (native wiring to follow)",
+   "note": "Phase 3 035 frontend command, after checkpoint C; the native shell does not run it by this id yet (some have native equivalents under their own entries)"
+  },
+  "app.showWelcome": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Menus by the core registry (context menus, Welcome, status bar)",
+   "package": "Phase 3 035 (native wiring to follow)",
+   "note": "Phase 3 035 frontend command, after checkpoint C; the native shell does not run it by this id yet (some have native equivalents under their own entries)"
+  },
+  "editor.changeIndentation": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Menus by the core registry (context menus, Welcome, status bar)",
+   "package": "Phase 3 035 (native wiring to follow)",
+   "note": "Phase 3 035 frontend command, after checkpoint C; the native shell does not run it by this id yet (some have native equivalents under their own entries)"
+  },
+  "editor.changeLanguage": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Menus by the core registry (context menus, Welcome, status bar)",
+   "package": "Phase 3 035 (native wiring to follow)",
+   "note": "Phase 3 035 frontend command, after checkpoint C; the native shell does not run it by this id yet (some have native equivalents under their own entries)"
+  },
+  "editor.changeLineEndings": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Menus by the core registry (context menus, Welcome, status bar)",
+   "package": "Phase 3 035 (native wiring to follow)",
+   "note": "Phase 3 035 frontend command, after checkpoint C; the native shell does not run it by this id yet (some have native equivalents under their own entries)"
+  },
+  "file.copyPath": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Menus by the core registry (context menus, Welcome, status bar)",
+   "package": "Phase 3 035 (native wiring to follow)",
+   "note": "Phase 3 035 frontend command, after checkpoint C; the native shell does not run it by this id yet (some have native equivalents under their own entries)"
+  },
+  "file.copyRelativePath": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Menus by the core registry (context menus, Welcome, status bar)",
+   "package": "Phase 3 035 (native wiring to follow)",
+   "note": "Phase 3 035 frontend command, after checkpoint C; the native shell does not run it by this id yet (some have native equivalents under their own entries)"
+  },
+  "file.duplicate": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Menus by the core registry (context menus, Welcome, status bar)",
+   "package": "Phase 3 035 (native wiring to follow)",
+   "note": "Phase 3 035 frontend command, after checkpoint C; the native shell does not run it by this id yet (some have native equivalents under their own entries)"
+  },
+  "file.newFolder": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Menus by the core registry (context menus, Welcome, status bar)",
+   "package": "Phase 3 035 (native wiring to follow)",
+   "note": "Phase 3 035 frontend command, after checkpoint C; the native shell does not run it by this id yet (some have native equivalents under their own entries)"
+  },
+  "file.openInTerminal": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Menus by the core registry (context menus, Welcome, status bar)",
+   "package": "Phase 3 035 (native wiring to follow)",
+   "note": "Phase 3 035 frontend command, after checkpoint C; the native shell does not run it by this id yet (some have native equivalents under their own entries)"
+  },
+  "file.revealInOs": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Menus by the core registry (context menus, Welcome, status bar)",
+   "package": "Phase 3 035 (native wiring to follow)",
+   "note": "Phase 3 035 frontend command, after checkpoint C; the native shell does not run it by this id yet (some have native equivalents under their own entries)"
+  },
+  "language.showStatus": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Menus by the core registry (context menus, Welcome, status bar)",
+   "package": "Phase 3 035 (native wiring to follow)",
+   "note": "Phase 3 035 frontend command, after checkpoint C; the native shell does not run it by this id yet (some have native equivalents under their own entries)"
+  },
+  "project.clone": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Menus by the core registry (context menus, Welcome, status bar)",
+   "package": "Phase 3 035 (native wiring to follow)",
+   "note": "Phase 3 035 frontend command, after checkpoint C; the native shell does not run it by this id yet (some have native equivalents under their own entries)"
+  },
+  "project.new": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Menus by the core registry (context menus, Welcome, status bar)",
+   "package": "Phase 3 035 (native wiring to follow)",
+   "note": "Phase 3 035 frontend command, after checkpoint C; the native shell does not run it by this id yet (some have native equivalents under their own entries)"
+  },
+  "project.openRecent": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Menus by the core registry (context menus, Welcome, status bar)",
+   "package": "Phase 3 035 (native wiring to follow)",
+   "note": "Phase 3 035 frontend command, after checkpoint C; the native shell does not run it by this id yet (some have native equivalents under their own entries)"
+  },
+  "recent.clear": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Menus by the core registry (context menus, Welcome, status bar)",
+   "package": "Phase 3 035 (native wiring to follow)",
+   "note": "Phase 3 035 frontend command, after checkpoint C; the native shell does not run it by this id yet (some have native equivalents under their own entries)"
+  },
+  "recent.copyPath": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Menus by the core registry (context menus, Welcome, status bar)",
+   "package": "Phase 3 035 (native wiring to follow)",
+   "note": "Phase 3 035 frontend command, after checkpoint C; the native shell does not run it by this id yet (some have native equivalents under their own entries)"
+  },
+  "recent.open": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Menus by the core registry (context menus, Welcome, status bar)",
+   "package": "Phase 3 035 (native wiring to follow)",
+   "note": "Phase 3 035 frontend command, after checkpoint C; the native shell does not run it by this id yet (some have native equivalents under their own entries)"
+  },
+  "recent.openInNewWindow": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Menus by the core registry (context menus, Welcome, status bar)",
+   "package": "Phase 3 035 (native wiring to follow)",
+   "note": "Phase 3 035 frontend command, after checkpoint C; the native shell does not run it by this id yet (some have native equivalents under their own entries)"
+  },
+  "recent.relocate": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Menus by the core registry (context menus, Welcome, status bar)",
+   "package": "Phase 3 035 (native wiring to follow)",
+   "note": "Phase 3 035 frontend command, after checkpoint C; the native shell does not run it by this id yet (some have native equivalents under their own entries)"
+  },
+  "recent.remove": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Menus by the core registry (context menus, Welcome, status bar)",
+   "package": "Phase 3 035 (native wiring to follow)",
+   "note": "Phase 3 035 frontend command, after checkpoint C; the native shell does not run it by this id yet (some have native equivalents under their own entries)"
+  },
+  "recent.reveal": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Menus by the core registry (context menus, Welcome, status bar)",
+   "package": "Phase 3 035 (native wiring to follow)",
+   "note": "Phase 3 035 frontend command, after checkpoint C; the native shell does not run it by this id yet (some have native equivalents under their own entries)"
+  },
+  "recent.setLabel": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Menus by the core registry (context menus, Welcome, status bar)",
+   "package": "Phase 3 035 (native wiring to follow)",
+   "note": "Phase 3 035 frontend command, after checkpoint C; the native shell does not run it by this id yet (some have native equivalents under their own entries)"
+  },
+  "recent.togglePin": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Menus by the core registry (context menus, Welcome, status bar)",
+   "package": "Phase 3 035 (native wiring to follow)",
+   "note": "Phase 3 035 frontend command, after checkpoint C; the native shell does not run it by this id yet (some have native equivalents under their own entries)"
+  },
+  "search.findInFolder": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Menus by the core registry (context menus, Welcome, status bar)",
+   "package": "Phase 3 035 (native wiring to follow)",
+   "note": "Phase 3 035 frontend command, after checkpoint C; the native shell does not run it by this id yet (some have native equivalents under their own entries)"
+  },
+  "settings.export": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Menus by the core registry (context menus, Welcome, status bar)",
+   "package": "Phase 3 035 (native wiring to follow)",
+   "note": "Phase 3 035 frontend command, after checkpoint C; the native shell does not run it by this id yet (some have native equivalents under their own entries)"
+  },
+  "settings.import": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Menus by the core registry (context menus, Welcome, status bar)",
+   "package": "Phase 3 035 (native wiring to follow)",
+   "note": "Phase 3 035 frontend command, after checkpoint C; the native shell does not run it by this id yet (some have native equivalents under their own entries)"
+  },
+  "tabs.closeAll": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Menus by the core registry (context menus, Welcome, status bar)",
+   "package": "Phase 3 035 (native wiring to follow)",
+   "note": "Phase 3 035 frontend command, after checkpoint C; the native shell does not run it by this id yet (some have native equivalents under their own entries)"
+  },
+  "tabs.closeOthers": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Menus by the core registry (context menus, Welcome, status bar)",
+   "package": "Phase 3 035 (native wiring to follow)",
+   "note": "Phase 3 035 frontend command, after checkpoint C; the native shell does not run it by this id yet (some have native equivalents under their own entries)"
+  },
+  "tabs.closeSaved": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Menus by the core registry (context menus, Welcome, status bar)",
+   "package": "Phase 3 035 (native wiring to follow)",
+   "note": "Phase 3 035 frontend command, after checkpoint C; the native shell does not run it by this id yet (some have native equivalents under their own entries)"
+  },
+  "tabs.closeToTheRight": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Menus by the core registry (context menus, Welcome, status bar)",
+   "package": "Phase 3 035 (native wiring to follow)",
+   "note": "Phase 3 035 frontend command, after checkpoint C; the native shell does not run it by this id yet (some have native equivalents under their own entries)"
+  },
+  "tabs.pin": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Menus by the core registry (context menus, Welcome, status bar)",
+   "package": "Phase 3 035 (native wiring to follow)",
+   "note": "Phase 3 035 frontend command, after checkpoint C; the native shell does not run it by this id yet (some have native equivalents under their own entries)"
+  },
+  "tabs.reopenClosed": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Menus by the core registry (context menus, Welcome, status bar)",
+   "package": "Phase 3 035 (native wiring to follow)",
+   "note": "Phase 3 035 frontend command, after checkpoint C; the native shell does not run it by this id yet (some have native equivalents under their own entries)"
+  },
+  "tabs.splitRight": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Menus by the core registry (context menus, Welcome, status bar)",
+   "package": "Phase 3 035 (native wiring to follow)",
+   "note": "Phase 3 035 frontend command, after checkpoint C; the native shell does not run it by this id yet (some have native equivalents under their own entries)"
+  },
+  "vcs.switchBranch": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Menus by the core registry (context menus, Welcome, status bar)",
+   "package": "Phase 3 035 (native wiring to follow)",
+   "note": "Phase 3 035 frontend command, after checkpoint C; the native shell does not run it by this id yet (some have native equivalents under their own entries)"
+  },
+  "view.showActivity": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Menus by the core registry (context menus, Welcome, status bar)",
+   "package": "Phase 3 035 (native wiring to follow)",
+   "note": "Phase 3 035 frontend command, after checkpoint C; the native shell does not run it by this id yet (some have native equivalents under their own entries)"
+  },
+  "workspace.showTrust": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Menus by the core registry (context menus, Welcome, status bar)",
+   "package": "Phase 3 035 (native wiring to follow)",
+   "note": "Phase 3 035 frontend command, after checkpoint C; the native shell does not run it by this id yet (some have native equivalents under their own entries)"
   }
  },
  "views": {
@@ -1839,6 +2098,41 @@
    "place": "Status bar, contextual (continuous testing on)",
    "package": "Phase 3 027 (native view to follow)",
    "note": "Phase 3 027 core item; drawn natively with the Tests tool window",
+   "native_entry": "none"
+  },
+  "sorite.status.activity": {
+   "native": "missing",
+   "place": "Status bar",
+   "package": "Phase 3 035 (native wiring to follow)",
+   "note": "Phase 3 035 status item, after checkpoint C",
+   "native_entry": "none"
+  },
+  "sorite.status.ai": {
+   "native": "missing",
+   "place": "Status bar",
+   "package": "Phase 3 035 (native wiring to follow)",
+   "note": "Phase 3 035 status item, after checkpoint C",
+   "native_entry": "none"
+  },
+  "sorite.status.encoding": {
+   "native": "missing",
+   "place": "Status bar",
+   "package": "Phase 3 035 (native wiring to follow)",
+   "note": "Phase 3 035 status item, after checkpoint C",
+   "native_entry": "none"
+  },
+  "sorite.status.eol": {
+   "native": "missing",
+   "place": "Status bar",
+   "package": "Phase 3 035 (native wiring to follow)",
+   "note": "Phase 3 035 status item, after checkpoint C",
+   "native_entry": "none"
+  },
+  "sorite.status.indent": {
+   "native": "missing",
+   "place": "Status bar",
+   "package": "Phase 3 035 (native wiring to follow)",
+   "note": "Phase 3 035 status item, after checkpoint C",
    "native_entry": "none"
   }
  },

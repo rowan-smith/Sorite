@@ -3187,8 +3187,18 @@ fn the_ai_window_is_named_works_from_the_keyboard_and_idles_while_hidden() {
 
     command(&mut h, ids::AI_CHAT);
     frames(&mut h, 3);
-    let built = h.state().ai.builds;
-    assert!(built > 0);
+    assert!(h.state().ai.builds > 0);
+    // Opening the window can still bring one change from the core (the
+    // provider's state, on a loaded runner a few frames late): let it
+    // settle, bounded, then nothing may rebuild it.
+    let mut built = h.state().ai.builds;
+    for _ in 0..12 {
+        frames(&mut h, 5);
+        if h.state().ai.builds == built {
+            break;
+        }
+        built = h.state().ai.builds;
+    }
     frames(&mut h, 5);
     assert_eq!(h.state().ai.builds, built, "nothing changed: not rebuilt");
     h.get_by_role_and_label(Role::Tab, "Chat");

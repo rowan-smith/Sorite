@@ -10,7 +10,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 **Native state:** *working* means the native application reaches it from the model or the core; *partial* means it is reached but drawn by the egui application's own older view or only part of it is there; *missing* means the native application has no entry point yet. Every registered command is also reached from the command palette, which becomes Search Everywhere's actions (UI-005).
 
-Totals: 245 working, 7 partial, 10 missing.
+Totals: 245 working, 7 partial, 52 missing.
 
 ## Commands
 
@@ -57,10 +57,10 @@ Totals: 245 working, 7 partial, 10 missing.
 
 | Command | Id | Native today | WebView today | State | Unified place | Package |
 |---|---|---|---|---|---|---|
-| Copy | `edit.copy` | palette, editor context menu, key | none (native shell only) | working | Editor: keys and context menu | NF-014 |
-| Cut | `edit.cut` | palette, editor context menu, key | none (native shell only) | working | Editor: keys and context menu | NF-014 |
+| Copy | `edit.copy` | palette, editor context menu, key | palette, main menu, editor menu | working | Editor: keys and context menu | NF-014 |
+| Cut | `edit.cut` | palette, editor context menu, key | palette, main menu, editor menu | working | Editor: keys and context menu | NF-014 |
 | Find | `edit.find` | palette, application menu, key | palette, main menu, key | working | Editor: keys and context menu | NF-013 |
-| Paste | `edit.paste` | palette, editor context menu, key | none (native shell only) | working | Editor: keys and context menu | NF-014 |
+| Paste | `edit.paste` | palette, editor context menu, key | palette, main menu, editor menu | working | Editor: keys and context menu | NF-014 |
 | Redo | `edit.redo` | palette, application menu, key | palette, main menu, key | working | Editor: keys and context menu | NF-013 |
 | Replace | `edit.replace` | palette, application menu, key | palette, main menu, key | working | Editor: keys and context menu | NF-013 |
 | Select All | `edit.selectAll` | palette, application menu, key | palette, main menu, key | working | Editor: keys and context menu | NF-013 |
@@ -88,14 +88,34 @@ Totals: 245 working, 7 partial, 10 missing.
 | Restart Sorite | `app.restart` | toolbar | none (native shell only) | working | Application menu | UI-005 |
 | Close Editor | `file.close` | palette, application menu, key | palette, main menu, tab menu, key | working | Application menu (toolbar); editor tab menu | UI-005 |
 | Compare with Saved | `file.compareWithSaved` | palette, editor tab menu, external-change prompt (Compare) | page command (palette) | working | Editor tab menu; Search Everywhere actions | NF-024 |
+| Copy Path | `file.copyPath` | none | palette, main menu, tab menu, Explorer menu | missing | Menus by the core registry (context menus, Welcome, status bar) | Phase 3 035 (native wiring to follow) |
+| Copy Relative Path | `file.copyRelativePath` | none | palette, main menu, tab menu, Explorer menu | missing | Menus by the core registry (context menus, Welcome, status bar) | Phase 3 035 (native wiring to follow) |
 | Delete File… | `file.delete` | palette, application menu, Project tool window menu | palette, main menu, Explorer menu | working | Project tool window: context menu; application menu | UI-007 |
+| Duplicate | `file.duplicate` | none | palette, main menu, Explorer menu | missing | Menus by the core registry (context menus, Welcome, status bar) | Phase 3 035 (native wiring to follow) |
 | New File | `file.new` | palette, application menu, key, Project tool window menu | palette, main menu, Explorer menu, key | working | Application menu (toolbar) | UI-005 |
+| New Folder… | `file.newFolder` | none | palette, main menu, Explorer menu | missing | Menus by the core registry (context menus, Welcome, status bar) | Phase 3 035 (native wiring to follow) |
 | Open Folder… | `file.openFolder` | palette, application menu, key | palette, main menu, key | working | Application menu (toolbar) | UI-005 |
+| Open in Terminal | `file.openInTerminal` | none | palette, main menu, Explorer menu | missing | Menus by the core registry (context menus, Welcome, status bar) | Phase 3 035 (native wiring to follow) |
 | Recover Unsaved Changes… | `file.recover` | palette, application menu | palette, main menu | working | Application menu (toolbar) | UI-005 |
 | Rename File… | `file.rename` | palette, application menu, Project tool window menu | palette, main menu, Explorer menu | working | Project tool window: context menu; application menu | UI-007 |
+| Reveal in File Manager | `file.revealInOs` | none | palette, main menu, tab menu, Explorer menu | missing | Menus by the core registry (context menus, Welcome, status bar) | Phase 3 035 (native wiring to follow) |
 | Save | `file.save` | palette, application menu, key | palette, main menu, tab menu, toolbar, key | working | Application menu (toolbar); editor tab menu | UI-005 |
 | Save All | `file.saveAll` | palette, application menu, key | palette, main menu, key | working | Application menu (toolbar) | UI-005 |
 | Save As… | `file.saveAs` | palette, application menu, key | palette, main menu, key | working | Application menu (toolbar) | UI-005 |
+| Clone Repository… | `project.clone` | none | palette, main menu | missing | Menus by the core registry (context menus, Welcome, status bar) | Phase 3 035 (native wiring to follow) |
+| New Project… | `project.new` | none | palette, main menu | missing | Menus by the core registry (context menus, Welcome, status bar) | Phase 3 035 (native wiring to follow) |
+| Open Recent… | `project.openRecent` | none | palette, main menu | missing | Menus by the core registry (context menus, Welcome, status bar) | Phase 3 035 (native wiring to follow) |
+| Clear Recent Projects | `recent.clear` | none | palette, main menu, recent project menu | missing | Menus by the core registry (context menus, Welcome, status bar) | Phase 3 035 (native wiring to follow) |
+| Copy Path | `recent.copyPath` | none | recent project menu | missing | Menus by the core registry (context menus, Welcome, status bar) | Phase 3 035 (native wiring to follow) |
+| Open | `recent.open` | none | recent project menu | missing | Menus by the core registry (context menus, Welcome, status bar) | Phase 3 035 (native wiring to follow) |
+| Open in New Window | `recent.openInNewWindow` | none | recent project menu | missing | Menus by the core registry (context menus, Welcome, status bar) | Phase 3 035 (native wiring to follow) |
+| Locate… | `recent.relocate` | none | recent project menu | missing | Menus by the core registry (context menus, Welcome, status bar) | Phase 3 035 (native wiring to follow) |
+| Remove from Recent | `recent.remove` | none | recent project menu | missing | Menus by the core registry (context menus, Welcome, status bar) | Phase 3 035 (native wiring to follow) |
+| Reveal in File Manager | `recent.reveal` | none | recent project menu | missing | Menus by the core registry (context menus, Welcome, status bar) | Phase 3 035 (native wiring to follow) |
+| Set Label… | `recent.setLabel` | none | recent project menu | missing | Menus by the core registry (context menus, Welcome, status bar) | Phase 3 035 (native wiring to follow) |
+| Pin or Unpin | `recent.togglePin` | none | recent project menu | missing | Menus by the core registry (context menus, Welcome, status bar) | Phase 3 035 (native wiring to follow) |
+| Export Settings… | `settings.export` | none | palette, main menu | missing | Menus by the core registry (context menus, Welcome, status bar) | Phase 3 035 (native wiring to follow) |
+| Import Settings… | `settings.import` | none | palette, main menu | missing | Menus by the core registry (context menus, Welcome, status bar) | Phase 3 035 (native wiring to follow) |
 
 ### Go
 
@@ -110,6 +130,9 @@ Totals: 245 working, 7 partial, 10 missing.
 
 | Command | Id | Native today | WebView today | State | Unified place | Package |
 |---|---|---|---|---|---|---|
+| Change Indentation… | `editor.changeIndentation` | none | palette, main menu | missing | Menus by the core registry (context menus, Welcome, status bar) | Phase 3 035 (native wiring to follow) |
+| Change Language Mode… | `editor.changeLanguage` | none | palette, main menu | missing | Menus by the core registry (context menus, Welcome, status bar) | Phase 3 035 (native wiring to follow) |
+| Change Line Endings… | `editor.changeLineEndings` | none | palette, main menu | missing | Menus by the core registry (context menus, Welcome, status bar) | Phase 3 035 (native wiring to follow) |
 | Show Hover | `editor.showHover` | palette, application menu, key | palette, main menu, key | working | Editor: keys | NF-014 |
 | Show Parameter Hints | `editor.signatureHelp` | palette, application menu, key | palette, main menu, key | working | Editor: keys | NF-014 |
 | Trigger Suggestions | `editor.triggerSuggest` | palette, application menu, key | palette, main menu, key | working | Editor: keys | NF-014 |
@@ -129,6 +152,7 @@ Totals: 245 working, 7 partial, 10 missing.
 | Restart Language Servers | `language.restartServers` | palette, application menu | palette, main menu | working | Status bar: language service item; application menu | UI-004 |
 | Show Incoming Calls | `language.showIncomingCalls` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
 | Show Outgoing Calls | `language.showOutgoingCalls` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
+| Language Services… | `language.showStatus` | none | palette, main menu | missing | Menus by the core registry (context menus, Welcome, status bar) | Phase 3 035 (native wiring to follow) |
 | Show Subtypes | `language.showSubtypes` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
 | Show Supertypes | `language.showSupertypes` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
 | Download Schema | `schema.download` | palette, status bar (Schema: download) | page command (palette) | working | Editor: notice action; Search Everywhere actions | NF-014 |
@@ -189,6 +213,7 @@ Totals: 245 working, 7 partial, 10 missing.
 | Command | Id | Native today | WebView today | State | Unified place | Package |
 |---|---|---|---|---|---|---|
 | Find in Files | `search.findInFiles` | palette, application menu, key | palette, main menu, key | working | Left bar: Search tool window | NF-015 |
+| Find in Folder… | `search.findInFolder` | none | palette, main menu, Explorer menu | missing | Menus by the core registry (context menus, Welcome, status bar) | Phase 3 035 (native wiring to follow) |
 
 ### Terminal
 
@@ -219,8 +244,10 @@ Totals: 245 working, 7 partial, 10 missing.
 | Command | Id | Native today | WebView today | State | Unified place | Package |
 |---|---|---|---|---|---|---|
 | Application Menu | `app.menu` | toolbar | none (native shell only) | working | Toolbar: Sorite mark and menu button | UI-005 |
+| New Window | `app.newWindow` | none | palette, main menu | missing | Menus by the core registry (context menus, Welcome, status bar) | Phase 3 035 (native wiring to follow) |
 | Next Editor | `app.nextTab` | palette, application menu, key | palette, main menu, key | working | Editor tabs: keys | UI-007 |
 | Previous Editor | `app.previousTab` | palette, application menu, key | palette, main menu, key | working | Editor tabs: keys | UI-007 |
+| Welcome | `app.showWelcome` | none | palette, main menu | missing | Menus by the core registry (context menus, Welcome, status bar) | Phase 3 035 (native wiring to follow) |
 | Cancel Artifact Inspection | `artifact.cancel` | palette, application menu, artifact tab header | palette, main menu | working | editor tab (artifact view) | Native artifacts (Phase 3 021-025) |
 | Compare Artifacts… | `artifact.compare` | palette, application menu, artifact tab header | palette, main menu | working | editor tab (artifact view) | Native artifacts (Phase 3 021-025) |
 | Inspect Artifact | `artifact.inspect` | palette, application menu, project tool window file menu | palette, main menu, Explorer menu | working | editor tab (artifact view) | Native artifacts (Phase 3 021-025) |
@@ -232,6 +259,13 @@ Totals: 245 working, 7 partial, 10 missing.
 | Unfold | `editor.unfold` | palette, application menu, key, gutter | none (native shell only) | working | Editor: gutter and keys; View > Folding | NF-013 |
 | Unfold All | `editor.unfoldAll` | palette, application menu, key, gutter | none (native shell only) | working | Editor: gutter and keys; View > Folding | NF-013 |
 | Open Markdown Preview | `markdown.preview` | palette, application menu | page command (palette) | working | Editor workspace: Markdown preview tab | NF-021 |
+| Close All | `tabs.closeAll` | none | palette, main menu, tab menu | missing | Menus by the core registry (context menus, Welcome, status bar) | Phase 3 035 (native wiring to follow) |
+| Close Others | `tabs.closeOthers` | none | palette, main menu, tab menu | missing | Menus by the core registry (context menus, Welcome, status bar) | Phase 3 035 (native wiring to follow) |
+| Close Saved | `tabs.closeSaved` | none | palette, main menu, tab menu | missing | Menus by the core registry (context menus, Welcome, status bar) | Phase 3 035 (native wiring to follow) |
+| Close to the Right | `tabs.closeToTheRight` | none | palette, main menu, tab menu | missing | Menus by the core registry (context menus, Welcome, status bar) | Phase 3 035 (native wiring to follow) |
+| Pin Tab | `tabs.pin` | none | palette, main menu, tab menu | missing | Menus by the core registry (context menus, Welcome, status bar) | Phase 3 035 (native wiring to follow) |
+| Reopen Closed Editor | `tabs.reopenClosed` | none | palette, main menu, tab menu | missing | Menus by the core registry (context menus, Welcome, status bar) | Phase 3 035 (native wiring to follow) |
+| Split Right | `tabs.splitRight` | none | palette, main menu, tab menu | missing | Menus by the core registry (context menus, Welcome, status bar) | Phase 3 035 (native wiring to follow) |
 | Command Palette | `view.commandPalette` | palette, application menu, key | palette, main menu, key | working | Search Everywhere: actions (one picker) | UI-005 |
 | Toggle Distraction-Free Mode | `view.distractionFree` | palette, application menu | page command (palette) | working | Application menu: View | UI-005 |
 | Focus Editor | `view.focusEditor` | palette, key | palette, main menu, key | working | Keys | UI-004 |
@@ -239,6 +273,7 @@ Totals: 245 working, 7 partial, 10 missing.
 | Show Structure | `view.outline` | palette, right bar | page command (palette) | working | Right bar, contextual: Structure; breadcrumbs | NF-014 |
 | Reopen Closed Editor | `view.reopenClosedEditor` | palette, application menu | page command (palette) | working | Editor tab menu; keys | UI-007 |
 | Reset Layout | `view.resetLayout` | palette, application menu | page command (palette) | working | Application menu: View | UI-005 |
+| Show Notifications and Activity | `view.showActivity` | none | palette, main menu | missing | Menus by the core registry (context menus, Welcome, status bar) | Phase 3 035 (native wiring to follow) |
 | Show Project | `view.showExplorer` | palette | none (native shell only) | working | Left bar: Project | UI-004 |
 | Show Output | `view.showOutput` | palette | none (native shell only) | working | Bottom dock: Output | UI-004 |
 | Split Editor | `view.splitEditor` | palette, application menu, editor tab menu, Open Files menu | page command (palette) | working | Editor tab menu | UI-007 |
@@ -275,6 +310,7 @@ Totals: 245 working, 7 partial, 10 missing.
 | Restore Packages | `packages.restore` | Dependencies tool window header (Restore); palette | palette, main menu | working | Right dock: Dependencies tool window header | Phase 3 029 / NF checkpoint C |
 | Search Packages… | `packages.search` | Dependencies tool window (search field) | palette, main menu | working | Right dock: Dependencies tool window (package dialogs) | Phase 3 029 / NF checkpoint C |
 | Update Package… | `packages.update` | Dependencies tool window (row Update) | palette, main menu | working | Right dock: Dependencies tool window (package dialogs) | Phase 3 029 / NF checkpoint C |
+| Switch Branch… | `vcs.switchBranch` | none | palette, main menu | missing | Menus by the core registry (context menus, Welcome, status bar) | Phase 3 035 (native wiring to follow) |
 | Add Folder to Workspace… | `workspace.addFolder` | palette | page command (palette) | working | Application menu; project selector | UI-005 |
 | Allow Sharing This Folder with AI | `workspace.allowSharing` | palette, application menu | palette, main menu | working | Status bar: trust and sharing item; project tool window: folder menu | UI-004 |
 | Turn Off Sharing This Folder with AI | `workspace.denySharing` | palette, application menu | palette, main menu | working | Status bar: trust and sharing item; project tool window: folder menu | UI-004 |
@@ -282,6 +318,7 @@ Totals: 245 working, 7 partial, 10 missing.
 | Restrict This Workspace | `workspace.restrict` | palette, application menu | palette, main menu | working | Status bar: trust and sharing item; project tool window: folder menu | UI-004 |
 | Save Workspace As… | `workspace.saveAs` | palette | page command (palette) | working | Application menu | UI-005 |
 | Switch Project… | `workspace.selectProject` | toolbar | none (native shell only) | working | Toolbar: project selector | UI-005 |
+| Workspace Trust… | `workspace.showTrust` | none | palette, main menu | missing | Menus by the core registry (context menus, Welcome, status bar) | Phase 3 035 (native wiring to follow) |
 | Trust This Workspace | `workspace.trust` | palette, application menu | palette, main menu | working | Status bar: trust and sharing item; project tool window: folder menu | UI-004 |
 
 ## Views
@@ -319,6 +356,9 @@ Totals: 245 working, 7 partial, 10 missing.
 | run | `sorite.status.run` | status bar | working | Status bar: the running configuration | Native run configurations | The selected configuration and how many sessions run; its tooltip says why it cannot run. Click to choose another |
 | tests | `sorite.status.tests` | none | missing | Status bar, contextual (continuous testing on) | Phase 3 027 (native view to follow) | Phase 3 027 core item; drawn natively with the Tests tool window |
 | caret | `sorite.status.caret` | status bar | working | Status bar: cursor position | UI-004 |  |
+| indent | `sorite.status.indent` | none | missing | Status bar | Phase 3 035 (native wiring to follow) | Phase 3 035 status item, after checkpoint C |
+| encoding | `sorite.status.encoding` | none | missing | Status bar | Phase 3 035 (native wiring to follow) | Phase 3 035 status item, after checkpoint C |
+| eol | `sorite.status.eol` | none | missing | Status bar | Phase 3 035 (native wiring to follow) | Phase 3 035 status item, after checkpoint C |
 | language | `sorite.status.language` | status bar | working | Status bar: language mode | UI-004 |  |
 | language service | `sorite.status.language_service` | status bar | working | Status bar: analysis state | UI-004 |  |
 | generated | `sorite.status.generated` | status bar | working | Status bar, contextual (generated file) | UI-004 | Shown only on a generated file |
@@ -327,6 +367,8 @@ Totals: 245 working, 7 partial, 10 missing.
 | saved | `sorite.status.saved` | editor tab | working | Editor tab dirty mark | UI-004 | Rowan 02:10Z: dropped from the status bar (UI-004); the tab shows unsaved changes |
 | revision | `sorite.status.revision` | not shown | working | Not shown (diagnostic) | UI-004 | Rowan 02:10Z: dropped from the status bar (UI-004) |
 | sync | `sorite.status.sync` | status bar | working | Status bar, contextual (remote target) | UI-004 | Shown only for a remote or disconnected folder |
+| activity | `sorite.status.activity` | none | missing | Status bar | Phase 3 035 (native wiring to follow) | Phase 3 035 status item, after checkpoint C |
+| ai | `sorite.status.ai` | none | missing | Status bar | Phase 3 035 (native wiring to follow) | Phase 3 035 status item, after checkpoint C |
 
 ## Settings sections
 
