@@ -179,6 +179,23 @@ fn cargo_changes_are_previewed_in_a_copy_and_queries_answer() {
     assert_eq!(f.proposed(state), ["Cargo.lock", "Cargo.toml"]);
     assert_eq!(f.read("Cargo.toml"), manifest);
     assert_eq!(f.read("Cargo.lock"), lock);
+    // The change's dependencies: ryu added directly, at a locked version.
+    let summary = f
+        .ide
+        .package_runs()
+        .last()
+        .unwrap()
+        .summary
+        .clone()
+        .unwrap();
+    let ryu = summary.changes.iter().find(|c| c.name == "ryu").unwrap();
+    assert!(
+        ryu.direct
+            && ryu.before.is_none()
+            && ryu.after.as_deref().is_some_and(|v| v.starts_with("1.")),
+        "{summary:?}"
+    );
+    assert_eq!(summary.files, ["Cargo.lock", "Cargo.toml"]);
 
     // A crate that does not exist fails, and the project stays.
     let PackageRunState::Failed(why) = f.run(add("sorite-no-such-crate-zzqx", None), ALL) else {
@@ -586,6 +603,73 @@ fn nuget_changes_edit_the_project_file_and_audits_read_the_restore() {
         panic!("versions")
     };
     assert!(versions.contains(&"12.0.1".to_owned()), "{versions:?}");
+}
+
+#[test]
+#[ignore = "real tool: the .NET SDK and nuget.org"]
+fn nuget_updates_without_a_version_restore_in_the_copy_and_show_resolved_changes() {
+    if !have("dotnet", &["--version"]) {
+        return;
+    }
+    let locked = CSPROJ.replace(
+        "<TargetFramework>net10.0</TargetFramework>",
+        "<TargetFramework>net10.0</TargetFramework>\n    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>",
+    );
+    let mut f = Fixture::new(&[("lib.csproj", &locked), ("Class1.cs", "")], &[]);
+    assert_eq!(f.run(PackageRequest::Restore, ALL), PackageRunState::Done);
+    let lock = f.read("packages.lock.json");
+    let request = PackageRequest::Update {
+        name: "Newtonsoft.Json".into(),
+        version: None,
+    };
+    // The plan says it restores, and that restoring may run code.
+    let plan = f
+        .ide
+        .plan_package_operation(&f.project, request.clone())
+        .unwrap();
+    assert!(plan.hooks.is_some(), "{plan:?}");
+    let state = f.run(request, ALL);
+    assert_eq!(
+        f.proposed(state.clone()),
+        ["lib.csproj", "packages.lock.json"]
+    );
+    // The project is as it was; the change waits for review.
+    assert_eq!(f.read("lib.csproj"), locked);
+    assert_eq!(f.read("packages.lock.json"), lock);
+    let summary = f
+        .ide
+        .package_runs()
+        .last()
+        .unwrap()
+        .summary
+        .clone()
+        .unwrap();
+    assert_eq!(
+        summary.facts,
+        Some(ide_core::languages::dependencies::Facts::Locked)
+    );
+    let json = summary
+        .changes
+        .iter()
+        .find(|c| c.name == "Newtonsoft.Json")
+        .unwrap_or_else(|| panic!("{summary:?}"));
+    assert!(json.direct);
+    assert_eq!(json.before.as_deref(), Some("12.0.1"));
+    assert!(
+        json.after.as_deref().is_some_and(|v| v != "12.0.1"),
+        "{json:?}"
+    );
+    let PackageRunState::Proposed(proposal) = state else {
+        unreachable!()
+    };
+    assert!(
+        proposal
+            .evidence
+            .iter()
+            .any(|l| l.starts_with("Direct: Newtonsoft.Json 12.0.1 -> ")),
+        "{:?}",
+        proposal.evidence
+    );
 }
 
 const POM: &str = r#"<project xmlns="http://maven.apache.org/POM/4.0.0">

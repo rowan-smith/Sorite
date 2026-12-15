@@ -30,7 +30,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::Duration;
 
-use ide_languages::dependencies::DependencySource;
+use ide_languages::dependencies::{DependencyGraph, DependencySource, Facts, FileRole, Origin};
 use ide_languages::packages::{PackageAnswer, PackageOutput, PackagePlan, PackageRequest, Preview};
 use ide_languages::provider::{CancelToken, LanguageProvider, ProjectDescriptor};
 
@@ -93,6 +93,10 @@ pub struct PackagePlanView {
     pub notes: Vec<String>,
 }
 
+/// Shown with every change plan (ADR 0086): what the preview copy does
+/// and does not protect.
+pub const COPY_IS_NOT_A_SANDBOX: &str = "The change runs in a temporary copy of the project, so the project's files stay as they are until you apply it. The copy isolates the change; it is not a sandbox: the package manager and any scripts it runs can still reach files, the network and credentials outside the copy.";
+
 /// What the person allowed for one run.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PackageConsent {
@@ -148,6 +152,40 @@ pub struct PackageRun {
     /// The commands that ran, redacted: with an audit report's source,
     /// where its answer came from.
     pub commands: Vec<String>,
+    /// For a proposed change: what it does to the dependencies.
+    pub summary: Option<ChangeSummary>,
+}
+
+/// Most dependency changes a summary lists.
+pub const MAX_SUMMARY: usize = 500;
+
+/// One package a change adds, removes or moves.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyChange {
+    pub name: String,
+    /// The resolved or pinned version, else the requirement as written;
+    /// `None`: not there.
+    pub before: Option<String>,
+    pub after: Option<String>,
+    /// Required by one of the project's own packages; otherwise
+    /// transitive.
+    pub direct: bool,
+}
+
+/// What a previewed change does to the project's dependencies, read from
+/// the dependency files before and after (the provider's own reader, as
+/// for the Dependencies view).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ChangeSummary {
+    /// What the "after" graph knows: versions and transitive packages
+    /// only with a lockfile.
+    pub facts: Option<Facts>,
+    pub changes: Vec<DependencyChange>,
+    /// Manifests and lockfiles the change touches, relative to the root.
+    pub files: Vec<String>,
+    pub notes: Vec<String>,
+    /// More than [`MAX_SUMMARY`] changes; the rest are not listed.
+    pub truncated: bool,
 }
 
 impl PackageRun {
@@ -195,7 +233,7 @@ struct Changed {
 
 enum Result_ {
     Answer(PackageAnswer),
-    Changes(Vec<Changed>),
+    Changes(Vec<Changed>, ChangeSummary),
     Done,
     Unavailable(String),
 }
@@ -244,24 +282,30 @@ impl PackageOps {
             entry.rx = None;
             entry._folder = None;
             entry.run.output = outcome.output;
-            entry.run.state =
-                if entry.cancel.is_cancelled() {
-                    PackageRunState::Cancelled
-                } else {
-                    match outcome.result {
-                        Ok(Result_::Answer(answer)) => PackageRunState::Answered(answer.bounded()),
-                        Ok(Result_::Done) => PackageRunState::Done,
-                        Ok(Result_::Unavailable(why)) => PackageRunState::Unavailable(why),
-                        Ok(Result_::Changes(changes)) if changes.is_empty() => {
-                            PackageRunState::Unchanged
-                        }
-                        Ok(Result_::Changes(changes)) => PackageRunState::Proposed(Box::new(
-                            proposal(&entry.run.label, &entry.run.notes, changes),
-                        )),
-                        Err(why) if why == "cancelled" => PackageRunState::Cancelled,
-                        Err(why) => PackageRunState::Failed(why),
+            entry.run.state = if entry.cancel.is_cancelled() {
+                PackageRunState::Cancelled
+            } else {
+                match outcome.result {
+                    Ok(Result_::Answer(answer)) => PackageRunState::Answered(answer.bounded()),
+                    Ok(Result_::Done) => PackageRunState::Done,
+                    Ok(Result_::Unavailable(why)) => PackageRunState::Unavailable(why),
+                    Ok(Result_::Changes(changes, _)) if changes.is_empty() => {
+                        PackageRunState::Unchanged
                     }
-                };
+                    Ok(Result_::Changes(changes, summary)) => {
+                        let mut evidence = entry.run.notes.clone();
+                        evidence.extend(summary_lines(&summary));
+                        entry.run.summary = Some(summary);
+                        PackageRunState::Proposed(Box::new(proposal(
+                            &entry.run.label,
+                            &evidence,
+                            changes,
+                        )))
+                    }
+                    Err(why) if why == "cancelled" => PackageRunState::Cancelled,
+                    Err(why) => PackageRunState::Failed(why),
+                }
+            };
             changed = true;
         }
         changed
@@ -310,7 +354,7 @@ fn proposal(label: &str, notes: &[String], changes: Vec<Changed>) -> EditProposa
     EditProposal {
         title: label.to_owned(),
         source: ProposalSource::User,
-        explanation: "The package manager made this change in a copy of the project; nothing in the project has changed yet.".into(),
+        explanation: "The package manager made this change in a temporary copy of the project; nothing in the project has changed yet. The copy isolated the change, but it was not a sandbox.".into(),
         evidence: notes.to_vec(),
         changes: files,
         resources,
@@ -359,6 +403,11 @@ impl Ide {
         if request.changes_project() && plan.preview != Preview::Files {
             return Err("the provider cannot preview this change, so it is not offered".into());
         }
+        // Said with every change: the copy is not a security boundary.
+        let mut notes = plan.notes.clone();
+        if request.changes_project() {
+            notes.push(COPY_IS_NOT_A_SANDBOX.into());
+        }
         let ops = self.package_ops();
         let id = ops.id();
         let view = PackagePlanView {
@@ -379,7 +428,7 @@ impl Ide {
             hooks: plan.hooks.clone(),
             preview: plan.preview.clone(),
             requires: plan.requires.clone(),
-            notes: plan.notes.clone(),
+            notes,
             request,
         };
         if ops.plans.len() >= MAX_PLANS {
@@ -488,6 +537,7 @@ impl Ide {
                 output: Vec::new(),
                 notes: stored.view.notes,
                 commands: stored.view.commands,
+                summary: None,
             },
             rx: Some(rx),
             cancel,
@@ -645,6 +695,95 @@ impl OperationJob {
         Some((path, *before))
     }
 
+    /// The dependency graph of the project's files and of the copy's, by
+    /// the provider's reader, and what differs.
+    fn summarise(&self, copy: &Path, changes: &[Changed]) -> ChangeSummary {
+        let mut summary = ChangeSummary::default();
+        let read = |root: &Path| -> Result<(Vec<(String, FileRole)>, DependencyGraph), String> {
+            let mut descriptor = self.descriptor.clone();
+            descriptor.root = root.to_path_buf();
+            let files = crate::dependencies::project_sources(
+                &descriptor,
+                self.provider.as_ref(),
+                &self.limits,
+            );
+            let sources: Vec<DependencySource<'_>> = files
+                .iter()
+                .map(|(f, t)| DependencySource {
+                    path: &f.path,
+                    role: f.role,
+                    text: t,
+                })
+                .collect();
+            let graph = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                self.provider.read_dependencies(&descriptor, &sources)
+            }))
+            .map_err(|_| "the dependencies provider panicked".to_string())?
+            .map_err(|e| e.to_string())?;
+            Ok((
+                files
+                    .iter()
+                    .map(|(f, _)| (f.path.clone(), f.role))
+                    .collect(),
+                graph,
+            ))
+        };
+        let (before, after) = match (read(&self.descriptor.root), read(copy)) {
+            (Ok(b), Ok(a)) => (b, a),
+            (Err(why), _) | (_, Err(why)) => {
+                summary
+                    .notes
+                    .push(format!("The dependency changes could not be read: {why}"));
+                return summary;
+            }
+        };
+        let root = &self.descriptor.root;
+        for c in changes {
+            let Ok(rel) = c.path.strip_prefix(root) else {
+                continue;
+            };
+            let rel = rel.to_string_lossy().replace('\\', "/");
+            if before.0.iter().chain(&after.0).any(|(p, _)| *p == rel)
+                && !summary.files.contains(&rel)
+            {
+                summary.files.push(rel);
+            }
+        }
+        summary.facts = Some(after.1.facts);
+        if after.1.facts == Facts::Declared {
+            summary.notes.push(
+                "The project has no lockfile: the change shows requirements, not resolved versions, and no transitive packages".into(),
+            );
+        }
+        if before.1.truncated || after.1.truncated {
+            summary.notes.push(
+                "A dependency graph reached its bound: some packages are not compared".into(),
+            );
+        }
+        let (b, a) = (versions(&before.1), versions(&after.1));
+        for name in b.keys().chain(a.keys()).collect::<BTreeSet<_>>() {
+            let (old, new) = (b.get(name), a.get(name));
+            if old.map(|o| &o.0) == new.map(|n| &n.0) {
+                continue;
+            }
+            if summary.changes.len() >= MAX_SUMMARY {
+                summary.truncated = true;
+                break;
+            }
+            summary.changes.push(DependencyChange {
+                name: name.clone(),
+                before: old.and_then(|o| o.0.clone()),
+                after: new.and_then(|n| n.0.clone()),
+                direct: new.or(old).is_some_and(|v| v.1),
+            });
+        }
+        // Direct changes first, then by name.
+        summary
+            .changes
+            .sort_by(|x, y| y.direct.cmp(&x.direct).then(x.name.cmp(&y.name)));
+        summary
+    }
+
     fn run_into(&self, output: &mut Vec<String>) -> Result<Result_, String> {
         let root = &self.descriptor.root;
         // Note the answer file's time before anything runs.
@@ -754,7 +893,13 @@ impl OperationJob {
             last = Some((stdout, report.success));
         }
         if let Some((dir, copied)) = &copy {
-            return compare(root, dir, copied).map(Result_::Changes);
+            let changes = compare(root, dir, copied)?;
+            let summary = if changes.is_empty() {
+                ChangeSummary::default()
+            } else {
+                self.summarise(dir, &changes)
+            };
+            return Ok(Result_::Changes(changes, summary));
         }
         if self.request == PackageRequest::Restore {
             return Ok(Result_::Done);
@@ -801,6 +946,75 @@ impl OperationJob {
         .map(Result_::Answer)
         .map_err(|e| e.to_string())
     }
+}
+
+/// Each external package's version (else its requirement) and whether a
+/// member requires it directly. Members are the project itself; several
+/// versions of one name are listed together.
+fn versions(graph: &DependencyGraph) -> std::collections::BTreeMap<String, (Option<String>, bool)> {
+    let mut out: std::collections::BTreeMap<String, (Vec<String>, bool)> = Default::default();
+    for (i, p) in graph.packages.iter().enumerate() {
+        if p.origin == Origin::Member {
+            continue;
+        }
+        let direct_edges: Vec<_> = graph
+            .edges
+            .iter()
+            .filter(|e| {
+                e.to == i
+                    && !e.indirect
+                    && graph
+                        .packages
+                        .get(e.from)
+                        .is_some_and(|f| f.origin == Origin::Member)
+            })
+            .collect();
+        let text = p
+            .version
+            .clone()
+            .or_else(|| direct_edges.iter().find_map(|e| e.requested.clone()));
+        let entry = out.entry(p.name.clone()).or_default();
+        if let Some(t) = text
+            && !entry.0.contains(&t)
+        {
+            entry.0.push(t);
+        }
+        entry.1 |= !direct_edges.is_empty();
+    }
+    out.into_iter()
+        .map(|(name, (mut v, direct))| {
+            v.sort();
+            (name, ((!v.is_empty()).then(|| v.join(", ")), direct))
+        })
+        .collect()
+}
+
+/// The summary as lines for the reviewed change's evidence.
+fn summary_lines(summary: &ChangeSummary) -> Vec<String> {
+    let mut lines = Vec::new();
+    if !summary.files.is_empty() {
+        lines.push(format!(
+            "Dependency files changed: {}",
+            summary.files.join(", ")
+        ));
+    }
+    for c in &summary.changes {
+        let kind = if c.direct { "Direct" } else { "Transitive" };
+        let what = match (&c.before, &c.after) {
+            (None, Some(a)) => format!("adds {} {a}", c.name),
+            (Some(b), None) => format!("removes {} {b}", c.name),
+            (Some(b), Some(a)) => format!("{} {b} -> {a}", c.name),
+            (None, None) => format!("changes {}", c.name),
+        };
+        lines.push(format!("{kind}: {what}"));
+    }
+    if summary.truncated {
+        lines.push(format!(
+            "More than {MAX_SUMMARY} dependency changes; the rest are not listed"
+        ));
+    }
+    lines.extend(summary.notes.iter().cloned());
+    lines
 }
 
 /// Copy `root` into `to` for a preview, skipping build output, installed

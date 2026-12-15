@@ -31,7 +31,7 @@ use ide_core::languages::provider::{
     CancelToken, Invocation, LanguageProvider, ProjectDescriptor, ProviderError, ProviderId,
     ProviderRole, WorkspaceSnapshot,
 };
-use ide_core::package_ops::{AuditStatus, PackageConsent, PackageRunState};
+use ide_core::package_ops::{AuditStatus, DependencyChange, PackageConsent, PackageRunState};
 use ide_core::{Ide, IdeOptions, ProjectsState};
 
 fn built(package: &str, bin: &str) -> PathBuf {
@@ -132,10 +132,46 @@ impl LanguageProvider for Pkgx {
     fn read_dependencies(
         &self,
         _: &ProjectDescriptor,
-        _: &[DependencySource<'_>],
+        files: &[DependencySource<'_>],
     ) -> Result<DependencyGraph, ProviderError> {
-        let mut b = GraphBuilder::new(Facts::Declared);
-        b.package("app", "app", None, Origin::Member);
+        // `pkgs.txt` requires, `pkgs.lock` pins; `right` brings
+        // `right-core` along (a transitive package).
+        let text = |p: &str| files.iter().find(|f| f.path == p).map(|f| f.text);
+        let lock = text("pkgs.lock");
+        let mut b = GraphBuilder::new(if lock.is_some() {
+            Facts::Locked
+        } else {
+            Facts::Declared
+        });
+        let app = b.package("app", "app", None, Origin::Member).unwrap();
+        let pinned: Vec<(&str, &str)> = lock
+            .unwrap_or("")
+            .lines()
+            .filter_map(|l| l.split_once(' '))
+            .collect();
+        for (name, version) in &pinned {
+            b.package(name, name, Some(version), Origin::Registry(None));
+            if *name == "right" {
+                let core = b
+                    .package(
+                        "right-core",
+                        "right-core",
+                        Some(version),
+                        Origin::Registry(None),
+                    )
+                    .unwrap();
+                let right = b.get("right").unwrap();
+                b.edge(right, core, DependencyKind::Normal, None, None);
+            }
+        }
+        for (name, requested) in text("pkgs.txt")
+            .unwrap_or("")
+            .lines()
+            .filter_map(|l| l.split_once(' '))
+        {
+            let to = b.package(name, name, None, Origin::Registry(None)).unwrap();
+            b.edge(app, to, DependencyKind::Normal, Some(requested), None);
+        }
         Ok(b.finish())
     }
     fn plan_package(
@@ -461,6 +497,59 @@ fn a_change_runs_in_a_copy_and_comes_back_for_review() {
     changed.sort();
     assert_eq!(changed, ["pkgs.lock", "pkgs.txt"]);
     assert!(proposal.resources.is_empty());
+
+    // What it does to the dependencies, direct and transitive, read by
+    // the provider before and after, and shown with the change.
+    let summary = f
+        .ide
+        .package_runs()
+        .last()
+        .unwrap()
+        .summary
+        .clone()
+        .unwrap();
+    assert_eq!(summary.facts, Some(Facts::Locked));
+    assert_eq!(summary.files, ["pkgs.lock", "pkgs.txt"]);
+    assert_eq!(
+        summary.changes,
+        [
+            DependencyChange {
+                name: "right".into(),
+                before: None,
+                after: Some("2".into()),
+                direct: true
+            },
+            DependencyChange {
+                name: "right-core".into(),
+                before: None,
+                after: Some("2".into()),
+                direct: false
+            },
+        ]
+    );
+    assert!(
+        proposal
+            .evidence
+            .contains(&"Direct: adds right 2".to_owned())
+    );
+    assert!(
+        proposal
+            .evidence
+            .contains(&"Transitive: adds right-core 2".to_owned())
+    );
+    // Every change says the copy is not a sandbox; a query copies nothing.
+    assert!(
+        proposal
+            .evidence
+            .contains(&ide_core::package_ops::COPY_IS_NOT_A_SANDBOX.to_owned())
+    );
+    let plan = f.ide.plan_package_operation(PROJECT, add("again")).unwrap();
+    assert!(plan.notes.iter().any(|n| n.contains("it is not a sandbox")));
+    let query = f
+        .ide
+        .plan_package_operation(PROJECT, PackageRequest::Search { query: "x".into() })
+        .unwrap();
+    assert!(query.notes.is_empty());
 
     // Applying the reviewed change edits the files as unsaved buffers.
     f.ide
