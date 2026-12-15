@@ -260,6 +260,27 @@ fn long_grapheme_clusters_move_and_delete_as_one() {
     }
 }
 
+/// NF-026 (open defect of NF-002): the stand-ins written after a piece
+/// made its last row end at an earlier break than the unbroken line, and
+/// that row was kept. Minimised from generated seed 48.
+#[test]
+fn stand_ins_after_a_piece_do_not_move_a_row_break() {
+    let text = "-> Ελληνικά ->fnไทย 日本語👨\u{200d}👩\u{200d}👧हिन\u{94d}world...بالعالم עולם fn👍🏽]हिन\u{94d}दी سلامعليك3.14\u{2069}\u{202b}\u{202d} \u{202b} \u{2069}بالعالم!= سلامعليكم=>12 ไ";
+    check(text, 107, Some(717.0)).unwrap();
+    check_carets(text, 107, Some(717.0));
+}
+
+/// NF-026 (open defect of NF-002): an isolate opened by U+2068 inside an
+/// override and decided right to left later started its sequence as left
+/// to right in the next piece's prefix, so a number after a nested
+/// isolate moved. Minimised from generated seed 182.
+#[test]
+fn an_isolate_decided_after_it_opened_starts_in_its_direction() {
+    let text = "שלום12 بالعالم ffi \u{202d} हिन\u{94d}दीworld \u{2068}\u{2068} worlde\u{301} 3.14 日本語 \u{202b} שלום ไทย👨\u{200d}👩\u{200d}👧 👍🏽ffiffiעולםworld سلامعليكم 👨\u{200d}👩\u{200d}👧 \u{202c}...👍🏽 \u{2069}3.14 -> ... سلامعليكم שלום\u{202d} \u{202d}\u{202d} \u{202c}\u{2069} \u{2068} hello ไทย [ )( world ไท.14 \u{202b} 3.14 ...(world[हिन\u{94d}दी -> हिन\u{94d}दी\u{2069} [שלום\u{202c} ffi \u{202d}سل";
+    check(text, 199, Some(570.0)).unwrap();
+    check_carets(text, 199, Some(570.0));
+}
+
 /// Seeds to try: `SORITE_TEXT_SEEDS` (the extended CI tier sets a larger
 /// number), else the default.
 fn seeds(default: u64) -> u64 {

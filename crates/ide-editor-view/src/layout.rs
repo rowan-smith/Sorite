@@ -732,12 +732,20 @@ impl Shared {
         }
         let own_end = text.len();
         if !ctx.after.is_empty() {
+            // With soft wrap, a zero-width space first: the text after the
+            // piece (stand-ins of their class, wider or narrower than what
+            // they stand for) can then move to a row of its own instead of
+            // making the piece's last row end earlier than the unbroken
+            // line does. It is a boundary neutral, which the bidi
+            // algorithm ignores (X9). The row it ends is never kept.
+            let gap = if wrap.is_some() { "\u{200B}" } else { "" };
             ins.push(Ins {
                 at: doc.len(),
-                len: ctx.after.len(),
+                len: gap.len() + ctx.after.len(),
                 caret_before: true,
                 pad: false,
             });
+            text.push_str(gap);
             text.extend(ctx.after.chars().map(|c| if c == '\t' { ' ' } else { c }));
         }
         let mut laid = Laid {

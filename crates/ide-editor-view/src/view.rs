@@ -2915,6 +2915,11 @@ struct Seq {
     overflow: bool,
     /// Last strong character of the sequence (for W2 and W7).
     strong: Option<char>,
+    /// The sequence began at an opened entry and has had no strong
+    /// character or resolved pair yet: its start stand-in is written from
+    /// the entry's level when the prefix is written, since an isolate
+    /// opened by U+2068 may be decided after it opened.
+    open_start: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -2947,6 +2952,16 @@ impl Seq {
             }],
             overflow: false,
             strong: Some(s),
+            open_start: false,
+        }
+    }
+
+    /// The sequence of an entry just opened: starts in the entry's
+    /// direction, which is settled when the prefix is written.
+    fn opened(rtl: bool) -> Self {
+        Self {
+            open_start: true,
+            ..Self::starting(rtl)
         }
     }
 
@@ -2983,6 +2998,7 @@ impl Seq {
                     _ => '\u{0627}',
                 };
                 self.strong = Some(s);
+                self.open_start = false;
                 let top = self.top();
                 if class == L {
                     top.l = true;
@@ -2991,6 +3007,13 @@ impl Seq {
                 }
                 top.unit = Some(s);
                 top.num = None;
+            }
+            EN if self.open_start && self.segs.len() == 1 => {
+                // Before any strong character of an opened entry: the
+                // number is written as itself after the start stand-in,
+                // which the bidi algorithm then resolves as here (W2, W7).
+                let top = self.top();
+                top.num = Some('0');
             }
             EN | AN => {
                 // W2 and W7 resolved here, so that the stand-in means the
@@ -3061,6 +3084,9 @@ impl Seq {
                     if let Some(rtl) = dir {
                         top.unit = Some(if rtl { STAND_R } else { STAND_L });
                         top.num = None;
+                        if self.segs.len() == 1 {
+                            self.open_start = false;
+                        }
                     }
                 }
             }
@@ -3069,8 +3095,15 @@ impl Seq {
     }
 
     /// Stand-ins in order: each open bracket followed by what it encloses.
-    fn write(&self, out: &mut String) {
+    /// `level_rtl` is the direction of the entry's level, for a sequence
+    /// that still starts as it opened.
+    fn write(&self, out: &mut String, level_rtl: bool) {
         for (i, s) in self.segs.iter().enumerate() {
+            if i == 0 && self.open_start {
+                out.push(if level_rtl { STAND_R } else { STAND_L });
+                out.extend(s.num);
+                continue;
+            }
             if i > 0 {
                 out.push(s.raw);
                 if s.l {
@@ -3118,7 +3151,7 @@ impl Scan {
         {
             self.stack.push(c);
             self.seqs.resize(self.stack.len() + 1, Seq::default());
-            self.seqs[self.stack.len()] = Seq::starting(next % 2 == 1);
+            self.seqs[self.stack.len()] = Seq::opened(next % 2 == 1);
             true
         } else {
             false
@@ -3231,9 +3264,14 @@ impl Scan {
     /// on: the paragraph direction first.
     fn prefix(&self, rtl: bool) -> String {
         let mut out = String::from(if rtl { '\u{200F}' } else { '\u{200E}' });
+        // Levels as written: an undecided U+2068 is written as U+2066.
+        let mut level = u8::from(self.base_rtl);
         for k in 0..=self.stack.len() {
+            if k > 0 {
+                level = next_level(level, matches!(self.stack[k - 1], RLE | RLO | RLI));
+            }
             if let Some(seq) = self.seqs.get(k) {
-                seq.write(&mut out);
+                seq.write(&mut out, level % 2 == 1);
             }
             if let Some(&c) = self.stack.get(k) {
                 out.push(if c == FSI { LRI } else { c });

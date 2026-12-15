@@ -863,11 +863,11 @@
    "note": ""
   },
   "view.localHistory": {
-   "native": "partial",
-   "native_entry": "rail tab (no command yet)",
+   "native": "working",
+   "native_entry": "Toggle Local History (view.toggleHistory); left bar",
    "place": "Left bar, registered: Local history",
    "package": "UI-004",
-   "note": ""
+   "note": "The native command is view.toggleHistory (UI-005 key map); corrected at NF-026"
   },
   "view.outline": {
    "native": "working",
@@ -1427,11 +1427,11 @@
    "native_entry": ""
   },
   "App": {
-   "native": "partial",
+   "native": "working",
    "place": "The unified shell",
    "package": "UI-004, UI-005",
-   "note": "NF-011 shell on the model; toolbar, application menu and activity bars change in UI-004 and UI-005",
-   "native_entry": ""
+   "note": "The unified shell (NF-011 on the model; toolbar, application menu and activity bars from UI-004 and UI-005, approved at UI-008); corrected at NF-026",
+   "native_entry": "apps/desktop shell_ui.rs on model::shell"
   },
   "CommandPalette": {
    "native": "working",
@@ -1455,10 +1455,10 @@
    "native_entry": ""
   },
   "DeclarativeView": {
-   "native": "partial",
+   "native": "working",
    "place": "Tool window drawn from a capability's data",
    "package": "NF-022",
-   "note": "contributed_ui.rs on model::declarative: the tree model is drawn (as in the WebView); lists, tables, forms, text and Markdown say they are not available",
+   "note": "contributed_ui.rs on model::declarative: the tree model is drawn and the other models say they are not available, as in the WebView (DeclarativeView.tsx); corrected at NF-026",
    "native_entry": "views::contributed_views"
   },
   "DiffView": {

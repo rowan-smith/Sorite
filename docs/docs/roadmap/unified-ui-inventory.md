@@ -10,7 +10,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 **Native state:** *working* means the native application reaches it from the model or the core; *partial* means it is reached but drawn by the egui application's own older view or only part of it is there; *missing* means the native application has no entry point yet. Every registered command is also reached from the command palette, which becomes Search Everywhere's actions (UI-005).
 
-Totals: 211 working, 10 partial, 23 missing.
+Totals: 214 working, 7 partial, 23 missing.
 
 ## Commands
 
@@ -220,7 +220,7 @@ Totals: 211 working, 10 partial, 23 missing.
 | Command Palette | `view.commandPalette` | palette, application menu, key | palette, main menu, key | working | Search Everywhere: actions (one picker) | UI-005 |
 | Toggle Distraction-Free Mode | `view.distractionFree` | palette, application menu | page command (palette) | working | Application menu: View | UI-005 |
 | Focus Editor | `view.focusEditor` | palette, key | palette, main menu, key | working | Keys | UI-004 |
-| Show Local History | `view.localHistory` | rail tab (no command yet) | page command (palette) | partial | Left bar, registered: Local history | UI-004 |
+| Show Local History | `view.localHistory` | Toggle Local History (view.toggleHistory); left bar | page command (palette) | working | Left bar, registered: Local history | UI-004 |
 | Show Structure | `view.outline` | palette, right bar | page command (palette) | working | Right bar, contextual: Structure; breadcrumbs | NF-014 |
 | Reopen Closed Editor | `view.reopenClosedEditor` | palette, application menu | page command (palette) | working | Editor tab menu; keys | UI-007 |
 | Reset Layout | `view.resetLayout` | palette, application menu | page command (palette) | working | Application menu: View | UI-005 |
@@ -321,11 +321,11 @@ Totals: 211 working, 10 partial, 23 missing.
 |---|---|---|---|---|---|
 | `AiPanel` | The AI view: chat (ask or propose edits, attachments, streaming answers, cancel and retry) and the agent. | working | Right bar: AI assistance | NF-020 | model::ai Panel/AiView; ai_ui.rs (NF-020) |
 | `AiPreview` | The exact request an AI action would send, shown before anything leaves the machine. | working | Modal dialog: request preview | NF-020 | The exact request and the send confirmation in one first-party dialog (NF-020) |
-| `App` | The workbench shell (task 006): toolbar, activity bar, resizable sidebar, editor tabs, resizable bottom panel and status bar. | partial | The unified shell | UI-004, UI-005 | NF-011 shell on the model; toolbar, application menu and activity bars change in UI-004 and UI-005 |
+| `App` | The workbench shell (task 006): toolbar, activity bar, resizable sidebar, editor tabs, resizable bottom panel and status bar. | working | The unified shell | UI-004, UI-005 | The unified shell (NF-011 on the model; toolbar, application menu and activity bars from UI-004 and UI-005, approved at UI-008); corrected at NF-026 |
 | `CommandPalette` | The command palette: every command the workbench or the core can run now, from the core's registry, filtered as you type (all words must match the title or id, in any order). | working | Search Everywhere: actions | UI-005 | The NF-011 picker |
 | `ContextMenu` | A small context menu: opens at the pointer (or under the focused element for the keyboard's menu key), moves with the arrow keys, runs with Enter and closes with Escape or a click elsewhere. | working | Shared context menu component | UI-003 | Secondary click at the pointer; Shift+F10 and the menu key below the focused control (rail buttons, editor and panel tabs, Explorer rows) |
 | `DebugPanel` | The Debug view: what can be debugged, the session's controls and state, the call stack, variables, watches, the debug console and predictions. | working | Debugger dock | NF-017 | debug_ui.rs on model::debug (NF-017) |
-| `DeclarativeView` | A contributed view drawn by the page's own components from a capability's data (PF-010). | partial | Tool window drawn from a capability's data | NF-022 | contributed_ui.rs on model::declarative: the tree model is drawn (as in the WebView); lists, tables, forms, text and Markdown say they are not available |
+| `DeclarativeView` | A contributed view drawn by the page's own components from a capability's data (PF-010). | working | Tool window drawn from a capability's data | NF-022 | contributed_ui.rs on model::declarative: the tree model is drawn and the other models say they are not available, as in the WebView (DeclarativeView.tsx); corrected at NF-026 |
 | `DiffView` | Read-only comparisons, side by side or unified. | working | Editor workspace: diff tab | NF-019 | Comparison tab: side-by-side and unified, staging of selected lines and changes, editing the working side, revision changes from history |
 | `Explorer` | The explorer: the core's file tree, read one folder at a time when it is expanded (`list_folder`). | working | Project tool window | UI-007 | NF-012; three views and Follow Active File in UI-007 |
 | `Extensions` | Extension management, as in the egui app: the installed extensions with an enable switch (persisted; contributions are rebuilt by the core). | working | Extensions tool window (left dock) | EM-005 | List with query, chips, pickers and sort; details; native consent prompt; settings in the same frame (Extensions > Name > Settings) |
