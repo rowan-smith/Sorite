@@ -512,12 +512,13 @@ fn reveal_command(path: &Path) -> Result<(PathBuf, Vec<std::ffi::OsString>), Str
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     {
+        // Desktop utilities, not toolchains: only their system locations
+        // are used, never a folder from PATH.
         let find = |name: &str| {
-            std::env::var_os("PATH").and_then(|paths| {
-                std::env::split_paths(&paths)
-                    .map(|d| d.join(name))
-                    .find(|p| p.is_file())
-            })
+            ["/usr/bin", "/bin", "/usr/local/bin"]
+                .iter()
+                .map(|d| Path::new(d).join(name))
+                .find(|p| p.is_file())
         };
         // The file manager interface selects the item; the file manager
         // starts by bus activation, not as our child.
