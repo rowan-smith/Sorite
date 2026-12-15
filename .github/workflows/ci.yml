@@ -625,7 +625,32 @@ jobs:
           PROFILING_REAL_REQUIRED: "1"
           DOTNET_CLI_TELEMETRY_OPTOUT: "1"
           DOTNET_NOLOGO: "1"
+          # The perf slices probe whether this kernel lets perf record a
+          # minimal cpu-clock event; when it refuses (the hosted runners'
+          # kernel does), they report the environment as unavailable here
+          # with perf's reason instead of passing (035 owner decision).
+          SORITE_UNAVAILABLE_REPORT: ${{ runner.temp }}/unavailable.txt
         run: cargo test --locked -p ide-core --test profiling_real -- --ignored --test-threads=1
+      - name: Environment-unavailable real tests
+        if: ${{ !cancelled() && matrix.slice == 'profiling' }}
+        env:
+          REPORT: ${{ runner.temp }}/unavailable.txt
+        run: |
+          if [ -s "$REPORT" ]; then
+            sort -u "$REPORT" | while IFS= read -r line; do
+              echo "::warning title=Environment unavailable::$line"
+              echo "- $line" >> "$GITHUB_STEP_SUMMARY"
+            done
+          else
+            echo "Every real profiling slice ran."
+          fi
+      - name: Project generators against Cargo and the .NET SDK
+        if: ${{ !cancelled() && matrix.slice == 'profiling' }}
+        env:
+          TEMPLATES_REAL_REQUIRED: "1"
+          DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+          DOTNET_NOLOGO: "1"
+        run: cargo test --locked -p ide-core --test project_templates -- --ignored
       - name: Native binaries and compiler listings against llvm-objdump, clang and GCC
         if: ${{ !cancelled() && matrix.slice == 'core' }}
         env:

@@ -45,3 +45,59 @@ pub static TEMPLATES: StaticTemplates = StaticTemplates {
         },
     ],
 };
+
+/// Cargo's own generator (`sorite.rust/cargo-new`, Phase 3 035
+/// amendment): `cargo new`, offline, without a version control folder.
+pub static GENERATORS: ide_language_api::project_templates::ToolTemplates =
+    ide_language_api::project_templates::ToolTemplates {
+        id: "cargo-new",
+        label: "Cargo",
+        templates: &[
+            ide_language_api::project_templates::ToolTemplate {
+                id: "binary",
+                name: "Rust application (cargo new)",
+                description: "Cargo's own application layout, made by `cargo new`.",
+                languages: &["rust"],
+                program: "cargo",
+                args: &[
+                    "new",
+                    "--bin",
+                    "--vcs",
+                    "none",
+                    "--offline",
+                    "--quiet",
+                    "{{name}}",
+                ],
+                env: &[("CARGO_NET_OFFLINE", "true"), ("CARGO_TERM_COLOR", "never")],
+                open: Some("src/main.rs"),
+                disclosure: &[
+                    "Runs your Cargo (`cargo new`), which writes Cargo.toml and src/main.rs.",
+                    "Offline: nothing is downloaded or installed, and no build or dependency resolution runs.",
+                    "Your Cargo configuration applies (for example `cargo-new` defaults).",
+                ],
+            },
+            ide_language_api::project_templates::ToolTemplate {
+                id: "library",
+                name: "Rust library (cargo new --lib)",
+                description: "Cargo's own library layout, made by `cargo new --lib`.",
+                languages: &["rust"],
+                program: "cargo",
+                args: &[
+                    "new",
+                    "--lib",
+                    "--vcs",
+                    "none",
+                    "--offline",
+                    "--quiet",
+                    "{{name}}",
+                ],
+                env: &[("CARGO_NET_OFFLINE", "true"), ("CARGO_TERM_COLOR", "never")],
+                open: Some("src/lib.rs"),
+                disclosure: &[
+                    "Runs your Cargo (`cargo new --lib`), which writes Cargo.toml and src/lib.rs.",
+                    "Offline: nothing is downloaded or installed, and no build or dependency resolution runs.",
+                    "Your Cargo configuration applies (for example `cargo-new` defaults).",
+                ],
+            },
+        ],
+    };

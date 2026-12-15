@@ -44,11 +44,23 @@ A folder on the command line always wins. If the last project is gone, the welco
 
 ## New projects from templates
 
-Templates come from providers registered through the `sorite.project.templates` 1.0 contract. The built-ins are an empty project, a Rust application and library, a Python application and a Node.js application, each provided by its ecosystem crate as plain data.
+Templates come from providers registered through the `sorite.project.templates` contract (1.1). There are two kinds in one registry: **file templates** (an empty project, a Rust application and library, a Python application, a Node.js application), and **tool templates** that run the ecosystem's own generator (`cargo new` and `cargo new --lib`; `dotnet new console` and `dotnet new classlib`), which make more accurate projects where the ecosystem keeps its layout up to date.
 
-:::info Templates only describe files
-A provider returns a list of files with relative paths; it never writes, runs a tool or downloads. Templates that need a tool (`cargo new`, `dotnet new`) would run code, so they are not in this contract.
+:::info Providers only describe
+A file template's provider returns files with relative paths. A tool template's provider returns a generator plan: a bare program name, structured arguments, variables that keep the tool offline, the folder it makes and a disclosure. No provider writes, runs or downloads anything itself.
 :::
+
+### Tool templates
+
+A tool template runs only with your consent to exactly what it will do (owner decision at the 035 checkpoint):
+
+1. `preview_project_generator` shows the program (resolved on your PATH), its arguments and variables, the hidden working folder beside the destination, the destination, and what the tool does and does not do. Nothing runs.
+2. `run_project_generator` takes that preview back. It is worked out again and must be identical, so nothing you did not see runs.
+3. The tool runs supervised (no input, bounded output, a 120-second deadline, cancellable) in the working folder. Cargo runs with `--offline` and `--vcs none`; `dotnet new` with `--no-restore`, `--no-update-check` and telemetry off. Nothing is installed, restored or built.
+4. What it made must be a real folder of at most 2,000 entries and 64 MiB, with no symbolic links. It is renamed into place only if the destination still does not exist; any failure, cancellation or refusal removes the working folder.
+5. Nothing is opened, trusted or started. The new folder opens untrusted like any other.
+
+These flags keep the tools offline; they are not a sandbox. Your own tool configuration applies (Cargo's `cargo-new` settings, .NET template packages you installed), and the disclosure says so. Progress arrives as `Invalidation::ProjectGenerators` (vocabulary 1.16).
 
 Making a project checks the name (a letter, then letters, digits, `-` and `_`) and every path (relative, inside the new folder on every platform, no reserved Windows names, no duplicates in any letter case, bounded counts and sizes). Files are written into a hidden folder beside the target, which is renamed into place at the end. The target must not exist, so nothing is overwritten or merged. The new folder opens untrusted like any other.
 
@@ -75,6 +87,6 @@ Every context menu is built from the command registry:
 ## Limitations
 
 - The native welcome page, recent-projects menu, context menus and status bar actions are built by the native frontend work; the core API is ready for them.
-- Templates are files only; tool-based templates are not offered.
+- Tool templates cover Cargo and the .NET SDK's console and class library; other generators (`npm init`, `uv init`, Maven archetypes) can be added as providers. Generators that download (Maven archetypes, `npm create`) are not offered, since templates may not use the network.
 - Window placement, panel sizes and rails stay in `workbench.toml`; they are not yet shared safely between windows.
 - Changing a document's encoding is not supported.
