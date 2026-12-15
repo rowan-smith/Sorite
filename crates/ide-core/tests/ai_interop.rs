@@ -488,7 +488,10 @@ fn an_external_agent_is_held_to_its_run_limits_and_one_run_at_a_time() {
     // The adapter hears the cancel on its own thread.
     let deadline = Instant::now() + Duration::from_secs(10);
     while !script.lock().unwrap().cancelled {
-        assert!(Instant::now() < deadline, "the adapter never heard the cancel");
+        assert!(
+            Instant::now() < deadline,
+            "the adapter never heard the cancel"
+        );
         std::thread::sleep(Duration::from_millis(2));
     }
 }
