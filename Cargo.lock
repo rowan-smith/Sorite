@@ -1927,6 +1927,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ide-http"
+version = "0.1.0"
+dependencies = [
+ "ide-contracts",
+ "ide-process",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "ide-lang-cpp"
 version = "0.1.0"
 dependencies = [
@@ -2103,6 +2113,7 @@ dependencies = [
 name = "ide-profiling"
 version = "0.1.0"
 dependencies = [
+ "rustc-demangle",
  "serde",
  "serde_json",
 ]
