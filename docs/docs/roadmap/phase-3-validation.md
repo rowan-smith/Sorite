@@ -2480,7 +2480,7 @@ The amendments (`b2fd31a` on) are covered by the extended run at the 030 checkpo
 | No unrelated kill | the same tests: cancelling the task ends its tree while the terminal's shell and the test process live; stale task and debug-session actions are refused |
 | Hidden panel takes no samples | `a_hidden_monitor_takes_no_samples` (no sampler thread while hidden, none started; hiding stops it and no sample follows; sampling while hidden only by the setting) |
 | Trouble notification | the language-service test crashes the fake server and finds the notification with the Resources view as its target |
-| Disk use | `disk_use_sums_files_and_says_when_unreadable` |
+| Disk use | `disk_use_sums_files_is_zero_before_anything_is_stored_and_says_when_unreadable` (a store not created yet is 0, an unreadable one unavailable) |
 
 `ide-core` `resource_monitor` (3), lib (`resource_monitor` 5, `metrics` 2), `presentation` (fixture updated for the new view), `subsystems`, `settings_catalogue`, `contracts`, `packages`, `dependencies`, `tasks` and `notifications` pass; clippy `-D warnings` and `cargo fmt` are clean; the session host builds; `tools/ci` unit tests pass.
 

@@ -185,3 +185,64 @@ fn owned_settings_go_through_their_subsystem_and_restarts_are_said() {
     let value: Value = ide.setting("native.renderer", &APP).unwrap().effective;
     assert_eq!(value, json!("glow"));
 }
+
+#[test]
+fn map_settings_change_one_entry_at_a_time() {
+    let (f, mut ide) = fixture("[files.associations]\n\"*.keep\" = \"json\"\n");
+    let conf = std::path::Path::new("deploy/app.conf");
+    assert_ne!(ide.detect_language(conf, None).id.as_str(), "toml");
+    ide.take_invalidations();
+
+    // Set: validated, saved, applied, reported.
+    assert_eq!(
+        ide.set_setting_entry("files.associations", "*.conf", Some("toml")),
+        Ok(Applied::Live)
+    );
+    assert_eq!(ide.detect_language(conf, None).id.as_str(), "toml");
+    let entries = ide.setting_entries("files.associations").unwrap();
+    assert_eq!(entries.len(), 2, "the other entry is kept: {entries:?}");
+    let text = saved(&f);
+    assert!(text.contains("\"*.conf\" = \"toml\""), "{text}");
+    assert!(text.contains("\"*.keep\" = \"json\""), "{text}");
+    assert!(ide.take_invalidations().contains(&Invalidation::Settings {
+        keys: vec!["files.associations".into()],
+    }));
+
+    // Refused: a bad glob, a bad language id, an http schema, an unknown
+    // map. Nothing changes.
+    for (key, entry, value) in [
+        ("files.associations", "a[", "toml"),
+        ("files.associations", "*.x", "not a language"),
+        (
+            "schemas.associations",
+            "*.json",
+            "http://example.com/s.json",
+        ),
+        ("files.nothing", "*.x", "toml"),
+    ] {
+        assert!(
+            ide.set_setting_entry(key, entry, Some(value)).is_err(),
+            "{key} {entry} {value}"
+        );
+    }
+    assert_eq!(ide.setting_entries("files.associations").unwrap().len(), 2);
+
+    // Schemas: a bundled id, a URL or a relative path.
+    ide.set_setting_entry(
+        "schemas.associations",
+        "deploy/*.json",
+        Some("https://example.com/d.json"),
+    )
+    .unwrap();
+    assert!(saved(&f).contains("\"deploy/*.json\" = \"https://example.com/d.json\""));
+
+    // Remove: the entry goes; removing it again changes nothing.
+    ide.set_setting_entry("files.associations", "*.conf", None)
+        .unwrap();
+    assert_ne!(ide.detect_language(conf, None).id.as_str(), "toml");
+    assert!(!saved(&f).contains("*.conf"));
+    ide.take_invalidations();
+    ide.set_setting_entry("files.associations", "*.conf", None)
+        .unwrap();
+    assert!(ide.take_invalidations().is_empty());
+}

@@ -353,12 +353,18 @@ export function App({ transport }: { transport: Transport }) {
         return !!workspace && !!host?.has("tasks");
       case "terminal":
         return !!workspace && !!host?.has("terminal");
+      // Drawn by the native workbench only (Phase 3 030); this page has
+      // nothing to show for it.
+      case "resources":
+        return false;
       default: {
         // Only views in the core's list; contributed ones by their own
         // conditions (built-ins keep the checks above).
         const def = viewDef(id);
         if (!def) return false;
-        if (!def.kind || def.kind === "builtIn") return true;
+        // A built-in view with a frontend capability (Tests, Dependencies)
+        // is offered only when this page reports it, which it never does.
+        if (!def.kind || def.kind === "builtIn") return (def.capabilities ?? []).every((c) => !!host?.has(c));
         return (!def.requiresWorkspace || !!workspace) && (def.capabilities ?? []).every((c) => !!host?.has(c));
       }
     }

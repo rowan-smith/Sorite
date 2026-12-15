@@ -609,8 +609,7 @@ impl Terminal {
     pub fn paste(&self, text: &str) -> Result<(), TerminalError> {
         let text = text.replace("\r\n", "\r").replace('\n', "\r");
         if lock(&self.shared.parser).screen().bracketed_paste() {
-            // A paste must not end the bracket early.
-            let text = text.replace("\x1b[201~", "");
+            let text = without_paste_end(text);
             self.write(format!("\x1b[200~{text}\x1b[201~").as_bytes())
         } else {
             self.write(text.as_bytes())
@@ -883,8 +882,29 @@ pub fn key_bytes(
     Some(bytes)
 }
 
+/// `text` with every bracketed-paste end marker removed, so a paste cannot
+/// end the bracket early. Removed until none is left: one pass would let a
+/// nested marker (`ESC[20` + marker + `1~`) join into a new one.
+fn without_paste_end(mut text: String) -> String {
+    const END: &str = "\x1b[201~";
+    while text.contains(END) {
+        text = text.replace(END, "");
+    }
+    text
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_paste_cannot_end_the_bracket_early_even_nested() {
+        let nested = "ls\x1b[20\x1b[201~1~; rm -rf ~".to_owned();
+        let out = super::without_paste_end(nested);
+        assert!(!out.contains("\x1b[201~"), "{out:?}");
+        let deep = "\x1b[2\x1b[20\x1b[201~1~01~x".to_owned();
+        assert!(!super::without_paste_end(deep).contains("\x1b[201~"));
+        assert_eq!(super::without_paste_end("plain".into()), "plain");
+    }
+
     #[test]
     fn styled_rows_match_vt100_text_and_carry_colours_and_attributes() {
         let (rows, cols) = super::size(4, 20);

@@ -1,7 +1,9 @@
 //! The resource monitor against real processes: a hidden monitor starts
 //! no sampler, a shown one attributes a task's whole tree and a terminal's
 //! shell to their owners, controls go through the owners and touch nothing
-//! else, and a stale control is refused.
+//! else, and a stale control is refused. Per-process figures are read on
+//! Linux only, so the tree tests and their helpers are Linux-only.
+#![cfg_attr(not(target_os = "linux"), allow(dead_code, unused_imports))]
 
 use std::fs;
 use std::path::PathBuf;
