@@ -1057,6 +1057,46 @@ pub fn search(ide: &Ide, text: &str, limit: usize) -> Vec<Found> {
     out
 }
 
+/// What an association maps a file pattern to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssociationKind {
+    /// `[files] associations`: a language id.
+    Language,
+    /// `[schemas] associations`: a bundled schema, a URL or a path.
+    Schema,
+}
+
+/// One explicit association from the settings file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Association {
+    pub kind: AssociationKind,
+    pub pattern: String,
+    pub target: String,
+}
+
+/// The explicit language and schema associations, as the Languages page
+/// lists them (each map at most [`ide_core::config::MAX_ASSOCIATIONS`],
+/// as the core keeps them). They are edited in the settings file: the
+/// core has no call that writes one entry of a map yet.
+pub fn associations(settings: &ide_core::config::Settings) -> Vec<Association> {
+    let take = |kind, map: &std::collections::BTreeMap<String, String>| {
+        map.iter()
+            .take(ide_core::config::MAX_ASSOCIATIONS)
+            .map(move |(pattern, target)| Association {
+                kind,
+                pattern: pattern.clone(),
+                target: target.clone(),
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut out = take(AssociationKind::Language, &settings.files.associations);
+    out.extend(take(
+        AssociationKind::Schema,
+        &settings.schemas.associations,
+    ));
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1270,5 +1310,25 @@ mod tests {
         let planned = planned();
         assert!(!planned.is_empty());
         assert!(planned.iter().all(|p| !p.package.is_empty()));
+    }
+
+    #[test]
+    fn associations_list_languages_then_schemas() {
+        let mut settings = ide_core::config::Settings::default();
+        settings
+            .files
+            .associations
+            .insert("*.conf".into(), "toml".into());
+        settings.schemas.associations.insert(
+            "deploy/*.json".into(),
+            "https://example.invalid/d.json".into(),
+        );
+        let list = associations(&settings);
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].kind, AssociationKind::Language);
+        assert_eq!(list[0].pattern, "*.conf");
+        assert_eq!(list[1].kind, AssociationKind::Schema);
+        assert_eq!(list[1].target, "https://example.invalid/d.json");
+        assert!(associations(&Default::default()).is_empty());
     }
 }

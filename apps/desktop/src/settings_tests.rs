@@ -236,6 +236,31 @@ fn the_development_environment_pages_read_only_while_shown() {
     assert!(h.query_by_label("Project requirements").is_some());
 }
 
+/// The Languages page lists the settings file's language and schema
+/// associations and leads to the file to edit them.
+#[test]
+fn the_languages_page_lists_file_associations() {
+    let ws = Workspace::new()
+        .file("src/main.rs", "fn main() {}\n")
+        .settings(
+            "[files]\nassociations = { \"*.conf\" = \"toml\" }\n\
+             [schemas]\nassociations = { \"deploy/*.json\" = \"cargo\" }\n",
+        );
+    let mut h = ws.open();
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    open(&mut h);
+    h.get_by_label("Languages and Frameworks").click();
+    frames(&mut h, 3);
+    assert!(h.query_by_label("File associations").is_some());
+    assert!(h.query_by_label("*.conf").is_some());
+    assert!(h.query_by_label("deploy/*.json").is_some());
+    h.get_by_label("Open Settings File").click();
+    frames(&mut h, 4);
+    assert!(!is_open(h.state()), "the dialog makes way for the file");
+}
+
 /// Settings appear in Search Everywhere and open the dialog on their page.
 #[test]
 fn search_everywhere_opens_a_setting() {

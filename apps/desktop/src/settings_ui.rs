@@ -72,6 +72,11 @@ impl AxiomApp {
                 snapshot: self.ide.toolchains(),
                 overrides: self.ide.tool_overrides(),
                 discovering: self.ide.toolchains_discovering(),
+                associations: if s.category == Category::Languages {
+                    model::associations(self.ide.settings())
+                } else {
+                    Vec::new()
+                },
             })
         } else {
             None
@@ -251,6 +256,8 @@ struct Env {
     snapshot: Option<Arc<Snapshot>>,
     overrides: Vec<(String, PathBuf, bool)>,
     discovering: bool,
+    /// Language and schema associations (Languages page only).
+    associations: Vec<model::Association>,
 }
 
 /// The page of the selected category.
@@ -507,6 +514,32 @@ fn error_line(ui: &mut egui::Ui, toolchains: &tc::Toolchains) {
     }
 }
 
+/// Explicit language and schema associations, read-only: they are edited
+/// in the settings file until the core can write one entry of a map.
+fn associations(ui: &mut egui::Ui, env: &Env, acts: &mut Vec<Act>) {
+    ui.add_space(style::spacing(ui.ctx()).m);
+    subheading(ui, "File associations");
+    if env.associations.is_empty() {
+        ui.weak("No explicit associations: files are recognised by name and content.");
+    }
+    for a in &env.associations {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(&a.pattern);
+            ui.weak(match a.kind {
+                model::AssociationKind::Language => "language",
+                model::AssociationKind::Schema => "schema",
+            });
+            ui.label(&a.target);
+        });
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.weak("Edited under [files] and [schemas] in the settings file.");
+        if ui.button("Open Settings File").clicked() {
+            acts.push(Act::Command("app.openSettings".into()));
+        }
+    });
+}
+
 /// Languages and Frameworks: installations, overrides and Sorite's
 /// managed installations.
 fn toolchains_page(ui: &mut egui::Ui, t: &tc::Toolchains, env: &Env, acts: &mut Vec<Act>) {
@@ -566,6 +599,7 @@ fn toolchains_page(ui: &mut egui::Ui, t: &tc::Toolchains, env: &Env, acts: &mut 
             });
         }
     }
+    associations(ui, env, acts);
     let Some(m) = &t.managed else {
         return;
     };
