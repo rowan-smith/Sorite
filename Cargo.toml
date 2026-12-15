@@ -97,6 +97,7 @@ ide-vcs-git = { path = "extensions/version-control/git" }
 ide-artifacts = { path = "crates/ide-artifacts" }
 ide-artifacts-native = { path = "crates/ide-artifacts-native" }
 ide-coverage = { path = "crates/ide-coverage" }
+ide-profiling = { path = "crates/ide-profiling" }
 ide-editor-decorations = { path = "extensions/editor/rainbow" }
 ide-schemas = { path = "crates/ide-schemas" }
 ide-toolchains = { path = "crates/ide-toolchains" }

@@ -1859,6 +1859,7 @@ dependencies = [
  "ide-languages",
  "ide-private-file",
  "ide-process",
+ "ide-profiling",
  "ide-schemas",
  "ide-terminal",
  "ide-text",

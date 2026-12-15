@@ -14,9 +14,10 @@ view locations "References" Bottom when=[]
 view tasks "Tasks" Bottom when=[Workspace]
 view terminal "Terminal" Bottom when=[Workspace]
 view output "Output" Bottom when=[]
+view profiler "Profiler" Bottom when=[Workspace]
 activity sorite.activity.primary "Primary side bar" ["explorer", "search", "debug", "history", "tests", "outline", "toolchains"]
 activity sorite.activity.secondary "Secondary side bar" ["ai", "preview", "dependencies", "resources"]
-activity sorite.activity.panel "Panel" ["problems", "locations", "tasks", "terminal", "output"]
+activity sorite.activity.panel "Panel" ["problems", "locations", "tasks", "terminal", "output", "profiler"]
 status sorite.status.trust Left 0
 status sorite.status.sharing Left 10
 status sorite.status.profile Left 20

@@ -22,6 +22,7 @@ pub mod generated;
 mod model;
 mod packages;
 mod predict;
+mod profiling;
 mod providers;
 mod requirements;
 pub mod sourcemap;

@@ -107,6 +107,9 @@ pub mod settings_catalogue;
 #[path = "resource_monitor.rs"]
 pub mod resource_monitor;
 
+#[path = "profiling.rs"]
+pub mod profiling;
+
 #[path = "supporting.rs"]
 pub(crate) mod supporting;
 
@@ -560,6 +563,7 @@ pub struct Ide {
     pub(crate) dependencies: crate::dependencies::DependencyState,
     /// The resource monitor (Phase 3 030).
     pub(crate) resource_monitor: resource_monitor::ResourceMonitor,
+    pub(crate) profiling: profiling::ProfilingState,
     pub(crate) breakpoints: crate::breakpoints::BreakpointStore,
     pub(crate) appearance: crate::appearance::Appearance,
     pub(crate) artifacts: crate::artifacts::ArtifactState,
@@ -800,6 +804,7 @@ impl Ide {
             coverage: crate::coverage::CoverageState::new(),
             dependencies: crate::dependencies::DependencyState::new(),
             resource_monitor: resource_monitor::ResourceMonitor::new(),
+            profiling: profiling::ProfilingState::new(),
             breakpoints: crate::breakpoints::BreakpointStore::new(&paths),
             appearance: crate::appearance::Appearance::new(
                 settings.appearance.clone(),
@@ -2806,6 +2811,7 @@ impl Ide {
         self.decorations_tick();
         self.tests_tick(now);
         self.coverage_tick();
+        self.profiling_tick();
         self.ai_tick(now);
         self.start_queued_tasks_if_any();
         self.debug_tick(now, &mut events);
@@ -4508,6 +4514,7 @@ pub(crate) struct Parts<'a> {
     pub(crate) coverage: &'a mut crate::coverage::CoverageState,
     pub(crate) dependencies: &'a mut crate::dependencies::DependencyState,
     pub(crate) resource_monitor: &'a mut resource_monitor::ResourceMonitor,
+    pub(crate) profiling: &'a mut profiling::ProfilingState,
 }
 
 impl Ide {
@@ -4540,6 +4547,7 @@ impl Ide {
             coverage: &mut self.coverage,
             dependencies: &mut self.dependencies,
             resource_monitor: &mut self.resource_monitor,
+            profiling: &mut self.profiling,
         }
     }
 
@@ -4567,8 +4575,9 @@ impl Ide {
             coverage,
             dependencies,
             resource_monitor,
+            profiling,
         } = self.parts(now);
-        let all: [&mut dyn Subsystem; 15] = [
+        let all: [&mut dyn Subsystem; 16] = [
             tasks,
             terminals,
             vcs,
@@ -4584,6 +4593,7 @@ impl Ide {
             coverage,
             dependencies,
             resource_monitor,
+            profiling,
         ];
         for subsystem in all {
             step(subsystem, &mut cx);

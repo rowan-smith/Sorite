@@ -84,6 +84,13 @@ command packages.remove Command
 command packages.restore Command
 command packages.search Command
 command packages.update Command
+command profiling.compareBenchmarks Command
+command profiling.compareProfiles Command
+command profiling.exportProfile Command
+command profiling.importBenchmark Command
+command profiling.importProfile Command
+command profiling.profileSelected Command
+command profiling.stop Command
 command run.debug Command
 command run.editConfigurations Command
 command run.rerun Command

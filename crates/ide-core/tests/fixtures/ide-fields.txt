@@ -82,6 +82,9 @@ dependencies
 # Subsystem: the resource monitor's sampler, last sample and visibility
 # (Phase 3 030); attribution reads the other owners' records.
 resource_monitor
+# Subsystem: profile captures and benchmark runs kept for the session,
+# imports, exports and comparisons (Phase 3 031).
+profiling
 # Subsystem: appearance selection, built-in icon packs, overrides, the key
 # interner and classification rules (NF-R13, ADR 0065).
 appearance

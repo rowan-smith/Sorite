@@ -38,7 +38,9 @@ use crate::task::{TaskAction, TaskPlan};
 /// [`crate::dependencies`], with package details in
 /// [`crate::dependencies::PackageInfo`]); 3.6 added package operations
 /// ([`LanguageProvider::plan_package`], [`crate::packages`]); 3.7 added
-/// incomplete audits and unavailability markers to package operations.
+/// incomplete audits and unavailability markers to package operations; 3.8
+/// added profiling ([`ProviderRole::Profiling`],
+/// [`LanguageProvider::profile`], [`crate::profiling`]).
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -47,7 +49,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 7);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 8);
 
 /// Stable, qualified provider name: `publisher.extension/local-name`, e.g.
 /// `sorite.rust/project`.
@@ -112,10 +114,12 @@ pub enum ProviderRole {
     /// Dependency graphs from manifests, lockfiles and the ecosystem's
     /// resolver (Phase 3 028).
     Dependencies,
+    /// Starting a program under the ecosystem's profiler (Phase 3 031).
+    Profiling,
 }
 
 impl ProviderRole {
-    pub const ALL: [ProviderRole; 9] = [
+    pub const ALL: [ProviderRole; 10] = [
         ProviderRole::Project,
         ProviderRole::Toolchain,
         ProviderRole::Semantic,
@@ -125,6 +129,7 @@ impl ProviderRole {
         ProviderRole::AiContext,
         ProviderRole::Tests,
         ProviderRole::Dependencies,
+        ProviderRole::Profiling,
     ];
 
     pub fn label(self) -> &'static str {
@@ -138,6 +143,7 @@ impl ProviderRole {
             ProviderRole::AiContext => "ai_context",
             ProviderRole::Tests => "tests",
             ProviderRole::Dependencies => "dependencies",
+            ProviderRole::Profiling => "profiling",
         }
     }
 }
@@ -715,6 +721,23 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
         _folder: &Path,
     ) -> Result<crate::testing::CoverageSetup, ProviderError> {
         Err(ProviderError::unsupported(self.id(), ProviderRole::Tests))
+    }
+
+    // ---- profiling (Phase 3 031) -------------------------------------------
+
+    /// How to start what `request` names under the ecosystem's profiler,
+    /// writing a capture into `request.folder` (contract 3.8). Refuse with
+    /// a reason the person can act on when the target is not this
+    /// ecosystem's or its profiler is not available.
+    fn profile(
+        &self,
+        _project: &ProjectDescriptor,
+        _request: &crate::profiling::ProfileRequest,
+    ) -> Result<crate::profiling::ProfilePlan, ProviderError> {
+        Err(ProviderError::unsupported(
+            self.id(),
+            ProviderRole::Profiling,
+        ))
     }
 
     /// How to debug `selection`.

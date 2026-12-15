@@ -586,6 +586,9 @@ fn builtin_entries() -> Vec<Presentation> {
         view("tasks", "Tasks", Bottom, ws()),
         view("terminal", "Terminal", Bottom, ws()),
         view("output", "Output", Bottom, Vec::new()),
+        // Profiles and benchmark runs (Phase 3 031); flame graphs and
+        // comparisons open as editor tabs (unified UI).
+        view("profiler", "Profiler", Bottom, ws()),
     ];
     let activity = |id: &str, title: &str, views: &[&str]| {
         Presentation::Activity(ActivityDescriptor {
@@ -616,7 +619,14 @@ fn builtin_entries() -> Vec<Presentation> {
     all.push(activity(
         "sorite.activity.panel",
         "Panel",
-        &["problems", "locations", "tasks", "terminal", "output"],
+        &[
+            "problems",
+            "locations",
+            "tasks",
+            "terminal",
+            "output",
+            "profiler",
+        ],
     ));
     let status = |id: &str, side: Side, priority: i32| {
         Presentation::StatusItem(StatusItemDescriptor {

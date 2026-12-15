@@ -441,6 +441,11 @@ jobs:
           DOTNET_CLI_TELEMETRY_OPTOUT: "1"
           DOTNET_NOLOGO: "1"
         run: cargo test --locked -p ide-core --test coverage_real -- --ignored --test-threads=1
+      - name: Profiles taken with Node's V8 profiler
+        if: ${{ !cancelled() }}
+        env:
+          PROFILING_REAL_REQUIRED: "1"
+        run: cargo test --locked -p ide-core --test profiling_real -- --ignored --test-threads=1
       - name: Native binaries and compiler listings against llvm-objdump, clang and GCC
         if: ${{ !cancelled() }}
         env:

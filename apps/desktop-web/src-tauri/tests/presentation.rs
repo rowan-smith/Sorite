@@ -196,7 +196,9 @@ fn the_page_reads_the_core_list() {
             "locations",
             "tasks",
             "terminal",
-            "output"
+            "output",
+            // Profiles (Phase 3 031): native only, like the resource monitor.
+            "profiler"
         ]
     );
     assert!(p.views.iter().all(|v| v.kind == WireViewKind::BuiltIn));

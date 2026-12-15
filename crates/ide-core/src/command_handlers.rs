@@ -185,6 +185,28 @@ const NATIVE: &[(&str, &str, NativeFn)] = &[
         }
         Ok(())
     }),
+    (ids::PROFILE_SELECTED, "profiling", |ide, _| {
+        let id = ide
+            .selected_run_configuration()
+            .map(|e| e.config.id.clone())
+            .ok_or("no run configuration is selected")?;
+        ide.profile_run_configuration(&id).map(|_| ())
+    }),
+    (ids::PROFILE_STOP, "profiling", |ide, _| {
+        let running: Vec<_> = ide
+            .performance_profiles()
+            .into_iter()
+            .filter(|p| p.state == crate::profiling::ProfileState::Running)
+            .map(|p| p.id)
+            .collect();
+        if running.is_empty() {
+            return Err("nothing is being profiled".into());
+        }
+        for id in running {
+            ide.stop_profile(id)?;
+        }
+        Ok(())
+    }),
     (ids::TEST_RUN_AT_CURSOR, "test_explorer", |ide, c| {
         let (project, item) = test_at_cursor(ide, need(c)?)?;
         ide.run_tests(&project, TestSelection::Items(vec![item]))

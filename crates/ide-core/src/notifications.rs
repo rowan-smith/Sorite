@@ -185,6 +185,8 @@ pub(crate) enum Operation {
     Artifact(crate::artifacts::ArtifactId),
     /// A package operation (Phase 3 029).
     Package(u64),
+    /// A profile being taken or read (Phase 3 031).
+    Profile(crate::profiling::ProfileId),
 }
 
 #[derive(Debug)]
@@ -486,6 +488,7 @@ impl Ide {
                 self.cancel_artifact(artifact);
             }
             Operation::Package(run) => self.cancel_package_operation(run),
+            Operation::Profile(profile) => self.cancel_profile(profile)?,
         }
         Ok(())
     }
@@ -545,6 +548,7 @@ impl Ide {
                 Operation::Files(txn) => self.sync_files_notification(id, txn),
                 Operation::Artifact(artifact) => self.sync_artifact_notification(id, artifact),
                 Operation::Package(run) => self.sync_package_notification(id, run),
+                Operation::Profile(profile) => self.sync_profile_notification(id, profile),
             }
         }
     }
