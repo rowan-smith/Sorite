@@ -48,7 +48,7 @@ pub const MAX_FETCHES: usize = 8;
 /// Extensions of documentation pages.
 const PAGE_EXTENSIONS: &[&str] = &["md", "markdown", "mdown", "mkd"];
 
-fn is_page(path: &Path) -> bool {
+pub(crate) fn is_page(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| PAGE_EXTENSIONS.iter().any(|p| e.eq_ignore_ascii_case(p)))

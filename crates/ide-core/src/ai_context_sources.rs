@@ -38,7 +38,7 @@ const MAX_COVERAGE_FILES: usize = 40;
 /// Functions listed for a profile.
 const MAX_HOTSPOTS: usize = 30;
 
-fn clip(text: &str, max: usize) -> String {
+pub(crate) fn clip(text: &str, max: usize) -> String {
     match text.char_indices().nth(max) {
         Some((end, _)) => format!("{}…", &text[..end]),
         None => text.to_owned(),
@@ -58,7 +58,7 @@ fn percent(covered: u64, total: u64) -> String {
 
 impl Ide {
     /// The display path of `path` when it may be shared, else `None`.
-    fn shared_display(&self, path: &Path) -> Option<String> {
+    pub(crate) fn shared_display(&self, path: &Path) -> Option<String> {
         self.share_path(path).ok()?;
         self.relative_display(path)
     }
@@ -528,7 +528,7 @@ impl Ide {
 }
 
 /// `YYYY-MM-DD` (UTC) of a Unix time.
-fn time_label(seconds: i64) -> String {
+pub(crate) fn time_label(seconds: i64) -> String {
     let days = seconds.div_euclid(86_400);
     // Civil date from days since 1970-01-01 (H. Hinnant's algorithm).
     let z = days + 719_468;

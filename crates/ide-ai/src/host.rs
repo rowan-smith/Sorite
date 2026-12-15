@@ -65,6 +65,21 @@ pub enum ContextRequest {
     /// A version-control history view the person opened (036): its
     /// entries as loaded, with provider, repository and revisions.
     VcsHistory { history: u64 },
+    /// The version-control annotation (which revision last changed each
+    /// line) of an open document, as the gutter shows it (036).
+    VcsAnnotation { document: u64 },
+    /// The definitions or references list the person opened (036): each
+    /// location with its line where the document is open.
+    Locations,
+    /// The documentation of the symbol the last hover was for (036),
+    /// as the language server gave it.
+    SymbolDocumentation,
+    /// Project documentation (036): a Markdown page of the open folders,
+    /// or with no path the list of pages.
+    ProjectDocumentation { path: Option<PathBuf> },
+    /// A project's manifests, lockfiles and dependency graph (036), as
+    /// its language provider read them.
+    Dependencies { project: String },
 }
 
 /// Context returned by the host, as data.
@@ -93,7 +108,7 @@ pub struct ContextSourceInfo {
 /// Ids of the context sources this crate can ask for, with the priority a
 /// host without a registry uses (attachments, then nearby code, then
 /// related information, then search results).
-pub const STANDARD_CONTEXT_SOURCES: [ContextSourceInfo; 16] = [
+pub const STANDARD_CONTEXT_SOURCES: [ContextSourceInfo; 21] = [
     ContextSourceInfo {
         id: std::borrow::Cow::Borrowed("sorite.context.file"),
         priority: 0,
@@ -155,6 +170,26 @@ pub const STANDARD_CONTEXT_SOURCES: [ContextSourceInfo; 16] = [
         priority: 2,
     },
     ContextSourceInfo {
+        id: std::borrow::Cow::Borrowed("sorite.context.vcs_annotation"),
+        priority: 2,
+    },
+    ContextSourceInfo {
+        id: std::borrow::Cow::Borrowed("sorite.context.locations"),
+        priority: 2,
+    },
+    ContextSourceInfo {
+        id: std::borrow::Cow::Borrowed("sorite.context.symbol_documentation"),
+        priority: 2,
+    },
+    ContextSourceInfo {
+        id: std::borrow::Cow::Borrowed("sorite.context.project_documentation"),
+        priority: 2,
+    },
+    ContextSourceInfo {
+        id: std::borrow::Cow::Borrowed("sorite.context.dependencies"),
+        priority: 2,
+    },
+    ContextSourceInfo {
         id: std::borrow::Cow::Borrowed("sorite.context.search"),
         priority: 3,
     },
@@ -180,6 +215,11 @@ impl ContextRequest {
             ContextRequest::Coverage { .. } => "sorite.context.coverage",
             ContextRequest::Profile { .. } => "sorite.context.profile",
             ContextRequest::VcsHistory { .. } => "sorite.context.vcs_history",
+            ContextRequest::VcsAnnotation { .. } => "sorite.context.vcs_annotation",
+            ContextRequest::Locations => "sorite.context.locations",
+            ContextRequest::SymbolDocumentation => "sorite.context.symbol_documentation",
+            ContextRequest::ProjectDocumentation { .. } => "sorite.context.project_documentation",
+            ContextRequest::Dependencies { .. } => "sorite.context.dependencies",
         }
     }
 
@@ -220,6 +260,20 @@ impl ContextRequest {
             ContextRequest::Coverage { run: None } => "the latest coverage".into(),
             ContextRequest::Profile { profile } => format!("profile {profile}"),
             ContextRequest::VcsHistory { history } => format!("history view {history}"),
+            ContextRequest::VcsAnnotation { .. } => "the document's annotation".into(),
+            ContextRequest::Locations => "the definitions or references list".into(),
+            ContextRequest::SymbolDocumentation => "the symbol's documentation".into(),
+            ContextRequest::ProjectDocumentation { path: Some(path) } => format!(
+                "documentation page {}",
+                path.file_name().map_or_else(
+                    || path.display().to_string(),
+                    |n| n.to_string_lossy().into_owned()
+                )
+            ),
+            ContextRequest::ProjectDocumentation { path: None } => {
+                "the project's documentation pages".into()
+            }
+            ContextRequest::Dependencies { project } => format!("dependencies of {project}"),
         }
     }
 }

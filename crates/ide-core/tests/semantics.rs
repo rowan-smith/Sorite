@@ -1316,3 +1316,42 @@ fn the_server_is_told_which_lens_commands_the_editor_carries_out() {
         serde_json::json!(["rust-analyzer.showReferences"])
     );
 }
+
+/// 036 review: the definitions/references list and the hovered symbol's
+/// documentation as AI context: what the server answered, with files the
+/// person excluded counted, never named.
+#[test]
+fn references_and_symbol_documentation_are_shared_as_context_within_the_policy() {
+    use ide_core::ai::host::{AiHost, ContextRequest};
+    let main_text = "fn helper() {}\nfn main() {\n    helper();\n}\n";
+    let lib_text = "pub fn other() { helper(); }\n";
+    let mut f = fixture_with_settings(
+        &["--semantic"],
+        &[("src/main.rs", main_text), ("src/lib.rs", lib_text)],
+        "[ai]\nexclude = [\"src/lib.rs\"]\n",
+    );
+    let main = open(&mut f, "src/main.rs");
+    let _lib = open(&mut f, "src/lib.rs");
+    caret_after(&mut f.ide, main, "    help");
+    f.ide.find_references(main).unwrap();
+    poll_until(&mut f.ide, "references", |ide, _| ide.locations().is_some());
+    let item = f.ide.ai_context(&ContextRequest::Locations).unwrap();
+    let text = &item.text;
+    assert!(text.starts_with("references: "), "{text}");
+    assert!(text.contains("src/main.rs:3:5: helper();"), "{text}");
+    assert!(
+        !text.contains("lib.rs") && !text.contains("other"),
+        "{text}"
+    );
+    assert!(text.contains("(1 in files that are not shared)"), "{text}");
+
+    let offset = main_text.find("    helper").unwrap() + 6;
+    f.ide.request_hover(main, offset).unwrap();
+    poll_until(&mut f.ide, "hover", |ide, _| ide.hover().is_some());
+    let doc = f
+        .ide
+        .ai_context(&ContextRequest::SymbolDocumentation)
+        .unwrap();
+    assert!(doc.text.contains("fn helper()"), "{doc:?}");
+    assert_eq!(doc.revision, f.ide.document(main).unwrap().revision().0);
+}

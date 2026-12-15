@@ -169,6 +169,11 @@ fn the_new_sources_are_registered() {
         "sorite.context.tests",
         "sorite.context.coverage",
         "sorite.context.profile",
+        "sorite.context.vcs_annotation",
+        "sorite.context.locations",
+        "sorite.context.symbol_documentation",
+        "sorite.context.project_documentation",
+        "sorite.context.dependencies",
     ] {
         assert!(ids.iter().any(|i| i == id), "{id} in {ids:?}");
     }
@@ -286,4 +291,113 @@ fn generate_commit_message_prepares_a_preview_and_commits_nothing() {
         .output()
         .unwrap();
     assert_eq!(String::from_utf8_lossy(&status.stdout), " M src/a.rs\n");
+}
+
+/// 036 review: the annotation of an open file (no email addresses, only
+/// for the version it was made for) and the project's documentation
+/// pages, withholding secret and excluded files.
+#[test]
+fn annotation_and_documentation_context_share_only_what_may_be_shared() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
+    let root = base.join("project");
+    fs::create_dir_all(root.join("docs")).unwrap();
+    fs::create_dir_all(root.join("private")).unwrap();
+    for (path, text) in [
+        ("src.rs", "one\ntwo\n"),
+        ("README.md", "# Project\n\nHow to build.\n"),
+        ("docs/guide.md", "# Guide\n"),
+        ("private/notes.md", "# Private\n"),
+        (".env", "TOKEN=x\n"),
+    ] {
+        fs::write(root.join(path), text).unwrap();
+    }
+    git(&root, &["init", "-q"]);
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-q", "-m", "First lines"]);
+    fs::write(root.join("src.rs"), "one\ntwo\nthree\n").unwrap();
+    git(&root, &["commit", "-q", "-am", "Third line"]);
+    let config = base.join("config");
+    fs::create_dir_all(&config).unwrap();
+    fs::write(
+        config.join("settings.toml"),
+        "[ai]\nenabled = false\nexclude = [\"private/**\"]\n",
+    )
+    .unwrap();
+    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(&config)));
+    ide.open_workspace(&root).unwrap();
+    ide.vcs_activate();
+
+    // Annotation: ranges of lines with revision, author and subject.
+    let doc = ide.open_file(&root.join("src.rs")).unwrap();
+    let request = ContextRequest::VcsAnnotation {
+        document: doc.as_u64(),
+    };
+    assert!(matches!(
+        ide.ai_context(&request),
+        Err(HostError::Unavailable(m)) if m.contains("Annotate")
+    ));
+    ide.vcs_set_annotate(doc, true).unwrap();
+    settle(&mut ide, "the annotation", |ide| {
+        ide.ai_context(&request).is_ok()
+    });
+    let text = ide.ai_context(&request).unwrap().text;
+    assert!(
+        text.starts_with("annotation of src.rs (provider: Git)\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("lines 1-2: ") && text.contains("First lines"),
+        "{text}"
+    );
+    assert!(
+        text.contains("lines 3-3: ") && text.contains("Third line"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Tess Author") && !text.contains("example.invalid"),
+        "{text}"
+    );
+    // A secret file's annotation is never shared.
+    let env = ide.open_file(&root.join(".env")).unwrap();
+    ide.vcs_set_annotate(env, true).unwrap();
+    assert!(
+        ide.ai_context(&ContextRequest::VcsAnnotation {
+            document: env.as_u64()
+        })
+        .is_err()
+    );
+
+    // Documentation: the list of pages, then a page.
+    let list = ContextRequest::ProjectDocumentation { path: None };
+    let _ = ide.request_file_list();
+    settle(&mut ide, "the file list", |ide| {
+        ide.ai_context(&list).is_ok()
+    });
+    let text = ide.ai_context(&list).unwrap().text;
+    assert!(
+        text.contains("  README.md\n") && text.contains("  docs/guide.md\n"),
+        "{text}"
+    );
+    assert!(!text.contains("private"), "{text}");
+    let page = ide
+        .ai_context(&ContextRequest::ProjectDocumentation {
+            path: Some(root.join("README.md")),
+        })
+        .unwrap();
+    assert!(page.text.contains("How to build."), "{page:?}");
+    assert_eq!(page.language, "markdown");
+    for refused in [
+        root.join("private/notes.md"),
+        root.join("src.rs"),
+        root.join(".env"),
+    ] {
+        assert!(
+            ide.ai_context(&ContextRequest::ProjectDocumentation {
+                path: Some(refused.clone())
+            })
+            .is_err(),
+            "{refused:?}"
+        );
+    }
 }
