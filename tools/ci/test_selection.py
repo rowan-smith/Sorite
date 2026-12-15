@@ -238,7 +238,8 @@ class Required(unittest.TestCase):
     def test_extended_requires_every_job_and_leg(self):
         p = plan("workflow_dispatch", None, requested_tier="extended")
         for job in ["Rust (Linux)", "Rust (macos-latest)", "Rust (windows-latest)",
-                    "Real toolchains (opt-in tests)", ".NET SDK 10.0 (opt-in tests)",
+                    "Real toolchains (fuzz)", "Real toolchains (webview-acceptance)",
+                    ".NET SDK 10.0 (opt-in tests)",
                     ".NET SDK 11.0 (opt-in tests)", "Licences and advisories", "Documentation build",
                     "WebView candidate (Linux)", "WebView candidate (macos-latest)",
                     "WebView candidate (windows-latest)", "Preview host (Linux)"]:

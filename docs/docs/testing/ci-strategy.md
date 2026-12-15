@@ -99,6 +99,14 @@ flowchart LR
 
 A manual run can pick `fast`, `deep` or `extended`. It always covers every package.
 
+### Real toolchains on Linux, in legs
+
+The opt-in tests against real tools run as eleven independent legs of **Real toolchains**, one per area: `fuzz`, `core`, `python`, `java`, `javascript`, `cpp`, `tests-coverage`, `dependencies-packages`, `profiling`, `debug-acceptance` and `webview-acceptance`. Each leg installs only the tools its tests use, keeps its own Rust cache, frees unused runner disk first and reports the disk at the end. Every leg is a required job of **CI result** (`REAL_TOOLCHAIN_SLICES` in `tools/ci/selection.py`), so a missing leg fails the run.
+
+:::note Runner shutdowns are infrastructure failures
+Until 2026-12-15 this was one job, and its hosted runner was shut down mid-run five times that day, during setup or the first steps. A shutdown is recorded as an infrastructure failure, never as passed tests. With legs, only the leg that was hit needs re-running (**Re-run failed jobs**).
+:::
+
 ### Real tools on macOS and Windows (manual)
 
 The **Real tools (macOS / Windows, manual)** jobs run only in a manual run of `ci.yml` with `real_tools_other_os` ticked. It installs the same pinned tool versions where the platform has a package, runs the opt-in real-tool tests one step at a time, and launches the desktop app on the runner's own display. It is not part of **CI result** and uses no secrets: a failure is evidence to record, not a gate. Debug adapters without a package for the platform are not attempted (netcoredbg on arm64 macOS, lldb-dap on Windows), and the job says so in its steps.

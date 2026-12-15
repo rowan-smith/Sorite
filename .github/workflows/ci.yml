@@ -287,29 +287,74 @@ jobs:
           cargo test --locked -p ide-sys --test process_metrics -- --nocapture 2>&1 | grep -E '^\{|test result' || true
           cargo test --locked -p ide-core --test resource_monitor sample_cost -- --nocapture 2>&1 | grep -E '^\{|test result' || true
 
+  # Split into independent legs (owner, NF-027): each installs only what
+  # its tests need, keeps its own cache, and can be re-run alone. Every leg
+  # is required (tools/ci/selection.py REAL_TOOLCHAIN_SLICES), and every
+  # test command is the same as when this was one job.
   real-toolchains:
-    name: Real toolchains (opt-in tests)
+    name: Real toolchains (${{ matrix.slice }})
     needs: plan
     if: needs.plan.outputs.real_toolchains == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Tools: ra rust-analyzer, llvmcov cargo-llvm-cov, audit cargo-audit,
+          # dotnet, python, node, cpp, perf, debug (lldb-dap, netcoredbg), java.
+          - slice: fuzz
+            tools: ' '
+          - slice: core
+            tools: ' ra dotnet python node cpp debug '
+          - slice: python
+            tools: ' python node '
+          - slice: java
+            tools: ' java '
+          - slice: javascript
+            tools: ' dotnet node '
+          - slice: cpp
+            tools: ' cpp '
+          - slice: tests-coverage
+            tools: ' ra llvmcov dotnet python node cpp java '
+          - slice: dependencies-packages
+            tools: ' ra audit dotnet python node cpp java '
+          - slice: profiling
+            tools: ' dotnet python node cpp perf java '
+          - slice: debug-acceptance
+            tools: ' ra dotnet python node cpp debug '
+          - slice: webview-acceptance
+            tools: ' ra dotnet python node cpp debug '
     steps:
       - uses: actions/checkout@v4
+      # Hosted runners shut down mid-run five times on 2026-12-15,
+      # consistent with running out of disk: drop preinstalled SDKs this
+      # job never uses and report the space before and after.
+      - name: Free and report disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift
+          df -h /
       - name: Install the toolchain pinned in rust-toolchain.toml
         run: rustup toolchain install
       - name: Install rust-analyzer
+        if: ${{ contains(matrix.tools, ' ra ') }}
         run: rustup component add rust-analyzer
       - name: Install cargo-llvm-cov 0.9.4 and llvm-tools (coverage, Phase 3 027)
+        if: ${{ contains(matrix.tools, ' llvmcov ') }}
         run: |
           rustup component add llvm-tools
           cargo install cargo-llvm-cov --version 0.9.4 --locked
       - name: Install cargo-audit 0.23.0 (package audits, Phase 3 029)
+        if: ${{ contains(matrix.tools, ' audit ') }}
         run: cargo install cargo-audit --version 0.23.0 --locked
       - name: Install the .NET SDK
+        if: ${{ contains(matrix.tools, ' dotnet ') }}
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "10.0.x"
       - name: Install csharp-ls and ilspycmd
+        if: ${{ contains(matrix.tools, ' dotnet ') }}
         run: |
           dotnet tool install --global csharp-ls --version 0.28.0
           dotnet tool install --global ilspycmd --version 11.2.0.10050
@@ -317,23 +362,29 @@ jobs:
           dotnet tool install --global dotnet-trace --version 10.0.750501
           echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
       - name: Install Python, pytest and Pyright
+        if: ${{ contains(matrix.tools, ' python ') }}
         uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: |
+      - if: ${{ contains(matrix.tools, ' python ') }}
+        run: |
           # uv and Conan: dependency graphs (Phase 3 028).
           python -m pip install pytest==9.1.1 debugpy==1.8.22 poetry==2.4.3 coverage==7.18.0 gcovr==8.9 uv==0.11.32 conan==2.32.0 pip-audit==2.10.1 py-spy==0.4.1
           npm install --global pyright@1.1.414
       # Node.js 22 pinned: run_configs_real runs TypeScript with
       # --experimental-strip-types (22.6 or newer).
       - uses: actions/setup-node@v4
+        if: ${{ contains(matrix.tools, ' node ') }}
         with:
           node-version: '22'
       - name: Install pnpm, Yarn 1 and typescript-language-server
+        if: ${{ contains(matrix.tools, ' node ') }}
         run: npm install --global pnpm@10.34.10 yarn@1.22.22 typescript-language-server@5.3.0 typescript@5.9.3
       - name: Install C and C++ tools (CMake, Ninja, Meson, GoogleTest, clangd)
+        if: ${{ contains(matrix.tools, ' cpp ') }}
         run: sudo apt-get install --yes cmake ninja-build meson libgtest-dev catch2 clangd-18 clang-18 llvm-18
       - name: Install Linux perf for native profiles (Phase 3 033)
+        if: ${{ contains(matrix.tools, ' perf ') }}
         # perf for the runner's kernel. Ubuntu forbids unprivileged
         # sampling by default (perf_event_paranoid 4); the runner allows a
         # program to profile what it starts (2). Sorite itself never
@@ -344,6 +395,7 @@ jobs:
           sudo sysctl -w kernel.perf_event_paranoid=2
           perf --version
       - name: Install debug adapters (lldb-dap, netcoredbg)
+        if: ${{ contains(matrix.tools, ' debug ') }}
         run: |
           sudo apt-get install --yes lldb-18
           curl -sSfL -o "$RUNNER_TEMP/netcoredbg.tar.gz" \
@@ -351,6 +403,7 @@ jobs:
           tar -xzf "$RUNNER_TEMP/netcoredbg.tar.gz" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/netcoredbg" >> "$GITHUB_PATH"
       - name: Install JDKs 17 and 25 (25 last, the default)
+        if: ${{ contains(matrix.tools, ' java ') }}
         uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -358,10 +411,12 @@ jobs:
             17
             25
       - name: Install Gradle 9.2.0 (8.x cannot run on JDK 25, the default)
+        if: ${{ contains(matrix.tools, ' java ') }}
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "9.2.0"
       - name: Install Eclipse JDT LS 1.64.0 (checksum pinned)
+        if: ${{ contains(matrix.tools, ' java ') }}
         run: |
           curl -sSfL -o "$RUNNER_TEMP/jdtls.tar.gz" \
             https://download.eclipse.org/jdtls/milestones/1.64.0/jdt-language-server-1.64.0-202612071418.tar.gz
@@ -376,6 +431,7 @@ jobs:
       # Restored and saved separately: a cache step saves only when the
       # whole job passes, and an older key still holds the earlier jars.
       - name: Restore debug adapter downloads
+        if: ${{ matrix.slice != 'fuzz' }}
         id: adapters
         uses: actions/cache/restore@v4
         with:
@@ -383,6 +439,7 @@ jobs:
           key: debug-adapters-java-debug-0.53.1-js-debug-1.105.0-vineflower-1.12.0
           restore-keys: debug-adapters-
       - name: Install the java-debug plugin 0.53.1 for JDT LS (checksum pinned)
+        if: ${{ matrix.slice != 'fuzz' }}
         id: java-debug
         run: |
           mkdir -p ~/.cache/sorite-ci/adapters "$RUNNER_TEMP/java-debug"
@@ -395,7 +452,7 @@ jobs:
       - name: Install js-debug 1.105.0 (the js-debug-dap release, checksum pinned)
         # Each adapter installs even when an earlier download failed.
         id: js-debug
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice != 'fuzz' }}
         run: |
           mkdir -p ~/.cache/sorite-ci/adapters "$RUNNER_TEMP/js-debug"
           archive=~/.cache/sorite-ci/adapters/js-debug-dap-v1.105.0.tar.gz
@@ -409,7 +466,7 @@ jobs:
       # `vineflower` command a person would install.
       - name: Install Vineflower 1.12.0 (checksum pinned)
         id: vineflower
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice != 'fuzz' }}
         run: |
           mkdir -p ~/.cache/sorite-ci/adapters "$RUNNER_TEMP/vineflower/bin"
           jar=~/.cache/sorite-ci/adapters/vineflower-1.12.0.jar
@@ -426,7 +483,7 @@ jobs:
       - name: Save debug adapter downloads
         # Only a complete set is saved.
         if: >-
-          ${{ !cancelled() && steps.adapters.outputs.cache-hit != 'true'
+          ${{ matrix.slice != 'fuzz' && !cancelled() && steps.adapters.outputs.cache-hit != 'true'
           && steps.java-debug.outcome == 'success' && steps.js-debug.outcome == 'success'
           && steps.vineflower.outcome == 'success' }}
         continue-on-error: true
@@ -437,6 +494,7 @@ jobs:
       # Maven Central rate-limits shared runners (HTTP 429 seen on eee71b9):
       # keep the artefacts the Java tests download between runs.
       - name: Cache Maven and Gradle downloads
+        if: ${{ contains(matrix.tools, ' java ') }}
         uses: actions/cache@v4
         with:
           path: |
@@ -445,27 +503,30 @@ jobs:
           key: java-real-${{ hashFiles('crates/ide-core/tests/java_real.rs', 'extensions/languages/java/tests/*.rs') }}
           restore-keys: java-real-
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: real-${{ matrix.slice }}
       - name: Native editor view fuzzing (5 minutes, NF-002)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 'fuzz' }}
         env:
           SORITE_FUZZ_SECONDS: '300'
         run: cargo test --locked --release -p ide-editor-view --test text_correctness arbitrary_text_never_panics
       - name: Native label fuzzing (2 minutes, NF-025)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 'fuzz' }}
         env:
           SORITE_FUZZ_SECONDS: '120'
         run: cargo test --locked --release -p ide-editor-view --test labels arbitrary_labels_are_bounded_and_never_panic
       - name: Opt-in tests that need real language servers
+        if: ${{ !cancelled() && matrix.slice == 'core' }}
         run: cargo test --locked -p ide-core --test session -- --ignored
       - name: Extension manifest fuzzing (long campaign, PF-013)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 'fuzz' }}
         env:
           MANIFEST_FUZZ_ITERATIONS: "500000"
           # A new seed each run; a failure prints it for replay.
           MANIFEST_FUZZ_SEED: ${{ github.run_id }}
         run: cargo test --locked --release -p ide-extensions --test manifest_fuzz -- --ignored --nocapture
       - name: Preview channel fuzzing (long campaign, NF-025)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 'fuzz' }}
         env:
           CHANNEL_FUZZ_ITERATIONS: "1000000"
           # A new seed each run; a failure prints it for replay.
@@ -473,37 +534,37 @@ jobs:
         run: cargo test --locked --release -p ide-preview-channel --test channel_fuzz -- --ignored --nocapture
       - name: Rust vertical slice against real Cargo and rust-analyzer
         # Each slice reports even when an earlier one failed.
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 'core' }}
         run: cargo test --locked -p ide-core --test rust_real -- --ignored
       # dotnet_real runs in the dotnet-sdks job, once per pinned SDK.
       - name: Python vertical slice against a real interpreter and Pyright
         # Each slice reports even when an earlier one failed.
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 'python' }}
         run: |
           cargo test --locked -p ide-core --test python_real -- --ignored
           cargo test --locked -p ide-lang-python --test bytecode_real -- --ignored
       - name: Java vertical slice against a real JDK, Maven, Gradle and JDT LS
         # Each slice reports even when an earlier one failed.
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 'java' }}
         run: |
           cargo test --locked -p ide-core --test java_real -- --ignored --test-threads=1
           cargo test --locked -p ide-lang-java --test jvm_real -- --ignored
           cargo test --locked -p ide-lang-java --test predict_real -- --ignored
           cargo test --locked -p ide-lang-java --test bytecode_real -- --ignored
       - name: JavaScript and TypeScript vertical slice against Node.js, pnpm and typescript-language-server
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 'javascript' }}
         run: |
           cargo test --locked -p ide-core --test javascript_real -- --ignored --test-threads=1
           cargo test --locked -p ide-lang-javascript --test predict_real -- --ignored
           cargo test --locked -p ide-lang-javascript --test generated_real -- --ignored
       - name: Run configurations against .NET and Node.js (API + TypeScript frontend compound)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 'javascript' }}
         env:
           DOTNET_CLI_TELEMETRY_OPTOUT: "1"
           DOTNET_NOLOGO: "1"
         run: cargo test --locked -p ide-core --test run_configs_real -- --ignored --test-threads=1
       - name: C and C++ vertical slice against GCC, CMake, Meson, Make, GoogleTest and clangd
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 'cpp' }}
         run: |
           cargo test --locked -p ide-core --test cpp_real -- --ignored --test-threads=1
           cargo test --locked -p ide-lang-cpp --test predict_real -- --ignored
@@ -512,7 +573,7 @@ jobs:
         # Maven and Gradle, Jest and Vitest, CTest with GoogleTest and
         # Catch2. The Gradle project asks for JDK 17 (.java-version), not
         # the newest installed, and the test checks that it gets it.
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 'tests-coverage' }}
         env:
           DOTNET_CLI_TELEMETRY_OPTOUT: "1"
           DOTNET_NOLOGO: "1"
@@ -521,7 +582,7 @@ jobs:
       - name: Dependency graphs against each ecosystem's resolver (Phase 3 028)
         # Static graph read, then the tool's resolved graph on request,
         # compared; resolving must change no project file.
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 'dependencies-packages' }}
         # Conan needs a default profile; vcpkg is the runner image's copy
         # (VCPKG_INSTALLATION_ROOT).
         env:
@@ -537,7 +598,7 @@ jobs:
       - name: Package operations against each ecosystem's tool (Phase 3 029)
         # Changes run in a copy and come back as a proposal; lifecycle
         # scripts run only in a consented restore. Reaches public registries.
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 'dependencies-packages' }}
         env:
           PACKAGES_REAL_REQUIRED: "1"
           DOTNET_CLI_TELEMETRY_OPTOUT: "1"
@@ -551,7 +612,7 @@ jobs:
         # cargo llvm-cov, coverlet, coverage.py, JaCoCo through Maven and
         # Gradle, Jest and gcovr. A missing tool fails here instead of
         # skipping. Gradle runs on JDK 17, as in tests_real.
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 'tests-coverage' }}
         env:
           TESTS_GRADLE_JDK: "17"
           COVERAGE_REAL_REQUIRED: "1"
@@ -559,48 +620,51 @@ jobs:
           DOTNET_NOLOGO: "1"
         run: cargo test --locked -p ide-core --test coverage_real -- --ignored --test-threads=1
       - name: Profiles taken with Node's V8 profiler, Java Flight Recorder, dotnet-trace, py-spy and perf
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 'profiling' }}
         env:
           PROFILING_REAL_REQUIRED: "1"
           DOTNET_CLI_TELEMETRY_OPTOUT: "1"
           DOTNET_NOLOGO: "1"
         run: cargo test --locked -p ide-core --test profiling_real -- --ignored --test-threads=1
       - name: Native binaries and compiler listings against llvm-objdump, clang and GCC
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 'core' }}
         env:
           LLVM_OBJDUMP: llvm-objdump-18
         run: cargo test --locked -p ide-artifacts-native --test native_real -- --ignored
       - name: Managed installs from the bundled catalogue (Node.js, .NET SDK)
         # Real downloads from the vendors, verified, then discovered (013C).
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 'core' }}
         run: cargo test --locked -p ide-core --test managed_toolchains -- --ignored --nocapture
       - name: Debugging with real adapters (lldb-dap for Rust and C++, debugpy, netcoredbg)
         # Each slice reports even when an earlier one failed.
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 'debug-acceptance' }}
         env:
           DOTNET_CLI_TELEMETRY_OPTOUT: "1"
           DOTNET_NOLOGO: "1"
         run: cargo test --locked -p ide-core --test debug_real -- --ignored
       - name: Polyglot acceptance through the desktop app (fixtures/polyglot)
         # Each slice reports even when an earlier one failed.
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 'debug-acceptance' }}
         env:
           DOTNET_CLI_TELEMETRY_OPTOUT: "1"
           DOTNET_NOLOGO: "1"
         run: cargo test --locked -p axiom-desktop acceptance -- --ignored --test-threads=1
       - name: WebKitGTK headers and the frontend for the WebView workbench
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 'webview-acceptance' }}
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev
           cd apps/desktop-web && npm ci && npm run build
       - name: Polyglot acceptance through the WebView session host (fixtures/polyglot)
         # The same language workflows as the WebView workbench drives them.
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 'webview-acceptance' }}
         env:
           DOTNET_CLI_TELEMETRY_OPTOUT: "1"
           DOTNET_NOLOGO: "1"
         run: cargo test --locked --manifest-path apps/desktop-web/src-tauri/Cargo.toml --test acceptance -- --ignored --test-threads=1
+      - name: Disk space at the end
+        if: always()
+        run: df -h /
 
   dotnet-sdks:
     name: .NET SDK ${{ matrix.sdk }} (opt-in tests)
