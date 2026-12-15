@@ -11,7 +11,8 @@ use std::collections::BTreeSet;
 
 use ide_core::Ide;
 use ide_core::resource_monitor::{
-    DiskUse, Memory, MonitorCost, ResourceAction, ResourceKind, ResourceRow, ResourceView, Sampling,
+    DiskUse, Memory, MemoryMeasure, MonitorCost, ResourceAction, ResourceKind, ResourceRow,
+    ResourceView, Sampling,
 };
 
 /// What a missing measure reads.
@@ -127,23 +128,29 @@ pub fn cpu_text(cpu: Option<f64>) -> String {
     cpu.map_or_else(|| UNAVAILABLE.into(), |c| format!("{c:.1}%"))
 }
 
-/// A row's measures, for its accessible name and its cells: CPU, PSS,
-/// private and (one process only) RSS.
-pub fn measures(cpu: Option<f64>, m: &Memory) -> Vec<(&'static str, String)> {
-    let mut out = vec![
-        ("CPU", cpu_text(cpu)),
-        ("PSS", kib_text(m.pss_kib)),
-        ("Private", kib_text(m.private_kib)),
-    ];
-    if m.rss_kib.is_some() {
-        out.push(("RSS", kib_text(m.rss_kib)));
+/// A row's measures, for its accessible name and its cells: CPU, then the
+/// platform's memory measures in the core's order, each under the name of
+/// what it is (a Windows working set or a macOS footprint is never called
+/// PSS). A measure that does not sum shows only where the core gives it
+/// (rows of one process).
+pub fn measures(
+    cpu: Option<f64>,
+    m: &Memory,
+    shown: &[MemoryMeasure],
+) -> Vec<(&'static str, String)> {
+    let mut out = vec![("CPU", cpu_text(cpu))];
+    for &k in shown {
+        let v = m.get(k);
+        if k.sums() || v.is_some() {
+            out.push((k.label(), kib_text(v)));
+        }
     }
     out
 }
 
 /// A row's measures as one line under its name: CPU, memory, threads.
-pub fn measures_line(r: &ResourceRow) -> String {
-    let mut parts: Vec<String> = measures(r.cpu_percent, &r.memory)
+pub fn measures_line(r: &ResourceRow, shown: &[MemoryMeasure]) -> String {
+    let mut parts: Vec<String> = measures(r.cpu_percent, &r.memory, shown)
         .into_iter()
         .map(|(k, v)| format!("{k} {v}"))
         .collect();
@@ -162,7 +169,7 @@ fn threads_text(t: u64) -> String {
 }
 
 /// A row read as one line (its accessible name).
-pub fn row_text(r: &ResourceRow) -> String {
+pub fn row_text(r: &ResourceRow, shown: &[MemoryMeasure]) -> String {
     let mut parts = vec![r.label.clone()];
     if r.processes > 0 {
         parts.push(match r.processes {
@@ -175,7 +182,7 @@ pub fn row_text(r: &ResourceRow) -> String {
     }
     if r.processes > 0 {
         parts.extend(
-            measures(r.cpu_percent, &r.memory)
+            measures(r.cpu_percent, &r.memory, shown)
                 .into_iter()
                 .map(|(k, v)| format!("{k} {v}")),
         );
@@ -247,21 +254,53 @@ mod tests {
         assert_eq!(cpu_text(Some(12.345)), "12.3%");
     }
 
+    const LINUX: &[MemoryMeasure] = &[
+        MemoryMeasure::Pss,
+        MemoryMeasure::Private,
+        MemoryMeasure::Rss,
+    ];
+
     #[test]
     fn rss_is_shown_only_when_the_core_gives_it() {
         let shared = Memory {
             pss_kib: Some(1024),
-            private_kib: None,
-            rss_kib: None,
+            ..Memory::default()
         };
-        let m = measures(Some(1.0), &shared);
+        let m = measures(Some(1.0), &shared, LINUX);
         assert_eq!(m.len(), 3);
         assert_eq!(m[2], ("Private", "unavailable".into()));
         let one = Memory {
             rss_kib: Some(4096),
             ..shared
         };
-        assert_eq!(measures(None, &one)[3], ("RSS", "4.0 MiB".into()));
+        assert_eq!(measures(None, &one, LINUX)[3], ("RSS", "4.0 MiB".into()));
+    }
+
+    #[test]
+    fn other_platforms_name_their_own_measures_never_pss() {
+        let windows = [MemoryMeasure::PrivateCommit, MemoryMeasure::WorkingSet];
+        let m = Memory {
+            private_commit_kib: Some(2048),
+            working_set_kib: Some(4096),
+            ..Memory::default()
+        };
+        let shown = measures(None, &m, &windows);
+        assert_eq!(shown[1], ("Private commit", "2.0 MiB".into()));
+        assert_eq!(shown[2], ("Working set", "4.0 MiB".into()));
+        // A sum of several processes has no working set: left out, not 0.
+        let sum = Memory {
+            working_set_kib: None,
+            ..m
+        };
+        assert_eq!(measures(None, &sum, &windows).len(), 2);
+        let mac = [MemoryMeasure::PhysFootprint, MemoryMeasure::Rss];
+        let none = measures(None, &Memory::default(), &mac);
+        assert_eq!(none.len(), 1, "no footprint or RSS given: none shown");
+        assert!(
+            measures(None, &m, &windows)
+                .iter()
+                .all(|(k, _)| *k != "PSS")
+        );
     }
 
     #[test]
@@ -293,18 +332,18 @@ mod tests {
         r.cpu_percent = Some(3.0);
         r.memory.pss_kib = Some(10 * 1024);
         assert_eq!(
-            row_text(&r),
+            row_text(&r, LINUX),
             "rust-analyzer, 2 processes, 9 threads, CPU 3.0%, PSS 10.0 MiB, Private unavailable"
         );
         assert_eq!(
-            measures_line(&r),
+            measures_line(&r, LINUX),
             "CPU 3.0% · PSS 10.0 MiB · Private unavailable · 9 threads"
         );
         r.threads = Some(1);
-        assert!(row_text(&r).contains("1 thread,"));
+        assert!(row_text(&r, LINUX).contains("1 thread,"));
         // In-process work has no processes and no measures of its own.
         assert_eq!(
-            row_text(&row("Git status", ResourceKind::VersionControl, 0)),
+            row_text(&row("Git status", ResourceKind::VersionControl, 0), LINUX),
             "Git status"
         );
     }

@@ -5,7 +5,7 @@
 //! Controls go to the row's owner through the core, never to a process.
 
 use eframe::egui::{self, Role, WidgetInfo};
-use ide_core::resource_monitor::{ResourceAction, ResourceRow, Sampling};
+use ide_core::resource_monitor::{MemoryMeasure, ResourceAction, ResourceRow, Sampling};
 use ide_workbench::model::resource_monitor::{self as model, Monitor};
 
 use ide_workbench::model::icons::Icon;
@@ -90,7 +90,7 @@ fn show(
                     });
                 }
                 Some(s) => {
-                    let total = model::measures(s.total_cpu_percent, &s.total)
+                    let total = model::measures(s.total_cpu_percent, &s.total, s.measures)
                         .into_iter()
                         .map(|(k, v)| format!("{k} {v}"))
                         .collect::<Vec<_>>()
@@ -109,7 +109,7 @@ fn show(
                         ui.add_space(sp.s);
                         ui.label(egui::RichText::new(title).strong());
                         for r in rows {
-                            row(ui, m, labels, r, acts);
+                            row(ui, m, labels, r, s.measures, acts);
                         }
                     }
                     if !s.disk.is_empty() {
@@ -121,6 +121,11 @@ fn show(
                     }
                     ui.add_space(sp.m);
                     ui.weak(model::cost_text(&s.cost));
+                    // What this platform's sample could not measure, beside
+                    // what it cost: never shown as zero above.
+                    for l in &s.limitations {
+                        ui.weak(l);
+                    }
                 }
             }
             if !view.in_process.is_empty() {
@@ -128,7 +133,7 @@ fn show(
                 ui.label(egui::RichText::new("Inside the Sorite process").strong());
                 ui.weak("Counted in the Sorite row; not measured on their own.");
                 for r in &view.in_process {
-                    row(ui, m, labels, r, acts);
+                    row(ui, m, labels, r, MemoryMeasure::for_platform(), acts);
                 }
             }
         });
@@ -136,7 +141,14 @@ fn show(
 
 /// One row: its name and measures on one line, the owner's controls, and
 /// its facts when unfolded.
-fn row(ui: &mut egui::Ui, m: &Monitor, labels: &mut Labels, r: &ResourceRow, acts: &mut Vec<Act>) {
+fn row(
+    ui: &mut egui::Ui,
+    m: &Monitor,
+    labels: &mut Labels,
+    r: &ResourceRow,
+    shown: &[MemoryMeasure],
+    acts: &mut Vec<Act>,
+) {
     let c = style::colors(ui.ctx());
     let open = m.expanded.contains(&r.id);
     ui.horizontal(|ui| {
@@ -161,14 +173,14 @@ fn row(ui: &mut egui::Ui, m: &Monitor, labels: &mut Labels, r: &ResourceRow, act
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 let room = ui.available_width();
                 let resp = labels.show_within(ui, &r.label, c.text, room);
-                let text = model::row_text(r);
+                let text = model::row_text(r, shown);
                 resp.widget_info(|| WidgetInfo::labeled(Role::Label, true, &text));
             });
         });
     });
     if r.processes > 0 {
         ui.indent(("resource-measures", &r.id), |ui| {
-            ui.weak(model::measures_line(r));
+            ui.weak(model::measures_line(r, shown));
         });
     }
     if open {
