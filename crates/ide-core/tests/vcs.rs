@@ -543,7 +543,16 @@ fn failing_reads_back_off_instead_of_retrying_in_a_loop() {
     // Focus may refresh every 20 ms here: only the back-off holds reads.
     let (_dir, root, mut ide) = counted_fixture(Arc::clone(&provider), Duration::from_millis(20));
     ide.vcs_activate();
-    run_for(&mut ide, Duration::from_millis(300), |_, _| {});
+    // The first read fails; a loaded runner may take a while to finish it.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !ide
+        .vcs_repositories()
+        .first()
+        .is_some_and(|r| matches!(r.status, RepoStatus::Failed(_)))
+    {
+        assert!(Instant::now() < deadline, "{:?}", ide.vcs_repositories());
+        run_for(&mut ide, Duration::from_millis(50), |_, _| {});
+    }
     assert!(matches!(
         ide.vcs_repositories()[0].status,
         RepoStatus::Failed(ref m) if m.contains("broken on purpose")
