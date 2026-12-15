@@ -285,13 +285,16 @@ fn benchmark_runs_compare_only_under_the_same_conditions() {
     assert_eq!(ide.benchmarks().len(), 3);
 }
 
-// ---- synthetic profiling providers (contract 3.8) -------------------------------
+// ---- synthetic profiling providers (contracts 3.8 and 3.9) ----------------------
 
 use std::sync::Arc;
 
 use ide_core::ProjectsState;
 use ide_core::languages::LanguageId;
-use ide_core::languages::profiling::{CaptureFormat, ProfilePlan, ProfileRequest};
+use ide_core::languages::profiling::{
+    CAPTURE_PLACEHOLDER, CaptureFormat, FrameQuery, FrameSource, ProfileConversion, ProfilePlan,
+    ProfileRequest,
+};
 use ide_core::languages::provider::{
     CancelToken, LanguageProvider, ProjectDescriptor, ProviderError, ProviderId, ProviderRole,
     WorkspaceSnapshot,
@@ -313,7 +316,10 @@ fn built(package: &str, bin: &str) -> PathBuf {
 
 /// `profa` "profiles" by having the fake process copy the project's
 /// `known.folded` into the host's folder after `.sleep` ms; `profb` asks
-/// for its capture outside the folder, which the host refuses.
+/// for its capture outside the folder, which the host refuses; `profc`
+/// writes a capture that its own converter (the fake process printing
+/// it, or failing when the project has `.fail`) turns into folded stacks,
+/// and locates its frames (contract 3.9).
 #[derive(Debug)]
 struct Prof {
     id: ProviderId,
@@ -352,11 +358,31 @@ impl LanguageProvider for Prof {
         project: &ProjectDescriptor,
         request: &ProfileRequest,
     ) -> Result<ProfilePlan, ProviderError> {
-        let capture = if self.lang == "profa" {
-            request.folder.join("cap.folded")
-        } else {
-            project.root.join("cap.folded")
+        let capture = match self.lang {
+            "profa" => request.folder.join("cap.folded"),
+            "profc" => request.folder.join("cap.raw"),
+            _ => project.root.join("cap.folded"),
         };
+        let convert = (self.lang == "profc").then(|| {
+            let fail = project.root.join(".fail").exists();
+            ProfileConversion {
+                program: if project.root.join(".missing").exists() {
+                    "no-such-converter-anywhere".into()
+                } else {
+                    self.proc.display().to_string()
+                },
+                args: if fail {
+                    vec![
+                        "script".into(),
+                        "err:the recording is damaged".into(),
+                        "exit:2".into(),
+                    ]
+                } else {
+                    vec!["script".into(), format!("cat:{CAPTURE_PLACEHOLDER}")]
+                },
+                requires: "the converter".into(),
+            }
+        });
         let sleep = fs::read_to_string(project.root.join(".sleep")).unwrap_or_default();
         Ok(ProfilePlan {
             profiler: format!("{} sampler", self.lang),
@@ -366,7 +392,14 @@ impl LanguageProvider for Prof {
                 format!("sleep:{}", sleep.trim()),
                 format!(
                     "copy:{}=>{}",
-                    project.root.join("known.folded").display(),
+                    project
+                        .root
+                        .join(if self.lang == "profc" {
+                            "known.raw"
+                        } else {
+                            "known.folded"
+                        })
+                        .display(),
                     capture.display()
                 ),
             ],
@@ -375,7 +408,38 @@ impl LanguageProvider for Prof {
             format: CaptureFormat::Folded,
             capture_on_stop: false,
             requires: "nothing".into(),
+            convert,
         })
+    }
+    fn locate_profile_frames(
+        &self,
+        project: &ProjectDescriptor,
+        _request: &ProfileRequest,
+        frames: &[FrameQuery],
+    ) -> Vec<Option<FrameSource>> {
+        frames
+            .iter()
+            .map(|f| match f.name.as_str() {
+                "hot" => Some(FrameSource {
+                    path: project.root.join("hot.src"),
+                    line: Some(2),
+                }),
+                // Outside the project, relative, or escaping it: dropped.
+                "cold" => Some(FrameSource {
+                    path: project.root.parent().unwrap().join("a/known.folded"),
+                    line: Some(1),
+                }),
+                "leaf" => Some(FrameSource {
+                    path: "hot.src".into(),
+                    line: None,
+                }),
+                "main" => Some(FrameSource {
+                    path: project.root.join("../c/hot.src"),
+                    line: None,
+                }),
+                _ => None,
+            })
+            .collect()
     }
 }
 
@@ -397,6 +461,9 @@ fn synthetic(trusted: bool) -> (Fixture, Ide) {
         ("a/known.folded", KNOWN),
         ("b/profb.proj", ""),
         ("b/known.folded", KNOWN),
+        ("c/profc.proj", ""),
+        ("c/known.raw", KNOWN),
+        ("c/hot.src", "one\ntwo\n"),
     ] {
         let path = f.root.join(path);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -404,11 +471,11 @@ fn synthetic(trusted: bool) -> (Fixture, Ide) {
     }
     let proc = built("ide-process", "ide-fake-proc");
     let mut options = IdeOptions::new(ConfigPaths::at(&f.config));
-    options.extra_extensions = ["profa", "profb"]
+    options.extra_extensions = ["profa", "profb", "profc"]
         .iter()
         .map(|l| prof_manifest(l))
         .collect();
-    options.providers = ["profa", "profb"]
+    options.providers = ["profa", "profb", "profc"]
         .into_iter()
         .map(|lang| {
             Arc::new(Prof {
@@ -425,17 +492,14 @@ fn synthetic(trusted: bool) -> (Fixture, Ide) {
     }
     ide.request_projects().unwrap();
     let deadline = Instant::now() + Duration::from_secs(20);
-    while !matches!(ide.projects(), ProjectsState::Ready(r) if r.projects.len() == 2) {
+    while !matches!(ide.projects(), ProjectsState::Ready(r) if r.projects.len() == 3) {
         assert!(Instant::now() < deadline, "no projects");
         ide.poll(Instant::now());
         std::thread::sleep(Duration::from_millis(10));
     }
-    for lang in ["profa", "profb"] {
+    for lang in ["profa", "profb", "profc"] {
         let mut c = RunConfiguration::new(lang, lang, RunKind::Profile);
-        c.project = Some(format!(
-            "test.{lang}/p#{}",
-            if lang == "profa" { "a" } else { "b" }
-        ));
+        c.project = Some(format!("test.{lang}/p#{}", &lang[4..]));
         ide.save_run_configuration(c, Scope::Private, None).unwrap();
     }
     (f, ide)
@@ -531,4 +595,51 @@ fn profiling_needs_trust_and_a_cancelled_profile_leaves_nothing() {
         .execute_command(ide_core::commands::ids::PROFILE_STOP, None)
         .unwrap_err();
     assert!(why.contains("nothing is being profiled"), "{why}");
+}
+
+#[test]
+fn a_capture_is_converted_by_its_providers_tool_and_frames_are_located_only_in_the_project() {
+    let (f, mut ide) = synthetic(true);
+    let id = ide.profile_run_configuration("profc").unwrap();
+    assert_eq!(read(&mut ide, id), ProfileState::Ready);
+    let p = ide.performance_profile(id).unwrap();
+    assert_eq!(p.total(), 10);
+    let frame = |name: &str| {
+        p.hotspots(10)
+            .into_iter()
+            .find(|h| p.frame(h.frame).name == name)
+            .unwrap()
+            .frame
+    };
+    // Located inside the project: navigable, at the provider's line.
+    let (path, line) = ide.profile_frame_location(id, frame("hot")).unwrap();
+    assert_eq!(path, f.root.join("c/hot.src"));
+    assert_eq!(line, Some(2));
+    // Outside the project, relative or escaping it: never kept.
+    for name in ["cold", "leaf", "main"] {
+        let why = ide.profile_frame_location(id, frame(name)).unwrap_err();
+        assert!(why.contains("gave no file"), "{name}: {why}");
+    }
+
+    // A conversion that fails says why, and the capture is not kept.
+    fs::write(f.root.join("c/.fail"), "").unwrap();
+    let id = ide.profile_run_configuration("profc").unwrap();
+    let folder = ide.profile_capture_folder(id).unwrap();
+    let ProfileState::Failed(why) = read(&mut ide, id) else {
+        panic!("a failed conversion was read");
+    };
+    assert!(
+        why.contains("could not be converted") && why.contains("the recording is damaged"),
+        "{why}"
+    );
+    assert!(!folder.exists());
+
+    // A converter that is not installed names what is needed.
+    fs::remove_file(f.root.join("c/.fail")).unwrap();
+    fs::write(f.root.join("c/.missing"), "").unwrap();
+    let id = ide.profile_run_configuration("profc").unwrap();
+    let ProfileState::Failed(why) = read(&mut ide, id) else {
+        panic!("a missing converter was read");
+    };
+    assert!(why.contains("needs the converter"), "{why}");
 }

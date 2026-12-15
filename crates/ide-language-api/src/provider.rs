@@ -40,7 +40,9 @@ use crate::task::{TaskAction, TaskPlan};
 /// ([`LanguageProvider::plan_package`], [`crate::packages`]); 3.7 added
 /// incomplete audits and unavailability markers to package operations; 3.8
 /// added profiling ([`ProviderRole::Profiling`],
-/// [`LanguageProvider::profile`], [`crate::profiling`]).
+/// [`LanguageProvider::profile`], [`crate::profiling`]); 3.9 added capture
+/// conversion ([`crate::profiling::ProfilePlan::convert`]) and frame
+/// locations ([`LanguageProvider::locate_profile_frames`]).
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -49,7 +51,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 8);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 9);
 
 /// Stable, qualified provider name: `publisher.extension/local-name`, e.g.
 /// `sorite.rust/project`.
@@ -738,6 +740,20 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
             self.id(),
             ProviderRole::Profiling,
         ))
+    }
+
+    /// Where the code of `frames` is, for frames of a capture made with
+    /// this provider's plan that name no file (contract 3.9): one entry
+    /// per frame, `None` when unknown. Only paths inside `project` are
+    /// useful; the host drops any other. Called off the owner thread,
+    /// with at most [`crate::profiling::MAX_LOCATED_FRAMES`] frames.
+    fn locate_profile_frames(
+        &self,
+        _project: &ProjectDescriptor,
+        _request: &crate::profiling::ProfileRequest,
+        frames: &[crate::profiling::FrameQuery],
+    ) -> Vec<Option<crate::profiling::FrameSource>> {
+        vec![None; frames.len()]
     }
 
     /// How to debug `selection`.
