@@ -1,12 +1,14 @@
 //! Phases 3 031 and 032: profiles taken with real profilers, Node's
-//! built-in V8 sampler (`node --cpu-prof`) and Java Flight Recorder
-//! (`java -XX:StartFlightRecording`, converted with `jfr print`), through
-//! a run configuration of kind `profile`. Checks that the hot function is found and opens in the
+//! built-in V8 sampler (`node --cpu-prof`), Java Flight Recorder
+//! (`java -XX:StartFlightRecording`, converted with `jfr print`) and
+//! `dotnet-trace` (frames located through the assembly's PDB), through a
+//! run configuration of kind `profile`. Checks that the hot function is found and opens in the
 //! workspace, that a stopped run says why it has no capture, and that a
 //! cancelled one leaves nothing behind.
 //!
 //! Opt-in (`#[ignore]`): `cargo test -p ide-core --test profiling_real --
-//! --ignored --test-threads=1`. Without Node (or a JDK) a slice says so and stops,
+//! --ignored --test-threads=1`. Without Node (a JDK, or the .NET SDK with
+//! dotnet-trace) a slice says so and stops,
 //! unless `PROFILING_REAL_REQUIRED` is set, as the real-toolchains CI job
 //! does.
 
@@ -122,7 +124,7 @@ fn open_project(
         .clone();
     let mut config = RunConfiguration::new("busy", "Busy loop", RunKind::Profile);
     config.project = Some(project);
-    config.target = Some(target.into());
+    config.target = (!target.is_empty()).then(|| target.into());
     config.args = args.iter().map(|a| (*a).to_owned()).collect();
     ide.save_run_configuration(config, Scope::Private, None)
         .unwrap();
@@ -329,6 +331,151 @@ fn an_unbuilt_java_class_is_refused_and_a_cancelled_recording_leaves_nothing() {
     let why = ide.profile_run_configuration("class").unwrap_err();
     assert!(why.contains("has not been built"), "{why}");
 
+    let id = ide.profile_run_configuration("busy").unwrap();
+    let folder = capture_folder(&ide, id);
+    std::thread::sleep(Duration::from_millis(1500));
+    ide.cancel_profile(id).unwrap();
+    assert_eq!(state(&ide, id), ProfileState::Cancelled);
+    assert!(!folder.exists());
+    let ProfileSource::Run { run, .. } = ide.performance_profiles().pop().unwrap().source else {
+        unreachable!()
+    };
+    wait(&mut ide, "the cancelled run", 30, |ide| {
+        ide.task_run(run).is_none_or(|r| !r.state.is_active())
+    });
+}
+
+// ---- dotnet-trace (032) ----------------------------------------------------------
+
+const HOT_CSPROJ: &str = r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+</Project>
+"#;
+
+/// `Hot.Busy.Spin` takes nearly all the time.
+const HOT_CS: &str = "namespace Hot;
+
+static class Busy {
+    static long Spin(int n) {
+        long x = 0;
+        for (int i = 0; i < n; i++) { x = (x * 31 + i) % 1000003; }
+        return x;
+    }
+    static void Main(string[] args) {
+        var end = System.DateTime.UtcNow.AddMilliseconds(int.Parse(args[0]));
+        long total = 0;
+        while (System.DateTime.UtcNow < end) { total += Spin(200000); }
+        if (args.Length > 1) { System.Threading.Thread.Sleep(600000); }
+        System.Console.WriteLine(\"done \" + (total > 0));
+    }
+}
+";
+
+fn have_dotnet_trace() -> bool {
+    let ok = ["dotnet", "dotnet-trace"].iter().all(|tool| {
+        std::process::Command::new(tool)
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success())
+    });
+    if !ok {
+        assert!(
+            std::env::var_os("PROFILING_REAL_REQUIRED").is_none(),
+            "`dotnet` and `dotnet-trace` are needed here"
+        );
+        eprintln!("the .NET SDK or dotnet-trace is not available; skipped");
+    }
+    ok
+}
+
+/// The .NET project, built (the profiler never builds).
+fn open_dotnet(args: &[&str]) -> (Fixture, Ide) {
+    let (f, ide) = open_project(
+        &[("Hot.csproj", HOT_CSPROJ), ("Program.cs", HOT_CS)],
+        "csharp",
+        "",
+        args,
+    );
+    let out = std::process::Command::new("dotnet")
+        .args(["build", "--nologo", "-v", "q"])
+        .current_dir(&f.root)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "dotnet build: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    (f, ide)
+}
+
+#[test]
+#[ignore = "needs the .NET SDK and dotnet-trace; run with --ignored"]
+fn a_dotnet_program_is_traced_and_its_hot_method_opens_through_its_pdb() {
+    if !have_dotnet_trace() {
+        return;
+    }
+    let (f, mut ide) = open_dotnet(&["2000"]);
+    let id = ide.profile_run_configuration("busy").unwrap();
+    let folder = capture_folder(&ide, id);
+    wait(&mut ide, "the profile", 180, |ide| {
+        state(ide, id).is_finished()
+    });
+    assert_eq!(
+        state(&ide, id),
+        ProfileState::Ready,
+        "{:?}",
+        ide.performance_profiles()
+    );
+    let entry = ide.performance_profiles().pop().unwrap();
+    assert_eq!(entry.profiler, "dotnet-trace");
+    let profile = ide.performance_profile(id).unwrap();
+    let top = profile.hotspots(usize::MAX);
+    let spin = top
+        .iter()
+        .find(|h| {
+            profile
+                .frame(h.frame)
+                .name
+                .starts_with("Hot!Hot.Busy.Spin(")
+        })
+        .unwrap_or_else(|| panic!("Spin is not hot: {top:?}"));
+    let names: Vec<_> = top
+        .iter()
+        .map(|h| (&profile.frame(h.frame).name, h.self_weight, h.total_weight))
+        .collect();
+    // dotnet-trace puts the time itself under pseudo-frames (`CPU_TIME`,
+    // `UNMANAGED_CODE_TIME`, `BLOCKED_TIME`), so Spin's own time is its
+    // total, not its self time.
+    assert!(
+        spin.total_weight * 2 > profile.total(),
+        "{} {names:?}",
+        profile.total()
+    );
+    // Located through the PDB: Program.cs, at Spin's first line.
+    let (path, line) = ide.profile_frame_location(id, spin.frame).unwrap();
+    assert_eq!(path, f.root.join("Program.cs"));
+    assert!(matches!(line, Some(4..=6)), "{line:?}");
+    // The runtime's frames have no file in the project.
+    if let Some(runtime) =
+        (0..profile.frames.len() as u32).find(|&i| profile.frame(i).name.starts_with("System."))
+    {
+        assert!(ide.profile_frame_location(id, runtime).is_err());
+    }
+    ide.delete_profile(id).unwrap();
+    assert!(!folder.exists());
+}
+
+#[test]
+#[ignore = "needs the .NET SDK and dotnet-trace; run with --ignored"]
+fn a_cancelled_dotnet_trace_leaves_nothing() {
+    if !have_dotnet_trace() {
+        return;
+    }
+    let (_f, mut ide) = open_dotnet(&["100", "wait"]);
     let id = ide.profile_run_configuration("busy").unwrap();
     let folder = capture_folder(&ide, id);
     std::thread::sleep(Duration::from_millis(1500));
