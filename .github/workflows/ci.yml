@@ -687,9 +687,10 @@ jobs:
     name: Documentation build
     needs: plan
     if: needs.plan.outputs.docs == 'true'
-    runs-on: ubuntu-slim
-    # Some shared runners compile the site 20 times slower than usual
-    # (runs 48816131246 and 48832252239 stopped at 15 minutes).
+    # Not ubuntu-slim: its jobs stop at 15 minutes whatever the timeout,
+    # and some slim runners compile the site 20 times slower than usual
+    # (runs 48816131246, 48832252239 and 49526074345 were cut off there).
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     defaults:
       run:

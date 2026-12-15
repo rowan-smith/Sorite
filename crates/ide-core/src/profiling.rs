@@ -1032,6 +1032,16 @@ impl Ide {
             let found = plan
                 .as_ref()
                 .and_then(|p| fresh_capture(&p.capture, entry.view.started));
+            // A recorder that failed can leave an empty file behind; say
+            // what it said rather than failing later in the conversion.
+            let empty = found
+                .as_ref()
+                .is_some_and(|p| std::fs::metadata(p).is_ok_and(|m| m.len() == 0));
+            let said = if empty {
+                last_line(&self.task_output(run, ide_languages::provider::OutputStream::Stderr))
+            } else {
+                None
+            };
             let job = match (&found, &plan) {
                 (Some(path), Some(plan)) => Some(ReadJob {
                     path: path.clone(),
@@ -1050,6 +1060,15 @@ impl Ide {
             };
             changed = true;
             match (found, plan) {
+                (Some(_), Some(plan)) if empty => {
+                    entry.view.state = ProfileState::Failed(format!(
+                        "{} recorded nothing (the run ended: {}){}",
+                        plan.profiler,
+                        state.label(),
+                        said.map(|s| format!(": {s}")).unwrap_or_default()
+                    ));
+                    entry.folder = None;
+                }
                 (Some(path), _) => {
                     entry.capture = Some(path);
                     entry.view.state = ProfileState::Reading;
@@ -1233,4 +1252,14 @@ mod tests {
         assert_eq!(file_url_path("node:internal/main"), None);
         assert_eq!(file_url_path("https://example.com/a.js"), None);
     }
+}
+
+/// The last non-empty line of `text`, cut to 300 characters.
+fn last_line(text: &Option<String>) -> Option<String> {
+    let line = text
+        .as_deref()?
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())?;
+    Some(line.trim().chars().take(300).collect())
 }
