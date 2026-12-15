@@ -473,7 +473,11 @@ fn unsaved_changes_are_offered_after_a_crash() {
     {
         use ide_core::config::ConfigPaths;
         use ide_core::{Ide, IdeOptions};
-        let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(&f.config)));
+        let mut options = IdeOptions::new(ConfigPaths::at(&f.config));
+        options.credentials = ide_core::credentials::CredentialChoice::Store(std::sync::Arc::new(
+            ide_core::credentials::MemoryStore::default(),
+        ));
+        let mut ide = Ide::new(options);
         ide.open_workspace(&f.root).unwrap();
         let doc = ide.open_file(&f.root.join("notes.md")).unwrap();
         ide.edit(doc, ide_core::text::EditCommand::Type("lost? ".into()));

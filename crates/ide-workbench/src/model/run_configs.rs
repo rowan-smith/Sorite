@@ -895,9 +895,62 @@ pub fn before_choices(ide: &Ide, except: &str) -> Vec<(String, String)> {
     out
 }
 
+/// Where secret values are kept, in one line, and whether the person
+/// should notice it (a private file instead of the system's store, or no
+/// store at all). The last problem the store reported follows.
+pub fn credential_text(status: &ide_core::credentials::CredentialStatus) -> (String, bool) {
+    use ide_core::credentials::CredentialBackend as B;
+    let (mut text, warn) = match &status.backend {
+        B::NotStarted | B::Opening => ("Opening the secret store…".to_owned(), false),
+        B::Store { name } => (format!("Secret values are kept in {name}."), false),
+        B::PrivateFile { path, reason } => (
+            format!(
+                "No secret store is available ({reason}): secret values are kept in a file only you can read, {}.",
+                path.display()
+            ),
+            true,
+        ),
+        B::Unavailable { reason } => (format!("Secret values cannot be saved: {reason}."), true),
+    };
+    if status.saving > 0 {
+        text.push_str(&format!(" Saving {} change(s)…", status.saving));
+    }
+    if let Some(p) = &status.problem {
+        text.push_str(&format!(" Last problem: {p}"));
+    }
+    let warn = warn || status.problem.is_some();
+    (text, warn)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_secret_store_is_named_and_a_fallback_or_problem_stands_out() {
+        use ide_core::credentials::{CredentialBackend, CredentialStatus};
+        let mut s = CredentialStatus {
+            backend: CredentialBackend::Store {
+                name: "Secret Service".into(),
+            },
+            loaded: true,
+            saving: 0,
+            problem: None,
+        };
+        assert_eq!(
+            credential_text(&s),
+            ("Secret values are kept in Secret Service.".into(), false)
+        );
+        s.problem = Some("the store refused the change".into());
+        assert!(credential_text(&s).1);
+        s.problem = None;
+        s.backend = CredentialBackend::PrivateFile {
+            path: "/home/a/.config/sorite/secrets".into(),
+            reason: "no Secret Service".into(),
+        };
+        let (text, warn) = credential_text(&s);
+        assert!(warn && text.contains("no Secret Service") && text.contains("only you can read"));
+    }
 
     #[test]
     fn a_form_round_trips_every_field_its_type_shows() {

@@ -120,6 +120,9 @@ impl AxiomApp {
         let components = model::other_configurations(&self.ide, &shown_id);
         let taken = Editor::taken_ids(&self.ide);
         let secrets = self.ide.run_secret_names();
+        // The secret store opens when its editor is shown (it is lazy).
+        self.ide.open_credentials();
+        let credentials = model::credential_text(&self.ide.credential_status());
         let preview = (
             editor.preview(&self.ide, RunMode::Run),
             editor.preview(&self.ide, RunMode::Debug),
@@ -169,6 +172,19 @@ impl AxiomApp {
                                     ui.add_space(spacing.m);
                                     problems(ui, &draft.issues(), &editor.errors);
                                     previews(ui, &preview);
+                                    if !secrets.is_empty() || credentials.1 {
+                                        let c = style::colors(ui.ctx());
+                                        let (text, warn) = &credentials;
+                                        let r = ui.add(
+                                            egui::Label::new(egui::RichText::new(text).color(
+                                                if *warn { c.warning } else { c.muted },
+                                            ))
+                                            .wrap(),
+                                        );
+                                        r.widget_info(|| {
+                                            egui::WidgetInfo::labeled(egui::Role::Status, true, text)
+                                        });
+                                    }
                                 }
                                 None => {
                                     ui.weak(if rows.is_empty() {

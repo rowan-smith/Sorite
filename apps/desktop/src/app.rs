@@ -334,6 +334,10 @@ impl AxiomApp {
         {
             options.server_overrides = args.language_servers.clone();
             options.vcs_providers = args.vcs_providers.clone();
+            // Tests never touch the system's credential store.
+            options.credentials = ide_core::credentials::CredentialChoice::Store(
+                std::sync::Arc::new(ide_core::credentials::MemoryStore::default()),
+            );
         }
         let layouts = Layouts::load(&config_layouts, None);
         let explorer = explorer_for(&layouts.layout.options);
