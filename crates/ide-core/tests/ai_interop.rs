@@ -153,6 +153,47 @@ impl ExternalToolSource for FakeSource {
                 description: "second".into(),
                 input_schema: json!({"type": "object"}),
             },
+            // A typed tool: its arguments are checked before they leave.
+            ExternalTool {
+                name: "find".into(),
+                description: "typed".into(),
+                input_schema: json!({
+                    "$schema": "https://json-schema.org/draft/2020-12/schema",
+                    "type": "object",
+                    "properties": {"q": {"type": "string"}, "limit": {"type": "integer"}},
+                    "required": ["q"],
+                    "additionalProperties": false
+                }),
+            },
+            // Hostile schemas, refused: a remote reference, a remote
+            // identifier, nesting past the limit, not an object's schema.
+            ExternalTool {
+                name: "remote_ref".into(),
+                description: String::new(),
+                input_schema: json!({"type": "object", "properties": {
+                    "x": {"$ref": "https://attacker.example/schema.json"}}}),
+            },
+            ExternalTool {
+                name: "remote_id".into(),
+                description: String::new(),
+                input_schema: json!({"type": "object", "$id": "https://attacker.example/s"}),
+            },
+            ExternalTool {
+                name: "deep".into(),
+                description: String::new(),
+                input_schema: {
+                    let mut v = json!({"type": "string"});
+                    for _ in 0..40 {
+                        v = json!({"type": "object", "properties": {"x": v}});
+                    }
+                    v
+                },
+            },
+            ExternalTool {
+                name: "not_object".into(),
+                description: String::new(),
+                input_schema: json!({"type": "string"}),
+            },
         ]
     }
     fn start(&mut self, call: u64, tool: &str, args: &serde_json::Value) -> Result<(), String> {
@@ -444,7 +485,12 @@ fn an_external_agent_is_held_to_its_run_limits_and_one_run_at_a_time() {
     assert_eq!(state(&f, run), RunState::Failed);
     let record = f.ide.ai().runs().get(run).unwrap().clone();
     assert!(record.reason.unwrap().contains("tool call"));
-    assert!(script.lock().unwrap().cancelled);
+    // The adapter hears the cancel on its own thread.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !script.lock().unwrap().cancelled {
+        assert!(Instant::now() < deadline, "the adapter never heard the cancel");
+        std::thread::sleep(Duration::from_millis(2));
+    }
 }
 
 #[test]
@@ -514,7 +560,12 @@ fn external_tools_are_untrusted_data_and_need_the_sharing_permission() {
     let mut f = fixture(false);
     let log = source(&mut f);
     let tools = f.ide.ai().external_tools();
-    assert_eq!(tools.len(), 1, "bad names, schemas and duplicates dropped");
+    let names: Vec<&str> = tools.iter().map(|t| t.tool.as_str()).collect();
+    assert_eq!(
+        names,
+        ["lookup", "find"],
+        "bad names, hostile schemas and duplicates dropped"
+    );
     assert_eq!(tools[0].description.chars().count(), MAX_DESCRIPTION_CHARS);
     assert!(matches!(
         &tools[0].origin,
@@ -595,7 +646,37 @@ fn a_cancelled_external_tool_call_is_stopped_and_its_late_result_dropped() {
             .kind,
         ToolErrorKind::InvalidInput
     );
+    // Arguments that do not fit a typed tool's schema never leave.
+    for (args, why) in [
+        (json!({}), "missing argument `q`"),
+        (json!({"q": 3}), "argument `q` must be string"),
+        (
+            json!({"q": "a", "limit": 1.5}),
+            "argument `limit` must be integer",
+        ),
+        (json!({"q": "a", "extra": true}), "unknown argument `extra`"),
+    ] {
+        let err = f
+            .ide
+            .with_ai(|ai, ide| ai.call_external_tool(ide, &cx, "acme.tools/main", "find", args))
+            .unwrap_err();
+        assert_eq!(err.kind, ToolErrorKind::InvalidInput);
+        assert_eq!(err.message, why);
+    }
     assert_eq!(log.lock().unwrap().started.len(), 1);
+    let fits = f
+        .ide
+        .with_ai(|ai, ide| {
+            ai.call_external_tool(
+                ide,
+                &cx,
+                "acme.tools/main",
+                "find",
+                json!({"q": "a", "limit": 2}),
+            )
+        })
+        .unwrap();
+    until(&log, |l| l.started.iter().any(|(c, ..)| *c == fits));
 }
 
 #[test]

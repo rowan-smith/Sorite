@@ -47,15 +47,19 @@ In the **AI** menu and the command palette. Each builds its context through the 
 | Explain Diagnostics | the document's problems and nearby code | words |
 | Suggest Fix | problems, the definition and nearby code | edit proposal |
 | Generate Tests | the selection or definition, and the project graph | edit proposal |
-| Review Changes | uncommitted changes | words |
+| Review Changes | uncommitted changes: status of every changed file (provider, repository, revision) and the changed lines of open files | words |
+| Generate Commit Message | the same | words (a message to copy; nothing is committed) |
+| Explain Merge Conflict | the same, and the code around the caret | words |
+| Explain Coverage | the latest coverage result and test results | words |
+| Explain Profile | the most recent profile read (summary and hottest functions) | words; suggestions cite measured shares, anything else is labelled a hypothesis |
 | Explain Build / Test Failure | the last finished build or test run, and problems | words |
 | Explain Debugger State | the paused debugger's stack, values and prediction | words |
 | Explain Prediction | the same snapshot | words |
 | Suggest Fix from Debugger | the snapshot and the code around the caret | edit proposal with a regression test |
 
-The commands are **workflows**: data entries (an instruction, a context recipe, an answer kind and a tool allow-list) in a registry the core's AI session holds. Later features add entries; none adds code paths. A snapshot test keeps the built-in entries' prompts and recipes byte-identical.
+The commands are **workflows**: data entries (an instruction, a context recipe, an answer kind and a tool allow-list) in a registry the core's AI session holds. Later features add entries; none adds code paths. A snapshot test keeps the original eleven entries' prompts and recipes byte-identical. The four added in Phase 3 036 run in the core (`ai.generateCommitMessage`, `ai.explainConflict`, `ai.explainCoverage`, `ai.explainProfile`): each prepares the usual preview, and none proposes edits, calls tools, commits or changes version control.
 
-When a source is unavailable the command says why instead of sending less than it claims; a request left with nothing to share says "Nothing to send" and the reason (it is not a provider error). Review Changes always explains that this version has no version-control integration. The debugger commands need their own permission (see [Debugger assistance](#debugger-assistance)).
+When a source is unavailable the command says why instead of sending less than it claims; a request left with nothing to share says "Nothing to send" and the reason (it is not a provider error). Changes context needs version control to be active in the session (it starts when something shows it) and says so otherwise; only files in shared folders that are not secret or excluded are listed or diffed, within fixed limits (200 files, 600 diff lines). The debugger commands need their own permission (see [Debugger assistance](#debugger-assistance)).
 
 ### Edit proposals
 

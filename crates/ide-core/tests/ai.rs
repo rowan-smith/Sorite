@@ -797,3 +797,75 @@ fn a_file_named_through_another_spelling_of_the_root_is_inside() {
             .is_err()
     );
 }
+
+/// Phase 3 036: with AI turned off every other feature works the same.
+/// Every non-AI command has the same outcome as with AI configured, the
+/// editor edits and saves, and the AI commands refuse with a reason
+/// instead of doing anything.
+#[test]
+fn with_ai_turned_off_everything_else_works_the_same() {
+    let session = |ai: &str| {
+        let f = fixture();
+        fs::create_dir_all(&f.config).unwrap();
+        fs::write(
+            f.config.join("settings.toml"),
+            format!("[ai]\nenabled = {ai}\nbase_url = \"http://127.0.0.1:9/v1\"\nmodel = \"m\"\n"),
+        )
+        .unwrap();
+        let ide = ide(&f);
+        (f, ide)
+    };
+    let (f_off, mut off) = session("false");
+    let (f_on, mut on) = session("true");
+    let outcome = |ide: &mut Ide, f: &Fixture, id: &str, doc| {
+        let text = match ide.execute_command(id, Some(doc)) {
+            Ok(outcome) => format!("{outcome:?}"),
+            Err(why) => why,
+        };
+        text.replace(&f._dir.path().display().to_string(), "<tmp>")
+    };
+    let doc_off = off.open_file(&f_off.root.join("src/main.rs")).unwrap();
+    let doc_on = on.open_file(&f_on.root.join("src/main.rs")).unwrap();
+    let ids: Vec<String> = off.commands().iter().map(|c| c.id.clone()).collect();
+    let mut compared = 0;
+    for id in &ids {
+        // AI commands; and the ones that would change the session under the
+        // next probes (closing, trust, quitting) are left out.
+        if id.starts_with("ai.")
+            || id.starts_with("workspace.")
+            || id.contains("close")
+            || id.contains("Close")
+            || id.contains("quit")
+        {
+            continue;
+        }
+        let a = outcome(&mut off, &f_off, id, doc_off);
+        let b = outcome(&mut on, &f_on, id, doc_on);
+        assert_eq!(a, b, "{id} differs with AI turned off");
+        compared += 1;
+    }
+    assert!(compared > 100, "{compared}");
+
+    // The editor edits, undoes and saves.
+    let doc = off.open_file(&f_off.root.join("src/main.rs")).unwrap();
+    off.edit(doc, ide_core::text::EditCommand::Insert("// x\n".into()));
+    off.save(doc).unwrap();
+    assert!(
+        fs::read_to_string(f_off.root.join("src/main.rs"))
+            .unwrap()
+            .contains("// x")
+    );
+
+    // AI commands refuse; nothing starts.
+    for id in ids.iter().filter(|id| {
+        matches!(
+            id.as_str(),
+            "ai.generateCommitMessage" | "ai.explainConflict" | "ai.explainCoverage"
+        )
+    }) {
+        let refused = off.execute_command(id, Some(doc)).unwrap_err();
+        assert!(refused.contains("turned off"), "{id}: {refused}");
+    }
+    assert!(off.ai().preview().is_none());
+    assert!(off.ai().idle());
+}

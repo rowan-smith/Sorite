@@ -15,7 +15,7 @@ use ide_ai::agents::{AgentDescriptor, AgentDriver};
 use ide_ai::interop::{
     AdapterInfo, AgentReply, AgentRequest, ExternalAgent, ExternalTool, ExternalToolSource,
     MAX_ADAPTERS, MAX_ARGS_BYTES, MAX_DESCRIPTION_CHARS, MAX_REQUESTS_PER_TURN, MAX_RESULT_BYTES,
-    MAX_SCHEMA_BYTES, MAX_TOOLS_PER_SOURCE, bound_text, frame_external, valid_adapter_id,
+    MAX_TOOLS_PER_SOURCE, bound_text, frame_external, valid_adapter_id,
 };
 use ide_ai::providers::{ModelProviderEntry, ModelProviders};
 use ide_ai::run::{RunId, RunKind, RunLimits, RunState};
@@ -96,9 +96,7 @@ impl Source {
                     .name
                     .chars()
                     .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
-            let schema_ok = tool.input_schema.is_object()
-                && serde_json::to_vec(&tool.input_schema).map_or(0, |v| v.len())
-                    <= MAX_SCHEMA_BYTES;
+            let schema_ok = ide_ai::interop::check_schema(&tool.input_schema).is_ok();
             if !name_ok || !schema_ok || tools.iter().any(|t| t.name == tool.name) {
                 continue;
             }
@@ -257,12 +255,14 @@ impl AiSession {
             .iter_mut()
             .find(|s| s.id == adapter)
             .ok_or_else(|| ToolError::new(ToolErrorKind::Unavailable, "no such tool source"))?;
-        if !source.tools.iter().any(|t| t.name == tool) {
+        let Some(offered) = source.tools.iter().find(|t| t.name == tool) else {
             return Err(ToolError::new(
                 ToolErrorKind::Unavailable,
                 format!("`{adapter}` offers no tool `{tool}`"),
             ));
-        }
+        };
+        ide_ai::interop::check_args(&offered.input_schema, &args)
+            .map_err(|why| ToolError::new(ToolErrorKind::InvalidInput, why))?;
         self.interop.next_call += 1;
         let call = self.interop.next_call;
         source

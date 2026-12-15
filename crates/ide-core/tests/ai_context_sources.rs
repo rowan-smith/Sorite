@@ -97,6 +97,33 @@ fn version_control_context_has_provenance_and_withholds_what_is_not_shared() {
         "{text}"
     );
     assert!(text.contains("2 more not listed"), "{text}");
+    assert!(!text.contains("unified diff"), "no file open: status only");
+
+    // Open files carry their changed lines against the provider's base;
+    // the secret and the excluded file never do, even when open.
+    let mut docs = Vec::new();
+    for path in ["src/a.rs", ".env", "private/p.rs"] {
+        let doc = ide.open_file(&root.join(path)).unwrap();
+        let _ = ide.vcs_document_changes(doc);
+        docs.push(doc);
+    }
+    settle(&mut ide, "the open files' changes", |ide| {
+        ide.ai_context(&ContextRequest::VcsChanges)
+            .is_ok_and(|i| i.text.contains("+fn a() { 1; }"))
+    });
+    let text = ide.ai_context(&ContextRequest::VcsChanges).unwrap().text;
+    assert!(
+        text.contains("--- src/a.rs (")
+            && text.contains("@@ -1,1 +1,1 @@\n-fn a() {}\n+fn a() { 1; }"),
+        "{text}"
+    );
+    assert!(
+        !text.contains("TOKEN") && !text.contains("fn p()"),
+        "{text}"
+    );
+    for doc in docs {
+        ide.close_document(doc, true).unwrap();
+    }
 
     // An opened history view: revisions with author, never email.
     let id = ide.vcs_open_history(&root, true).unwrap();
@@ -210,4 +237,53 @@ fn coverage_and_profile_context_say_what_was_measured_and_share_only_shared_file
         none.ai_context(&ContextRequest::Profile { profile: id.0 })
             .is_err()
     );
+}
+
+/// Generate Commit Message (036) is a registered command running a
+/// registered workflow: it prepares a preview with the instruction and the
+/// changed lines, sends nothing until the person approves, and never
+/// commits.
+#[test]
+fn generate_commit_message_prepares_a_preview_and_commits_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
+    let root = base.join("project");
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("src/a.rs"), "fn a() {}\n").unwrap();
+    git(&root, &["init", "-q"]);
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-q", "-m", "First"]);
+    fs::write(root.join("src/a.rs"), "fn a() { 1; }\n").unwrap();
+    let config = base.join("config");
+    fs::create_dir_all(&config).unwrap();
+    // Nothing listens there: a send would fail, and none happens.
+    fs::write(
+        config.join("settings.toml"),
+        "[ai]\nenabled = true\nbase_url = \"http://127.0.0.1:9/v1\"\nmodel = \"m\"\n",
+    )
+    .unwrap();
+    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(&config)));
+    ide.open_workspace(&root).unwrap();
+    ide.set_workspace_sharing(true).unwrap();
+    ide.vcs_activate();
+    let doc = ide.open_file(&root.join("src/a.rs")).unwrap();
+    let _ = ide.vcs_document_changes(doc);
+    settle(&mut ide, "the changes", |ide| {
+        ide.ai_context(&ContextRequest::VcsChanges)
+            .is_ok_and(|i| i.text.contains("+fn a() { 1; }"))
+    });
+    ide.execute_command("ai.generateCommitMessage", Some(doc))
+        .unwrap();
+    let preview = ide.ai().preview().expect("a preview to approve");
+    let body = &preview.prepared.body;
+    assert!(body.contains("Write a commit message"), "{body}");
+    assert!(body.contains("+fn a() { 1; }"), "{body}");
+    assert!(body.contains("provider: Git"), "{body}");
+    let status = Command::new("git")
+        .current_dir(&root)
+        .args(["status", "--porcelain"])
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&status.stdout), " M src/a.rs\n");
 }

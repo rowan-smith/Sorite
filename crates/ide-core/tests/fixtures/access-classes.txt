@@ -2,12 +2,16 @@ command ai.allowDebuggerSharing Command
 command ai.allowInline Command
 command ai.editSelection Command
 command ai.explainBuildFailure Command
+command ai.explainConflict Command
+command ai.explainCoverage Command
 command ai.explainDebuggerState Command
 command ai.explainDiagnostic Command
 command ai.explainPrediction Command
+command ai.explainProfile Command
 command ai.explainSelection Command
 command ai.explainSymbol Command
 command ai.explainTestFailure Command
+command ai.generateCommitMessage Command
 command ai.generateTests Command
 command ai.inlineSuggest Command
 command ai.reviewChanges Command

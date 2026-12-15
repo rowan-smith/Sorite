@@ -21,6 +21,10 @@ use crate::ai_host::wrong_source;
 
 /// Changed files listed per repository.
 const MAX_CHANGES: usize = 200;
+/// Most diff lines (both sides) the changes context carries.
+const MAX_DIFF_LINES: usize = 600;
+/// Longest diff line carried.
+const MAX_DIFF_LINE: usize = 400;
 /// Repositories listed.
 const MAX_REPOSITORIES: usize = 8;
 /// Revisions of a history view shared.
@@ -148,6 +152,7 @@ impl Ide {
                 repositories.len() - MAX_REPOSITORIES
             );
         }
+        self.open_document_diffs(&mut text);
         Ok(ContextItem {
             file_name: Some("uncommitted changes".into()),
             path: None,
@@ -156,6 +161,71 @@ impl Ide {
             revision: self.vcs_version(),
             lines: None,
         })
+    }
+
+    /// The changed lines of open documents, against each one's provider
+    /// base (what the gutter shows), for shared files only and bounded.
+    /// Files that are not open are listed above by status only.
+    fn open_document_diffs(&self, text: &mut String) {
+        let mut budget = MAX_DIFF_LINES;
+        let mut cut = 0usize;
+        let mut docs: Vec<_> = self.documents().collect();
+        docs.sort_by(|a, b| a.path.cmp(&b.path));
+        let mut header = false;
+        for doc in docs {
+            let Some(changes) = self.current_document_changes(doc.id) else {
+                continue;
+            };
+            if changes.hunks.is_empty() {
+                continue;
+            }
+            let Some(shown) = self.shared_display(&doc.path) else {
+                continue;
+            };
+            if budget == 0 {
+                cut += 1;
+                continue;
+            }
+            if !header {
+                text.push_str("\nchanged lines of open files (unified diff):\n");
+                header = true;
+            }
+            let _ = writeln!(text, "--- {shown} ({})", changes.base_label);
+            let _ = writeln!(text, "+++ {shown} (working copy)");
+            for (hunk, base) in changes.hunks.iter().zip(&changes.base_lines) {
+                if budget == 0 {
+                    break;
+                }
+                let _ = writeln!(
+                    text,
+                    "@@ -{},{} +{},{} @@",
+                    hunk.old_start + 1,
+                    hunk.old_len,
+                    hunk.new_start + 1,
+                    hunk.new_len
+                );
+                let lines = base
+                    .iter()
+                    .map(|l| ('-', l.trim_end_matches(['\n', '\r']).to_owned()));
+                let new = (hunk.new_start..hunk.new_start + hunk.new_len)
+                    .filter_map(|l| doc.text.line(l))
+                    .map(|line| {
+                        let line = line.to_string();
+                        ('+', line.trim_end_matches(['\n', '\r']).to_owned())
+                    });
+                for (sign, line) in lines.chain(new) {
+                    if budget == 0 {
+                        cut += 1;
+                        break;
+                    }
+                    budget -= 1;
+                    let _ = writeln!(text, "{sign}{}", clip(&line, MAX_DIFF_LINE));
+                }
+            }
+        }
+        if cut > 0 {
+            text.push_str("more changed lines not shown (over the limit)\n");
+        }
     }
 
     /// Context source `sorite.context.vcs_history`: an opened history

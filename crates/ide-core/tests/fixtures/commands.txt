@@ -169,6 +169,10 @@ ai.explainTestFailure | AI: Explain Test Failure | AI | ai | Some("sparkle") | N
 ai.explainDebuggerState | AI: Explain Debugger State | AI | ai | Some("sparkle") | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
 ai.explainPrediction | AI: Explain Prediction | AI | ai | Some("sparkle") | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
 ai.suggestDebugFix | AI: Suggest Fix from Debugger | AI | ai | Some("sparkle") | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+ai.generateCommitMessage | AI: Generate Commit Message | AI | ai | Some("sparkle") | None | [] | [Palette, MainMenu] | None | [] | refused(AI is not set up. Add an [ai] section to <tmp>/config/settings.toml (see the AI documentation).) | refused(AI is not set up. Add an [ai] section to <tmp>/config/settings.toml (see the AI documentation).)
+ai.explainConflict | AI: Explain Merge Conflict | AI | ai | Some("sparkle") | None | [] | [Palette, MainMenu] | None | [] | refused(Explain merge conflict: open a document first) | refused(Explain merge conflict: open a document first)
+ai.explainCoverage | AI: Explain Coverage | AI | ai | Some("sparkle") | None | [] | [Palette, MainMenu] | None | [] | refused(AI is not set up. Add an [ai] section to <tmp>/config/settings.toml (see the AI documentation).) | refused(AI is not set up. Add an [ai] section to <tmp>/config/settings.toml (see the AI documentation).)
+ai.explainProfile | AI: Explain Profile | AI | ai | Some("sparkle") | None | [] | [Palette, MainMenu] | None | [] | refused(Explain profile: record or import a profile first) | refused(Explain profile: record or import a profile first)
 ai.allowDebuggerSharing | AI: Allow Sharing Debugger State… | AI | ai | Some("sparkle") | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
 ai.stopDebuggerSharing | AI: Stop Sharing Debugger State | AI | ai | Some("sparkle") | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
 ai.toggleAgent | AI: Toggle Agent | AI | ai | Some("sparkle") | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend

@@ -419,6 +419,12 @@ impl AiSession {
             }),
             has_selection: doc.is_some_and(|d| !d.selection.is_empty()),
             last_run,
+            profile: ide
+                .performance_profiles()
+                .into_iter()
+                .filter(|p| p.summary.is_some())
+                .map(|p| p.id.0)
+                .max(),
         }
     }
 

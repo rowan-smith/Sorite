@@ -32,18 +32,24 @@ fn snapshot() -> String {
     let (dir, mut bare) = ide();
     let root = dir.path().join("ws");
     fs::create_dir_all(&root).unwrap();
-    let (_dir2, mut opened) = ide();
+    let (dir2, mut opened) = ide();
     opened.open_workspace(&root).unwrap();
     let ids: Vec<String> = bare.commands().iter().map(|c| c.id.clone()).collect();
     let mut out = String::new();
     for id in ids {
         let c = bare.commands().get(&id).unwrap().clone();
-        let without = probe(&mut bare, &id);
+        // Reasons may name the configuration folder: not part of the
+        // snapshot (nor its separators).
+        let tmp = |text: String, dir: &Path| {
+            text.replace(&dir.display().to_string(), "<tmp>")
+                .replace('\\', "/")
+        };
+        let without = tmp(probe(&mut bare, &id), dir.path());
         // Trust is the command that changes the probe's own state.
         let within = if id.starts_with("workspace.") {
             "-".into()
         } else {
-            probe(&mut opened, &id)
+            tmp(probe(&mut opened, &id), dir2.path())
         };
         out.push_str(&format!(
             "{id} | {} | {} | {} | {:?} | {:?} | {:?} | {:?} | {:?} | {:?} | {without} | {within}\n",

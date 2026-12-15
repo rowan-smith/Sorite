@@ -136,6 +136,113 @@ pub fn valid_adapter_id(id: &str) -> bool {
     ide_contracts::wire::QualifiedId::parse(id).is_ok() && !id.starts_with("sorite.")
 }
 
+/// Deepest nesting a tool input schema may have.
+pub const MAX_SCHEMA_DEPTH: usize = 12;
+
+/// Check a tool's input schema before it is offered (036): a JSON object
+/// whose top level describes an object, within the size and depth limits,
+/// with references only inside itself (`#/…`) and no remote identifiers.
+/// An external schema is untrusted data: it is never fetched, resolved
+/// against anything outside itself or used to run code.
+pub fn check_schema(schema: &serde_json::Value) -> Result<(), String> {
+    use serde_json::Value;
+    if !schema.is_object() {
+        return Err("the input schema is not a JSON object".into());
+    }
+    if serde_json::to_vec(schema).map_or(usize::MAX, |v| v.len()) > MAX_SCHEMA_BYTES {
+        return Err(format!("the input schema is over {MAX_SCHEMA_BYTES} bytes"));
+    }
+    if schema.get("type").and_then(Value::as_str) != Some("object") {
+        return Err("the input schema must describe an object (\"type\": \"object\")".into());
+    }
+    fn walk(value: &Value, depth: usize) -> Result<(), String> {
+        if depth > MAX_SCHEMA_DEPTH {
+            return Err(format!(
+                "the input schema nests deeper than {MAX_SCHEMA_DEPTH}"
+            ));
+        }
+        match value {
+            Value::Object(map) => {
+                for (key, value) in map {
+                    let text = value.as_str();
+                    match key.as_str() {
+                        "$ref" | "$dynamicRef" | "$recursiveRef"
+                            if !text.is_some_and(|r| r.starts_with("#/") || r == "#") =>
+                        {
+                            return Err("the input schema refers outside itself".into());
+                        }
+                        // `$schema` names the dialect and is never fetched.
+                        "$id" | "$anchor" | "$dynamicAnchor"
+                            if text.is_some_and(|v| v.contains("://") || v.starts_with("//")) =>
+                        {
+                            return Err("the input schema names a remote identifier".into());
+                        }
+                        _ => {}
+                    }
+                    walk(value, depth + 1)?;
+                }
+                Ok(())
+            }
+            Value::Array(items) => items.iter().try_for_each(|v| walk(v, depth + 1)),
+            _ => Ok(()),
+        }
+    }
+    walk(schema, 0)
+}
+
+/// Check call arguments against a tool's (already checked) input schema,
+/// before anything is sent: an object; every `required` property present;
+/// each property's declared primitive `type` matched; no unknown property
+/// when `additionalProperties` is `false`. A subset of JSON Schema: what it
+/// does not check, the source must still treat as untrusted input.
+pub fn check_args(schema: &serde_json::Value, args: &serde_json::Value) -> Result<(), String> {
+    use serde_json::Value;
+    let Some(args) = args.as_object() else {
+        return Err("arguments must be a JSON object".into());
+    };
+    let properties = schema.get("properties").and_then(Value::as_object);
+    if let Some(required) = schema.get("required").and_then(Value::as_array) {
+        for name in required.iter().filter_map(Value::as_str) {
+            if !args.contains_key(name) {
+                return Err(format!("missing argument `{}`", bound_text(name, 64).0));
+            }
+        }
+    }
+    let closed = schema.get("additionalProperties") == Some(&Value::Bool(false));
+    for (name, value) in args {
+        let declared = properties.and_then(|p| p.get(name));
+        let Some(declared) = declared else {
+            if closed {
+                return Err(format!("unknown argument `{}`", bound_text(name, 64).0));
+            }
+            continue;
+        };
+        let types: Vec<&str> = match declared.get("type") {
+            Some(Value::String(t)) => vec![t.as_str()],
+            Some(Value::Array(ts)) => ts.iter().filter_map(Value::as_str).collect(),
+            _ => continue,
+        };
+        let fits = types.iter().any(|t| match *t {
+            "string" => value.is_string(),
+            "integer" => value.is_i64() || value.is_u64(),
+            "number" => value.is_number(),
+            "boolean" => value.is_boolean(),
+            "object" => value.is_object(),
+            "array" => value.is_array(),
+            "null" => value.is_null(),
+            _ => true,
+        });
+        if !fits {
+            return Err(format!(
+                "argument `{}` must be {}",
+                bound_text(name, 64).0,
+                types.join(" or ")
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Cut `text` to at most `max` bytes on a character boundary.
 pub fn bound_text(text: &str, max: usize) -> (String, bool) {
     if text.len() <= max {
@@ -173,5 +280,50 @@ mod tests {
         assert_eq!(framed.matches("</external-output>").count(), 1);
         let (cut, truncated) = bound_text("ééé", 3);
         assert_eq!((cut.as_str(), truncated), ("é", true));
+    }
+
+    #[test]
+    fn hostile_schemas_are_refused_and_arguments_checked() {
+        use serde_json::json;
+        let ok = json!({"type": "object", "properties": {"a": {"$ref": "#/$defs/x"}},
+            "$defs": {"x": {"type": "string"}}});
+        assert_eq!(check_schema(&ok), Ok(()));
+        for (bad, why) in [
+            (json!("x"), "not a JSON object"),
+            (json!({"type": "array"}), "must describe an object"),
+            (
+                json!({"type": "object", "properties": {"a": {"$ref": "other.json"}}}),
+                "outside",
+            ),
+            (
+                json!({"type": "object", "properties": {"a": {"$ref": "file:///etc/passwd"}}}),
+                "outside",
+            ),
+            (
+                json!({"type": "object", "$id": "http://x.example/s"}),
+                "remote",
+            ),
+            (
+                json!({"type": "object", "x": "y".repeat(MAX_SCHEMA_BYTES)}),
+                "bytes",
+            ),
+        ] {
+            let err = check_schema(&bad).unwrap_err();
+            assert!(err.contains(why), "{bad}: {err}");
+        }
+        let mut deep = json!({});
+        for _ in 0..MAX_SCHEMA_DEPTH {
+            deep = json!({"items": [deep]});
+        }
+        let deep = json!({"type": "object", "properties": {"a": deep}});
+        assert!(check_schema(&deep).unwrap_err().contains("deeper"));
+
+        let schema = json!({"type": "object", "required": ["n"],
+            "properties": {"n": {"type": ["integer", "null"]}, "s": {"type": "string"}}});
+        assert_eq!(check_args(&schema, &json!({"n": 1, "other": true})), Ok(()));
+        assert_eq!(check_args(&schema, &json!({"n": null})), Ok(()));
+        assert!(check_args(&schema, &json!({"n": "1"})).is_err());
+        assert!(check_args(&schema, &json!({"s": "x"})).is_err());
+        assert!(check_args(&schema, &json!([1])).is_err());
     }
 }
