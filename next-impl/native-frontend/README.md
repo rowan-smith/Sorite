@@ -56,7 +56,6 @@ Prepared 2026-12-10 after the owner approved ADR 0044 and the migration specific
 - 016 — Terminal and tasks
 - 017 — Debugger and prediction
 - 018 — Checkpoint B: daily editing
-- 024 — Dialogs, trust, external changes, recovery
 - 025 — Security review of the native application
 - 026 — Checkpoint C: parity
 - 027 — Production verification and default switch (owner approval required)

@@ -2198,6 +2198,39 @@ What an extension can put on screen in the native workbench: its commands on the
 
 **Limitations.** See [limitations](./limitations.md#native-workbench-in-progress): only the tree model; no main menu entries; Explorer commands run on the active document; no extension can open a panel yet; panels Linux only.
 
+## NF-024: Dialogs, trust, external changes, recovery {#nf-024-dialogs}
+
+Every dialog and safety behaviour of the WebView host in the native window. Most flows already existed from earlier packages (trust and per-root permission, save conflict, external changes, unsaved changes on close and quit, crash recovery, schema download, deletion, AI and extension consent); this package audits them against the WebView host's `DialogRequest` and `confirm` calls and closes the gaps.
+
+**Commits** (`nf(024)`): 213a966 one dialog at a time; 3c02df6 managed-tool removal confirmation and override executable picker; 8daaf45 safe answer by default and Compare with Saved; 8e0a010 shared banner and tests; and the close-out.
+
+**Changes.**
+
+- **One at a time** (`model::dialogs::Waiting`, bounded at 4): a dialog raised by an event (a save conflict, a closing window, a proposal for review, recovery on opening a folder) waits for the open one instead of replacing it, and shows when it closes; waiting questions about a document that closed are dropped. Before, a close request replaced an open Settings dialog and left its theme preview in place.
+- **Unattended runs** (`--perf-startup`, `--perf-idle-memory`, `--perf-typing`): event dialogs are refused and logged, as the WebView host refuses `ask` when unattended. Benchmark workloads answer dialogs as a person would and are not unattended.
+- **Cancel by default** (`components::safe_button`): every confirmation's safe answer (Cancel, Stay restricted, Later, Don't Allow) takes the keyboard focus when the dialog opens, so Enter answers it. The AI dialogs already did this (NF-020).
+- **Missing prompts**: removing a Sorite-installed tool now asks first, with the WebView host's wording; an override's executable is chosen with the platform's file chooser (`rfd`, as for folders and files).
+- **Compare with Saved** (`file.compareWithSaved`) in the palette and the editor tab menu.
+- **Banners** (restricted mode, external changes) are one shared component; the message is an alert for assistive technology. Scenes changed by that role only (16 lines).
+
+**Requirement to evidence.**
+
+| Requirement | Evidence |
+|---|---|
+| First-party modal confirmations, Cancel by default, one at a time | `enter_on_a_fresh_confirmation_takes_the_safe_answer`, `a_save_conflict_waits_for_the_open_dialog`; model `a_raised_dialog_waits_for_the_open_one_and_shows_in_order` |
+| Refused in unattended runs | Model `unattended_runs_and_a_full_queue_refuse`; `App::unattended` covers the three measurement modes |
+| File and folder pickers through the platform | `rfd` for Open Folder, Inspect Artifact, Save As and override executables (not driven in CI: a platform chooser cannot be scripted there) |
+| Trust and per-root permission | `enter_on_a_fresh_confirmation_takes_the_safe_answer` (stays restricted); explorer per-root grant test (NF-012) |
+| External changes: detect, compare, keep or reload | `an_external_change_is_shown_and_reloading_asks_first`, `compare_with_saved_shows_the_file_on_disk` |
+| Unsaved changes on close | `closing_an_unsaved_tab_asks_and_cancel_keeps_it`; quit asks the same way (`ConfirmExit`, not driven: kittest cannot send a window close) |
+| Recovery of unsaved documents; data survives a crash | `unsaved_changes_are_offered_after_a_crash` (NF-012); the core's recovery tests |
+| Managed tool removal asks | `removing_a_managed_tool_waits_for_the_persons_answer` |
+| Self-test and diagnostics | `kit.py selftest` and the renderer note (NF-009); no separate native flag |
+
+**Not carried over or different.** Neither workbench has a hot exit: on quit with unsaved changes the person is asked (save all, quit without saving, cancel), and recovery copies cover crashes only. A crash writes no report file; the panic message goes to standard error and nothing is sent anywhere, as in the WebView host.
+
+**Pending verification.** PV-8 (shell, including dialogs) still covers real windows on Windows and macOS and screen readers. No row is cleared.
+
 ## After NF-023: native Resources window (Phase 3 030) {#native-resources-window}
 
 Asked by the Phase 3 owner for the 030 checkpoint. `crates/ide-workbench/src/model/resource_monitor.rs` (new; 5 tests: unavailable never zero, RSS only where given, grouping, row text, cost and disk text) and `apps/desktop/src/resources_ui.rs` (new), tests `resources_tests.rs`. The view joins the catalogue as `resources` (right dock, not on the bar; opened from the View menu), and `Invalidation::Resources` routes to it.
@@ -2273,7 +2306,7 @@ The WebView frontend's tests at the NF-001 commit, by group, with the package th
 | Markdown preview, sandbox | `markdownPreviewModel`; `src-tauri/src/sandbox.rs`, `src-tauri/tests/capabilities.rs`; script `sandbox_check.py` | NF-021 (preview host), NF-025 (review) |
 | Extensions | `src-tauri/tests/extensions.rs` | **EM-005** (list, details, settings and native consent: `tests/extensions_view.rs` and the desktop flow test; see [native Extensions view](#native-extensions-view)), NF-022 (the rest) |
 | Appearance, toolchains | `appearance`, `toolchains`; `src-tauri/tests/appearance.rs`, `toolchains.rs` | **NF-023** (see [NF-023](#nf-023-settings)) |
-| Dialogs, owner failure, recovery | `src-tauri/tests/owner.rs`, `src-tauri/src/app.rs`; script `dialog_check.py` | NF-024 |
+| Dialogs, owner failure, recovery | `src-tauri/tests/owner.rs`, `src-tauri/src/app.rs`; script `dialog_check.py` | **NF-024** (see [NF-024](#nf-024-dialogs)) |
 | Polyglot acceptance | `src-tauri/tests/acceptance.rs` (real tools, opt-in) | NF-018 (daily editing), NF-026 (parity) |
 | Bridge, transport, page refresh, contract, renderer policy | `protocol`, `transport`, `refresh`; `src-tauri/tests/ipc_fuzz.rs`; `src-tauri/src/contract.rs`, `renderer.rs` | **Not carried over**: the page bridge, its fuzzing, the replica reconciliation and the main-window renderer policy do not exist in the native application (specification, "Not carried over"). Bounded requests and the session-failure behaviour they protect are re-tested where they live in the native app (NF-008, NF-024) |
 | Accessibility scripts | `a11y-browser.mjs`, `a11y_tree_check.py` | **NF-005** (`tools/native-frontend/a11y_tree_check.py`: AT-SPI, UI Automation, AX; the WebView-only browser check is not carried over) |

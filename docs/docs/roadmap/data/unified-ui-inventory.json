@@ -1532,10 +1532,10 @@
    "native_entry": ""
   },
   "Prompts": {
-   "native": "partial",
+   "native": "working",
    "place": "Shared banner and modal dialog components",
    "package": "UI-003, NF-024",
-   "note": "The egui app's own banners",
+   "note": "components::banner (message is an alert), components::safe_button (Cancel by default) and the one-at-a-time dialog queue (model::dialogs, NF-024)",
    "native_entry": ""
   },
   "QuickOpen": {

@@ -10,7 +10,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 **Native state:** *working* means the native application reaches it from the model or the core; *partial* means it is reached but drawn by the egui application's own older view or only part of it is there; *missing* means the native application has no entry point yet. Every registered command is also reached from the command palette, which becomes Search Everywhere's actions (UI-005).
 
-Totals: 210 working, 11 partial, 23 missing.
+Totals: 211 working, 10 partial, 23 missing.
 
 ## Commands
 
@@ -336,7 +336,7 @@ Totals: 210 working, 11 partial, 23 missing.
 | `MergePane` | The three-way merge editor's pane: the provider-labelled sides above the file's own editor, which is the editable result. | working | Editor workspace: merge editor | NF-019 | Merge pane above the result editor (NF-019 slice 4) |
 | `Outline` | The outline view and the breadcrumbs above the editor. | working | Right bar, contextual: Structure; breadcrumbs | NF-014 | Structure tool window: model::structure, structure_ui.rs |
 | `Problems` | The Problems panel: the folder's diagnostics from the core, most severe files first. | working | Bottom dock: Problems | NF-015 | problems_ui.rs on model::problems (NF-015) |
-| `Prompts` | Questions about unsaved changes and the conflict comparison, shown as banners in the workbench. | partial | Shared banner and modal dialog components | UI-003, NF-024 | The egui app's own banners |
+| `Prompts` | Questions about unsaved changes and the conflict comparison, shown as banners in the workbench. | working | Shared banner and modal dialog components | UI-003, NF-024 | components::banner (message is an alert), components::safe_button (Cancel by default) and the one-at-a-time dialog queue (model::dialogs, NF-024) |
 | `QuickOpen` | Go to File (Ctrl+P): the core's quick-open list, ranked by the core's fuzzy match as you type. | working | Search Everywhere: files | UI-005 | The NF-011 picker |
 | `Review` | Review a change a language server proposed (a code action's edit) before anything is written. | working | Modal dialog: review a change | NF-020 | The proposal laid out by the editor view, per-file and per-edit choices, new files listed (NF-020) |
 | `SearchView` | Find in Files (Ctrl+Shift+F): the core searches the folders in the background with the shared ignore rules and limits, unsaved edits as edited; results stream in and are asked again on `searchChanged`. | working | Left bar: Search tool window | NF-015 | search_ui.rs on model::search (NF-015) |
