@@ -57,10 +57,7 @@ impl Host {
 }
 
 fn scope() -> WorkspaceScope {
-    WorkspaceScope {
-        root: PathBuf::from("/work"),
-        epoch: 1,
-    }
+    WorkspaceScope::single(PathBuf::from("/work"), 1)
 }
 
 impl AiHost for Host {

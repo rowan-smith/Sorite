@@ -31,9 +31,18 @@ const INLINE_LINES_AFTER: usize = 10;
 
 impl AiHost for Ide {
     fn ai_scope(&self) -> Option<WorkspaceScope> {
+        let roots = self.roots();
         self.workspace().map(|w| WorkspaceScope {
             root: w.root().to_path_buf(),
             epoch: self.permission_epoch(),
+            roots: if roots.len() > 1 {
+                roots
+                    .iter()
+                    .map(|r| (r.label().to_owned(), r.root().to_path_buf()))
+                    .collect()
+            } else {
+                Vec::new()
+            },
         })
     }
 

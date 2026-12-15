@@ -87,6 +87,7 @@ Kept as Candidate so the decision and its evidence stay visible. E-04: safe alte
 
   Tests: `a_process_that_exited_with_code_259_reads_as_ended` (Windows), `a_process_ended_while_being_sampled_reads_as_ended` (both: five children killed while another thread reads them; every read is a measurement or "ended", never a failure or a reading after the end), `errno_is_cleared_before_the_call_and_read_straight_after` (macOS unit test), and the empty-list and ended-parent checks.
 
+- **Final review package:** [E-06 final review package](./e06-review-package.md) (exact revisions, allowlist, invariants, tests, failure handling, cleanup, costs).
 - **Status.** Approved in principle on 2026-12-15. Not shipped: no product crate depends on `ide-sys` until an independent soundness review passes and the owner gives final approval; the boundary check enforces this.
 - **Fallback.** Without it, macOS figures are unavailable and Windows rows show job totals and supervised roots' memory only (today's behaviour).
 - **Exit.** Retire if `std` or a small maintained safe crate provides these readings.

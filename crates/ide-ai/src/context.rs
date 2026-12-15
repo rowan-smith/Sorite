@@ -390,15 +390,16 @@ impl ContextEngine {
                     continue;
                 }
             };
-            let relative = match item.path.as_deref().map(|p| relative_path(scope, p)) {
-                Some(Ok(relative)) => Some(relative),
+            let (relative, inner) = match item.path.as_deref().map(|p| relative_path(scope, p)) {
+                Some(Ok((shown, inner))) => (Some(shown), Some(inner)),
                 Some(Err(reason)) => {
                     bundle.omitted.push(Omission { what, reason });
                     continue;
                 }
-                None => None,
+                None => (None, None),
             };
-            if let Some(reason) = relative.as_deref().and_then(ignored_reason) {
+            // Judged inside the root: a root's label is not a folder.
+            if let Some(reason) = inner.as_deref().and_then(ignored_reason) {
                 bundle.omitted.push(Omission {
                     what,
                     reason: reason.to_owned(),
@@ -493,9 +494,23 @@ pub fn fingerprint(text: &str) -> u64 {
     hash
 }
 
-fn relative_path(scope: &WorkspaceScope, path: &Path) -> Result<String, String> {
+/// The path as shown (after its root's label when several roots are open)
+/// and as it is inside its root.
+fn relative_path(scope: &WorkspaceScope, path: &Path) -> Result<(String, String), String> {
+    // With several roots: the deepest one holding the path, by label.
+    let (label, root) = if scope.roots.is_empty() {
+        (None, scope.root.as_path())
+    } else {
+        scope
+            .roots
+            .iter()
+            .filter(|(_, root)| path.starts_with(root))
+            .max_by_key(|(_, root)| root.components().count())
+            .map(|(label, root)| (Some(label.as_str()), root.as_path()))
+            .ok_or_else(|| "outside the workspace".to_owned())?
+    };
     let relative = path
-        .strip_prefix(&scope.root)
+        .strip_prefix(root)
         .map_err(|_| "outside the workspace".to_owned())?;
     if relative
         .components()
@@ -503,11 +518,17 @@ fn relative_path(scope: &WorkspaceScope, path: &Path) -> Result<String, String> 
     {
         return Err("outside the workspace".into());
     }
-    Ok(relative
+    let relative = relative
         .components()
         .map(|c| c.as_os_str().to_string_lossy())
         .collect::<Vec<_>>()
-        .join("/"))
+        .join("/");
+    let shown = match label {
+        Some(label) if relative.is_empty() => label.to_owned(),
+        Some(label) => format!("{label}/{relative}"),
+        None => relative.clone(),
+    };
+    Ok((shown, relative))
 }
 
 /// Keep whole lines up to `max` bytes.

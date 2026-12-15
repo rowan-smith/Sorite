@@ -302,6 +302,44 @@ const META: &[Meta] = &[
         C::Performance,
         Live,
     ),
+    // Read by the host at every request (ADR 0092 budgets, 036).
+    meta(
+        "ai.budgets.context_tokens",
+        "Context per request (tokens)",
+        C::Ai,
+        Live,
+    ),
+    meta(
+        "ai.budgets.context_items",
+        "Context pieces per request",
+        C::Ai,
+        Live,
+    ),
+    meta(
+        "ai.budgets.agent_tokens",
+        "Tokens per agent run",
+        C::Ai,
+        Live,
+    ),
+    meta(
+        "ai.budgets.agent_tool_calls",
+        "Tool calls per agent run",
+        C::Ai,
+        Live,
+    ),
+    meta(
+        "ai.budgets.agent_minutes",
+        "Minutes per agent run",
+        C::Ai,
+        Live,
+    ),
+    meta("ai.budgets.agent_cost", "Cost per agent run", C::Ai, Live),
+    meta(
+        "ai.budgets.session_tokens",
+        "Tokens per session (0: no limit)",
+        C::Ai,
+        Live,
+    ),
     // Read once per session.
     meta(
         "toolchains.import_login_shell",
@@ -824,11 +862,23 @@ impl Ide {
             SettingScope::Application => {
                 let value = match value {
                     Some(v) => v,
-                    // The type's own default, which the schema states.
+                    // The type's own default, which the schema states
+                    // (from the schema when the section itself is
+                    // optional, such as `[ai]`).
                     None => get(&as_json(&Settings::default()), &d.key)
+                        .filter(|v| !v.is_null())
                         .cloned()
+                        .or_else(|| d.default.clone())
                         .unwrap_or(Value::Null),
                 };
+                // A budget written before AI is set up must not turn AI
+                // on: the new `[ai]` section starts switched off.
+                if d.key.starts_with("ai.")
+                    && next.get("ai").is_none_or(Value::is_null)
+                    && let Some(root) = next.as_object_mut()
+                {
+                    root.insert("ai".into(), serde_json::json!({"enabled": false}));
+                }
                 set(&mut next, &d.key, value)?;
             }
             SettingScope::Language(id) => {

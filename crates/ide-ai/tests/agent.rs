@@ -160,10 +160,7 @@ fn output(text: &str, files: &[&str]) -> ToolOutput {
 
 impl AiHost for Host {
     fn ai_scope(&self) -> Option<WorkspaceScope> {
-        Some(WorkspaceScope {
-            root: PathBuf::from("/work"),
-            epoch: self.epoch,
-        })
+        Some(WorkspaceScope::single(PathBuf::from("/work"), self.epoch))
     }
     fn sharing_allowed(&self) -> Result<(), HostError> {
         if self.sharing {

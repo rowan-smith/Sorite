@@ -52,7 +52,26 @@
         }
       }
     },
-    "ai": {"type": "object", "description": "AI providers, routes and sharing (`[ai]`). AI is off unless `enabled` is true."},
+    "ai": {
+      "type": "object",
+      "description": "AI providers, routes and sharing (`[ai]`). AI is off unless `enabled` is true.",
+      "properties": {
+        "budgets": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Limits Sorite enforces on every AI request before anything is sent (`[ai.budgets]`).",
+          "properties": {
+            "context_tokens": {"type": "integer", "minimum": 1000, "maximum": 200000, "default": 24000, "description": "Most estimated tokens of context in one request."},
+            "context_items": {"type": "integer", "minimum": 1, "maximum": 64, "default": 16, "description": "Most pieces of context in one request."},
+            "agent_tokens": {"type": "integer", "minimum": 1000, "maximum": 2000000, "default": 200000, "description": "Most tokens (input and output) over one agent run."},
+            "agent_tool_calls": {"type": "integer", "minimum": 1, "maximum": 200, "default": 24, "description": "Most tool calls in one agent run."},
+            "agent_minutes": {"type": "integer", "minimum": 1, "maximum": 120, "default": 10, "description": "Longest an agent run may take, in minutes."},
+            "agent_cost": {"type": "number", "minimum": 0, "maximum": 1000, "default": 1.0, "description": "Most an agent run may cost, in the currency of the configured prices (applies only when prices are configured)."},
+            "session_tokens": {"type": "integer", "minimum": 0, "maximum": 100000000, "default": 0, "description": "Most tokens over the whole session, across every request (actual where the provider reports usage, otherwise estimated). 0 means no limit."}
+          }
+        }
+      }
+    },
     "editor": {
       "type": "object",
       "additionalProperties": false,

@@ -2848,6 +2848,20 @@ In progress.
 - Each reads what the core already holds (no server request, process or fetch), is bounded (200 annotation ranges, 100 locations, 8 KiB of documentation, 200 pages, 200 packages, 30 findings each) and goes through `share_path`.
 - Tests: `ai_context_sources::annotation_and_documentation_context_share_only_what_may_be_shared` (real Git; secret and excluded files refused), `semantics::references_and_symbol_documentation_are_shared_as_context_within_the_policy` (fake language server; an excluded file is counted, not named), `dependencies::dependency_context_carries_the_graph_files_and_findings`, `ai` (unavailable reasons for the new sources), `capabilities` (21 sources), `access-classes.txt` (+5).
 
+### AI budgets (review) {#036-budgets}
+
+- `[ai.budgets]` with seven settings in the settings catalogue (category AI assistance; the only AI keys catalogued, sharing decisions stay out): context tokens and pieces per request, tokens, tool calls, minutes and cost per agent run, and tokens per session ([AI](../architecture/ai.md#budgets)).
+- Enforced by the host: the context budget in every prepared request; agent limits capped for built-in and external agents (never raised); the session limit in `AiService::dispatch`, which every model request passes, counting reported usage or an estimate. Writing a budget before AI is set up creates `[ai]` switched off. Resetting a key of an optional section now uses the schema's default.
+- Tests: `ai_budgets` (3: a limit set through the catalogue refuses the next request with nothing sent, and resetting it lets requests through, with actual usage counted; budgets only lower limits and are clamped; a budget written before AI is set up keeps AI off), `settings_catalogue` (only `ai.budgets.*` AI keys, 7). The native budgets page is the settings dialog's AI assistance category, built from the catalogue (coordinated with the native frontend thread).
+
+
+### Cross-language reviewed edits (review) {#036-cross-language}
+
+- Before: with several roots open, files in any root but the primary were left out of AI requests ("outside the workspace") and plans could only name files in the primary root, so a change across a server root and a client root could not be proposed.
+- `WorkspaceScope.roots` lists every root with its label when several are open; shared files are named `label/path` after the deepest root holding them, and the never-shared check runs on the path inside the root. `Ide::proposal_from_plan` resolves a leading label to that root and checks the file against that root's own sharing decision, the shared revision and the common transaction preflight ([AI](../architecture/ai.md#cross-language-edits-across-roots)).
+- No second refactoring engine and no language semantics: the plan is applied by the existing multi-file proposal, review and transaction code.
+- Tests `ai_cross_language`: one plan edits a Rust root and a TypeScript root through one reviewed transaction and one undo; each root decides for its own files (refused request, revoked sharing refuses the whole plan, `..` cannot cross roots); a change on disk in either root before or during the review stops the whole change; a root labelled `build` is shared while a `build` folder inside a root is not.
+
 ### Adapter isolation (F-2) {#036-f2}
 
 - `ide_ai::isolation`: every registered external agent and tool source runs on its own thread behind bounded queues; the owner never waits on an adapter ([design](../architecture/platform/ai-platform.md)). Run-epoch tagging drops late agent requests; results for cancelled calls are dropped; backpressure at the source; idle adapters are not polled. `AiSession::shutdown` releases every adapter.
