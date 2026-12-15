@@ -231,7 +231,7 @@ fn show(ui: &mut egui::Ui, m: &TestsView, labels: &mut Labels, acts: &mut Vec<Ac
     if !m.runs.is_empty() {
         ui.label(egui::RichText::new("Runs").strong());
         for r in &m.runs {
-            ui.weak(model::run_text(r));
+            ui.weak(model::run_text(r, &m.project_label(&r.project)));
         }
     }
 }
@@ -254,18 +254,15 @@ fn row(
     let p = &m.projects[r.project];
     let (name, status, tone) = match r.node {
         None => (
-            p.project.id.clone(),
+            model::project_name(&p.project),
             model::counts_text(&model::counts(&p.nodes)),
             None,
         ),
-        Some(n) => {
-            let n = &p.nodes[n];
-            (
-                n.item.label.clone(),
-                model::status_text(n),
-                Some(model::tone(n)),
-            )
-        }
+        Some(i) => (
+            p.nodes[i].item.label.clone(),
+            model::row_status(p, i),
+            Some(p.tones[i]),
+        ),
     };
     let selected = m.selected.as_ref() == Some(&key);
     let out = components::tree_row(

@@ -30,6 +30,9 @@ pub const MAX_COVERAGE_FILES: usize = 200;
 pub struct ProjectTests {
     pub project: TestProject,
     pub nodes: Vec<TestNode>,
+    /// Each node's look: a suite with no result of its own takes its
+    /// tests' (failed over running over unknown over skipped over passed).
+    pub tones: Vec<Tone>,
 }
 
 /// The latest coverage result and its files.
@@ -120,7 +123,12 @@ impl TestsView {
             .into_iter()
             .map(|p| {
                 let nodes = ide.test_nodes(&p.id);
-                ProjectTests { project: p, nodes }
+                let tones = rolled_up(&nodes);
+                ProjectTests {
+                    project: p,
+                    nodes,
+                    tones,
+                }
             })
             .collect();
         let mut runs = ide.test_runs();
@@ -158,6 +166,14 @@ impl TestsView {
             self.selected = None;
         }
         self.reads += 1;
+    }
+
+    /// A project's name for people, by its id.
+    pub fn project_label(&self, id: &str) -> String {
+        self.projects
+            .iter()
+            .find(|p| p.project.id == id)
+            .map_or_else(|| id.to_owned(), |p| project_name(&p.project))
     }
 
     /// The rows shown, in order: each project, then its suites and tests
@@ -411,6 +427,81 @@ impl Tree {
     }
 }
 
+/// Every node's tone, suites rolled up from the nodes under them.
+pub fn rolled_up(nodes: &[TestNode]) -> Vec<Tone> {
+    let tree = Tree::new(nodes);
+    let mut out: Vec<Tone> = nodes.iter().map(tone).collect();
+    // Children before parents: a post-order walk from the roots (the tree
+    // has no cycles left, see `Tree::new`).
+    let mut order = Vec::with_capacity(nodes.len());
+    let mut stack: Vec<(usize, bool)> = tree.roots.iter().map(|&r| (r, false)).collect();
+    while let Some((i, done)) = stack.pop() {
+        if done {
+            order.push(i);
+            continue;
+        }
+        stack.push((i, true));
+        stack.extend(tree.children.get(&i).into_iter().flatten().map(|&c| (c, false)));
+    }
+    let rank = |t: Tone| match t {
+        Tone::Passed => 0,
+        Tone::Skipped => 1,
+        Tone::Unknown => 2,
+        Tone::Running => 3,
+        Tone::Failed => 4,
+    };
+    for i in order {
+        if out[i] != Tone::Unknown {
+            continue;
+        }
+        if let Some(worst) = tree
+            .children
+            .get(&i)
+            .into_iter()
+            .flatten()
+            .map(|&c| out[c])
+            .max_by_key(|&t| rank(t))
+        {
+            out[i] = worst;
+        }
+    }
+    out
+}
+
+/// A row's state in words: a suite without a result of its own says what
+/// its tests say.
+pub fn row_status(p: &ProjectTests, i: usize) -> String {
+    let n = &p.nodes[i];
+    if n.running || n.status != TestStatus::Unknown || n.item.kind != TestKind::Suite {
+        return status_text(n);
+    }
+    let mut s = match p.tones.get(i) {
+        Some(Tone::Passed) => "passed",
+        Some(Tone::Failed) => "failed",
+        Some(Tone::Skipped) => "skipped",
+        Some(Tone::Running) => "running",
+        _ => "not run",
+    }
+    .to_owned();
+    if n.stale {
+        s.push_str(", stale");
+    }
+    s
+}
+
+/// A project's name for people: its folder, then its language.
+pub fn project_name(p: &TestProject) -> String {
+    let folder = p
+        .root
+        .file_name()
+        .map_or_else(|| p.id.clone(), |f| f.to_string_lossy().into_owned());
+    if p.language.is_empty() {
+        folder
+    } else {
+        format!("{folder} ({})", p.language)
+    }
+}
+
 fn failing(s: TestStatus) -> bool {
     matches!(s, TestStatus::Failed | TestStatus::Errored)
 }
@@ -481,7 +572,7 @@ pub fn counts_text(c: &Counts) -> String {
 }
 
 /// A run in one line: what it did and how it ended.
-pub fn run_text(r: &TestRun) -> String {
+pub fn run_text(r: &TestRun, project: &str) -> String {
     let what = match &r.kind {
         TestRunKind::List => "List",
         TestRunKind::Run(_) => "Run",
@@ -494,7 +585,7 @@ pub fn run_text(r: &TestRun) -> String {
         TestRunState::Cancelled => "cancelled".to_owned(),
         TestRunState::Failed(why) => format!("failed: {why}"),
     };
-    let mut s = format!("{what} {}: {state}", r.project);
+    let mut s = format!("{what} {project}: {state}");
     let results: Vec<String> = [
         (r.passed, "passed"),
         (r.failed, "failed"),
@@ -636,6 +727,7 @@ mod tests {
                     scanned: true,
                     listed: false,
                 },
+                tones: rolled_up(&nodes),
                 nodes,
             }],
             ..TestsView::default()
@@ -662,6 +754,20 @@ mod tests {
         assert_eq!(v.rows().len(), 3, "the suite's tests are folded away");
         v.toggle(("p".into(), String::new()));
         assert_eq!(v.rows().len(), 1, "a folded project shows only itself");
+    }
+
+    #[test]
+    fn a_suite_without_a_result_shows_its_tests_worst_state() {
+        let v = view();
+        let p = &v.projects[0];
+        assert_eq!(p.tones, [Tone::Failed, Tone::Passed, Tone::Failed, Tone::Unknown]);
+        assert_eq!(row_status(p, 0), "failed");
+        assert_eq!(project_name(&p.project), "p (rust)");
+        let mut nodes = p.nodes.clone();
+        nodes[2].status = TestStatus::Passed;
+        assert_eq!(rolled_up(&nodes)[0], Tone::Passed);
+        nodes[2].running = true;
+        assert_eq!(rolled_up(&nodes)[0], Tone::Running);
     }
 
     #[test]
