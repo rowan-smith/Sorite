@@ -489,3 +489,111 @@ fn a_cancelled_dotnet_trace_leaves_nothing() {
         ide.task_run(run).is_none_or(|r| !r.state.is_active())
     });
 }
+
+// ---- py-spy (033) ----------------------------------------------------------------
+
+const PYPROJECT: &str = "[project]\nname = \"busy\"\nversion = \"0.1.0\"\n";
+
+/// `spin` takes nearly all the time.
+const HOT_PY: &str = "import sys, time
+
+def spin(n):
+    x = 0
+    for i in range(n):
+        x = (x * 31 + i) % 1000003
+    return x
+
+def main():
+    end = time.time() + float(sys.argv[1]) / 1000
+    total = 0
+    while time.time() < end:
+        total += spin(20000)
+    if len(sys.argv) > 2:
+        time.sleep(600)
+    print('done', total > 0)
+
+main()
+";
+
+fn have_py_spy() -> bool {
+    let ok = std::process::Command::new("py-spy")
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if !ok {
+        assert!(
+            std::env::var_os("PROFILING_REAL_REQUIRED").is_none(),
+            "`py-spy` is needed here"
+        );
+        eprintln!("`py-spy` not available; skipped");
+    }
+    ok
+}
+
+#[test]
+#[ignore = "needs py-spy; run with --ignored"]
+fn a_python_script_is_sampled_by_py_spy_and_its_hot_function_opens_at_its_line() {
+    if !have_py_spy() {
+        return;
+    }
+    let (f, mut ide) = open_project(
+        &[("pyproject.toml", PYPROJECT), ("hot.py", HOT_PY)],
+        "python",
+        "hot.py",
+        &["1500"],
+    );
+    let id = ide.profile_run_configuration("busy").unwrap();
+    let folder = capture_folder(&ide, id);
+    wait(&mut ide, "the profile", 120, |ide| {
+        state(ide, id).is_finished()
+    });
+    assert_eq!(
+        state(&ide, id),
+        ProfileState::Ready,
+        "{:?}",
+        ide.performance_profiles()
+    );
+    let entry = ide.performance_profiles().pop().unwrap();
+    assert_eq!(entry.profiler, "py-spy");
+    let profile = ide.performance_profile(id).unwrap();
+    let top = profile.hotspots(usize::MAX);
+    // py-spy names a frame per line; the lines of `spin` together hold
+    // most of the samples.
+    let spin: Vec<_> = top
+        .iter()
+        .filter(|h| profile.frame(h.frame).name == "spin")
+        .collect();
+    let spin_self: u64 = spin.iter().map(|h| h.self_weight).sum();
+    assert!(spin_self * 2 > profile.total(), "{top:?}");
+    let (path, line) = ide.profile_frame_location(id, spin[0].frame).unwrap();
+    assert_eq!(path, f.root.join("hot.py"));
+    assert!(matches!(line, Some(3..=7)), "{line:?}");
+    ide.delete_profile(id).unwrap();
+    assert!(!folder.exists());
+}
+
+#[test]
+#[ignore = "needs py-spy; run with --ignored"]
+fn a_cancelled_py_spy_profile_leaves_nothing() {
+    if !have_py_spy() {
+        return;
+    }
+    let (_f, mut ide) = open_project(
+        &[("pyproject.toml", PYPROJECT), ("hot.py", HOT_PY)],
+        "python",
+        "hot.py",
+        &["100", "wait"],
+    );
+    let id = ide.profile_run_configuration("busy").unwrap();
+    let folder = capture_folder(&ide, id);
+    std::thread::sleep(Duration::from_millis(1000));
+    ide.cancel_profile(id).unwrap();
+    assert_eq!(state(&ide, id), ProfileState::Cancelled);
+    assert!(!folder.exists());
+    let ProfileSource::Run { run, .. } = ide.performance_profiles().pop().unwrap().source else {
+        unreachable!()
+    };
+    wait(&mut ide, "the cancelled run", 30, |ide| {
+        ide.task_run(run).is_none_or(|r| !r.state.is_active())
+    });
+}
