@@ -54,8 +54,8 @@ fn the_resources_window_samples_only_while_shown() {
     let sample = view.sample.unwrap();
     match &sample.unavailable {
         None => {
-            // Linux: the tree is read; a missing figure would say
-            // "unavailable".
+            // The tree is read (Linux, and Windows through its job
+            // objects); a missing figure would say "unavailable".
             assert!(
                 sample
                     .rows
@@ -63,7 +63,17 @@ fn the_resources_window_samples_only_while_shown() {
                     .any(|r| r.kind == ide_core::resource_monitor::ResourceKind::Sorite),
                 "the Sorite process is a row"
             );
-            assert!(sample.total.pss_kib.is_some() || sample.total.private_kib.is_some());
+            // The total has a figure in a measure of this platform that
+            // sums (PSS or private on Linux, private commit on Windows).
+            assert!(
+                sample
+                    .measures
+                    .iter()
+                    .any(|m| m.sums() && sample.total.get(*m).is_some()),
+                "{:?} {:?}",
+                sample.measures,
+                sample.total
+            );
         }
         Some(why) => {
             // Elsewhere the core reads no processes yet (ADR 0087): the
