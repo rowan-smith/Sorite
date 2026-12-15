@@ -441,7 +441,13 @@ pub fn rolled_up(nodes: &[TestNode]) -> Vec<Tone> {
             continue;
         }
         stack.push((i, true));
-        stack.extend(tree.children.get(&i).into_iter().flatten().map(|&c| (c, false)));
+        stack.extend(
+            tree.children
+                .get(&i)
+                .into_iter()
+                .flatten()
+                .map(|&c| (c, false)),
+        );
     }
     let rank = |t: Tone| match t {
         Tone::Passed => 0,
@@ -765,7 +771,10 @@ mod tests {
     fn a_suite_without_a_result_shows_its_tests_worst_state() {
         let v = view();
         let p = &v.projects[0];
-        assert_eq!(p.tones, [Tone::Failed, Tone::Passed, Tone::Failed, Tone::Unknown]);
+        assert_eq!(
+            p.tones,
+            [Tone::Failed, Tone::Passed, Tone::Failed, Tone::Unknown]
+        );
         assert_eq!(row_status(p, 0), "failed");
         assert_eq!(project_name(&p.project), "p (rust)");
         let mut nodes = p.nodes.clone();

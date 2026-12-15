@@ -233,7 +233,11 @@ impl Laid {
             let row = |y: f32| (y / self.row_h).floor();
             if row(y) != row(top) {
                 let left = c.visual_offset().unwrap_or_default();
-                x = if leading != c.is_rtl() { left } else { left + c.advance() };
+                x = if leading != c.is_rtl() {
+                    left
+                } else {
+                    left + c.advance()
+                };
                 y = top;
             }
         }

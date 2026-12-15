@@ -244,6 +244,10 @@ mod tests {
             Invalidation::Semantics { doc: DocumentId(1) },
             Invalidation::Toolchains,
             Invalidation::Resources,
+            Invalidation::Tests,
+            Invalidation::Coverage,
+            Invalidation::Dependencies,
+            Invalidation::Profiling,
             Invalidation::Notifications,
             Invalidation::Extensions,
             Invalidation::Output {

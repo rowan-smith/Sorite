@@ -573,16 +573,31 @@ mod tests {
                 "vcs",
                 "history",
                 "toolchains",
+                "tests",
                 "extensions"
             ]
         );
         assert_eq!(
             ids(views_in(&l, Dock::Right, &all)),
-            ["ai", "notifications", "outline", "preview", "resources"]
+            [
+                "ai",
+                "notifications",
+                "outline",
+                "preview",
+                "resources",
+                "dependencies"
+            ]
         );
         assert_eq!(
             ids(views_in(&l, Dock::Bottom, &|id| id != "terminal")),
-            ["problems", "debug", "tasks", "locations", "output"]
+            [
+                "problems",
+                "debug",
+                "tasks",
+                "locations",
+                "output",
+                "profiler"
+            ]
         );
     }
 
@@ -644,13 +659,14 @@ mod tests {
                 "vcs",
                 "history",
                 "toolchains",
+                "tests",
                 "extensions"
             ]
         );
         assert!(reorder_view(&mut l, "output", -1, &all));
         assert_eq!(
             ids(views_in(&l, Dock::Bottom, &all))[4..],
-            ["output", "locations"]
+            ["output", "locations", "profiler"]
         );
         assert_eq!(views_in(&l, Dock::Left, &all)[0].id, "search");
         let before = l.clone();
