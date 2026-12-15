@@ -3504,6 +3504,37 @@ fn views_reach_files_only_through_the_core() {
     assert!(problems.is_empty(), "{problems:#?}");
 }
 
+/// NF-025 (Phase 3A access check): the frontend never says who is
+/// asking. The core sets the user caller at its entry boundary; no code of
+/// the native workbench or its models names a caller, so no view, setting
+/// or contributed item can claim to be someone else.
+#[test]
+fn the_frontend_never_names_a_caller() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dirs = [
+        root.join("src"),
+        root.join("../../crates/ide-workbench/src"),
+        root.join("../../crates/ide-workbench/src/model"),
+    ];
+    let mut found = Vec::new();
+    for dir in dirs {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if !name.ends_with(".rs") || name.ends_with("_tests.rs") || name == "ui_kit.rs" {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            for (n, line) in text.lines().enumerate() {
+                if line.contains("Caller::") || line.contains("runtime::Caller") {
+                    found.push(format!("{}:{}", path.display(), n + 1));
+                }
+            }
+        }
+    }
+    assert!(found.is_empty(), "the frontend names a caller: {found:#?}");
+}
+
 /// UI-002: views take colours, sizes and fonts from the design tokens
 /// (`style.rs`, `icons.rs`), never from literals. A number that is not a
 /// size (a ratio, a time conversion) says so with `// not a size: why`.
