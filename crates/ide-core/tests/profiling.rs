@@ -386,7 +386,11 @@ impl LanguageProvider for Prof {
         let sleep = fs::read_to_string(project.root.join(".sleep")).unwrap_or_default();
         Ok(ProfilePlan {
             profiler: format!("{} sampler", self.lang),
-            program: self.proc.display().to_string(),
+            program: if project.root.join(".no-profiler").exists() {
+                "no-such-profiler-anywhere".into()
+            } else {
+                self.proc.display().to_string()
+            },
             args: vec![
                 "script".into(),
                 format!("sleep:{}", sleep.trim()),
@@ -642,4 +646,16 @@ fn a_capture_is_converted_by_its_providers_tool_and_frames_are_located_only_in_t
         panic!("a missing converter was read");
     };
     assert!(why.contains("needs the converter"), "{why}");
+
+    // A profiler that is not installed: no capture, and what is needed.
+    fs::write(f.root.join("c/.no-profiler"), "").unwrap();
+    match ide.profile_run_configuration("profc") {
+        Err(why) => assert!(why.contains("no-such-profiler-anywhere"), "{why}"),
+        Ok(id) => {
+            let ProfileState::Failed(why) = read(&mut ide, id) else {
+                panic!("a missing profiler produced a profile");
+            };
+            assert!(why.contains("needs nothing"), "{why}");
+        }
+    }
 }

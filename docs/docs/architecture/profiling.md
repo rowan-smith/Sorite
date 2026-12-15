@@ -5,7 +5,7 @@ description: How Sorite takes, reads, compares and keeps CPU profiles and benchm
 
 # Profiling
 
-Sorite profiles a program with its ecosystem's own profiler, reads the capture into one shared model, and shows hotspots, a call tree and a flame graph. It also reads benchmark results and compares runs only when they ran under the same conditions ([ADR 0088](../adr/0088-profiling.md), Phase 3 031).
+Sorite profiles a program with its ecosystem's own profiler, reads the capture into one shared model, and shows hotspots, a call tree and a flame graph. It also reads benchmark results and compares runs only when they ran under the same conditions ([ADR 0088](../adr/0088-profiling.md), Phase 3 031 and 032).
 
 ## Taking a profile
 
@@ -24,17 +24,32 @@ sequenceDiagram
     L-->>C: plan: program, args, capture file, format
     C->>T: run the plan (trust, supervision, output)
     T-->>C: the run ended
-    C->>R: read the capture (bounded)
+    C->>R: convert (if the plan says), read, locate frames
+    R->>L: locate_profile_frames (frames without a file)
     R-->>C: profile
     C-->>P: Invalidation::Profiling, notification
 ```
 
-- The plan comes from the provider (contract 3.8). JavaScript runs `node --cpu-prof`; other languages refuse with a reason until they have an adapter.
+- The plan comes from the provider (contract 3.8). Languages with a profiler today:
+
+  | Language | Profiler | What it profiles | Source of a frame |
+  |---|---|---|---|
+  | JavaScript | `node --cpu-prof` (built into Node) | a `.js`, `.mjs` or `.cjs` script | the capture's file and line |
+  | Java | Java Flight Recorder (built into the JDK 11+), converted by the JDK's `jfr print --json` | a `.java` file, a `.jar`, or a built main class (`target/classes`, `build/classes/java/main`) | class to `package/Outer.java` in the project's source roots, at the sample's line |
+  | C# (.NET) | `dotnet-trace` (Microsoft, MIT; installed by the person with `dotnet tool install --global dotnet-trace`) | the built `.dll`, or the project's newest build output | the assembly's portable PDB (embedded or beside it): the method's first line |
+
+  Other languages refuse with a reason. Nothing is built for the person: a target that has not been built is refused with what to do.
+- When a profiler writes a format only its own tools read, the plan names a **conversion** (contract 3.9). The core runs it after the capture appears, supervised, in the capture's folder, with its output bounded like a capture. A missing or failing converter fails the profile with the reason.
+- When frames carry no file, the core asks the provider to **locate** them (contract 3.9), on the reader thread. Only absolute paths inside the project are kept; overloads that cannot be told apart, runtime frames and anything outside are left without a file, so they never open.
 - The capture must be inside the folder the core made; a plan asking for any other place is refused before anything runs.
 - The run is an ordinary supervised task, so a restricted workspace refuses it, and its output appears in Tasks.
-- **Stop** keeps what the profiler wrote. Node writes nothing when stopped, and the profile then says so. **Cancel** stops the run and deletes the capture.
+- **Stop** keeps what the profiler wrote. Node, Flight Recorder and dotnet-trace write when the program ends by itself, so a stopped run usually has no capture, and the profile then says so. **Cancel** stops the run (and any conversion) and deletes the capture.
 
-A capture file can also be imported: folded stacks (`perf script | stackcollapse`, py-spy `--format raw`), Chrome `.cpuprofile`, or speedscope JSON.
+A capture file can also be imported: folded stacks (`perf script | stackcollapse`, py-spy `--format raw`), Chrome `.cpuprofile`, speedscope JSON (every thread, each under a frame named after it), or `jfr print --json` output.
+
+:::note dotnet-trace's own frames
+dotnet-trace puts the time itself under pseudo-frames: `CPU_TIME`, `UNMANAGED_CODE_TIME` and `BLOCKED_TIME` below each method, and the process and thread above. Sorite shows them as written, so in a .NET profile a hot method's time is its **total**, and `CPU_TIME` heads the self-time list.
+:::
 
 ## What a profile shows
 
@@ -81,10 +96,13 @@ A capture holds function names, file paths and sometimes arguments of the person
 |---|---|
 | Readers, model, comparison | `crates/ide-profiling` |
 | Provider contract | `ide-language-api` `profiling` module, `ProviderRole::Profiling` |
-| Node adapter | `extensions/languages/javascript/src/profiling.rs` |
+| Adapters | `extensions/languages/{javascript,java,dotnet}/src/profiling.rs` |
 | Subsystem | `ide-core/src/profiling.rs` (`ProfilingState`) |
 | View | `profiler`, bottom dock; flame graphs and comparisons as editor tabs (native workbench) |
 
 ## Not built yet
 
-Attaching to a running process; memory, allocation, GC and thread-contention profiles (P2); profilers for the other languages; keeping profiles across sessions.
+- Attaching to a running process.
+- Memory, allocation, GC, thread-contention and counter profiles (P2). Flight Recorder records allocation and GC events and `dotnet-counters` reads runtime counters, but Sorite reads only CPU samples today; no view claims more.
+- Profilers for Python, Rust and C/C++.
+- Keeping profiles across sessions.
