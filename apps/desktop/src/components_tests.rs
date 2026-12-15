@@ -36,7 +36,7 @@ fn harness(width: f32, ppp: f32, dark: bool) -> Harness<'static, State> {
                     } else {
                         theme::builtin_light()
                     };
-                    crate::style::apply(ui.ctx(), &t);
+                    crate::style::apply(ui.ctx(), &t, Default::default());
                     s.applied = Some(s.dark);
                 }
                 s.focus.track(ui.ctx(), s.gallery.dialog_open);

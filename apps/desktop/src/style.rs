@@ -108,8 +108,8 @@ pub fn radius(r: f32) -> CornerRadius {
 
 /// Apply a theme: its tokens become egui's visuals and text sizes. The
 /// editor colours are read by the editor host (`editor_theme`).
-pub fn apply(ctx: &egui::Context, theme: &Theme) {
-    let t = tokens::for_theme(theme);
+pub fn apply(ctx: &egui::Context, theme: &Theme, icon_size: ide_core::appearance::IconSize) {
+    let t = tokens::with_icon_size(tokens::for_theme(theme), icon_size);
     let c = {
         ctx.data_mut(|d| d.insert_temp(egui::Id::NULL, t));
         colors(ctx)

@@ -3609,9 +3609,18 @@ impl eframe::App for AxiomApp {
                 ctx.repaint_causes()
             );
         }
-        if self.applied_theme != self.ide.theme().id {
-            style::apply(&ctx, self.ide.theme());
-            self.applied_theme = self.ide.theme().id.clone();
+        let look = format!(
+            "{} {:?}",
+            self.ide.theme().id,
+            self.ide.appearance().settings().icon_size
+        );
+        if self.applied_theme != look {
+            style::apply(
+                &ctx,
+                self.ide.theme(),
+                self.ide.appearance().settings().icon_size,
+            );
+            self.applied_theme = look;
         }
         self.process_events(&ctx);
         self.open_dropped(&ctx);

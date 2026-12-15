@@ -412,6 +412,24 @@ pub fn for_theme(theme: &Theme) -> Tokens {
     }
 }
 
+/// The tokens with the `[appearance] icon_size` applied (ADR 0065:
+/// small 14, medium 16, large 20 points). The file-icon slot keeps its
+/// room for a three-letter badge beside the icon; rows grow only when an
+/// icon would not fit them.
+pub fn with_icon_size(mut t: Tokens, size: ide_core::appearance::IconSize) -> Tokens {
+    use ide_core::appearance::IconSize;
+    let icon = match size {
+        IconSize::Small => 14.0,
+        IconSize::Medium => 16.0,
+        IconSize::Large => 20.0,
+    };
+    let grow = icon - t.sizes.icon;
+    t.sizes.icon = icon;
+    t.sizes.file_icon += grow;
+    t.sizes.row = t.sizes.row.max(icon + 6.0);
+    t
+}
+
 /// The label a theme is shown with: the built-ins are Sorite Dark and
 /// Sorite Light.
 pub fn theme_label(theme: &Theme) -> &str {
@@ -658,6 +676,22 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    #[test]
+    fn the_icon_size_setting_sizes_icons() {
+        use ide_core::appearance::IconSize;
+        let base = sorite_dark();
+        let small = with_icon_size(base, IconSize::Small);
+        let large = with_icon_size(base, IconSize::Large);
+        assert_eq!(
+            with_icon_size(base, IconSize::Medium).sizes.icon,
+            base.sizes.icon
+        );
+        assert_eq!(small.sizes.icon, 14.0);
+        assert_eq!(large.sizes.icon, 20.0);
+        assert!(large.sizes.file_icon > base.sizes.file_icon);
+        assert!(large.sizes.row >= large.sizes.icon);
     }
 
     #[test]
