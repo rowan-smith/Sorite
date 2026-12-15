@@ -166,9 +166,11 @@ fn without_a_lock_conanfile_txt_declares_and_a_stale_lock_misses() {
     // A requirement added after the lock was written is missing from it.
     std::fs::write(&lock, &pinned).unwrap();
     let manifest = dir.path().join("conanfile.txt");
+    // No line ending in the pattern: a Windows checkout has CRLF.
     let text = std::fs::read_to_string(&manifest)
         .unwrap()
-        .replace("spdlog/1.14.1\n", "spdlog/1.14.1\nzlib/[>=1.3 <2]\n");
+        .replace("spdlog/1.14.1", "spdlog/1.14.1\nzlib/[>=1.3 <2]");
+    assert!(text.contains("zlib/"), "the requirement was added");
     std::fs::write(&manifest, text).unwrap();
     let g = read_at(dir.path()).unwrap();
     assert_eq!(g.facts, Facts::Locked);

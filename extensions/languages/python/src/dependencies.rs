@@ -14,6 +14,7 @@ use ide_language_api::dependencies::{
     DependencyFile, DependencyGraph, DependencyKind, DependencySource, Facts, FileRole,
     GraphBuilder, Location, Origin, PackageInfo, ResolveCommand, ResolvedOutput,
 };
+use ide_language_api::packages::{PackageAnswer, PackageOutput, PackagePlan, PackageRequest};
 use ide_language_api::prelude::{
     Invocation, LanguageProvider, ProjectDescriptor, ProviderError, ProviderId, ProviderRole,
     WorkspaceSnapshot,
@@ -110,6 +111,23 @@ impl LanguageProvider for PythonDependencies {
         output: &ResolvedOutput<'_>,
     ) -> Result<DependencyGraph, ProviderError> {
         resolved(output.text, output.files)
+    }
+    fn plan_package(
+        &self,
+        project: &ProjectDescriptor,
+        request: &PackageRequest,
+        files: &[DependencySource<'_>],
+        _folder: &Path,
+    ) -> Result<PackagePlan, ProviderError> {
+        crate::packages::plan(project, request, files)
+    }
+    fn read_package_output(
+        &self,
+        _project: &ProjectDescriptor,
+        request: &PackageRequest,
+        output: &PackageOutput<'_>,
+    ) -> Result<PackageAnswer, ProviderError> {
+        crate::packages::read(request, output)
     }
 }
 

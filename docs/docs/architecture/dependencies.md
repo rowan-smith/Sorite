@@ -59,7 +59,7 @@ When a manifest or lockfile changes, the resolved graph is marked **stale** and 
 | Cargo | `Cargo.toml`, `Cargo.lock` | `cargo metadata --locked` |
 | npm, pnpm, Yarn 1 and Berry | `package.json`, workspaces, each lockfile | `npm ls`, `pnpm list`, `yarn list` or `yarn info` |
 | uv, Poetry, pip | `pyproject.toml`, `requirements*.txt`, `uv.lock`, `poetry.lock` | the selected interpreter's installed packages (`importlib.metadata`) |
-| NuGet | `.csproj`, `Directory.Packages.props`, `packages.lock.json` | `dotnet list package --include-transitive` (after a restore) |
+| NuGet | `.csproj`, `Directory.Packages.props`, `packages.lock.json` | `dotnet list package --include-transitive --no-restore` (after a restore) |
 | Maven | `pom.xml` with parents, properties and `dependencyManagement` | `mvn dependency:tree` (JSON) |
 | Gradle | build scripts as text, the version catalog, `gradle.lockfile` | `gradle dependencies` for every included project |
 | Conan | `conanfile.txt`, `conanfile.py` as text, `conan.lock` | `conan graph info --format=json` |
@@ -105,8 +105,9 @@ Yarn and Gradle state neither details nor files.
 
 - **Bounds:** 64 files per project, 32 MiB per file, 50,000 packages, 500,000 edges, 10,000 missing requirements. A graph past a bound says it is truncated.
 - **Declared-only cases:** vcpkg has no lockfile, so its static graph has constraints only. A NuGet solution where some projects lack `packages.lock.json` shows the declared graph.
-- **NuGet** lists packages only after a restore; listing never restores.
+- **NuGet** lists packages only after a restore; listing never restores. It passes `--no-restore`, because the .NET 10 SDK restores before listing otherwise, so it needs the .NET 10 SDK or newer.
 - **Python** resolution reports the selected environment, which may differ from the lockfile until it is synced.
 - **Extensions:** dependency providers from extensions wait for an approved extension runtime (P4-036).
 - **Inspection outside the open folders:** archives in package caches are not inspected; whether artifact inspection may read package caches is an open question in ADR 0085.
+- **Package operations** (search, add, update, remove, restore, outdated, audits) are on [their own page](./package-operations.md).
 - **Frontends:** the Dependencies tool window (right side) and the Dependencies nodes in the project tool window are built by the native workbench. The WebView workbench is not extended.

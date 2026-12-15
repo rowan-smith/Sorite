@@ -296,6 +296,8 @@ jobs:
         run: |
           rustup component add llvm-tools
           cargo install cargo-llvm-cov --version 0.9.4 --locked
+      - name: Install cargo-audit 0.23.0 (package audits, Phase 3 029)
+        run: cargo install cargo-audit --version 0.23.0 --locked
       - name: Install the .NET SDK
         uses: actions/setup-dotnet@v4
         with:
@@ -311,7 +313,7 @@ jobs:
           python-version: "3.13"
       - run: |
           # uv and Conan: dependency graphs (Phase 3 028).
-          python -m pip install pytest==9.1.1 debugpy==1.8.22 poetry==2.4.3 coverage==7.18.0 gcovr==8.9 uv==0.11.32 conan==2.32.0
+          python -m pip install pytest==9.1.1 debugpy==1.8.22 poetry==2.4.3 coverage==7.18.0 gcovr==8.9 uv==0.11.32 conan==2.32.0 pip-audit==2.10.1
           npm install --global pyright@1.1.414
       # Node.js 22 pinned: run_configs_real runs TypeScript with
       # --experimental-strip-types (22.6 or newer).
@@ -501,6 +503,19 @@ jobs:
           export PATH="$VCPKG_ROOT:$PATH"
           vcpkg version
           cargo test --locked -p ide-core --test dependencies_real -- --ignored --test-threads=1
+      - name: Package operations against each ecosystem's tool (Phase 3 029)
+        # Changes run in a copy and come back as a proposal; lifecycle
+        # scripts run only in a consented restore. Reaches public registries.
+        if: ${{ !cancelled() }}
+        env:
+          PACKAGES_REAL_REQUIRED: "1"
+          DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+          DOTNET_NOLOGO: "1"
+        run: |
+          conan profile detect --exist-ok
+          export VCPKG_ROOT="$VCPKG_INSTALLATION_ROOT"
+          export PATH="$VCPKG_ROOT:$PATH"
+          cargo test --locked -p ide-core --test packages_real -- --ignored --test-threads=1
       - name: Coverage against each ecosystem's coverage tool (Phase 3 027)
         # cargo llvm-cov, coverlet, coverage.py, JaCoCo through Maven and
         # Gradle, Jest and gcovr. A missing tool fails here instead of

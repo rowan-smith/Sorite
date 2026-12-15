@@ -22,6 +22,10 @@ fileops.rs disk
 fsio.rs disk
 history.rs disk
 linefiles.rs text
+# package_ops.rs writes only into its own temporary copy of a project, to
+# preview a package manager's change; the project changes through a reviewed
+# proposal.
+package_ops.rs disk
 proposals.rs disk
 recovery.rs disk text
 resources.rs disk

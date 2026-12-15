@@ -36,3 +36,11 @@ servers = []
 Switching profile requires a restart in the MVP. Profiles do not yet set keybindings or panel layout.
 
 :::
+
+## The settings catalogue
+
+A settings dialog reads Sorite's own settings from the core's catalogue (`ide_core::settings_catalogue`, NF-R21) rather than knowing them itself. The catalogue is built from one source, the bundled `sorite-settings` schema that also validates and completes `settings.toml`. Each entry has the schema's key, description, type, bounds, values and default. The core adds a title, a category, whether a change needs a restart, and whether the dialog may edit it.
+
+- **Scopes** are the ones that exist: the application (`settings.toml`) for every setting, and a language (`[language.<id>]`) for the editor settings a language may override.
+- **Writes** (`Ide::set_setting`, `Ide::reset_setting`) are checked against the entry, saved with the atomic configuration write, and then applied. Appearance, keymap, inspection profile and continuous testing go through their owners' setters. Each write reports one `Invalidation::Settings` naming the key. A refused write changes neither the file nor the running state.
+- **Not edited here:** extension enablement (the Extensions view), allowed download sources (an approval) and AI settings. Extension settings have their own view.

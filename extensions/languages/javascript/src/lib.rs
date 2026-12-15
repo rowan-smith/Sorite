@@ -20,6 +20,7 @@ pub mod debug;
 mod dependencies;
 pub mod generated;
 mod model;
+mod packages;
 mod predict;
 mod providers;
 mod requirements;

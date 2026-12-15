@@ -98,6 +98,12 @@ pub mod coverage;
 #[path = "dependencies.rs"]
 pub mod dependencies;
 
+#[path = "package_ops.rs"]
+pub mod package_ops;
+
+#[path = "settings_catalogue.rs"]
+pub mod settings_catalogue;
+
 #[path = "supporting.rs"]
 pub(crate) mod supporting;
 

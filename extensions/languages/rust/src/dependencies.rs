@@ -18,6 +18,8 @@ use ide_language_api::prelude::{
 };
 use serde_json::Value;
 
+use ide_language_api::packages::{PackageAnswer, PackageOutput, PackagePlan, PackageRequest};
+
 use crate::providers::{cargo_env, member_matches};
 
 #[derive(Debug)]
@@ -79,6 +81,23 @@ impl LanguageProvider for CargoDependencies {
         output: &ResolvedOutput<'_>,
     ) -> Result<DependencyGraph, ProviderError> {
         resolved(output.text, output.files)
+    }
+    fn plan_package(
+        &self,
+        _project: &ProjectDescriptor,
+        request: &PackageRequest,
+        files: &[DependencySource<'_>],
+        folder: &Path,
+    ) -> Result<PackagePlan, ProviderError> {
+        crate::packages::plan(request, files, folder)
+    }
+    fn read_package_output(
+        &self,
+        _project: &ProjectDescriptor,
+        request: &PackageRequest,
+        output: &PackageOutput<'_>,
+    ) -> Result<PackageAnswer, ProviderError> {
+        crate::packages::read(request, output)
     }
 }
 

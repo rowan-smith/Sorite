@@ -229,6 +229,8 @@ pub(crate) struct DependencyState {
     projects: BTreeMap<String, ProjectDeps>,
     pending: Vec<Pending>,
     supervisor: ide_process::Supervisor,
+    /// Package operations (Phase 3 029).
+    ops: crate::package_ops::PackageOps,
 }
 
 impl std::fmt::Debug for DependencyState {
@@ -246,6 +248,7 @@ impl DependencyState {
             projects: BTreeMap::new(),
             pending: Vec::new(),
             supervisor: ide_process::Supervisor::new(),
+            ops: Default::default(),
         }
     }
 
@@ -427,6 +430,9 @@ impl DependencyState {
 impl Subsystem for DependencyState {
     fn poll(&mut self, cx: &mut Cx<'_>) {
         self.take_results(cx);
+        if self.ops.poll() {
+            cx.mark(Invalidation::Dependencies);
+        }
     }
 
     fn permission_changed(&mut self, cx: &mut Cx<'_>) {
@@ -442,6 +448,13 @@ impl Subsystem for DependencyState {
                 stopped = true;
             }
         }
+        // So do package operations.
+        let projects = &self.projects;
+        stopped |= self.ops.cancel_all(|project| {
+            projects
+                .get(project)
+                .is_none_or(|p| !cx.may_execute_in(&p.descriptor.root))
+        });
         if stopped {
             cx.mark(Invalidation::Dependencies);
         }
@@ -454,6 +467,7 @@ impl Subsystem for DependencyState {
             }
         }
         self.pending.clear();
+        self.ops.cancel_all(|_| true);
         self.supervisor.shutdown(Duration::from_millis(500));
     }
 }
@@ -527,6 +541,18 @@ fn inside_relative(path: &str) -> bool {
         && path
             .split('/')
             .all(|s| !s.is_empty() && s != "." && s != "..")
+}
+
+/// The project's dependency files with their text (none when listing
+/// fails).
+pub(crate) fn project_sources(
+    project: &ProjectDescriptor,
+    provider: &dyn LanguageProvider,
+    limits: &SnapshotLimits,
+) -> Vec<(DependencyFile, String)> {
+    list_files(project, provider, limits)
+        .and_then(|files| read_files(&project.root, &files))
+        .unwrap_or_default()
 }
 
 fn read_files(
@@ -1196,6 +1222,32 @@ impl Ide {
         }
     }
 
+    /// `project`'s descriptor and dependencies provider.
+    pub(crate) fn dependency_provider(
+        &self,
+        project: &str,
+    ) -> Result<(ProjectDescriptor, Arc<dyn LanguageProvider>), String> {
+        let p = self
+            .dependencies
+            .projects
+            .get(project)
+            .ok_or_else(|| format!("{project} has no dependencies provider"))?;
+        Ok((p.descriptor.clone(), Arc::clone(&p.provider)))
+    }
+
+    pub(crate) fn package_ops(&mut self) -> &mut crate::package_ops::PackageOps {
+        &mut self.dependencies.ops
+    }
+
+    pub(crate) fn dependency_supervisor(&self) -> ide_process::Supervisor {
+        self.dependencies.supervisor.clone()
+    }
+
+    pub(crate) fn mark_dependencies(&mut self) {
+        let mut cx = self.parts(std::time::Instant::now()).cx;
+        cx.mark(Invalidation::Dependencies);
+    }
+
     /// The paths that bring `package` into `project`'s graph.
     pub fn dependency_paths(&self, project: &str, package: usize) -> Vec<Vec<usize>> {
         self.dependency_graph(project)
@@ -1497,89 +1549,25 @@ struct ResolveJob {
 impl ResolveJob {
     fn run(self) -> Result<DependencyView, String> {
         let failed = |e: String| format!("{e}. Resolving needs {}", self.command.requires);
-        let invocation = &self.command.invocation;
         let root = &self.descriptor.root;
-        let cwd = if invocation.cwd.as_os_str().is_empty() {
-            root.clone()
-        } else if invocation.cwd.is_absolute() {
-            invocation.cwd.clone()
-        } else {
-            root.join(&invocation.cwd)
-        };
-        if !(cwd.starts_with(root) && cwd.is_dir()) {
-            return Err("the resolving tool's folder is not in the project".into());
-        }
-        let mut env: Vec<(String, String)> = invocation
-            .env
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
-        for (name, home) in &self.homes {
-            if !env.iter().any(|(n, _)| n == name)
-                && let Some(value) = home.to_str()
-            {
-                env.push((name.clone(), value.to_owned()));
-            }
-        }
-        let path_var = std::env::join_paths(&self.path).ok();
-        if !env.iter().any(|(n, _)| n == "PATH")
-            && let Some(value) = path_var.as_ref().and_then(|p| p.to_str())
-        {
-            env.push(("PATH".into(), value.to_owned()));
-        }
-        let program = Path::new(&invocation.program);
-        let program = if program.is_absolute() {
-            program.to_path_buf()
-        } else {
-            let own = env
-                .iter()
-                .find(|(n, _)| n == "PATH")
-                .map(|(_, v)| std::ffi::OsString::from(v));
-            crate::tasks::on_service_path(&invocation.program.to_string_lossy(), own.as_deref())
-                .ok_or_else(|| {
-                    failed(format!(
-                        "`{}` was not found on PATH",
-                        invocation.program.display()
-                    ))
-                })?
-        };
-        let owner = ide_process::Owner {
-            workspace: root.clone(),
-            provider: format!("dependencies:{}", self.provider.id()),
-            operation: 0,
-        };
-        let mut spec = ide_process::ProcessSpec::new(&program, &cwd, owner).args(&invocation.args);
-        spec.env = env.into_iter().map(|(k, v)| (k.into(), v.into())).collect();
-        spec.env_policy = ide_process::EnvPolicy::InheritWithoutSecrets;
-        spec.stdin = ide_process::Input::Null;
-        spec.stdout = ide_process::OutputMode::Capture {
+        let report = run_tool(&ToolRun {
+            invocation: &self.command.invocation,
+            root,
+            cwd_base: root,
+            path: &self.path,
+            homes: &self.homes,
+            supervisor: &self.supervisor,
+            cancel: &self.cancel,
+            owner: format!("dependencies:{}", self.provider.id()),
+            deadline: RESOLVE_TIME,
             limit: MAX_RESOLVE_OUTPUT,
-        };
-        spec.stderr_lines = 12;
-        spec.deadline = Some(RESOLVE_TIME);
-        let handle = self
-            .supervisor
-            .spawn(spec, None)
-            .map_err(|e| failed(format!("could not run {}: {e}", program.display())))?;
-        let report = loop {
-            if let Some(report) = handle.wait_timeout(Duration::from_millis(50)) {
-                break report;
-            }
-            if self.cancel.is_cancelled() {
-                handle.kill();
-                return Err("cancelled".into());
-            }
-        };
-        match report.reason {
-            ide_process::ExitReason::DeadlineExceeded => {
-                return Err(failed(format!(
-                    "the tool did not finish within {} s",
-                    RESOLVE_TIME.as_secs()
-                )));
-            }
-            ide_process::ExitReason::Killed => return Err("cancelled".into()),
-            ide_process::ExitReason::Exited => {}
-        }
+            stderr_lines: 12,
+        })
+        .map_err(|e| match e {
+            ToolError::Cancelled => "cancelled".to_owned(),
+            ToolError::Refused(why) => why,
+            ToolError::Missing(why) | ToolError::Failed(why) => failed(why),
+        })?;
         if report.stdout_truncated {
             return Err(format!(
                 "the tool printed more than {} MiB; the graph is not read",
@@ -1648,6 +1636,120 @@ impl ResolveJob {
             return Err("the provider labelled the tool's graph as not resolved".into());
         }
         Ok(view_of(&self.descriptor, graph, &texts, &self.formats))
+    }
+}
+
+/// One supervised command of a provider (a resolution or a package
+/// operation).
+pub(crate) struct ToolRun<'a> {
+    pub invocation: &'a ide_languages::provider::Invocation,
+    /// The project root: the command's folder must be inside `cwd_base`.
+    pub root: &'a Path,
+    /// Where a relative `cwd` starts (the project, or a copy of it).
+    pub cwd_base: &'a Path,
+    pub path: &'a [PathBuf],
+    pub homes: &'a [(String, PathBuf)],
+    pub supervisor: &'a ide_process::Supervisor,
+    pub cancel: &'a CancelToken,
+    pub owner: String,
+    pub deadline: Duration,
+    pub limit: usize,
+    pub stderr_lines: usize,
+}
+
+pub(crate) enum ToolError {
+    Cancelled,
+    /// The command may not run as given (outside the project).
+    Refused(String),
+    /// The program is not on the PATH.
+    Missing(String),
+    /// It could not start, or ran out of time.
+    Failed(String),
+}
+
+/// Run `run.invocation` under supervision: the provider's environment, the
+/// toolchain service's PATH and homes, secrets kept out of the
+/// environment, no input, captured output, a deadline, cancellation.
+pub(crate) fn run_tool(run: &ToolRun<'_>) -> Result<ide_process::ExitReport, ToolError> {
+    let invocation = run.invocation;
+    let cwd = if invocation.cwd.as_os_str().is_empty() {
+        run.cwd_base.to_path_buf()
+    } else if invocation.cwd.is_absolute() {
+        invocation.cwd.clone()
+    } else {
+        run.cwd_base.join(&invocation.cwd)
+    };
+    if !(cwd.starts_with(run.cwd_base) && cwd.is_dir()) {
+        return Err(ToolError::Refused(
+            "the tool's folder is not in the project".into(),
+        ));
+    }
+    let mut env: Vec<(String, String)> = invocation
+        .env
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    for (name, home) in run.homes {
+        if !env.iter().any(|(n, _)| n == name)
+            && let Some(value) = home.to_str()
+        {
+            env.push((name.clone(), value.to_owned()));
+        }
+    }
+    let path_var = std::env::join_paths(run.path).ok();
+    if !env.iter().any(|(n, _)| n == "PATH")
+        && let Some(value) = path_var.as_ref().and_then(|p| p.to_str())
+    {
+        env.push(("PATH".into(), value.to_owned()));
+    }
+    let program = Path::new(&invocation.program);
+    let program = if program.is_absolute() {
+        program.to_path_buf()
+    } else {
+        let own = env
+            .iter()
+            .find(|(n, _)| n == "PATH")
+            .map(|(_, v)| std::ffi::OsString::from(v));
+        crate::tasks::on_service_path(&invocation.program.to_string_lossy(), own.as_deref())
+            .ok_or_else(|| {
+                ToolError::Missing(format!(
+                    "`{}` was not found on PATH",
+                    invocation.program.display()
+                ))
+            })?
+    };
+    let owner = ide_process::Owner {
+        workspace: run.root.to_path_buf(),
+        provider: run.owner.clone(),
+        operation: 0,
+    };
+    let mut spec = ide_process::ProcessSpec::new(&program, &cwd, owner).args(&invocation.args);
+    spec.env = env.into_iter().map(|(k, v)| (k.into(), v.into())).collect();
+    spec.env_policy = ide_process::EnvPolicy::InheritWithoutSecrets;
+    spec.stdin = ide_process::Input::Null;
+    spec.stdout = ide_process::OutputMode::Capture { limit: run.limit };
+    spec.stderr_lines = run.stderr_lines;
+    spec.deadline = Some(run.deadline);
+    let handle = run
+        .supervisor
+        .spawn(spec, None)
+        .map_err(|e| ToolError::Failed(format!("could not run {}: {e}", program.display())))?;
+    let report = loop {
+        if let Some(report) = handle.wait_timeout(Duration::from_millis(50)) {
+            break report;
+        }
+        if run.cancel.is_cancelled() {
+            handle.kill();
+            return Err(ToolError::Cancelled);
+        }
+    };
+    match report.reason {
+        ide_process::ExitReason::DeadlineExceeded => Err(ToolError::Failed(format!(
+            "the tool did not finish within {} s",
+            run.deadline.as_secs()
+        ))),
+        ide_process::ExitReason::Killed => Err(ToolError::Cancelled),
+        ide_process::ExitReason::Exited => Ok(report),
     }
 }
 

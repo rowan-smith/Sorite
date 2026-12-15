@@ -98,6 +98,7 @@ Since the Phase 3 013E checkpoint (2026-12-10) every ADR listed here is accepted
 | [0083](./0083-coverage-and-continuous-testing.md) | Coverage through ecosystem tools, and opt-in continuous testing | Proposed |
 | [0084](./0084-preview-host-arrangement-per-platform.md) | Preview host arrangement per platform | Proposed (NF-021) |
 | [0085](./0085-dependency-graphs.md) | Dependency graphs with labelled facts, resolved only on request | Proposed |
+| [0086](./0086-package-operations.md) | Package operations planned by providers, run with consent, changes previewed in a copy | Accepted with amendments |
 
 ## Template
 

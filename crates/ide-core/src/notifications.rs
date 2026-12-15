@@ -183,6 +183,8 @@ pub(crate) enum Operation {
     Files(crate::resources::ResourceTxnId),
     /// An artifact inspection (Phase 3 021).
     Artifact(crate::artifacts::ArtifactId),
+    /// A package operation (Phase 3 029).
+    Package(u64),
 }
 
 #[derive(Debug)]
@@ -463,6 +465,7 @@ impl Ide {
             Operation::Artifact(artifact) => {
                 self.cancel_artifact(artifact);
             }
+            Operation::Package(run) => self.cancel_package_operation(run),
         }
         Ok(())
     }
@@ -520,6 +523,7 @@ impl Ide {
                 Operation::Install(job) => self.sync_install_notification(id, job),
                 Operation::Files(txn) => self.sync_files_notification(id, txn),
                 Operation::Artifact(artifact) => self.sync_artifact_notification(id, artifact),
+                Operation::Package(run) => self.sync_package_notification(id, run),
             }
         }
     }

@@ -228,6 +228,7 @@ fn dotnet_list_reads_as_the_resolved_graph() {
             "Shop.slnx",
             "package",
             "--include-transitive",
+            "--no-restore",
             "--format",
             "json"
         ]
