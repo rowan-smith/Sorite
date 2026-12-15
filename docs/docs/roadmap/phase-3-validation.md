@@ -2781,6 +2781,14 @@ Local runs (Linux VM): `ide-http` 14 tests, the new core tests and the registry 
 
 Local runs (Linux VM): every new test passes; `ide-core` commands, access, presentation, proposals, subsystems, vcs, vcs_ops, settings, foundations, contracts and extensions suites pass; `ide-extensions` and `ide-language-api` pass; clippy with `-D warnings` clean. Before 035, the full local run of `ide-core` (83 targets), `ide-http` and `ide-process` passed 727 tests with 0 failures (101 ignored are opt-in real-toolchain tests). On the 035 head (`90356c8`) the same full local run passed 744 tests in 86 targets with 0 failures.
 
+### Owner decision (2026-12-15) {#035-decision}
+
+Approved with amendments; continue to 036. ADR 0088's addenda (contracts 3.9 and 3.10) accepted; ADR 0089 accepted, with reviews of encoded secret variants and aggregate history memory before final acceptance; ADR 0090 accepted with amendments (tool-based templates approved with consent, preview, supervision and no network; an active recent-projects writer never loses its lock; layout last-writer-wins recorded as a limitation; native screens coordinated with the native frontend thread). Linux `perf` CI becomes capability-aware: a probe records a minimal software event; when the kernel refuses, the real slices report the environment as unavailable with the exact reason, every other profiling test stays mandatory, and a capable Linux runner must pass them before final acceptance. E-06 stays approved in principle until the final independent soundness review is recorded; it is not enabled in product builds. Core APIs do not make the native UI requirements complete. The amendment work is recorded in [035 amendments](#035-amendments).
+
+### 035 amendments {#035-amendments}
+
+In progress.
+
 ### CI for 032 to 035 {#032-035-ci}
 
 Extended runs on this branch from 032 on. Earlier runs on `c53f180`, `706647b` and `133b892` were superseded (cancelled by the next dispatch) after their failures had been read and fixed: the WebView lockfiles and Windows path tests (`c53f180`), and the Windows HTTP cancel (`acec968`).

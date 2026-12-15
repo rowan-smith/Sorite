@@ -25,7 +25,7 @@ Phase 3 031 asks for CPU profiles of a person's program (start, stop, cancel; ho
 - Attaching to a running process, and memory, allocation, GC and contention profiles, are not built (P2).
 - Captures are not kept across sessions; history is the session's list.
 
-## Addendum: conversion and frame locations (Phase 3 032 and 033, proposed)
+## Addendum: conversion and frame locations (Phase 3 032 and 033, accepted 2026-12-15)
 
 The first managed profilers showed that "a provider plan plus a reader" is not always enough, so contract 3.9 adds two optional parts. Both are additive; existing providers are unchanged.
 
@@ -33,6 +33,8 @@ The first managed profilers showed that "a provider plan plus a reader" is not a
 - **Frame locations** (`LanguageProvider::locate_profile_frames`). dotnet-trace frames name a method but no file. The provider maps them to source through the assembly's portable PDB, which the .NET extension already reads; the core keeps only absolute paths inside the project. Java frames are located the same way from class and package. Called on the reader thread, at most 4,096 frames.
 
 Contract 3.10 (Phase 3 033) adds `CaptureFormat::PerfScript` and a shared, data-only `perf_plan` for native programs: `perf record` with DWARF unwinding, converted by `perf script` with source lines. The plan is refused off Linux and when the kernel forbids unprivileged sampling; Sorite never raises privilege.
+
+The owner accepted the addenda for contracts 3.9 and 3.10 at the Phase 3 035 checkpoint. Real `perf` slices are validated by capability: where the kernel refuses even a minimal software event, they report the environment as unavailable with the exact reason, and a capable Linux runner must pass them before final acceptance (see [Profiling](../architecture/profiling.md)).
 
 Rejected: reading `.nettrace` or `.jfr` in Sorite (two large binary formats for what the ecosystems' own tools already export), and locating frames in the core (language knowledge in the core).
 

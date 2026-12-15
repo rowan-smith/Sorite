@@ -1,6 +1,6 @@
 # 0089: An HTTP client that sends only what the person asks, and a documentation viewer that runs nothing
 
-- Status: Proposed (2026-12-15), Phase 3 034
+- Status: Accepted (2026-12-15, by the owner, at the Phase 3 035 checkpoint; final acceptance after the two reviews below), Phase 3 034
 - Date: 2026-12-15
 - Builds on [0051](./0051-contribution-registries.md) (registries), [0052](./0052-core-invalidation-events.md) (invalidations), [0053](./0053-caller-identity-and-access-classes.md) (access classes), [0054](./0054-subsystem-ownership.md) (subsystems); design: [HTTP client and documentation viewer](../architecture/http-client-documentation.md)
 
@@ -24,6 +24,10 @@ Phase 3 034 asks for requests written in `.http` files (methods, headers, bodies
 - Servers on the local network over plain HTTP are refused until the outbound policy is changed with approval.
 - Request chaining, scripts, GraphQL and WebSocket are not offered.
 - History does not survive a restart.
+
+## Owner decision (2026-12-15)
+
+Accepted, keeping explicit request execution, same-origin redirects, bounded responses, cancellation, credential redaction and safe documentation rendering. Before final acceptance: review redaction of encoded secret variants (for example percent-encoded, Base64 or Basic credentials) and the aggregate memory bound of request history.
 
 ## Alternatives considered
 

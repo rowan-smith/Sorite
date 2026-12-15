@@ -98,8 +98,8 @@ Since the Phase 3 013E checkpoint (2026-12-10) every ADR listed here is accepted
 | [0086](./0086-package-operations.md) | Package operations planned by providers, run with consent, changes previewed in a copy | Accepted with amendments |
 | [0087](./0087-resource-monitor.md) | Resource monitor attributes process trees to their owners and samples only while shown | Accepted (with amendments) |
 | [0088](./0088-profiling.md) | Profiles through each ecosystem's profiler, read and kept privately by the core | Accepted 2026-12-15 |
-| [0089](./0089-http-client-documentation.md) | An HTTP client that sends only what the person asks, and a documentation viewer that runs nothing | Proposed |
-| [0090](./0090-welcome-recent-projects-templates.md) | Recent projects shared by windows, file-only project templates, and context menus from the command registry | Proposed |
+| [0089](./0089-http-client-documentation.md) | An HTTP client that sends only what the person asks, and a documentation viewer that runs nothing | Accepted 2026-12-15 (final after two reviews) |
+| [0090](./0090-welcome-recent-projects-templates.md) | Recent projects shared by windows, file-only project templates, and context menus from the command registry | Accepted with amendments 2026-12-15 |
 
 ## Template
 
