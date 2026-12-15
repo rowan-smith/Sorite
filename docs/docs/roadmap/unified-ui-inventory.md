@@ -10,7 +10,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 **Native state:** *working* means the native application reaches it from the model or the core; *partial* means it is reached but drawn by the egui application's own older view or only part of it is there; *missing* means the native application has no entry point yet. Every registered command is also reached from the command palette, which becomes Search Everywhere's actions (UI-005).
 
-Totals: 255 working, 4 partial, 45 missing.
+Totals: 258 working, 4 partial, 42 missing.
 
 ## Commands
 
@@ -102,9 +102,9 @@ Totals: 255 working, 4 partial, 45 missing.
 | Save | `file.save` | palette, application menu, key | palette, main menu, tab menu, toolbar, key | working | Application menu (toolbar); editor tab menu | UI-005 |
 | Save All | `file.saveAll` | palette, application menu, key | palette, main menu, key | working | Application menu (toolbar) | UI-005 |
 | Save As… | `file.saveAs` | palette, application menu, key | palette, main menu, key | working | Application menu (toolbar) | UI-005 |
-| Clone Repository… | `project.clone` | none | palette, main menu | missing | Menus by the core registry (context menus, Welcome, status bar) | Phase 3 035 (native wiring to follow) |
-| New Project… | `project.new` | none | palette, main menu | missing | Menus by the core registry (context menus, Welcome, status bar) | Phase 3 035 (native wiring to follow) |
-| Open Recent… | `project.openRecent` | none | palette, main menu | missing | Menus by the core registry (context menus, Welcome, status bar) | Phase 3 035 (native wiring to follow) |
+| Clone Repository… | `project.clone` | palette, Welcome page | palette, main menu | working | Welcome page; VCS clone dialog | Phase 3 035 / NF-027 |
+| New Project… | `project.new` | palette, Welcome page, Project toolbar | palette, main menu | working | Welcome page; Project toolbar; New Project dialog | Phase 3 035 / NF-027 |
+| Open Recent… | `project.openRecent` | palette, Welcome page, Project toolbar | palette, main menu | working | Welcome page recent list; Project toolbar | Phase 3 035 / NF-027 |
 | Clear Recent Projects | `recent.clear` | none | palette, main menu, recent project menu | missing | Menus by the core registry (context menus, Welcome, status bar) | Phase 3 035 (native wiring to follow) |
 | Copy Path | `recent.copyPath` | none | recent project menu | missing | Menus by the core registry (context menus, Welcome, status bar) | Phase 3 035 (native wiring to follow) |
 | Open | `recent.open` | none | recent project menu | missing | Menus by the core registry (context menus, Welcome, status bar) | Phase 3 035 (native wiring to follow) |

@@ -158,6 +158,8 @@ enum Dialog {
     Settings(Box<ide_workbench::model::settings::Settings>),
     /// An operation from the branch selector (UI-005).
     VcsOperation(Box<ide_workbench::model::vcs_form::OperationForm>),
+    /// New Project (Phase 3 035).
+    NewProject(Box<ide_workbench::model::welcome::NewProject>),
     /// What a finished version control operation listed or left.
     VcsResults(Box<ide_workbench::model::vcs::RunResults>),
     /// Version Control Operations…: the operations of the repository
@@ -235,6 +237,8 @@ pub struct AxiomApp {
     documentation: ide_workbench::model::documentation_view::DocumentationView,
     /// Focus the Documentation window's address field next frame.
     documentation_focus_address: bool,
+    /// The welcome page (Phase 3 035).
+    welcome: ide_workbench::model::welcome::Welcome,
     /// Dialogs raised by events while another was open (NF-024).
     waiting: ide_workbench::model::dialogs::Waiting<Dialog>,
     /// The Structure tool window (NF-014).
@@ -372,6 +376,7 @@ impl AxiomApp {
             http: Default::default(),
             documentation: Default::default(),
             documentation_focus_address: false,
+            welcome: Default::default(),
             waiting: Default::default(),
             structure: ide_workbench::model::structure::Structure::new(),
             toasts: Vec::new(),
@@ -438,8 +443,28 @@ impl AxiomApp {
                 "The window layout was reset to the default: {reason}"
             )));
         }
-        if let Some(path) = args.path {
-            app.open_path(&path);
+        match args.path {
+            Some(path) => app.open_path(&path),
+            // `startup.mode`: the welcome page, the last project, or the
+            // last project with its editor tabs (Phase 3 035).
+            None => match app.ide.startup_plan(None) {
+                ide_core::recent_projects::StartupPlan::Welcome { note } => {
+                    if let Some(note) = note {
+                        app.notify(Notice::Info(note));
+                    }
+                }
+                ide_core::recent_projects::StartupPlan::Open {
+                    path,
+                    kind,
+                    tabs,
+                    active,
+                } => {
+                    app.open_recent(&path, kind);
+                    for tab in tabs.iter().chain(active.iter()) {
+                        app.open_file(tab);
+                    }
+                }
+            },
         }
         app
     }
@@ -1266,6 +1291,9 @@ impl AxiomApp {
             }
             ids::AI_STOP_INLINE => self.stop_inline(),
             ids::MANAGE_EXTENSIONS => self.show_view("extensions"),
+            ids::NEW_PROJECT => self.open_new_project(),
+            ids::CLONE_PROJECT => self.clone_into_picked_folder(),
+            ids::OPEN_RECENT => self.toolbar_open = Some(Slot::Project),
             ids::INSPECT_ARTIFACT => self.inspect_artifact_command(),
             ids::COMPARE_ARTIFACTS => self.compare_artifacts_command(),
             ids::CANCEL_ARTIFACTS => self.cancel_artifacts_command(),
@@ -1512,6 +1540,10 @@ impl AxiomApp {
             self.documentation.stale();
         }
         self.follow_documentation(ctx);
+        if fx.kinds.contains("recentProjects") {
+            self.welcome.stale();
+        }
+        self.follow_welcome();
         if fx.projects {
             self.explorer.projects_changed();
         }
@@ -2120,13 +2152,7 @@ impl AxiomApp {
         }
 
         let Some(workspace) = self.ide.workspace() else {
-            ui.vertical_centered(|ui| {
-                brand(ui);
-                ui.label("Open a folder to start editing.");
-                if ui.button("Open Folder…").clicked() {
-                    self.run_command(ids::OPEN_FOLDER, &ui.ctx().clone());
-                }
-            });
+            self.welcome_page(ui);
             return;
         };
         if !workspace.trust().is_trusted() {
@@ -3173,6 +3199,11 @@ impl AxiomApp {
                     .operation_dialog(ctx, modal, form, escape)
                     .map(Dialog::VcsOperation);
             }
+            Dialog::NewProject(form) => {
+                next = self
+                    .new_project_dialog(ctx, modal, form, escape)
+                    .map(Dialog::NewProject);
+            }
             Dialog::VcsResults(results) => {
                 next = self
                     .results_dialog(ctx, modal, results, escape)
@@ -3854,6 +3885,8 @@ mod resources_ui;
 mod settings_ui;
 #[path = "tests_ui.rs"]
 mod tests_ui;
+#[path = "welcome_ui.rs"]
+mod welcome_ui;
 
 #[cfg(test)]
 #[path = "ui_tests.rs"]

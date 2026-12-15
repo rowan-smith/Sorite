@@ -26,6 +26,9 @@ ide-profiling.workspace = true
 # Exchanges and response bodies as the core gives them (Phase 3 034);
 # already in the tree through ide-core.
 ide-http.workspace = true
+# Project templates as listed (Phase 3 035); already in the tree through
+# ide-core.
+ide-language-api.workspace = true
 
 [dev-dependencies]
 # The synthetic execution target (PF-006A) for the workspace boundary tests.

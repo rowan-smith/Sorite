@@ -1486,25 +1486,25 @@
    "note": "Phase 3 035 frontend command, after checkpoint C; the native shell does not run it by this id yet (some have native equivalents under their own entries)"
   },
   "project.clone": {
-   "native": "missing",
-   "native_entry": "none",
-   "place": "Menus by the core registry (context menus, Welcome, status bar)",
-   "package": "Phase 3 035 (native wiring to follow)",
-   "note": "Phase 3 035 frontend command, after checkpoint C; the native shell does not run it by this id yet (some have native equivalents under their own entries)"
+   "native": "working",
+   "native_entry": "palette, Welcome page",
+   "place": "Welcome page; VCS clone dialog",
+   "package": "Phase 3 035 / NF-027",
+   "note": ""
   },
   "project.new": {
-   "native": "missing",
-   "native_entry": "none",
-   "place": "Menus by the core registry (context menus, Welcome, status bar)",
-   "package": "Phase 3 035 (native wiring to follow)",
-   "note": "Phase 3 035 frontend command, after checkpoint C; the native shell does not run it by this id yet (some have native equivalents under their own entries)"
+   "native": "working",
+   "native_entry": "palette, Welcome page, Project toolbar",
+   "place": "Welcome page; Project toolbar; New Project dialog",
+   "package": "Phase 3 035 / NF-027",
+   "note": ""
   },
   "project.openRecent": {
-   "native": "missing",
-   "native_entry": "none",
-   "place": "Menus by the core registry (context menus, Welcome, status bar)",
-   "package": "Phase 3 035 (native wiring to follow)",
-   "note": "Phase 3 035 frontend command, after checkpoint C; the native shell does not run it by this id yet (some have native equivalents under their own entries)"
+   "native": "working",
+   "native_entry": "palette, Welcome page, Project toolbar",
+   "place": "Welcome page recent list; Project toolbar",
+   "package": "Phase 3 035 / NF-027",
+   "note": ""
   },
   "recent.clear": {
    "native": "missing",

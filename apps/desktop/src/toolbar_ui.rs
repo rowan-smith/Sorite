@@ -354,13 +354,18 @@ impl AxiomApp {
                 command(ui, self, "workspace.openFile", out);
                 command(ui, self, "workspace.saveAs", out);
                 let current = self.ide.workspace().map(|w| w.root().to_path_buf());
+                // The recent projects every window shares (Phase 3 035).
                 let recent: Vec<PathBuf> = self
-                    .shell
-                    .layouts
-                    .recent()
-                    .iter()
-                    .filter(|p| Some(*p) != current.as_ref())
-                    .cloned()
+                    .ide
+                    .recent_projects()
+                    .into_iter()
+                    .filter(|p| {
+                        p.availability == ide_core::recent_projects::Availability::Available
+                            && p.entry.kind == ide_core::recent_projects::RecentKind::Folder
+                    })
+                    .map(|p| p.entry.path)
+                    .filter(|p| Some(p) != current.as_ref())
+                    .take(10)
                     .collect();
                 if !recent.is_empty() {
                     ui.separator();

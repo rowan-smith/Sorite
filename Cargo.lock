@@ -2574,6 +2574,7 @@ dependencies = [
  "ide-coverage",
  "ide-editor-view",
  "ide-http",
+ "ide-language-api",
  "ide-preview-channel",
  "ide-profiling",
  "ide-terminal",

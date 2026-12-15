@@ -81,6 +81,20 @@ impl Workspace {
         h
     }
 
+    /// The application with no folder open (the welcome page), on this
+    /// workspace's configuration.
+    pub fn open_empty(&self) -> Harness<'static, AxiomApp> {
+        let args = Args {
+            path: None,
+            config: Some(self.config.clone()),
+            key_labels: Some(ide_workbench::keys::Platform::Other),
+            ..Args::default()
+        };
+        Harness::builder()
+            .with_size(egui::vec2(1280.0, 800.0))
+            .build_eframe(move |cc| AxiomApp::new(cc, args, Instant::now()))
+    }
+
     /// The application on this folder in a window of `size`.
     pub fn open_sized(&self, size: egui::Vec2) -> Harness<'static, AxiomApp> {
         self.launch_sized(self.root.clone(), size)
