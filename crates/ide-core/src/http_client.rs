@@ -206,12 +206,7 @@ impl HttpClientState {
         }
         // The aggregate budget: drop the oldest finished exchanges, never
         // the newest one.
-        let mut total: usize = self
-            .history
-            .iter()
-            .filter_map(|e| e.exchange.as_deref())
-            .map(exchange_bytes)
-            .sum();
+        let mut total = self.history_bytes();
         while total > MAX_HISTORY_BYTES && self.history.len() > 1 {
             let last = self.history.len() - 1;
             let Some(i) = self
@@ -229,7 +224,7 @@ impl HttpClientState {
     }
 
     /// Bytes the history holds now.
-    pub(crate) fn history_bytes(&self) -> usize {
+    fn history_bytes(&self) -> usize {
         self.history
             .iter()
             .filter_map(|e| e.exchange.as_deref())
