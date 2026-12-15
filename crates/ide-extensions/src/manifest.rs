@@ -745,6 +745,8 @@ pub enum MenuLocation {
     EditorContext,
     ExplorerContext,
     TabContext,
+    /// An entry of the recent projects list (Phase 3 035).
+    RecentProjectContext,
 }
 
 /// Icons a command may name (drawn by the workbench).

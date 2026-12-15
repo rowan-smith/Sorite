@@ -306,15 +306,18 @@ fn wire_context(c: CommandContext) -> WireCommandContext {
     }
 }
 
-fn wire_menu(m: MenuLocation) -> WireMenu {
-    match m {
+/// The page's menus; the recent projects context menu (Phase 3 035) is
+/// native only (the WebView is frozen).
+fn wire_menu(m: MenuLocation) -> Option<WireMenu> {
+    Some(match m {
         MenuLocation::Palette => WireMenu::Palette,
         MenuLocation::MainMenu => WireMenu::MainMenu,
         MenuLocation::Toolbar => WireMenu::Toolbar,
         MenuLocation::EditorContext => WireMenu::EditorContext,
         MenuLocation::ExplorerContext => WireMenu::ExplorerContext,
         MenuLocation::TabContext => WireMenu::TabContext,
-    }
+        MenuLocation::RecentProjectContext => return None,
+    })
 }
 
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -353,7 +356,7 @@ impl Owner {
                 icon: c.meta.icon.clone(),
                 default_shortcut: c.meta.default_shortcut.clone(),
                 when: c.meta.when.iter().copied().map(wire_context).collect(),
-                menus: c.meta.menus.iter().copied().map(wire_menu).collect(),
+                menus: c.meta.menus.iter().copied().filter_map(wire_menu).collect(),
                 needs_trust: c.meta.permission == CommandPermission::Trusted,
                 capabilities: c
                     .meta

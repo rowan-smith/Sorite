@@ -3667,7 +3667,30 @@ impl Ide {
         active: Option<DocumentId>,
         reported: crate::commands::CommandState,
     ) -> Result<CommandOutcome, String> {
-        let state = crate::commands::CommandState {
+        let state = self.command_state(active, reported);
+        self.dispatch(&crate::access::user(), id, active, Some(&state))
+    }
+
+    /// A context menu for the person, with availability judged on the
+    /// core's own facts (workspace, trust, active editor) plus what the
+    /// frontend reports (selection, Explorer item), exactly as
+    /// [`Ide::execute_command_in`] judges the chosen entry.
+    pub fn context_menu(
+        &self,
+        location: crate::commands::MenuLocation,
+        active: Option<DocumentId>,
+        reported: crate::commands::CommandState,
+    ) -> Vec<crate::commands::MenuItem> {
+        self.commands
+            .context_menu(location, &self.command_state(active, reported))
+    }
+
+    fn command_state(
+        &self,
+        active: Option<DocumentId>,
+        reported: crate::commands::CommandState,
+    ) -> crate::commands::CommandState {
+        crate::commands::CommandState {
             workspace: !self.roots.is_empty(),
             // The folder of the active document decides (multi-root),
             // else the first folder.
@@ -3680,8 +3703,7 @@ impl Ide {
             selection: reported.selection && active.is_some(),
             explorer_file: reported.explorer_file,
             explorer_folder: reported.explorer_folder,
-        };
-        self.dispatch(&crate::access::user(), id, active, Some(&state))
+        }
     }
 
     pub fn execute_command(

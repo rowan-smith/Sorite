@@ -46,9 +46,10 @@ fn snapshot() -> String {
             probe(&mut opened, &id)
         };
         out.push_str(&format!(
-            "{id} | {} | {} | {:?} | {:?} | {:?} | {:?} | {:?} | {:?} | {without} | {within}\n",
+            "{id} | {} | {} | {} | {:?} | {:?} | {:?} | {:?} | {:?} | {:?} | {without} | {within}\n",
             c.title,
             c.meta.category,
+            c.meta.group,
             c.meta.icon,
             c.meta.default_shortcut,
             c.meta.when,
@@ -592,4 +593,120 @@ fn every_intellij_binding_reads_and_names_a_command() {
             panic!("{command} and {other} share {chord}");
         }
     }
+}
+
+#[test]
+fn context_menus_list_grouped_commands_with_the_palettes_availability_and_run_the_same_way() {
+    use ide_core::commands::{Availability, CommandState, MENU_GROUPS, MenuLocation};
+    let (_dir, mut ide, doc) = opened();
+    ide.edit(doc, ide_core::text::EditCommand::Insert("x".into()));
+    for location in [
+        MenuLocation::EditorContext,
+        MenuLocation::ExplorerContext,
+        MenuLocation::TabContext,
+        MenuLocation::RecentProjectContext,
+    ] {
+        for (reported, active) in [
+            (CommandState::default(), Some(doc)),
+            (
+                CommandState {
+                    selection: true,
+                    explorer_file: true,
+                    ..CommandState::default()
+                },
+                Some(doc),
+            ),
+            (CommandState::default(), None),
+        ] {
+            let menu = ide.context_menu(location, active, reported);
+            assert!(!menu.is_empty(), "{location:?}");
+            // Groups come in their order, each one together.
+            let ranks: Vec<usize> = menu
+                .iter()
+                .map(|i| MENU_GROUPS.iter().position(|g| *g == i.group).unwrap())
+                .collect();
+            assert!(
+                ranks.windows(2).all(|w| w[0] <= w[1]),
+                "{location:?}: {menu:?}"
+            );
+            for item in &menu {
+                let c = ide.commands().get(&item.id).unwrap();
+                assert!(c.meta.menus.contains(&location));
+                assert_eq!(item.title, c.title);
+                // The palette's judgement, on the core's facts.
+                let state = CommandState {
+                    workspace: true,
+                    trusted: false,
+                    editor: active.is_some(),
+                    selection: reported.selection && active.is_some(),
+                    ..reported
+                };
+                assert_eq!(
+                    item.availability,
+                    ide.commands().availability(&item.id, &state),
+                    "{}",
+                    item.id
+                );
+            }
+        }
+    }
+    // Every command a context menu lists is registered once, so choosing
+    // it, the palette or a key all dispatch the same command.
+    let editor = ide.context_menu(
+        MenuLocation::EditorContext,
+        Some(doc),
+        CommandState::default(),
+    );
+    for id in [
+        "edit.cut",
+        "edit.copy",
+        "edit.paste",
+        "language.gotoDefinition",
+    ] {
+        assert!(editor.iter().any(|i| i.id == id), "{id}");
+    }
+    let tab = ide.context_menu(MenuLocation::TabContext, Some(doc), CommandState::default());
+    for id in [
+        "tabs.closeOthers",
+        "tabs.closeSaved",
+        "tabs.pin",
+        "file.copyPath",
+    ] {
+        assert!(tab.iter().any(|i| i.id == id), "{id}");
+    }
+    // Opening a terminal in a restricted folder is unavailable, with why.
+    let explorer = ide.context_menu(
+        MenuLocation::ExplorerContext,
+        None,
+        CommandState {
+            explorer_folder: true,
+            ..CommandState::default()
+        },
+    );
+    let terminal = explorer
+        .iter()
+        .find(|i| i.id == "file.openInTerminal")
+        .unwrap();
+    assert!(matches!(
+        terminal.availability,
+        Availability::Unavailable(_)
+    ));
+    assert!(ide.execute_command("file.openInTerminal", None).is_err());
+    // Recent project entries are not in the palette, except clearing.
+    let recent = ide.context_menu(
+        MenuLocation::RecentProjectContext,
+        None,
+        CommandState::default(),
+    );
+    assert!(recent.iter().any(|i| i.id == "recent.remove"));
+    assert!(
+        !ide.commands()
+            .get("recent.remove")
+            .unwrap()
+            .meta
+            .menus
+            .contains(&MenuLocation::Palette)
+    );
+    ide.execute_command("recent.clear", None).unwrap();
+    assert!(ide.recent_projects().is_empty());
 }
