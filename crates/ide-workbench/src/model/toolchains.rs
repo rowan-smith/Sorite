@@ -217,6 +217,11 @@ pub struct Toolchains {
     pub managed: Option<ManagedView>,
     pub requirements: RequirementsView,
     pub confirm: Option<Confirm>,
+    /// A managed installation waiting for the person to confirm its
+    /// removal (the WebView host's "Remove Tool" confirmation).
+    pub removing: Option<PathBuf>,
+    /// The tool chosen for a new override.
+    pub override_tool: String,
     pub error: Option<String>,
     /// How many times each part was read (a hidden page reads nothing).
     pub reads: u64,
@@ -271,7 +276,27 @@ impl Toolchains {
         self.managed_version = None;
     }
 
-    pub fn remove(&mut self, ide: &mut Ide, dir: &Path) {
+    /// Ask before deleting a managed installation; nothing is removed
+    /// until [`Toolchains::confirm_remove`].
+    pub fn ask_remove(&mut self, dir: &Path) {
+        self.error = None;
+        self.removing = Some(dir.to_owned());
+    }
+
+    /// The person confirmed: remove what was asked about.
+    pub fn confirm_remove(&mut self, ide: &mut Ide) {
+        if let Some(dir) = self.removing.take() {
+            self.remove(ide, &dir);
+        }
+    }
+
+    /// Set an override to an executable the person chose.
+    pub fn set_override(&mut self, ide: &mut Ide, tool: &str, path: &Path) {
+        self.error = ide.set_tool_override(tool, Some(path)).err();
+        self.version = None;
+    }
+
+    fn remove(&mut self, ide: &mut Ide, dir: &Path) {
         self.error = None;
         let key = self.managed.as_ref().and_then(|m| {
             m.installed.iter().find(|(d, _)| d == dir).map(|(_, man)| {
@@ -317,6 +342,14 @@ impl Toolchains {
         ide.toolchains_rediscover();
         self.version = None;
     }
+}
+
+/// What the removal confirmation says (the WebView host's wording).
+pub fn remove_text(dir: &Path) -> String {
+    format!(
+        "Sorite will delete the tool installed in {}.",
+        dir.display()
+    )
 }
 
 #[cfg(test)]
@@ -435,5 +468,42 @@ mod tests {
         let (state, text) = requirement_status(&resolution(Outcome::Ambiguous(vec![]), &[]));
         assert_eq!(state, State::Ambiguous);
         assert!(text.contains("choose one"));
+    }
+
+    #[test]
+    fn removing_a_managed_tool_waits_for_the_persons_answer() {
+        let dir = std::env::temp_dir().join(format!("nf-tc-remove-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut ide = Ide::new(ide_core::IdeOptions::new(
+            ide_core::config::ConfigPaths::at(dir.join("config")),
+        ));
+        let mut t = Toolchains::default();
+        let target = dir.join("managed/node-22");
+        t.ask_remove(&target);
+        assert_eq!(t.removing.as_deref(), Some(target.as_path()));
+        assert_eq!(
+            remove_text(&target),
+            format!(
+                "Sorite will delete the tool installed in {}.",
+                target.display()
+            )
+        );
+        // Cancelled: nothing asked of the core.
+        t.removing = None;
+        assert!(t.error.is_none());
+        // Confirmed: the core is asked, and refuses what it did not install.
+        t.ask_remove(&target);
+        t.confirm_remove(&mut ide);
+        assert!(t.removing.is_none());
+        assert_eq!(t.error.as_deref(), Some("not installed by Sorite"));
+        // An override names a tool Sorite knows and an existing file.
+        t.set_override(&mut ide, "no-such-tool", &target);
+        assert!(
+            t.error
+                .as_deref()
+                .unwrap()
+                .contains("not a tool Sorite knows")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

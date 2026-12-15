@@ -256,6 +256,9 @@ fn the_languages_page_lists_file_associations() {
     assert!(h.query_by_label("File associations").is_some());
     assert!(h.query_by_label("*.conf").is_some());
     assert!(h.query_by_label("deploy/*.json").is_some());
+    // An override starts from a tool Sorite knows, then its executable.
+    assert!(h.query_by_label("Override tool: Choose a tool").is_some());
+    assert!(h.query_by_label("Choose Executable…").is_some());
     h.get_by_label("Open Settings File").click();
     frames(&mut h, 4);
     assert!(!is_open(h.state()), "the dialog makes way for the file");

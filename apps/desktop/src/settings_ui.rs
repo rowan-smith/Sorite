@@ -32,6 +32,10 @@ enum Act {
     ConfirmInstall,
     KeepWithout,
     Remove(PathBuf),
+    ConfirmRemove,
+    KeepInstalled,
+    OverrideTool(String),
+    PickOverride(String),
     CancelJob(u64),
     Choose(String, String, String),
     ClearOverride(String),
@@ -72,6 +76,11 @@ impl AxiomApp {
                 snapshot: self.ide.toolchains(),
                 overrides: self.ide.tool_overrides(),
                 discovering: self.ide.toolchains_discovering(),
+                known_tools: if s.category == Category::Languages {
+                    self.ide.known_tools()
+                } else {
+                    Vec::new()
+                },
                 associations: if s.category == Category::Languages {
                     model::associations(self.ide.settings())
                 } else {
@@ -149,7 +158,19 @@ impl AxiomApp {
                 }
                 Act::ConfirmInstall => s.toolchains.confirmed(&mut self.ide),
                 Act::KeepWithout => s.toolchains.confirm = None,
-                Act::Remove(dir) => s.toolchains.remove(&mut self.ide, &dir),
+                Act::Remove(dir) => s.toolchains.ask_remove(&dir),
+                Act::ConfirmRemove => s.toolchains.confirm_remove(&mut self.ide),
+                Act::KeepInstalled => s.toolchains.removing = None,
+                Act::OverrideTool(tool) => s.toolchains.override_tool = tool,
+                Act::PickOverride(tool) => {
+                    // The platform's file chooser (as the WebView host's).
+                    if let Some(file) = rfd::FileDialog::new()
+                        .set_title(format!("Choose {tool}"))
+                        .pick_file()
+                    {
+                        s.toolchains.set_override(&mut self.ide, &tool, &file);
+                    }
+                }
                 Act::CancelJob(id) => self.ide.toolchain_cancel(id),
                 Act::Choose(project, tool, exe) => {
                     s.toolchains.select(&mut self.ide, &project, &tool, &exe)
@@ -256,6 +277,8 @@ struct Env {
     snapshot: Option<Arc<Snapshot>>,
     overrides: Vec<(String, PathBuf, bool)>,
     discovering: bool,
+    /// Tools an override may name, with their ecosystem (Languages page).
+    known_tools: Vec<(String, String)>,
     /// Language and schema associations (Languages page only).
     associations: Vec<model::Association>,
 }
@@ -514,6 +537,41 @@ fn error_line(ui: &mut egui::Ui, toolchains: &tc::Toolchains) {
     }
 }
 
+/// Set an override: choose a tool Sorite knows, then its executable.
+fn override_picker(ui: &mut egui::Ui, t: &tc::Toolchains, env: &Env, acts: &mut Vec<Act>) {
+    ui.horizontal_wrapped(|ui| {
+        let current = if t.override_tool.is_empty() {
+            "Choose a tool".to_owned()
+        } else {
+            t.override_tool.clone()
+        };
+        let combo = egui::ComboBox::from_id_salt("override-tool")
+            .selected_text(&current)
+            .show_ui(ui, |ui| {
+                for (tool, ecosystem) in &env.known_tools {
+                    let label = format!("{tool} ({ecosystem})");
+                    if ui
+                        .selectable_label(*tool == t.override_tool, label)
+                        .clicked()
+                    {
+                        acts.push(Act::OverrideTool(tool.clone()));
+                    }
+                }
+            });
+        let name = format!("Override tool: {current}");
+        combo
+            .response
+            .widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, &name));
+        let pick = ui.add_enabled(
+            !t.override_tool.is_empty(),
+            egui::Button::new("Choose Executable…"),
+        );
+        if pick.clicked() {
+            acts.push(Act::PickOverride(t.override_tool.clone()));
+        }
+    });
+}
+
 /// Explicit language and schema associations, read-only: they are edited
 /// in the settings file until the core can write one entry of a map.
 fn associations(ui: &mut egui::Ui, env: &Env, acts: &mut Vec<Act>) {
@@ -580,24 +638,23 @@ fn toolchains_page(ui: &mut egui::Ui, t: &tc::Toolchains, env: &Env, acts: &mut 
             }
         }
     }
-    if !env.overrides.is_empty() {
-        ui.add_space(sp.m);
-        subheading(ui, "Overrides");
-        for (tool, path, from_view) in &env.overrides {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(format!("{tool} = {}", path.display()));
-                if *from_view {
-                    let r = ui.button("Clear");
-                    let name = format!("Clear the {tool} override");
-                    r.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
-                    if r.clicked() {
-                        acts.push(Act::ClearOverride(tool.clone()));
-                    }
-                } else {
-                    ui.weak("set in settings.toml");
+    ui.add_space(sp.m);
+    subheading(ui, "Overrides");
+    override_picker(ui, t, env, acts);
+    for (tool, path, from_view) in &env.overrides {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(format!("{tool} = {}", path.display()));
+            if *from_view {
+                let r = ui.button("Clear");
+                let name = format!("Clear the {tool} override");
+                r.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+                if r.clicked() {
+                    acts.push(Act::ClearOverride(tool.clone()));
                 }
-            });
-        }
+            } else {
+                ui.weak("set in settings.toml");
+            }
+        });
     }
     associations(ui, env, acts);
     let Some(m) = &t.managed else {
@@ -618,6 +675,21 @@ fn toolchains_page(ui: &mut egui::Ui, t: &tc::Toolchains, env: &Env, acts: &mut 
             if r.clicked() {
                 acts.push(Act::Remove(dir.clone()));
             }
+        });
+    }
+    if let Some(dir) = &t.removing {
+        ui.add_space(sp.s);
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            ui.label(tc::remove_text(dir));
+            ui.horizontal(|ui| {
+                // Cancel first: the safe answer is the first one reached.
+                if ui.button("Cancel").clicked() {
+                    acts.push(Act::KeepInstalled);
+                }
+                if ui.button("Remove").clicked() {
+                    acts.push(Act::ConfirmRemove);
+                }
+            });
         });
     }
     for job in &m.jobs {
