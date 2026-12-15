@@ -163,6 +163,40 @@ fn an_extensions_settings_open_inside_the_dialog() {
     assert!(h.query_by_label("Rainbow Indents settings").is_some());
 }
 
+/// An extension enabled elsewhere while its settings show inside the
+/// dialog (it is off by default): the page follows at once.
+#[test]
+fn an_embedded_extension_page_follows_a_change_made_elsewhere() {
+    let (mut h, _ws) = launch();
+    open(&mut h);
+    h.get_by_label("Extensions").click();
+    frames(&mut h, 3);
+    h.get_by_label("Rainbow Indents settings").click();
+    frames(&mut h, 4);
+    assert!(h.query_by_label("Enable").is_some());
+    assert!(
+        h.query_by_label_contains("apply when the extension is enabled")
+            .is_some()
+    );
+    h.state_mut()
+        .ide
+        .set_extension_enabled("sorite.rainbow-indents", true)
+        .unwrap();
+    frames(&mut h, 4);
+    assert!(
+        h.query_by_label("Disable").is_some(),
+        "the embedded page shows the extension enabled"
+    );
+    let Some(Dialog::Settings(s)) = &h.state().dialog else {
+        panic!("open");
+    };
+    assert!(s.pane.settings.view.as_ref().is_some_and(|v| v.enabled));
+    assert!(
+        h.query_by_label_contains("apply when the extension is enabled")
+            .is_none()
+    );
+}
+
 /// The development environment pages read the core only while they show,
 /// list what discovery found, and the old read-only dialog now opens the
 /// project requirements page.
@@ -282,4 +316,113 @@ fn catalogued_editor_settings_apply_per_language() {
     }
     assert_eq!(h.state().ide.settings().editor.tab_size, 4);
     assert_every_control_named(h.root().accesskit_node());
+}
+
+/// The colours the dialog is drawn with, read back from egui's visuals
+/// after a theme is applied, pass WCAG contrast in both themes: text,
+/// muted text, links, warnings and errors on the dialog's fill, and each
+/// control's text on its own fill at rest, hovered and pressed.
+#[test]
+fn the_dialog_colours_pass_contrast_in_both_themes() {
+    use ide_core::theme::Rgba;
+    use ide_workbench::model::tokens::{contrast, over};
+    let rgba = |c: eframe::egui::Color32| {
+        let [r, g, b, a] = c.to_srgba_unmultiplied();
+        Rgba([r, g, b, a])
+    };
+    let mut failures = Vec::new();
+    for theme in [
+        ide_core::theme::builtin_dark(),
+        ide_core::theme::builtin_light(),
+    ] {
+        let ctx = eframe::egui::Context::default();
+        crate::style::apply(&ctx, &theme, Default::default());
+        let v = ctx.global_style().visuals.clone();
+        let fill = rgba(v.window_fill);
+        let w = &v.widgets;
+        let pairs = [
+            ("text on the dialog", v.text_color(), v.window_fill),
+            (
+                "muted text on the dialog",
+                v.weak_text_color(),
+                v.window_fill,
+            ),
+            ("links on the dialog", v.hyperlink_color, v.window_fill),
+            ("warnings on the dialog", v.warn_fg_color, v.window_fill),
+            ("errors on the dialog", v.error_fg_color, v.window_fill),
+            (
+                "button text at rest",
+                w.inactive.text_color(),
+                w.inactive.weak_bg_fill,
+            ),
+            (
+                "field text at rest",
+                w.inactive.text_color(),
+                w.inactive.bg_fill,
+            ),
+            (
+                "text in a text field",
+                v.text_color(),
+                v.text_edit_bg_color(),
+            ),
+            (
+                "hovered control text",
+                w.hovered.text_color(),
+                w.hovered.weak_bg_fill,
+            ),
+            (
+                "pressed control text",
+                w.active.text_color(),
+                w.active.weak_bg_fill,
+            ),
+            ("selected text", v.strong_text_color(), v.selection.bg_fill),
+        ];
+        for (name, fg, bg) in pairs {
+            let ratio = contrast(over(rgba(fg), fill), over(rgba(bg), fill));
+            if ratio < 4.5 {
+                failures.push(format!("{} {name}: {ratio:.2} < 4.5", theme.id));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// The Appearance page in both themes as a scene summary (roles, names
+/// and fills; text runs left out). After an intended change:
+/// `UPDATE_SNAPSHOTS=1 xvfb-run -a cargo test -p axiom-desktop settings::the_settings_scene`.
+#[test]
+fn the_settings_scene_in_both_themes() {
+    for theme in ["dark", "light"] {
+        let ws = Workspace::new()
+            .file("src/main.rs", "fn main() {}\n")
+            .settings(&format!("theme = \"builtin.{theme}\"\n"));
+        let mut h = ws.open();
+        wait_until(&mut h, "the folder to open", |app| {
+            app.ide.workspace().is_some()
+        });
+        open(&mut h);
+        h.get_by_label("Appearance").click();
+        frames(&mut h, 4);
+        let scene: String = super::shell::scene_summary(&h, &ws)
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("TextRun "))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("snapshots")
+            .join(format!("settings-{theme}-appearance.scene"));
+        if std::env::var_os("UPDATE_SNAPSHOTS").is_some() {
+            std::fs::write(&path, &scene).unwrap();
+            continue;
+        }
+        let expected = std::fs::read_to_string(&path).unwrap_or_else(|e| {
+            panic!("{}: {e}; write it with UPDATE_SNAPSHOTS=1", path.display())
+        });
+        if let Err(diff) = super::kit::compare_scenes(&expected, &scene) {
+            panic!(
+                "the {theme} settings dialog differs from {}:\n{diff}",
+                path.display()
+            );
+        }
+    }
 }
