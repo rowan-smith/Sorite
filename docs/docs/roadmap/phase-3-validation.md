@@ -2442,4 +2442,13 @@ Local runs: all 14 `packages_real` slices passed except vcpkg (skipped, not inst
 
 ### Extended CI {#029-ci}
 
-To be recorded.
+Run [49369391445](https://github.com/rowan-smith/Sorite/actions/runs/49369391445) on `674d829` (the 029 close-out; it also covers the 028 Windows fix `5df1c1b`), extended tier with dev builds: **all green** after one re-run.
+
+- **First attempt:** every job passed except "WebView candidate (macos-latest)", which was cancelled after about 15 minutes without ever getting a runner (no step ran). That failed the CI result job, so the dev builds were skipped. The owner asked for it to be investigated and re-run: the job's log has no steps, the same queueing failure as the 025 and NF runs recorded earlier, not a test failure.
+- **Re-run (attempt 2) of the failed jobs:** the macOS WebView job got a runner and passed (01:11–01:36Z on 2026-12-15); the CI result passed; the dev builds ran.
+- **Rust:** Linux, Windows and macOS passed. **Real toolchains** passed, including `dependencies_real` (11 slices) and `packages_real` (13 slices) with `DEPENDENCIES_REAL_REQUIRED` and `PACKAGES_REAL_REQUIRED` set, so a missing tool fails rather than skips.
+- **vcpkg, actual results:** the runner's vcpkg (version 2026-10-29-139f2e53438b1529e178f6295bc563f4e0de734f, `VCPKG_ROOT` from `VCPKG_INSTALLATION_ROOT`) ran `vcpkg_depend_info_resolves_what_vcpkg_json_declares` (028) and `vcpkg_adds_ports_with_its_own_command` (029): both passed. These are the only runs of the vcpkg slices; they are not run locally.
+- **Yarn 2+** is not installed on the runners either: still unit tests only.
+- **Dev builds** (downloadable from the run until 2026-12-29): native and WebView for Linux x86_64, Windows x86_64, macOS x86_64 and macOS arm64 (`sorite-native-experimental-*`, `sorite-web-experimental-*`), plus the WebView third-party notices.
+
+The amendments (`b2fd31a` on) are covered by the extended run at the 030 checkpoint.
