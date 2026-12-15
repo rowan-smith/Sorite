@@ -2862,6 +2862,61 @@ In progress.
 - No second refactoring engine and no language semantics: the plan is applied by the existing multi-file proposal, review and transaction code.
 - Tests `ai_cross_language`: one plan edits a Rust root and a TypeScript root through one reviewed transaction and one undo; each root decides for its own files (refused request, revoked sharing refuses the whole plan, `..` cannot cross roots); a change on disk in either root before or during the review stops the whole change; a root labelled `build` is shared while a `build` folder inside a root is not.
 
+### Further gaps found reconciling the specification (review) {#036-more}
+
+The reconciliation below found gaps beyond the three reported at the first checkpoint. Closed in this round:
+
+- **Shared ignore rules.** AI sharing now asks the shared ignore service (every version-control provider's rules; tracked files are not ignored), after the built-in never-shared list and `[ai] exclude`. `[ai] include_ignored` is the explicit grant for ignored files and can never override the built-in list, `exclude` or a folder's sharing decision. Test `ai_privacy::files_ignored_by_version_control_are_shared_only_by_explicit_grant` (real Git, wire bytes checked).
+- **Persisted inline opt-in.** Saved per folder and exact route and endpoint (`ai-inline.toml`, private, at most 64), restored only while the folder allows sharing; Stop Inline Suggestions forgets every saved opt-in. Test `ai_inline_opt_in`.
+- **Package and vulnerability explanation; artifact explanation.** The dependency context now carries the project's latest audit (outcome, source, advisories by severity with fixed versions, packages not checked; an incomplete audit is labelled so). New registered workflows and core commands `ai.explainDependencies` and `ai.explainArtifact` (read-only; AI off is reported first). Tests `packages::queries_answer_and_an_audit_that_cannot_run_is_not_clean` (context for a complete and an incomplete audit), `ide-ai` `workflows`, `ai::with_ai_turned_off_everything_else_works_the_same`, `commands` and `access-classes` fixtures.
+- **VCS context from the synthetic provider.** `vcs::ai_changes_context_covers_git_and_the_synthetic_provider`: one mixed workspace, each repository with its own provider, revision and labels (Git's staged label only on Git's files).
+- **Symbol links.** `Ide::ai_answer_links` decides links for every frontend: shareable files in any root (by label), and backticked names matching the current outline (no server request). Test `ai_links`. Workspace-wide symbol links (asking language servers) are not built; recorded below.
+- **Reviewed configuration and version-control file edits.** `ai_cross_language::config_and_vcs_files_are_edited_only_through_the_review`: a plan changing `Cargo.toml` and `.gitignore` is applied to buffers through the review; nothing is saved, staged or committed.
+
+### Specification reconciliation {#036-reconciliation}
+
+Every requirement of the 036 specification ([roadmap](./phase-3.md#036--ai-context-tools-and-workflow-expansion) and the task file's amendments), with its evidence.
+
+| Requirement | Status | Evidence |
+|---|---|---|
+| VCS status/diff/history/annotation through provider-neutral interfaces, provenance, Git-only context through Git capabilities | Done | [#036-context](#036-context), [#036-workflows](#036-workflows), [#036-context-review](#036-context-review); `vcs::ai_changes_context_covers_git_and_the_synthetic_provider` |
+| Project/dependency graph | Done | `Projects` source (009); `Dependencies` source ([#036-context-review](#036-context-review)) |
+| Definitions/references | Done | `Locations` source; `semantics::references_and_symbol_documentation_are_shared_as_context_within_the_policy` |
+| Inspections | Done | Problems source with inspection levels (`Diagnostics`); Explain Diagnostics |
+| Test/coverage | Done | `TestResults`, `Coverage` sources; Explain Coverage, Explain Test Failure |
+| Profiler summary | Done | `Profile` source; Explain Profile (measured shares, hypotheses labelled) |
+| Artifact/disassembly | Done | `Artifact` source (021); Explain Artifact ([#036-more](#036-more)) |
+| Docs | Done | `SymbolDocumentation`, `ProjectDocumentation` sources |
+| Schema/validation/manifest/lock structure | Done | Schema validation problems through the problems source; manifests and lockfiles by role in the `Dependencies` source |
+| Multi-root context with provenance/revision/owner | Done | [#036-cross-language](#036-cross-language): files named by root label, each root's own decision |
+| Shared ignore rules; ignored/sensitive excluded by default; explicit ignored-file grant never overrides non-grantable restrictions | Done | [#036-more](#036-more) |
+| Generate commit message, review changes, explain merge/conflict | Done | [#036-workflows](#036-workflows) |
+| Reviewed fixes; diagnostic/schema/package/vulnerability/coverage/profile/artifact/prediction explanation | Done | Suggest Fix, Explain Diagnostics (schema problems included), Explain Dependencies and Vulnerabilities, Explain Coverage, Explain Profile, Explain Artifact, Explain Prediction |
+| Evidence-based optimisation | Done (basic) | Explain Profile asks for suggestions citing measured shares; no automatic optimisation |
+| Cross-language reviewed edits | Done (basic) | [#036-cross-language](#036-cross-language); semantic cross-language refactoring is Phase 4 |
+| Hypothesis vs measured/observed/proven | Done | Workflow instructions (profile, coverage, dependencies, artifact, debugger: Observed vs Predicted) |
+| Typed provider-contributed read tools via validated registry | Done | [#036-workflows](#036-workflows), [#036-f2-review](#036-f2-review) (schema subset) |
+| Existing permissions and review transactions; no automatic commit/push/rebase/install/publish/security changes/arbitrary shell | Done | `ai_tools` (proposals wait for review; only configured tasks), `ide-ai` `agent` (unknown tools refused), `ai_cross_language` (nothing staged or committed) |
+| Model/provider picker | Done | [#036-ai-keys](#036-ai-keys) |
+| Secure OS credential store, Windows fail-closed, E-01 retired | Done | [#036-credentials](#036-credentials), [#036-credentials-review](#036-credentials-review) |
+| Persisted explicit inline opt-in | Done | [#036-more](#036-more) |
+| Configurable budgets (host-enforced, native settings) | Done | [#036-budgets](#036-budgets); native AI Assistance page built from the catalogue (native frontend branch) |
+| Symbol links | Done (basic) | `ai_links`; workspace-wide symbol links through language servers not built |
+| History, usage, routing | Done | Conversation history (009/010), usage and cost as reported (`ide-ai` `adapters`, `agent::actual_usage_and_cost_are_counted_and_the_cost_cap_stops_the_run`), routes ([#036-ai-keys](#036-ai-keys)) |
+| Network cancellation, no implicit fallback | Done | `ai::revoking_sharing_cancels_a_running_request`, `ide-ai` `adapters::anthropic_cancel_timeout_and_redirects`; registry has no fallback route |
+| Gemini evaluated, no mandatory implementation | Done | [AI](../architecture/ai.md#gemini) |
+| AI disabled: everything else works | Done | `ai::with_ai_turned_off_everything_else_works_the_same` |
+| F-2: adapters off the owner thread, bounded, cancellable; stall/flood/late/typing tests | Done | [#036-f2](#036-f2), [#036-f2-review](#036-f2-review) |
+| Each new AI path has a bypass test; agent identity kept; no debugger control | Done | `access-classes.txt` lines for every new command and source; `ai_interop` caller tests |
+| Native UI: AI tool window and AI Assistance settings page | In progress (native frontend thread) | Budgets page and credential states done there; new workflows appear as registered commands; answer links available as `Ide::ai_answer_links` |
+
+**Still open, recorded rather than assumed:**
+
+- **Linux perf on a capable runner.** The hosted runner refuses the provider's recording; the CI result is "environment unavailable" with the exact reason. Real native profiling must still pass on a capable Linux runner before final acceptance.
+- **Production external AI adapters** need a separately approved out-of-process host ([ADR 0092](../adr/0092-ai-adapter-isolation-and-workflows.md)); none exists, and none is used.
+- **Workspace-wide symbol links** (resolving names through language servers) and **semantic cross-language refactoring**: Phase 4.
+- **E-06** independent soundness review ([package](../development/e06-review-package.md)); unrelated to AI.
+
 ### Adapter isolation (F-2) {#036-f2}
 
 - `ide_ai::isolation`: every registered external agent and tool source runs on its own thread behind bounded queues; the owner never waits on an adapter ([design](../architecture/platform/ai-platform.md)). Run-epoch tagging drops late agent requests; results for cancelled calls are dropped; backpressure at the source; idle adapters are not polled. `AiSession::shutdown` releases every adapter.

@@ -16,6 +16,7 @@ fn sites() -> Vec<(&'static str, CommandSite)> {
                 has_selection: false,
                 last_run: None,
                 profile: None,
+                ..CommandSite::default()
             },
         ),
         (
@@ -26,6 +27,7 @@ fn sites() -> Vec<(&'static str, CommandSite)> {
                 has_selection: true,
                 last_run: None,
                 profile: None,
+                ..CommandSite::default()
             },
         ),
         (
@@ -36,6 +38,7 @@ fn sites() -> Vec<(&'static str, CommandSite)> {
                 has_selection: true,
                 last_run: Some(4),
                 profile: None,
+                ..CommandSite::default()
             },
         ),
         (
@@ -46,6 +49,7 @@ fn sites() -> Vec<(&'static str, CommandSite)> {
                 has_selection: false,
                 last_run: Some(4),
                 profile: None,
+                ..CommandSite::default()
             },
         ),
     ]
@@ -95,6 +99,8 @@ fn the_036_workflows_read_only_and_say_what_they_need() {
         "sorite.workflow.explainConflict",
         "sorite.workflow.explainCoverage",
         "sorite.workflow.explainProfile",
+        "sorite.workflow.explainDependencies",
+        "sorite.workflow.explainArtifact",
     ] {
         let w = get(id);
         assert!(
@@ -134,5 +140,43 @@ fn the_036_workflows_read_only_and_say_what_they_need() {
         get("sorite.workflow.explainProfile")
             .instruction
             .contains("hypothesis")
+    );
+    assert_eq!(
+        get("sorite.workflow.explainDependencies").context(&nothing),
+        Err("open a file of a project whose dependencies Sorite reads".into())
+    );
+    assert_eq!(
+        get("sorite.workflow.explainArtifact").context(&nothing),
+        Err("open and inspect a compiled artifact first".into())
+    );
+    let placed = CommandSite {
+        project: Some("app".into()),
+        artifact: Some(7),
+        ..CommandSite::default()
+    };
+    assert_eq!(
+        get("sorite.workflow.explainDependencies").context(&placed),
+        Ok(vec![ContextRequest::Dependencies {
+            project: "app".into()
+        }])
+    );
+    assert_eq!(
+        get("sorite.workflow.explainArtifact").context(&placed),
+        Ok(vec![ContextRequest::Artifact {
+            artifact: 7,
+            document: None
+        }])
+    );
+    for id in [
+        "sorite.workflow.explainDependencies",
+        "sorite.workflow.explainArtifact",
+    ] {
+        let instruction = &get(id).instruction;
+        assert!(instruction.contains("hypothesis"), "{id}");
+    }
+    assert!(
+        get("sorite.workflow.explainDependencies")
+            .instruction
+            .contains("never call an incomplete audit clean")
     );
 }

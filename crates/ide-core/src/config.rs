@@ -82,6 +82,11 @@ impl ConfigPaths {
         self.dir.join("ai-history.json")
     }
 
+    /// Inline suggestion opt-ins, by folder and destination (036).
+    pub fn ai_inline(&self) -> PathBuf {
+        self.dir.join("ai-inline.toml")
+    }
+
     /// Snapshots of unsaved changes (private to the user).
     pub fn recovery(&self) -> PathBuf {
         self.dir.join("recovery")
@@ -405,6 +410,12 @@ pub struct AiSettings {
     /// (see `ide_ai::context::excluded_by` for the pattern syntax).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub exclude: Vec<String>,
+    /// Files ignored by version control are not shared unless one of these
+    /// patterns (same syntax as `exclude`) names them: the explicit grant
+    /// for ignored files. It never overrides the built-in never-shared
+    /// rules, `exclude` or a folder's sharing decision.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub include_ignored: Vec<String>,
     /// `[ai.budgets]`: limits the host enforces on every request.
     #[serde(default, skip_serializing_if = "AiBudgetSettings::is_default")]
     pub budgets: AiBudgetSettings,
@@ -614,6 +625,7 @@ impl AiSettings {
             keep_history: false,
             inline: AiInlineSettings::default(),
             exclude: Vec::new(),
+            include_ignored: Vec::new(),
             budgets: AiBudgetSettings::default(),
         }
     }
@@ -1172,6 +1184,65 @@ pub fn save_ai_history(
     conversation: &ide_ai::conversation::Conversation,
 ) -> Result<(), ConfigError> {
     write_config_file(&paths.ai_history(), &conversation.to_json())
+}
+
+/// One folder's inline opt-in: the folder and the exact destination the
+/// person allowed. Any other destination asks again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InlineOptIn {
+    pub folder: PathBuf,
+    /// `provider/model`.
+    pub route: String,
+    pub endpoint: String,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct InlineOptIns {
+    #[serde(default, rename = "opt_in")]
+    opt_ins: Vec<InlineOptIn>,
+}
+
+/// At most this many folders keep an inline opt-in; the oldest goes.
+pub const MAX_INLINE_OPT_INS: usize = 64;
+const INLINE_OPT_INS_BYTES: usize = 64 * 1024;
+
+/// The saved inline opt-ins (empty when the file is missing or damaged).
+pub fn load_inline_opt_ins(paths: &ConfigPaths) -> Vec<InlineOptIn> {
+    crate::fsio::read_bounded(&paths.ai_inline(), INLINE_OPT_INS_BYTES)
+        .ok()
+        .and_then(|(bytes, _)| String::from_utf8(bytes).ok())
+        .and_then(|text| toml::from_str::<InlineOptIns>(&text).ok())
+        .map(|f| f.opt_ins)
+        .unwrap_or_default()
+        .into_iter()
+        .take(MAX_INLINE_OPT_INS)
+        .collect()
+}
+
+/// Save the inline opt-ins to a file only the user can read; an empty list
+/// deletes the file.
+pub fn save_inline_opt_ins(
+    paths: &ConfigPaths,
+    opt_ins: &[InlineOptIn],
+) -> Result<(), ConfigError> {
+    let path = paths.ai_inline();
+    if opt_ins.is_empty() {
+        return match fs::remove_file(&path) {
+            Err(err) if err.kind() != io::ErrorKind::NotFound => {
+                Err(ConfigError::Write { path, source: err })
+            }
+            _ => Ok(()),
+        };
+    }
+    let keep = opt_ins.len().saturating_sub(MAX_INLINE_OPT_INS);
+    let file = InlineOptIns {
+        opt_ins: opt_ins[keep..].to_vec(),
+    };
+    let text = toml::to_string(&file).map_err(|e| ConfigError::Write {
+        path: path.clone(),
+        source: io::Error::other(e),
+    })?;
+    write_config_file(&path, &text)
 }
 
 /// Delete stored history.

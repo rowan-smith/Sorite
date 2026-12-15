@@ -850,6 +850,7 @@ fn edit_and_command_requests_ask_for_the_strict_format_on_their_routes() {
         has_selection: false,
         last_run: None,
         profile: None,
+        ..ide_ai::commands::CommandSite::default()
     };
     let prepared = s
         .service

@@ -1239,6 +1239,11 @@ impl Ide {
         &mut self.dependencies.ops
     }
 
+    /// The latest finished audit of `project`, without polling.
+    pub(crate) fn latest_audit(&self, project: &str) -> Option<crate::package_ops::PackageRun> {
+        self.dependencies.ops.latest_audit(project)
+    }
+
     pub(crate) fn dependency_supervisor(&self) -> ide_process::Supervisor {
         self.dependencies.supervisor.clone()
     }

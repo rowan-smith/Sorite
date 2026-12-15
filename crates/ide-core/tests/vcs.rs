@@ -590,3 +590,36 @@ fn failing_reads_back_off_instead_of_retrying_in_a_loop() {
         RepoStatus::Ready(_)
     ));
 }
+
+/// 036: the AI's changes context comes through the provider-neutral
+/// interfaces, so a mixed workspace shares each repository's changes with
+/// its own provider, revision and labels; Git-only labels (staged) appear
+/// only for Git's files, and the synthetic provider's only for its own.
+#[test]
+fn ai_changes_context_covers_git_and_the_synthetic_provider() {
+    use ide_core::ai::host::{AiHost, ContextRequest};
+    let mut f = fixture();
+    fs::write(f.root.join("src/a.txt"), "changed\n").unwrap();
+    git(&f.root, &["add", "src/a.txt"]);
+    f.ide.vcs_activate();
+    f.ready();
+    let text = f.ide.ai_context(&ContextRequest::VcsChanges).unwrap().text;
+    let (git_part, synthetic_part) = text.split_once("repository depot").unwrap();
+    assert!(
+        git_part.contains("repository . (provider: Git, revision: main)"),
+        "{text}"
+    );
+    assert!(git_part.contains("modified src/a.txt [Staged]"), "{text}");
+    assert!(
+        synthetic_part.contains("(provider: Synthetic, revision: change 7)"),
+        "{text}"
+    );
+    assert!(
+        synthetic_part.contains("modified depot/asset.bin [Pending]"),
+        "{text}"
+    );
+    // Each provider's labels stay with its own files; its storage is
+    // never named.
+    assert!(!git_part.contains("Pending") && !synthetic_part.contains("Staged"));
+    assert!(!text.contains(".synthetic"), "{text}");
+}

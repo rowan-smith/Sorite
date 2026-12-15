@@ -461,12 +461,29 @@ impl Ide {
             .ok_or(HostError::NoWorkspace)?
             .allows_path(path)
             .map_err(HostError::Denied)?;
-        match self.relative_in_root(path) {
-            Some(relative) => self
-                .ai_exclusion(&relative)
-                .map_or(Ok(()), |reason| Err(HostError::Unavailable(reason))),
-            None => Ok(()),
+        let Some(relative) = self.relative_in_root(path) else {
+            return Ok(());
+        };
+        if let Some(reason) = self.ai_exclusion(&relative) {
+            return Err(HostError::Unavailable(reason));
         }
+        // The shared ignore rules (every version control provider's): an
+        // ignored file is not shared unless `[ai] include_ignored` names
+        // it. Checked after the rules above, so the grant can never let
+        // through what they refuse.
+        if self.exclusions().status(path, path.is_dir()).ignored() {
+            let granted = self
+                .settings()
+                .ai
+                .as_ref()
+                .is_some_and(|ai| excluded_by(&ai.include_ignored, &relative).is_some());
+            if !granted {
+                return Err(HostError::Unavailable(
+                    "ignored by version control (allow it with `[ai] include_ignored`)".into(),
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// Why a workspace-relative path is excluded from AI by name: the

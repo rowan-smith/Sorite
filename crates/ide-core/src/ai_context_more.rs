@@ -441,6 +441,7 @@ impl Ide {
         for note in graph.notes.iter().take(MAX_FINDINGS) {
             let _ = writeln!(text, "note: {}", clip(note, 300));
         }
+        self.write_audit(&mut text, project);
         Ok(ContextItem {
             file_name: Some(format!("dependencies of {project}")),
             path: None,
@@ -449,6 +450,64 @@ impl Ide {
             text,
             lines: None,
         })
+    }
+}
+
+impl Ide {
+    /// The project's latest audit as the Dependencies view shows it: its
+    /// outcome (never "clean" when packages went unchecked), its source,
+    /// and advisories by severity. Observed by the audit tool, not by
+    /// Sorite.
+    fn write_audit(&self, text: &mut String, project: &str) {
+        use crate::package_ops::{AuditStatus, PackageRunState};
+        use ide_languages::packages::PackageAnswer;
+        let Some(run) = self.latest_audit(project) else {
+            text.push_str("vulnerability audit: none run this session\n");
+            return;
+        };
+        let status = match run.audit_status() {
+            Some(AuditStatus::Successful) => "complete",
+            Some(AuditStatus::Incomplete) => "incomplete (some packages were not checked)",
+            Some(AuditStatus::Unavailable) => "unavailable",
+            Some(AuditStatus::Failed) | None => "failed",
+        };
+        let _ = writeln!(text, "vulnerability audit ({status}):");
+        let report = match &run.state {
+            PackageRunState::Answered(PackageAnswer::Audit(report)) => report,
+            PackageRunState::Unavailable(why) | PackageRunState::Failed(why) => {
+                let _ = writeln!(text, "  {}", clip(why, 300));
+                return;
+            }
+            _ => return,
+        };
+        let _ = writeln!(text, "  source: {}", clip(&report.source, 200));
+        let mut findings: Vec<_> = report.findings.iter().collect();
+        findings.sort_by(|a, b| b.severity.cmp(&a.severity).then(a.package.cmp(&b.package)));
+        for a in findings.iter().take(MAX_FINDINGS) {
+            let _ = writeln!(
+                text,
+                "  {} {} {}: {:?} {}{}",
+                clip(&a.package, 120),
+                a.version.as_deref().unwrap_or("(version not stated)"),
+                clip(&a.id, 60),
+                a.severity,
+                clip(&a.title, 200),
+                a.fixed
+                    .as_deref()
+                    .map_or(String::new(), |f| format!(" (fixed in {})", clip(f, 40)))
+            );
+        }
+        if report.findings.len() > MAX_FINDINGS {
+            text.push_str("  (more advisories not listed)\n");
+        }
+        for u in report.unchecked.iter().take(MAX_FINDINGS) {
+            let _ = writeln!(
+                text,
+                "  not checked: {}: {}",
+                clip(&u.package, 120),
+                clip(&u.reason, 200)
+            );
+        }
     }
 }
 

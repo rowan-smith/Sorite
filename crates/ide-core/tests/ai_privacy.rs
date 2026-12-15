@@ -12,7 +12,7 @@
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc;
 use std::thread;
@@ -102,6 +102,16 @@ struct Fixture {
 /// `exclude` goes to `[ai] exclude`; `src/restricted` has sharing turned
 /// off by its own decision before the parent is opened.
 fn fixture(exclude: &[&str]) -> Fixture {
+    fixture_with(exclude, "")
+}
+
+/// [`fixture`] with more `[ai]` lines, and a hook to prepare the folder
+/// before it is opened.
+fn fixture_with(exclude: &[&str], more: &str) -> Fixture {
+    fixture_prepared(exclude, more, |_| {})
+}
+
+fn fixture_prepared(exclude: &[&str], more: &str, prepare: impl FnOnce(&Path)) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
     let root = base.join("project");
@@ -143,9 +153,10 @@ fn fixture(exclude: &[&str]) -> Fixture {
         .join(", ");
     fs::write(
         config.join("settings.toml"),
-        format!("[ai]\nbase_url = \"{url}\"\nmodel = \"m\"\nexclude = [{patterns}]\n"),
+        format!("[ai]\nbase_url = \"{url}\"\nmodel = \"m\"\nexclude = [{patterns}]\n{more}"),
     )
     .unwrap();
+    prepare(&root);
     let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(&config)));
     ide.open_workspace(&root.join("src/restricted")).unwrap();
     ide.set_workspace_sharing(false).unwrap();
@@ -387,4 +398,68 @@ fn disabled_ai_revoked_sharing_and_a_provider_change_send_nothing() {
     assert!(f.service.send(&f.ide, prepared, Instant::now()).is_err());
     assert!(f.prepare(std::slice::from_ref(&selection)).is_err());
     f.assert_nothing_sent();
+}
+
+fn git(root: &std::path::Path, args: &[&str]) {
+    let status = std::process::Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("HOME", root)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    assert!(status.success(), "git {args:?}");
+}
+
+/// A Git repository ignoring `generated/` and `*.log`, with one ignored
+/// name tracked anyway.
+fn ignoring(root: &Path) {
+    git(root, &["init", "-q"]);
+    fs::write(root.join(".gitignore"), "generated/\n*.log\n").unwrap();
+    fs::create_dir_all(root.join("generated")).unwrap();
+    fs::write(root.join("generated/api.rs"), "fn generated_canary() {}\n").unwrap();
+    fs::write(root.join("src/run.log"), "log_canary\n").unwrap();
+    // Matched by a rule but tracked: not ignored, as in Git.
+    fs::write(root.join("src/kept.log"), "tracked_canary\n").unwrap();
+    git(root, &["add", "-f", "src/kept.log"]);
+}
+
+#[test]
+fn files_ignored_by_version_control_are_shared_only_by_explicit_grant() {
+    let mut f = fixture_prepared(&[], "", ignoring);
+    let prepared = f
+        .prepare(&[
+            f.file("src/lib.rs"),
+            f.file("generated/api.rs"),
+            f.file("src/run.log"),
+            f.file("src/kept.log"),
+        ])
+        .unwrap();
+    let preview = prepared.preview();
+    assert!(preview.contains("ignored by version control"), "{preview}");
+    let body = text(&f.send(prepared));
+    assert!(!body.contains("generated_canary"));
+    assert!(!body.contains("log_canary"));
+    assert!(body.contains("tracked_canary"));
+
+    // The explicit grant lets the named ignored files through, and never
+    // a built-in never-shared file or an `exclude` match.
+    let mut f = fixture_prepared(
+        &["run.log"],
+        "include_ignored = [\"generated/\", \"Target/\", \"*.log\"]\n",
+        ignoring,
+    );
+    let prepared = f
+        .prepare(&[
+            f.file("generated/api.rs"),
+            f.file("src/run.log"),
+            f.file("Target/debug/out.rs"),
+        ])
+        .unwrap();
+    let body = text(&f.send(prepared));
+    assert!(body.contains("generated_canary"));
+    assert!(!body.contains("log_canary"), "exclude wins over the grant");
+    assert!(!body.contains("build_canary"), "built-in rules win");
 }

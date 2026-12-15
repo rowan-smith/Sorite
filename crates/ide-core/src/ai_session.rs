@@ -170,6 +170,8 @@ pub struct InlineState {
     pub ghost: Option<Ghost>,
     /// An automatic request due after the typing pause, for this state.
     pub due: Option<(Instant, GhostKey)>,
+    /// The saved opt-ins (loaded once) and where they are saved.
+    saved: Option<(crate::config::ConfigPaths, Vec<crate::config::InlineOptIn>)>,
 }
 
 /// Why a manual inline request did not start.
@@ -375,7 +377,59 @@ impl AiSession {
             self.changed();
         }
         self.sync_budget(ide);
+        self.restore_inline(ide);
         Ok(())
+    }
+
+    /// The saved inline opt-ins, loaded on first use.
+    fn saved_inline(&mut self, ide: &Ide) -> &mut Vec<crate::config::InlineOptIn> {
+        let paths = ide.config_paths();
+        if self.inline.saved.as_ref().is_none_or(|(p, _)| p != paths) {
+            let loaded = crate::config::load_inline_opt_ins(paths);
+            self.inline.saved = Some((paths.clone(), loaded));
+        }
+        &mut self.inline.saved.as_mut().expect("loaded above").1
+    }
+
+    /// Renew the folder's inline grant from its saved opt-in: only for the
+    /// same folder and exactly the same route and endpoint, and only while
+    /// the folder still allows sharing. Anything else asks again.
+    fn restore_inline(&mut self, ide: &Ide) {
+        // Loaded even when nothing is restored, so Stop Inline Suggestions
+        // can always forget what was saved.
+        self.saved_inline(ide);
+        let (Some(route), Some(scope)) = (self.inline_route(), ide.ai_scope()) else {
+            return;
+        };
+        if self.inline_granted(ide)
+            || ide
+                .authorize_in(crate::trust::Permission::ExternalSharing, &scope.root)
+                .is_err()
+        {
+            return;
+        }
+        let wanted = crate::config::InlineOptIn {
+            folder: scope.root.clone(),
+            route: route.route.to_string(),
+            endpoint: route.endpoint.as_str().to_owned(),
+        };
+        if !self.saved_inline(ide).contains(&wanted) {
+            return;
+        }
+        let root = scope.root.clone();
+        if let Some(service) = self.service.as_mut()
+            && service
+                .grant(
+                    scope,
+                    &route,
+                    Operation::AutomaticCompletion,
+                    PathScope::Under(root),
+                    Instant::now() + INLINE_GRANT,
+                )
+                .is_ok()
+        {
+            self.changed();
+        }
     }
 
     pub fn setup(&mut self, ide: &Ide) -> Setup {
@@ -450,6 +504,23 @@ impl AiSession {
                 .filter(|p| p.summary.is_some())
                 .map(|p| p.id.0)
                 .max(),
+            project: {
+                let projects = ide.dependency_projects();
+                doc.and_then(|d| {
+                    projects
+                        .iter()
+                        .filter(|p| d.path.starts_with(&p.root))
+                        .max_by_key(|p| p.root.components().count())
+                })
+                .or_else(|| (projects.len() == 1).then(|| &projects[0]))
+                .map(|p| p.id.clone())
+            },
+            artifact: ide
+                .artifacts()
+                .iter()
+                .filter(|a| a.inspection().is_some())
+                .map(|a| a.id.0)
+                .max(),
         }
     }
 
@@ -485,6 +556,10 @@ impl AiSession {
             .get(id)
             .cloned()
             .ok_or_else(|| format!("no workflow `{id}` is registered"))?;
+        // AI turned off is the answer, whatever the site lacks.
+        if matches!(self.setup(ide), Setup::Disabled) {
+            return Err("AI is turned off. Turn it on in View > AI Enabled.".into());
+        }
         let action = workflow.task.map(|task| match task {
             TaskKind::Build => TaskAction::Build,
             TaskKind::Test => TaskAction::Test,
@@ -1453,6 +1528,11 @@ impl AiSession {
         let Some(service) = self.service.as_mut() else {
             return Err("AI is not set up".into());
         };
+        let saved = crate::config::InlineOptIn {
+            folder: root.clone(),
+            route: route.route.to_string(),
+            endpoint: route.endpoint.as_str().to_owned(),
+        };
         service
             .grant(
                 scope,
@@ -1463,8 +1543,21 @@ impl AiSession {
             )
             .map_err(|err| err.to_string())?;
         self.changed();
+        // Saved, so the opt-in holds after a restart for this folder and
+        // this destination only.
+        let list = self.saved_inline(ide);
+        list.retain(|o| o.folder != saved.folder);
+        list.push(saved);
+        let list = list.clone();
+        let saved_note = match crate::config::save_inline_opt_ins(ide.config_paths(), &list) {
+            Ok(()) => "",
+            Err(err) => {
+                log::warn!("saving the inline opt-in: {err}");
+                " (it could not be saved, so it ends when Sorite closes)"
+            }
+        };
         Ok(format!(
-            "Inline suggestions allowed in this folder. Trigger one with {}.",
+            "Inline suggestions allowed in this folder{saved_note}. Trigger one with {}.",
             ide.keymap()
                 .chord_for(crate::commands::ids::AI_INLINE_SUGGEST)
                 .map_or_else(
@@ -1474,11 +1567,18 @@ impl AiSession {
         ))
     }
 
-    /// Stop inline suggestions: drop the opt-in and any suggestion.
+    /// Stop inline suggestions: drop every folder's opt-in, saved ones
+    /// included, and any suggestion.
     pub fn stop_inline(&mut self) {
         self.drop_ghost();
         if let Some(service) = &mut self.service {
             service.revoke_operation(Operation::AutomaticCompletion);
+        }
+        if let Some((paths, saved)) = &mut self.inline.saved {
+            saved.clear();
+            if let Err(err) = crate::config::save_inline_opt_ins(paths, &[]) {
+                log::warn!("forgetting the inline opt-ins: {err}");
+            }
         }
         self.changed();
     }

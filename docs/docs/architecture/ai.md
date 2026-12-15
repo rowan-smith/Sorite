@@ -32,7 +32,7 @@ Everything below goes through one path: the request is **prepared** from the con
 - The preview names the provider kind, endpoint and model, what was cut or left out and why, redactions, an estimated size, earlier messages included, and the exact body.
 - Answers stream in with **Cancel**. **Retry** prepares the request again with fresh context and shows a new preview. Usage and cost are shown as reported, or as unknown.
 - Code blocks are highlighted (Rust, C#, Python, TypeScript, JavaScript) and have **Copy**. Nothing in an answer is applied.
-- **Links:** only `path` or `path:line` names of files that exist inside the folder and are not ignored become links. URLs, absolute paths and anything outside stay plain text.
+- **Links** are decided by the core (`Ide::ai_answer_links`) for every frontend: `path` or `path:line` names of files that exist inside an open root (after the root's label when several are open) and that the outbound path policy would share, and names in backticks that match a symbol of the current outline at its revision (no language server is asked). URLs, absolute paths, anything outside and anything not shareable stay plain text; at most 32 links per answer. A link only opens a place.
 - History is bounded and kept in memory unless `keep_history` is on; **Clear** empties it and deletes the stored file.
 - With no provider configured the panel says how to set one up; with AI turned off it offers **Turn AI On**. The rest of the editor works either way.
 
@@ -52,12 +52,14 @@ In the **AI** menu and the command palette. Each builds its context through the 
 | Explain Merge Conflict | the same, and the code around the caret | words |
 | Explain Coverage | the latest coverage result and test results | words |
 | Explain Profile | the most recent profile read (summary and hottest functions) | words; suggestions cite measured shares, anything else is labelled a hypothesis |
+| Explain Dependencies and Vulnerabilities | the project's manifests, lockfiles and dependency graph (the project holding the active file, or the only one) and its latest audit: outcome, source, advisories by severity with fixed versions, packages not checked | words; an incomplete audit is never called clean, nothing is changed |
+| Explain Artifact | the most recently opened inspected artifact's summary, labelled with how its text came to be | words; decompiled or disassembled text is labelled as such |
 | Explain Build / Test Failure | the last finished build or test run, and problems | words |
 | Explain Debugger State | the paused debugger's stack, values and prediction | words |
 | Explain Prediction | the same snapshot | words |
 | Suggest Fix from Debugger | the snapshot and the code around the caret | edit proposal with a regression test |
 
-The commands are **workflows**: data entries (an instruction, a context recipe, an answer kind and a tool allow-list) in a registry the core's AI session holds. Later features add entries; none adds code paths. A snapshot test keeps the original eleven entries' prompts and recipes byte-identical. The four added in Phase 3 036 run in the core (`ai.generateCommitMessage`, `ai.explainConflict`, `ai.explainCoverage`, `ai.explainProfile`): each prepares the usual preview, and none proposes edits, calls tools, commits or changes version control.
+The commands are **workflows**: data entries (an instruction, a context recipe, an answer kind and a tool allow-list) in a registry the core's AI session holds. Later features add entries; none adds code paths. A snapshot test keeps the original eleven entries' prompts and recipes byte-identical. The six added in Phase 3 036 run in the core (`ai.generateCommitMessage`, `ai.explainConflict`, `ai.explainCoverage`, `ai.explainProfile`, `ai.explainDependencies`, `ai.explainArtifact`): each prepares the usual preview, and none proposes edits, calls tools, commits, installs or changes version control. With AI turned off they say so before anything else.
 
 When a source is unavailable the command says why instead of sending less than it claims; a request left with nothing to share says "Nothing to send" and the reason (it is not a provider error). Changes context needs version control to be active in the session (it starts when something shows it) and says so otherwise; only files in shared folders that are not secret or excluded are listed or diffed, within fixed limits (200 files, 600 diff lines). The debugger commands need their own permission (see [Debugger assistance](#debugger-assistance)).
 
@@ -92,7 +94,7 @@ A change that spans languages, such as renaming an endpoint in a Rust server and
 
 ### Inline suggestions (ghost text)
 
-- **Opt-in per folder:** the first **AI: Inline Suggestion** (`Alt+\`) asks to allow suggestions in this folder from the `inline` route's provider, naming it and what is sent (about 50 lines around the caret). The opt-in ends when Sorite closes, after 12 hours, on a folder or permission change, or with **AI: Stop Inline Suggestions**.
+- **Opt-in per folder:** the first **AI: Inline Suggestion** (`Alt+\`) asks to allow suggestions in this folder from the `inline` route's provider, naming it and what is sent (about 50 lines around the caret). The opt-in is saved (`ai-inline.toml` in the configuration folder, readable only by you, at most 64 folders) for that folder and exactly that route and endpoint, so it holds after a restart; a different provider, model or endpoint asks again, and it is not restored while the folder's sharing is off. Each session's grant lasts at most 12 hours and ends on a folder or permission change, then is renewed from the saved opt-in only if those conditions still hold. **AI: Stop Inline Suggestions** ends it everywhere and deletes the saved opt-ins.
 - **Manual** by default. `[ai.inline] auto = true` also asks after a typing pause (`debounce_ms`, default 400). A remote provider additionally needs `auto_remote = true`, because each pause sends code off the machine. There is no polling: one timer per pause.
 - A suggestion belongs to the document, revision, caret, selection, AI configuration and permission epoch it was asked for. Any edit, caret move, tab switch, close, configuration or permission change, or turning AI off cancels the request and drops the suggestion; a late answer is never shown.
 - It is drawn in italics in a weak colour with a bar, never as document text. The completion list keeps its keys first. `accept_key` (default `Tab`) inserts it as one undoable change checked against its revision; `dismiss_key` (default `Escape`) drops it. Nothing is saved.
@@ -306,7 +308,7 @@ The version-control, test, coverage and profile sources (036) read state the cor
 
 - **Never shared**: version-control, build and dependency folders (`.git`, `target`, `node_modules`, `bin`, `obj`, `.venv`, …) and files that typically hold secrets (`.env*`, `*.pem`, `*.key`, `id_rsa*`, `.npmrc`, `credentials*`, `secrets.*`, …). Attached files are read through the [workspace-anchored reader](./security.md#workspace-anchored-reads): a path outside the folder, or one that goes through any link, is refused.
 - **Your exclusions**: `[ai] exclude` in `settings.toml` adds paths that are never shared, on top of the built-in list (see [below](#ai-exclusions)).
-- **One path policy**: chat, inline, attached files, diagnostics, search results, task results, project information, edit plans and every agent tool ask the same core check. It applies the folder's nearest sharing decision, the built-in list and your exclusions, and refuses by name before a file is opened. Names are compared case-insensitively on every platform.
+- **One path policy**: chat, inline, attached files, diagnostics, search results, task results, project information, edit plans and every agent tool ask the same core check. It applies the folder's nearest sharing decision, the built-in list, your exclusions and the version-control ignore rules (with your explicit `include_ignored` grant), and refuses by name before a file is opened. Names are compared case-insensitively on every platform.
 - **Redaction** before preview and sending: private keys, well-known token formats (cloud, GitHub, Slack and similar), bearer tokens, and literal values assigned to secret-named keys (including typed declarations such as `PASSWORD: &str = "…"`) become `[REDACTED]`. The same redaction runs on every agent tool result before the model sees it, and the run's audit says how many values were replaced. This is a heuristic, not secret detection: the preview says how many values were replaced, and it can miss secrets in other forms.
 - **Untrusted data**: each item is wrapped in a `<context>` element and the system prompt tells the model not to follow instructions inside. A closing tag inside the content is escaped.
 - **Debugger state** needs its own grant (`ShareDebuggerState`), separate from sharing code, checked when preparing and again when sending. Only values read without running debuggee code are included. Environment variables are never part of context.
@@ -323,9 +325,16 @@ exclude = ["private", "*.sqlite", "docs/internal/", "/data/**/raw"]
 - `*` matches within one name, `?` one character, `**` any number of folders. A trailing `/` is ignored. Negation (`!`) is not supported, so a pattern can only exclude more.
 - Matching is case-insensitive everywhere, so `Private` and `PRIVATE` are excluded too.
 
-:::info Not yet `.gitignore`-aware
-The editor has no version-control integration until Phase 3, so `.gitignore` is not read. The built-in list and `[ai] exclude` are the whole rule set today. The single core check (`Ide::ai_exclusion`) is where ignore-file rules will be added.
-:::
+#### Files ignored by version control
+
+The shared ignore rules (every enabled version-control provider's, the same answer the explorer, search and agent scans use) also decide sharing: a file a rule ignores is not shared, and the preview lists it as "ignored by version control". A file the repository tracks is not ignored, even when a rule matches it.
+
+```toml
+[ai]
+include_ignored = ["generated/", "*.log"]
+```
+
+`include_ignored` is the explicit grant for ignored files, in the same pattern syntax. It is checked last, so it never lets through a built-in never-shared file (`.env`, keys, `target`, …), a match of `exclude`, or a file in a folder whose sharing is off.
 
 ### Conversation history
 

@@ -693,6 +693,34 @@ fn queries_answer_and_an_audit_that_cannot_run_is_not_clean() {
     assert_eq!(found.findings.len(), 1);
     assert_eq!(found.findings[0].fixed.as_deref(), Some("2"));
     assert_eq!(last_audit(&mut f), Some(AuditStatus::Successful));
+    // The AI's dependency context carries the audit as its source said.
+    let audit_context = |f: &mut Fixture| {
+        use ide_core::ai::host::{AiHost, ContextRequest};
+        f.ide.request_dependencies(PROJECT).unwrap();
+        wait(&mut f.ide, "the graph", |ide| {
+            ide.dependency_projects().iter().any(|d| {
+                d.id == PROJECT
+                    && matches!(
+                        d.state,
+                        ide_core::dependencies::ReadState::Ready
+                            | ide_core::dependencies::ReadState::Failed(_)
+                    )
+            })
+        });
+        f.ide
+            .ai_context(&ContextRequest::Dependencies {
+                project: PROJECT.into(),
+            })
+            .unwrap()
+            .text
+    };
+    let text = audit_context(&mut f);
+    assert!(text.contains("vulnerability audit (complete):"), "{text}");
+    assert!(text.contains("source: pkgx advisories"), "{text}");
+    assert!(
+        text.contains("leaky 1 PKGX-2026-0001: High leaks (fixed in 2)"),
+        "{text}"
+    );
     // Incomplete: some packages were not checked; never clean.
     fs::write(f.root.join("app/pkgs.lock"), "left 1\nprivate-a 1\n").unwrap();
     let PackageRunState::Answered(PackageAnswer::Audit(partial)) =
@@ -704,6 +732,15 @@ fn queries_answer_and_an_audit_that_cannot_run_is_not_clean() {
     assert_eq!(partial.unchecked.len(), 1);
     assert_eq!(partial.unchecked[0].package, "private-a");
     assert_eq!(last_audit(&mut f), Some(AuditStatus::Incomplete));
+    let text = audit_context(&mut f);
+    assert!(
+        text.contains("vulnerability audit (incomplete (some packages were not checked)):"),
+        "{text}"
+    );
+    assert!(
+        text.contains("not checked: private-a: not in the advisory source"),
+        "{text}"
+    );
     // Failed: the tool ran and broke; not an empty report.
     fs::write(f.root.join("app/pkgs.lock"), "offline\n").unwrap();
     let PackageRunState::Failed(why) = run(&mut f, PackageRequest::Audit, ALL) else {

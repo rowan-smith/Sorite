@@ -872,7 +872,11 @@ fn with_ai_turned_off_everything_else_works_the_same() {
     for id in ids.iter().filter(|id| {
         matches!(
             id.as_str(),
-            "ai.generateCommitMessage" | "ai.explainConflict" | "ai.explainCoverage"
+            "ai.generateCommitMessage"
+                | "ai.explainConflict"
+                | "ai.explainCoverage"
+                | "ai.explainDependencies"
+                | "ai.explainArtifact"
         )
     }) {
         let refused = off.execute_command(id, Some(doc)).unwrap_err();
