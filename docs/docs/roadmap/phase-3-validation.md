@@ -2558,6 +2558,15 @@ The owner checked the same run independently (2026-12-15, 07:07Z) and found the 
 
 Other results of that run, all fixed in the next commit: the WebView and session-host lockfiles lacked `ide-profiling` (refreshed offline, nothing else changed); the extension manifest schema did not know the `profiling` provider role; and on Windows `targets::a_lost_reply_is_reported_and_not_replayed` timed out because a folder listing started by attaching the target was still in flight when the test armed its one lost reply, so the listing took the fault and the save succeeded. The product behaved correctly (the listing's failure was reported; nothing was replayed); the fixture now waits for three quiet rounds before a test injects a fault.
 
+**After the follow-up review** (`35b0f58`: Windows exit by a zero-timeout wait, macOS `errno` around the child listing). Extended run [49504550793](https://github.com/rowan-smith/Sorite/actions/runs/49504550793), Rust jobs passed on both platforms (Windows 620 tests, macOS 628, none failed; advisory figures):
+
+| Platform | New tests | Cost per call (median / p95 / max) | CPU accuracy (800 ms spin) |
+|---|---|---|---|
+| macOS 15, Apple silicon | `errno_is_cleared_before_the_call_and_read_straight_after`, `a_process_ended_while_being_sampled_reads_as_ended`, `cpu_time_matches_a_controlled_workload` passed | `read`: 3.2 / 4.5 / 83.1 µs | 786.3 ms (ratio 0.983); idle 300 ms added 0.0 ms |
+| Windows Server, x64 | `a_process_that_exited_with_code_259_reads_as_ended`, `a_process_ended_while_being_sampled_reads_as_ended`, `cpu_time_matches_a_controlled_workload` passed | `open` + `read`: 2.8 / 3.2 / 2,375.1 µs | 671.9 ms (ratio 0.840); idle 300 ms added 0.0 ms |
+
+The Windows CPU figure is lower than the previous run's 750 ms. Windows charges CPU time in scheduler ticks (about 15.6 ms) and a shared virtual runner may deschedule the spinning thread, so a lower ratio there is expected; the reading is never above the work done. The one slow Windows call (2.4 ms) is a single outlier of 1,000.
+
 **Pending.** E-06 independent soundness review and the owner's final approval; then the monitor uses it for macOS and for Windows' own CPU and members' memory. Physical hardware (Windows, Apple silicon, Intel Mac) has not been measured; CI runners are virtual machines.
 
 ## 031 — Shared profiling, flame graphs and benchmark infrastructure
