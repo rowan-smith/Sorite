@@ -384,6 +384,12 @@ fn offered(provider: &dyn VcsProvider) -> (Vec<&'static str>, Vec<Label>) {
 }
 
 impl Ide {
+    /// Live processes this subsystem started, with their owners (read by
+    /// the resource monitor).
+    pub(crate) fn vcs_processes(&self) -> Vec<(u32, ide_process::Owner)> {
+        self.vcs.supervisor.live()
+    }
+
     /// Turn version control on for this session (lazy activation): the
     /// first consumer that shows it calls this. Cheap when already on.
     pub fn vcs_activate(&mut self) {

@@ -577,6 +577,10 @@ fn builtin_entries() -> Vec<Presentation> {
         // dependencies provider; its packages also appear as nodes of the
         // project tool window (unified UI U7, U11).
         view("dependencies", "Dependencies", Right, cap("dependencies")),
+        // What Sorite and its processes use, with owner controls (Phase 3
+        // 030). Always offered; frontends keep it hidden until opened
+        // (unified UI U11), and it samples only while shown.
+        view("resources", "Resources", Right, Vec::new()),
         view("problems", "Problems", Bottom, Vec::new()),
         view("locations", "References", Bottom, Vec::new()),
         view("tasks", "Tasks", Bottom, ws()),
@@ -607,7 +611,7 @@ fn builtin_entries() -> Vec<Presentation> {
     all.push(activity(
         "sorite.activity.secondary",
         "Secondary side bar",
-        &["ai", "preview", "dependencies"],
+        &["ai", "preview", "dependencies", "resources"],
     ));
     all.push(activity(
         "sorite.activity.panel",

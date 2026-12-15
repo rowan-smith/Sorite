@@ -660,6 +660,8 @@ pub struct Settings {
     pub native: NativeSettings,
     /// Tests (`[tests]`): opt-in continuous testing.
     pub tests: crate::test_explorer::TestSettings,
+    /// The resource monitor (`[resources]`).
+    pub resources: crate::resource_monitor::ResourceSettings,
     /// Icon packs, colour theme, icon size, high contrast and overrides
     /// (`[appearance]`, ADR 0065).
     pub appearance: crate::appearance::AppearanceSettings,
@@ -916,6 +918,7 @@ impl Default for Settings {
             toolchains: ToolchainsSettings::default(),
             native: NativeSettings::default(),
             tests: crate::test_explorer::TestSettings::default(),
+            resources: crate::resource_monitor::ResourceSettings::default(),
             appearance: Default::default(),
             extensions: BTreeMap::new(),
         }

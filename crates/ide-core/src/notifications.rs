@@ -199,7 +199,14 @@ pub struct Notifications {
     entries: Vec<Entry>,
     next_id: NotificationId,
     revision: u64,
+    /// Where a core notice about to be reported should lead (a language
+    /// service in trouble opens the Resources view), by its text; at most
+    /// [`MAX_NOTICE_TARGETS`].
+    notice_targets: Vec<(String, NotificationTarget)>,
 }
+
+/// Notice targets kept until their notice is reported.
+const MAX_NOTICE_TARGETS: usize = 16;
 
 /// Cut to `max` bytes at a character boundary and redact.
 fn shown(text: &str, max: usize) -> String {
@@ -217,6 +224,19 @@ fn shown(text: &str, max: usize) -> String {
 }
 
 impl Notifications {
+    /// The core notice with `text`, when reported, leads to `target`.
+    pub(crate) fn target_notice(&mut self, text: &str, target: NotificationTarget) {
+        if self.notice_targets.len() >= MAX_NOTICE_TARGETS {
+            self.notice_targets.remove(0);
+        }
+        self.notice_targets.push((text.to_owned(), target));
+    }
+
+    fn take_notice_target(&mut self, text: &str) -> Option<NotificationTarget> {
+        let at = self.notice_targets.iter().position(|(t, _)| t == text)?;
+        Some(self.notice_targets.remove(at).1)
+    }
+
     fn bump(&mut self) -> u64 {
         self.revision += 1;
         self.revision
@@ -509,6 +529,7 @@ impl Ide {
         );
         // The same notice repeated is one entry with a count.
         spec.key = Some(notice.text().to_owned());
+        spec.target = self.notifications.take_notice_target(notice.text());
         self.notify(spec);
     }
 

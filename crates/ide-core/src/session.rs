@@ -104,6 +104,9 @@ pub mod package_ops;
 #[path = "settings_catalogue.rs"]
 pub mod settings_catalogue;
 
+#[path = "resource_monitor.rs"]
+pub mod resource_monitor;
+
 #[path = "supporting.rs"]
 pub(crate) mod supporting;
 
@@ -555,6 +558,8 @@ pub struct Ide {
     pub(crate) test_explorer: crate::test_explorer::TestExplorer,
     pub(crate) coverage: crate::coverage::CoverageState,
     pub(crate) dependencies: crate::dependencies::DependencyState,
+    /// The resource monitor (Phase 3 030).
+    pub(crate) resource_monitor: resource_monitor::ResourceMonitor,
     pub(crate) breakpoints: crate::breakpoints::BreakpointStore,
     pub(crate) appearance: crate::appearance::Appearance,
     pub(crate) artifacts: crate::artifacts::ArtifactState,
@@ -794,6 +799,7 @@ impl Ide {
             test_explorer: crate::test_explorer::TestExplorer::new(),
             coverage: crate::coverage::CoverageState::new(),
             dependencies: crate::dependencies::DependencyState::new(),
+            resource_monitor: resource_monitor::ResourceMonitor::new(),
             breakpoints: crate::breakpoints::BreakpointStore::new(&paths),
             appearance: crate::appearance::Appearance::new(
                 settings.appearance.clone(),
@@ -2796,6 +2802,7 @@ impl Ide {
         self.recovery_tick(now);
         self.semantics_tick(now);
         self.subsystems_poll(now);
+        self.resources_tick();
         self.decorations_tick();
         self.tests_tick(now);
         self.coverage_tick();
@@ -2839,16 +2846,25 @@ impl Ide {
                     events.push(IdeEvent::Changed);
                 }
                 ManagerEvent::StateChanged { key, state } => {
-                    match &state {
-                        ServiceState::Crashed { message } => events.push(IdeEvent::Notice(Notice::Warning(format!(
+                    let notice = match &state {
+                        ServiceState::Crashed { message } => Some(Notice::Warning(format!(
                             "{} crashed and will restart: {message}",
                             key.server_id
-                        )))),
-                        ServiceState::Failed { message } => events.push(IdeEvent::Notice(Notice::Error(format!(
+                        ))),
+                        ServiceState::Failed { message } => Some(Notice::Error(format!(
                             "{} stopped: {message}. Use \"Restart Language Servers\" to try again.",
                             key.server_id
-                        )))),
-                        _ => {}
+                        ))),
+                        _ => None,
+                    };
+                    if let Some(notice) = notice {
+                        // A service in trouble: its notification opens the
+                        // Resources view, where it can be restarted (030).
+                        self.notifications.target_notice(
+                            notice.text(),
+                            crate::notifications::NotificationTarget::View("resources".into()),
+                        );
+                        events.push(IdeEvent::Notice(notice));
                     }
                     if !matches!(state, ServiceState::Running | ServiceState::Starting) {
                         self.clear_stored_diagnostics(&key.server_id);
@@ -4491,6 +4507,7 @@ pub(crate) struct Parts<'a> {
     pub(crate) test_explorer: &'a mut crate::test_explorer::TestExplorer,
     pub(crate) coverage: &'a mut crate::coverage::CoverageState,
     pub(crate) dependencies: &'a mut crate::dependencies::DependencyState,
+    pub(crate) resource_monitor: &'a mut resource_monitor::ResourceMonitor,
 }
 
 impl Ide {
@@ -4522,6 +4539,7 @@ impl Ide {
             test_explorer: &mut self.test_explorer,
             coverage: &mut self.coverage,
             dependencies: &mut self.dependencies,
+            resource_monitor: &mut self.resource_monitor,
         }
     }
 
@@ -4548,8 +4566,9 @@ impl Ide {
             test_explorer,
             coverage,
             dependencies,
+            resource_monitor,
         } = self.parts(now);
-        let all: [&mut dyn Subsystem; 14] = [
+        let all: [&mut dyn Subsystem; 15] = [
             tasks,
             terminals,
             vcs,
@@ -4564,6 +4583,7 @@ impl Ide {
             test_explorer,
             coverage,
             dependencies,
+            resource_monitor,
         ];
         for subsystem in all {
             step(subsystem, &mut cx);

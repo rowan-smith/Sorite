@@ -199,6 +199,16 @@ pub struct CatalogueEntry {
 }
 
 impl Ide {
+    /// Downloads and installs still running (read by the resource
+    /// monitor).
+    pub(crate) fn managed_jobs_running(&self) -> usize {
+        self.managed
+            .jobs
+            .iter()
+            .filter(|j| j.view.result.is_none())
+            .count()
+    }
+
     fn managed_recover(&mut self) {
         if !self.managed.recovered {
             self.managed.recovered = true;

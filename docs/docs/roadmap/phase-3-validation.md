@@ -2442,4 +2442,65 @@ Local runs: all 14 `packages_real` slices passed except vcpkg (skipped, not inst
 
 ### Extended CI {#029-ci}
 
-To be recorded.
+Run [49369391445](https://github.com/rowan-smith/Sorite/actions/runs/49369391445) on `674d829` (the 029 close-out; it also covers the 028 Windows fix `5df1c1b`), extended tier with dev builds: **all green** after one re-run.
+
+- **First attempt:** every job passed except "WebView candidate (macos-latest)", which was cancelled after about 15 minutes without ever getting a runner (no step ran). That failed the CI result job, so the dev builds were skipped. The owner asked for it to be investigated and re-run: the job's log has no steps, the same queueing failure as the 025 and NF runs recorded earlier, not a test failure.
+- **Re-run (attempt 2) of the failed jobs:** the macOS WebView job got a runner and passed (01:11–01:36Z on 2026-12-15); the CI result passed; the dev builds ran.
+- **Rust:** Linux, Windows and macOS passed. **Real toolchains** passed, including `dependencies_real` (11 slices) and `packages_real` (13 slices) with `DEPENDENCIES_REAL_REQUIRED` and `PACKAGES_REAL_REQUIRED` set, so a missing tool fails rather than skips.
+- **vcpkg, actual results:** the runner's vcpkg (version 2026-10-29-139f2e53438b1529e178f6295bc563f4e0de734f, `VCPKG_ROOT` from `VCPKG_INSTALLATION_ROOT`) ran `vcpkg_depend_info_resolves_what_vcpkg_json_declares` (028) and `vcpkg_adds_ports_with_its_own_command` (029): both passed. These are the only runs of the vcpkg slices; they are not run locally.
+- **Yarn 2+** is not installed on the runners either: still unit tests only.
+- **Dev builds** (downloadable from the run until 2026-12-29): native and WebView for Linux x86_64, Windows x86_64, macOS x86_64 and macOS arm64 (`sorite-native-experimental-*`, `sorite-web-experimental-*`), plus the WebView third-party notices.
+
+The amendments (`b2fd31a` on) are covered by the extended run at the 030 checkpoint.
+
+## 030 — IDE resource monitor and service controls
+
+**Result:** done in the core. Every process Sorite started is attributed to its owner with CPU, PSS, private memory and threads; work inside the Sorite process is reported from the registries' counters; controls go through the owners; nothing samples while the view is hidden. The Resources tool window is drawn by the native workbench (right side, hidden until opened); the WebView workbench is not extended. Design: [Resource monitor](../architecture/resource-monitor.md); [ADR 0087](../adr/0087-resource-monitor.md) (proposed).
+
+**Commits:** this change (`phase3(030)`).
+
+### What was built
+
+- **Sampling** (`ide-core/src/metrics.rs`): `sample_tree` reads the tree below a process from `/proc` (parent, start time, CPU ticks, threads, RSS, PSS, private memory), at most 512 processes; `thread_cpu_ticks` measures the sampler itself. Other platforms return "unavailable".
+- **Subsystem** (`ide-core/src/resource_monitor.rs`): a sampler thread that exists only while sampling; requests carry the owners' process roots, collected on the owner thread from the language services' statuses, the supervisors' live lists (tasks, debug adapters, dependency and package commands, version control, artifact tools, requirement checks, toolchain probes) and the terminals' shells. Attribution to the nearest claimed ancestor, unclaimed children as "Other processes", PSS and private sums, RSS only for one process, CPU from tick differences keyed by pid and start time. In-process rows from capability and command counters per origin, version-control counters, AI token usage, running toolchain jobs and process launch counts. Disk use of the managed toolchains and download cache every 15 samples.
+- **Controls:** `Ide::resource_action` with `RestartLanguageService`, `UnloadLanguageService`, `CancelTask`, `StopDebugSession`, `CloseTerminal`, `CancelPackageOperation`; each re-checked with its owner. Package commands now carry their run id as the supervisor operation so their row can be cancelled.
+- **Wiring:** `Invalidation::Resources` (vocabulary 1.12); view `resources` in the presentation registry (right, secondary side bar); setting `resources.sample_when_hidden` (schema, catalogue under Performance, off by default); a crashed or failed language service's notification targets the Resources view.
+
+**Unified UI.** The core gives the native Resources tool window its data, actions and refresh signal; the window itself, hidden by default and opened from the View menu or from a service notification, is built in the native workbench by the native frontend thread, on the shared shell, tokens and components, with the registry's view id. Nothing is added to the status bar. The native app's status-bar memory label samples the process tree on its own timer; that is the frontend's, not the monitor's, and is listed as an open decision.
+
+### Tests
+
+| Requirement | Evidence |
+|---|---|
+| Synthetic owned-tree accounting | unit tests `whole_trees_count_with_their_owner`, `an_owner_with_several_roots_is_one_row` (nested children, unclaimed children, owner with two roots) |
+| Shared memory, unknowns | `whole_trees_count_with_their_owner` (rows' PSS add up to the total; no RSS sum), `a_missing_measure_is_unavailable_not_zero` |
+| CPU, reused pids | `cpu_is_the_tick_difference_and_a_reused_pid_starts_again` |
+| Actual owned trees | `owned_trees_are_attributed_and_controls_reach_only_their_owner` (a real task with a child and grandchild, a real terminal shell, every process in exactly one row) |
+| Restart and unload the right service | `language_services_restart_and_unload_through_their_owner` (fake language server: restart gives a new process and ends the old; unload stops it; a second unload is refused) |
+| No unrelated kill | the same tests: cancelling the task ends its tree while the terminal's shell and the test process live; stale task and debug-session actions are refused |
+| Hidden panel takes no samples | `a_hidden_monitor_takes_no_samples` (no sampler thread while hidden, none started; hiding stops it and no sample follows; sampling while hidden only by the setting) |
+| Trouble notification | the language-service test crashes the fake server and finds the notification with the Resources view as its target |
+| Disk use | `disk_use_sums_files_and_says_when_unreadable` |
+
+`ide-core` `resource_monitor` (3), lib (`resource_monitor` 5, `metrics` 2), `presentation` (fixture updated for the new view), `subsystems`, `settings_catalogue`, `contracts`, `packages`, `dependencies`, `tasks` and `notifications` pass; clippy `-D warnings` and `cargo fmt` are clean; the session host builds; `tools/ci` unit tests pass.
+
+### Monitor overhead (advisory) {#030-overhead}
+
+Measured with `monitor_overhead` (ignored test, release build) on a 4-vCPU Xeon @ 2.10 GHz VM, kernel 6.18: a session with 3 terminals and a running task, polled at 60 turns a second, 30 s hidden then 30 s shown; then 50 samples back to back.
+
+| Processes in the tree | CPU used, 30 s hidden | CPU used, 30 s shown | One sample (median / p95 / max) | PSS hidden → shown |
+|---|---|---|---|---|
+| 6 | 100 ms | 130 ms | 0.66 / 1.08 / 2.69 ms | 20,473 → 20,549 KiB |
+| 106 (100 extra `sleep` children) | 90–100 ms | 200–210 ms | 4.3 / 5.4–6.8 / 5.9–9.7 ms | 20,432–20,526 → 20,831–20,890 KiB |
+
+So showing the monitor costs about 0.1 % of one CPU with a small tree and about 0.3–0.4 % with a hundred processes (2 s interval), and 0.1–0.4 MiB. CPU is read in 10 ms ticks, so the small-tree figure is at the edge of resolution. The hidden figures are the polling loop alone: no sampler thread ran (`resource_samplers_started` stayed 0). Two runs at 106 processes, one at 6; no claims beyond these.
+
+### Limits
+
+- **Per-process figures on Linux only.** Windows and macOS report them unavailable; owners, actions and counters work. An implementation there needs OS APIs (`unsafe` under ADR 0064) or a dependency: open decision.
+- A process that detaches from Sorite's tree (Gradle, MSBuild or Kotlin build daemons) is not seen.
+- In-process work (extensions, indexing, AI client, version-control status) has counters, not its own CPU or memory.
+- AI: token counts of the last chat answer only; no per-agent usage, cost only with configured prices.
+- Version control, dependency reads, artifact tools, requirement checks and toolchain probes have no actions (short and cancelled by their owners).
+- An unloaded language service starts again when a document needs it (for example when the workspace's projects are read again).
+- Screenshots of the native tool window come from the native frontend thread.

@@ -80,6 +80,14 @@
         "continuous": {"type": "boolean", "description": "Run the affected tests after files change (experimental). Off by default."}
       }
     },
+    "resources": {
+      "type": "object",
+      "description": "The resource monitor (`[resources]`).",
+      "additionalProperties": false,
+      "properties": {
+        "sample_when_hidden": {"type": "boolean", "description": "Keep sampling processes while the Resources view is hidden. Off by default: a hidden monitor takes no samples."}
+      }
+    },
     "history": {"type": "object", "description": "Local history bounds and exclusions (`[history]`)."},
     "language": {
       "type": "object",

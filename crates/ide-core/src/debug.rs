@@ -316,6 +316,12 @@ fn record_sources(
 }
 
 impl Ide {
+    /// Live processes this subsystem started, with their owners (read by
+    /// the resource monitor).
+    pub(crate) fn debug_processes(&self) -> Vec<(u32, ide_process::Owner)> {
+        self.debug.supervisor.live()
+    }
+
     // ---- breakpoints ---------------------------------------------------
 
     /// Breakpoints by file (1-based lines), on and off.

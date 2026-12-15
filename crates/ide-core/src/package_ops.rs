@@ -496,7 +496,11 @@ impl Ide {
         let (tx, rx) = std::sync::mpsc::channel();
         let waker = Arc::clone(&self.waker);
         let supervisor = self.dependency_supervisor();
+        // Taken first: the run's processes carry it, so the resource
+        // monitor can name the run they belong to.
+        let id = self.package_ops().id();
         let job = OperationJob {
+            id,
             plan: stored.plan,
             request: stored.view.request.clone(),
             descriptor: stored.descriptor,
@@ -517,7 +521,6 @@ impl Ide {
             })
             .map_err(|e| format!("could not start: {e}"))?;
         let ops = self.package_ops();
-        let id = ops.id();
         while ops.runs.len() >= MAX_RUNS {
             match ops.runs.iter().position(|r| r.rx.is_none()) {
                 Some(i) => {
@@ -656,6 +659,7 @@ fn answer_summary(answer: &PackageAnswer) -> String {
 }
 
 struct OperationJob {
+    id: u64,
     plan: PackagePlan,
     request: PackageRequest,
     descriptor: ProjectDescriptor,
@@ -819,6 +823,7 @@ impl OperationJob {
                 supervisor: &self.supervisor,
                 cancel: &self.cancel,
                 owner: format!("packages:{}", self.provider.id()),
+                operation: self.id,
                 deadline: OPERATION_TIME,
                 limit: MAX_OPERATION_OUTPUT,
                 stderr_lines: if self.plan.answer_on_stderr {

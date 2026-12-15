@@ -79,6 +79,9 @@ coverage
 # Subsystem: dependency graphs read from manifests and lockfiles, resolutions
 # by the ecosystem's tool, analysis and navigation spots (Phase 3 028).
 dependencies
+# Subsystem: the resource monitor's sampler, last sample and visibility
+# (Phase 3 030); attribution reads the other owners' records.
+resource_monitor
 # Subsystem: appearance selection, built-in icon packs, overrides, the key
 # interner and classification rules (NF-R13, ADR 0065).
 appearance
