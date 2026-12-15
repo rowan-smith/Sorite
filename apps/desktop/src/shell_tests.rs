@@ -689,8 +689,11 @@ fn frames_until(
         }
         let t = Instant::now();
         h.step();
+        // Under the provider's 1.5 s delay with room for a loaded runner
+        // (a macOS frame took 630 ms there): a frame that waited on the
+        // provider would take the whole delay.
         assert!(
-            t.elapsed() < Duration::from_millis(500),
+            t.elapsed() < Duration::from_millis(1000),
             "a frame waited {:?} for {what}",
             t.elapsed()
         );
