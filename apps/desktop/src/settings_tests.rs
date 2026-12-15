@@ -259,6 +259,10 @@ fn the_languages_page_lists_file_associations() {
     // An override starts from a tool Sorite knows, then its executable.
     assert!(h.query_by_label("Override tool: Choose a tool").is_some());
     assert!(h.query_by_label("Choose Executable…").is_some());
+    // Below the page's fold where fonts are larger (the macOS runner):
+    // brought into view first, as a user scrolls to it.
+    h.get_by_label("Open Settings File").scroll_to_me();
+    frames(&mut h, 2);
     h.get_by_label("Open Settings File").click();
     frames(&mut h, 4);
     assert!(!is_open(h.state()), "the dialog makes way for the file");
