@@ -302,7 +302,10 @@ mod tests {
             p.args[dash + 1..],
             [
                 "dotnet".to_owned(),
-                root.join("bin/Debug/net10.0/Shop.dll")
+                root.join("bin")
+                    .join("Debug")
+                    .join("net10.0")
+                    .join("Shop.dll")
                     .display()
                     .to_string(),
                 "--fast".to_owned()
