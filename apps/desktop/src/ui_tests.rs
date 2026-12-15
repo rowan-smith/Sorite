@@ -3467,6 +3467,9 @@ mod contributed;
 #[path = "settings_tests.rs"]
 mod settings;
 
+#[path = "resources_tests.rs"]
+mod resources;
+
 /// NF-008: the application's views reach files, processes and paths only
 /// through the core and the workbench model's resources.
 #[test]
@@ -3490,6 +3493,7 @@ fn views_reach_files_only_through_the_core() {
         "preview_tests.rs",
         "contributed_tests.rs",
         "settings_tests.rs",
+        "resources_tests.rs",
         "ui_kit.rs",
     ];
     let problems = check(&src, &skip, ALLOWED);
@@ -3514,6 +3518,7 @@ fn views_use_tokens_only() {
         "history_ui.rs",
         "labels.rs",
         "run_configs_ui.rs",
+        "resources_ui.rs",
         "settings_ui.rs",
         "shell_ui.rs",
         "tasks_ui.rs",

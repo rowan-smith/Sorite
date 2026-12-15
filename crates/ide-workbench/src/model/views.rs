@@ -160,6 +160,7 @@ pub const VIEWS: &[ViewDef] = &[
     view("notifications", "Notifications", Dock::Right, true),
     view("outline", "Structure", Dock::Right, true),
     view("preview", "Markdown Preview", Dock::Right, false),
+    view("resources", "Resources", Dock::Right, false),
     view("problems", "Problems", Dock::Bottom, true),
     view("debug", "Debug", Dock::Bottom, true),
     view("tasks", "Run", Dock::Bottom, true),
@@ -574,7 +575,7 @@ mod tests {
         );
         assert_eq!(
             ids(views_in(&l, Dock::Right, &all)),
-            ["ai", "notifications", "outline", "preview"]
+            ["ai", "notifications", "outline", "preview", "resources"]
         );
         assert_eq!(
             ids(views_in(&l, Dock::Bottom, &|id| id != "terminal")),

@@ -61,6 +61,15 @@ Version control, dependency reads, artifact tools, requirement checks and toolch
 
 A language service that crashes or fails raises a notification that opens the Resources view.
 
+## The native window
+
+The native workbench's **Resources** tool window (right dock, hidden until opened from **View > Resources**) draws `ide_workbench::model::resource_monitor` over this API:
+
+- It tells the core when it shows or hides, and reads the view only after `Invalidation::Resources` or one of its own actions, so a hidden window reads and samples nothing (test `the_resources_window_samples_only_while_shown`).
+- Rows are grouped by owner kind. Each row shows its name with the owner's controls at the right, and CPU, PSS, private memory, RSS (one-process rows only) and threads underneath; a missing figure reads *unavailable*. The arrow unfolds the owner's facts.
+- **Refresh** samples now; **Sample while hidden** sets `resources.sample_when_hidden`. A refused control shows the owner's reason.
+- The last line under the rows is the monitor's own cost: the last sample's wall time, the processes it read, the samples taken and the sampler's CPU time.
+
 ## API
 
 - `Ide::set_resource_monitor_visible(bool)`: the frontend says whether the view is shown.

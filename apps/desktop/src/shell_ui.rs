@@ -51,6 +51,7 @@ pub(super) const NATIVE_VIEWS: &[&str] = &[
     "notifications",
     "outline",
     "extensions",
+    "resources",
 ];
 
 /// A tab being dragged: its group and document.
@@ -566,6 +567,7 @@ impl AxiomApp {
             "output" => self.output_view(ui),
             "history" => self.history_view(ui),
             "notifications" => self.notifications_view(ui),
+            "resources" => self.resources_view(ui),
             "outline" => self.structure_view(ui),
             "extensions" => self.extensions_view(ui),
             "vcs" => self.vcs_view(ui),

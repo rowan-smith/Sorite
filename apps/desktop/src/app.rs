@@ -222,6 +222,8 @@ pub struct AxiomApp {
     workspace_epoch: u64,
     /// The notification centre (UI-006).
     notifications: ide_workbench::model::notifications::Centre,
+    /// The Resources tool window over the core's monitor (Phase 3 030).
+    resource_monitor: ide_workbench::model::resource_monitor::Monitor,
     /// The Structure tool window (NF-014).
     pub(crate) structure: ide_workbench::model::structure::Structure,
     /// Transient notifications on screen: (notification, since).
@@ -341,6 +343,7 @@ impl AxiomApp {
             explorer,
             workspace_epoch: 0,
             notifications: Default::default(),
+            resource_monitor: Default::default(),
             structure: ide_workbench::model::structure::Structure::new(),
             toasts: Vec::new(),
             notifications_focus: false,
@@ -1423,6 +1426,12 @@ impl AxiomApp {
             // Icons and colours are resolved as they are drawn.
             ctx.request_repaint();
         }
+        if fx.kinds.contains("resources") {
+            self.resource_monitor.stale();
+            ctx.request_repaint();
+        }
+        // The monitor samples only while its window shows.
+        self.follow_resources();
         if fx.projects {
             self.explorer.projects_changed();
         }
@@ -3736,6 +3745,8 @@ mod vcs_ui;
 #[path = "perf_workloads.rs"]
 mod perf_workloads;
 
+#[path = "resources_ui.rs"]
+mod resources_ui;
 #[path = "settings_ui.rs"]
 mod settings_ui;
 

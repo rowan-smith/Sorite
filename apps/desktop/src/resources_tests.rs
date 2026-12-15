@@ -1,0 +1,81 @@
+//! The Resources tool window (Phase 3 030): hidden by default and
+//! sampling nothing while hidden; shown, it lists Sorite and its
+//! processes by owner, names every control, refreshes on the core's
+//! invalidation, and stops sampling when hidden again.
+
+use egui_kittest::Harness;
+use egui_kittest::kittest::{NodeT, Queryable};
+
+use super::super::AxiomApp;
+use super::kit::{Workspace, assert_every_control_named, frames, wait_until};
+
+fn launch() -> (Harness<'static, AxiomApp>, Workspace) {
+    let ws = Workspace::new().file("src/main.rs", "fn main() {}\n");
+    let mut h = ws.open();
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    (h, ws)
+}
+
+#[test]
+fn the_resources_window_samples_only_while_shown() {
+    let (mut h, _ws) = launch();
+    frames(&mut h, 5);
+    assert!(
+        !h.state().shell_view_shown("resources"),
+        "hidden by default"
+    );
+    assert_eq!(h.state().ide.resource_samplers_started(), 0);
+    assert_eq!(
+        h.state().resource_monitor.reads,
+        0,
+        "a hidden window reads nothing"
+    );
+
+    h.state_mut().show_view("resources");
+    frames(&mut h, 2);
+    assert!(h.state().ide.resource_sampler_running());
+    wait_until(&mut h, "the first sample", |app| {
+        app.resource_monitor
+            .view
+            .as_ref()
+            .is_some_and(|v| v.sample.is_some())
+    });
+    frames(&mut h, 3);
+    assert!(h.query_by_label("Refresh").is_some());
+    assert!(h.query_by_label("Sample while hidden").is_some());
+    assert!(h.query_by_label_contains("Total:").is_some());
+    assert!(
+        h.query_by_label_contains("Last sample").is_some(),
+        "the monitor's cost is shown"
+    );
+    let view = h.state().resource_monitor.view.clone().unwrap();
+    let sample = view.sample.unwrap();
+    assert!(
+        sample
+            .rows
+            .iter()
+            .any(|r| r.kind == ide_core::resource_monitor::ResourceKind::Sorite),
+        "the Sorite process is a row"
+    );
+    if sample.unavailable.is_none() {
+        // Linux: figures are read; a missing one would say "unavailable".
+        assert!(sample.total.pss_kib.is_some() || sample.total.private_kib.is_some());
+    }
+    assert_every_control_named(h.root().accesskit_node());
+
+    // New samples arrive through the core's invalidation.
+    let before = h.state().resource_monitor.reads;
+    h.state_mut().ide.refresh_resources();
+    wait_until(&mut h, "another sample", |app| {
+        app.resource_monitor.reads > before
+    });
+
+    h.state_mut().hide_view("resources");
+    frames(&mut h, 3);
+    assert!(
+        !h.state().ide.resource_sampler_running(),
+        "hiding the window stops sampling"
+    );
+}

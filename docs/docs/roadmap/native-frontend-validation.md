@@ -2198,6 +2198,21 @@ What an extension can put on screen in the native workbench: its commands on the
 
 **Limitations.** See [limitations](./limitations.md#native-workbench-in-progress): only the tree model; no main menu entries; Explorer commands run on the active document; no extension can open a panel yet; panels Linux only.
 
+## After NF-023: native Resources window (Phase 3 030) {#native-resources-window}
+
+Asked by the Phase 3 owner for the 030 checkpoint. `crates/ide-workbench/src/model/resource_monitor.rs` (new; 5 tests: unavailable never zero, RSS only where given, grouping, row text, cost and disk text) and `apps/desktop/src/resources_ui.rs` (new), tests `resources_tests.rs`. The view joins the catalogue as `resources` (right dock, not on the bar; opened from the View menu), and `Invalidation::Resources` routes to it.
+
+| Requirement (Phase 3 030 note) | Evidence |
+|---|---|
+| Tell the core when shown or hidden; nothing samples while hidden | `the_resources_window_samples_only_while_shown`: no sampler and no read while hidden, a sampler while shown, none after hiding |
+| None shown as unavailable, never 0; RSS only for one-process rows | `missing_measures_read_unavailable_never_zero`, `rss_is_shown_only_when_the_core_gives_it` |
+| Owner actions with the core's refusal shown | Row buttons call `resource_action`; `Monitor::act` keeps the error |
+| Redraw on `Invalidation::Resources` | Window test: a refresh arrives through the invalidation |
+| Sample cost visible | Cost line (window test checks it is shown) |
+| Hidden by default, opened from the View menu | Window test; real window |
+
+**Checked by hand** in a real window (Linux, Xvfb, debug build): rust-analyzer (with its proc-macro server, one row), a running task and a terminal, each with its controls; dark and light. Screenshots `unified-ui/p030-resources-{dark,light}-0[12].png`. The status-bar memory label's own timer is the Phase 3 owner's open decision and is unchanged.
+
 ## NF-023: Appearance, settings and development environment {#nf-023-settings}
 
 The native Settings dialog (U16), the development environment pages, and icons and sizes from the appearance settings. Guide: [settings and appearance](../guides/settings.md); design: [theming](../architecture/theming.md#design-tokens-native-workbench).

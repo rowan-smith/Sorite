@@ -10,7 +10,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 **Native state:** *working* means the native application reaches it from the model or the core; *partial* means it is reached but drawn by the egui application's own older view or only part of it is there; *missing* means the native application has no entry point yet. Every registered command is also reached from the command palette, which becomes Search Everywhere's actions (UI-005).
 
-Totals: 208 working, 12 partial, 23 missing.
+Totals: 209 working, 12 partial, 23 missing.
 
 ## Commands
 
@@ -283,6 +283,7 @@ Totals: 208 working, 12 partial, 23 missing.
 | AI | `ai` | right bar (AI Assistant): Chat and Agent tabs | working | Right bar: AI assistance | NF-020 | model::ai, ai_ui.rs (NF-020) |
 | Markdown Preview | `preview` | palette, application menu | working | Editor workspace: Markdown preview tab | NF-021 | model::markdown_preview, markdown_preview_ui.rs on the isolated preview host (NF-021); Linux X11 only, elsewhere refused with a reason |
 | Dependencies | `dependencies` | none | missing | Right dock: Dependencies tool window | Phase 3 028 (native view to follow) | core view registered by Phase 3 028 |
+| Resources | `resources` | View menu (hidden by default) | working | Right dock: Resources tool window | Phase 3 030 | resources_ui.rs on model::resource_monitor; samples only while shown |
 | Problems | `problems` | left bar, bottom group (bottom dock) | working | Bottom dock: Problems | NF-015 | model::problems, problems_ui.rs (NF-015) |
 | References | `locations` | bottom dock tab; off the bar by default | working | Bottom dock: usages | NF-019 | model::references, references_ui.rs (NF-019): grouped by file on the shared tree rows |
 | Tasks | `tasks` | left bar, bottom group (Run, bottom dock) | partial | Bottom dock: Run | NF-016 | Run window on model::tasks (NF-016); its problem and test lists still use toolkit labels |

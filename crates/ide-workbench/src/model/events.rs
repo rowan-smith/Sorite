@@ -39,6 +39,7 @@ pub fn views_for(invalidation: &Invalidation) -> &'static [&'static str] {
         Invalidation::Vcs | Invalidation::VcsDiff { .. } => &["explorer", "vcs"],
         Invalidation::Ai => &["ai"],
         Invalidation::Toolchains => &["toolchains"],
+        Invalidation::Resources => &["resources"],
         Invalidation::Notifications => &["notifications"],
         Invalidation::Extensions | Invalidation::ExtensionSettings { .. } => &["extensions"],
         Invalidation::Output { .. }
@@ -239,6 +240,7 @@ mod tests {
             Invalidation::Ai,
             Invalidation::Semantics { doc: DocumentId(1) },
             Invalidation::Toolchains,
+            Invalidation::Resources,
             Invalidation::Notifications,
             Invalidation::Extensions,
             Invalidation::Output {

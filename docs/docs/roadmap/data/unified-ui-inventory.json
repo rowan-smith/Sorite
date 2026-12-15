@@ -1402,6 +1402,13 @@
    "place": "Right dock: Dependencies tool window",
    "package": "Phase 3 028 (native view to follow)",
    "note": "core view registered by Phase 3 028"
+  },
+  "resources": {
+   "native": "working",
+   "native_entry": "View menu (hidden by default)",
+   "place": "Right dock: Resources tool window",
+   "package": "Phase 3 030",
+   "note": "resources_ui.rs on model::resource_monitor; samples only while shown"
   }
  },
  "components": {

@@ -198,6 +198,7 @@ pub fn of_view(id: &str) -> Icon {
         "terminal" => Icon::Terminal,
         "extensions" => Icon::Extensions,
         "output" => Icon::Output,
+        "resources" => Icon::Table,
         _ => Icon::Layers,
     }
 }
