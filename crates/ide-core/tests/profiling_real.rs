@@ -597,3 +597,51 @@ fn a_cancelled_py_spy_profile_leaves_nothing() {
         ide.task_run(run).is_none_or(|r| !r.state.is_active())
     });
 }
+
+// ---- TypeScript through Node's type stripping (033) ------------------------------
+
+const HOT_TS: &str = "function spin(n: number): number {
+  let x: number = 0;
+  for (let i = 0; i < n; i++) { x = (x * 31 + i) % 1000003; }
+  return x;
+}
+const end: number = Date.now() + 600;
+let total: number = 0;
+while (Date.now() < end) { total += spin(200000); }
+console.log('done', total > 0);
+";
+
+#[test]
+#[ignore = "needs Node.js 22.6 or later; run with --ignored"]
+fn a_typescript_file_is_profiled_without_compiling_and_opens_at_its_line() {
+    if !have_node() {
+        return;
+    }
+    let (f, mut ide) = open_project(
+        &[("package.json", PACKAGE), ("main.ts", HOT_TS)],
+        // A package's project is a JavaScript one, TypeScript files included.
+        "javascript",
+        "main.ts",
+        &[],
+    );
+    let id = ide.profile_run_configuration("busy").unwrap();
+    wait(&mut ide, "the profile", 60, |ide| {
+        state(ide, id).is_finished()
+    });
+    assert_eq!(
+        state(&ide, id),
+        ProfileState::Ready,
+        "{:?}",
+        ide.performance_profiles()
+    );
+    let profile = ide.performance_profile(id).unwrap();
+    let top = profile.hotspots(usize::MAX);
+    let spin = top
+        .iter()
+        .find(|h| profile.frame(h.frame).name == "spin")
+        .unwrap_or_else(|| panic!("spin is not hot: {top:?}"));
+    assert!(spin.self_weight * 2 > profile.total(), "{top:?}");
+    let (path, line) = ide.profile_frame_location(id, spin.frame).unwrap();
+    assert_eq!(path, f.root.join("main.ts"));
+    assert_eq!(line, Some(1));
+}
