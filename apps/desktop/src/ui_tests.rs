@@ -3470,6 +3470,9 @@ mod settings;
 #[path = "resources_tests.rs"]
 mod resources;
 
+#[path = "dialogs_tests.rs"]
+mod dialogs;
+
 /// NF-008: the application's views reach files, processes and paths only
 /// through the core and the workbench model's resources.
 #[test]
@@ -3494,6 +3497,7 @@ fn views_reach_files_only_through_the_core() {
         "contributed_tests.rs",
         "settings_tests.rs",
         "resources_tests.rs",
+        "dialogs_tests.rs",
         "ui_kit.rs",
     ];
     let problems = check(&src, &skip, ALLOWED);

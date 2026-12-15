@@ -224,6 +224,8 @@ pub struct AxiomApp {
     notifications: ide_workbench::model::notifications::Centre,
     /// The Resources tool window over the core's monitor (Phase 3 030).
     resource_monitor: ide_workbench::model::resource_monitor::Monitor,
+    /// Dialogs raised by events while another was open (NF-024).
+    waiting: ide_workbench::model::dialogs::Waiting<Dialog>,
     /// The Structure tool window (NF-014).
     pub(crate) structure: ide_workbench::model::structure::Structure,
     /// Transient notifications on screen: (notification, since).
@@ -344,6 +346,7 @@ impl AxiomApp {
             workspace_epoch: 0,
             notifications: Default::default(),
             resource_monitor: Default::default(),
+            waiting: Default::default(),
             structure: ide_workbench::model::structure::Structure::new(),
             toasts: Vec::new(),
             notifications_focus: false,
@@ -664,6 +667,27 @@ impl AxiomApp {
         ide_core::ai_session::AiSession::proposal_files(&self.ide, proposal)
     }
 
+    /// No one watches a measurement run: dialogs are refused (NF-024).
+    fn unattended(&self) -> bool {
+        self.perf.startup || self.perf.idle_memory.is_some() || self.perf.typing.is_some()
+    }
+
+    /// Show a dialog raised by an event: at once when none is open, else
+    /// after the open one closes; refused in unattended runs.
+    fn offer_dialog(&mut self, dialog: Dialog) {
+        use ide_workbench::model::dialogs::Offer;
+        let unattended = self.unattended();
+        if let Offer::Refused(why) = self.waiting.offer(&mut self.dialog, dialog, unattended) {
+            log::info!("dialog refused: {}", why.text());
+            if !unattended {
+                self.notify(Notice::Warning(format!(
+                    "A question was not shown: {}",
+                    why.text()
+                )));
+            }
+        }
+    }
+
     /// Show a proposal for review, or say why it cannot apply.
     fn review(&mut self, proposal: ide_core::transaction::EditProposal) {
         match self.ide.preview_proposal(&proposal) {
@@ -671,7 +695,7 @@ impl AxiomApp {
                 self.notify(Notice::Info("Nothing to change".into()));
             }
             Ok(preview) => {
-                self.dialog = Some(Dialog::Review(Box::new(Review::new(proposal, preview))));
+                self.offer_dialog(Dialog::Review(Box::new(Review::new(proposal, preview))));
             }
             Err(conflicts) => self.notify(Notice::Warning(format!(
                 "The change cannot be applied: {}",
@@ -1465,6 +1489,13 @@ impl AxiomApp {
                 .flat_map(|g| g.tabs.iter().filter_map(|t| t.document()))
                 .filter(|d| fx.closed.contains(&ide_core::invalidations::document(*d)))
                 .collect();
+            // Questions about a closed document no longer apply.
+            self.waiting.retain(|d| match d {
+                Dialog::SaveConflict { id, .. } | Dialog::ConfirmClose(id) => {
+                    !fx.closed.contains(&ide_core::invalidations::document(*id))
+                }
+                _ => true,
+            });
             for doc in gone {
                 self.shell.forget(doc);
                 self.views.remove(&doc);
@@ -1490,7 +1521,7 @@ impl AxiomApp {
                 IdeEvent::SaveFailed {
                     id,
                     error: SaveError::Conflict { external, .. },
-                } => self.dialog = Some(Dialog::SaveConflict { id, external }),
+                } => self.offer_dialog(Dialog::SaveConflict { id, external }),
                 IdeEvent::SaveFailed { error, .. } => self.notify(Notice::Error(error.to_string())),
             }
         }
@@ -1516,7 +1547,10 @@ impl AxiomApp {
             && self.ide.has_unsaved_documents()
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.dialog = Some(Dialog::ConfirmExit);
+            let exit = |d: &Dialog| matches!(d, Dialog::ConfirmExit);
+            if !self.dialog.as_ref().is_some_and(exit) && !self.waiting.any(exit) {
+                self.offer_dialog(Dialog::ConfirmExit);
+            }
         }
     }
 
@@ -3665,6 +3699,7 @@ impl eframe::App for AxiomApp {
         // Before the dialog draws: it may move focus into itself.
         self.dialog_focus.track(&ctx, self.dialog.is_some());
         self.dialogs(&ctx);
+        self.waiting.advance(&mut self.dialog);
         self.previews_after_frame();
         self.follow_notifications(&ctx);
         self.transient_notifications(&ctx);

@@ -19,6 +19,7 @@ pub mod commands;
 pub mod components;
 pub mod debug;
 pub mod declarative;
+pub mod dialogs;
 pub mod diff;
 pub mod events;
 pub mod explorer;
