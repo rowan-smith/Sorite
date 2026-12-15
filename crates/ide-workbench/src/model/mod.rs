@@ -70,6 +70,7 @@ pub mod vcs;
 pub mod vcs_form;
 pub mod vcs_history;
 pub mod views;
+pub mod frontend_commands;
 pub mod welcome;
 
 pub use geometry::{Point, Rect, Size};

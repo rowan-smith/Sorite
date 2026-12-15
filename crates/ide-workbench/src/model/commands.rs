@@ -5,7 +5,7 @@
 //! workbench's `commandModel.ts` and the palette filter.
 
 use ide_core::commands::{
-    CommandContext, CommandDescriptor, CommandRegistry, CommandState, MenuLocation,
+    CommandContext, ids, CommandDescriptor, CommandRegistry, CommandState, MenuLocation,
 };
 use ide_core::documents::DocumentId;
 use ide_core::{CommandOutcome, Ide};
@@ -140,6 +140,70 @@ pub fn contributed<'a>(
             enabled: enabled_in(c, scene),
         })
         .collect()
+}
+
+/// Commands of the core's registry the native shell cannot carry out yet:
+/// they need a core API (NF-R26: revealing in the file manager, reading
+/// an imported settings file). Left out of its menus; the palette says
+/// why.
+pub const NATIVE_PENDING: &[&str] = &[
+    ids::REVEAL_IN_OS,
+    ids::RECENT_REVEAL,
+    ids::SETTINGS_IMPORT,
+];
+
+/// A context menu the core's registry lists at `location` (Phase 3 035:
+/// tabs, Explorer entries, recent projects): its commands, extensions'
+/// among them, in the core's groups and group order, without `skip` (the
+/// entries a surface draws itself) and [`NATIVE_PENDING`]; enabled by the
+/// surface's `scene`.
+pub fn registry_entries(
+    ide: &Ide,
+    location: MenuLocation,
+    scene: &Scene,
+    skip: &[&str],
+) -> Vec<Vec<Entry>> {
+    // Every context holds: the order and groups, not availability (the
+    // scene judges that, as for every other menu).
+    let every = CommandState {
+        workspace: true,
+        trusted: true,
+        editor: true,
+        selection: true,
+        explorer_file: true,
+        explorer_folder: true,
+    };
+    let mut out: Vec<Vec<Entry>> = Vec::new();
+    let mut group: Option<String> = None;
+    for item in ide.commands().context_menu(location, &every) {
+        if skip.contains(&item.id.as_str()) || NATIVE_PENDING.contains(&item.id.as_str()) {
+            continue;
+        }
+        let Some(command) = ide.commands().get(&item.id) else {
+            continue;
+        };
+        if group.as_deref() != Some(item.group.as_str()) || out.is_empty() {
+            out.push(Vec::new());
+            group = Some(item.group.clone());
+        }
+        if let Some(last) = out.last_mut() {
+            last.push(Entry {
+                id: item.id,
+                label: item.title,
+                shortcut: item.shortcut,
+                enabled: enabled_in(command, scene),
+            });
+        }
+    }
+    out
+}
+
+/// Whether an extension registered `id` (its menu entries run through
+/// the contributed path, not the native shell's own).
+pub fn is_extension(ide: &Ide, id: &str) -> bool {
+    ide.commands()
+        .get(id)
+        .is_some_and(|c| matches!(c.source, ide_core::commands::CommandSource::Extension(_)))
 }
 
 /// One listed command, as a menu shows it.

@@ -61,45 +61,44 @@ pub(super) const NATIVE_VIEWS: &[&str] = &[
 
 /// A tab being dragged: its group and document.
 #[derive(Debug, Clone, Copy)]
-struct TabDrag {
+pub(super) struct TabDrag {
     group: usize,
     doc: TabKey,
 }
 
-/// The tab menu: the same items wherever an open editor is listed (the
-/// tab strip, Open Files).
+/// The tab menu (Phase 3 035): the core registry's tab commands in its
+/// groups (extensions' entries among them), then the native Compare with
+/// Saved. Every entry runs on this tab, not the active one.
 fn tab_menu(
     ui: &mut egui::Ui,
     group: usize,
     doc: TabKey,
     pinned: bool,
-    extra: &[wb_commands::Entry],
+    menu: &[Vec<wb_commands::Entry>],
     actions: &mut Vec<TabAction>,
 ) {
-    if ui.button(if pinned { "Unpin" } else { "Pin" }).clicked() {
-        actions.push(TabAction::Pin(group, doc, !pinned));
-        ui.close();
+    for (i, entries) in menu.iter().enumerate() {
+        if i > 0 {
+            ui.separator();
+        }
+        for e in entries {
+            let label = if e.id == ids::PIN_TAB && pinned {
+                "Unpin Tab"
+            } else {
+                e.label.as_str()
+            };
+            if ui.add_enabled(e.enabled, egui::Button::new(label)).clicked() {
+                actions.push(TabAction::Command(e.id.clone(), group, doc));
+                ui.close();
+            }
+        }
     }
-    if ui.button("Split Right").clicked() {
-        actions.push(TabAction::Split(doc));
-        ui.close();
-    }
-    if let TabKey::Document(id) = doc
-        && ui.button("Compare with Saved").clicked()
-    {
-        actions.push(TabAction::CompareWithSaved(id));
-        ui.close();
-    }
-    if ui.button("Close").clicked() {
-        actions.push(TabAction::Close(group, doc));
-        ui.close();
-    }
-    // What extensions add, after the tab's own entries.
-    if !extra.is_empty() {
+    if let TabKey::Document(id) = doc {
         ui.separator();
-    }
-    if let Some(id) = crate::components::contributed_entries(ui, extra) {
-        actions.push(TabAction::Command(id, doc));
+        if ui.button("Compare with Saved").clicked() {
+            actions.push(TabAction::CompareWithSaved(id));
+            ui.close();
+        }
     }
 }
 
@@ -214,16 +213,16 @@ fn editor_tab(
 }
 
 /// What a tab strip asks for.
-enum TabAction {
+pub(super) enum TabAction {
     Activate(usize, TabKey),
     Close(usize, TabKey),
     Pin(usize, TabKey, bool),
     Split(TabKey),
     Reorder(usize, TabKey, TabKey),
     Move(TabDrag, usize, Option<usize>),
-    /// Run a command an extension adds to the tab menu, on that tab's
-    /// document (NF-022).
-    Command(String, TabKey),
+    /// Run a command of the tab menu on that tab: a built-in one (Phase 3
+    /// 035) or one an extension adds (NF-022).
+    Command(String, usize, TabKey),
     /// Compare the tab's text with the file on disk.
     CompareWithSaved(DocumentId),
 }
@@ -933,7 +932,10 @@ impl AxiomApp {
                         "Only local files are under version control.".into(),
                     )),
                 },
-                ExplorerAction::Command(id, folder) => {
+                ExplorerAction::Command(id, key, folder) if !self.is_extension_command(&id) => {
+                    self.run_on_entry(&id, &key, folder, ui.ctx());
+                }
+                ExplorerAction::Command(id, _, folder) => {
                     let scene = Scene {
                         explorer_file: !folder,
                         explorer_folder: folder,
@@ -991,7 +993,7 @@ impl AxiomApp {
 
     /// A workspace folder's own menu item (multi-root). Grants are
     /// confirmed first; revocations, order and removal apply at once.
-    fn root_action(
+    pub(super) fn root_action(
         &mut self,
         action: ide_workbench::model::roots::RootAction<ide_core::workspace::RootId>,
     ) {
@@ -1045,7 +1047,9 @@ impl AxiomApp {
             &self.status_texts,
         );
         // Running operations (UI-006), first on the left.
-        if let Some(e) = ide_workbench::model::notifications::status_entry(&self.notifications) {
+        if let Some(e) = ide_workbench::model::notifications::status_entry(&self.notifications)
+            && status::visible(&e.id, &self.shell.layout().options)
+        {
             entries.insert(0, e);
         }
         // The run item says why the selection cannot start (worked out on
@@ -1287,9 +1291,10 @@ impl AxiomApp {
     fn tab_strip(&mut self, ui: &mut egui::Ui, group: usize) -> Vec<TabAction> {
         let mut actions = Vec::new();
         let g = self.shell.groups.groups[group].clone();
-        // Extensions' tab menu entries, judged for each tab's document.
+        // The tab menu (the core registry's, extensions' entries among
+        // them), judged for each tab's document.
         let base = self.command_scene();
-        let tab_extras: Vec<Vec<wb_commands::Entry>> = g
+        let tab_extras: Vec<Vec<Vec<wb_commands::Entry>>> = g
             .tabs
             .iter()
             .map(|key| {
@@ -1302,11 +1307,7 @@ impl AxiomApp {
                     selection: doc.is_some_and(|d| !d.selection.is_empty()),
                     ..base
                 };
-                wb_commands::contributed(
-                    self.ide.commands().iter(),
-                    MenuLocation::TabContext,
-                    &scene,
-                )
+                self.registry_entries(MenuLocation::TabContext, &scene)
             })
             .collect();
         let t = style::tokens(ui.ctx());
@@ -1467,7 +1468,7 @@ impl AxiomApp {
             .unwrap_or(groups.active)
     }
 
-    fn tab_action(&mut self, action: TabAction, ctx: &egui::Context) {
+    pub(super) fn tab_action(&mut self, action: TabAction, ctx: &egui::Context) {
         match action {
             TabAction::Activate(group, key) => {
                 self.shell.groups.focus_group(group);
@@ -1486,7 +1487,10 @@ impl AxiomApp {
             }
             TabAction::Pin(group, doc, pinned) => self.shell.groups.pin(group, &doc, pinned),
             TabAction::CompareWithSaved(doc) => self.open_compare(doc),
-            TabAction::Command(id, key) => {
+            TabAction::Command(id, group, key) if !self.is_extension_command(&id) => {
+                self.run_on_tab(&id, group, key, ctx);
+            }
+            TabAction::Command(id, _, key) => {
                 let doc = match key {
                     TabKey::Document(doc) => Some(doc),
                     _ => None,

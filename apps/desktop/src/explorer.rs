@@ -42,9 +42,10 @@ pub enum ExplorerAction {
     History(Key, bool),
     /// A version control ask about an entry (NF-019).
     Vcs(Key, bool, VcsAsk),
-    /// Run a command an extension adds to the Explorer's menu, on a file
-    /// (false) or a folder (true) (NF-022).
-    Command(String, bool),
+    /// Run a command of the core registry's Explorer menu on an entry, a
+    /// file (false) or a folder (true): a built-in one (Phase 3 035) or
+    /// one an extension adds (NF-022).
+    Command(String, Key, bool),
 }
 
 /// What the explorer asks version control about an entry.
@@ -211,11 +212,8 @@ fn row_menu(
         actions.push(ExplorerAction::Inspect(row.key.clone()));
         ui.close();
     }
-    if ui.button("Copy Path").clicked() {
-        actions.push(ExplorerAction::CopyPath(row.key.clone()));
-        ui.close();
-    }
-    // What extensions add, after the Explorer's own entries.
+    // The core registry's Explorer menu (Phase 3 035; extensions' entries
+    // among them), after the Explorer's own entries.
     let scene = commands::Scene {
         workspace: true,
         editor,
@@ -223,16 +221,26 @@ fn row_menu(
         explorer_folder: row.folder,
         ..Default::default()
     };
-    let extra = commands::contributed(
-        ide.commands().iter(),
+    use ide_core::commands::ids;
+    let drawn = [
+        ids::NEW_FILE,
+        ids::NEW_FOLDER,
+        ids::RENAME_FILE,
+        ids::DUPLICATE_FILE,
+        ids::DELETE_FILE,
+        ids::INSPECT_ARTIFACT,
+    ];
+    let groups = commands::registry_entries(
+        ide,
         ide_core::commands::MenuLocation::ExplorerContext,
         &scene,
+        &drawn,
     );
-    if !extra.is_empty() {
+    for entries in &groups {
         ui.separator();
-    }
-    if let Some(id) = crate::components::contributed_entries(ui, &extra) {
-        actions.push(ExplorerAction::Command(id, row.folder));
+        if let Some(id) = crate::components::contributed_entries(ui, entries) {
+            actions.push(ExplorerAction::Command(id, row.key.clone(), row.folder));
+        }
     }
 }
 

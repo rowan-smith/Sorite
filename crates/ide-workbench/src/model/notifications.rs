@@ -574,11 +574,11 @@ pub fn status_entry(centre: &Centre) -> Option<super::status::Entry> {
         .collect::<Vec<_>>()
         .join("\n");
     Some(super::status::Entry {
-        id: "sorite.native.progress".into(),
+        id: "sorite.status.activity".into(),
         side: ide_core::presentation::Side::Left,
         text: plain_line(&text, MAX_TITLE),
         tooltip: format!("{tooltip}\nShow notifications"),
-        command: Some("view.toggleNotifications".into()),
+        command: Some(ide_core::commands::ids::SHOW_ACTIVITY.into()),
         problem: false,
     })
 }
@@ -838,7 +838,7 @@ mod tests {
         c.apply([build.clone()], false);
         let e = status_entry(&c).unwrap();
         assert_eq!(e.text, "Build 25%");
-        assert_eq!(e.command.as_deref(), Some("view.toggleNotifications"));
+        assert_eq!(e.command.as_deref(), Some("view.showActivity"));
         let mut index = item(2, 2, Level::Info);
         index.title = "Index".into();
         index.progress = Some(Progress {

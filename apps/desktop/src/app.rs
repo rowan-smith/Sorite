@@ -160,6 +160,8 @@ enum Dialog {
     VcsOperation(Box<ide_workbench::model::vcs_form::OperationForm>),
     /// New Project (Phase 3 035).
     NewProject(Box<ide_workbench::model::welcome::NewProject>),
+    /// A dialog of the Phase 3 035 frontend commands.
+    Menu(menus_ui::MenuDialog),
     /// What a finished version control operation listed or left.
     VcsResults(Box<ide_workbench::model::vcs::RunResults>),
     /// Version Control Operations…: the operations of the repository
@@ -239,6 +241,9 @@ pub struct AxiomApp {
     documentation_focus_address: bool,
     /// The welcome page (Phase 3 035).
     welcome: ide_workbench::model::welcome::Welcome,
+    /// New windows asked for (tests do not start processes).
+    #[cfg(test)]
+    windows_started: Vec<Option<PathBuf>>,
     /// Dialogs raised by events while another was open (NF-024).
     waiting: ide_workbench::model::dialogs::Waiting<Dialog>,
     /// The Structure tool window (NF-014).
@@ -377,6 +382,8 @@ impl AxiomApp {
             documentation: Default::default(),
             documentation_focus_address: false,
             welcome: Default::default(),
+            #[cfg(test)]
+            windows_started: Vec::new(),
             waiting: Default::default(),
             structure: ide_workbench::model::structure::Structure::new(),
             toasts: Vec::new(),
@@ -935,7 +942,10 @@ impl AxiomApp {
             ctx.request_repaint();
             return;
         }
-        if self.run_http_command(id, ctx) || self.run_documentation_command(id, ctx) {
+        if self.run_http_command(id, ctx)
+            || self.run_documentation_command(id, ctx)
+            || self.run_frontend_command(id, ctx)
+        {
             return;
         }
         let previewed = self.ide.ai().preview().map(|p| p.id);
@@ -3211,6 +3221,11 @@ impl AxiomApp {
                     .new_project_dialog(ctx, modal, form, escape)
                     .map(Dialog::NewProject);
             }
+            Dialog::Menu(d) => {
+                if let Some(d) = self.menu_dialog(ctx, modal, d, escape) {
+                    next = Some(Dialog::Menu(d));
+                }
+            }
             Dialog::VcsResults(results) => {
                 next = self
                     .results_dialog(ctx, modal, results, escape)
@@ -3894,6 +3909,8 @@ mod settings_ui;
 mod tests_ui;
 #[path = "welcome_ui.rs"]
 mod welcome_ui;
+#[path = "menus_ui.rs"]
+mod menus_ui;
 
 #[cfg(test)]
 #[path = "ui_tests.rs"]

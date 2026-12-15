@@ -23,6 +23,8 @@ enum Act {
     Remove(String),
     Locate(String),
     Search(String),
+    /// A recent project's menu entry (the core registry's), on entry `n`.
+    Menu(String, usize),
 }
 
 impl AxiomApp {
@@ -74,9 +76,13 @@ impl AxiomApp {
                     });
                     ui.add_space(s.l);
                 });
+                let menu = self.registry_entries(
+                    ide_core::commands::MenuLocation::RecentProjectContext,
+                    &self.command_scene(),
+                );
                 ui.vertical_centered(|ui| {
                     ui.set_max_width(width);
-                    recent(ui, &self.welcome, &mut self.labels, &mut acts, &c);
+                    recent(ui, &self.welcome, &mut self.labels, &mut acts, &c, &menu);
                 });
             });
         for act in acts {
@@ -105,6 +111,11 @@ impl AxiomApp {
                 }
             }
             Act::Search(q) => self.welcome.search(&self.ide, q),
+            Act::Menu(id, n) => {
+                if let Some(p) = self.welcome.recent.get(n).cloned() {
+                    self.run_on_recent(&id, &p, ctx);
+                }
+            }
         }
         ctx.request_repaint();
     }
@@ -360,6 +371,7 @@ fn recent(
     labels: &mut crate::labels::Labels,
     acts: &mut Vec<Act>,
     c: &style::Colors,
+    menu: &[Vec<ide_workbench::model::commands::Entry>],
 ) {
     ui.horizontal(|ui| {
         ui.strong("Recent Projects");
@@ -384,7 +396,7 @@ fn recent(
             "No recent project matches."
         });
     }
-    for p in &m.recent {
+    for (n, p) in m.recent.iter().enumerate() {
         let title = model::recent_title(p);
         let detail = model::recent_detail(p);
         let available = p.availability == Availability::Available;
@@ -415,6 +427,30 @@ fn recent(
             let color = if available { c.text } else { c.muted };
             let r = labels.show(ui, title, color).interact(egui::Sense::click());
             r.widget_info(|| WidgetInfo::labeled(Role::Button, available, format!("Open {title}")));
+            crate::components::context_menu(ui, &r, |ui| {
+                for (i, entries) in menu.iter().enumerate() {
+                    if i > 0 {
+                        ui.separator();
+                    }
+                    for e in entries {
+                        let label = match e.id.as_str() {
+                            ids::RECENT_PIN if p.entry.pinned => "Unpin",
+                            ids::RECENT_PIN => "Pin",
+                            _ => e.label.as_str(),
+                        };
+                        let enabled = e.enabled
+                            && (available
+                                || !matches!(
+                                    e.id.as_str(),
+                                    ids::RECENT_OPEN | ids::RECENT_OPEN_NEW_WINDOW
+                                ));
+                        if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
+                            acts.push(Act::Menu(e.id.clone(), n));
+                            ui.close();
+                        }
+                    }
+                }
+            });
             if r.on_hover_text(&detail).clicked() && available {
                 acts.push(Act::Open(p.entry.path.clone(), p.entry.kind));
             }

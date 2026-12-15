@@ -3511,6 +3511,8 @@ mod profiler;
 #[path = "http_tests.rs"]
 mod http;
 
+#[path = "menus_tests.rs"]
+mod menus;
 #[path = "welcome_tests.rs"]
 mod welcome;
 
@@ -3546,6 +3548,7 @@ fn views_reach_files_only_through_the_core() {
         "profiler_tests.rs",
         "http_tests.rs",
         "welcome_tests.rs",
+        "menus_tests.rs",
         "dialogs_tests.rs",
         "ui_kit.rs",
     ];

@@ -47,7 +47,7 @@ pub fn entries(ide: &Ide, active: Option<DocumentId>) -> Vec<Entry> {
 pub fn entries_with(ide: &Ide, active: Option<DocumentId>, texts: &Texts) -> Vec<Entry> {
     let mut items: Vec<_> = ide.presentation().status_items().iter().collect();
     items.sort_by(|a, b| (a.side, a.priority, &a.id).cmp(&(b.side, b.priority, &b.id)));
-    let mut entries: Vec<Entry> = items
+    let entries: Vec<Entry> = items
         .into_iter()
         .filter_map(|item| {
             let mut e = match &item.text {
@@ -64,7 +64,6 @@ pub fn entries_with(ide: &Ide, active: Option<DocumentId>, texts: &Texts) -> Vec
             Some(e)
         })
         .collect();
-    entries.extend(file_format(ide, active));
     entries
 }
 
@@ -235,7 +234,11 @@ pub fn title(id: &str) -> Option<&'static str> {
         "sorite.status.language" => "Language",
         "sorite.status.language_service" => "Language Server",
         "sorite.status.generated" => "Generated File",
-        "sorite.status.editing" => "Indentation",
+        "sorite.status.indent" => "Indentation",
+        "sorite.status.encoding" => "File Encoding",
+        "sorite.status.eol" => "Line Endings",
+        "sorite.status.activity" => "Background Activity",
+        "sorite.status.ai" => "AI Assistant",
         "sorite.status.schema" => "Schema",
         "sorite.status.sync" => "Remote Sync",
         _ => return None,
@@ -254,8 +257,8 @@ pub fn shown_entries(
     e
 }
 
-/// Encoding and line endings of the active file (U17), last on the right.
-/// The native shell's own entries until the core registers them.
+/// Encoding and line endings of the active file (U17): the text of the
+/// core's encoding and line ending items.
 pub fn file_format(ide: &Ide, active: Option<DocumentId>) -> Vec<Entry> {
     let Some(doc) = active.and_then(|a| ide.document(a)) else {
         return Vec::new();
@@ -443,10 +446,28 @@ fn built_in(ide: &Ide, active: Option<DocumentId>, id: &str) -> Option<Entry> {
                 ),
             ))
         }
-        "sorite.status.editing" => {
+        // The indentation and the EditorConfig that applies (Phase 3 035
+        // made it its own item, clicked to change the indentation); the
+        // older editing item has nothing else to show.
+        "sorite.status.indent" => {
             doc?;
-            Some(editing_badge(ide, active?))
+            let mut e = editing_badge(ide, active?);
+            e.id = id.into();
+            Some(e)
         }
+        "sorite.status.editing" => None,
+        "sorite.status.encoding" | "sorite.status.eol" => {
+            let [enc, eol] = <[Entry; 2]>::try_from(file_format(ide, active)).ok()?;
+            let mut e = if id == "sorite.status.encoding" { enc } else { eol };
+            e.id = id.into();
+            Some(e)
+        }
+        // The shell's notification centre draws the running operations
+        // under this id (`notifications::status_entry`).
+        "sorite.status.activity" => None,
+        "sorite.status.ai" => ide.ai_enabled().then(|| {
+            entry(id, "AI", "AI assistant: click to open the chat")
+        }),
         "sorite.status.schema" => {
             doc?;
             let s = ide.schema_status(active?)?;
@@ -806,14 +827,18 @@ mod tests {
                 "sorite.status.trust",
                 "sorite.status.sharing",
                 "sorite.status.caret",
+                "sorite.status.indent",
+                "sorite.status.encoding",
+                "sorite.status.eol",
                 "sorite.status.language",
-                "sorite.status.editing",
-                "sorite.native.encoding",
-                "sorite.native.lineEndings",
             ]
         );
-        assert_eq!(e[5].text, "UTF-8");
-        assert_eq!(e[6].text, "LF");
+        assert_eq!(e[4].text, "UTF-8");
+        assert_eq!(e[5].text, "LF");
+        assert_eq!(
+            e[5].command.as_deref(),
+            Some(ide_core::commands::ids::CHANGE_LINE_ENDINGS)
+        );
         let trust = &e[0];
         assert_eq!(trust.text, "Restricted");
         assert_eq!(trust.command.as_deref(), Some("workspace.trust"));
