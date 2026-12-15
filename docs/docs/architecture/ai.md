@@ -150,7 +150,7 @@ stateDiagram-v2
 
 ## Turning AI off
 
-**View → AI Enabled** is the global switch, saved in `settings.toml` as `[ai] enabled`. Turning it off cancels running requests and refuses new ones before any network use.
+**View → AI Enabled** is the global switch, saved in `settings.toml` as `[ai] enabled`. Turning it off cancels running requests and refuses new ones before any network use. Everything else behaves the same: a regression test runs every non-AI command with AI off and on and compares the outcomes.
 
 ## Providers and routing
 
@@ -236,7 +236,7 @@ Both stream formats are normalized into typed events: text, a complete tool call
 
 ### Gemini
 
-Evaluated, not implemented. Google documents an OpenAI-compatible endpoint (`https://generativelanguage.googleapis.com/v1beta/openai/`, Bearer key, streaming and tools), still labelled beta, and does not confirm `include_usage`. It can be tried as an `openai-compatible` provider with `usage = false`; it is not tested here.
+Evaluated, not implemented. Google documents an OpenAI-compatible endpoint (`https://generativelanguage.googleapis.com/v1beta/openai/`, Bearer key, streaming and tools), still labelled beta, and does not confirm `include_usage`. It can be tried as an `openai-compatible` provider with `usage = false` (the key can live in the credential store with `api_key_store = true`); it is not tested here. Re-checked for Phase 3 036 (December 2026): Google still documents the compatible endpoint ([Gemini API: OpenAI compatibility](https://ai.google.dev/gemini-api/docs/openai)); a native `generateContent` adapter stays out of scope until the owner asks for one.
 
 ### Limits
 
