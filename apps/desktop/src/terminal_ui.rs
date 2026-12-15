@@ -239,7 +239,7 @@ pub fn show(
             let bytes: Option<Vec<u8>> = match &event {
                 Event::Text(text) if !screen.composing => Some(text.as_bytes().to_vec()),
                 Event::Paste(text) => {
-                    if let Err(e) = term.paste(text) {
+                    if let Err(e) = term.paste(&crate::clipboard::for_terminal(text)) {
                         error = Some(e.to_string());
                     }
                     None

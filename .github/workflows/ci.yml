@@ -731,9 +731,11 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-deny
-      - name: WebView app (licences, advisories, bans, sources)
+      # NF-025: the native preview host is its own workspace (WebKitGTK,
+      # wry) and gets the same policy.
+      - name: WebView app and preview host (licences, advisories, bans, sources)
         run: |
-          for m in apps/desktop-web/src-tauri apps/desktop-web/session-host; do
+          for m in apps/desktop-web/src-tauri apps/desktop-web/session-host apps/preview-host; do
             cargo deny --manifest-path "$m/Cargo.toml" --config deny.toml check
           done
       - uses: actions/setup-node@v4

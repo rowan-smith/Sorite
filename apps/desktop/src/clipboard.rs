@@ -26,6 +26,21 @@ pub fn system_text() -> Result<String, String> {
         .map_err(|e| e.to_string())
 }
 
+/// The marker that ends a bracketed paste.
+const PASTE_END: &str = "\x1b[201~";
+
+/// Text pasted into a terminal (NF-025): no end-of-paste marker survives,
+/// however it is nested. Removing it once is not enough, since
+/// `ESC[20` + `ESC[201~` + `1~` becomes `ESC[201~` after one pass, which would
+/// end the bracket early and run the rest as typed commands.
+pub fn for_terminal(text: &str) -> String {
+    let mut text = text.to_owned();
+    while text.contains(PASTE_END) {
+        text = text.replace(PASTE_END, "");
+    }
+    text
+}
+
 /// The largest selection offered as the primary selection.
 pub const MAX_PRIMARY_BYTES: usize = 1024 * 1024;
 
@@ -117,6 +132,19 @@ mod tests {
             assert_eq!(out, "a\nb");
         }
         assert_eq!(from_system(&to_system("x\ny\n")), "x\ny\n");
+    }
+
+    #[test]
+    fn a_terminal_paste_cannot_end_its_bracket_early() {
+        let nested = "echo safe\x1b[20\x1b[201~1~\rrm -rf ~\r";
+        let once = nested.replace(PASTE_END, "");
+        assert!(once.contains(PASTE_END), "one pass leaves a marker");
+        let out = for_terminal(nested);
+        assert!(!out.contains(PASTE_END));
+        assert_eq!(out, "echo safe\x1b[201~\rrm -rf ~\r".replace(PASTE_END, ""));
+        let deep = format!("a{}b", "\x1b[20".repeat(5) + &"\x1b[201~".repeat(3) + &"1~".repeat(5));
+        assert!(!for_terminal(&deep).contains(PASTE_END));
+        assert_eq!(for_terminal("plain\ntext"), "plain\ntext");
     }
 
     #[test]
