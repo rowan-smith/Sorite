@@ -1036,7 +1036,14 @@ impl View {
                 .get(&(line, piece))
                 .copied()
                 .unwrap_or(self.piece + self.piece / 2);
-            let b = src.floor_boundary(line, (a + read).min(len));
+            let mut b = src.floor_boundary(line, (a + read).min(len));
+            if b < len && b > a {
+                // Read whole grapheme clusters: the end of a cluster cut in
+                // two (an emoji sequence without its last part) shapes
+                // wider and can move the piece's row breaks.
+                let start = self.grapheme_before(src, Pos::new(line, b));
+                b = b.max(self.grapheme_after(src, start).byte);
+            }
             if b < len {
                 ctx.row_cut = Some(self.piece);
             }
@@ -3003,6 +3010,13 @@ struct Scan {
     /// Inherited): text without one, such as punctuation, digits and
     /// spaces, is shaped in that script (see [`carry_script`]).
     script: Option<char>,
+    /// Characters kept by the bidi algorithm (all but those X9 removes)
+    /// so far, the level of the last of them, and the count when each
+    /// entry of `stack` opened: an embedding that kept none leaves the
+    /// level run around it whole (X10).
+    kept: usize,
+    last_level: u8,
+    opened_at: Vec<usize>,
 }
 
 /// What text after a point depends on in an isolating run sequence: the
@@ -3036,12 +3050,23 @@ struct Seg {
     /// in the segment, and of a number after it.
     unit: Option<char>,
     num: Option<char>,
+    /// The unit is a resolved bracket pair, not a strong character.
+    pair: bool,
 }
 
 const MAX_BRACKETS: usize = 63;
 const STAND_L: char = 'a';
 const STAND_R: char = '\u{05D0}';
 const STAND_AL: char = '\u{0627}';
+/// An overridden neutral: takes the override's direction (X6) and is
+/// neither a bracket nor strong, so it cannot decide an isolate (P2).
+const STAND_ON: char = '!';
+/// Marks a European number whose last strong character runs right to
+/// left (not Arabic): written as that character's stand-in and a digit, so
+/// that the digit stays a European number (W2) wherever the number is
+/// written, even after a bracket pair resolved the other way (N0 comes
+/// after the W rules).
+const EN_AFTER_R: char = '\u{E000}';
 
 impl Seq {
     /// A sequence whose start (sos, X10) runs in this direction: written
@@ -3109,6 +3134,7 @@ impl Seq {
                     top.r = true;
                 }
                 top.unit = Some(s);
+                top.pair = false;
                 top.num = None;
             }
             EN if self.open_start && self.segs.len() == 1 => {
@@ -3136,10 +3162,11 @@ impl Seq {
                 if ltr {
                     top.l = true;
                     top.unit = Some(STAND_L);
+                    top.pair = false;
                     top.num = None;
                 } else {
                     top.r = true;
-                    top.num = Some(if arabic { '\u{0660}' } else { '0' });
+                    top.num = Some(if arabic { '\u{0660}' } else { EN_AFTER_R });
                 }
             }
             ON if !self.overflow => {
@@ -3191,6 +3218,7 @@ impl Seq {
                     };
                     if let Some(rtl) = dir {
                         top.unit = Some(if rtl { STAND_R } else { STAND_L });
+                        top.pair = true;
                         top.num = None;
                         if self.segs.len() == 1 {
                             self.open_start = false;
@@ -3206,24 +3234,85 @@ impl Seq {
     /// `level_rtl` is the direction of the entry's level, for a sequence
     /// that still starts as it opened.
     fn write(&self, out: &mut String, level_rtl: bool) {
+        // The segment written last with a strong stand-in: its stand-ins
+        // are ordered so that the last strong one written is of the class
+        // of the sequence's last strong character, which W2 and W7 look
+        // back to, while N0 and N1 look back to the unit, which may be a
+        // resolved pair instead.
+        let last = self
+            .segs
+            .iter()
+            .enumerate()
+            .rposition(|(i, s)| s.unit.is_some() || (i > 0 && (s.l || s.r)));
+        let last_strong = self.strong.filter(|&s| strong(s).is_some());
         for (i, s) in self.segs.iter().enumerate() {
             if i == 0 && self.open_start {
                 out.push(if level_rtl { STAND_R } else { STAND_L });
-                out.extend(s.num);
+                write_num(out, s.num);
                 continue;
             }
+            let fix = (last == Some(i)).then_some(last_strong).flatten();
             if i > 0 {
                 out.push(s.raw);
+                // The right-to-left stand-in is the last strong character
+                // when that is one (an Arabic letter stays one, W2).
+                let r = match fix {
+                    Some(STAND_AL) => STAND_AL,
+                    _ => STAND_R,
+                };
+                let l_last = fix == Some(STAND_L);
+                if s.r && l_last {
+                    out.push(r);
+                }
                 if s.l {
                     out.push(STAND_L);
                 }
-                if s.r {
-                    out.push(STAND_R);
+                if s.r && !l_last {
+                    out.push(r);
                 }
             }
-            out.extend(s.unit);
-            out.extend(s.num);
+            match (s.unit, fix) {
+                (Some(u), Some(f)) if strong(u) == strong(f) => out.push(f),
+                (Some(u), Some(f)) if s.pair => write_pair(out, u, f, level_rtl),
+                (u, _) => out.extend(u),
+            }
+            write_num(out, s.num);
         }
+    }
+}
+
+/// A bracket pair resolved in the direction of `unit` (N0), after a
+/// last strong character `last` of the other direction, written so that
+/// what follows sees the pair for N1 and `last` for W2 and W7.
+fn write_pair(out: &mut String, unit: char, last: char, level_rtl: bool) {
+    if strong(unit) == Some(true) {
+        // Right to left: a pair enclosing an Arabic number counts as
+        // enclosing a right-to-left character (N0), and a number before
+        // it makes the context before it right to left too (N0 c), at
+        // either level; neither is a strong character.
+        out.push(last);
+        out.push_str("\u{0660}(\u{0660})");
+    } else if !level_rtl {
+        // Left to right, at a left-to-right level: a pair enclosing a
+        // character of the level's direction resolves so (N0 b), with
+        // `last` after it inside.
+        out.extend(['(', STAND_L, last, ')']);
+    } else {
+        // A pair resolves left to right at a right-to-left level only
+        // after and around left-to-right text, so the last strong
+        // character is left to right too (handled by the caller).
+        out.push(unit);
+    }
+}
+
+fn write_num(out: &mut String, num: Option<char>) {
+    match num {
+        Some(EN_AFTER_R) => {
+            out.push(STAND_R);
+            out.push('0');
+        }
+        Some(c) => out.push(c),
+        None => {}
     }
 }
 
@@ -3261,6 +3350,7 @@ impl Scan {
             && self.overflow_embeddings == 0
         {
             self.stack.push(c);
+            self.opened_at.push(self.kept);
             self.seqs.resize(self.stack.len() + 1, Seq::default());
             self.seqs[self.stack.len()] = Seq::opened(next % 2 == 1);
             true
@@ -3271,6 +3361,7 @@ impl Scan {
 
     fn pop_to(&mut self, len: usize) {
         self.stack.truncate(len);
+        self.opened_at.truncate(len);
         self.seqs.truncate(len + 1);
     }
 
@@ -3286,16 +3377,23 @@ impl Scan {
                 } else if self.overflow_embeddings > 0 {
                     self.overflow_embeddings -= 1;
                 } else if self.stack.last().is_some_and(|&t| !is_isolate(t)) {
-                    let popped = self.level();
+                    let kept = self.opened_at.last().is_some_and(|&at| at < self.kept);
                     self.pop_to(self.stack.len() - 1);
-                    // Text after the embedding starts a new level run, and
-                    // its start takes the higher level's direction (X10).
-                    let n = self.stack.len();
-                    self.seqs.resize(n + 1, Seq::default());
-                    self.seqs[n] = Seq::starting(popped % 2 == 1);
+                    // Text after an embedding that kept characters starts a
+                    // new level run, and its start takes the direction of
+                    // the higher of its level and the level of the last
+                    // character before it (X10). An empty embedding
+                    // leaves the run as it was.
+                    if kept {
+                        let n = self.stack.len();
+                        let level = self.last_level.max(self.level());
+                        self.seqs.resize(n + 1, Seq::default());
+                        self.seqs[n] = Seq::starting(level % 2 == 1);
+                    }
                 }
             }
             LRI | RLI | FSI => {
+                self.keep();
                 // Under an override an isolate's initiator and its U+2069
                 // take the override's direction (X5a to X5c, X6a).
                 self.overridden(c);
@@ -3310,6 +3408,7 @@ impl Scan {
                     self.overflow_embeddings = 0;
                     self.pop_to(i);
                 }
+                self.keep();
                 self.overridden(c);
             }
             _ => {
@@ -3317,6 +3416,11 @@ impl Scan {
                 // override (X2 to X5c).
                 use unicode_bidi::BidiClass as B;
                 let original = class_of(c);
+                let removed = original == B::BN
+                    || (c.is_ascii_control() && unicode_bidi::bidi_class(c) == B::BN);
+                if !removed {
+                    self.keep();
+                }
                 if matches!(original, B::L | B::R | B::AL) {
                     self.decide(original != B::L);
                 }
@@ -3337,6 +3441,12 @@ impl Scan {
                 self.seqs[n].char(c, class, rtl_level);
             }
         }
+    }
+
+    /// Counts a character the bidi algorithm keeps, at the current level.
+    fn keep(&mut self) {
+        self.kept += 1;
+        self.last_level = self.level();
     }
 
     fn overridden(&mut self, c: char) {
@@ -3457,8 +3567,9 @@ fn suffix(src: &dyn Source, line: usize, at: usize, scan: &Scan) -> String {
     let to = src.floor_boundary(line, (at + FSI_LOOKAHEAD).min(len));
     let mut out = String::new();
     let mut state = scan.clone();
-    // Classes written since the last control or bracket: L, R, number.
-    let mut seen = [false; 3];
+    // Classes written since the last control or bracket: L, R, number,
+    // overridden neutral.
+    let mut seen = [false; 4];
     let mut count = 0;
     src.scan(line, at..to, &mut |_, text| {
         for c in text.chars() {
@@ -3467,14 +3578,23 @@ fn suffix(src: &dyn Source, line: usize, at: usize, scan: &Scan) -> String {
                     .bidi_matched_opening_bracket(c)
                     .is_some();
             state.step(c);
+            // Under an override every character but a control takes the
+            // override's direction (X6), white space and symbols too, so
+            // a neutral still belongs to the override's run; boundary
+            // neutrals (joiners) are removed instead (X9). Strong and
+            // number characters keep their own class: an isolate's
+            // direction is found from the original classes (P2).
+            let neutral = unicode_bidi::bidi_class(c) != unicode_bidi::BidiClass::BN
+                && matches!(state.stack.last(), Some(&LRO) | Some(&RLO));
             if bracket || matches!(c, LRE | RLE | PDF | LRO | RLO | LRI | RLI | FSI | PDI) {
                 out.push(c);
                 count += 1;
-                seen = [false; 3];
-            } else if let Some(s) = stand_in(c) {
+                seen = [false; 4];
+            } else if let Some(s) = stand_in(c).or(neutral.then_some(STAND_ON)) {
                 let k = match s {
                     STAND_L => 0,
                     '0' | '\u{0660}' => 2,
+                    STAND_ON => 3,
                     _ => 1,
                 };
                 if !seen[k] {

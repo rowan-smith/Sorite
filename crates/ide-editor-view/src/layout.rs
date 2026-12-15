@@ -76,6 +76,16 @@ impl Default for Colors {
     }
 }
 
+/// Zero-width space: a break opportunity the bidi algorithm ignores.
+const GAP: char = '\u{200B}';
+
+/// White space that hangs at the end of a row (UAX #14 class SP and the
+/// other spaces that are not glue), and tabs (shown as spaces).
+fn hangs(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\u{1680}' | '\u{205F}' | '\u{3000}')
+        || ('\u{2000}'..='\u{200A}').contains(&c) && c != '\u{2007}'
+}
+
 /// Display text that is not document text.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Ins {
@@ -688,6 +698,26 @@ impl Shared {
             .peekable();
         let tab = self.style.tab_width.max(1);
         let mut col = ctx.col % tab;
+        // With soft wrap and text after the piece, a zero-width space
+        // where the piece's own text ends: the text after the piece
+        // (stand-ins of their class, wider or narrower than what they
+        // stand for, and without the breaks of what they stand for) can
+        // then move to a row of its own instead of making the piece's last
+        // row end earlier than the unbroken line does. It is a boundary
+        // neutral, which the bidi algorithm ignores (X9). The row it ends
+        // is never kept. White space that ends the piece stays after it:
+        // a break after a zero-width space comes after the spaces that
+        // follow it (UAX #14, LB8), and they stay last on their row, where
+        // they hang as in the unbroken line.
+        let gap_at = (wrap.is_some() && !ctx.after.is_empty()).then(|| {
+            doc.len()
+                - doc
+                    .chars()
+                    .rev()
+                    .take_while(|&c| hangs(c))
+                    .map(char::len_utf8)
+                    .sum::<usize>()
+        });
         let mut at = 0;
         loop {
             while let Some(i) = inlays.next_if(|i| i.at - base == at) {
@@ -707,6 +737,15 @@ impl Shared {
                     text.push_str(&i.text);
                     col += i.text.chars().count();
                 }
+            }
+            if gap_at == Some(at) {
+                ins.push(Ins {
+                    at,
+                    len: GAP.len_utf8(),
+                    caret_before: true,
+                    pad: false,
+                });
+                text.push(GAP);
             }
             let Some(c) = doc[at..].chars().next() else {
                 break;
@@ -732,20 +771,12 @@ impl Shared {
         }
         let own_end = text.len();
         if !ctx.after.is_empty() {
-            // With soft wrap, a zero-width space first: the text after the
-            // piece (stand-ins of their class, wider or narrower than what
-            // they stand for) can then move to a row of its own instead of
-            // making the piece's last row end earlier than the unbroken
-            // line does. It is a boundary neutral, which the bidi
-            // algorithm ignores (X9). The row it ends is never kept.
-            let gap = if wrap.is_some() { "\u{200B}" } else { "" };
             ins.push(Ins {
                 at: doc.len(),
-                len: gap.len() + ctx.after.len(),
+                len: ctx.after.len(),
                 caret_before: true,
                 pad: false,
             });
-            text.push_str(gap);
             text.extend(ctx.after.chars().map(|c| if c == '\t' { ' ' } else { c }));
         }
         let mut laid = Laid {

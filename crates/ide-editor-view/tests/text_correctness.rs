@@ -303,12 +303,48 @@ fn text_without_a_script_keeps_the_script_before_the_border() {
     check_carets(text, 23, None);
 }
 
-/// The generated lines that still differed at checkpoint C (NF-026), kept
+/// Checkpoint C: an embedding that keeps no character (U+202B then
+/// U+202C at once) leaves the level run around it whole (X10): text after
+/// it still sees the strong character before it. Minimised from generated
+/// seed 1999 (wrapped).
+#[test]
+fn an_empty_embedding_does_not_restart_its_level_run() {
+    let text = ".14بالعالمe ΕλληνικάΕλληνικά ) 12 (ไทย world 👨👩 \u{2069}\u{2069} ]بالعالم\u{2068}hello)👍🏽שלום...हिन\u{94d}दी\u{202b}\u{202c}\u{2068} \u{200d}\u{2067} 12سلامعليكم 日本語 日本語) עוllo3.14 ไทย 한국어!= हिन\u{94d}दी\u{2069} 12 \u{2069} \u{202b}fn\u{2068}👨\u{200d}👩\u{200d}👧 ह";
+    // Glyphs only: the unbroken line itself shows the caret between the
+    // Hebrew and the Latin text (byte 214) at the end of the row above
+    // (an open caret question in the ledger, not a layout difference).
+    check(text, 146, Some(590.0)).unwrap();
+}
+
+/// Checkpoint C: a resolved bracket pair is the context of the neutral
+/// characters after it (N1), but a number after it still looks back to
+/// the last strong character (W7); the prefix keeps both. Minimised from
+/// generated seed 1305 (wrapped).
+#[test]
+fn a_number_after_a_bracket_pair_sees_the_strong_character_before_it() {
+    let text = "(שלו\u{202c} ไทย 日本語\u{2067}한국어 سلامعليكم \u{202b} ไทย \u{2067}سعلn \u{202b} => ...\u{2069} 12)(日本語\u{200d} 한국어 \u{202d} 👍🏽3.1]worldעולם\u{2067}e\u{301} بالعالم \u{2069} \u{2069}\u{202c}한국어 )\u{2067}עולם orld\u{202b} world\u{2068} 3.14 \u{2068} مرحبا שלום \u{2069}...\u{200d}بالعالمΕλληνικά\u{2069} 한국어3.14Ελληνικά )👨\u{200d}👩\u{200d}👧 !=(Ελληνικάe\u{301}12 ) fn \u{2069} 12 \u{202d}👍🏽 بالعالمहिन\u{94d}שלום \u{200d} \u{202b}!= עולם \u{202c} بالعالم ) 👍🏽hello ΕλληνικάΕλληνικά !=שלום!= 3.14 (हिन\u{94d}दी 👍🏽 ";
+    check(text, 284, Some(775.0)).unwrap();
+    check_carets(text, 284, Some(775.0));
+}
+
+/// Checkpoint C: a piece that ends in white space before a closing
+/// bracket keeps a break before the text after it (the zero-width space
+/// goes before the white space, which still hangs). Minimised from
+/// generated seed 1305 (wrapped).
+#[test]
+fn a_piece_ending_in_spaces_lets_the_text_after_it_move_on() {
+    let text = "n  => ... 12)(日本語 한국어 \u{202d} 🏽.14wor 🏽(سلامعليكم ไทย  ->سلامعليكم שלוםΕλληνικά ->hello👧->مرحبا שלוםworld\u{202b} world3.14  مرحبا שלום \u{2069}...\u{200d}بالعالمΕλληνικά\u{2069} 어3.14λληνικά )👨\u{200d}👩\u{200d}👧 !=(Ελληνικάe\u{301}12 ) fn \u{2069} مहिन\u{94d}κά\u{2067}ם (\u{200d} w ]h\u{2067}어(םd\u{2067}م[ם)w";
+    check(text, 100, Some(775.0)).unwrap();
+    check_carets(text, 100, Some(775.0));
+}
+
+/// The generated lines that still differed at checkpoint C (NF-026), and
+/// those that broke on the way to fixing them, kept
 /// for good whatever `SORITE_TEXT_SEEDS` says.
 #[test]
 fn the_seeds_open_at_checkpoint_c_stay_fixed() {
     let mut failed = Vec::new();
-    for seed in [660u64, 1046] {
+    for seed in [660u64, 1046, 1523] {
         let mut g = Gen(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let n = 900 + g.below(1500);
         let text = g.text(n, seed % 3 == 0);
@@ -317,7 +353,9 @@ fn the_seeds_open_at_checkpoint_c_stay_fixed() {
             failed.push(format!("{seed} (no wrap): {e}"));
         }
     }
-    for seed in [414u64, 810] {
+    for seed in [
+        52u64, 414, 445, 449, 810, 856, 1031, 1069, 1263, 1305, 1800, 1850, 1880, 1969, 1999,
+    ] {
         let mut g = Gen(seed.wrapping_mul(0xD1B5_4A32_D192_ED03));
         let n = 900 + g.below(1500);
         let text = g.text(n, false);
