@@ -193,13 +193,15 @@ inline = "ollama/small"
 |---|---|---|---|
 | `openai` | Chat Completions streaming | `Authorization: Bearer` (key required) | Sends `max_completion_tokens` and, with `usage = true`, `stream_options.include_usage` |
 | `anthropic` | Messages streaming | `x-api-key` plus `anthropic-version` | `max_tokens` required; no sampling parameters (version 2026-10-21 rejects them) |
-| `openai-compatible` (default) | Chat Completions streaming | Bearer, if `api_key_env` is set | Any compatible server; sends `max_tokens` |
+| `openai-compatible` (default) | Chat Completions streaming | Bearer, if `api_key_env` or `api_key_store` is set | Any compatible server; sends `max_tokens` |
 | `local` | Chat Completions streaming | none needed | Ollama, LM Studio; the URL must be loopback |
 
 - Model names come only from configuration. Nothing is assumed from a name: capabilities (`tools`, `structured_output`, `usage`, `context_tokens`, `max_output_tokens`) are configured per model, and a request that needs one the model lacks is refused before sending. The `agent` route requires `tools`.
 - A purpose without a route is unavailable. There is no fallback to another provider or model, also when a model is missing or rate limited.
 - Clients are created on first use. Changing providers or routes makes an open preview stale, so it must be prepared again.
 - AI settings are global only. A workspace cannot configure or enable AI for itself.
+- **Keys in the credential store (036).** Instead of `api_key_env`, a provider can say `api_key_store = true`; its key is then kept in the operating system's credential store ([Credentials](./credentials.md)) under `ai/<provider id>`, set with `Ide::set_ai_key` and listed (names only) by `Ide::ai_key_names`. Setting both is an error. The key never appears in a file, the settings or the status. A changed key rebuilds the AI clients, so the next request uses it; a removed key stops requests with a reason that says where to set it.
+- **Model picker (036).** `Ide::ai_models` lists every configured model with the purposes routed to it and whether its key is saved; `Ide::set_ai_route` routes a purpose to a configured model after the registry's own checks (the `agent` route needs `tools`), saves the route in the global settings and rebuilds the clients. Models that are not configured are never offered.
 
 ### Endpoint rules
 

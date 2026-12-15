@@ -298,6 +298,16 @@ impl AiSession {
         self.version = self.version.wrapping_add(1);
     }
 
+    /// The model providers registered for this session.
+    pub fn interop_model_providers(&self) -> ide_ai::providers::ModelProviders {
+        self.interop.model_providers.clone()
+    }
+
+    /// The service exists (AI was used this session).
+    pub fn has_service(&self) -> bool {
+        self.service.is_some()
+    }
+
     pub fn service(&self) -> Option<&AiService> {
         self.service.as_ref()
     }
@@ -318,10 +328,17 @@ impl AiSession {
             };
             let config = settings.to_config().map_err(|e| e.to_string())?;
             let providers = self.interop.model_providers.clone();
+            // Keys come from the environment or, for `api_key_store`,
+            // from the credential service's view of `ai/…` (never a file).
+            let stored = ide.credentials.shared();
+            let lookup = move |key: &str| match key.strip_prefix(ide_ai::CREDENTIAL_PREFIX) {
+                Some(account) => stored.get(account),
+                None => ide_ai::process_env(key),
+            };
             let registry = AiRegistry::with_providers(
                 config,
                 factory_for(providers.clone()),
-                Arc::new(ide_ai::process_env),
+                Arc::new(lookup),
                 providers,
             )
             .map_err(|e| e.to_string())?;

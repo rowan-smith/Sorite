@@ -16,7 +16,7 @@ base_url = "http://localhost:11434/v1"
 model = "qwen2.5-coder"
 ```
 
-For hosted providers, several models and a route per purpose (chat, inline, edit, agent), see [providers and routing](../architecture/ai.md#providers-and-routing). API keys are read from an environment variable you name (`api_key_env`), never from a file. A folder you open cannot configure or enable AI.
+For hosted providers, several models and a route per purpose (chat, inline, edit, agent), see [providers and routing](../architecture/ai.md#providers-and-routing). API keys are read from an environment variable you name (`api_key_env`), or kept in your operating system's credential store (`api_key_store = true`), never in a file. A folder you open cannot configure or enable AI.
 
 ## What you can do
 

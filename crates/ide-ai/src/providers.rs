@@ -268,7 +268,7 @@ impl ModelProviderEntry for BuiltIn {
             }
             ProviderKind::OpenAi | ProviderKind::Anthropic if provider.secret.is_none() => {
                 return Err(AiError::NotConfigured(format!(
-                    "provider `{}` ({}) needs api_key_env",
+                    "provider `{}` ({}) needs api_key_env or api_key_store",
                     provider.id,
                     self.0.label()
                 )));

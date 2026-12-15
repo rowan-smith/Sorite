@@ -144,12 +144,20 @@ impl fmt::Display for Secret {
     }
 }
 
-/// Where a key comes from. Only environment variables for now; keychain
-/// storage is part of the provider work in task 017.
+/// Where a key comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SecretSource {
+    /// An environment variable.
     Env(String),
+    /// The host's credential store (the operating system's store), by
+    /// account name (`ai/<provider>`). The lookup is asked for
+    /// `credential:<account>`; an environment variable name never contains
+    /// `:`, so the two cannot be confused.
+    Store(String),
 }
+
+/// The lookup key prefix of a [`SecretSource::Store`] account.
+pub const CREDENTIAL_PREFIX: &str = "credential:";
 
 impl SecretSource {
     /// Read the secret through `lookup` (the process environment in
@@ -171,6 +179,14 @@ impl SecretSource {
                         AiError::NotConfigured(format!("environment variable `{name}` is not set"))
                     })
             }
+            SecretSource::Store(account) => lookup(&format!("{CREDENTIAL_PREFIX}{account}"))
+                .filter(|v| !v.is_empty())
+                .map(Secret::new)
+                .ok_or_else(|| {
+                    AiError::NotConfigured(format!(
+                        "no key is saved for `{account}` in the credential store (or it is still loading); set it in the AI settings"
+                    ))
+                }),
         }
     }
 }
@@ -243,5 +259,25 @@ mod tests {
                 .is_err()
         );
         assert!(SecretSource::Env("A B".into()).resolve(&lookup).is_err());
+        // A stored key is asked for by its prefixed account, never as an
+        // environment variable.
+        let store = |name: &str| (name == "credential:ai/local").then(|| "s3cret".to_owned());
+        assert_eq!(
+            SecretSource::Store("ai/local".into())
+                .resolve(&store)
+                .unwrap()
+                .expose(),
+            "s3cret"
+        );
+        assert!(
+            SecretSource::Store("ai/other".into())
+                .resolve(&store)
+                .is_err()
+        );
+        assert!(
+            SecretSource::Env("ai/local".into())
+                .resolve(&store)
+                .is_err()
+        );
     }
 }

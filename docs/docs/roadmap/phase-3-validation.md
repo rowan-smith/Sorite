@@ -2824,3 +2824,10 @@ In progress.
 - Run configuration secrets moved to the service (`run/<name>`); `run-secrets.toml` is migrated once and deleted when every value is stored.
 - **E-01 retired:** `crates/ide-private-file` deleted; register and `unsafe-exceptions.toml` say Retired.
 - Tests: `credentials` unit tests (5: stalled store and deadline, late answer, refusal undone, profiles apart, unavailable refusal and no values printed, Unix fallback private and links refused); `run_configs` (15, including migration); `run_configs_providers` (10); `foundations` (no thread until needed); `ide-credentials` `system_store` (real store; Windows and macOS required, Linux without a Secret Service reports environment unavailable, as here: no session bus).
+
+### AI keys and model picker {#036-ai-keys}
+
+- `SecretSource::Store` in `ide-ai`; `api_key_store = true` on a provider (or the short form) keeps its key in the credential service under `ai/<provider>`. `Ide::set_ai_key`, `Ide::ai_key_names`; the AI registry reads keys through a view of `ai/…` values only. Changing or removing a key rebuilds the clients.
+- `Ide::ai_models` and `Ide::set_ai_route`: configured models only, the registry's checks before saving, no fallback.
+- Tests `ai_credentials` (2, loopback fixture): no key means nothing is sent and the reason names the store; the stored key reaches the `Authorization` header; a changed key is used by the next request; no file in the configuration folder and no status carries the key; a removed key stops requests; the picker refuses unconfigured models, unknown purposes and an agent route to a model without tools, and its routes survive a restart.
+
