@@ -491,14 +491,19 @@ pub fn row_status(p: &ProjectTests, i: usize) -> String {
 
 /// A project's name for people: its folder, then its language.
 pub fn project_name(p: &TestProject) -> String {
-    let folder = p
-        .root
+    folder_label(&p.id, &p.root, &p.language)
+}
+
+/// A project's folder name and language ("app (rust)"); its id where the
+/// root has no name.
+pub fn folder_label(id: &str, root: &std::path::Path, language: &str) -> String {
+    let folder = root
         .file_name()
-        .map_or_else(|| p.id.clone(), |f| f.to_string_lossy().into_owned());
-    if p.language.is_empty() {
+        .map_or_else(|| id.to_owned(), |f| f.to_string_lossy().into_owned());
+    if language.is_empty() {
         folder
     } else {
-        format!("{folder} ({})", p.language)
+        format!("{folder} ({language})")
     }
 }
 

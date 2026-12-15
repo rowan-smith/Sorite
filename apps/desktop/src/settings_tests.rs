@@ -275,7 +275,9 @@ fn the_languages_page_lists_file_associations() {
     h.get_by_label("Open Settings File").click();
     // Opening the file goes through the core, which takes longer on a
     // loaded runner than a fixed number of frames.
-    wait_until(&mut h, "the dialog to make way for the file", |app| !is_open(app));
+    wait_until(&mut h, "the dialog to make way for the file", |app| {
+        !is_open(app)
+    });
 }
 
 /// Settings appear in Search Everywhere and open the dialog on their page.

@@ -11,6 +11,7 @@ use ide_core::languages::packages::PackageRequest;
 use ide_core::package_ops::PackageRunState;
 use ide_workbench::model::dependencies_view::{self as model, DependenciesView, Row};
 use ide_workbench::model::icons::Icon;
+use ide_workbench::model::tests_view;
 
 use super::AxiomApp;
 use crate::components::{self, ToolItem, TreeKey, paint_texts, row_height};
@@ -127,11 +128,19 @@ fn show(
     let current = m.current();
     ui.horizontal_wrapped(|ui| {
         let chosen = m.project.clone().unwrap_or_default();
+        let name = |p: &ide_core::dependencies::DependencyProject| {
+            tests_view::folder_label(&p.id, &p.root, &p.language)
+        };
+        let shown = m
+            .projects
+            .iter()
+            .find(|p| p.id == chosen)
+            .map_or_else(|| chosen.clone(), name);
         egui::ComboBox::from_id_salt("dependencies-project")
-            .selected_text(&chosen)
+            .selected_text(shown)
             .show_ui(ui, |ui| {
                 for p in &m.projects {
-                    if ui.selectable_label(p.id == chosen, &p.id).clicked() {
+                    if ui.selectable_label(p.id == chosen, name(p)).clicked() {
                         acts.push(Act::Project(p.id.clone()));
                     }
                 }

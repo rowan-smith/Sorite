@@ -8,12 +8,10 @@ use super::kit::{Workspace, assert_every_control_named, frames, wait_until};
 
 #[test]
 fn the_profiler_window_shows_an_imported_capture() {
-    let ws = Workspace::new()
-        .file("src/main.rs", "fn main() {}\n")
-        .file(
-            "capture.folded",
-            "main;parse;lex 30\nmain;parse 10\nmain;render 60\n",
-        );
+    let ws = Workspace::new().file("src/main.rs", "fn main() {}\n").file(
+        "capture.folded",
+        "main;parse;lex 30\nmain;parse 10\nmain;render 60\n",
+    );
     let mut h = ws.open();
     wait_until(&mut h, "the folder to open", |app| {
         app.ide.workspace().is_some()

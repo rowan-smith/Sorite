@@ -175,12 +175,29 @@ fn hotspots(ui: &mut egui::Ui, m: &ProfilerView, labels: &mut Labels, acts: &mut
     let total = s.profile.total();
     let h = row_height(ui);
     let share_width = t.sizes.field_narrow / 2.0;
-    ui.horizontal(|ui| {
-        ui.strong("Function");
-        ui.add_space(ui.available_width() - 2.0 * share_width);
-        ui.allocate_ui(egui::vec2(share_width, h), |ui| ui.strong("Self"));
-        ui.allocate_ui(egui::vec2(share_width, h), |ui| ui.strong("Total"));
-    });
+    // The header's columns start where the rows' figures do.
+    let (head, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), h), Sense::hover());
+    for (i, title) in ["Function", "Self", "Total"].into_iter().enumerate() {
+        let left = match i {
+            0 => head.left(),
+            _ => head.right() - (3 - i) as f32 * share_width,
+        };
+        let right = if i == 0 {
+            head.right() - 2.0 * share_width
+        } else {
+            left + share_width
+        };
+        let cell = egui::Rect::from_min_max(
+            egui::pos2(left, head.top()),
+            egui::pos2(right, head.bottom()),
+        );
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(cell)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            |ui| ui.strong(title),
+        );
+    }
     egui::ScrollArea::vertical()
         .id_salt("profiler-hotspots")
         .auto_shrink([false, false])
