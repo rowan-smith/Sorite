@@ -465,7 +465,13 @@ pub(crate) struct RecentProjectsState {
     store: RecentStore,
     entries: Vec<RecentEntry>,
     problem: Option<String>,
+    /// File-manager openers still running ([`Ide::reveal_in_os`]).
+    openers: Vec<ide_process::ProcessHandle>,
+    supervisor: ide_process::Supervisor,
 }
+
+/// File-manager openers that may run at once.
+const MAX_OPENERS: usize = 4;
 
 impl RecentProjectsState {
     pub(crate) fn new(config: &crate::config::ConfigPaths) -> Self {
@@ -478,6 +484,8 @@ impl RecentProjectsState {
             store,
             entries: loaded.entries,
             problem: loaded.problem,
+            openers: Vec::new(),
+            supervisor: ide_process::Supervisor::new(),
         }
     }
 }
@@ -486,7 +494,117 @@ impl Subsystem for RecentProjectsState {
     fn poll(&mut self, _cx: &mut Cx<'_>) {}
 }
 
+/// The program and arguments that show `path` in the system file manager.
+fn reveal_command(path: &Path) -> Result<(PathBuf, Vec<std::ffi::OsString>), String> {
+    #[cfg(target_os = "macos")]
+    {
+        Ok((
+            PathBuf::from("/usr/bin/open"),
+            vec!["-R".into(), path.as_os_str().to_owned()],
+        ))
+    }
+    #[cfg(windows)]
+    {
+        let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+        let mut select = std::ffi::OsString::from("/select,");
+        select.push(path.as_os_str());
+        Ok((PathBuf::from(root).join("explorer.exe"), vec![select]))
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        let find = |name: &str| {
+            std::env::var_os("PATH").and_then(|paths| {
+                std::env::split_paths(&paths)
+                    .map(|d| d.join(name))
+                    .find(|p| p.is_file())
+            })
+        };
+        // The file manager interface selects the item; the file manager
+        // starts by bus activation, not as our child.
+        if let Some(send) = find("dbus-send") {
+            use std::os::unix::ffi::OsStrExt as _;
+            let mut uri = String::from("file://");
+            for &b in path.as_os_str().as_bytes() {
+                if b.is_ascii_alphanumeric() || b"/-._~".contains(&b) {
+                    uri.push(char::from(b));
+                } else {
+                    uri.push_str(&format!("%{b:02X}"));
+                }
+            }
+            return Ok((
+                send,
+                vec![
+                    "--session".into(),
+                    "--dest=org.freedesktop.FileManager1".into(),
+                    "--type=method_call".into(),
+                    "/org/freedesktop/FileManager1".into(),
+                    "org.freedesktop.FileManager1.ShowItems".into(),
+                    format!("array:string:{uri}").into(),
+                    "string:".into(),
+                ],
+            ));
+        }
+        let open = find("xdg-open")
+            .ok_or("no file manager opener (dbus-send or xdg-open) is installed")?;
+        let folder = if path.is_dir() {
+            path
+        } else {
+            path.parent().unwrap_or(path)
+        };
+        Ok((open, vec![folder.as_os_str().to_owned()]))
+    }
+}
+
 impl Ide {
+    /// Show a file or folder in the system file manager (macOS Finder,
+    /// Windows Explorer, the desktop's file manager on Linux). The opener
+    /// runs supervised, without a shell or console window, with a short
+    /// deadline; nothing in the item is opened or run.
+    pub fn reveal_in_os(&mut self, path: &Path) -> Result<(), String> {
+        let path =
+            crate::workspace::canonicalize(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let state = &mut self.recent;
+        state.openers.retain(|h| !h.is_finished());
+        if state.openers.len() >= MAX_OPENERS {
+            return Err("the file manager is not answering; try again shortly".into());
+        }
+        let (program, args) = reveal_command(&path)?;
+        let cwd = path.parent().unwrap_or(&path).to_path_buf();
+        let mut spec = ide_process::ProcessSpec::new(
+            program,
+            cwd,
+            ide_process::Owner {
+                workspace: PathBuf::new(),
+                provider: "recent:reveal".into(),
+                operation: 0,
+            },
+        );
+        spec.args = args;
+        // What a desktop opener needs to reach the session (some of these
+        // names look like secrets to the minimal policy, so they are set
+        // explicitly; none carries one).
+        for name in [
+            "DBUS_SESSION_BUS_ADDRESS",
+            "DISPLAY",
+            "WAYLAND_DISPLAY",
+            "XDG_RUNTIME_DIR",
+            "XDG_CURRENT_DESKTOP",
+            "XDG_DATA_DIRS",
+            "XDG_CONFIG_DIRS",
+        ] {
+            if let Some(value) = std::env::var_os(name) {
+                spec.env.push((name.into(), value));
+            }
+        }
+        spec.deadline = Some(Duration::from_secs(10));
+        let handle = state
+            .supervisor
+            .spawn(spec, None)
+            .map_err(|e| format!("could not open the file manager: {e}"))?;
+        state.openers.push(handle);
+        Ok(())
+    }
+
     fn recent_change(
         &mut self,
         apply: impl FnOnce(&mut Vec<RecentEntry>) -> Result<(), String>,

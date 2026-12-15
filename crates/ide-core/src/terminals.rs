@@ -47,13 +47,14 @@ impl TerminalState {
         &mut self,
         cx: &mut Cx<'_>,
         root: std::path::PathBuf,
+        cwd: &std::path::Path,
         rows: u16,
         cols: u16,
     ) -> Result<TerminalId, String> {
         if self.open.len() >= MAX_TERMINALS {
             return Err(format!("at most {MAX_TERMINALS} terminals can be open"));
         }
-        let mut spec = TerminalSpec::shell(&root);
+        let mut spec = TerminalSpec::shell(cwd);
         spec.rows = rows;
         spec.cols = cols;
         let terminal =
@@ -208,7 +209,37 @@ impl Ide {
         let authorization = self.authorize_scope(Permission::WorkspaceExecution, &root)?;
         let parts = self.parts(std::time::Instant::now());
         let (mut cx, terminals) = (parts.cx, parts.terminals);
-        terminals.open(&mut cx, authorization.root, rows, cols)
+        let cwd = authorization.root.clone();
+        terminals.open(&mut cx, authorization.root, &cwd, rows, cols)
+    }
+
+    /// Open a terminal whose working folder is `folder`, inside an open
+    /// root. A shell can reach every folder of its root, so it needs that
+    /// root's execution trust exactly as [`Ide::open_terminal_in`] does;
+    /// the terminal belongs to the root.
+    pub fn open_terminal_at(
+        &mut self,
+        folder: &std::path::Path,
+        rows: u16,
+        cols: u16,
+    ) -> Result<TerminalId, String> {
+        let folder = crate::workspace::canonicalize(folder)
+            .map_err(|e| format!("{}: {e}", folder.display()))?;
+        if !folder.is_dir() {
+            return Err(format!("{} is not a folder", folder.display()));
+        }
+        let root = self
+            .roots()
+            .iter()
+            .filter(|r| folder.starts_with(r.root()))
+            .max_by_key(|r| r.root().as_os_str().len())
+            .map(|r| r.root().to_path_buf())
+            .ok_or("the folder is not inside an open folder")?;
+        self.target_ready(&root).map_err(|e| e.to_string())?;
+        let authorization = self.authorize_scope(Permission::WorkspaceExecution, &root)?;
+        let parts = self.parts(std::time::Instant::now());
+        let (mut cx, terminals) = (parts.cx, parts.terminals);
+        terminals.open(&mut cx, authorization.root, &folder, rows, cols)
     }
 
     /// Open terminals: id and display name.
