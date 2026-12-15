@@ -339,6 +339,18 @@ fn a_piece_ending_in_spaces_lets_the_text_after_it_move_on() {
     check_carets(text, 100, Some(775.0));
 }
 
+/// NF-027: an embedding opened near the end of a piece and not closed
+/// (U+202B, then only a space) still makes a level run of its own, and
+/// that run ends the one before it (X10): the neutral characters before
+/// the U+202B resolve right-to-left, as in the unbroken line. Minimised
+/// from generated seed 3846 (wrapped).
+#[test]
+fn an_embedding_with_only_neutral_text_after_it_still_ends_the_run_before_it() {
+    let text = "국어12 עולם -> \u{2067}(νικά fn12עו \u{2069}\u{202b} ";
+    check(text, 16, Some(305.0)).unwrap();
+    check_carets(text, 16, Some(305.0));
+}
+
 /// The generated lines that still differed at checkpoint C (NF-026), and
 /// those that broke on the way to fixing them, kept
 /// for good whatever `SORITE_TEXT_SEEDS` says.
@@ -355,7 +367,8 @@ fn the_seeds_open_at_checkpoint_c_stay_fixed() {
         }
     }
     for seed in [
-        52u64, 414, 445, 449, 810, 856, 1031, 1069, 1263, 1305, 1800, 1850, 1880, 1969, 1999,
+        52u64, 414, 445, 449, 810, 856, 1031, 1069, 1263, 1305, 1800, 1850, 1880, 1969, 1999, 2883,
+        3811, 3846, 4467,
     ] {
         let mut g = Gen(seed.wrapping_mul(0xD1B5_4A32_D192_ED03));
         let n = 900 + g.below(1500);

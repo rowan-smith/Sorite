@@ -99,3 +99,15 @@ The owner approved checkpoint C with conditions, so this package is prepared but
 - **Missing hardware or testers** are documented as pending rows, never replaced by claims from CI or virtual machines.
 - **Both frontends are kept** (NF-028 amendment). The switch changes the default only. The WebView workbench stays maintained, built and tested.
 - **No default switch** without the owner's separate, explicit approval, quoted in the ledger.
+
+## Amendment 2026-12-15: owner approval to start verification
+
+The owner approved the start of this package on 2026-12-15 (quoted in the ledger, [NF-027](../../docs/docs/roadmap/native-frontend-validation.md#nf-027)). The approval covers verification only.
+
+- **Default.** The WebView application stays the production default until every mandatory verification passes and the owner gives a separate, explicit approval. Both frontends stay maintained, buildable and tested for good. Nothing is merged, published or tagged, and neither frontend is removed.
+- **Verification.** Do every automated and manual check available here. For physical hardware, screen readers, input methods and other environments not available here, ship an owner-run kit: exact commands, prerequisites, expected behaviour and how to send the results back. Virtual-machine results never stand in for physical hardware.
+- **CI.** The repeated real-toolchain runner shutdowns are infrastructure failures, not passes. Split the real-toolchain job into smaller jobs that can be re-run on their own, with caching and the same platform coverage, keeping every mandatory assertion and security check. Finish the C# debugger acceptance once the debugger is available.
+- **Native integration with Phase 3**, on the shared components, registries and core APIs: HTTP client and documentation viewer (034); Welcome screen and recent projects, project creation and cloning (035); context menus and status-bar actions; the rest of coverage (import, compare, editor marks); later Phase 3 capabilities.
+- **Correctness and security.** Fix the four remaining generated-text failures. S-4 and S-5 are accepted residual risks, with the current mitigations, dependency review and fuzz tests; no new process boundary without new evidence. Reassess the popup and accessibility limitations against real screen-reader results before the switch is proposed.
+- **Performance.** Measurements stay advisory. The Phase 4H follow-ups stay; no renderer or framework rewrite.
+- **Checkpoint.** Finish everything that can be verified independently, list the owner-run requirements, and stop before the default switch.

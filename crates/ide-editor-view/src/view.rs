@@ -3571,6 +3571,13 @@ fn suffix(src: &dyn Source, line: usize, at: usize, scan: &Scan) -> String {
     // overridden neutral.
     let mut seen = [false; 4];
     let mut count = 0;
+    // An embedding or override just written, with nothing after it yet.
+    // The characters it governs form a level run of their own even when
+    // they are all neutral, and that run decides the end of the run
+    // before it (X10: eos from the higher of the two levels); with the
+    // control alone the run would vanish (X9 removes it), so the first
+    // character after it that got no stand-in gets a neutral one.
+    let mut opened = false;
     src.scan(line, at..to, &mut |_, text| {
         for c in text.chars() {
             let bracket = unicode_bidi::bidi_class(c) == unicode_bidi::BidiClass::ON
@@ -3590,7 +3597,16 @@ fn suffix(src: &dyn Source, line: usize, at: usize, scan: &Scan) -> String {
                 out.push(c);
                 count += 1;
                 seen = [false; 4];
-            } else if let Some(s) = stand_in(c).or(neutral.then_some(STAND_ON)) {
+                opened = matches!(c, LRE | RLE | LRO | RLO);
+                if count >= MAX_SUFFIX {
+                    return false;
+                }
+                continue;
+            }
+            let boundary = unicode_bidi::bidi_class(c) == unicode_bidi::BidiClass::BN;
+            if let Some(s) = stand_in(c).or((neutral || (opened && !boundary)).then_some(STAND_ON))
+            {
+                opened = false;
                 let k = match s {
                     STAND_L => 0,
                     '0' | '\u{0660}' => 2,

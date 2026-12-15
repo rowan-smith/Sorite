@@ -2669,6 +2669,28 @@ So text drives only safe Rust. The `unsafe` in the stack reads font files, and t
 
 The real-toolchain acceptance tests (Rust, Python, the mixed workspace) were run locally on `514cd4e` and passed; C# passed its new steps and stopped at the debugger, which is not installed in that container (CI installs it). After merging Phase 3 034 and 035 the inventory reads 245 working, 7 partial, 52 missing: the 45 new entries are Phase 3 commands, views and status items that arrived after these conditions and are not yet wired natively.
 
+
+## NF-027: production verification {#nf-027}
+
+**Status: in progress.** The default is not switched; the WebView application stays the production default.
+
+### Owner approval
+
+On 2026-12-15 the owner wrote: "Accept the checkpoint C close-out and approve commencement of NF-027 [...] This approval authorises verification, not switching the production default. WebView remains the default until the mandatory verification requirements are satisfied and I provide separate, explicit approval. Both frontends remain permanently maintained, buildable and tested. [...] Do not merge, publish, tag or remove either frontend." The conditions are listed in the package file's amendment of the same date.
+
+### Decisions recorded
+
+- **S-4 and S-5 are accepted residual risks** (owner, 2026-12-15), with the mitigations of [checkpoint C](#nf-026-s4-s5): text drives only safe Rust, fonts never come from a workspace, the line and label bounds, the generated-text, label and drop fuzz tests in the extended tier, and a fresh `unsafe` count whenever `swash`, `fontique` or `parley` is upgraded. No new process boundary without new evidence.
+- **Real-toolchain runner shutdowns are infrastructure failures.** The single `Real toolchains` job of runs 49469412663, 49486575155, 49494208215, 49511740234, 49531870409, 49538548646 (both attempts) and 49558136094 ended with the runner shutting down, every time before or during setup. None of those runs counts as a pass of any real-toolchain slice. Locally, the Rust, Python and mixed-workspace acceptance tests passed on `514cd4e`; C# stopped at the debugger, which was not installed here.
+
+### CI: real toolchains in legs
+
+`6f55ab6` splits the job into a matrix of eleven legs, `Real toolchains (<leg>)`, with `fail-fast: false`, so one shutdown costs one leg and a re-run of failed jobs repeats only that leg: `fuzz`, `core`, `python`, `java`, `javascript`, `cpp`, `tests-coverage`, `dependencies-packages`, `profiling`, `debug-acceptance`, `webview-acceptance`. Each leg installs only the tools its tests use and keeps its own build cache (`real-<leg>`). Every test step of the old job runs in exactly one leg, with the same `*_REQUIRED` switches, so no assertion or security check is dropped. Each leg frees unused runner images and prints the disk space at the start and the end, to tell a full disk from a lost runner. The required-job list (`tools/ci/selection.py`) names all eleven; [ci-strategy.md](../testing/ci-strategy.md) describes the legs.
+
+### Text: the four remaining generated seeds
+
+The 5000-seed run at checkpoint C left four wrapped seeds differing from the unbroken line: 2883, 3811, 3846 and 4467. Minimising 3846 showed the cause. An embedding opened near the end of a piece and never closed (U+202B followed only by a space) is still a level run of its own in the whole line, and that run ends the run before it (UAX #9, X10: the end of a run takes the higher of the two levels). The suffix after the piece wrote the U+202B but nothing for the space after it, so in the piece the embedding held no character, vanished (X9), and the neutral characters before it resolved left-to-right instead of right-to-left. The suffix now writes a neutral stand-in for the first character after an opening embedding or override that has no stand-in of its own. All four seeds pass at their own cut points; they join `the_seeds_open_at_checkpoint_c_stay_fixed`, and the minimised line of 3846 is `an_embedding_with_only_neutral_text_after_it_still_ends_the_run_before_it`.
+
 ## Test inventory
 
 The WebView frontend's tests at the NF-001 commit, by group, with the package that ports each one. Counts are generated (see the full list at the end of the [parity list](#parity-list)). Rule 10 of the specification applies: a test is ported, replaced by a native test of the same behaviour, or its removal is justified here.
