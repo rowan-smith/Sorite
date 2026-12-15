@@ -148,8 +148,11 @@ impl HttpClientState {
         self.history.iter().find(|e| e.view.id == id)
     }
 
+    /// Requests being sent, and cancelled ones whose connection the
+    /// operating system has not let go yet (Windows), so that the bound
+    /// holds for connection threads too.
     fn in_flight(&self) -> usize {
-        self.history.iter().filter(|e| e.running.is_some()).count()
+        self.history.iter().filter(|e| e.running.is_some()).count() + ide_http::send::lingering()
     }
 
     /// Bound the history: drop the oldest finished exchanges and cut the

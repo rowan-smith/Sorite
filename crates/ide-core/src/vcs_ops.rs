@@ -127,6 +127,10 @@ pub(crate) struct OpsState {
     runs: VecDeque<RunView>,
     choices: VecDeque<(u64, ChoicesState, Cancel)>,
     running: HashMap<u64, (OperationTarget, Cancel)>,
+    /// Folders outside the open ones that the person picked to get a new
+    /// project in (clone from the welcome page), newest last; only
+    /// operations that create a new folder there may run in them.
+    chosen: VecDeque<PathBuf>,
     tx: Sender<Message>,
     rx: Receiver<Message>,
     /// Bumped whenever a view changed.
@@ -142,6 +146,7 @@ impl Default for OpsState {
             runs: VecDeque::new(),
             choices: VecDeque::new(),
             running: HashMap::new(),
+            chosen: VecDeque::new(),
             tx,
             rx,
             version: 0,
@@ -218,7 +223,8 @@ impl Ide {
         &self,
         target: &OperationTarget,
     ) -> Result<(Arc<dyn VcsProvider>, Option<Repository>), String> {
-        if self.owner_root(&target.path).is_none()
+        if !self.vcs_chosen_target(target)
+            && self.owner_root(&target.path).is_none()
             && !self
                 .roots
                 .iter()
@@ -266,6 +272,66 @@ impl Ide {
             }
             Ok((provider, None))
         }
+    }
+
+    /// Operations that get a new project into `parent`, a folder the
+    /// person picked that need not be open (clone from the welcome page):
+    /// each provider's folder operations that name a new folder
+    /// ([`ParamKind::Folder`]). Only those may then be planned for
+    /// `parent`, and only when the plan creates a new folder directly in
+    /// it. Turns version control on.
+    pub fn vcs_new_project_offers(
+        &mut self,
+        parent: &Path,
+    ) -> Result<Vec<OperationsOffer>, String> {
+        if !parent.is_absolute() {
+            return Err("choose a folder to put the project in".into());
+        }
+        let parent = crate::workspace::canonicalize(parent)
+            .map_err(|e| format!("{}: {e}", parent.display()))?;
+        if !parent.is_dir() {
+            return Err(format!("{} is not a folder", parent.display()));
+        }
+        self.vcs_activate();
+        let mut offers = Vec::new();
+        for provider in self.vcs.registry.providers() {
+            if !provider.offer().has(Capability::Operations) {
+                continue;
+            }
+            let operations: Vec<_> = provider
+                .operations(Target::Folder(&parent))
+                .into_iter()
+                .filter(creates_a_folder)
+                .collect();
+            if operations.is_empty() {
+                continue;
+            }
+            offers.push(OperationsOffer {
+                target: OperationTarget {
+                    provider: provider.id().to_owned(),
+                    path: parent.clone(),
+                    repository: false,
+                },
+                provider_label: provider.label().to_owned(),
+                revision: None,
+                operations,
+            });
+        }
+        let chosen = &mut self.vcs.ops.chosen;
+        chosen.retain(|p| p != &parent);
+        if chosen.len() >= MAX_CHOSEN {
+            chosen.pop_front();
+        }
+        chosen.push_back(parent);
+        Ok(offers)
+    }
+
+    /// Whether `target` is a picked folder for a new project, outside the
+    /// open folders.
+    fn vcs_chosen_target(&self, target: &OperationTarget) -> bool {
+        !target.repository
+            && self.owner_root(&target.path).is_none()
+            && self.vcs.ops.chosen.contains(&target.path)
     }
 
     /// Operations for `path`: those of the repository that owns it, and
@@ -380,17 +446,38 @@ impl Ide {
             None => provider.plan_operation(Target::Folder(&target.path), &request),
         }
         .map_err(|e| error_text(&e))?;
+        if self.vcs_chosen_target(target) {
+            let creates_here = provider
+                .operations(Target::Folder(&target.path))
+                .iter()
+                .any(|s| s.id == request.operation && creates_a_folder(s))
+                && plan.creates.as_deref().and_then(Path::parent) == Some(target.path.as_path())
+                && plan
+                    .creates
+                    .as_deref()
+                    .is_some_and(|c| std::fs::symlink_metadata(c).is_err());
+            if !creates_here {
+                return Err(format!(
+                    "outside the open folders, only a new project can be made in {}",
+                    target.path.display()
+                ));
+            }
+        }
         if repo.as_ref().is_some_and(|r| r.read_only) && !plan.impact.read_only {
             return Err(format!(
                 "{} is read-only here; only inspections are allowed",
                 target.path.display()
             ));
         }
-        let needs_permission = plan
-            .impact
-            .runs_repository_code
-            .then(|| self.vcs_execution_allowed(&target.path).err())
-            .flatten();
+        // A new project made in a picked folder has no repository yet, so
+        // none of its code can run: what may run is the person's own Git
+        // configuration (credential helpers, SSH), which the plan lists and
+        // the person reviews. Inside the open folders, the folder's
+        // execution permission decides.
+        let needs_permission = (plan.impact.runs_repository_code
+            && !self.vcs_chosen_target(target))
+        .then(|| self.vcs_execution_allowed(&target.path).err())
+        .flatten();
         let id = self.vcs.ops.id();
         let view = PlanView {
             id,
@@ -503,7 +590,14 @@ impl Ide {
             } else {
                 AccessClass::Privileged(Privilege::UnreviewedWrite)
             };
-            let request = Request::new(class).at(&view.target.path);
+            // A picked folder for a new project is outside the open
+            // folders: no folder decides, and only the caller rules (the
+            // person; never an agent or extension for a write) apply.
+            let request = if self.vcs_chosen_target(&view.target) {
+                Request::new(class)
+            } else {
+                Request::new(class).at(&view.target.path)
+            };
             let decided = if view.needs_confirmation {
                 self.check_confirmed(cx, request, &Self::vcs_operation_key(plan), confirmation)
             } else {
@@ -518,7 +612,8 @@ impl Ide {
         }
         let consent = Consent {
             repository_code: impact.runs_repository_code
-                && self.vcs_execution_allowed(&view.target.path).is_ok(),
+                && (self.vcs_chosen_target(&view.target)
+                    || self.vcs_execution_allowed(&view.target.path).is_ok()),
         };
         if impact.runs_repository_code && !consent.repository_code {
             return Err(self
@@ -782,4 +877,14 @@ impl Ide {
             self.refresh_folder(root, node);
         }
     }
+}
+
+/// Folders picked for a new project that are remembered.
+const MAX_CHOSEN: usize = 8;
+
+/// An operation that names a new folder to make (clone).
+fn creates_a_folder(spec: &OperationSpec) -> bool {
+    spec.params
+        .iter()
+        .any(|p| matches!(p.kind, ide_vcs::ParamKind::Folder))
 }

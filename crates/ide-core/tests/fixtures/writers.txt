@@ -21,16 +21,33 @@ coverage.rs disk
 fileops.rs disk
 fsio.rs disk
 history.rs disk
+# http_client.rs exports one HTTP exchange (secrets masked) to a new file
+# the person picked (034); it never replaces a file and is not an agent or
+# extension operation.
+http_client.rs disk
 linefiles.rs text
 # package_ops.rs writes only into its own temporary copy of a project, to
 # preview a package manager's change; the project changes through a reviewed
 # proposal.
 package_ops.rs disk
+# project_templates.rs writes a new project's files, checked, into a new
+# folder the person named (035); it never writes into an existing folder
+# and is not an agent or extension operation.
+project_templates.rs disk
 proposals.rs disk
+# recent_projects.rs keeps the recent projects list (035) in
+# <config>/recent-projects.toml with its lock file, and renames a damaged
+# list aside; it never writes a project and is not an agent or extension
+# operation.
+recent_projects.rs disk
 recovery.rs disk text
 resources.rs disk
 run_configs.rs disk
 search.rs text
+# settings_transfer.rs writes a settings export (no secrets) to a new file
+# the person picked (035); it never replaces a file and is not an agent
+# or extension operation.
+settings_transfer.rs disk
 transaction.rs text
 trust.rs disk
 vcs_merge.rs text

@@ -67,7 +67,7 @@ flowchart LR
 - A `Host` header that names another host than the URL is refused.
 - Bodies are read up to 8 MiB; the rest is not read and the response says so.
 - Requests wait 10 seconds to connect and 30 seconds (or `@timeout`) for the response and between reads.
-- **Cancel** (`http.cancelRequests`) stops a request at any point, including a stalled body. At most four requests are in flight.
+- **Cancel** (`http.cancelRequests`) stops a request at any point, including a stalled body. Cancelling shuts the connection down; Linux and macOS wake the blocked read at once, but Windows only lets go when the server closes or the timeout passes, so the request is reported cancelled at once and its connection thread is left to end by itself. At most four requests are in flight, and such lingering connection threads count towards the four.
 
 ## History
 

@@ -87,6 +87,11 @@ impl ConfigPaths {
         self.dir.join("recovery")
     }
 
+    /// Recent projects, shared by every window (Phase 3 035).
+    pub fn recent_projects(&self) -> PathBuf {
+        self.dir.join("recent-projects.toml")
+    }
+
     /// Workbench state between sessions: layout and recent folders.
     /// Downloaded schemas (one file per URL).
     pub fn schema_cache(&self) -> PathBuf {
@@ -662,6 +667,8 @@ pub struct Settings {
     pub tests: crate::test_explorer::TestSettings,
     /// The resource monitor (`[resources]`).
     pub resources: crate::resource_monitor::ResourceSettings,
+    /// What opens when Sorite starts without a folder named (`[startup]`).
+    pub startup: crate::recent_projects::StartupSettings,
     /// Icon packs, colour theme, icon size, high contrast and overrides
     /// (`[appearance]`, ADR 0065).
     pub appearance: crate::appearance::AppearanceSettings,
@@ -919,6 +926,7 @@ impl Default for Settings {
             native: NativeSettings::default(),
             tests: crate::test_explorer::TestSettings::default(),
             resources: crate::resource_monitor::ResourceSettings::default(),
+            startup: crate::recent_projects::StartupSettings::default(),
             appearance: Default::default(),
             extensions: BTreeMap::new(),
         }

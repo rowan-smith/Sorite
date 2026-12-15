@@ -393,3 +393,92 @@ impl Fixture {
         self.settle("discovery", |ide| !ide.vcs_discovering());
     }
 }
+
+#[test]
+fn a_project_is_cloned_into_a_picked_folder_with_nothing_open_and_nothing_else_runs_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
+    let source = base.join("source");
+    repo(&source);
+    fs::write(source.join("a.txt"), "a\n").unwrap();
+    git(&source, &["add", "."]);
+    git(&source, &["commit", "-q", "-m", "first"]);
+    let parent = base.join("projects");
+    fs::create_dir_all(&parent).unwrap();
+    let mut options = IdeOptions::new(ConfigPaths::at(base.join("config")));
+    options.global_excludes = ide_core::exclusions::GlobalExcludes::None;
+    let mut f = Fixture {
+        _dir: dir,
+        root: base.clone(),
+        ide: Ide::new(options),
+    };
+    assert!(f.ide.roots().is_empty(), "the welcome page: nothing open");
+
+    // Without picking the folder first, nothing may run there.
+    let target = OperationTarget {
+        provider: "git".into(),
+        path: parent.clone(),
+        repository: false,
+    };
+    let clone = |name: &str| {
+        OperationRequest::new("git.clone")
+            .arg("url", source.to_str().unwrap())
+            .arg("name", name)
+    };
+    assert!(f.ide.vcs_plan_operation(&target, clone("copy")).is_err());
+
+    let offers = f.ide.vcs_new_project_offers(&parent).unwrap();
+    let git_offer = offers.iter().find(|o| o.target.provider == "git").unwrap();
+    let ids: Vec<&str> = git_offer.operations.iter().map(|o| o.id.as_str()).collect();
+    assert_eq!(ids, ["git.clone"], "only operations that make a new folder");
+    assert!(f.ide.vcs_new_project_offers(Path::new("relative")).is_err());
+
+    // Initialising the picked folder itself is not a new project.
+    assert!(
+        f.ide
+            .vcs_plan_operation(&git_offer.target, OperationRequest::new("git.init"))
+            .is_err()
+    );
+    let plan = f
+        .ide
+        .vcs_plan_operation(&git_offer.target, clone("copy"))
+        .unwrap();
+    assert_eq!(plan.plan.creates.as_deref(), Some(&*parent.join("copy")));
+    assert!(plan.needs_permission.is_none());
+    // An agent may not do it for the person.
+    let agent = ide_core::access::CallContext::new(
+        ide_core::access::Caller::Agent {
+            run: 1,
+            provider: "p".into(),
+            model: "m".into(),
+        },
+        ide_core::access::CancelToken::new(),
+        ide_core::access::Deadline::NONE,
+    );
+    assert!(f.ide.vcs_run_operation_as(&agent, plan.id, None).is_err());
+    assert!(!parent.join("copy").exists());
+    let plan = f
+        .ide
+        .vcs_plan_operation(&git_offer.target, clone("copy"))
+        .unwrap();
+    let run = f
+        .ide
+        .vcs_run_operation(plan.id, plan.needs_confirmation)
+        .unwrap();
+    assert!(
+        matches!(f.finish(run), RunState::Done(_)),
+        "{:?}",
+        f.ide.vcs_operation_runs()
+    );
+    assert!(parent.join("copy").join("a.txt").is_file());
+
+    // An existing folder is refused; then the clone opens like any folder.
+    assert!(
+        f.ide
+            .vcs_plan_operation(&git_offer.target, clone("copy"))
+            .is_err()
+    );
+    f.ide.open_workspace(&parent.join("copy")).unwrap();
+    assert_eq!(f.ide.recent_projects()[0].entry.name, "copy");
+    let _ = &f.root;
+}

@@ -459,6 +459,10 @@ impl Ide {
                 self.mark(crate::invalidations::Invalidation::Roots);
                 self.roots_changed();
                 self.scan_recovery();
+                if let Some(file) = self.definition.clone() {
+                    // Shown on the welcome page when it fails.
+                    let _ = self.remember_recent_project(&file);
+                }
                 events.push(IdeEvent::Changed);
             }
         }

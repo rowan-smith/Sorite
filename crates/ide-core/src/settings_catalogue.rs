@@ -295,6 +295,7 @@ const META: &[Meta] = &[
         Live,
     ),
     meta("tests.continuous", "Continuous testing", C::Build, Live),
+    meta("startup.mode", "On startup", C::General, Live),
     meta(
         "resources.sample_when_hidden",
         "Sample resources while the view is hidden",

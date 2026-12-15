@@ -302,6 +302,14 @@ fn a_stalled_body_is_cancelled_at_once_or_times_out() {
         Outcome::Cancelled
     );
     assert_eq!(f.seen.lock().unwrap().len(), before);
+
+    // A connection left to end by itself (Windows) is counted until it
+    // does; the stalled server closes after 20 s.
+    let until = Instant::now() + Duration::from_secs(40);
+    while send::lingering() > 0 && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(send::lingering(), 0);
 }
 
 #[test]

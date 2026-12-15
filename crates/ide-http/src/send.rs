@@ -1,6 +1,8 @@
 //! Sending a resolved request through the IDE's one outbound client.
 
 use std::io::Read;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -24,31 +26,80 @@ pub const CALLER: &str = "sorite.http";
 
 /// Cancels a request from another thread, at any point.
 #[derive(Debug, Clone, Default)]
-pub struct Cancel(Arc<Mutex<(bool, Option<Canceller>)>>);
+pub struct Cancel(Arc<Mutex<CancelState>>);
+
+#[derive(Debug, Default)]
+struct CancelState {
+    cancelled: bool,
+    canceller: Option<Canceller>,
+    /// Wakes [`send`] waiting for its connection thread.
+    waiting: Option<Sender<Done>>,
+}
 
 impl Cancel {
     pub fn cancel(&self) {
         let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        state.0 = true;
-        if let Some(canceller) = state.1.take() {
+        state.cancelled = true;
+        if let Some(canceller) = state.canceller.take() {
             canceller.cancel();
+        }
+        if let Some(waiting) = state.waiting.take() {
+            let _ = waiting.send(Done::Cancelled);
         }
     }
 
     pub fn is_cancelled(&self) -> bool {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).0
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .cancelled
     }
 
     /// Arm with the current call's canceller, so that cancelling shuts
     /// its connection down; false when already cancelled (do not send).
     pub fn arm(&self, canceller: Canceller) -> bool {
         let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if state.0 {
+        if state.cancelled {
             return false;
         }
-        state.1 = Some(canceller);
+        state.canceller = Some(canceller);
         true
     }
+
+    /// Wake `waiting` when cancelled; false when already cancelled.
+    fn wake_on_cancel(&self, waiting: Sender<Done>) -> bool {
+        let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if state.cancelled {
+            return false;
+        }
+        state.waiting = Some(waiting);
+        true
+    }
+}
+
+enum Done {
+    Finished(Outcome),
+    Cancelled,
+}
+
+/// Connection threads whose request was cancelled but whose connection
+/// the operating system has not let go yet.
+static LINGERING: AtomicUsize = AtomicUsize::new(0);
+
+/// Connection threads of cancelled requests that are still waiting for
+/// their connection to end. Shutting a connection down wakes a blocked
+/// read at once on Linux and macOS, but Windows only ends it when the
+/// server closes or a timeout passes, so [`send`] returns as soon as it is
+/// cancelled and leaves the thread to end there. Callers that bound their
+/// requests count these as still running.
+pub fn lingering() -> usize {
+    LINGERING.load(Ordering::SeqCst)
+}
+
+#[derive(Default)]
+struct Slot {
+    finished: bool,
+    abandoned: bool,
 }
 
 /// What was sent, as shown and kept: secrets masked.
@@ -161,12 +212,50 @@ pub fn send(request: &Resolved, cancel: &Cancel) -> Exchange {
     let sent = shown(request, &redactor);
     let started = SystemTime::now();
     let clock = Instant::now();
-    let outcome = exchange(request, cancel, &redactor, clock);
+    let outcome = cancellable(request, cancel, redactor, clock);
     Exchange {
         sent,
         outcome,
         started,
         elapsed: clock.elapsed(),
+    }
+}
+
+/// Run the exchange on its own thread so that cancelling returns at once,
+/// whatever the operating system does with the blocked connection.
+fn cancellable(request: &Resolved, cancel: &Cancel, redactor: Redactor, clock: Instant) -> Outcome {
+    let (tx, rx) = mpsc::channel();
+    if !cancel.wake_on_cancel(tx.clone()) {
+        return Outcome::Cancelled;
+    }
+    let slot = Arc::new(Mutex::new(Slot::default()));
+    let worker_slot = Arc::clone(&slot);
+    let (request_copy, worker_cancel) = (request.clone(), cancel.clone());
+    let spawned = std::thread::Builder::new()
+        .name("http-connection".into())
+        .spawn(move || {
+            let outcome = exchange(&request_copy, &worker_cancel, &redactor, clock);
+            let mut slot = worker_slot.lock().unwrap_or_else(PoisonError::into_inner);
+            slot.finished = true;
+            if slot.abandoned {
+                LINGERING.fetch_sub(1, Ordering::SeqCst);
+            }
+            drop(slot);
+            let _ = tx.send(Done::Finished(outcome));
+        });
+    if let Err(e) = spawned {
+        return Outcome::Failed(format!("could not start the connection: {e}"));
+    }
+    match rx.recv() {
+        Ok(Done::Finished(outcome)) => outcome,
+        Ok(Done::Cancelled) | Err(_) => {
+            let mut slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
+            if !slot.finished {
+                slot.abandoned = true;
+                LINGERING.fetch_add(1, Ordering::SeqCst);
+            }
+            Outcome::Cancelled
+        }
     }
 }
 

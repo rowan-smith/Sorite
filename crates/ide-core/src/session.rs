@@ -103,6 +103,8 @@ pub mod package_ops;
 
 #[path = "settings_catalogue.rs"]
 pub mod settings_catalogue;
+#[path = "settings_transfer.rs"]
+pub mod settings_transfer;
 
 #[path = "resource_monitor.rs"]
 pub mod resource_monitor;
@@ -115,6 +117,10 @@ pub mod http_client;
 
 #[path = "documentation.rs"]
 pub mod documentation;
+#[path = "project_templates.rs"]
+pub mod project_templates;
+#[path = "recent_projects.rs"]
+pub mod recent_projects;
 
 #[path = "supporting.rs"]
 pub(crate) mod supporting;
@@ -572,6 +578,8 @@ pub struct Ide {
     pub(crate) profiling: profiling::ProfilingState,
     pub(crate) http: http_client::HttpClientState,
     pub(crate) documentation: documentation::DocumentationState,
+    pub(crate) recent: recent_projects::RecentProjectsState,
+    pub(crate) scaffolds: project_templates::ProjectTemplatesState,
     pub(crate) breakpoints: crate::breakpoints::BreakpointStore,
     pub(crate) appearance: crate::appearance::Appearance,
     pub(crate) artifacts: crate::artifacts::ArtifactState,
@@ -815,6 +823,8 @@ impl Ide {
             profiling: profiling::ProfilingState::new(),
             http: http_client::HttpClientState::new(),
             documentation: documentation::DocumentationState::new(),
+            recent: recent_projects::RecentProjectsState::new(&paths),
+            scaffolds: project_templates::ProjectTemplatesState::new(),
             breakpoints: crate::breakpoints::BreakpointStore::new(&paths),
             appearance: crate::appearance::Appearance::new(
                 settings.appearance.clone(),
@@ -1164,6 +1174,11 @@ impl Ide {
         self.roots.push(workspace);
         self.roots_changed();
         self.scan_recovery();
+        // A list that cannot be written is shown on the welcome page; it
+        // never stops a folder from opening.
+        if let Some(root) = self.roots.last().map(|r| r.root().to_path_buf()) {
+            let _ = self.remember_recent_project(&root);
+        }
         Ok(())
     }
 
@@ -3654,7 +3669,30 @@ impl Ide {
         active: Option<DocumentId>,
         reported: crate::commands::CommandState,
     ) -> Result<CommandOutcome, String> {
-        let state = crate::commands::CommandState {
+        let state = self.command_state(active, reported);
+        self.dispatch(&crate::access::user(), id, active, Some(&state))
+    }
+
+    /// A context menu for the person, with availability judged on the
+    /// core's own facts (workspace, trust, active editor) plus what the
+    /// frontend reports (selection, Explorer item), exactly as
+    /// [`Ide::execute_command_in`] judges the chosen entry.
+    pub fn context_menu(
+        &self,
+        location: crate::commands::MenuLocation,
+        active: Option<DocumentId>,
+        reported: crate::commands::CommandState,
+    ) -> Vec<crate::commands::MenuItem> {
+        self.commands
+            .context_menu(location, &self.command_state(active, reported))
+    }
+
+    fn command_state(
+        &self,
+        active: Option<DocumentId>,
+        reported: crate::commands::CommandState,
+    ) -> crate::commands::CommandState {
+        crate::commands::CommandState {
             workspace: !self.roots.is_empty(),
             // The folder of the active document decides (multi-root),
             // else the first folder.
@@ -3667,8 +3705,7 @@ impl Ide {
             selection: reported.selection && active.is_some(),
             explorer_file: reported.explorer_file,
             explorer_folder: reported.explorer_folder,
-        };
-        self.dispatch(&crate::access::user(), id, active, Some(&state))
+        }
     }
 
     pub fn execute_command(
@@ -4531,6 +4568,8 @@ pub(crate) struct Parts<'a> {
     pub(crate) profiling: &'a mut profiling::ProfilingState,
     pub(crate) http: &'a mut http_client::HttpClientState,
     pub(crate) documentation: &'a mut documentation::DocumentationState,
+    pub(crate) recent: &'a mut recent_projects::RecentProjectsState,
+    pub(crate) scaffolds: &'a mut project_templates::ProjectTemplatesState,
 }
 
 impl Ide {
@@ -4566,6 +4605,8 @@ impl Ide {
             profiling: &mut self.profiling,
             http: &mut self.http,
             documentation: &mut self.documentation,
+            recent: &mut self.recent,
+            scaffolds: &mut self.scaffolds,
         }
     }
 
@@ -4596,8 +4637,10 @@ impl Ide {
             profiling,
             http,
             documentation,
+            recent,
+            scaffolds,
         } = self.parts(now);
-        let all: [&mut dyn Subsystem; 18] = [
+        let all: [&mut dyn Subsystem; 20] = [
             tasks,
             terminals,
             vcs,
@@ -4616,6 +4659,8 @@ impl Ide {
             profiling,
             http,
             documentation,
+            recent,
+            scaffolds,
         ];
         for subsystem in all {
             step(subsystem, &mut cx);

@@ -641,12 +641,27 @@ fn builtin_entries() -> Vec<Presentation> {
             "profiler",
         ],
     ));
+    // Clicking an item runs its command (Phase 3 035): the same command
+    // the palette and menus run.
     let status = |id: &str, side: Side, priority: i32| {
+        use crate::commands::ids;
+        let command = match id {
+            "sorite.status.trust" | "sorite.status.sharing" => Some(ids::SHOW_TRUST),
+            "sorite.status.vcs" => Some(ids::SWITCH_BRANCH),
+            "sorite.status.caret" => Some(ids::GO_TO_LINE),
+            "sorite.status.language" => Some(ids::CHANGE_LANGUAGE),
+            "sorite.status.language_service" => Some(ids::LANGUAGE_STATUS),
+            "sorite.status.indent" => Some(ids::CHANGE_INDENTATION),
+            "sorite.status.eol" => Some(ids::CHANGE_LINE_ENDINGS),
+            "sorite.status.activity" => Some(ids::SHOW_ACTIVITY),
+            "sorite.status.ai" => Some(ids::AI_CHAT),
+            _ => None,
+        };
         Presentation::StatusItem(StatusItemDescriptor {
             id: id.into(),
             side,
             priority,
-            command: None,
+            command: command.map(str::to_owned),
             text: StatusText::BuiltIn,
             tooltip: None,
             origin: Origin::BuiltIn,
@@ -687,6 +702,9 @@ fn builtin_entries() -> Vec<Presentation> {
     }));
     for (i, id) in [
         "sorite.status.caret",
+        "sorite.status.indent",
+        "sorite.status.encoding",
+        "sorite.status.eol",
         "sorite.status.language",
         "sorite.status.language_service",
         "sorite.status.generated",
@@ -695,6 +713,8 @@ fn builtin_entries() -> Vec<Presentation> {
         "sorite.status.saved",
         "sorite.status.revision",
         "sorite.status.sync",
+        "sorite.status.activity",
+        "sorite.status.ai",
     ]
     .iter()
     .enumerate()

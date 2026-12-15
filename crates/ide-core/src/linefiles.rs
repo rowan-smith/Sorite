@@ -595,6 +595,27 @@ impl Ide {
         }
     }
 
+    /// Change the line endings `id` is saved with (the status bar's line
+    /// ending item, Phase 3 035). The text in memory does not change; the
+    /// document becomes unsaved until it is saved with the new endings.
+    pub fn set_document_line_ending(
+        &mut self,
+        id: DocumentId,
+        ending: ide_text::LineEnding,
+    ) -> Result<(), String> {
+        let doc = self.documents.get_mut(&id).ok_or("no such document")?;
+        if doc.text.line_ending() == ending {
+            return Ok(());
+        }
+        doc.text.set_line_ending(ending);
+        let revision = doc.text.revision().0;
+        self.mark(crate::invalidations::Invalidation::Document {
+            doc: ide_contracts::DocumentId(id.0),
+            revision,
+        });
+        Ok(())
+    }
+
     /// Forget a closed document's EditorConfig.
     pub(crate) fn forget_editorconfig(&self, id: DocumentId) {
         self.editorconfigs

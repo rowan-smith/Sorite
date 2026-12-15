@@ -221,7 +221,94 @@ pub mod ids {
     /// Fetch a documentation page from the web (a frontend asks for the
     /// address).
     pub const DOCUMENTATION_FETCH: &str = "documentation.fetchPage";
+
+    // Phase 3 035: clipboard, Explorer, tab, project and recent-project
+    // commands. A frontend carries them out (it owns the clipboard, the
+    // tabs, windows and the system file manager) except `recent.clear`.
+    pub const CUT: &str = "edit.cut";
+    pub const COPY: &str = "edit.copy";
+    pub const PASTE: &str = "edit.paste";
+    pub const NEW_FOLDER: &str = "file.newFolder";
+    pub const DUPLICATE_FILE: &str = "file.duplicate";
+    pub const COPY_PATH: &str = "file.copyPath";
+    pub const COPY_RELATIVE_PATH: &str = "file.copyRelativePath";
+    pub const REVEAL_IN_OS: &str = "file.revealInOs";
+    /// A terminal in the folder (runs a shell: trusted folders only).
+    pub const OPEN_IN_TERMINAL: &str = "file.openInTerminal";
+    pub const FIND_IN_FOLDER: &str = "search.findInFolder";
+    pub const CLOSE_OTHERS: &str = "tabs.closeOthers";
+    pub const CLOSE_TO_THE_RIGHT: &str = "tabs.closeToTheRight";
+    /// Close the tabs without unsaved changes.
+    pub const CLOSE_SAVED: &str = "tabs.closeSaved";
+    pub const CLOSE_ALL: &str = "tabs.closeAll";
+    pub const PIN_TAB: &str = "tabs.pin";
+    pub const REOPEN_CLOSED: &str = "tabs.reopenClosed";
+    pub const SPLIT_RIGHT: &str = "tabs.splitRight";
+    /// The welcome page's "New project" (templates, [`crate::project_templates`]).
+    pub const NEW_PROJECT: &str = "project.new";
+    /// Clone through a version control provider into a picked folder.
+    pub const CLONE_PROJECT: &str = "project.clone";
+    pub const OPEN_RECENT: &str = "project.openRecent";
+    pub const NEW_WINDOW: &str = "app.newWindow";
+    pub const SHOW_WELCOME: &str = "app.showWelcome";
+    /// Actions on one recent project (its context menu); the frontend
+    /// passes the entry it was invoked on to the core's recent-project
+    /// methods.
+    pub const RECENT_OPEN: &str = "recent.open";
+    pub const RECENT_OPEN_NEW_WINDOW: &str = "recent.openInNewWindow";
+    pub const RECENT_PIN: &str = "recent.togglePin";
+    pub const RECENT_LABEL: &str = "recent.setLabel";
+    pub const RECENT_RELOCATE: &str = "recent.relocate";
+    pub const RECENT_REMOVE: &str = "recent.remove";
+    pub const RECENT_COPY_PATH: &str = "recent.copyPath";
+    pub const RECENT_REVEAL: &str = "recent.reveal";
+    /// Forget every unpinned recent project (native).
+    pub const RECENT_CLEAR: &str = "recent.clear";
+    /// Export settings without secrets to a new file the frontend picks
+    /// ([`crate::settings_transfer`]).
+    pub const SETTINGS_EXPORT: &str = "settings.export";
+    /// Import settings from a file the frontend picks.
+    pub const SETTINGS_IMPORT: &str = "settings.import";
+    // Status bar items' actions (Phase 3 035), carried out by a frontend
+    // through the core's own setters.
+    /// Pick LF or CRLF ([`crate::Ide::set_document_line_ending`]).
+    pub const CHANGE_LINE_ENDINGS: &str = "editor.changeLineEndings";
+    /// Pick the language for files like this one (a `files.associations`
+    /// entry).
+    pub const CHANGE_LANGUAGE: &str = "editor.changeLanguage";
+    /// Indentation of this language (`editor.tab_size` and
+    /// `editor.insert_spaces` in its language scope).
+    pub const CHANGE_INDENTATION: &str = "editor.changeIndentation";
+    /// Pick a branch or other revision to switch to (the VCS provider's
+    /// operation, reviewed as usual).
+    pub const SWITCH_BRANCH: &str = "vcs.switchBranch";
+    /// Show the folder's trust and sharing decisions.
+    pub const SHOW_TRUST: &str = "workspace.showTrust";
+    /// Show the language services of the active document and their state.
+    pub const LANGUAGE_STATUS: &str = "language.showStatus";
+    /// Show notifications and background activity.
+    pub const SHOW_ACTIVITY: &str = "view.showActivity";
 }
+
+/// Context menu groups, in the order they are shown; a frontend draws a
+/// separator (or a submenu, for a long group) between groups.
+pub const MENU_GROUPS: &[&str] = &[
+    "open",
+    "clipboard",
+    "edit",
+    "navigate",
+    "refactor",
+    "format",
+    "run",
+    "vcs",
+    "ai",
+    "file",
+    "path",
+    "close",
+    "tabs",
+    "project",
+    "other",
+];
 
 /// Who registered a command.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -433,6 +520,9 @@ pub struct CommandMeta {
     pub when: Vec<CommandContext>,
     /// Where it is listed besides key bindings.
     pub menus: Vec<MenuLocation>,
+    /// Its group in context menus, one of [`MENU_GROUPS`] (`other` for
+    /// contributed commands).
+    pub group: String,
     pub permission: CommandPermission,
     /// Capability contracts it needs (`sorite.language.tasks`, ...).
     pub capabilities: Vec<&'static str>,
@@ -462,6 +552,17 @@ impl CommandState {
     }
 }
 
+/// One context menu entry ([`CommandRegistry::context_menu`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MenuItem {
+    pub id: String,
+    pub title: String,
+    pub group: String,
+    pub shortcut: Option<String>,
+    pub icon: Option<String>,
+    pub availability: Availability,
+}
+
 /// Whether a command can run now, and why not.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Availability {
@@ -477,6 +578,59 @@ fn context_label(context: CommandContext) -> &'static str {
         CommandContext::Selection => "select some text first",
         CommandContext::ExplorerFile => "run it on a file in the Explorer",
         CommandContext::ExplorerFolder => "run it on a folder in the Explorer",
+    }
+}
+
+/// The context menu group of a built-in command.
+fn builtin_group(id: &str) -> &'static str {
+    use ids::*;
+    match id {
+        RECENT_OPEN
+        | RECENT_OPEN_NEW_WINDOW
+        | NEW_PROJECT
+        | CLONE_PROJECT
+        | OPEN_RECENT
+        | NEW_WINDOW
+        | OPEN_FOLDER => "open",
+        CUT | COPY | PASTE | SELECT_ALL => "clipboard",
+        UNDO | REDO | FIND | REPLACE => "edit",
+        GOTO_DEFINITION
+        | GOTO_IMPLEMENTATIONS
+        | FIND_REFERENCES
+        | INCOMING_CALLS
+        | OUTGOING_CALLS
+        | SUPERTYPES
+        | SUBTYPES
+        | GO_TO_LINE
+        | SHOW_HOVER
+        | SIGNATURE_HELP
+        | TRIGGER_SUGGEST
+        | DEPENDENCIES_COUNTERPART
+        | DOCUMENTATION_SYMBOL
+        | SHOW_LISTING => "navigate",
+        RENAME_SYMBOL
+        | REFACTOR
+        | EXTRACT
+        | MOVE_SYMBOL
+        | QUICK_FIX
+        | FIX_ALL
+        | ORGANIZE_IMPORTS
+        | REMOVE_UNUSED_IMPORTS => "refactor",
+        FORMAT_DOCUMENT | FORMAT_SELECTION => "format",
+        TOGGLE_BREAKPOINT => "run",
+        NEW_FILE | NEW_FOLDER | RENAME_FILE | DUPLICATE_FILE | DELETE_FILE | SAVE | SAVE_AS
+        | INSPECT_ARTIFACT => "file",
+        COPY_PATH | COPY_RELATIVE_PATH | REVEAL_IN_OS | OPEN_IN_TERMINAL | FIND_IN_FOLDER
+        | RECENT_COPY_PATH | RECENT_REVEAL => "path",
+        CLOSE | CLOSE_OTHERS | CLOSE_TO_THE_RIGHT | CLOSE_SAVED | CLOSE_ALL => "close",
+        PIN_TAB | REOPEN_CLOSED | SPLIT_RIGHT => "tabs",
+        RECENT_PIN | RECENT_LABEL | RECENT_RELOCATE | RECENT_REMOVE | RECENT_CLEAR => "project",
+        _ => match id.split('.').next().unwrap_or("") {
+            "test" | "debug" | "run" | "tasks" | "http" | "profiling" => "run",
+            "ai" => "ai",
+            "vcs" | "git" => "vcs",
+            _ => "other",
+        },
     }
 }
 
@@ -500,6 +654,9 @@ fn builtin_category(id: &str) -> &'static str {
         "dependencies" | "packages" => "Workspace",
         "profiling" | "http" => "Run",
         "documentation" => "View",
+        "tabs" => "View",
+        "vcs" => "Workspace",
+        "project" | "recent" | "settings" => "File",
         _ => "Other",
     }
 }
@@ -680,24 +837,85 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::TEST_RUN_AT_CURSOR,
         ids::TEST_DEBUG_AT_CURSOR,
         ids::DEPENDENCIES_COUNTERPART,
+        ids::CUT,
+        ids::COPY,
+        ids::PASTE,
     ]
     .contains(&id)
     {
         meta.menus.push(M::EditorContext);
     }
-    if [ids::SAVE, ids::CLOSE].contains(&id) {
+    if [
+        ids::SAVE,
+        ids::CLOSE,
+        ids::CLOSE_OTHERS,
+        ids::CLOSE_TO_THE_RIGHT,
+        ids::CLOSE_SAVED,
+        ids::CLOSE_ALL,
+        ids::PIN_TAB,
+        ids::REOPEN_CLOSED,
+        ids::SPLIT_RIGHT,
+        ids::COPY_PATH,
+        ids::COPY_RELATIVE_PATH,
+        ids::REVEAL_IN_OS,
+    ]
+    .contains(&id)
+    {
         meta.menus.push(M::TabContext);
     }
     if [
         ids::NEW_FILE,
+        ids::NEW_FOLDER,
         ids::RENAME_FILE,
+        ids::DUPLICATE_FILE,
         ids::DELETE_FILE,
         ids::INSPECT_ARTIFACT,
+        ids::COPY_PATH,
+        ids::COPY_RELATIVE_PATH,
+        ids::REVEAL_IN_OS,
+        ids::OPEN_IN_TERMINAL,
+        ids::FIND_IN_FOLDER,
     ]
     .contains(&id)
     {
         meta.menus.push(M::ExplorerContext);
     }
+    if id.starts_with("recent.") {
+        // One entry's actions: listed on the entry, not in the palette
+        // (except clearing the list).
+        meta.menus = if id == ids::RECENT_CLEAR {
+            vec![M::Palette, M::MainMenu, M::RecentProjectContext]
+        } else {
+            vec![M::RecentProjectContext]
+        };
+    }
+    if [ids::DUPLICATE_FILE].contains(&id) {
+        meta.when.extend([C::Workspace, C::ExplorerFile]);
+    }
+    if [ids::NEW_FOLDER, ids::FIND_IN_FOLDER].contains(&id) {
+        meta.when.push(C::Workspace);
+    }
+    if id == ids::OPEN_IN_TERMINAL {
+        meta.when.extend([C::Workspace, C::Trusted]);
+        meta.permission = CommandPermission::Trusted;
+    }
+    if [
+        ids::CUT,
+        ids::COPY,
+        ids::PASTE,
+        ids::CHANGE_LINE_ENDINGS,
+        ids::CHANGE_LANGUAGE,
+        ids::CHANGE_INDENTATION,
+        ids::LANGUAGE_STATUS,
+    ]
+    .contains(&id)
+    {
+        meta.when.push(C::Editor);
+    }
+    if [ids::SWITCH_BRANCH, ids::SHOW_TRUST].contains(&id) {
+        meta.when.push(C::Workspace);
+    }
+    meta.group = builtin_group(id).to_owned();
     if [
         ids::SAVE,
         ids::DEBUG_START,
@@ -727,7 +945,13 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::HTTP_SEND => Some("play"),
         ids::PROFILE_SELECTED => Some("play"),
         ids::EDIT_CONFIGURATIONS => Some("settings"),
-        ids::NEW_TERMINAL => Some("terminal"),
+        ids::NEW_TERMINAL | ids::OPEN_IN_TERMINAL => Some("terminal"),
+        ids::CUT | ids::COPY | ids::PASTE | ids::COPY_PATH | ids::COPY_RELATIVE_PATH => {
+            Some("copy")
+        }
+        ids::NEW_FOLDER | ids::NEW_PROJECT | ids::CLONE_PROJECT | ids::OPEN_RECENT => {
+            Some("folder")
+        }
         _ if id.starts_with("ai.") => Some("sparkle"),
         _ => None,
     }
@@ -929,6 +1153,46 @@ impl CommandRegistry {
             (ids::HTTP_CLEAR_HISTORY, "HTTP: Clear History"),
             (ids::DOCUMENTATION_SYMBOL, "Documentation: Show for Symbol"),
             (ids::DOCUMENTATION_FETCH, "Documentation: Fetch Web Page…"),
+            (ids::CUT, "Cut"),
+            (ids::COPY, "Copy"),
+            (ids::PASTE, "Paste"),
+            (ids::NEW_FOLDER, "New Folder…"),
+            (ids::DUPLICATE_FILE, "Duplicate"),
+            (ids::COPY_PATH, "Copy Path"),
+            (ids::COPY_RELATIVE_PATH, "Copy Relative Path"),
+            (ids::REVEAL_IN_OS, "Reveal in File Manager"),
+            (ids::OPEN_IN_TERMINAL, "Open in Terminal"),
+            (ids::FIND_IN_FOLDER, "Find in Folder…"),
+            (ids::CLOSE_OTHERS, "Close Others"),
+            (ids::CLOSE_TO_THE_RIGHT, "Close to the Right"),
+            (ids::CLOSE_SAVED, "Close Saved"),
+            (ids::CLOSE_ALL, "Close All"),
+            (ids::PIN_TAB, "Pin Tab"),
+            (ids::REOPEN_CLOSED, "Reopen Closed Editor"),
+            (ids::SPLIT_RIGHT, "Split Right"),
+            (ids::NEW_PROJECT, "New Project…"),
+            (ids::CLONE_PROJECT, "Clone Repository…"),
+            (ids::OPEN_RECENT, "Open Recent…"),
+            (ids::NEW_WINDOW, "New Window"),
+            (ids::SHOW_WELCOME, "Welcome"),
+            (ids::RECENT_OPEN, "Open"),
+            (ids::RECENT_OPEN_NEW_WINDOW, "Open in New Window"),
+            (ids::RECENT_PIN, "Pin or Unpin"),
+            (ids::RECENT_LABEL, "Set Label…"),
+            (ids::RECENT_RELOCATE, "Locate…"),
+            (ids::RECENT_REMOVE, "Remove from Recent"),
+            (ids::RECENT_COPY_PATH, "Copy Path"),
+            (ids::RECENT_REVEAL, "Reveal in File Manager"),
+            (ids::RECENT_CLEAR, "Clear Recent Projects"),
+            (ids::SETTINGS_EXPORT, "Export Settings…"),
+            (ids::SETTINGS_IMPORT, "Import Settings…"),
+            (ids::CHANGE_LINE_ENDINGS, "Change Line Endings…"),
+            (ids::CHANGE_LANGUAGE, "Change Language Mode…"),
+            (ids::CHANGE_INDENTATION, "Change Indentation…"),
+            (ids::SWITCH_BRANCH, "Switch Branch…"),
+            (ids::SHOW_TRUST, "Workspace Trust…"),
+            (ids::LANGUAGE_STATUS, "Language Services…"),
+            (ids::SHOW_ACTIVITY, "Show Notifications and Activity"),
             (ids::FOCUS_EDITOR, "Focus Editor"),
             (ids::EXPLAIN_SELECTION, "AI: Explain Selection"),
             (ids::AI_CHAT, "AI: Toggle Chat"),
@@ -971,6 +1235,45 @@ impl CommandRegistry {
             debug_assert!(result.is_ok(), "{result:?}");
         }
         registry
+    }
+
+    /// The context menu at `location` in `state`: every command listed
+    /// there, grouped in [`MENU_GROUPS`] order (registration order within
+    /// a group), each with its shortcut and the same availability the
+    /// palette and key bindings use. Choosing an entry runs its command
+    /// through the one dispatch path ([`crate::Ide::execute_command_in`]),
+    /// so a menu entry, the palette, the toolbar and a key do the same.
+    pub fn context_menu(&self, location: MenuLocation, state: &CommandState) -> Vec<MenuItem> {
+        let rank = |group: &str| {
+            MENU_GROUPS
+                .iter()
+                .position(|g| *g == group)
+                .unwrap_or(MENU_GROUPS.len() - 1)
+        };
+        let mut items: Vec<(usize, MenuItem)> = self
+            .iter()
+            .filter(|d| d.meta.menus.contains(&location))
+            .map(|d| {
+                let group = if d.meta.group.is_empty() {
+                    "other".to_owned()
+                } else {
+                    d.meta.group.clone()
+                };
+                (
+                    rank(&group),
+                    MenuItem {
+                        id: d.id.clone(),
+                        title: d.title.clone(),
+                        group,
+                        shortcut: d.shortcut.clone(),
+                        icon: d.meta.icon.clone(),
+                        availability: self.availability(&d.id, state),
+                    },
+                )
+            })
+            .collect();
+        items.sort_by_key(|(rank, _)| *rank);
+        items.into_iter().map(|(_, item)| item).collect()
     }
 
     /// Register one command. Refused for a duplicate id (whoever holds
@@ -1192,6 +1495,7 @@ impl CommandRegistry {
                     },
                     permission: CommandPermission::None,
                     capabilities: Vec::new(),
+                    group: "other".into(),
                 },
             };
             // A repeated id (two copies of an extension) keeps the first.
