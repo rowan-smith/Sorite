@@ -1139,7 +1139,7 @@ impl AxiomApp {
     /// The breadcrumb row of `doc` (UI-007): its places from the
     /// workspace folder down. Returns a place that was chosen.
     fn breadcrumb_row(&mut self, ui: &mut egui::Ui, doc: DocumentId) -> Option<TreeKey> {
-        use ide_workbench::model::breadcrumbs::{CrumbKind, breadcrumbs};
+        use ide_workbench::model::breadcrumbs::{self, CrumbKind, breadcrumbs};
         let d = self.ide.document(doc)?;
         let crumbs = breadcrumbs(&self.ide, &d.path, d.untitled);
         let t = style::tokens(ui.ctx());
@@ -1166,12 +1166,7 @@ impl AxiomApp {
                 let (at, _) = child.allocate_exact_size(egui::vec2(icon, icon), Sense::hover());
                 icons::paint(child.painter(), at, Icon::Chevron, c.muted);
             }
-            let glyph = match crumb.kind {
-                CrumbKind::Root => Some(Icon::Layers),
-                CrumbKind::Project => Some(Icon::Box),
-                CrumbKind::File => Some(Icon::File),
-                CrumbKind::Folder | CrumbKind::Elided => None,
-            };
+            let glyph = breadcrumbs::icon(&self.ide, crumb.kind);
             if let Some(glyph) = glyph {
                 let (at, _) = child.allocate_exact_size(egui::vec2(icon, icon), Sense::hover());
                 icons::paint(child.painter(), at, glyph, c.muted);
@@ -1390,7 +1385,7 @@ impl AxiomApp {
             TabKey::Document(doc) => {
                 let d = self.ide.document(doc)?;
                 let icon = if d.untitled {
-                    FileIcon::File
+                    FileIcon::file()
                 } else {
                     file_icons::of_file(&self.ide, &d.path)
                 };
@@ -1404,19 +1399,19 @@ impl AxiomApp {
             TabKey::Artifact(id) => {
                 let a = self.ide.artifact(id)?;
                 let path = format!("{} (read-only)", a.path.display());
-                Some((a.name.clone(), FileIcon::File, false, path))
+                Some((a.name.clone(), FileIcon::file(), false, path))
             }
             TabKey::Comparison(id) => {
                 let (name, hover) = self.comparison_tab_info(id)?;
-                Some((name, FileIcon::File, false, hover))
+                Some((name, FileIcon::file(), false, hover))
             }
             TabKey::History(id) => {
                 let (name, hover) = self.history_tab_info(id);
-                Some((name, FileIcon::File, false, hover))
+                Some((name, FileIcon::file(), false, hover))
             }
             TabKey::Preview(doc) => {
                 let (name, hover) = self.preview_tab_info(doc)?;
-                Some((name, FileIcon::File, false, hover))
+                Some((name, FileIcon::file(), false, hover))
             }
         }
     }

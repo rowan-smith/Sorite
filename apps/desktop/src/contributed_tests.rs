@@ -484,7 +484,7 @@ fn a_confirmation_keeps_the_keyboard_from_a_contributed_view() {
     let (mut h, ws) = launch();
     let main = ws.root.join("src/main.rs");
     h.state_mut().open_file(&main);
-    frames(&mut h, 3);
+    wait_until(&mut h, "main.rs to open", |app| app.active().is_some());
     let doc = h.state().active().expect("main.rs is open");
     h.state_mut().show_view("test.items");
     wait_until(&mut h, "the tree to arrive", |app| ready(app, "test.items"));

@@ -84,6 +84,10 @@ pub struct Effects {
     /// The installed extensions, their states, grants or settings changed:
     /// the Extensions view and an open extension settings page read again.
     pub extensions: bool,
+    /// Icon packs, the colour theme or an appearance setting changed:
+    /// the window draws again, and rows, tabs and crumbs resolve their
+    /// icons again as they are drawn (NF-R11).
+    pub appearance: bool,
     /// The wire kinds of the batch's invalidations (`vcs`, `diagnostics`,
     /// ...): a shown contributed view pulls again when one is in its
     /// `refresh_on` (PF-010).
@@ -114,6 +118,7 @@ pub fn route(batch: impl IntoIterator<Item = Invalidation>, views: &mut ViewSet)
                 fx.projects = true;
                 fx.run = true;
                 fx.extensions = true;
+                fx.appearance = true;
                 views.invalidate_all();
             }
             Invalidation::Registry {
@@ -130,6 +135,7 @@ pub fn route(batch: impl IntoIterator<Item = Invalidation>, views: &mut ViewSet)
             }
             Invalidation::ExtensionSettings { .. } => fx.extensions = true,
             Invalidation::Notifications => fx.notifications = true,
+            Invalidation::Appearance { .. } => fx.appearance = true,
             Invalidation::Tasks => {
                 fx.projects = true;
                 fx.run = true;
@@ -187,6 +193,14 @@ mod tests {
         show_view(&mut layout, "tasks");
         let shown = set.frame(&layout, &all);
         assert!(shown.iter().any(|s| s.id == "tasks" && s.build));
+    }
+
+    #[test]
+    fn an_appearance_change_draws_again() {
+        let mut set = ViewSet::default();
+        let fx = route([Invalidation::Appearance { slot: None }], &mut set);
+        assert!(fx.appearance && !fx.resync);
+        assert!(fx.kinds.contains("appearance"));
     }
 
     #[test]

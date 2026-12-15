@@ -1420,6 +1420,10 @@ impl AxiomApp {
         if fx.notifications {
             self.pull_notifications();
         }
+        if fx.appearance {
+            // Icons and colours are resolved as they are drawn.
+            ctx.request_repaint();
+        }
         if fx.projects {
             self.explorer.projects_changed();
         }

@@ -125,6 +125,64 @@ impl Icon {
         Icon::Problems,
     ];
 
+    /// The icon's name, as the appearance resolver's glyphs are named
+    /// (`step-over`).
+    pub fn name(self) -> &'static str {
+        match self {
+            Icon::Menu => "menu",
+            Icon::Folder => "folder",
+            Icon::Search => "search",
+            Icon::Git => "git",
+            Icon::Play => "play",
+            Icon::Bug => "bug",
+            Icon::Settings => "settings",
+            Icon::Database => "database",
+            Icon::Bell => "bell",
+            Icon::Terminal => "terminal",
+            Icon::Alert => "alert",
+            Icon::Chevron => "chevron",
+            Icon::Down => "down",
+            Icon::Up => "up",
+            Icon::Plus => "plus",
+            Icon::Minus => "minus",
+            Icon::Refresh => "refresh",
+            Icon::Target => "target",
+            Icon::Files => "files",
+            Icon::Collapse => "collapse",
+            Icon::More => "more",
+            Icon::Close => "close",
+            Icon::Check => "check",
+            Icon::Shield => "shield",
+            Icon::Layers => "layers",
+            Icon::File => "file",
+            Icon::Box => "box",
+            Icon::Table => "table",
+            Icon::Stop => "stop",
+            Icon::Pause => "pause",
+            Icon::Arrow => "arrow",
+            Icon::External => "external",
+            Icon::Keyboard => "keyboard",
+            Icon::Sun => "sun",
+            Icon::Code => "code",
+            Icon::Filter => "filter",
+            Icon::Info => "info",
+            Icon::Eye => "eye",
+            Icon::Clock => "clock",
+            Icon::Output => "output",
+            Icon::Tasks => "tasks",
+            Icon::Sparkle => "sparkle",
+            Icon::Pin => "pin",
+            Icon::Split => "split",
+            Icon::StepOver => "step-over",
+            Icon::StepInto => "step-into",
+            Icon::StepOut => "step-out",
+            Icon::Restart => "restart",
+            Icon::Outline => "outline",
+            Icon::Extensions => "extensions",
+            Icon::Problems => "problems",
+        }
+    }
+
     /// The SVG path data (24 × 24 grid).
     pub fn path(self) -> &'static str {
         match self {

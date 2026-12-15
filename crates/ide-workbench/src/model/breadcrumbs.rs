@@ -7,7 +7,11 @@ use std::path::Path;
 
 use ide_core::{Ide, ProjectsState};
 
-use super::explorer::Key;
+use ide_core::contracts::appearance::Glyph;
+
+use super::explorer::{Key, Kind};
+use super::file_icons::{self, FileIcon};
+use super::icons::Icon;
 
 /// The most places shown; deeper paths keep the folder and the nearest
 /// places, with an ellipsis between.
@@ -32,6 +36,19 @@ pub struct Crumb {
     /// Where it is in the project tool window (none for a file outside
     /// the workspace or an elision).
     pub key: Option<Key>,
+}
+
+/// The glyph drawn before a crumb, from the core's appearance resolver
+/// (the workspace folder and a file from the workbench icons, a project
+/// from the project icons); folders and elisions have none.
+pub fn icon(ide: &Ide, kind: CrumbKind) -> Option<Icon> {
+    let workbench = |glyph| FileIcon::from_ref(&ide.appearance().workbench(None, glyph)).glyph;
+    match kind {
+        CrumbKind::Root => Some(workbench(Glyph::Layers)),
+        CrumbKind::Project => file_icons::of_logical(ide, Kind::Project, None).map(|i| i.glyph),
+        CrumbKind::File => Some(workbench(Glyph::File)),
+        CrumbKind::Folder | CrumbKind::Elided => None,
+    }
 }
 
 /// The places of `path`; `untitled` documents have their name only.

@@ -324,6 +324,8 @@ struct Item {
     place: Option<Key>,
     doc: Option<DocumentId>,
     pinned: bool,
+    /// The kind of a target row (its icon).
+    target: Option<TargetKind>,
 }
 
 /// An open document: its id, path and whether a group pins it.
@@ -714,6 +716,7 @@ impl Explorer {
                 place: None,
                 doc: None,
                 pinned: false,
+                target: None,
             },
             depth,
         );
@@ -757,6 +760,7 @@ impl Explorer {
                         place: Some(top.clone()),
                         doc: None,
                         pinned: false,
+                        target: None,
                     },
                     0,
                 );
@@ -838,6 +842,7 @@ impl Explorer {
                 place: Some(dir.clone()),
                 doc: None,
                 pinned: false,
+                target: None,
             },
             depth,
         );
@@ -855,6 +860,7 @@ impl Explorer {
                     place: Some(dir.clone()),
                     doc: None,
                     pinned: false,
+                    target: None,
                 },
                 depth + 1,
             );
@@ -878,6 +884,7 @@ impl Explorer {
                             place: Some(dir.clone()),
                             doc: None,
                             pinned: false,
+                            target: Some(t.kind),
                         },
                         depth + 2,
                     );
@@ -895,6 +902,7 @@ impl Explorer {
                                 place: None,
                                 doc: None,
                                 pinned: false,
+                                target: None,
                             },
                             depth + 3,
                         );
@@ -910,6 +918,7 @@ impl Explorer {
                                 place: None,
                                 doc: None,
                                 pinned: false,
+                                target: None,
                             },
                             depth + 3,
                         );
@@ -1003,6 +1012,7 @@ impl Explorer {
                     place: None,
                     doc: None,
                     pinned: false,
+                    target: None,
                 },
                 0,
             );
@@ -1034,6 +1044,7 @@ impl Explorer {
                         place,
                         doc: Some(doc),
                         pinned,
+                        target: None,
                     },
                     1,
                 );
@@ -1142,9 +1153,10 @@ impl Explorer {
                     place: item.place.clone(),
                     doc: item.doc,
                     pinned: item.pinned,
-                    icon: doc
-                        .filter(|_| item.kind == Kind::Document)
-                        .map(|d| file_icons::of_file(ide, &d.path)),
+                    icon: match doc.filter(|_| item.kind == Kind::Document) {
+                        Some(d) => Some(file_icons::of_file(ide, &d.path)),
+                        None => file_icons::of_logical(ide, item.kind, item.target),
+                    },
                     key,
                 });
             }
@@ -1202,10 +1214,13 @@ impl Explorer {
             pinned: false,
             icon: if is_root {
                 None
-            } else if folder {
-                Some(FileIcon::Folder)
             } else {
-                Some(file_icons::of_file(ide, &node.path))
+                Some(file_icons::of_path(
+                    ide,
+                    &node.path,
+                    folder,
+                    folder && self.expanded.contains(&key),
+                ))
             },
             key,
         })

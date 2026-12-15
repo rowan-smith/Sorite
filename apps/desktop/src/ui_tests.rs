@@ -3591,6 +3591,29 @@ fn views_use_tokens_only() {
             }
         }
     }
+    // Icons come from the core's appearance resolver (NF-R11, ADR 0065):
+    // no view, in any file, maps an item kind to a glyph.
+    for entry in std::fs::read_dir(&src).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if !name.ends_with(".rs") || name.ends_with("tests.rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        for (n, line) in text.lines().enumerate() {
+            if line.starts_with("#[cfg(test)]") {
+                break;
+            }
+            let code = line.split("//").next().unwrap_or("");
+            if code.contains("Kind::") && code.contains("Icon::") {
+                problems.push(format!(
+                    "icon chosen by item kind: {name}:{}: {}",
+                    n + 1,
+                    line.trim()
+                ));
+            }
+        }
+    }
     assert!(
         problems.is_empty(),
         "{} literals:\n{}",

@@ -61,19 +61,28 @@ pub fn paint_file(
     icon: &FileIcon,
 ) {
     let t = style::tokens(painter.ctx());
-    let muted = style::color(t.palette.text_muted);
-    match icon {
-        FileIcon::Language(language) => {
+    let color = match icon.tone {
+        Some(tone) => style::color(t.palette.tone(tone)),
+        None => style::color(t.palette.text_muted),
+    };
+    match &icon.badge {
+        Some(badge) => {
             let ctx = painter.ctx().clone();
             let small = labels.at(&ctx, t.text.badge);
-            let color = style::color(t.palette.tone(language.tone()));
             // Never cut: a badge is at most three characters.
-            let label = small.lay(&ctx, language.badge(), color, rect.width() * 2.0);
+            let label = small.lay(&ctx, badge, color, rect.width() * 2.0);
             let size = crate::labels::Labels::size(&ctx, &label);
             small.paint(painter, rect.center() - size / 2.0, &label);
         }
-        FileIcon::File => paint(painter, rect, Icon::File, muted),
-        FileIcon::Folder => paint(painter, rect, Icon::Folder, muted),
+        None => paint(painter, rect, icon.glyph, color),
+    }
+    // A mark over the base (generated, excluded, a link): a quarter of
+    // the icon in its lower right corner.
+    if let Some(overlay) = icon.overlay {
+        let side = rect.width() / 2.0; // not a size: half the icon
+        let mark =
+            egui::Rect::from_min_size(rect.max - egui::vec2(side, side), egui::vec2(side, side));
+        paint(painter, mark, overlay, color);
     }
 }
 

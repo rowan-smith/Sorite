@@ -60,20 +60,6 @@ pub enum VcsAsk {
     Ignore,
 }
 
-/// The icon of a row that is not a file.
-fn kind_icon(kind: Kind) -> Option<Icon> {
-    match kind {
-        Kind::File => None,
-        Kind::Root => Some(Icon::Layers),
-        Kind::Project => Some(Icon::Box),
-        Kind::Group => Some(Icon::Layers),
-        Kind::Target => Some(Icon::Target),
-        Kind::Reference => Some(Icon::Arrow),
-        Kind::Fact | Kind::Note => Some(Icon::Info),
-        Kind::Document => Some(Icon::File),
-    }
-}
-
 /// The menu of a row that is not a file: an open document has the tab
 /// menu's commands, a project those of its folder.
 fn logical_menu(ui: &mut egui::Ui, row: &Row, actions: &mut Vec<ExplorerAction>) {
@@ -352,17 +338,6 @@ pub fn show(
                 );
                 icons::paint_file(ui.painter(), labels, at, file);
                 x += t.sizes.file_icon + t.spacing.s;
-            } else if let Some(kind) = kind_icon(row.kind) {
-                let at = egui::Rect::from_min_size(
-                    egui::pos2(x, rect.center().y - icon / 2.0),
-                    egui::vec2(icon, icon),
-                );
-                let tint = match row.kind {
-                    Kind::Project | Kind::Root => c.accent,
-                    _ => c.muted,
-                };
-                icons::paint(ui.painter(), at, kind, tint);
-                x += icon + t.spacing.s;
             }
             let text_color = if row.kind == Kind::Note {
                 c.muted
