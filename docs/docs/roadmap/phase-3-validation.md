@@ -2607,7 +2607,7 @@ Local results (Linux VM): `cargo test -p ide-profiling` 11 passed; `-p ide-core 
 
 ## 032 — .NET and JVM profiling
 
-**Result:** done for CPU profiles. Java programs are profiled with Java Flight Recorder and .NET programs with `dotnet-trace`. Each captures, reads into the shared model, and opens its hot methods at their source lines. Memory, allocation, GC, thread and counter profiles are not built (P2); no view claims them. Design: [Profiling](../architecture/profiling.md); contract 3.9 is an addendum to [ADR 0088](../adr/0088-profiling.md#addendum-conversion-and-frame-locations-phase-3-032-proposed), proposed.
+**Result:** done for CPU profiles. Java programs are profiled with Java Flight Recorder and .NET programs with `dotnet-trace`. Each captures, reads into the shared model, and opens its hot methods at their source lines. Memory, allocation, GC, thread and counter profiles are not built (P2); no view claims them. Design: [Profiling](../architecture/profiling.md); contract 3.9 is an addendum to [ADR 0088](../adr/0088-profiling.md#addendum-conversion-and-frame-locations-phase-3-032-and-033-proposed), proposed.
 
 **Commits:** `57dd6b4` (Flight Recorder reader, every speedscope thread), `b53fcb5` (contract 3.9), `08c0e80` (Java), `1775385` (.NET), this close-out.
 
@@ -2653,4 +2653,58 @@ Local runs (Linux VM): `profiling_real` 6 of 6 passed twice (Node 22, OpenJDK 25
 - All three profilers write their capture when the program ends by itself; a stopped run usually has no capture and says so.
 - `dotnet-trace` is a tool the person installs; without it the profile fails, naming how to install it. Java needs `jfr` (JDK 11+) on the PATH.
 - .NET overloads with the same number of parameters are not located. Java frames take the recording's line, so a method whose line is missing opens at the file's top.
+- Physical hardware and Windows/macOS runs of the real slices have not been made; CI runs them on Linux.
+
+## 033 — Rust, C/C++, Python and JS/TS profiling
+
+**Result:** done for CPU profiles. Python is profiled with py-spy, TypeScript runs under Node's profiler through type stripping, and Rust, C and C++ are profiled with Linux perf. Each opens its hot function at its source line. Memory, heap and thread profiles were assessed and are not built (P2). Design: [Profiling](../architecture/profiling.md); contract 3.10 extends the proposed [ADR 0088 addendum](../adr/0088-profiling.md#addendum-conversion-and-frame-locations-phase-3-032-and-033-proposed).
+
+**Commits:** `10e6b84` (Python), `560aa0b` (TypeScript), `831ffef` (perf for Rust and C/C++, contract 3.10), this close-out.
+
+### Evaluation
+
+| Ecosystem | Chosen | Not chosen, and why |
+|---|---|---|
+| Python | py-spy (MIT): samples from outside, no code change, speedscope with file and line | cProfile: deterministic and slow, and its output has caller pairs, not whole stacks |
+| JS/TS | Node `--cpu-prof`, TypeScript through `--experimental-strip-types`, which keeps positions | Compiling with `tsc` or running through `tsx` first: an extra build, or a child process the profiler does not follow |
+| Rust, C, C++ | Linux perf with DWARF unwinding; `perf script` prints source lines | samply (macOS and Linux): its saved format needs separate symbolication; Instruments and ETW need platform work or administrator rights; frame-pointer unwinding loses frames in default builds |
+
+### What was built
+
+- **Python** (`sorite.python/tasks`): `py-spy record --format speedscope --rate 250 -- <interpreter> <script>` with the project's interpreter and environment.
+- **TypeScript** (`sorite.javascript/tasks`): `.ts`, `.mts` and `.cts` targets run with `--experimental-strip-types`; frames open at the `.ts` line.
+- **Contract 3.10**: `CaptureFormat::PerfScript` and the shared, data-only `perf_plan`: `perf record --freq 499 --call-graph dwarf,16384 --max-size 256M`, converted by `perf script --fields comm,tid,ip,sym,srcline --full-source-path`. Refused off Linux, and when `kernel.perf_event_paranoid` is above 2, with the reason.
+- **`ide-profiling`**: a `perf script` reader (inlined frames, unknown symbols, `??:0` lines); Rust's mangled names are demangled with `rustc-demangle`, already in the tree.
+- **Rust** (`sorite.rust/cargo`) and **C/C++** (`sorite.cpp/tasks`): the built binary (a path, a Cargo binary in `target/debug` or `target/release`, or an executable in a usual build folder); an unbuilt one is refused with "build it first".
+- **CI**: real-toolchains installs py-spy 0.4.1 and perf for the runner's kernel, and sets `kernel.perf_event_paranoid=2` on the runner (Ubuntu's default 4 forbids unprivileged sampling). Sorite itself never changes that setting.
+
+### Tests
+
+| Requirement | Evidence |
+|---|---|
+| Four real hot-function fixtures | `profiling_real`: `a_python_script_is_sampled_by_py_spy_and_its_hot_function_opens_at_its_line`, `a_typescript_file_is_profiled_without_compiling_and_opens_at_its_line`, `a_rust_binary_is_sampled_by_perf_and_its_hot_function_opens_at_its_line`, `a_c_program_is_sampled_by_perf_and_its_hot_function_opens_at_its_line`. Each checks that the hot function holds over half the samples and opens in the fixture's file inside the function |
+| Permissions and unsupported tooling | `perf_plan` refuses off Linux and above `perf_event_paranoid` 2 (provider unit tests accept only those reasons); unbuilt Rust and C targets refused (the Rust real slice checks it before building); a missing profiler or converter fails with what is needed (core synthetic test from 032); py-spy's macOS root requirement is documented and never worked around |
+| Cancellation and cleanup | `a_cancelled_py_spy_profile_leaves_nothing`, `a_cancelled_perf_recording_leaves_nothing` (run ends, private folder deleted); the hot-function slices delete their profiles and check the folder is gone |
+| Formats | `ide-profiling` `captures` 14 tests, including `perf_script_samples_read_with_sources_inlining_and_rust_names`; perf reader unit test (offsets, symbol versions, Rust v0 and legacy names) |
+
+Local runs (Linux VM, `perf_event_paranoid` 2): `profiling_real` 12 of 12 passed (Node 22.23, TypeScript, OpenJDK 25, .NET 10 with dotnet-trace, py-spy 0.4.1, perf 6.8 on a 6.18 kernel, CMake with GCC); unit tests of the six language crates and `ide-profiling` passed; workspace clippy with `-D warnings` clean. CI results are recorded once the run finishes.
+
+### P2 capabilities, assessed
+
+| Capability | Available in the ecosystem | State in Sorite |
+|---|---|---|
+| Allocations and heap | Node `--heap-prof` (sampling heap profile), Python `memray`, Flight Recorder allocation events, `heaptrack` and `perf mem` for native code | Not built; the Profiler shows CPU profiles only |
+| Heap retention | Node and Java heap snapshots, .NET `dotnet-gcdump` | Not built |
+| Threads | py-spy `--threads`, perf per-thread samples (`tid`), speedscope per-thread profiles | Threads appear as separate root frames where the capture has them (speedscope); no thread or contention view |
+| Native memory diagnostics | `heaptrack`, Valgrind `massif` | Not built |
+
+**Unified UI.** No new view. The new profiles appear in the same Profiler view, flame-graph tabs and source navigation that the native workbench built for 031; profiler names (`py-spy`, `perf`) come from the core.
+
+**Limitations.**
+
+- CPU only (see P2 above).
+- Native profiling is Linux-only; on macOS and Windows it is refused with the reason. py-spy needs root on macOS, so Python profiles fail there with its message.
+- Native source lines need debug information (`-g`, Cargo's default debug profile, or `debug = "line-tables-only"` in release). Without it, frames have names but no file.
+- DWARF unwinding writes about 8 MB of `perf.data` per second at 499 Hz; recording stops at 256 MiB, which is about 30 seconds.
+- On Ubuntu, `/usr/bin/perf` refuses to run when the installed `linux-tools` package does not match the running kernel; the profile then fails with perf's message.
 - Physical hardware and Windows/macOS runs of the real slices have not been made; CI runs them on Linux.
