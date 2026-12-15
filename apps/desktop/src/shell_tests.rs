@@ -853,8 +853,14 @@ fn the_version_control_scenes_in_both_themes() {
             frames(&mut h, 3);
             match page {
                 "diff" => {
-                    wait_until(&mut h, "the change", |app| {
-                        app.ide.vcs_repositories().iter().any(|r| r.changes == 1)
+                    // A status read the file watcher starts redraws the
+                    // list and closes its menu (seen on the Windows
+                    // runner): open the menu once the status settles.
+                    wait_until(&mut h, "the change, settled", |app| {
+                        app.ide
+                            .vcs_repositories()
+                            .iter()
+                            .any(|r| r.changes == 1 && !r.refreshing)
                     });
                     frames(&mut h, 3);
                     h.get(by().label("notes.txt, Modified").role(Role::TreeItem))
@@ -886,8 +892,11 @@ fn the_version_control_scenes_in_both_themes() {
                     });
                 }
                 _ => {
-                    wait_until(&mut h, "the conflict", |app| {
-                        app.ide.vcs_repositories().iter().any(|r| r.changes == 1)
+                    wait_until(&mut h, "the conflict, settled", |app| {
+                        app.ide
+                            .vcs_repositories()
+                            .iter()
+                            .any(|r| r.changes == 1 && !r.refreshing)
                     });
                     frames(&mut h, 3);
                     h.get(by().label_contains("notes.txt").role(Role::TreeItem))
@@ -1902,12 +1911,13 @@ fn keyboard_shortcuts_edit_the_key_map() {
         "saved as an override"
     );
     assert!(h.state().ide.task_runs().is_empty(), "the key ran nothing");
-    // The toolbar shows the new key, as this platform writes it.
+    // The toolbar shows the new key, written as the application names
+    // keys (the kit fixes the names so scenes match on every OS).
     let run_title = |h: &Harness<'static, AxiomApp>| {
         let key = h
             .state()
             .keymap
-            .label("run.run", ide_workbench::keys::Platform::current())
+            .label("run.run", h.state().key_labels)
             .unwrap();
         format!("Run ({key})")
     };
