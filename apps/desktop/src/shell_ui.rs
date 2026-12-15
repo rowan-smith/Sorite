@@ -53,6 +53,7 @@ pub(super) const NATIVE_VIEWS: &[&str] = &[
     "extensions",
     "resources",
     "tests",
+    "dependencies",
 ];
 
 /// A tab being dragged: its group and document.
@@ -249,6 +250,8 @@ impl AxiomApp {
             "ai" | "localHistory" => true,
             // Offered where a project has a tests provider (Phase 3 026).
             "tests" => !self.ide.test_projects().is_empty(),
+            // Where a project has a dependencies provider (Phase 3 028).
+            "dependencies" => !self.ide.dependency_projects().is_empty(),
             _ => false,
         }
     }
@@ -583,6 +586,7 @@ impl AxiomApp {
             "notifications" => self.notifications_view(ui),
             "resources" => self.resources_view(ui),
             "tests" => self.tests_view(ui),
+            "dependencies" => self.dependencies_view(ui),
             "outline" => self.structure_view(ui),
             "extensions" => self.extensions_view(ui),
             "vcs" => self.vcs_view(ui),

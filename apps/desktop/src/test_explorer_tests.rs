@@ -34,7 +34,10 @@ fn the_tests_window_lists_discovered_tests_without_running_them() {
             .any(|p| p.nodes.iter().any(|n| n.item.label == "adds_two_numbers"))
     });
     frames(&mut h, 3);
-    assert!(h.query_by_label_contains("adds_two_numbers, unknown").is_some());
+    assert!(
+        h.query_by_label_contains("adds_two_numbers, unknown")
+            .is_some()
+    );
     assert!(h.query_by_label_contains("adds_negative_numbers").is_some());
     assert!(h.query_by_label("Run All Tests").is_some());
     assert!(h.query_by_label("Continuous testing").is_some());

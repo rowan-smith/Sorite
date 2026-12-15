@@ -228,6 +228,7 @@ pub struct AxiomApp {
     /// The Resources tool window over the core's monitor (Phase 3 030).
     resource_monitor: ide_workbench::model::resource_monitor::Monitor,
     tests: ide_workbench::model::tests_view::TestsView,
+    dependencies: ide_workbench::model::dependencies_view::DependenciesView,
     /// Dialogs raised by events while another was open (NF-024).
     waiting: ide_workbench::model::dialogs::Waiting<Dialog>,
     /// The Structure tool window (NF-014).
@@ -356,6 +357,7 @@ impl AxiomApp {
             notifications: Default::default(),
             resource_monitor: Default::default(),
             tests: Default::default(),
+            dependencies: Default::default(),
             waiting: Default::default(),
             structure: ide_workbench::model::structure::Structure::new(),
             toasts: Vec::new(),
@@ -1476,6 +1478,11 @@ impl AxiomApp {
             ctx.request_repaint();
         }
         self.follow_tests();
+        // Package operations report through notifications.
+        if fx.kinds.contains("dependencies") || fx.notifications {
+            self.dependencies.stale();
+        }
+        self.follow_dependencies();
         if fx.projects {
             self.explorer.projects_changed();
         }
@@ -3791,6 +3798,8 @@ mod vcs_ui;
 #[path = "perf_workloads.rs"]
 mod perf_workloads;
 
+#[path = "dependencies_ui.rs"]
+mod dependencies_ui;
 #[path = "resources_ui.rs"]
 mod resources_ui;
 #[path = "settings_ui.rs"]
