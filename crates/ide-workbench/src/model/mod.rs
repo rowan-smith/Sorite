@@ -58,6 +58,7 @@ pub mod tasks;
 pub mod terminal;
 pub mod tokens;
 pub mod toolbar;
+pub mod toolchains;
 pub mod vcs;
 pub mod vcs_form;
 pub mod vcs_history;

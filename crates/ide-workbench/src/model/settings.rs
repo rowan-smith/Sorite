@@ -18,6 +18,7 @@ use ide_core::appearance::{AppearanceSettings, IconSize};
 
 use super::extensions::Pane;
 use super::tokens;
+use super::toolchains::Toolchains;
 
 /// A category of the dialog, in the order U16 lists them; Experiments is
 /// always last.
@@ -203,6 +204,24 @@ pub struct Settings {
     pub extensions: Vec<ExtensionEntry>,
     /// The embedded extension settings component (ADR 0074).
     pub pane: Pane,
+    /// The development environment pages (read only while they show).
+    pub toolchains: Toolchains,
+}
+
+/// The pages drawn from a subsystem rather than from fields, with the
+/// words a search finds them by.
+pub fn section(category: Category) -> Option<(&'static str, &'static str)> {
+    match category {
+        Category::Languages => Some((
+            "Toolchains",
+            "toolchains installations sdk runtime compiler interpreter override download install managed discovery",
+        )),
+        Category::Build => Some((
+            "Project requirements",
+            "project requirements toolchain version tools missing ambiguous choose",
+        )),
+        _ => None,
+    }
 }
 
 const THEME: &str = "appearance.colorTheme";
@@ -233,6 +252,7 @@ impl Settings {
             errors: Vec::new(),
             extensions: Vec::new(),
             pane: Pane::default(),
+            toolchains: Toolchains::default(),
         };
         s.read_extensions(ide);
         let shown = s.categories(ide);
@@ -437,6 +457,15 @@ impl Settings {
             .collect()
     }
 
+    /// The query finds the category's subsystem page.
+    pub fn section_matches(&self, category: Category) -> bool {
+        let Some((title, words)) = section(category) else {
+            return false;
+        };
+        let text = format!("{} {title} {words}", category.title()).to_lowercase();
+        self.query_words().iter().all(|w| text.contains(w))
+    }
+
     /// The categories listed: those with something the query matches.
     pub fn categories(&self, ide: &Ide) -> Vec<Category> {
         let fields = self.matching_fields(ide);
@@ -446,6 +475,7 @@ impl Settings {
             .into_iter()
             .filter(|c| match c {
                 Category::Extensions => extensions,
+                Category::Languages | Category::Build => self.section_matches(*c),
                 Category::Experiments => planned || fields.iter().any(|f| f.category == *c),
                 _ => fields.iter().any(|f| f.category == *c),
             })
@@ -630,6 +660,7 @@ mod tests {
         assert_eq!(shown.first(), Some(&Category::Appearance));
         assert_eq!(shown.last(), Some(&Category::Experiments));
         assert!(shown.contains(&Category::Keymap) && shown.contains(&Category::Debugger));
+        assert!(shown.contains(&Category::Languages) && shown.contains(&Category::Build));
         // Nothing to show yet: not listed.
         assert!(!shown.contains(&Category::Database) && !shown.contains(&Category::General));
         assert!(shown.windows(2).all(|w| w[0] < w[1]));
@@ -698,6 +729,8 @@ mod tests {
         s.set_query(&ide, "keymap");
         assert_eq!(s.categories(&ide), vec![Category::Keymap]);
         assert_eq!(s.category, Category::Keymap);
+        s.set_query(&ide, "sdk");
+        assert_eq!(s.categories(&ide), vec![Category::Languages]);
         s.set_query(&ide, "power save");
         assert_eq!(s.categories(&ide), vec![Category::Experiments]);
         assert!(s.page(&ide).is_empty(), "only the planned list matches");

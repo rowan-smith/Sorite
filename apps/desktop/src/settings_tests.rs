@@ -159,3 +159,38 @@ fn an_extensions_settings_open_inside_the_dialog() {
     frames(&mut h, 3);
     assert!(h.query_by_label("Rainbow Indents settings").is_some());
 }
+
+/// The development environment pages read the core only while they show,
+/// list what discovery found, and the old read-only dialog now opens the
+/// project requirements page.
+#[test]
+fn the_development_environment_pages_read_only_while_shown() {
+    let (mut h, _ws) = launch();
+    open(&mut h);
+    let reads = |h: &Harness<'static, AxiomApp>| match &h.state().dialog {
+        Some(Dialog::Settings(s)) => s.toolchains.reads,
+        _ => panic!("open"),
+    };
+    frames(&mut h, 3);
+    assert_eq!(reads(&h), 0, "a hidden page reads nothing");
+    h.get_by_label("Languages and Frameworks").click();
+    frames(&mut h, 3);
+    assert!(h.query_by_label("Rediscover").is_some());
+    assert!(h.query_by_label("Installed by Sorite").is_some());
+    let after = reads(&h);
+    assert!(after > 0);
+    frames(&mut h, 5);
+    assert_eq!(
+        reads(&h),
+        after,
+        "read again only when the core's versions move"
+    );
+    assert_every_control_named(h.root().accesskit_node());
+    press(&mut h, Modifiers::NONE, Key::Escape);
+    frames(&mut h, 3);
+    let ctx = h.ctx.clone();
+    h.state_mut()
+        .apply_bar_action(ide_workbench::model::app_menu::Action::DevEnvironment, &ctx);
+    frames(&mut h, 3);
+    assert!(h.query_by_label("Project requirements").is_some());
+}

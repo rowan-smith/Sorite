@@ -150,12 +150,6 @@ enum Dialog {
         what: ai_ui::Approval,
         confirmation: Box<ide_workbench::model::ai::Confirmation>,
     },
-    /// The development environment as a plain list (013D; the WebView
-    /// has the full view): rebuilt when the toolchain state changes.
-    DevEnvironment {
-        version: u64,
-        lines: Vec<(bool, String)>,
-    },
     RunTask(Picker),
     TaskEditor(Box<TaskDraft>),
     /// The run and debug configurations (U15, after NF-018).
@@ -1296,10 +1290,7 @@ impl AxiomApp {
                 }
             }
             Action::DevEnvironment => {
-                self.dialog = Some(Dialog::DevEnvironment {
-                    version: u64::MAX,
-                    lines: Vec::new(),
-                });
+                self.open_settings(Some(ide_workbench::model::settings::Category::Build));
             }
             Action::SetAi(on) => self.set_ai_enabled(on),
             Action::RefreshExplorer => picked.refresh = true,
@@ -1619,10 +1610,7 @@ impl AxiomApp {
                 Node::Themes => self.theme_menu(ui),
                 Node::DevEnvironment => {
                     if ui.button("Development Environment").clicked() {
-                        self.dialog = Some(Dialog::DevEnvironment {
-                            version: u64::MAX,
-                            lines: Vec::new(),
-                        });
+                        self.open_settings(Some(ide_workbench::model::settings::Category::Build));
                         ui.close();
                     }
                 }
@@ -3401,44 +3389,6 @@ impl AxiomApp {
             Dialog::AiApproval { what, confirmation } => {
                 next = self.approval_dialog(ctx, what, confirmation);
             }
-            Dialog::DevEnvironment { version, mut lines } => {
-                let now = self.ide.toolchains_version();
-                if now != version {
-                    lines = dev_environment_lines(&mut self.ide);
-                }
-                modal.show(ctx, |ui| {
-                    ui.set_width(crate::style::sizes(ui.ctx()).dialog);
-                    ui.heading("Development Environment");
-                    ui.label("Choosing, installing and overrides are in the WebView frontend.");
-                    ui.separator();
-                    egui::ScrollArea::vertical()
-                        .max_height(crate::style::sizes(ui.ctx()).list_max)
-                        .show(ui, |ui| {
-                            for (problem, line) in &lines {
-                                if *problem {
-                                    ui.colored_label(ui.visuals().warn_fg_color, line);
-                                } else {
-                                    ui.label(line);
-                                }
-                            }
-                        });
-                    ui.separator();
-                    ui.horizontal(|ui| {
-                        if ui.button("Rediscover").clicked() {
-                            self.ide.toolchains_refresh();
-                        }
-                        if ui.button("Close").clicked() {
-                            keep_open = false;
-                        }
-                    });
-                });
-                if keep_open && !escape {
-                    next = Some(Dialog::DevEnvironment {
-                        version: now,
-                        lines,
-                    });
-                }
-            }
         }
         if self.dialog.is_none() {
             self.dialog = next;
@@ -3781,59 +3731,6 @@ fn menu_button(shown: &app_menu::Shown) -> egui::Button<'_> {
         Some(keys) => button.shortcut_text(keys),
         None => button,
     }
-}
-
-/// The plain list the fallback frontend shows: each project's tools, what
-/// they resolve to and why, then the user's overrides (bounded by the
-/// core's view).
-fn dev_environment_lines(ide: &mut Ide) -> Vec<(bool, String)> {
-    use ide_core::toolchains::requirements::Outcome;
-    let view = ide.project_toolchains();
-    let mut lines = Vec::new();
-    if view.reading {
-        lines.push((false, "Reading project files…".to_owned()));
-    }
-    for project in &view.projects {
-        lines.push((
-            false,
-            format!("{} · {}", project.language, project.root.display()),
-        ));
-        for r in &project.resolutions {
-            let req = &r.requirement;
-            let problem = !matches!(r.outcome, Outcome::Chosen(_)) || !r.problems.is_empty();
-            let chosen = match r.chosen() {
-                Some(i) => format!(
-                    "{} {} ({})",
-                    i.tool,
-                    i.version.as_deref().unwrap_or("unknown version"),
-                    i.origin.describe()
-                ),
-                None => "not found".to_owned(),
-            };
-            lines.push((
-                problem,
-                format!(
-                    "    {} {}: {chosen}. {}",
-                    req.tool,
-                    req.constraint.describe(),
-                    r.explanation
-                ),
-            ));
-            for p in &r.problems {
-                lines.push((true, format!("      {p}")));
-            }
-        }
-        for (file, message) in &project.file_problems {
-            lines.push((true, format!("    {}: {message}", file.display())));
-        }
-    }
-    for (tool, path, _) in ide.tool_overrides() {
-        lines.push((false, format!("Override: {tool} = {}", path.display())));
-    }
-    if lines.is_empty() {
-        lines.push((false, "No projects found.".to_owned()));
-    }
-    lines
 }
 
 /// The project tool window of a workspace, in the view and with the

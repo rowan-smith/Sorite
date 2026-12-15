@@ -7,7 +7,12 @@
 //! extension settings component as the Extensions tool window (ADR 0074).
 
 use eframe::egui::{self, Role, Sense, WidgetInfo};
-use ide_workbench::model::settings::{Category, Field, Set, Settings, Value};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use ide_core::toolchains::model::Snapshot;
+use ide_workbench::model::settings::{self as model, Category, Field, Set, Settings, Value};
+use ide_workbench::model::toolchains::{self as tc, Offer, State};
 
 use super::AxiomApp;
 use crate::{components, style};
@@ -21,6 +26,15 @@ enum Act {
     RestoreDefaults,
     OpenExtension(String),
     ExtensionList,
+    Rediscover,
+    Install(String, String),
+    Remember(bool),
+    ConfirmInstall,
+    KeepWithout,
+    Remove(PathBuf),
+    CancelJob(u64),
+    Choose(String, String, String),
+    ClearOverride(String),
     Apply,
     Ok,
     Cancel,
@@ -48,6 +62,18 @@ impl AxiomApp {
         let acts = std::cell::RefCell::new(Vec::<Act>::new());
         let categories = s.categories(&self.ide);
         let page = s.page(&self.ide);
+        // The development environment pages read the core only while
+        // they show, and again only when its versions move.
+        let env = if matches!(s.category, Category::Languages | Category::Build) {
+            s.toolchains.refresh(&mut self.ide);
+            Some(Env {
+                snapshot: self.ide.toolchains(),
+                overrides: self.ide.tool_overrides(),
+                discovering: self.ide.toolchains_discovering(),
+            })
+        } else {
+            None
+        };
         let changed = s.changed();
         let height = sizes.list_max + sizes.list_short;
         let response = components::dialog(
@@ -84,7 +110,7 @@ impl AxiomApp {
                             .id_salt("settings-page")
                             .max_height(height)
                             .auto_shrink([false, true])
-                            .show(ui, |ui| page_body(ui, s, &page, acts));
+                            .show(ui, |ui| page_body(ui, s, &page, env.as_ref(), acts));
                     });
                 });
             },
@@ -107,6 +133,21 @@ impl AxiomApp {
                     s.pane.open_settings(&self.ide, &id);
                 }
                 Act::ExtensionList => s.pane.back_to(0),
+                Act::Rediscover => s.toolchains.rediscover(&mut self.ide),
+                Act::Install(tool, version) => s.toolchains.install(&mut self.ide, &tool, &version),
+                Act::Remember(on) => {
+                    if let Some(c) = &mut s.toolchains.confirm {
+                        c.remember = on;
+                    }
+                }
+                Act::ConfirmInstall => s.toolchains.confirmed(&mut self.ide),
+                Act::KeepWithout => s.toolchains.confirm = None,
+                Act::Remove(dir) => s.toolchains.remove(&mut self.ide, &dir),
+                Act::CancelJob(id) => self.ide.toolchain_cancel(id),
+                Act::Choose(project, tool, exe) => {
+                    s.toolchains.select(&mut self.ide, &project, &tool, &exe)
+                }
+                Act::ClearOverride(tool) => s.toolchains.clear_override(&mut self.ide, &tool),
                 Act::Apply => {
                     s.apply(&mut self.ide);
                 }
@@ -195,8 +236,21 @@ fn category_list(ui: &mut egui::Ui, s: &Settings, categories: &[Category], acts:
     }
 }
 
+/// What the development environment pages read from the core.
+struct Env {
+    snapshot: Option<Arc<Snapshot>>,
+    overrides: Vec<(String, PathBuf, bool)>,
+    discovering: bool,
+}
+
 /// The page of the selected category.
-fn page_body(ui: &mut egui::Ui, s: &Settings, page: &[Field], acts: &mut Vec<Act>) {
+fn page_body(
+    ui: &mut egui::Ui,
+    s: &Settings,
+    page: &[Field],
+    env: Option<&Env>,
+    acts: &mut Vec<Act>,
+) {
     let t = style::tokens(ui.ctx());
     let c = style::colors(ui.ctx());
     let heading = ui.heading(s.category.title());
@@ -217,6 +271,16 @@ fn page_body(ui: &mut egui::Ui, s: &Settings, page: &[Field], acts: &mut Vec<Act
         Category::Appearance => appearance_extras(ui, s, acts),
         Category::Extensions => extension_list(ui, s, acts),
         Category::Experiments => planned_list(ui, s),
+        Category::Languages => {
+            if let Some(env) = env {
+                toolchains_page(ui, &s.toolchains, env, acts);
+            }
+        }
+        Category::Build => {
+            if let Some(env) = env {
+                requirements_page(ui, &s.toolchains, env, acts);
+            }
+        }
         _ => {}
     }
     if page.iter().any(|f| f.origin != "Default") {
@@ -353,5 +417,238 @@ fn footer(ui: &mut egui::Ui, changed: bool, acts: &mut Vec<Act>) {
     }
     if ui.button("OK").clicked() {
         acts.push(Act::Ok);
+    }
+}
+
+fn subheading(ui: &mut egui::Ui, text: &str) {
+    let r = ui.strong(text);
+    let name = text.to_owned();
+    r.widget_info(|| WidgetInfo::labeled(Role::Heading, true, &name));
+}
+
+fn error_line(ui: &mut egui::Ui, toolchains: &tc::Toolchains) {
+    if let Some(e) = &toolchains.error {
+        ui.colored_label(style::colors(ui.ctx()).error, e);
+    }
+}
+
+/// Languages and Frameworks: installations, overrides and Sorite's
+/// managed installations.
+fn toolchains_page(ui: &mut egui::Ui, t: &tc::Toolchains, env: &Env, acts: &mut Vec<Act>) {
+    let sp = style::spacing(ui.ctx());
+    let c = style::colors(ui.ctx());
+    subheading(ui, model::section(Category::Languages).map_or("", |s| s.0));
+    error_line(ui, t);
+    ui.horizontal(|ui| {
+        if ui.button("Rediscover").clicked() {
+            acts.push(Act::Rediscover);
+        }
+        if env.discovering {
+            ui.weak("Looking for installations…");
+        }
+    });
+    match &env.snapshot {
+        None => {
+            ui.weak("Discovery has not run yet.");
+        }
+        Some(snap) => {
+            if snap.installations.is_empty() {
+                ui.weak("No installations found.");
+            }
+            for (ecosystem, list) in tc::by_ecosystem(&snap.installations) {
+                ui.label(egui::RichText::new(ecosystem).strong());
+                for i in list {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(tc::installation_text(i));
+                        ui.weak(i.executable.display().to_string());
+                        if let Some(note) = tc::health_note(&i.health) {
+                            ui.colored_label(c.warning, note);
+                        }
+                    });
+                }
+            }
+            if snap.truncated {
+                ui.weak("More installations were found than are listed.");
+            }
+        }
+    }
+    if !env.overrides.is_empty() {
+        ui.add_space(sp.m);
+        subheading(ui, "Overrides");
+        for (tool, path, from_view) in &env.overrides {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(format!("{tool} = {}", path.display()));
+                if *from_view {
+                    let r = ui.button("Clear");
+                    let name = format!("Clear the {tool} override");
+                    r.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+                    if r.clicked() {
+                        acts.push(Act::ClearOverride(tool.clone()));
+                    }
+                } else {
+                    ui.weak("set in settings.toml");
+                }
+            });
+        }
+    }
+    let Some(m) = &t.managed else {
+        return;
+    };
+    ui.add_space(sp.m);
+    subheading(ui, "Installed by Sorite");
+    if m.installed.is_empty() {
+        ui.weak("Nothing yet.");
+    }
+    for (dir, man) in &m.installed {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(format!("{} {}", man.tool, man.version));
+            ui.weak(format!("from {}", man.source));
+            let r = ui.button("Remove");
+            let name = format!("Remove {} {}", man.tool, man.version);
+            r.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+            if r.clicked() {
+                acts.push(Act::Remove(dir.clone()));
+            }
+        });
+    }
+    for job in &m.jobs {
+        ui.horizontal_wrapped(|ui| {
+            match &job.result {
+                Some(Err(_)) => ui.colored_label(c.error, tc::job_text(job)),
+                _ => ui.label(tc::job_text(job)),
+            };
+            if job.result.is_none() {
+                let r = ui.button("Cancel Download");
+                let name = format!("Cancel {}", tc::job_text(job));
+                r.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+                if r.clicked() {
+                    acts.push(Act::CancelJob(job.id));
+                }
+            }
+        });
+    }
+    if let Some(confirm) = &t.confirm {
+        ui.add_space(sp.s);
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            for line in confirm.lines() {
+                ui.label(line);
+            }
+            let mut remember = confirm.remember;
+            if ui
+                .checkbox(&mut remember, "Don't ask again for this source")
+                .changed()
+            {
+                acts.push(Act::Remember(remember));
+            }
+            ui.horizontal(|ui| {
+                if ui.button("Download and Install").clicked() {
+                    acts.push(Act::ConfirmInstall);
+                }
+                if ui.button("Don't Install").clicked() {
+                    acts.push(Act::KeepWithout);
+                }
+            });
+        });
+    }
+    ui.add_space(sp.m);
+    subheading(ui, "Available to install");
+    for tool in &m.catalogue {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(&tool.tool);
+            match tc::offer_for(tool, &m.enabled) {
+                Offer::Install { version } => {
+                    let r = ui.button(format!("Install {version}…"));
+                    let name = format!("Install {} {version}", tool.tool);
+                    r.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+                    if r.clicked() {
+                        acts.push(Act::Install(tool.tool.clone(), version));
+                    }
+                }
+                Offer::SourceOff { source } => {
+                    ui.weak(format!(
+                        "its source {source} is off ([toolchains] sources in settings.toml)"
+                    ));
+                }
+                Offer::Guided { url } => {
+                    ui.hyperlink_to("Vendor's installer", url);
+                }
+                Offer::DiscoverOnly => {
+                    ui.weak("found when installed; Sorite does not download it");
+                }
+            }
+        });
+    }
+}
+
+/// Build, Execution and Deployment: what each project needs and what
+/// was chosen for it.
+fn requirements_page(ui: &mut egui::Ui, t: &tc::Toolchains, env: &Env, acts: &mut Vec<Act>) {
+    let c = style::colors(ui.ctx());
+    let sizes = style::sizes(ui.ctx());
+    subheading(ui, model::section(Category::Build).map_or("", |s| s.0));
+    error_line(ui, t);
+    let view = &t.requirements;
+    if view.reading {
+        ui.weak("Reading project files…");
+    }
+    if view.projects.is_empty() && !view.reading {
+        ui.weak("No projects found.");
+    }
+    let installations = env
+        .snapshot
+        .as_ref()
+        .map_or(&[][..], |s| s.installations.as_slice());
+    for project in &view.projects {
+        ui.add_space(style::spacing(ui.ctx()).s);
+        ui.label(
+            egui::RichText::new(format!("{} · {}", project.language, project.root.display()))
+                .strong(),
+        );
+        if project.resolutions.is_empty() && project.file_problems.is_empty() {
+            ui.weak("Its files name no tools or versions: the preferred installations are used.");
+        }
+        for r in &project.resolutions {
+            let (state, text) = tc::requirement_status(r);
+            let tool = &r.requirement.tool;
+            ui.horizontal_wrapped(|ui| {
+                ui.label(format!("{tool} {}", r.requirement.constraint.describe()));
+                let choices = tc::choices(r, installations);
+                let selected = r
+                    .chosen()
+                    .filter(|_| state != State::Ambiguous)
+                    .map(|i| i.executable.display().to_string())
+                    .unwrap_or_default();
+                let shown = choices
+                    .iter()
+                    .find(|(v, _)| *v == selected)
+                    .map_or("Automatic", |(_, l)| l.as_str())
+                    .to_owned();
+                let combo = egui::ComboBox::from_id_salt(("tool", &project.project, tool))
+                    .selected_text(&shown)
+                    .width(sizes.field_wide)
+                    .show_ui(ui, |ui| {
+                        for (value, label) in &choices {
+                            if ui.selectable_label(*value == selected, label).clicked() {
+                                acts.push(Act::Choose(
+                                    project.project.clone(),
+                                    tool.clone(),
+                                    value.clone(),
+                                ));
+                            }
+                        }
+                    });
+                let name = format!("{tool} for {}: {shown}", project.root.display());
+                combo
+                    .response
+                    .widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, &name));
+            });
+            match state {
+                State::Ok => ui.weak(text),
+                _ => ui.colored_label(c.warning, text),
+            };
+        }
+        for (file, message) in &project.file_problems {
+            ui.colored_label(c.warning, format!("{}: {message}", file.display()));
+        }
     }
 }
