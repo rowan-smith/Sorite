@@ -64,16 +64,23 @@ fn the_resources_window_samples_only_while_shown() {
                 "the Sorite process is a row"
             );
             // The total has a figure in a measure of this platform that
-            // sums (PSS or private on Linux, private commit on Windows).
-            assert!(
-                sample
-                    .measures
-                    .iter()
-                    .any(|m| m.sums() && sample.total.get(*m).is_some()),
-                "{:?} {:?}",
-                sample.measures,
-                sample.total
-            );
+            // sums (PSS or private on Linux). On Windows the figures come
+            // from job objects, so with no supervised process yet (and the
+            // per-process reader off, E-06) the total is unavailable: the
+            // window must say so, never show zero.
+            let summed = sample
+                .measures
+                .iter()
+                .any(|m| m.sums() && sample.total.get(*m).is_some());
+            if cfg!(target_os = "linux") {
+                assert!(summed, "{:?} {:?}", sample.measures, sample.total);
+            } else if !summed {
+                let total = h
+                    .query_by_label_contains("Total:")
+                    .map(|n| n.accesskit_node().label().unwrap_or_default())
+                    .unwrap_or_default();
+                assert!(total.contains("unavailable"), "{total}");
+            }
         }
         Some(why) => {
             // Elsewhere the core reads no processes yet (ADR 0087): the
