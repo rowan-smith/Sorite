@@ -1,11 +1,12 @@
-//! Phase 3 031: profiles taken with a real profiler, Node's built-in V8
-//! sampler (`node --cpu-prof`), through a run configuration of kind
-//! `profile`. Checks that the hot function is found and opens in the
+//! Phases 3 031 and 032: profiles taken with real profilers, Node's
+//! built-in V8 sampler (`node --cpu-prof`) and Java Flight Recorder
+//! (`java -XX:StartFlightRecording`, converted with `jfr print`), through
+//! a run configuration of kind `profile`. Checks that the hot function is found and opens in the
 //! workspace, that a stopped run says why it has no capture, and that a
 //! cancelled one leaves nothing behind.
 //!
 //! Opt-in (`#[ignore]`): `cargo test -p ide-core --test profiling_real --
-//! --ignored --test-threads=1`. Without Node the slice says so and stops,
+//! --ignored --test-threads=1`. Without Node (or a JDK) a slice says so and stops,
 //! unless `PROFILING_REAL_REQUIRED` is set, as the real-toolchains CI job
 //! does.
 
@@ -74,11 +75,29 @@ fn wait(ide: &mut Ide, what: &str, seconds: u64, mut done: impl FnMut(&Ide) -> b
 /// A trusted workspace with one JavaScript project and the profile
 /// configuration `busy` (`main.js <args>`).
 fn open(args: &[&str]) -> (Fixture, Ide) {
+    open_project(
+        &[("package.json", PACKAGE), ("main.js", MAIN)],
+        "javascript",
+        "main.js",
+        args,
+    )
+}
+
+/// A trusted workspace with `files`, and the profile configuration `busy`
+/// running `target <args>` in its `language` project.
+fn open_project(
+    files: &[(&str, &str)],
+    language: &str,
+    target: &str,
+    args: &[&str],
+) -> (Fixture, Ide) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("busy");
-    fs::create_dir_all(&root).unwrap();
-    fs::write(root.join("package.json"), PACKAGE).unwrap();
-    fs::write(root.join("main.js"), MAIN).unwrap();
+    for (name, text) in files {
+        let path = root.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
     let f = Fixture {
         root: ide_core::workspace::canonicalize(&root).unwrap(),
         config: dir.path().join("config"),
@@ -97,13 +116,13 @@ fn open(args: &[&str]) -> (Fixture, Ide) {
     let project = report
         .projects
         .iter()
-        .find(|p| p.language.as_str() == "javascript")
-        .unwrap_or_else(|| panic!("no JavaScript project: {:?}", report.projects))
+        .find(|p| p.language.as_str() == language)
+        .unwrap_or_else(|| panic!("no {language} project: {:?}", report.projects))
         .id
         .clone();
     let mut config = RunConfiguration::new("busy", "Busy loop", RunKind::Profile);
     config.project = Some(project);
-    config.target = Some("main.js".into());
+    config.target = Some(target.into());
     config.args = args.iter().map(|a| (*a).to_owned()).collect();
     ide.save_run_configuration(config, Scope::Private, None)
         .unwrap();
@@ -202,6 +221,120 @@ fn a_stopped_node_profile_says_why_it_has_no_capture_and_a_cancelled_one_leaves_
     assert!(!folder.exists());
     assert!(ide.performance_profile(id).is_none());
     // The run itself ends.
+    let ProfileSource::Run { run, .. } = ide.performance_profiles().pop().unwrap().source else {
+        unreachable!()
+    };
+    wait(&mut ide, "the cancelled run", 30, |ide| {
+        ide.task_run(run).is_none_or(|r| !r.state.is_active())
+    });
+}
+
+// ---- Java Flight Recorder (032) ------------------------------------------------
+
+/// `Hot.spin` takes nearly all the time.
+const HOT_JAVA: &str = "public class Hot {
+    static long spin(long n) {
+        long x = 0;
+        for (long i = 0; i < n; i++) { x = (x * 31 + i) % 1000003; }
+        return x;
+    }
+    public static void main(String[] args) throws Exception {
+        long end = System.currentTimeMillis() + Long.parseLong(args[0]);
+        long total = 0;
+        while (System.currentTimeMillis() < end) { total += spin(200000); }
+        if (args.length > 1) { Thread.sleep(600000); }
+        System.out.println(\"done \" + (total > 0));
+    }
+}
+";
+
+fn have_jdk() -> bool {
+    let ok = ["java", "jfr"].iter().all(|tool| {
+        std::process::Command::new(tool)
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success())
+    });
+    if !ok {
+        assert!(
+            std::env::var_os("PROFILING_REAL_REQUIRED").is_none(),
+            "`java` and `jfr` are needed here"
+        );
+        eprintln!("a JDK with `jfr` is not available; skipped");
+    }
+    ok
+}
+
+#[test]
+#[ignore = "needs a JDK; run with --ignored"]
+fn a_java_program_is_recorded_converted_and_its_hot_method_opens_at_its_line() {
+    if !have_jdk() {
+        return;
+    }
+    let (f, mut ide) = open_project(&[("Hot.java", HOT_JAVA)], "java", "Hot.java", &["2000"]);
+    let id = ide.profile_run_configuration("busy").unwrap();
+    let folder = capture_folder(&ide, id);
+    wait(&mut ide, "the profile", 120, |ide| {
+        state(ide, id).is_finished()
+    });
+    assert_eq!(
+        state(&ide, id),
+        ProfileState::Ready,
+        "{:?}",
+        ide.performance_profiles()
+    );
+    let entry = ide.performance_profiles().pop().unwrap();
+    assert_eq!(entry.profiler, "Java Flight Recorder");
+    let summary = entry.summary.unwrap();
+    assert_eq!(summary.format, ide_profiling::Format::JfrJson);
+    assert!(summary.stacks > 20, "{summary:?}");
+    let profile = ide.performance_profile(id).unwrap();
+    let top = profile.hotspots(10);
+    let spin = top
+        .iter()
+        .find(|h| profile.frame(h.frame).name == "Hot.spin")
+        .unwrap_or_else(|| panic!("Hot.spin is not hot: {top:?}"));
+    assert!(spin.self_weight * 2 > profile.total(), "{top:?}");
+    // Located by the provider: the file, at a line inside `spin`.
+    let (path, line) = ide.profile_frame_location(id, spin.frame).unwrap();
+    assert_eq!(path, f.root.join("Hot.java"));
+    assert!(matches!(line, Some(2..=6)), "{line:?}");
+    // The runtime's own frames are never opened.
+    if let Some(runtime) =
+        (0..profile.frames.len() as u32).find(|&i| profile.frame(i).name.starts_with("java."))
+    {
+        assert!(ide.profile_frame_location(id, runtime).is_err());
+    }
+    ide.delete_profile(id).unwrap();
+    assert!(!folder.exists());
+}
+
+#[test]
+#[ignore = "needs a JDK; run with --ignored"]
+fn an_unbuilt_java_class_is_refused_and_a_cancelled_recording_leaves_nothing() {
+    if !have_jdk() {
+        return;
+    }
+    let (_f, mut ide) = open_project(
+        &[("Hot.java", HOT_JAVA)],
+        "java",
+        "Hot.java",
+        &["100", "wait"],
+    );
+    let mut config = ide.run_configuration("busy").unwrap().config.clone();
+    config.id = "class".into();
+    config.target = Some("shop.Main".into());
+    ide.save_run_configuration(config, Scope::Private, None)
+        .unwrap();
+    let why = ide.profile_run_configuration("class").unwrap_err();
+    assert!(why.contains("has not been built"), "{why}");
+
+    let id = ide.profile_run_configuration("busy").unwrap();
+    let folder = capture_folder(&ide, id);
+    std::thread::sleep(Duration::from_millis(1500));
+    ide.cancel_profile(id).unwrap();
+    assert_eq!(state(&ide, id), ProfileState::Cancelled);
+    assert!(!folder.exists());
     let ProfileSource::Run { run, .. } = ide.performance_profiles().pop().unwrap().source else {
         unreachable!()
     };
