@@ -45,7 +45,7 @@ Both are a JSON object of environments, each an object of names and values. `$sh
 Add `http-client.private.env.json` to your ignore file. Sorite treats every value from it as a secret, but it cannot stop a committed file from being shared.
 :::
 
-Every private value is a **secret**. It is masked as `••••` everywhere a request or response is shown or kept: the request preview, the request as sent, response headers and body (a server that echoes a token is masked too), errors, history, the copied `curl` command and exported exchanges. `Authorization`, `Cookie`, `Set-Cookie` and API-key headers are always masked. Listing environments returns the names of secret values, never the values.
+Every private value is a **secret**. It is masked as `••••` everywhere a request or response is shown or kept: the request preview, the request as sent, response headers and body (a server that echoes a token is masked too), errors, history, the copied `curl` command and exported exchanges. `Authorization`, `Cookie`, `Set-Cookie` and API-key headers are always masked. A secret of six or more characters is also masked in the encoded forms it commonly takes: percent-encoded (either hex case, and form-encoded with `+`), JSON-escaped, and Base64 in both alphabets at every byte alignment, so it is caught inside a longer encoded value such as Basic `user:secret` sent outside the `Authorization` header. Other encodings (hex, double encoding, compression, encryption) are not recognised; a server that transforms a secret beyond these forms can still show it. Listing environments returns the names of secret values, never the values.
 
 ## Where requests can go
 
@@ -71,7 +71,7 @@ flowchart LR
 
 ## History
 
-The session keeps the last 50 exchanges in memory, masked. Only the four newest keep their whole body; older bodies are cut to 1 MiB. Nothing is written to disk unless you export an exchange to a file you choose (`http.exportExchange`), and an export never replaces a file. **Clear History** (`http.clearHistory`) forgets finished exchanges.
+The session keeps the last 50 exchanges in memory, masked. Only the four newest keep their whole body; older bodies are cut to 1 MiB. The whole history is also held to 48 MiB (bodies, headers and URLs together): past it, the oldest finished exchanges go first and the newest always stays. Without that budget, the per-exchange limits would allow about 80 MiB. Nothing is written to disk unless you export an exchange to a file you choose (`http.exportExchange`), and an export never replaces a file. **Clear History** (`http.clearHistory`) forgets finished exchanges.
 
 ## Documentation viewer
 

@@ -29,6 +29,8 @@ Phase 3 034 asks for requests written in `.http` files (methods, headers, bodies
 
 Accepted, keeping explicit request execution, same-origin redirects, bounded responses, cancellation, credential redaction and safe documentation rendering. Before final acceptance: review redaction of encoded secret variants (for example percent-encoded, Base64 or Basic credentials) and the aggregate memory bound of request history.
 
+**Reviews done (2026-12-15), awaiting the owner's final acceptance.** Encoded variants: secrets were masked only as written; now each secret of six or more characters is also masked percent-encoded (both hex cases, form `+`), JSON-escaped, and in Base64 (standard and URL-safe, every byte alignment, so inside `user:secret`), at most 16 forms per secret; hex, double encoding and compressed or encrypted forms remain unrecognised (documented). History memory: the per-exchange limits allowed about 80 MiB (4 × 8 MiB whole bodies + 46 × 1 MiB); a 48 MiB aggregate budget now drops the oldest finished exchanges first, never the newest; unit-tested with fifty maximal responses.
+
 ## Alternatives considered
 
 - **Follow redirects across origins and drop credential headers** (the outbound client's general rule). Rejected for this client: secrets can sit in any header, the URL or the body, so only the person should decide to send to another host.
