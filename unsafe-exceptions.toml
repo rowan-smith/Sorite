@@ -17,7 +17,7 @@
 [[exception]]
 id = "E-01"
 title = "Owner-only access list for the run secrets file"
-status = "approved"
+status = "retired"
 crate = "crates/ide-private-file"
 modules = ["crates/ide-private-file/src/lib.rs#imp::sys"]
 operations = [
@@ -41,6 +41,7 @@ platforms = ["windows"]
 approved = { date = "2026-12-11", source = "ADR 0063 (Phase 3 018); handle-based rework ADR 0064 owner decision (UP-003)" }
 adr = "0064"
 exit = "Phase 3 036: Windows secrets in Credential Manager; the secrets file and this crate are removed"
+retired = { date = "2026-12-15", source = "Phase 3 036: secrets moved to the operating system credential store (crate ide-credentials, no unsafe); crates/ide-private-file deleted" }
 
 [[exception]]
 id = "E-02"

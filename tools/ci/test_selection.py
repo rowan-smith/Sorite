@@ -218,7 +218,7 @@ class Required(unittest.TestCase):
         )
 
     def test_register_lint_tables_and_ci_tooling_select_platform_lints(self):
-        for path in ["unsafe-exceptions.toml", "Cargo.toml", "crates/ide-private-file/Cargo.toml",
+        for path in ["unsafe-exceptions.toml", "Cargo.toml", "crates/ide-sys/Cargo.toml",
                      "tools/ci/unsafe_check.py", ".github/workflows/ci.yml", ".github/CODEOWNERS"]:
             p = plan("push", [path], ref="refs/heads/x")
             self.assertTrue(p["platform_lint"], path)

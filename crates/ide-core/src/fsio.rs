@@ -872,20 +872,14 @@ pub(crate) fn replace_owned_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-/// Replace a file only the person may read (run secrets): like
-/// [`replace_owned_file`], with the new file created private before
-/// anything is written to it ([`ide_private_file::create_new`]):
-///
-/// - Unix (Linux, macOS): mode `0600`.
-/// - Windows: a protected access list with one entry, full access for the
-///   current user; nothing is inherited from the folder, and no other
-///   process can open the file while it is written.
-///
-/// The access is set and checked through the open file. When the file
-/// cannot be made private nothing is written and the error is returned;
-/// there is no fallback to weaker storage. The operating system credential
-/// store replaces this file in Phase 3 036.
+/// Replace a file only the person may read (Unix without a credential
+/// store, [`crate::credentials`]): like [`replace_owned_file`], with the
+/// new file created with mode `0600` before anything is written to it
+/// (`O_CREAT | O_EXCL`, which never follows a link). When the file cannot
+/// be made private nothing is written and the error is returned.
+#[cfg(unix)]
 pub(crate) fn replace_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
     let parent = match path.parent() {
         Some(p) if !p.as_os_str().is_empty() => p,
         _ => Path::new("."),
@@ -894,7 +888,14 @@ pub(crate) fn replace_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> 
     let mut temp = tempfile::Builder::new()
         .prefix(".axiom-")
         .suffix(".tmp")
-        .make_in(parent, ide_private_file::create_new)?;
+        .make_in(parent, |path| {
+            fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(path)
+        })?;
     temp.as_file_mut().write_all(bytes)?;
     temp.as_file().sync_all()?;
     temp.persist(path).map_err(|err| err.error)?;
@@ -904,19 +905,38 @@ pub(crate) fn replace_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> 
 
 /// Make an existing private file private again when other users could
 /// read it. `Ok(true)` when it had to be changed. A link, folder or other
-/// special file is left alone (`Ok(false)`): the secrets store only reads
-/// regular files. The file is opened once, without following links, and
-/// checked and changed through that handle.
+/// special file is left alone (`Ok(false)`). The file is opened once,
+/// without following links, and checked and changed through that handle.
+#[cfg(unix)]
 pub(crate) fn make_private(path: &Path) -> io::Result<bool> {
-    let file = match ide_private_file::open_existing(path) {
-        Ok(file) => file,
-        Err(err) if err.kind() == io::ErrorKind::InvalidInput => return Ok(false),
-        Err(err) => return Err(err),
+    use rustix::fs::{Mode, OFlags};
+    use std::os::unix::fs::PermissionsExt;
+    // NOFOLLOW refuses a link; NONBLOCK keeps a FIFO from waiting for a
+    // writer. A file its owner may write but not read (`0200`) is opened
+    // for writing instead, without truncating; `fchmod` needs ownership,
+    // not access.
+    let common = OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC | OFlags::NOCTTY;
+    let opened = match rustix::fs::open(path, OFlags::RDONLY | common, Mode::empty()) {
+        Err(rustix::io::Errno::ACCESS) => {
+            rustix::fs::open(path, OFlags::WRONLY | common, Mode::empty())
+        }
+        other => other,
     };
-    if ide_private_file::is_owner_only(&file)? {
+    let file = match opened {
+        Ok(fd) => fs::File::from(fd),
+        // Linux and macOS report ELOOP for a link, FreeBSD EMLINK.
+        Err(rustix::io::Errno::LOOP | rustix::io::Errno::MLINK) => return Ok(false),
+        Err(err) => return Err(err.into()),
+    };
+    let meta = file.metadata()?;
+    if !meta.is_file() {
         return Ok(false);
     }
-    ide_private_file::restrict(&file)?;
+    if meta.permissions().mode() & 0o077 == 0 {
+        return Ok(false);
+    }
+    // fchmod: changes the open file, whatever its path now names.
+    file.set_permissions(fs::Permissions::from_mode(0o600))?;
     Ok(true)
 }
 

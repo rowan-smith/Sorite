@@ -623,13 +623,7 @@ impl Ide {
         for entry in &config.env {
             let (value, secret) = match &entry.value {
                 EnvEntryValue::Value(v) => (v.clone(), false),
-                EnvEntryValue::Secret(name) => (
-                    self.run_configs
-                        .secret(name)
-                        .ok_or_else(|| format!("the secret `{name}` is not set on this computer"))?
-                        .to_owned(),
-                    true,
-                ),
+                EnvEntryValue::Secret(name) => (self.run_secret(name)?.to_owned(), true),
             };
             env.push(EnvOverride {
                 name: entry.name.clone(),

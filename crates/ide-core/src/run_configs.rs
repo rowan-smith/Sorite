@@ -1,6 +1,7 @@
 //! The run and debug configuration subsystem (Phase 3 018): loads the
 //! shared and private files ([`crate::runconfig`]), keeps the combined
-//! list, the selection and the person's secrets, and saves the person's
+//! list and the selection, checks secret references against the
+//! credential service ([`crate::credentials`]), and saves the person's
 //! edits.
 //!
 //! Only the person's own actions write here (configuration editor,
@@ -9,25 +10,32 @@
 //! it is refused while open with unsaved changes, and never written
 //! through a link or outside its folder.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use crate::Ide;
 use crate::invalidations::Invalidation;
 use crate::runconfig::{
     self, Entry, Issue, ParsedFile, PrivateFile, PrivateWorkspace, RunConfiguration, RunKind,
-    Scope, Secrets, Severity,
+    Scope, Severity,
 };
 use crate::subsystem::{Cx, Subsystem};
 
-/// The state: files as read, the combined list and the secrets.
+/// The credential namespace of run configuration secrets.
+pub(crate) const RUN_SECRETS: &str = "run";
+
+/// The state: files as read and the combined list. Secret values live in
+/// the credential service ([`crate::credentials`]); this keeps only the
+/// names set there, to check references.
 #[derive(Debug)]
 pub(crate) struct RunConfigState {
     private_path: PathBuf,
-    secrets_path: PathBuf,
     /// Shared file per open folder (folder order).
     shared: Vec<(PathBuf, ParsedFile)>,
     private: PrivateFile,
-    secrets: Secrets,
+    /// Names of the secrets set in the credential service; `None` until
+    /// it has loaded (references are not judged before then).
+    secret_names: Option<BTreeSet<String>>,
     /// The primary folder, keying the private entry.
     primary: Option<PathBuf>,
     pub(crate) entries: Vec<Entry>,
@@ -46,10 +54,9 @@ impl RunConfigState {
     pub(crate) fn new(paths: &crate::config::ConfigPaths) -> Self {
         Self {
             private_path: paths.run_configurations(),
-            secrets_path: paths.run_secrets(),
             shared: Vec::new(),
             private: PrivateFile::default(),
-            secrets: Secrets::default(),
+            secret_names: None,
             primary: None,
             entries: Vec::new(),
             file_issues: Vec::new(),
@@ -61,8 +68,28 @@ impl RunConfigState {
         }
     }
 
-    pub(crate) fn secret(&self, name: &str) -> Option<&str> {
-        self.secrets.get(name)
+    /// The credential service's run secret names changed.
+    pub(crate) fn set_secret_names(&mut self, names: Vec<String>) -> bool {
+        let names: BTreeSet<String> = names.into_iter().collect();
+        if self.secret_names.as_ref() == Some(&names) {
+            return false;
+        }
+        self.secret_names = Some(names);
+        self.combine();
+        true
+    }
+
+    /// A configuration refers to a secret (the credential service is
+    /// needed).
+    pub(crate) fn uses_secrets(&self) -> bool {
+        self.entries.iter().any(|entry| {
+            entry
+                .config
+                .env
+                .iter()
+                .chain(entry.config.platform.values().flat_map(|p| p.env.iter()))
+                .any(|e| matches!(e.value, runconfig::EnvEntryValue::Secret(_)))
+        })
     }
 
     fn workspace(&self) -> PrivateWorkspace {
@@ -116,33 +143,6 @@ impl RunConfigState {
                 self.private_issues
                     .push((self.private_path.clone(), issue.clone()));
             }
-            match crate::fsio::make_private(&self.secrets_path) {
-                Ok(true) => self.private_issues.push((
-                    self.secrets_path.clone(),
-                    Issue {
-                        id: None,
-                        severity: Severity::Warning,
-                        message:
-                            "other users could read this secrets file; it is now private to you. \
-                                  Consider changing the secrets it holds."
-                                .into(),
-                    },
-                )),
-                Ok(false) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => self
-                    .private_issues
-                    .push((self.secrets_path.clone(), Issue::file_error(e.to_string()))),
-            }
-            self.secrets = match read_small(&self.secrets_path) {
-                Ok(Some(text)) => Secrets::parse(&text),
-                Ok(None) => Secrets::default(),
-                Err(e) => {
-                    self.private_issues
-                        .push((self.secrets_path.clone(), Issue::file_error(e)));
-                    Secrets::default()
-                }
-            };
             self.loaded = true;
         }
         self.file_issues.extend(self.private_issues.iter().cloned());
@@ -162,7 +162,12 @@ impl RunConfigState {
                 .iter()
                 .chain(entry.config.platform.values().flat_map(|p| p.env.iter()))
                 .filter_map(|e| match &e.value {
-                    runconfig::EnvEntryValue::Secret(name) if self.secrets.get(name).is_none() => {
+                    runconfig::EnvEntryValue::Secret(name)
+                        if self
+                            .secret_names
+                            .as_ref()
+                            .is_some_and(|known| !known.contains(name)) =>
+                    {
                         Some(name.clone())
                     }
                     _ => None,
@@ -510,28 +515,39 @@ impl Ide {
         Ok((imported, issues))
     }
 
-    /// Set (or with `None` remove) a secret value on this computer.
+    /// Set (or with `None` remove) a secret value on this computer. It is
+    /// kept in the credential service (the operating system's store); the
+    /// value is used at once, and a store that refuses it later undoes the
+    /// change and says why ([`Ide::credential_status`]).
     pub fn set_run_secret(&mut self, name: &str, value: Option<String>) -> Result<(), String> {
-        let mut secrets = self.run_configs.secrets.clone();
-        secrets.set(name, value)?;
-        crate::fsio::replace_private_file(
-            &self.run_configs.secrets_path,
-            secrets.to_text().as_bytes(),
-        )
-        .map_err(|e| format!("{}: {e}", self.run_configs.secrets_path.display()))?;
-        self.run_configs.secrets = secrets;
-        self.run_configs.combine();
+        runconfig::check_secret(name, value.as_deref())?;
+        self.credentials.set(
+            &crate::credentials::account(RUN_SECRETS, name),
+            value.map(crate::credentials::Secret::new),
+        )?;
+        self.run_configs
+            .set_secret_names(self.credentials.names(RUN_SECRETS));
         self.mark(Invalidation::RunConfigurations);
         Ok(())
     }
 
     /// Names of the secrets set on this computer (never the values).
     pub fn run_secret_names(&self) -> Vec<String> {
-        self.run_configs
-            .secrets
-            .names()
-            .map(str::to_owned)
-            .collect()
+        self.credentials.names(RUN_SECRETS)
+    }
+
+    /// A run secret's value, for a process about to start.
+    pub(crate) fn run_secret(&self, name: &str) -> Result<&str, String> {
+        match self
+            .credentials
+            .value(&crate::credentials::account(RUN_SECRETS, name))
+        {
+            Some(value) => Ok(value.expose()),
+            None if !self.credentials.status().loaded => Err(
+                "secrets are still loading from the credential store; try again in a moment".into(),
+            ),
+            None => Err(format!("the secret `{name}` is not set on this computer")),
+        }
     }
 
     /// Configurations the discovered projects offer and the workspace does

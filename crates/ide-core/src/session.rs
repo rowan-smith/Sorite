@@ -112,6 +112,8 @@ pub mod resource_monitor;
 #[path = "profiling.rs"]
 pub mod profiling;
 
+#[path = "credentials.rs"]
+pub mod credentials;
 #[path = "http_client.rs"]
 pub mod http_client;
 
@@ -345,6 +347,9 @@ pub struct IdeOptions {
     /// Managed installations: catalogue, network and platform (tests use
     /// a fixture).
     pub managed_toolchains: toolchain_install::ManagedOptions,
+    /// Where secrets are kept: the operating system's store, or a given
+    /// one (tests).
+    pub credentials: credentials::CredentialChoice,
 }
 
 impl std::fmt::Debug for IdeOptions {
@@ -377,6 +382,7 @@ impl IdeOptions {
             git: None,
             toolchain_host: None,
             managed_toolchains: toolchain_install::ManagedOptions::default(),
+            credentials: credentials::CredentialChoice::System,
             waker: Box::new(|| {}),
             background: BackgroundLimits::default(),
         }
@@ -580,6 +586,8 @@ pub struct Ide {
     pub(crate) documentation: documentation::DocumentationState,
     pub(crate) recent: recent_projects::RecentProjectsState,
     pub(crate) scaffolds: project_templates::ProjectTemplatesState,
+    /// The shared credential service (036).
+    pub(crate) credentials: credentials::CredentialState,
     pub(crate) breakpoints: crate::breakpoints::BreakpointStore,
     pub(crate) appearance: crate::appearance::Appearance,
     pub(crate) artifacts: crate::artifacts::ArtifactState,
@@ -825,6 +833,11 @@ impl Ide {
             documentation: documentation::DocumentationState::new(),
             recent: recent_projects::RecentProjectsState::new(&paths),
             scaffolds: project_templates::ProjectTemplatesState::new(),
+            credentials: credentials::CredentialState::new(
+                &paths,
+                options.credentials.clone(),
+                Arc::clone(&waker),
+            ),
             breakpoints: crate::breakpoints::BreakpointStore::new(&paths),
             appearance: crate::appearance::Appearance::new(
                 settings.appearance.clone(),
@@ -2836,6 +2849,7 @@ impl Ide {
         self.recovery_tick(now);
         self.semantics_tick(now);
         self.subsystems_poll(now);
+        self.credentials_tick();
         self.resources_tick();
         self.decorations_tick();
         self.tests_tick(now);
@@ -4570,6 +4584,7 @@ pub(crate) struct Parts<'a> {
     pub(crate) documentation: &'a mut documentation::DocumentationState,
     pub(crate) recent: &'a mut recent_projects::RecentProjectsState,
     pub(crate) scaffolds: &'a mut project_templates::ProjectTemplatesState,
+    pub(crate) credentials: &'a mut credentials::CredentialState,
 }
 
 impl Ide {
@@ -4607,6 +4622,7 @@ impl Ide {
             documentation: &mut self.documentation,
             recent: &mut self.recent,
             scaffolds: &mut self.scaffolds,
+            credentials: &mut self.credentials,
         }
     }
 
@@ -4639,8 +4655,9 @@ impl Ide {
             documentation,
             recent,
             scaffolds,
+            credentials,
         } = self.parts(now);
-        let all: [&mut dyn Subsystem; 20] = [
+        let all: [&mut dyn Subsystem; 21] = [
             tasks,
             terminals,
             vcs,
@@ -4661,6 +4678,7 @@ impl Ide {
             documentation,
             recent,
             scaffolds,
+            credentials,
         ];
         for subsystem in all {
             step(subsystem, &mut cx);
@@ -4828,6 +4846,7 @@ impl Ide {
 
 impl Drop for Ide {
     fn drop(&mut self) {
+        self.credentials.settle(Duration::from_secs(1));
         self.debug.shutdown();
         self.prediction.shutdown();
         self.shutdown_tasks(Duration::from_millis(500));

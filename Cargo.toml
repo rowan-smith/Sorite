@@ -8,7 +8,7 @@ members = [
     "crates/ide-language-api",
     "crates/ide-text",
     "crates/ide-process",
-    "crates/ide-private-file",
+    "crates/ide-credentials",
     "crates/ide-sys",
     "extensions/languages/rust",
     "extensions/languages/dotnet",
@@ -43,7 +43,7 @@ default-members = [
     "crates/ide-language-api",
     "crates/ide-text",
     "crates/ide-process",
-    "crates/ide-private-file",
+    "crates/ide-credentials",
     "crates/ide-sys",
     "extensions/languages/rust",
     "extensions/languages/dotnet",
@@ -93,7 +93,7 @@ ide-lang-java = { path = "extensions/languages/java" }
 ide-lang-javascript = { path = "extensions/languages/javascript" }
 ide-text = { path = "crates/ide-text" }
 ide-process = { path = "crates/ide-process" }
-ide-private-file = { path = "crates/ide-private-file" }
+ide-credentials = { path = "crates/ide-credentials" }
 ide-languages = { path = "crates/ide-languages" }
 ide-extensions = { path = "crates/ide-extensions" }
 ide-ai = { path = "crates/ide-ai" }

@@ -18,6 +18,11 @@ artifacts.rs disk
 breakpoints.rs disk
 config.rs disk
 coverage.rs disk
+# credentials.rs keeps the credential names file (<config>/credentials.toml,
+# no values), on Unix without a store the private 0600 file, and deletes the
+# old run-secrets.toml once moved into the store (036); it is not an agent or
+# extension operation.
+credentials.rs disk
 fileops.rs disk
 fsio.rs disk
 history.rs disk

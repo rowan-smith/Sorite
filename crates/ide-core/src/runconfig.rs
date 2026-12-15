@@ -653,6 +653,17 @@ impl PrivateFile {
 
 // ---- secrets ------------------------------------------------------------------
 
+/// A secret's name and value are acceptable.
+pub fn check_secret(name: &str, value: Option<&str>) -> Result<(), String> {
+    if !is_id(name) {
+        return Err(format!("`{name}` is not a valid secret name"));
+    }
+    if value.is_some_and(|v| v.len() > MAX_VALUE_BYTES) {
+        return Err("the value is too long".into());
+    }
+    Ok(())
+}
+
 /// Secret values by name, private to the person. Values are never shown,
 /// logged or written anywhere else.
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -697,12 +708,15 @@ impl Secrets {
         self.values.keys().map(String::as_str)
     }
 
+    /// Names and values (moving the legacy file into the credential
+    /// store).
+    pub fn entries(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.values.iter().map(|(k, v)| (k.as_str(), v.as_str()))
+    }
+
     pub fn set(&mut self, name: &str, value: Option<String>) -> Result<(), String> {
-        if !is_id(name) {
-            return Err(format!("`{name}` is not a valid secret name"));
-        }
+        check_secret(name, value.as_deref())?;
         match value {
-            Some(value) if value.len() > MAX_VALUE_BYTES => Err("the value is too long".into()),
             Some(value) => {
                 if self.values.len() >= MAX_SECRETS && !self.values.contains_key(name) {
                     return Err(format!("at most {MAX_SECRETS} secrets"));

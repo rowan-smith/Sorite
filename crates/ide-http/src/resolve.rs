@@ -77,12 +77,29 @@ pub struct Redactor {
     secrets: Vec<String>,
 }
 
+/// Secrets shorter than this are masked only as written: their encoded
+/// forms are too short to tell from ordinary text.
+pub const MIN_ENCODED_SECRET: usize = 6;
+/// Encoded forms kept per secret (see [`encoded_forms`]).
+const MAX_FORMS: usize = 16;
+
 impl Redactor {
-    pub fn new(mut secrets: Vec<String>) -> Self {
-        secrets.retain(|s| !s.is_empty());
-        secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
-        secrets.dedup();
-        Self { secrets }
+    /// Masks each secret as written and in the encoded forms it commonly
+    /// takes in a request or response: percent-encoded (either hex case,
+    /// `+` for spaces as in forms), JSON-escaped, and Base64 (standard and
+    /// URL-safe alphabets, at every byte alignment, so a secret inside a
+    /// longer encoded value such as `user:secret` is caught too).
+    pub fn new(secrets: Vec<String>) -> Self {
+        let mut all = Vec::new();
+        for secret in secrets.into_iter().filter(|s| !s.is_empty()) {
+            if secret.len() >= MIN_ENCODED_SECRET {
+                all.extend(encoded_forms(&secret));
+            }
+            all.push(secret);
+        }
+        all.sort_by_key(|s| std::cmp::Reverse(s.len()));
+        all.dedup();
+        Self { secrets: all }
     }
 
     /// `text` with every secret value masked.
@@ -130,6 +147,76 @@ impl Redactor {
     pub fn is_empty(&self) -> bool {
         self.secrets.is_empty()
     }
+}
+
+/// The encoded forms of `secret` other than itself, each at least
+/// [`MIN_ENCODED_SECRET`] long.
+pub fn encoded_forms(secret: &str) -> Vec<String> {
+    let mut forms = Vec::new();
+    for upper in [true, false] {
+        forms.push(percent(secret, upper, false));
+        forms.push(percent(secret, upper, true));
+    }
+    if let Ok(json) = serde_json::to_string(secret) {
+        forms.push(json[1..json.len() - 1].to_owned());
+    }
+    for alphabet in [STANDARD, URL_SAFE] {
+        for skip in 0..3 {
+            forms.push(base64_core(secret.as_bytes(), skip, alphabet));
+        }
+    }
+    forms.retain(|f| f.len() >= MIN_ENCODED_SECRET && f != secret);
+    forms.sort();
+    forms.dedup();
+    forms.truncate(MAX_FORMS);
+    forms
+}
+
+/// Percent-encoding of everything but unreserved characters; with
+/// `form`, spaces become `+`.
+fn percent(text: &str, upper: bool, form: bool) -> String {
+    let mut out = String::with_capacity(text.len() * 3);
+    for b in text.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            out.push(b as char);
+        } else if form && b == b' ' {
+            out.push('+');
+        } else if upper {
+            out.push_str(&format!("%{b:02X}"));
+        } else {
+            out.push_str(&format!("%{b:02x}"));
+        }
+    }
+    out
+}
+
+const STANDARD: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const URL_SAFE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+/// The Base64 characters that depend only on `bytes` when they start
+/// `skip` bytes (0 to 2) into a longer encoded value: whatever comes
+/// before or after, these characters appear unchanged.
+fn base64_core(bytes: &[u8], skip: usize, alphabet: &[u8; 64]) -> String {
+    let mut padded = vec![0u8; skip];
+    padded.extend_from_slice(bytes);
+    let bits_start = skip * 8;
+    let bits_end = padded.len() * 8;
+    let mut out = String::new();
+    let mut i = 0;
+    while i * 6 + 6 <= bits_end {
+        if i * 6 >= bits_start {
+            let bit = i * 6;
+            let mut v = 0u32;
+            for k in 0..6 {
+                let b = bit + k;
+                let byte = padded[b / 8];
+                v = (v << 1) | u32::from((byte >> (7 - b % 8)) & 1);
+            }
+            out.push(alphabet[v as usize] as char);
+        }
+        i += 1;
+    }
+    out
 }
 
 /// Where values come from.
@@ -309,6 +396,48 @@ pub fn as_curl(request: &Resolved) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn encoded_secrets_are_masked_too() {
+        let secret = "s3cr3t value/ü";
+        let r = Redactor::new(vec![secret.into()]);
+        // Percent-encoded in a query, either hex case, and form-encoded.
+        let q = format!("https://x.test/?k={}", percent(secret, true, false));
+        assert!(!r.text(&q).contains("s3cr3t"), "{}", r.text(&q));
+        let q = format!("k={}&b=1", percent(secret, false, true));
+        assert!(!r.text(&q).contains("s3cr3t"), "{}", r.text(&q));
+        // JSON-escaped.
+        let body = serde_json::json!({ "token": "s3cr3t \"value\"/ü" }).to_string();
+        let r2 = Redactor::new(vec!["s3cr3t \"value\"/ü".into()]);
+        assert!(!r2.text(&body).contains("s3cr3t"), "{}", r2.text(&body));
+        // Base64 of `user:secret` (Basic credentials outside the
+        // Authorization header), every alignment, both alphabets.
+        for prefix in ["", "u:", "us:", "use:"] {
+            let raw = format!("{prefix}{secret}");
+            let encoded = base64_core(raw.as_bytes(), 0, STANDARD);
+            let shown = r.text(&format!("credentials={encoded}"));
+            assert!(shown.contains(MASK), "{prefix}: {shown}");
+            let encoded = base64_core(raw.as_bytes(), 0, URL_SAFE);
+            assert!(r.text(&encoded).contains(MASK), "{prefix} url-safe");
+        }
+        // The plain secret, as before.
+        assert_eq!(r.text(secret), MASK);
+        // Short secrets are not expanded into short encoded forms.
+        let short = Redactor::new(vec!["ab1".into()]);
+        assert_eq!(short.text("YWIx abc"), "YWIx abc");
+        // Bounded.
+        assert!(encoded_forms(&"x".repeat(1000)).len() <= MAX_FORMS);
+    }
+
+    #[test]
+    fn base64_core_matches_a_real_encoder() {
+        // RFC 4648 vectors: "foobar" -> "Zm9vYmFy".
+        assert_eq!(base64_core(b"foobar", 0, STANDARD), "Zm9vYmFy");
+        // Inside "xfoobar" ("eGZvb2Jhcg=="), the stable part for skip 1.
+        let inner = base64_core(b"foobar", 1, STANDARD);
+        assert!("eGZvb2Jhcg".contains(&inner), "{inner}");
+        assert!(inner.len() >= 6);
+    }
     use crate::env::Variable;
     use crate::parse::parse;
 

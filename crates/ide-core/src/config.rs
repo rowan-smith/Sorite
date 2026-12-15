@@ -114,7 +114,20 @@ impl ConfigPaths {
         self.dir.join("breakpoints.toml")
     }
 
-    /// Secret values run configurations refer to (owner-only file).
+    /// The credential profile id and the names of the secrets kept in the
+    /// operating system's store (no values).
+    pub fn credentials_index(&self) -> PathBuf {
+        self.dir.join("credentials.toml")
+    }
+
+    /// Unix without a credential store: the private file (mode `0600`)
+    /// secrets are kept in instead, which the person is told about.
+    pub fn credentials_fallback(&self) -> PathBuf {
+        self.dir.join("credentials-private.toml")
+    }
+
+    /// The run secrets file of earlier versions, moved into the credential
+    /// store and deleted on first start.
     pub fn run_secrets(&self) -> PathBuf {
         self.dir.join("run-secrets.toml")
     }

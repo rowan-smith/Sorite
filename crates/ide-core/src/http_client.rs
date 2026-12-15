@@ -47,6 +47,32 @@ pub const MAX_KEPT_BODY: usize = 1024 * 1024;
 /// Newest exchanges whose bodies are kept whole (up to
 /// [`ide_http::send::MAX_RESPONSE_BYTES`]).
 pub const FULL_BODIES: usize = 4;
+/// Bytes the whole history may hold (bodies, headers, URLs). Without it
+/// the per-exchange limits allow about 80 MiB; this leaves room for the
+/// [`FULL_BODIES`] newest at their largest and some older ones cut to
+/// [`MAX_KEPT_BODY`]. Past it the oldest finished exchanges go first, and
+/// the newest always stays.
+pub const MAX_HISTORY_BYTES: usize = 48 * 1024 * 1024;
+
+/// Bytes an exchange holds in the history (its kept text and bodies).
+fn exchange_bytes(exchange: &Exchange) -> usize {
+    let headers = |h: &[(String, String)]| h.iter().map(|(k, v)| k.len() + v.len()).sum::<usize>();
+    let sent = &exchange.sent;
+    let mut total = sent.method.len()
+        + sent.url.len()
+        + headers(&sent.headers)
+        + sent.body.as_ref().map_or(0, String::len);
+    match &exchange.outcome {
+        Outcome::Response(r) => {
+            total += r.body.len()
+                + headers(&r.headers)
+                + r.redirects.iter().map(|d| d.to.len()).sum::<usize>();
+        }
+        Outcome::Failed(reason) => total += reason.len(),
+        Outcome::Cancelled => {}
+    }
+    total
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct HttpExchangeId(pub u64);
@@ -178,6 +204,32 @@ impl HttpClientState {
                 *exchange = Arc::new(cut);
             }
         }
+        // The aggregate budget: drop the oldest finished exchanges, never
+        // the newest one.
+        let mut total = self.history_bytes();
+        while total > MAX_HISTORY_BYTES && self.history.len() > 1 {
+            let last = self.history.len() - 1;
+            let Some(i) = self
+                .history
+                .iter()
+                .take(last)
+                .position(|e| e.running.is_none())
+            else {
+                break;
+            };
+            if let Some(removed) = self.history.remove(i) {
+                total -= removed.exchange.as_deref().map_or(0, exchange_bytes);
+            }
+        }
+    }
+
+    /// Bytes the history holds now.
+    fn history_bytes(&self) -> usize {
+        self.history
+            .iter()
+            .filter_map(|e| e.exchange.as_deref())
+            .map(exchange_bytes)
+            .sum()
     }
 }
 
@@ -572,5 +624,77 @@ impl Ide {
             })?;
         std::io::Write::write_all(&mut file, text.as_bytes())
             .map_err(|e| format!("could not write {}: {e}", dest.display()))
+    }
+}
+
+#[cfg(test)]
+mod history_tests {
+    use super::*;
+    use ide_http::send::ResponseData;
+
+    fn entry(id: u64, body: usize) -> Entry {
+        Entry {
+            view: HttpHistoryEntry {
+                id: HttpExchangeId(id),
+                file: PathBuf::from("a.http"),
+                name: None,
+                method: "GET".into(),
+                url: "http://127.0.0.1/".into(),
+                environment: None,
+                started: SystemTime::UNIX_EPOCH,
+                state: HttpState::Done,
+                status: Some(200),
+                elapsed: None,
+                size: Some(body),
+            },
+            exchange: Some(Arc::new(Exchange {
+                sent: SentRequest {
+                    name: None,
+                    method: "GET".into(),
+                    url: "http://127.0.0.1/".into(),
+                    headers: Vec::new(),
+                    body: None,
+                    body_bytes: 0,
+                },
+                outcome: Outcome::Response(Box::new(ResponseData {
+                    status: 200,
+                    headers: Vec::new(),
+                    body: vec![b'x'; body],
+                    truncated: false,
+                    headers_after: Duration::ZERO,
+                    redirects: Vec::new(),
+                    not_followed: None,
+                })),
+                started: SystemTime::UNIX_EPOCH,
+                elapsed: Duration::ZERO,
+            })),
+            running: None,
+        }
+    }
+
+    #[test]
+    fn the_whole_history_stays_within_its_byte_budget() {
+        let mut state = HttpClientState::new();
+        // Fifty of the largest responses would hold about 80 MiB without
+        // the aggregate budget.
+        for id in 0..MAX_HISTORY as u64 {
+            state
+                .history
+                .push_back(entry(id, ide_http::send::MAX_RESPONSE_BYTES));
+            state.trim();
+            assert!(state.history_bytes() <= MAX_HISTORY_BYTES, "after {id}");
+        }
+        // The newest exchanges are kept, the oldest went first.
+        let ids: Vec<u64> = state.history.iter().map(|e| e.view.id.0).collect();
+        assert_eq!(*ids.last().unwrap(), MAX_HISTORY as u64 - 1);
+        assert!(ids.windows(2).all(|w| w[0] < w[1]));
+        assert!(ids.len() > FULL_BODIES + 8, "{ids:?}");
+        // One exchange alone is never dropped, even over budget.
+        let mut state = HttpClientState::new();
+        state
+            .history
+            .push_back(entry(1, ide_http::send::MAX_RESPONSE_BYTES));
+        state.trim();
+        assert_eq!(state.history.len(), 1);
     }
 }

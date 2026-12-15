@@ -221,6 +221,10 @@ fn fixture_with(langs: &[&'static str]) -> Fixture {
     let proc = built("ide-process", "ide-fake-proc");
     let dap = built("ide-debug", "ide-fake-dap");
     let mut options = IdeOptions::new(ConfigPaths::at(dir.path().join("config")));
+    // Tests never write to the person's own credential store.
+    options.credentials = ide_core::credentials::CredentialChoice::Store(std::sync::Arc::new(
+        ide_core::credentials::MemoryStore::default(),
+    ));
     options.extra_extensions = langs.iter().map(|l| manifest(l)).collect();
     options.providers = langs
         .iter()
