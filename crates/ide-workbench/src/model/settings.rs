@@ -263,6 +263,15 @@ impl Settings {
         s
     }
 
+    /// Open on `category` with `query` in the search field (a setting
+    /// chosen in Search Everywhere).
+    pub fn open_at(ide: &Ide, category: Category, query: &str) -> Self {
+        let mut s = Self::open(ide, Some(category));
+        s.query = query.to_owned();
+        s.category = category;
+        s
+    }
+
     /// Read the extensions with settings again (after
     /// `Invalidation::Extensions`).
     pub fn read_extensions(&mut self, ide: &Ide) {
@@ -639,6 +648,67 @@ impl Settings {
     }
 }
 
+/// A setting or page Search Everywhere found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found {
+    pub title: String,
+    pub category: Category,
+}
+
+/// Settings and settings pages matching `text`, for Search Everywhere
+/// (at most `limit`; nothing for fewer than two characters). Reads no
+/// extension list, so it is cheap enough for every keystroke.
+pub fn search(ide: &Ide, text: &str, limit: usize) -> Vec<Found> {
+    let words: Vec<String> = text.split_whitespace().map(str::to_lowercase).collect();
+    if text.trim().chars().count() < 2 {
+        return Vec::new();
+    }
+    let matches = |t: &str| {
+        let t = t.to_lowercase();
+        words.iter().all(|w| t.contains(w))
+    };
+    let values = Values::read(ide);
+    let probe = Settings {
+        query: String::new(),
+        category: Category::Appearance,
+        original: values.clone(),
+        draft: values,
+        theme_at_open: String::new(),
+        errors: Vec::new(),
+        extensions: Vec::new(),
+        pane: Pane::default(),
+        toolchains: Toolchains::default(),
+    };
+    let mut out: Vec<Found> = probe
+        .fields(ide)
+        .into_iter()
+        .filter(|f| {
+            matches(&format!(
+                "{} {} {}",
+                f.category.title(),
+                f.title,
+                f.description
+            ))
+        })
+        .map(|f| Found {
+            title: f.title.to_owned(),
+            category: f.category,
+        })
+        .collect();
+    for c in Category::ALL {
+        if let Some((title, words)) = section(c)
+            && matches(&format!("{} {title} {words}", c.title()))
+        {
+            out.push(Found {
+                title: title.to_owned(),
+                category: c,
+            });
+        }
+    }
+    out.truncate(limit);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -758,6 +828,27 @@ mod tests {
         assert!(s.page(&ide)[0].description.contains("disabled or missing"));
         assert!(!s.apply(&mut ide), "the core refuses an unknown keymap");
         assert!(s.errors[0].contains("no keymap"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn search_everywhere_finds_settings_and_pages() {
+        let (ide, dir) = ide("search");
+        let found = search(&ide, "theme", 8);
+        assert_eq!(found[0].title, "Colour theme");
+        assert_eq!(found[0].category, Category::Appearance);
+        assert!(
+            search(&ide, "sdk", 8)
+                .iter()
+                .any(|f| f.title == "Toolchains")
+        );
+        assert!(
+            search(&ide, "t", 8).is_empty(),
+            "one character finds nothing"
+        );
+        assert!(search(&ide, "zzzz", 8).is_empty());
+        let s = Settings::open_at(&ide, Category::Appearance, "theme");
+        assert_eq!(s.page(&ide).len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

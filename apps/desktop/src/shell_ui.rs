@@ -1505,6 +1505,8 @@ impl AxiomApp {
             Symbol(u64, usize),
             /// The hand-over to workspace search.
             Search(String),
+            /// A setting or settings page.
+            Setting(ide_workbench::model::settings::Category, String),
         }
         let mut rows: Vec<(String, String, Row)> = Vec::new();
         let mut empty: Option<String> = None;
@@ -1547,6 +1549,14 @@ impl AxiomApp {
                     c.title.clone(),
                     tag("Action", key),
                     Row::Command(c.id.clone()),
+                ));
+            }
+            let room = limit.saturating_sub(rows.len()).min(palette::ALL_LIMIT);
+            for found in ide_workbench::model::settings::search(&self.ide, text, room) {
+                rows.push((
+                    found.title.clone(),
+                    tag("Setting", found.category.title().to_owned()),
+                    Row::Setting(found.category, found.title),
                 ));
             }
             if rows.is_empty() && !all {
@@ -1719,6 +1729,13 @@ impl AxiomApp {
                         }
                     }
                     Row::Search(query) => self.search_for(&query),
+                    Row::Setting(category, title) => {
+                        self.dialog = Some(super::Dialog::Settings(Box::new(
+                            ide_workbench::model::settings::Settings::open_at(
+                                &self.ide, category, &title,
+                            ),
+                        )));
+                    }
                 }
             }
         }

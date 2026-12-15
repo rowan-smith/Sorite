@@ -194,3 +194,21 @@ fn the_development_environment_pages_read_only_while_shown() {
     frames(&mut h, 3);
     assert!(h.query_by_label("Project requirements").is_some());
 }
+
+/// Settings appear in Search Everywhere and open the dialog on their page.
+#[test]
+fn search_everywhere_opens_a_setting() {
+    let (mut h, _ws) = launch();
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command("search.everywhere", &ctx);
+    frames(&mut h, 3);
+    type_text(&mut h, "colour theme");
+    frames(&mut h, 4);
+    h.get_by_label("Colour theme").click();
+    frames(&mut h, 4);
+    let Some(Dialog::Settings(s)) = &h.state().dialog else {
+        panic!("the dialog opens");
+    };
+    assert_eq!(s.category.title(), "Appearance");
+    assert!(h.query_by_label_contains("Colour theme:").is_some());
+}
