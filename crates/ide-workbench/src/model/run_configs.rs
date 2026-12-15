@@ -911,6 +911,12 @@ pub fn credential_text(status: &ide_core::credentials::CredentialStatus) -> (Str
             true,
         ),
         B::Unavailable { reason } => (format!("Secret values cannot be saved: {reason}."), true),
+        B::Inaccessible { reason } => (
+            format!(
+                "The secret store is not answering ({reason}): secret values cannot be saved until it opens again. Try again later."
+            ),
+            true,
+        ),
     };
     if status.saving > 0 {
         text.push_str(&format!(" Saving {} change(s)…", status.saving));
@@ -950,6 +956,14 @@ mod tests {
         };
         let (text, warn) = credential_text(&s);
         assert!(warn && text.contains("no Secret Service") && text.contains("only you can read"));
+        // A store that is locked or not answering refuses saving and
+        // never falls back to the file.
+        s.backend = CredentialBackend::Inaccessible {
+            reason: "the keyring is locked".into(),
+        };
+        let (text, warn) = credential_text(&s);
+        assert!(warn && text.contains("the keyring is locked") && text.contains("Try again"));
+        assert!(!text.contains("only you can read"));
     }
 
     #[test]
