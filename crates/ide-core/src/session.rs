@@ -110,6 +110,12 @@ pub mod resource_monitor;
 #[path = "profiling.rs"]
 pub mod profiling;
 
+#[path = "http_client.rs"]
+pub mod http_client;
+
+#[path = "documentation.rs"]
+pub mod documentation;
+
 #[path = "supporting.rs"]
 pub(crate) mod supporting;
 
@@ -564,6 +570,8 @@ pub struct Ide {
     /// The resource monitor (Phase 3 030).
     pub(crate) resource_monitor: resource_monitor::ResourceMonitor,
     pub(crate) profiling: profiling::ProfilingState,
+    pub(crate) http: http_client::HttpClientState,
+    pub(crate) documentation: documentation::DocumentationState,
     pub(crate) breakpoints: crate::breakpoints::BreakpointStore,
     pub(crate) appearance: crate::appearance::Appearance,
     pub(crate) artifacts: crate::artifacts::ArtifactState,
@@ -805,6 +813,8 @@ impl Ide {
             dependencies: crate::dependencies::DependencyState::new(),
             resource_monitor: resource_monitor::ResourceMonitor::new(),
             profiling: profiling::ProfilingState::new(),
+            http: http_client::HttpClientState::new(),
+            documentation: documentation::DocumentationState::new(),
             breakpoints: crate::breakpoints::BreakpointStore::new(&paths),
             appearance: crate::appearance::Appearance::new(
                 settings.appearance.clone(),
@@ -4519,6 +4529,8 @@ pub(crate) struct Parts<'a> {
     pub(crate) dependencies: &'a mut crate::dependencies::DependencyState,
     pub(crate) resource_monitor: &'a mut resource_monitor::ResourceMonitor,
     pub(crate) profiling: &'a mut profiling::ProfilingState,
+    pub(crate) http: &'a mut http_client::HttpClientState,
+    pub(crate) documentation: &'a mut documentation::DocumentationState,
 }
 
 impl Ide {
@@ -4552,6 +4564,8 @@ impl Ide {
             dependencies: &mut self.dependencies,
             resource_monitor: &mut self.resource_monitor,
             profiling: &mut self.profiling,
+            http: &mut self.http,
+            documentation: &mut self.documentation,
         }
     }
 
@@ -4580,8 +4594,10 @@ impl Ide {
             dependencies,
             resource_monitor,
             profiling,
+            http,
+            documentation,
         } = self.parts(now);
-        let all: [&mut dyn Subsystem; 16] = [
+        let all: [&mut dyn Subsystem; 18] = [
             tasks,
             terminals,
             vcs,
@@ -4598,6 +4614,8 @@ impl Ide {
             dependencies,
             resource_monitor,
             profiling,
+            http,
+            documentation,
         ];
         for subsystem in all {
             step(subsystem, &mut cx);

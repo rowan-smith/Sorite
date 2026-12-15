@@ -2673,7 +2673,7 @@ Local runs (Linux VM): `profiling_real` 6 of 6 passed twice (Node 22, OpenJDK 25
 
 - **Python** (`sorite.python/tasks`): `py-spy record --format speedscope --rate 250 -- <interpreter> <script>` with the project's interpreter and environment.
 - **TypeScript** (`sorite.javascript/tasks`): `.ts`, `.mts` and `.cts` targets run with `--experimental-strip-types`; frames open at the `.ts` line.
-- **Contract 3.10**: `CaptureFormat::PerfScript` and the shared, data-only `perf_plan`: `perf record --freq 499 --call-graph dwarf,16384 --max-size 256M`, converted by `perf script --fields comm,tid,ip,sym,srcline --full-source-path`. Refused off Linux, and when `kernel.perf_event_paranoid` is above 2, with the reason.
+- **Contract 3.10**: `CaptureFormat::PerfScript` and the shared, data-only `perf_plan`: `perf record --event cpu-clock --freq 499 --call-graph dwarf,16384 --max-size 256M`, converted by `perf script --fields comm,tid,ip,sym,srcline --full-source-path`. Refused off Linux, and when `kernel.perf_event_paranoid` is above 2, with the reason.
 - **`ide-profiling`**: a `perf script` reader (inlined frames, unknown symbols, `??:0` lines); Rust's mangled names are demangled with `rustc-demangle`, already in the tree.
 - **Rust** (`sorite.rust/cargo`) and **C/C++** (`sorite.cpp/tasks`): the built binary (a path, a Cargo binary in `target/debug` or `target/release`, or an executable in a usual build folder); an unbuilt one is refused with "build it first".
 - **CI**: real-toolchains installs py-spy 0.4.1 and perf for the runner's kernel, and sets `kernel.perf_event_paranoid=2` on the runner (Ubuntu's default 4 forbids unprivileged sampling). Sorite itself never changes that setting.
@@ -2708,3 +2708,41 @@ Local runs (Linux VM, `perf_event_paranoid` 2): `profiling_real` 12 of 12 passed
 - DWARF unwinding writes about 8 MB of `perf.data` per second at 499 Hz; recording stops at 256 MiB, which is about 30 seconds.
 - On Ubuntu, `/usr/bin/perf` refuses to run when the installed `linux-tools` package does not match the running kernel; the profile then fails with perf's message.
 - Physical hardware and Windows/macOS runs of the real slices have not been made; CI runs them on Linux.
+
+## 034 — HTTP development client and documentation viewer
+
+**Result:** done. Requests written in `.http` files are sent one at a time, only when asked, through the one outbound client with a same-origin redirect rule; private environment values are secrets and are masked in everything kept or shown. The documentation viewer renders project pages, symbol hovers, dependency information and explicitly fetched web pages through the shared safe Markdown preview. Design: [HTTP client and documentation viewer](../architecture/http-client-documentation.md); decision: [ADR 0089](../adr/0089-http-client-documentation.md) (proposed).
+
+**Commits:** `1c073be` (`ide-http` crate and outbound client methods), this close-out (core subsystems, commands, views, docs).
+
+### What was built
+
+- **`ide-http`** (UI-free): `.http`/`.rest` parser (separators, `@name`, `@no-redirect`, `@timeout`, file variables, URL continuation lines; response handlers recognised and never run; file includes refuse to send); environment provider contract `sorite.http.environments` 1.0 with registry and the built-in env-files provider; resolution that refuses undefined variables, loops, relative URLs, header line breaks and a `Host` header naming another host; a redactor; sending with same-origin redirects (at most 5), an 8 MiB body bound and cancellation at any point; body views (formatted JSON, text, binary note; HTML as text).
+- **Outbound client**: purposes `HttpClient` and `Documentation`, methods PUT, PATCH, DELETE, HEAD and OPTIONS, response headers (bounded). Policy unchanged.
+- **Core**: `HttpClientState` (`Ide::http_requests`, `http_environments`, `select_http_environment`, `http_request_preview`, `send_http_request`, `cancel_http_request`, `http_history`, `http_exchange`, `http_response_view`, `http_exchange_text`, `export_http_exchange`, `clear_http_history`, `register_http_environment_provider`) and `DocumentationState` (`documentation_pages`, `documentation_page`, `documentation_link`, `symbol_documentation`, `dependency_documentation`, `fetch_documentation`, `documentation_fetches`, `cancel_documentation_fetch`). Invalidations `HttpClient` and `Documentation` (vocabulary 1.14). Views `http` and `documentation` (right dock). Commands `http.sendRequest`, `http.cancelRequests`, `http.clearHistory` (native), `http.selectEnvironment`, `http.copyAsCurl`, `http.exportExchange`, `documentation.showSymbol`, `documentation.fetchPage` (frontend).
+
+### Tests
+
+| Requirement | Evidence |
+|---|---|
+| Local fixture GET, POST, error, redirect, large, stall | `ide-http` `send`: `get_shows_status_headers_json_and_masks_credentials_everywhere`, `post_error_and_large_bodies` (8 MiB bound, truncated), `redirects_follow_only_the_same_origin` (same-origin 302 and 303→GET followed; other origin shown, the credential never reaches it; `@no-redirect`; loop stopped after 5), `a_stalled_body_is_cancelled_at_once_or_times_out` |
+| Cancellation | stalled body cancelled within 5 s; cancelled before start sends nothing; core `a_stalled_request_is_cancelled_and_history_is_bounded_and_cleared` through `http.cancelRequests` |
+| Credential redaction | echoed secrets masked in body, headers (`Set-Cookie`), URL, request as sent, history, preview, `curl`, exchange text and export (core `opening_never_sends_and_the_command_sends_the_request_at_the_caret_with_secrets_masked`); errors masked (`the_policy_refuses_plain_http_to_other_hosts_and_unreachable_ports_fail`); `Debug` of variables and requests masks |
+| No execution on open | the same core test: opening and listing send nothing (server hit count 0); handlers never run (parser unit test) |
+| Trust | `untrusted_folders_send_without_private_values` |
+| Provider contract, second registrant | `ide-http` `environments` (synthetic second provider merged below the first, duplicate and newer-contract registrations refused, secrets need `include_private`); core `a_second_provider_registers_through_the_contract` |
+| Documentation navigation and preview | `documentation_pages_render_safely_and_links_stay_inside_the_folder` (page list, titles, links to pages, files, anchors and web) and `package_documentation_shows_what_the_graph_knows_and_a_local_readme_safely` |
+| Unsafe active content refused | only preview elements and `data-*`/`title`/`class`/`id` attributes in rendered pages; `javascript:`, `data:`, `file:` and folder-leaving links refused; HTTP and non-https fetches refused; fetched HTML reduced to text without scripts, styles, frames or SVG (unit test) |
+| Registries | presentation, commands and access-class fixtures; `ide-fields` allow-list |
+
+Local runs (Linux VM): `ide-http` 14 tests, the new core tests and the registry suites passed; workspace clippy with `-D warnings` clean. CI results are recorded once the run finishes.
+
+**Unified UI.** The core gives the native workbench the request list of an `.http` document (for "Send" lenses at each request line), environments, previews, history, response views, documentation pages and link targets, eight commands, two view ids and two refresh signals. Requests are documents in the editor with the response beside or below; the `http` tool window lists history and environments; the documentation viewer is a right tool window or preview tab. These are built natively by the native frontend thread; the WebView workbench is not extended.
+
+**Limitations.**
+
+- Plain `http://` to a non-loopback host is refused by the outbound policy (for example a server on the local network).
+- No scripts, response handlers, file includes, chaining from earlier responses, GraphQL or WebSocket. Not API management.
+- History is in memory for the session only.
+- Dependency documentation reads only a README beside the package's files; documentation sites need an explicit fetch, and fetched HTML is shown as text.
+- The native views are not built yet (native frontend thread).

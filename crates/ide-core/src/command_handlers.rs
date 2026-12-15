@@ -13,6 +13,36 @@ use ide_languages::testing::TestSelection;
 
 /// (id, owning subsystem, handler).
 const NATIVE: &[(&str, &str, NativeFn)] = &[
+    (ids::HTTP_SEND, "http", |ide, call| {
+        let id = call.active.ok_or("no .http document is active")?;
+        let line = ide
+            .document(id)
+            .map(|d| d.text.char_to_line(d.selection.head))
+            .ok_or("no .http document is active")?;
+        let index = ide
+            .http_request_at_line(id, line)
+            .ok_or("the caret is not in a request")?;
+        ide.send_http_request(id, index).map(|_| ())
+    }),
+    (ids::HTTP_CANCEL, "http", |ide, _| {
+        let sending: Vec<_> = ide
+            .http_history()
+            .into_iter()
+            .filter(|e| e.state == crate::http_client::HttpState::Sending)
+            .map(|e| e.id)
+            .collect();
+        if sending.is_empty() {
+            return Err("no request is being sent".into());
+        }
+        for id in sending {
+            let _ = ide.cancel_http_request(id);
+        }
+        Ok(())
+    }),
+    (ids::HTTP_CLEAR_HISTORY, "http", |ide, _| {
+        ide.clear_http_history();
+        Ok(())
+    }),
     (ids::RUN_SELECTED, "run_configs", |ide, _| {
         start_selected(ide, crate::run_sessions::RunMode::Run)
     }),

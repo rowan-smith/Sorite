@@ -53,6 +53,7 @@ module.exports = {
         'architecture/package-operations',
         'architecture/resource-monitor',
         'architecture/profiling',
+        'architecture/http-client-documentation',
         'architecture/lazy-loading',
         'architecture/profiles',
         'architecture/extensions',

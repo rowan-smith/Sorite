@@ -1728,6 +1728,7 @@ dependencies = [
  "ide-debug",
  "ide-editor-decorations",
  "ide-extensions",
+ "ide-http",
  "ide-languages",
  "ide-private-file",
  "ide-process",
@@ -1791,6 +1792,15 @@ dependencies = [
  "thiserror 2.0.21",
  "toml",
  "toml_edit",
+]
+
+[[package]]
+name = "ide-http"
+version = "0.1.0"
+dependencies = [
+ "ide-contracts",
+ "ide-process",
+ "serde_json",
 ]
 
 [[package]]
@@ -1959,6 +1969,7 @@ dependencies = [
 name = "ide-profiling"
 version = "0.1.0"
 dependencies = [
+ "rustc-demangle",
  "serde",
  "serde_json",
 ]

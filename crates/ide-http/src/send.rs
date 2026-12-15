@@ -39,9 +39,9 @@ impl Cancel {
         self.0.lock().unwrap_or_else(PoisonError::into_inner).0
     }
 
-    /// Arm with the current call's canceller; false when already
-    /// cancelled.
-    fn arm(&self, canceller: Canceller) -> bool {
+    /// Arm with the current call's canceller, so that cancelling shuts
+    /// its connection down; false when already cancelled (do not send).
+    pub fn arm(&self, canceller: Canceller) -> bool {
         let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if state.0 {
             return false;

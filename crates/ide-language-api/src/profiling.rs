@@ -151,6 +151,11 @@ pub fn perf_plan(
     let capture = folder.join(PERF_CAPTURE);
     let mut plan_args = vec![
         "record".to_owned(),
+        // The kernel's CPU clock: a software event, available in virtual
+        // machines that expose no hardware counters (where the default
+        // `cycles` event leaves an empty recording).
+        "--event".into(),
+        "cpu-clock".into(),
         "--freq".into(),
         "499".into(),
         "--call-graph".into(),

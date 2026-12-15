@@ -104,6 +104,14 @@ profiling.exportProfile | Export Profile… | Run | None | None | [Workspace] | 
 profiling.compareProfiles | Compare Profiles… | Run | None | None | [Workspace] | [Palette, MainMenu] | None | [] | frontend | frontend
 profiling.importBenchmark | Import Benchmark Results… | Run | None | None | [Workspace] | [Palette, MainMenu] | None | [] | frontend | frontend
 profiling.compareBenchmarks | Compare Benchmark Runs… | Run | None | None | [Workspace] | [Palette, MainMenu] | None | [] | frontend | frontend
+http.sendRequest | HTTP: Send Request | Run | Some("play") | None | [Editor] | [Palette, MainMenu] | None | [] | refused(no .http document is active) | refused(no .http document is active)
+http.cancelRequests | HTTP: Cancel Requests | Run | Some("stop") | None | [] | [Palette, MainMenu] | None | [] | refused(no request is being sent) | refused(no request is being sent)
+http.selectEnvironment | HTTP: Select Environment… | Run | None | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+http.copyAsCurl | HTTP: Copy Request as cURL | Run | None | None | [Editor] | [Palette, MainMenu] | None | [] | frontend | frontend
+http.exportExchange | HTTP: Export Exchange… | Run | None | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+http.clearHistory | HTTP: Clear History | Run | None | None | [] | [Palette, MainMenu] | None | [] | core | core
+documentation.showSymbol | Documentation: Show for Symbol | View | None | None | [Editor] | [Palette, MainMenu] | None | [] | frontend | frontend
+documentation.fetchPage | Documentation: Fetch Web Page… | View | None | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
 view.focusEditor | Focus Editor | View | None | Some("Ctrl+1") | [] | [Palette, MainMenu] | None | [] | frontend | frontend
 ai.explainSelection | AI: Explain Selection | AI | Some("sparkle") | None | [Editor, Selection] | [Palette, MainMenu, EditorContext] | None | [] | frontend | frontend
 ai.toggleChat | AI: Toggle Chat | AI | Some("sparkle") | Some("Ctrl+Shift+I") | [] | [Palette, MainMenu] | None | [] | frontend | frontend

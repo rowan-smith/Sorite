@@ -4,8 +4,8 @@ use super::{ContractVersion, DocumentId, ExecutionTarget, RootId};
 
 /// Version of the invalidation vocabulary. 1.1 added `Toolchains`,
 /// `Output` and `RegistryKind::OutputChannels` (PF-011); 1.2 added
-/// `Notifications` (NF-R8); 1.3 added `RunConfigurations` (Phase 3 018); 1.4 added `Appearance` (NF-R13); 1.5 added `Artifacts` (Phase 3 021); 1.6 added `ExtensionSettings` (EM-004A); 1.7 added `Decorations` (EM-005A); 1.8 added `Tests` (Phase 3 026); 1.9 added `Coverage` (Phase 3 027); 1.10 added `Dependencies` (Phase 3 028); 1.11 added `Settings` (NF-R21); 1.12 added `Resources` (Phase 3 030); 1.13 added `Profiling` (Phase 3 031).
-pub const INVALIDATION_VERSION: ContractVersion = ContractVersion::new(1, 13);
+/// `Notifications` (NF-R8); 1.3 added `RunConfigurations` (Phase 3 018); 1.4 added `Appearance` (NF-R13); 1.5 added `Artifacts` (Phase 3 021); 1.6 added `ExtensionSettings` (EM-004A); 1.7 added `Decorations` (EM-005A); 1.8 added `Tests` (Phase 3 026); 1.9 added `Coverage` (Phase 3 027); 1.10 added `Dependencies` (Phase 3 028); 1.11 added `Settings` (NF-R21); 1.12 added `Resources` (Phase 3 030); 1.13 added `Profiling` (Phase 3 031); 1.14 added `HttpClient` and `Documentation` (Phase 3 034).
+pub const INVALIDATION_VERSION: ContractVersion = ContractVersion::new(1, 14);
 
 /// Most setting ids one `ExtensionSettings` value names; more is sent as
 /// an empty list, meaning every setting of the extension.
@@ -126,6 +126,11 @@ pub enum Invalidation {
     /// A profile or benchmark run started, finished, was imported or
     /// deleted (since 1.13).
     Profiling,
+    /// An HTTP request was sent or finished, the history was cleared, or
+    /// the selected environment or its providers changed (since 1.14).
+    HttpClient,
+    /// A documentation page fetch started or finished (since 1.14).
+    Documentation,
 }
 
 /// Which registry changed.

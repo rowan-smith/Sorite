@@ -353,10 +353,12 @@ export function App({ transport }: { transport: Transport }) {
         return !!workspace && !!host?.has("tasks");
       case "terminal":
         return !!workspace && !!host?.has("terminal");
-      // Drawn by the native workbench only (Phase 3 030, 031); this page
-      // has nothing to show for them.
+      // Drawn by the native workbench only (Phase 3 030, 031, 034); this
+      // page has nothing to show for them.
       case "resources":
       case "profiler":
+      case "http":
+      case "documentation":
         return false;
       default: {
         // Only views in the core's list; contributed ones by their own

@@ -1856,6 +1856,7 @@ dependencies = [
  "ide-debug",
  "ide-editor-decorations",
  "ide-extensions",
+ "ide-http",
  "ide-languages",
  "ide-private-file",
  "ide-process",
