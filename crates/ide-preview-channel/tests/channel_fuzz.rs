@@ -23,7 +23,9 @@
 use std::time::{Duration, Instant};
 
 use ide_preview_channel::page::{self, PageEvent};
-use ide_preview_channel::{FromHost, Limits, Sandbox, Target, ToHost, panel, read_line};
+use ide_preview_channel::{
+    FromHost, Limits, Sandbox, Target, ToHost, panel, read_line, scheme_answer,
+};
 
 const DICTIONARY: &[&str] = &[
     "{", "}", "[", "]", ",", ":", "\"", "\\", "\\u0000", "\\u001b", "\\ud800", "\n", "null",
@@ -235,6 +237,19 @@ fn check(input: &[u8]) {
         assert!(panel::navigation_allowed(&panel::page_url(line), line));
     }
 
+    // The scheme handler: a request is the page only at its exact address,
+    // and every answer carries the content policy and no caching.
+    for (serves, policy) in [
+        (page::PAGE_URL.to_owned(), page::CONTENT_POLICY),
+        (panel::page_url("sorite.test"), panel::POLICY),
+    ] {
+        let answer = scheme_answer(line, &serves, policy);
+        assert_eq!(answer.page, line == serves);
+        assert_eq!(answer.status, if answer.page { 200 } else { 404 });
+        assert!(answer.headers.contains(&("Content-Security-Policy", policy)));
+        assert!(answer.headers.contains(&("Cache-Control", "no-store")));
+    }
+
     // Text given to a page script reads back as the same text.
     let call = panel::deliver(line);
     let quoted = call
@@ -287,4 +302,34 @@ fn long_channel_campaign() {
         .unwrap_or(0x5eed_0025);
     println!("channel fuzz: seed {seed}, {iterations} iterations");
     campaign(seed, iterations);
+}
+
+/// NF-025: addresses near the served one are not the page.
+#[test]
+fn the_scheme_serves_the_page_only_at_its_exact_address() {
+    let panel_url = panel::page_url("sorite.test");
+    for (serves, policy) in [
+        (page::PAGE_URL, page::CONTENT_POLICY),
+        (panel_url.as_str(), panel::POLICY),
+    ] {
+        assert_eq!(scheme_answer(serves, serves, policy).status, 200);
+        let near = [
+            format!("{serves}?x=1"),
+            format!("{serves}#top"),
+            format!("{serves}/"),
+            serves.to_uppercase(),
+            serves.replace("index.html", "index%2Ehtml"),
+            serves.replace("index.html", "../index.html"),
+            serves.replace("index.html", "other.html"),
+            serves.replace("://", "://user@"),
+            format!(" {serves}"),
+            panel::page_url("other.ext"),
+            String::new(),
+        ];
+        for asked in near {
+            let answer = scheme_answer(&asked, serves, policy);
+            assert_eq!(answer.status, 404, "{asked:?}");
+            assert!(!answer.page, "{asked:?}");
+        }
+    }
 }

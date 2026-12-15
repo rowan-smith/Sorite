@@ -394,6 +394,35 @@ impl Outbox {
     }
 }
 
+/// How a host's scheme handler answers one request from its engine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SchemeAnswer {
+    /// 200 for the one served address, else 404.
+    pub status: u16,
+    /// Whether the body is the served page (else it is empty).
+    pub page: bool,
+    /// Headers on every answer, the 404 included: the page's content
+    /// policy, no caching, HTML.
+    pub headers: [(&'static str, &'static str); 3],
+}
+
+/// The scheme handler's decision (NF-025): the page is served only at the
+/// exact address it was loaded from. Any other address on the scheme (a
+/// different path, a query, a fragment, another case or an encoded form)
+/// gets an empty 404 that still carries the content policy.
+pub fn scheme_answer(asked: &str, serves: &str, policy: &'static str) -> SchemeAnswer {
+    let page = asked == serves;
+    SchemeAnswer {
+        status: if page { 200 } else { 404 },
+        page,
+        headers: [
+            ("Content-Type", "text/html; charset=utf-8"),
+            ("Content-Security-Policy", policy),
+            ("Cache-Control", "no-store"),
+        ],
+    }
+}
+
 /// Checks the first message of a host.
 pub fn accept_hello(message: &FromHost) -> Result<&Sandbox, Violation> {
     match message {

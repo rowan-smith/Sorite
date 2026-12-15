@@ -10,7 +10,7 @@ use gtk::prelude::*;
 use ide_preview_channel::page::{self, PageEvent, Theme};
 use ide_preview_channel::panel;
 use ide_preview_channel::{
-    FromHost, Limits, RateLimit, Sandbox, Target, ToHost, VERSION, read_line,
+    FromHost, Limits, RateLimit, Sandbox, Target, ToHost, VERSION, read_line, scheme_answer,
 };
 use wry::WebViewBuilderExtUnix;
 
@@ -177,17 +177,17 @@ fn build(mode: Mode) -> Result<(), String> {
         .with_back_forward_navigation_gestures(false)
         .with_initialization_script(script)
         .with_custom_protocol(scheme.into(), move |_, request| {
-            let asked = request.uri().to_string();
-            let (status, body) = if asked == serves {
-                (200, serving.lock().map(|s| s.clone()).unwrap_or_default())
+            let answer = scheme_answer(&request.uri().to_string(), &serves, policy);
+            let body = if answer.page {
+                serving.lock().map(|s| s.clone()).unwrap_or_default()
             } else {
-                (404, String::new())
+                String::new()
             };
-            wry::http::Response::builder()
-                .status(status)
-                .header("Content-Type", "text/html; charset=utf-8")
-                .header("Content-Security-Policy", policy)
-                .header("Cache-Control", "no-store")
+            let mut response = wry::http::Response::builder().status(answer.status);
+            for (name, value) in answer.headers {
+                response = response.header(name, value);
+            }
+            response
                 .body(Cow::Owned(body.into_bytes()))
                 .unwrap_or_else(|_| wry::http::Response::new(Cow::Borrowed(&[][..])))
         })

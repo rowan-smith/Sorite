@@ -110,3 +110,78 @@ fn one_cache_lays_labels_at_several_sizes_without_clearing() {
     );
     assert!(sh.hits > hits);
 }
+
+/// NF-025: labels carry untrusted names (file names, tool output, extension
+/// titles). Arbitrary bytes as text, with direction controls, joiners and
+/// line breaks mixed in, at any width: nothing panics, a label is one row,
+/// never more than `LABEL_MAX_CHARS` glyphs (plus the ellipsis) and never
+/// wider than its room once truncated. Runs for `SORITE_FUZZ_SECONDS` (the
+/// extended tier sets it), else a fixed number of rounds.
+#[test]
+fn arbitrary_labels_are_bounded_and_never_panic() {
+    use std::time::{Duration, Instant};
+    let budget = std::env::var("SORITE_FUZZ_SECONDS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .map(Duration::from_secs);
+    let start = Instant::now();
+    let mut state: u64 = 0x1AB3_15F0_22D0_0D5E;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    const SPECIALS: &[&str] = &[
+        "\u{202E}", "\u{2066}", "\u{2069}", "\u{200D}", "\u{FE0F}", "\u{301}", "\t", "\n", "\r",
+        "\u{0}", "\u{FFFD}", "👨‍👩‍👧", "سلام", "שלום", "日本", "\u{1F1E6}", "\u{E0001}",
+    ];
+    let mut sh = shared();
+    let mut round = 0u64;
+    loop {
+        round += 1;
+        match budget {
+            Some(b) if start.elapsed() >= b => break,
+            None if round > 400 => break,
+            _ => {}
+        }
+        let len = if round.is_multiple_of(8) {
+            (next() % 4_000) as usize
+        } else {
+            (next() % 120) as usize
+        };
+        let mut bytes = Vec::with_capacity(len);
+        while bytes.len() < len {
+            if next() % 4 == 0 {
+                let s = SPECIALS[(next() % SPECIALS.len() as u64) as usize];
+                bytes.extend_from_slice(s.as_bytes());
+            } else {
+                bytes.push(next() as u8);
+            }
+        }
+        let text = String::from_utf8_lossy(&bytes);
+        let room = match next() % 4 {
+            0 => f32::INFINITY,
+            1 => 0.0,
+            _ => (next() % 600) as f32,
+        };
+        let label = sh.label(&text, FG, room);
+        assert!(
+            label.glyphs.len() <= LABEL_MAX_CHARS + 1,
+            "round {round}: {} glyphs",
+            label.glyphs.len()
+        );
+        assert_eq!(label.height, sh.style.row_h, "round {round}: one row");
+        // A cut label fits its room, unless the room is narrower than the
+        // ellipsis, which then stands alone.
+        if label.truncated && room.is_finite() && label.glyphs.len() > 1 {
+            assert!(
+                label.width <= room + 0.5,
+                "round {round}: {} glyphs, {} > {room}",
+                label.glyphs.len(),
+                label.width
+            );
+        }
+        assert!(label.width.is_finite(), "round {round}");
+    }
+}
