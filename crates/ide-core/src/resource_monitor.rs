@@ -615,7 +615,16 @@ fn disk_use(label: &str, path: &Path, stop: &AtomicBool) -> DiskUse {
     let mut visited = 0usize;
     let mut complete = true;
     let mut stack = vec![path.to_path_buf()];
-    let mut readable = path.exists();
+    // No folder yet means nothing stored: zero, not unavailable.
+    if !path.exists() {
+        return DiskUse {
+            label: label.to_owned(),
+            path: path.to_path_buf(),
+            bytes: Some(0),
+            complete: true,
+        };
+    }
+    let mut readable = true;
     while let Some(dir) = stack.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else {
             if dir == path {
@@ -1254,7 +1263,7 @@ mod tests {
     }
 
     #[test]
-    fn disk_use_sums_files_and_says_when_unreadable() {
+    fn disk_use_sums_files_is_zero_before_anything_is_stored_and_says_when_unreadable() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("a")).unwrap();
         std::fs::write(dir.path().join("a/x"), [0u8; 100]).unwrap();
@@ -1263,6 +1272,18 @@ mod tests {
         let used = disk_use("t", dir.path(), &stop);
         assert_eq!((used.bytes, used.complete), (Some(123), true));
         let missing = disk_use("t", &dir.path().join("none"), &stop);
-        assert_eq!(missing.bytes, None);
+        assert_eq!(missing.bytes, Some(0), "nothing stored yet");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let locked = dir.path().join("locked");
+            std::fs::create_dir(&locked).unwrap();
+            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+            // Root reads it anyway; otherwise it is unavailable.
+            if std::fs::read_dir(&locked).is_err() {
+                assert_eq!(disk_use("t", &locked, &stop).bytes, None);
+            }
+            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
     }
 }
