@@ -370,3 +370,42 @@ fn a_git_merge_conflict_is_resolved_and_disk_changes_are_caught() {
         matches!(ide.vcs_merge(&path), Some(MergeState::Failed(_)))
     });
 }
+
+/// A file with CRLF endings is saved with them: marking it resolved
+/// compares what the save wrote, not the editor's LF text (NF-R24; Windows
+/// runners check out with `core.autocrlf=true`).
+#[test]
+fn a_crlf_file_is_marked_resolved_after_its_save() {
+    let mut f = fixture();
+    let app = f.root.join("app");
+    let path = app.join("crlf.txt");
+    assert!(git(&app, &["merge", "--abort"]));
+    fs::write(&path, "one\r\ntwo\r\nthree\r\n").unwrap();
+    assert!(git(&app, &["add", "."]));
+    assert!(git(&app, &["commit", "-qm", "crlf"]));
+    assert!(git(&app, &["switch", "-qc", "crlf-topic"]));
+    fs::write(&path, "one\r\ntopic\r\nthree\r\n").unwrap();
+    assert!(git(&app, &["commit", "-qam", "topic"]));
+    assert!(git(&app, &["switch", "-q", "main"]));
+    fs::write(&path, "one\r\nmain\r\nthree\r\n").unwrap();
+    assert!(git(&app, &["commit", "-qam", "main"]));
+    assert!(!git(&app, &["merge", "crlf-topic"]), "the merge conflicts");
+    f.ready();
+    let doc = f.ide.open_file(&path).unwrap();
+    f.ide.vcs_open_merge(&path).unwrap();
+    let v = f.view(&path);
+    f.ide
+        .vcs_merge_take(&path, 0, Take::Ours, v.revision)
+        .unwrap();
+    f.ide.save(doc).unwrap();
+    f.settle("the save", |ide| !ide.document(doc).unwrap().is_dirty());
+    assert!(fs::read(&path).unwrap().windows(2).any(|w| w == b"\r\n"));
+    f.ide.vcs_merge_resolve(&path).unwrap();
+    f.settle("resolved", |ide| ide.vcs_merge(&path).is_none());
+    let unmerged = Command::new("git")
+        .current_dir(&app)
+        .args(["ls-files", "-u"])
+        .output()
+        .unwrap();
+    assert!(unmerged.stdout.is_empty(), "{unmerged:?}");
+}
