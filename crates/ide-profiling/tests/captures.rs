@@ -309,3 +309,77 @@ fn benchmark_runs_compare_only_under_equal_conditions() {
     let why = bench::compare(&before, &crit).unwrap_err();
     assert!(why.0[0].contains("frameworks"), "{why}");
 }
+
+/// `jfr print --json --events jdk.ExecutionSample` output, cut down: two
+/// samples in `Hot.spin` (one truncated), one in `Hot.main`, and an event
+/// of another type.
+const JFR: &str = r#"{
+  "recording": {
+    "events": [
+      {"type": "jdk.ExecutionSample", "values": {"startTime": "x", "stackTrace": {"truncated": false, "frames": [
+        {"method": {"type": {"name": "Hot"}, "name": "spin", "descriptor": "(I)J"}, "lineNumber": 2, "type": "JIT compiled"},
+        {"method": {"type": {"name": "Hot"}, "name": "main", "descriptor": "([Ljava/lang/String;)V"}, "lineNumber": 6, "type": "Interpreted"}
+      ]}}},
+      {"type": "jdk.ExecutionSample", "values": {"stackTrace": {"truncated": true, "frames": [
+        {"method": {"type": {"name": "Hot"}, "name": "spin"}, "lineNumber": 2},
+        {"method": {"type": {"name": "Hot"}, "name": "main"}, "lineNumber": 6}
+      ]}}},
+      {"type": "jdk.ExecutionSample", "values": {"stackTrace": {"truncated": false, "frames": [
+        {"method": {"type": {"name": "com/acme/App$Inner"}, "name": "run"}, "lineNumber": -1},
+        {"method": {"type": {"name": "Hot"}, "name": "main"}, "lineNumber": 6}
+      ]}}},
+      {"type": "jdk.CPULoad", "values": {"jvmUser": 0.5}}
+    ]
+  }
+}"#;
+
+#[test]
+fn java_flight_recorder_samples_read_with_lines_and_truncation() {
+    let p = read(JFR.as_bytes(), "rec.json").unwrap();
+    assert_eq!((p.format, p.unit), (Format::JfrJson, Unit::Samples));
+    assert_eq!(p.total(), 3);
+    assert_eq!(p.dropped, 1, "the truncated stack is counted as incomplete");
+    let top = p.hotspots(10);
+    let spin = top
+        .iter()
+        .find(|h| p.frame(h.frame).name == "Hot.spin")
+        .unwrap();
+    assert_eq!((spin.self_weight, spin.total_weight), (2, 2));
+    assert_eq!(p.frame(spin.frame).line, Some(2));
+    let main = top
+        .iter()
+        .find(|h| p.frame(h.frame).name == "Hot.main")
+        .unwrap();
+    assert_eq!(main.total_weight, 3);
+    // Packages and nested classes with dots; a negative line is no line.
+    let inner = top
+        .iter()
+        .find(|h| p.frame(h.frame).name == "com.acme.App$Inner.run")
+        .unwrap();
+    assert_eq!(p.frame(inner.frame).line, None);
+    // Not samples: refused with the reason.
+    let none = r#"{"recording": {"events": [{"type": "jdk.CPULoad", "values": {}}]}}"#;
+    let e = read(none.as_bytes(), "rec.json").unwrap_err();
+    assert!(e.0.contains("no execution samples"), "{e}");
+}
+
+#[test]
+fn every_thread_of_a_speedscope_file_is_read_under_its_name() {
+    let text = r#"{"$schema": "https://www.speedscope.app/file-format-schema.json",
+      "shared": {"frames": [{"name": "app!P.Main()"}, {"name": "app!P.Spin(int32)"}]},
+      "profiles": [
+        {"type": "evented", "name": "Thread (1)", "unit": "milliseconds", "startValue": 0, "endValue": 10,
+         "events": [{"type": "O", "frame": 0, "at": 0}, {"type": "O", "frame": 1, "at": 2}, {"type": "C", "frame": 1, "at": 10}, {"type": "C", "frame": 0, "at": 10}]},
+        {"type": "evented", "name": "Thread (2)", "unit": "milliseconds", "startValue": 0, "endValue": 4,
+         "events": [{"type": "O", "frame": 1, "at": 0}, {"type": "C", "frame": 1, "at": 4}]}
+      ]}"#;
+    let p = read(text.as_bytes(), "trace.speedscope.json").unwrap();
+    let spin = p
+        .hotspots(10)
+        .into_iter()
+        .find(|h| p.frame(h.frame).name == "app!P.Spin(int32)")
+        .unwrap();
+    // 8 ms on thread 1 and 4 ms on thread 2, counted once each.
+    assert_eq!(spin.self_weight, 12_000_000);
+    assert!(p.frames.iter().any(|f| f.name == "Thread (2)"));
+}

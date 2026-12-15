@@ -27,6 +27,7 @@ use std::fmt;
 pub mod bench;
 mod chrome;
 mod folded;
+mod jfr;
 mod speedscope;
 
 /// Largest capture read, in bytes.
@@ -50,6 +51,8 @@ pub enum Format {
     Folded,
     ChromeCpuProfile,
     Speedscope,
+    /// Java Flight Recorder samples printed by `jfr print --json`.
+    JfrJson,
 }
 
 impl Format {
@@ -58,6 +61,7 @@ impl Format {
             Format::Folded => "Folded stacks",
             Format::ChromeCpuProfile => "Chrome CPU profile",
             Format::Speedscope => "speedscope",
+            Format::JfrJson => "Java Flight Recorder",
         }
     }
 }
@@ -324,6 +328,9 @@ pub fn read(bytes: &[u8], name: &str) -> Result<Profile, ReadError> {
         }
         if name.ends_with(".speedscope.json") {
             return speedscope::read(text);
+        }
+        if jfr::detect(start) {
+            return jfr::read(text);
         }
         return chrome::read(text);
     }
