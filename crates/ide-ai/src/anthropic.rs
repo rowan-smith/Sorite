@@ -49,7 +49,9 @@ impl AnthropicProvider {
             return Err(AiError::NotConfigured("model is empty".into()));
         }
         let secret = secret.ok_or_else(|| {
-            AiError::NotConfigured("the Anthropic API needs an API key (api_key_env)".into())
+            AiError::NotConfigured(
+                "the Anthropic API needs an API key (api_key_env or api_key_store)".into(),
+            )
         })?;
         let version = version.unwrap_or(DEFAULT_API_VERSION);
         if version.is_empty()

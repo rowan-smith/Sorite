@@ -852,6 +852,7 @@ fn edit_and_command_requests_ask_for_the_strict_format_on_their_routes() {
         line: Some(2),
         has_selection: false,
         last_run: None,
+        profile: None,
     };
     let prepared = s
         .service

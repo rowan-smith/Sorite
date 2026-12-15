@@ -385,6 +385,10 @@ pub struct AiSettings {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key_env: Option<String>,
+    /// The key is in the credential store (`Ide::set_ai_key`), not the
+    /// environment.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub api_key_store: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub providers: Vec<AiProviderSettings>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -462,6 +466,10 @@ pub struct AiProviderSettings {
     pub base_url: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key_env: Option<String>,
+    /// The key is in the operating system's credential store under this
+    /// provider's id (`Ide::set_ai_key`), never in a file.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub api_key_store: bool,
     /// Anthropic only: the `anthropic-version` header.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_version: Option<String>,
@@ -490,7 +498,26 @@ pub struct AiModelSettings {
     pub currency: Option<String>,
 }
 
+/// The credential store account of an AI provider's key.
+pub fn ai_key_account(provider: &str) -> String {
+    format!("ai/{provider}")
+}
+
 impl AiSettings {
+    /// Providers whose key is in the credential store.
+    pub fn stored_key_providers(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self
+            .providers
+            .iter()
+            .filter(|p| p.api_key_store)
+            .map(|p| p.id.clone())
+            .collect();
+        if self.api_key_store && self.base_url.is_some() {
+            ids.insert(0, "default".into());
+        }
+        ids
+    }
+
     /// The short form: one provider for chat.
     pub fn single(base_url: &str, model: &str, api_key_env: Option<&str>) -> Self {
         Self {
@@ -498,6 +525,7 @@ impl AiSettings {
             base_url: Some(base_url.to_owned()),
             model: Some(model.to_owned()),
             api_key_env: api_key_env.map(str::to_owned),
+            api_key_store: false,
             providers: Vec::new(),
             routes: BTreeMap::new(),
             keep_history: false,
@@ -541,7 +569,17 @@ impl AiSettings {
                 id: AiProviderId::new(&settings.id)?,
                 kind,
                 endpoint: Endpoint::parse(&settings.base_url)?,
-                secret: settings.api_key_env.clone().map(SecretSource::Env),
+                secret: match (&settings.api_key_env, settings.api_key_store) {
+                    (Some(_), true) => {
+                        return Err(AiError::NotConfigured(format!(
+                            "provider `{}`: set api_key_env or api_key_store, not both",
+                            settings.id
+                        )));
+                    }
+                    (Some(name), false) => Some(SecretSource::Env(name.clone())),
+                    (None, true) => Some(SecretSource::Store(ai_key_account(&settings.id))),
+                    (None, false) => None,
+                },
                 api_version: settings.api_version.clone(),
                 models: settings
                     .models
@@ -585,6 +623,7 @@ impl AiSettings {
                     kind: None,
                     base_url: url.clone(),
                     api_key_env: self.api_key_env.clone(),
+                    api_key_store: self.api_key_store,
                     api_version: None,
                     models: vec![model.clone()],
                     model_options: BTreeMap::new(),

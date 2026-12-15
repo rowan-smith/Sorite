@@ -13,6 +13,20 @@ use ide_languages::testing::TestSelection;
 
 /// (id, owning subsystem, handler).
 const NATIVE: &[(&str, &str, NativeFn)] = &[
+    // Workflows added in 036 run in the core; the answer appears in the
+    // AI conversation like any workflow's.
+    (ids::AI_COMMIT_MESSAGE, "ai", |ide, call| {
+        workflow(ide, call, "sorite.workflow.generateCommitMessage")
+    }),
+    (ids::AI_EXPLAIN_CONFLICT, "ai", |ide, call| {
+        workflow(ide, call, "sorite.workflow.explainConflict")
+    }),
+    (ids::AI_EXPLAIN_COVERAGE, "ai", |ide, call| {
+        workflow(ide, call, "sorite.workflow.explainCoverage")
+    }),
+    (ids::AI_EXPLAIN_PROFILE, "ai", |ide, call| {
+        workflow(ide, call, "sorite.workflow.explainProfile")
+    }),
     (ids::HTTP_SEND, "http", |ide, call| {
         let id = call.active.ok_or("no .http document is active")?;
         let line = ide
@@ -331,6 +345,12 @@ pub(crate) fn native(id: &str) -> Option<NativeHandler> {
         .iter()
         .find(|(native, _, _)| *native == id)
         .map(|&(_, owner, run)| NativeHandler { owner, run })
+}
+
+fn workflow(ide: &mut Ide, call: &NativeCall<'_>, id: &str) -> Result<(), String> {
+    let active = call.active;
+    ide.with_ai(|ai, ide| ai.run_workflow(ide, active, id))
+        .map(|_| ())
 }
 
 fn need(call: &NativeCall<'_>) -> Result<DocumentId, String> {

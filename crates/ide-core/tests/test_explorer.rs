@@ -442,3 +442,35 @@ fn continuous_testing_needs_trust() {
     });
     assert!(f.ide.test_runs().is_empty());
 }
+
+/// Phase 3 036: the newest run's results as AI context, failures with
+/// their messages and the run they came from.
+#[test]
+fn test_results_are_shared_as_context_with_their_run() {
+    use ide_core::ai::host::{AiHost, ContextRequest};
+    let mut f = fixture(true);
+    let none = f
+        .ide
+        .ai_context(&ContextRequest::TestResults { project: None });
+    assert!(none.is_err(), "{none:?}");
+    results(
+        &f,
+        &[
+            "PASS cart.spect::adds",
+            "FAIL cart.spect::wrong two and two",
+        ],
+    );
+    let run = run_all(&mut f);
+    let text = f
+        .ide
+        .ai_context(&ContextRequest::TestResults { project: None })
+        .unwrap()
+        .text;
+    assert!(
+        text.contains(&format!("(run {}, Finished): 1 passed, 1 failed", run.id.0)),
+        "{text}"
+    );
+    assert!(text.contains(&format!("failed {}", id("wrong"))), "{text}");
+    assert!(text.contains("    two and two"), "{text}");
+    assert!(!text.contains(&id("adds")), "{text}");
+}

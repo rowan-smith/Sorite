@@ -938,6 +938,7 @@ impl AxiomApp {
         if self.run_http_command(id, ctx) || self.run_documentation_command(id, ctx) {
             return;
         }
+        let previewed = self.ide.ai().preview().map(|p| p.id);
         match id {
             "workspace.addFolder" => {
                 if let Some(folder) = rfd::FileDialog::new().pick_folder()
@@ -1302,6 +1303,12 @@ impl AxiomApp {
                 Ok(CommandOutcome::Done) => {
                     if let Some(doc) = self.active() {
                         self.views.entry(doc).or_default().scroll_to_caret = true;
+                    }
+                    // A core-run AI workflow (036) prepares a request: show
+                    // its preview, which sends nothing until Send.
+                    let prepared = self.ide.ai().preview().map(|p| p.id);
+                    if prepared.is_some() && prepared != previewed {
+                        self.dialog = prepared.map(|id| Dialog::AiPreview { id });
                     }
                 }
                 Ok(CommandOutcome::NotHandledByCore) => {

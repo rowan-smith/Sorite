@@ -56,6 +56,10 @@ pub mod ids {
     pub const AI_EXPLAIN_DEBUGGER: &str = "ai.explainDebuggerState";
     pub const AI_EXPLAIN_PREDICTION: &str = "ai.explainPrediction";
     pub const AI_DEBUG_FIX: &str = "ai.suggestDebugFix";
+    pub const AI_COMMIT_MESSAGE: &str = "ai.generateCommitMessage";
+    pub const AI_EXPLAIN_CONFLICT: &str = "ai.explainConflict";
+    pub const AI_EXPLAIN_COVERAGE: &str = "ai.explainCoverage";
+    pub const AI_EXPLAIN_PROFILE: &str = "ai.explainProfile";
     pub const AI_ALLOW_DEBUGGER: &str = "ai.allowDebuggerSharing";
     pub const AI_STOP_DEBUGGER: &str = "ai.stopDebuggerSharing";
     pub const AI_AGENT: &str = "ai.toggleAgent";
@@ -1213,6 +1217,10 @@ impl CommandRegistry {
             (ids::AI_EXPLAIN_DEBUGGER, "AI: Explain Debugger State"),
             (ids::AI_EXPLAIN_PREDICTION, "AI: Explain Prediction"),
             (ids::AI_DEBUG_FIX, "AI: Suggest Fix from Debugger"),
+            (ids::AI_COMMIT_MESSAGE, "AI: Generate Commit Message"),
+            (ids::AI_EXPLAIN_CONFLICT, "AI: Explain Merge Conflict"),
+            (ids::AI_EXPLAIN_COVERAGE, "AI: Explain Coverage"),
+            (ids::AI_EXPLAIN_PROFILE, "AI: Explain Profile"),
             (ids::AI_ALLOW_DEBUGGER, "AI: Allow Sharing Debugger State…"),
             (ids::AI_STOP_DEBUGGER, "AI: Stop Sharing Debugger State"),
             (ids::AI_AGENT, "AI: Toggle Agent"),

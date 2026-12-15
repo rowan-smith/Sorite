@@ -1,8 +1,8 @@
 //! Workflows as data (PF-015, ADR 0056).
 //!
 //! A workflow is an instruction, a context recipe, an answer kind and a
-//! tool allow-list. The eleven contextual commands Sorite has always had
-//! are the built-in entries below; nothing in this crate or the core
+//! tool allow-list. The eleven contextual commands Sorite has always had,
+//! and the four 036 added, are the built-in entries below; nothing in this crate or the core
 //! branches on which workflow runs. Later packages (Phase 3 036, P4-033,
 //! P4-034) add entries; an entry never carries code.
 
@@ -32,6 +32,8 @@ pub struct CommandSite {
     pub has_selection: bool,
     /// The most recent finished task run, if any.
     pub last_run: Option<u64>,
+    /// The most recent profile that has been read, if any.
+    pub profile: Option<u64>,
 }
 
 /// One item of a context recipe. Each names a registered context source
@@ -58,6 +60,12 @@ pub enum ContextNeed {
     LastTaskResult,
     /// The paused debugger's state (its own consent).
     DebugSnapshot,
+    /// The latest test results of every project.
+    TestResults,
+    /// The latest coverage result.
+    Coverage,
+    /// The most recent profile that has been read.
+    Profile,
 }
 
 /// How the answer is used.
@@ -172,6 +180,13 @@ impl Workflow {
                         .ok_or_else(|| "run a build or test task first".to_owned())?,
                 },
                 ContextNeed::DebugSnapshot => ContextRequest::DebugSnapshot,
+                ContextNeed::TestResults => ContextRequest::TestResults { project: None },
+                ContextNeed::Coverage => ContextRequest::Coverage { run: None },
+                ContextNeed::Profile => ContextRequest::Profile {
+                    profile: site
+                        .profile
+                        .ok_or_else(|| "record or import a profile first".to_owned())?,
+                },
             });
         }
         Ok(out)
@@ -297,7 +312,7 @@ macro_rules! built_in {
     };
 }
 
-/// The eleven built-in workflows, in menu order.
+/// The built-in workflows, in menu order.
 pub fn built_in_workflows() -> Vec<Workflow> {
     vec![
         built_in!(
@@ -349,6 +364,26 @@ pub fn built_in_workflows() -> Vec<Workflow> {
             None
         ),
         built_in!(
+            "sorite.workflow.generateCommitMessage",
+            "Generate commit message",
+            "Write a commit message for these uncommitted changes: one summary line of at most \
+             72 characters, a blank line, then what changed and why. Describe only changes \
+             shown here; say if the changes look unrelated. Do not commit anything.",
+            [VcsChanges],
+            Prose,
+            None
+        ),
+        built_in!(
+            "sorite.workflow.explainConflict",
+            "Explain merge conflict",
+            "Explain the merge conflict in this file: what each side changed, why they \
+             conflict, and a resolution that keeps both intents. Say which parts you infer \
+             rather than see.",
+            [VcsChanges, DocumentAroundCaret],
+            Prose,
+            None
+        ),
+        built_in!(
             "sorite.workflow.explainBuildFailure",
             "Explain build failure",
             "Explain why this build failed and how to fix it.",
@@ -363,6 +398,26 @@ pub fn built_in_workflows() -> Vec<Workflow> {
             [LastTaskResult, AllDiagnostics],
             Prose,
             Some(TaskKind::Test)
+        ),
+        built_in!(
+            "sorite.workflow.explainCoverage",
+            "Explain coverage",
+            "Explain what this coverage result measured, where coverage is lowest and which \
+             tests would most improve it. Coverage shows what ran, not what was checked: say so \
+             where it matters.",
+            [Coverage, TestResults],
+            Prose,
+            None
+        ),
+        built_in!(
+            "sorite.workflow.explainProfile",
+            "Explain profile",
+            "Explain where this profile spends its time and suggest optimisations. Base each \
+             suggestion on the measured samples shown, give the measured share, and label \
+             anything the profile does not show as a hypothesis to measure.",
+            [Profile],
+            Prose,
+            None
         ),
         built_in!(
             "sorite.workflow.explainDebuggerState",

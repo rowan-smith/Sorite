@@ -7,6 +7,7 @@
 //! app is one client of this API, the benchmark tool another.
 
 pub mod access;
+mod ai_context_sources;
 mod ai_edit;
 mod ai_host;
 pub mod ai_session;
@@ -58,11 +59,11 @@ pub use session::{
     SemanticStatus,
 };
 pub use session::{
-    coverage, credentials, debug, dependencies, documentation, fileops, history, http_client,
-    package_ops, prediction, profiling, project_requirements, project_templates, recent_projects,
-    recovery, replica, resource_monitor, resources, roots, search, semantics, settings_catalogue,
-    settings_transfer, symbols, tasks, templates, terminals, test_explorer, tool_discovery,
-    toolchain_install, transaction, vcs, watch,
+    ai_models, coverage, credentials, debug, dependencies, documentation, fileops, history,
+    http_client, package_ops, prediction, profiling, project_requirements, project_templates,
+    recent_projects, recovery, replica, resource_monitor, resources, roots, search, semantics,
+    settings_catalogue, settings_transfer, symbols, tasks, templates, terminals, test_explorer,
+    tool_discovery, toolchain_install, transaction, vcs, watch,
 };
 
 pub use ide_ai as ai;

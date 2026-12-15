@@ -177,7 +177,7 @@ impl Ide {
 }
 
 /// A request routed to a source that does not answer it.
-fn wrong_source() -> HostError {
+pub(crate) fn wrong_source() -> HostError {
     HostError::Unavailable("this context source does not answer that request".into())
 }
 
@@ -379,19 +379,6 @@ impl Ide {
         self.debugger_context()
     }
 
-    /// Context source `sorite.context.vcs_changes`.
-    pub(crate) fn vcs_changes_source(
-        &self,
-        request: &ContextRequest,
-    ) -> Result<ContextItem, HostError> {
-        let ContextRequest::VcsChanges = request else {
-            return Err(wrong_source());
-        };
-        Err(HostError::Unavailable(
-            "this version has no version-control integration".into(),
-        ))
-    }
-
     /// Context source `sorite.context.task_result`.
     pub(crate) fn task_result_source(
         &self,
@@ -489,7 +476,7 @@ impl Ide {
     }
 
     /// The path inside the root that owns it, with `/` separators.
-    fn relative_in_root(&self, path: &Path) -> Option<String> {
+    pub(crate) fn relative_in_root(&self, path: &Path) -> Option<String> {
         let root = self.owner_root(path)?.root();
         let relative = path.strip_prefix(root).ok()?;
         Some(
@@ -503,7 +490,7 @@ impl Ide {
 
     /// Display form of a path inside the workspace: relative to its root,
     /// after the root's label when several roots are open.
-    fn relative_display(&self, path: &Path) -> Option<String> {
+    pub(crate) fn relative_display(&self, path: &Path) -> Option<String> {
         let relative = self.relative_in_root(path)?;
         if self.roots().len() > 1 {
             let label = self.owner_root(path)?.label();

@@ -54,6 +54,17 @@ pub enum ContextRequest {
         artifact: u64,
         document: Option<String>,
     },
+    /// The latest test results (036): totals of the most recent run and
+    /// the failing tests with their messages, for one project or all.
+    TestResults { project: Option<String> },
+    /// A coverage result's totals and least-covered files (036); the most
+    /// recent when `run` is `None`.
+    Coverage { run: Option<u64> },
+    /// A finished profile's summary and hottest functions (036).
+    Profile { profile: u64 },
+    /// A version-control history view the person opened (036): its
+    /// entries as loaded, with provider, repository and revisions.
+    VcsHistory { history: u64 },
 }
 
 /// Context returned by the host, as data.
@@ -82,7 +93,7 @@ pub struct ContextSourceInfo {
 /// Ids of the context sources this crate can ask for, with the priority a
 /// host without a registry uses (attachments, then nearby code, then
 /// related information, then search results).
-pub const STANDARD_CONTEXT_SOURCES: [ContextSourceInfo; 12] = [
+pub const STANDARD_CONTEXT_SOURCES: [ContextSourceInfo; 16] = [
     ContextSourceInfo {
         id: std::borrow::Cow::Borrowed("sorite.context.file"),
         priority: 0,
@@ -128,6 +139,22 @@ pub const STANDARD_CONTEXT_SOURCES: [ContextSourceInfo; 12] = [
         priority: 2,
     },
     ContextSourceInfo {
+        id: std::borrow::Cow::Borrowed("sorite.context.tests"),
+        priority: 2,
+    },
+    ContextSourceInfo {
+        id: std::borrow::Cow::Borrowed("sorite.context.coverage"),
+        priority: 2,
+    },
+    ContextSourceInfo {
+        id: std::borrow::Cow::Borrowed("sorite.context.profile"),
+        priority: 2,
+    },
+    ContextSourceInfo {
+        id: std::borrow::Cow::Borrowed("sorite.context.vcs_history"),
+        priority: 2,
+    },
+    ContextSourceInfo {
         id: std::borrow::Cow::Borrowed("sorite.context.search"),
         priority: 3,
     },
@@ -149,6 +176,10 @@ impl ContextRequest {
             ContextRequest::TaskResult { .. } => "sorite.context.task_result",
             ContextRequest::Projects => "sorite.context.projects",
             ContextRequest::Artifact { .. } => "sorite.context.artifact",
+            ContextRequest::TestResults { .. } => "sorite.context.tests",
+            ContextRequest::Coverage { .. } => "sorite.context.coverage",
+            ContextRequest::Profile { .. } => "sorite.context.profile",
+            ContextRequest::VcsHistory { .. } => "sorite.context.vcs_history",
         }
     }
 
@@ -183,6 +214,12 @@ impl ContextRequest {
                 Some(key) => format!("artifact {artifact} document {key}"),
                 None => format!("artifact {artifact}"),
             },
+            ContextRequest::TestResults { project: Some(p) } => format!("test results of {p}"),
+            ContextRequest::TestResults { project: None } => "test results".into(),
+            ContextRequest::Coverage { run: Some(run) } => format!("coverage result {run}"),
+            ContextRequest::Coverage { run: None } => "the latest coverage".into(),
+            ContextRequest::Profile { profile } => format!("profile {profile}"),
+            ContextRequest::VcsHistory { history } => format!("history view {history}"),
         }
     }
 }

@@ -4033,3 +4033,73 @@ fn the_empty_editor_names_the_search_shortcut_per_platform() {
         "the hint names {key}"
     );
 }
+
+/// The workflows the core runs itself (036) open the same preview as the
+/// native AI commands: nothing is sent until Send, then the answer shows.
+#[test]
+fn a_core_ai_workflow_previews_before_sending() {
+    use ide_core::commands::ids;
+    let f = fixture();
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(args)
+            .current_dir(&f.root)
+            .env("GIT_AUTHOR_NAME", "Test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+            .env("GIT_COMMITTER_NAME", "Test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .status()
+            .is_ok_and(|s| s.success())
+    };
+    if !git(&["init", "-q", "-b", "main"]) {
+        eprintln!("git is not available: skipped");
+        return;
+    }
+    assert!(git(&["add", "."]) && git(&["commit", "-q", "-m", "start"]));
+    fs::write(
+        f.root.join("src/util.rs"),
+        "pub fn old() {}\npub fn new() {}\n",
+    )
+    .unwrap();
+    let ai = fake_ai(vec![Reply::Stream(
+        vec!["Add new()".into()],
+        Duration::ZERO,
+    )]);
+    ai_settings(&f, &ai.url, "");
+    let mut h = launch(&f);
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    wait_until(&mut h, "the change to be seen", |app| {
+        app.ide
+            .vcs_repositories()
+            .iter()
+            .any(|r| !r.refreshing && r.changes > 0)
+    });
+    command(&mut h, ids::AI_COMMIT_MESSAGE);
+    frames(&mut h, 3);
+    let preview = match &h.state().dialog {
+        Some(Dialog::AiPreview { id }) => h
+            .state()
+            .ide
+            .ai()
+            .preview()
+            .filter(|p| p.id == *id)
+            .unwrap()
+            .prepared
+            .preview(),
+        other => panic!("no preview: {:?}", other.is_some()),
+    };
+    assert!(preview.contains("modified src/util.rs"), "{preview}");
+    assert!(
+        ai.requests.lock().unwrap().is_empty(),
+        "nothing sent before approval"
+    );
+    h.get_by_label("Send").click();
+    wait_until(&mut h, "the answer", |app| {
+        last_answer(app).contains("Add new()")
+    });
+    assert_eq!(ai.requests.lock().unwrap().len(), 1);
+}

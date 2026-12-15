@@ -29,6 +29,20 @@
    "package": "NF-020",
    "note": ""
   },
+  "ai.explainConflict": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Right bar: AI tool window (preview, then the answer in the chat)",
+   "package": "Phase 3 036 / NF-027",
+   "note": "Run by the core; the native shell shows the prepared request in the AI preview dialog"
+  },
+  "ai.explainCoverage": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Right bar: AI tool window (preview, then the answer in the chat)",
+   "package": "Phase 3 036 / NF-027",
+   "note": "Run by the core; the native shell shows the prepared request in the AI preview dialog"
+  },
   "ai.explainDebuggerState": {
    "native": "working",
    "native_entry": "palette, application menu",
@@ -50,6 +64,13 @@
    "package": "NF-020",
    "note": ""
   },
+  "ai.explainProfile": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Right bar: AI tool window (preview, then the answer in the chat)",
+   "package": "Phase 3 036 / NF-027",
+   "note": "Run by the core; the native shell shows the prepared request in the AI preview dialog"
+  },
   "ai.explainSelection": {
    "native": "working",
    "native_entry": "palette, application menu",
@@ -70,6 +91,13 @@
    "place": "Right bar: AI tool window; editor context menu",
    "package": "NF-020",
    "note": ""
+  },
+  "ai.generateCommitMessage": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Right bar: AI tool window (preview, then the answer in the chat)",
+   "package": "Phase 3 036 / NF-027",
+   "note": "Run by the core; the native shell shows the prepared request in the AI preview dialog"
   },
   "ai.generateTests": {
    "native": "working",

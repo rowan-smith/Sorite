@@ -2824,3 +2824,35 @@ In progress.
 - Run configuration secrets moved to the service (`run/<name>`); `run-secrets.toml` is migrated once and deleted when every value is stored.
 - **E-01 retired:** `crates/ide-private-file` deleted; register and `unsafe-exceptions.toml` say Retired.
 - Tests: `credentials` unit tests (5: stalled store and deadline, late answer, refusal undone, profiles apart, unavailable refusal and no values printed, Unix fallback private and links refused); `run_configs` (15, including migration); `run_configs_providers` (10); `foundations` (no thread until needed); `ide-credentials` `system_store` (real store; Windows and macOS required, Linux without a Secret Service reports environment unavailable, as here: no session bus).
+
+### AI keys and model picker {#036-ai-keys}
+
+- `SecretSource::Store` in `ide-ai`; `api_key_store = true` on a provider (or the short form) keeps its key in the credential service under `ai/<provider>`. `Ide::set_ai_key`, `Ide::ai_key_names`; the AI registry reads keys through a view of `ai/…` values only. Changing or removing a key rebuilds the clients.
+- `Ide::ai_models` and `Ide::set_ai_route`: configured models only, the registry's checks before saving, no fallback.
+- Tests `ai_credentials` (2, loopback fixture): no key means nothing is sent and the reason names the store; the stored key reaches the `Authorization` header; a changed key is used by the next request; no file in the configuration folder and no status carries the key; a removed key stops requests; the picker refuses unconfigured models, unknown purposes and an agent route to a model without tools, and its routes survive a restart.
+
+### Context sources {#036-context}
+
+- New registered context sources (vocabulary of `ContextRequest`): `sorite.context.vcs_changes` (now real: status through the provider-neutral interfaces, provider, repository, revision, provider labels), `vcs_history` (an opened view, no email), `tests`, `coverage`, `profile`. Each reads state the core holds, is bounded, and shares a path only through the one outbound path policy.
+- Tests: `ai_context_sources` (3, real Git: provenance, `.env` and an excluded folder counted not named, no email, closed view and sharing off refused; coverage and profile from imported reports); `test_explorer` `test_results_are_shared_as_context_with_their_run`; `ai` (unavailable reasons for every new source; Review Changes now explains that version control is not active instead of "not supported").
+
+### Adapter isolation (F-2) {#036-f2}
+
+- `ide_ai::isolation`: every registered external agent and tool source runs on its own thread behind bounded queues; the owner never waits on an adapter ([design](../architecture/platform/ai-platform.md)). Run-epoch tagging drops late agent requests; results for cancelled calls are dropped; backpressure at the source; idle adapters are not polled. `AiSession::shutdown` releases every adapter.
+- Regression tests (`ai_interop`, 12): a hung agent does not hold up 200 keystrokes (each edit plus poll under a generous 1 s bound, not a performance gate) and its run ends by the wall-clock limit; a hung agent is cancelled at once; a hung tool source is refused with "not responding" once its queue is full and a cancelled call answers at once; a flooding agent is held to the queue bound and at most 16 requests a turn; nothing is taken after cancellation; a late tool result after cancellation is dropped. `ide-ai` unit tests (4): late requests of a cancelled run dropped, flooding throttled at the source, idle agent never asked, tool source polled only for open calls. `foundations` now checks that after registration no adapter method runs on the owner thread at all, and that closing the AI session leaves no adapter thread behind.
+
+
+### Workflows, diffs and tool schemas {#036-workflows}
+
+- Changes context (`sorite.context.vcs_changes`) now carries the changed lines of open shared files against each one's provider base (what the gutter shows), bounded at 600 lines; files that are not open are listed by status only.
+- New registered workflows and core commands: Generate Commit Message, Explain Merge Conflict, Explain Coverage, Explain Profile (`ai.generateCommitMessage`, `ai.explainConflict`, `ai.explainCoverage`, `ai.explainProfile`; 4 lines each in `commands.txt` and `access-classes.txt`). None proposes edits, calls tools or touches version control; Explain Profile asks for measured shares and labels the rest as hypotheses. `CommandSite.profile` is the most recent profile read.
+- External tool schemas are checked (`ide_ai::interop::check_schema`: object type, 16 KiB, depth 12, local references only, no remote identifiers), and arguments are checked against them before sending (`check_args`).
+- AI off: `ai::with_ai_turned_off_everything_else_works_the_same` runs every non-AI command with AI off and on and compares the outcomes (all equal), edits and saves, and checks that the new AI commands refuse with "turned off" and start nothing.
+- Tests: `ai_context_sources` (4: diff lines of an open file; secret and excluded files never diffed; the commit message preview carries the diff and provider, and nothing is committed); `ide-ai` `workflows` (new: the four entries are read-only and say what they need) and an `interop` unit test (hostile schemas, argument checks); `ai_interop` (typed tool arguments refused before the source; hostile schemas not offered). The `commands` snapshot now writes the configuration folder as `<tmp>` (reasons may name it).
+- Fixed from extended CI 49610647204: on Windows, `project_templates` compared a `\\?\` canonical path with the core's (the test now uses `ide_core::workspace::canonicalize`).
+
+### ADR and CI {#036-ci}
+
+- [ADR 0092](../adr/0092-ai-adapter-isolation-and-workflows.md) (proposed): adapter isolation, checked tool schemas, core-run workflows, bounded diffs in the changes context. Next free ADR: 0093.
+- Extended CI [49610647204](https://github.com/rowan-smith/Sorite/actions/runs/49610647204) on `2de9f747`: every job green on Linux, macOS and Windows, including WebView candidates and all 11 real-toolchain slices, except Rust (windows-latest): `project_templates::cargo_new_runs_only_with_consent_to_the_command_shown` compared a `\\?\` path (fixed in `ab66dbb6`). The profiling slice reported, as designed: "perf: environment unavailable: the kernel refused the provider's recording (`perf record --event cpu-clock --freq 499 --call-graph dwarf,16384 --max-size 256M`); a minimal software event works". A capable Linux runner for the real perf tests is still open before final acceptance.
+- Extended CI [49617882348](https://github.com/rowan-smith/Sorite/actions/runs/49617882348) on `ab66dbb6`: to be recorded.

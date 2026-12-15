@@ -25,6 +25,7 @@ pub mod host;
 mod http;
 pub mod inline;
 pub mod interop;
+pub mod isolation;
 pub mod model;
 mod openai;
 pub mod permission;
@@ -45,7 +46,7 @@ use crossbeam_channel::{Receiver, RecvTimeoutError, SendTimeoutError, bounded};
 use serde::Serialize;
 
 pub use anthropic::{AnthropicProvider, DEFAULT_API_VERSION};
-pub use endpoint::{Endpoint, Secret, SecretSource, process_env};
+pub use endpoint::{CREDENTIAL_PREFIX, Endpoint, Secret, SecretSource, process_env};
 pub use http::{MAX_EVENT_LINE_BYTES, MAX_STREAM_BYTES};
 pub use model::{
     Count, Exchange, ModelCapabilities, ModelRequest, Pricing, StopReason, StreamEvent, ToolCall,

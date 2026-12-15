@@ -10,7 +10,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 **Native state:** *working* means the native application reaches it from the model or the core; *partial* means it is reached but drawn by the egui application's own older view or only part of it is there; *missing* means the native application has no entry point yet. Every registered command is also reached from the command palette, which becomes Search Everywhere's actions (UI-005).
 
-Totals: 258 working, 4 partial, 42 missing.
+Totals: 262 working, 4 partial, 42 missing.
 
 ## Commands
 
@@ -22,12 +22,16 @@ Totals: 258 working, 4 partial, 42 missing.
 | AI: Allow Inline Suggestions in This Folder… | `ai.allowInline` | palette, application menu | palette, main menu | working | Right bar: AI tool window; editor context menu | NF-020 |
 | AI: Edit Selection… | `ai.editSelection` | palette, application menu | palette, main menu, editor menu | working | Right bar: AI tool window; editor context menu | NF-020 |
 | AI: Explain Build Failure | `ai.explainBuildFailure` | palette, application menu | palette, main menu | working | Right bar: AI tool window; editor context menu | NF-020 |
+| AI: Explain Merge Conflict | `ai.explainConflict` | palette | palette, main menu | working | Right bar: AI tool window (preview, then the answer in the chat) | Phase 3 036 / NF-027 |
+| AI: Explain Coverage | `ai.explainCoverage` | palette | palette, main menu | working | Right bar: AI tool window (preview, then the answer in the chat) | Phase 3 036 / NF-027 |
 | AI: Explain Debugger State | `ai.explainDebuggerState` | palette, application menu | palette, main menu | working | Right bar: AI tool window; editor context menu | NF-020 |
 | AI: Explain Diagnostics | `ai.explainDiagnostic` | palette, application menu | palette, main menu | working | Right bar: AI tool window; editor context menu | NF-020 |
 | AI: Explain Prediction | `ai.explainPrediction` | palette, application menu | palette, main menu | working | Right bar: AI tool window; editor context menu | NF-020 |
+| AI: Explain Profile | `ai.explainProfile` | palette | palette, main menu | working | Right bar: AI tool window (preview, then the answer in the chat) | Phase 3 036 / NF-027 |
 | AI: Explain Selection | `ai.explainSelection` | palette, application menu | palette, main menu, editor menu | working | Right bar: AI tool window; editor context menu | NF-020 |
 | AI: Explain Symbol | `ai.explainSymbol` | palette, application menu | palette, main menu | working | Right bar: AI tool window; editor context menu | NF-020 |
 | AI: Explain Test Failure | `ai.explainTestFailure` | palette, application menu | palette, main menu | working | Right bar: AI tool window; editor context menu | NF-020 |
+| AI: Generate Commit Message | `ai.generateCommitMessage` | palette | palette, main menu | working | Right bar: AI tool window (preview, then the answer in the chat) | Phase 3 036 / NF-027 |
 | AI: Generate Tests | `ai.generateTests` | palette, application menu | palette, main menu | working | Right bar: AI tool window; editor context menu | NF-020 |
 | AI: Inline Suggestion | `ai.inlineSuggest` | palette, application menu, key | palette, main menu, key | working | Right bar: AI tool window; editor context menu | NF-020 |
 | AI: Review Changes | `ai.reviewChanges` | palette, application menu | palette, main menu | working | Right bar: AI tool window; editor context menu | NF-020 |

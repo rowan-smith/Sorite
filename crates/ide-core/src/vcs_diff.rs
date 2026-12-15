@@ -406,6 +406,19 @@ impl Ide {
         entry.result.clone()
     }
 
+    /// An open document's changes, only when they are for its current
+    /// text (for AI context; asks for nothing).
+    pub(crate) fn current_document_changes(&self, doc: DocumentId) -> Option<&DocumentChanges> {
+        let revision = self.document(doc)?.text.revision().0;
+        self.vcs
+            .diffs
+            .gutters
+            .get(&doc)?
+            .result
+            .as_ref()
+            .filter(|r| r.revision == revision)
+    }
+
     pub fn vcs_forget_document_changes(&mut self, doc: DocumentId) {
         if let Some(g) = self.vcs.diffs.gutters.remove(&doc) {
             cancel_gutter(&g);

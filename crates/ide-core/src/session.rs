@@ -112,6 +112,8 @@ pub mod resource_monitor;
 #[path = "profiling.rs"]
 pub mod profiling;
 
+#[path = "ai_models.rs"]
+pub mod ai_models;
 #[path = "credentials.rs"]
 pub mod credentials;
 #[path = "http_client.rs"]

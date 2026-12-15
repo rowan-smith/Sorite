@@ -213,7 +213,7 @@ fn cargo_new_runs_only_with_consent_to_the_command_shown() {
     let dir = tempfile::tempdir().unwrap();
     let parent = dir.path().join("projects");
     fs::create_dir(&parent).unwrap();
-    let parent = fs::canonicalize(&parent).unwrap();
+    let parent = ide_core::workspace::canonicalize(&parent).unwrap();
     let mut ide = ide(&dir);
     let template = "sorite.rust/cargo-new#binary";
     assert!(ide.project_templates().iter().any(|t| t.id == template
@@ -299,7 +299,9 @@ static FAILING: ToolTemplates = ToolTemplates {
 #[test]
 fn a_failing_or_cancelled_generator_leaves_nothing() {
     let dir = tempfile::tempdir().unwrap();
-    let parent = fs::canonicalize(dir.path()).unwrap().join("p");
+    let parent = ide_core::workspace::canonicalize(dir.path())
+        .unwrap()
+        .join("p");
     fs::create_dir(&parent).unwrap();
     let mut ide = ide(&dir);
     assert!(
@@ -355,7 +357,9 @@ static UNIX_TOOLS: ToolTemplates = ToolTemplates {
 #[test]
 fn a_generator_is_cancellable_and_a_project_with_links_is_refused() {
     let dir = tempfile::tempdir().unwrap();
-    let parent = fs::canonicalize(dir.path()).unwrap().join("p");
+    let parent = ide_core::workspace::canonicalize(dir.path())
+        .unwrap()
+        .join("p");
     fs::create_dir(&parent).unwrap();
     let mut ide = ide(&dir);
     assert!(
@@ -390,7 +394,9 @@ fn a_generator_is_cancellable_and_a_project_with_links_is_refused() {
 #[ignore = "needs the .NET SDK; run with --ignored"]
 fn dotnet_new_makes_a_console_project_without_restoring() {
     let dir = tempfile::tempdir().unwrap();
-    let parent = fs::canonicalize(dir.path()).unwrap().join("p");
+    let parent = ide_core::workspace::canonicalize(dir.path())
+        .unwrap()
+        .join("p");
     fs::create_dir(&parent).unwrap();
     let mut ide = ide(&dir);
     let preview =

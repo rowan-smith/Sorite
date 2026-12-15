@@ -6,7 +6,8 @@
 //!   threads the editor had before the foundations, and no process.
 //! - I-1, I-2: no adapter is called from `Ide::edit`, even with an agent
 //!   run in flight and a tool source registered; editing only marks
-//!   invalidations.
+//!   invalidations. Since F-2 (036) adapters run on their own threads, so
+//!   after registration the owner thread calls none at all.
 //! - I-7: enabling and disabling an extension many times leaves no
 //!   registration, thread or process behind.
 
@@ -25,16 +26,36 @@ use ide_core::invalidations::Invalidation;
 use ide_core::text::EditCommand;
 use ide_core::{Ide, IdeOptions};
 
-/// Every call into an adapter, from any trait method.
-#[derive(Default)]
-struct Calls(AtomicUsize);
+/// Every call into an adapter, from any trait method, and those made on
+/// the owner (test) thread.
+struct Calls {
+    all: AtomicUsize,
+    owner: AtomicUsize,
+    owner_thread: std::thread::ThreadId,
+}
+
+impl Default for Calls {
+    fn default() -> Self {
+        Self {
+            all: AtomicUsize::new(0),
+            owner: AtomicUsize::new(0),
+            owner_thread: std::thread::current().id(),
+        }
+    }
+}
 
 impl Calls {
     fn hit(&self) {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.all.fetch_add(1, Ordering::SeqCst);
+        if std::thread::current().id() == self.owner_thread {
+            self.owner.fetch_add(1, Ordering::SeqCst);
+        }
     }
     fn get(&self) -> usize {
-        self.0.load(Ordering::SeqCst)
+        self.all.load(Ordering::SeqCst)
+    }
+    fn on_owner(&self) -> usize {
+        self.owner.load(Ordering::SeqCst)
     }
 }
 
@@ -222,17 +243,19 @@ fn the_foundations_cost_nothing_until_used_and_leave_nothing_behind() {
     .unwrap();
     ide.with_ai(|ai, ide| ai.start_external_agent(ide, &agent, "keep going"))
         .unwrap();
+    // Registration reads each adapter's identity on the owner thread;
+    // nothing after it does.
+    let registered = (agent_calls.on_owner(), source_calls.on_owner());
     for _ in 0..50 {
         ide.poll(Instant::now());
-        let calls = (agent_calls.get(), source_calls.get());
         ide.take_invalidations();
         for _ in 0..10 {
             ide.edit(doc, EditCommand::Insert("x".into()));
         }
         assert_eq!(
-            (agent_calls.get(), source_calls.get()),
-            calls,
-            "an adapter was called from the edit path"
+            (agent_calls.on_owner(), source_calls.on_owner()),
+            registered,
+            "an adapter was called on the owner thread"
         );
         let marked = ide.take_invalidations();
         assert!(
@@ -245,7 +268,13 @@ fn the_foundations_cost_nothing_until_used_and_leave_nothing_behind() {
             "{marked:?}"
         );
     }
-    assert!(agent_calls.get() > 0, "the run was polled between edits");
+    // The run went on beside the edits, on the adapter's own thread.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while agent_calls.get() <= registered.0 {
+        assert!(Instant::now() < deadline, "the run was never driven");
+        ide.poll(Instant::now());
+        std::thread::sleep(Duration::from_millis(5));
+    }
     ide.with_ai(|ai, _| ai.shutdown());
 
     // I-7: enabling and disabling an extension many times leaves nothing

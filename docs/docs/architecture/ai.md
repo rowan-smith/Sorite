@@ -47,15 +47,19 @@ In the **AI** menu and the command palette. Each builds its context through the 
 | Explain Diagnostics | the document's problems and nearby code | words |
 | Suggest Fix | problems, the definition and nearby code | edit proposal |
 | Generate Tests | the selection or definition, and the project graph | edit proposal |
-| Review Changes | uncommitted changes | words |
+| Review Changes | uncommitted changes: status of every changed file (provider, repository, revision) and the changed lines of open files | words |
+| Generate Commit Message | the same | words (a message to copy; nothing is committed) |
+| Explain Merge Conflict | the same, and the code around the caret | words |
+| Explain Coverage | the latest coverage result and test results | words |
+| Explain Profile | the most recent profile read (summary and hottest functions) | words; suggestions cite measured shares, anything else is labelled a hypothesis |
 | Explain Build / Test Failure | the last finished build or test run, and problems | words |
 | Explain Debugger State | the paused debugger's stack, values and prediction | words |
 | Explain Prediction | the same snapshot | words |
 | Suggest Fix from Debugger | the snapshot and the code around the caret | edit proposal with a regression test |
 
-The commands are **workflows**: data entries (an instruction, a context recipe, an answer kind and a tool allow-list) in a registry the core's AI session holds. Later features add entries; none adds code paths. A snapshot test keeps the built-in entries' prompts and recipes byte-identical.
+The commands are **workflows**: data entries (an instruction, a context recipe, an answer kind and a tool allow-list) in a registry the core's AI session holds. Later features add entries; none adds code paths. A snapshot test keeps the original eleven entries' prompts and recipes byte-identical. The four added in Phase 3 036 run in the core (`ai.generateCommitMessage`, `ai.explainConflict`, `ai.explainCoverage`, `ai.explainProfile`): each prepares the usual preview, and none proposes edits, calls tools, commits or changes version control.
 
-When a source is unavailable the command says why instead of sending less than it claims; a request left with nothing to share says "Nothing to send" and the reason (it is not a provider error). Review Changes always explains that this version has no version-control integration. The debugger commands need their own permission (see [Debugger assistance](#debugger-assistance)).
+When a source is unavailable the command says why instead of sending less than it claims; a request left with nothing to share says "Nothing to send" and the reason (it is not a provider error). Changes context needs version control to be active in the session (it starts when something shows it) and says so otherwise; only files in shared folders that are not secret or excluded are listed or diffed, within fixed limits (200 files, 600 diff lines). The debugger commands need their own permission (see [Debugger assistance](#debugger-assistance)).
 
 ### Edit proposals
 
@@ -146,7 +150,7 @@ stateDiagram-v2
 
 ## Turning AI off
 
-**View → AI Enabled** is the global switch, saved in `settings.toml` as `[ai] enabled`. Turning it off cancels running requests and refuses new ones before any network use.
+**View → AI Enabled** is the global switch, saved in `settings.toml` as `[ai] enabled`. Turning it off cancels running requests and refuses new ones before any network use. Everything else behaves the same: a regression test runs every non-AI command with AI off and on and compares the outcomes.
 
 ## Providers and routing
 
@@ -193,13 +197,15 @@ inline = "ollama/small"
 |---|---|---|---|
 | `openai` | Chat Completions streaming | `Authorization: Bearer` (key required) | Sends `max_completion_tokens` and, with `usage = true`, `stream_options.include_usage` |
 | `anthropic` | Messages streaming | `x-api-key` plus `anthropic-version` | `max_tokens` required; no sampling parameters (version 2026-10-21 rejects them) |
-| `openai-compatible` (default) | Chat Completions streaming | Bearer, if `api_key_env` is set | Any compatible server; sends `max_tokens` |
+| `openai-compatible` (default) | Chat Completions streaming | Bearer, if `api_key_env` or `api_key_store` is set | Any compatible server; sends `max_tokens` |
 | `local` | Chat Completions streaming | none needed | Ollama, LM Studio; the URL must be loopback |
 
 - Model names come only from configuration. Nothing is assumed from a name: capabilities (`tools`, `structured_output`, `usage`, `context_tokens`, `max_output_tokens`) are configured per model, and a request that needs one the model lacks is refused before sending. The `agent` route requires `tools`.
 - A purpose without a route is unavailable. There is no fallback to another provider or model, also when a model is missing or rate limited.
 - Clients are created on first use. Changing providers or routes makes an open preview stale, so it must be prepared again.
 - AI settings are global only. A workspace cannot configure or enable AI for itself.
+- **Keys in the credential store (036).** Instead of `api_key_env`, a provider can say `api_key_store = true`; its key is then kept in the operating system's credential store ([Credentials](./credentials.md)) under `ai/<provider id>`, set with `Ide::set_ai_key` and listed (names only) by `Ide::ai_key_names`. Setting both is an error. The key never appears in a file, the settings or the status. A changed key rebuilds the AI clients, so the next request uses it; a removed key stops requests with a reason that says where to set it.
+- **Model picker (036).** `Ide::ai_models` lists every configured model with the purposes routed to it and whether its key is saved; `Ide::set_ai_route` routes a purpose to a configured model after the registry's own checks (the `agent` route needs `tools`), saves the route in the global settings and rebuilds the clients. Models that are not configured are never offered.
 
 ### Endpoint rules
 
@@ -230,7 +236,7 @@ Both stream formats are normalized into typed events: text, a complete tool call
 
 ### Gemini
 
-Evaluated, not implemented. Google documents an OpenAI-compatible endpoint (`https://generativelanguage.googleapis.com/v1beta/openai/`, Bearer key, streaming and tools), still labelled beta, and does not confirm `include_usage`. It can be tried as an `openai-compatible` provider with `usage = false`; it is not tested here.
+Evaluated, not implemented. Google documents an OpenAI-compatible endpoint (`https://generativelanguage.googleapis.com/v1beta/openai/`, Bearer key, streaming and tools), still labelled beta, and does not confirm `include_usage`. It can be tried as an `openai-compatible` provider with `usage = false` (the key can live in the credential store with `api_key_store = true`); it is not tested here. Re-checked for Phase 3 036 (December 2026): Google still documents the compatible endpoint ([Gemini API: OpenAI compatibility](https://ai.google.dev/gemini-api/docs/openai)); a native `generateContent` adapter stays out of scope until the owner asks for one.
 
 ### Limits
 
@@ -260,7 +266,13 @@ The final outcome (finished, cancelled or failed) is kept outside the event queu
 | `SymbolAt` | the function, method or class around a line (syntax tree); in documents over 256 KiB, the ten lines either side, without parsing | 3 related |
 | `Diagnostics`, `Projects`, `TaskResult`, `DebugSnapshot` | problems, project graph, a task result, the paused debugger | 3 related |
 | `SearchResults` | the last Find in Files results | 4 search |
-| `GitChanges` | not available: there is no version-control integration yet | — |
+| `VcsChanges` | uncommitted changes per repository, from version control's status: provider, repository and revision, each change kind and the provider's own labels (Git: staged); needs version control active this session | 3 related |
+| `VcsHistory` | a history view you opened: short id, date, author name and subject (never email addresses) | 3 related |
+| `TestResults` | the newest finished test run per project: totals, failing tests and their messages (redacted) | 3 related |
+| `Coverage` | a ready coverage result: totals and the least-covered files | 3 related |
+| `Profile` | a ready profile: totals and the hottest functions by self time, labelled as sampled | 3 related |
+
+The version-control, test, coverage and profile sources (036) read state the core already holds; nothing runs for them. They go through the provider-neutral version-control interfaces, name a file only when it may be shared (ignored, secret, excluded and restricted files are counted, not named), and are bounded (200 changes per repository, 100 revisions, 50 failures, 40 files, 30 functions).
 
 - **Ranking** is fixed: by tier, then in the order asked. **Retrieval is lazy**: once a budget is spent, the rest is not even read.
 - **Budgets** (defaults): 16 items, 64 KiB, 24 000 estimated tokens, 500 ms. With a configured context window, the token budget shrinks to leave 4 096 tokens for the answer.

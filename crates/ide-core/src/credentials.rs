@@ -121,6 +121,24 @@ enum Reply {
     },
 }
 
+/// A read-only view of the AI keys (`ai/…`), refreshed on every change.
+#[derive(Clone, Default)]
+pub(crate) struct SharedValues(Arc<std::sync::RwLock<BTreeMap<String, Secret>>>);
+
+impl SharedValues {
+    /// A stored value by account.
+    pub(crate) fn get(&self, account: &str) -> Option<String> {
+        self.0
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(account)
+            .map(|v| v.expose().to_owned())
+    }
+}
+
+/// Accounts the AI registry may read.
+const SHARED_NAMESPACE: &str = "ai/";
+
 struct Start {
     worker: Worker,
     choice: CredentialChoice,
@@ -141,6 +159,9 @@ pub(crate) struct CredentialState {
     loaded: bool,
     problem: Option<String>,
     values: BTreeMap<String, Secret>,
+    /// The values under `ai/`, for the AI registry's key lookup, which
+    /// runs where the owner's state cannot be borrowed.
+    shared: SharedValues,
     pending: BTreeMap<u64, Pending>,
     next: u64,
     requests: Sender<Request>,
@@ -189,6 +210,7 @@ impl CredentialState {
             loaded: false,
             problem: None,
             values: BTreeMap::new(),
+            shared: SharedValues::default(),
             pending: BTreeMap::new(),
             next: 1,
             requests,
@@ -297,19 +319,30 @@ impl CredentialState {
             Some(v) => self.values.insert(account.to_owned(), v.clone()),
             None => self.values.remove(account),
         };
-        self.requests
+        let previous_kept = previous.clone();
+        if self
+            .requests
             .send(Request::Set {
                 id,
                 account: account.to_owned(),
                 value,
             })
-            .map_err(|_| "the credential worker has stopped".to_owned())?;
+            .is_err()
+        {
+            self.undo(Pending {
+                account: account.to_owned(),
+                previous,
+                deadline: Instant::now(),
+            });
+            return Err("the credential worker has stopped".into());
+        }
+        self.publish();
         self.changed = true;
         self.pending.insert(
             id,
             Pending {
                 account: account.to_owned(),
-                previous,
+                previous: previous_kept,
                 deadline: Instant::now() + STORE_DEADLINE,
             },
         );
@@ -338,6 +371,7 @@ impl CredentialState {
                     }
                     self.loaded = true;
                     self.names_changed = true;
+                    self.publish();
                     if problem.is_some() {
                         self.problem = problem;
                     }
@@ -385,6 +419,26 @@ impl CredentialState {
         changed
     }
 
+    /// Refresh the AI view after the values changed.
+    fn publish(&self) {
+        let view: BTreeMap<String, Secret> = self
+            .values
+            .range(SHARED_NAMESPACE.to_owned()..)
+            .take_while(|(k, _)| k.starts_with(SHARED_NAMESPACE))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        *self
+            .shared
+            .0
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = view;
+    }
+
+    /// The AI registry's view of stored keys.
+    pub(crate) fn shared(&self) -> SharedValues {
+        self.shared.clone()
+    }
+
     fn undo(&mut self, pending: Pending) {
         match pending.previous {
             Some(v) => {
@@ -395,6 +449,7 @@ impl CredentialState {
             }
         }
         self.names_changed = true;
+        self.publish();
     }
 
     /// Names changed since the last call (loaded, or a change undone).
@@ -451,11 +506,56 @@ impl crate::Ide {
         self.credentials.ensure_started();
     }
 
+    /// Save (or with `None` remove) an AI provider's key in the credential
+    /// store, for a provider configured with `api_key_store`. Requests
+    /// already running keep the key they started with; new ones use this
+    /// one (the AI clients are rebuilt, which cancels running requests).
+    pub fn set_ai_key(&mut self, provider: &str, value: Option<String>) -> Result<(), String> {
+        ide_ai::registry::AiProviderId::new(provider).map_err(|e| e.to_string())?;
+        if value.as_ref().is_some_and(|v| v.trim().is_empty()) {
+            return Err("the key is empty".into());
+        }
+        self.credentials.set(
+            &crate::config::ai_key_account(provider),
+            value.map(Secret::new),
+        )?;
+        self.ai_keys_changed();
+        self.mark(crate::invalidations::Invalidation::Credentials);
+        Ok(())
+    }
+
+    /// Providers with a key saved in the credential store (never the
+    /// keys).
+    pub fn ai_key_names(&self) -> Vec<String> {
+        self.credentials.names("ai")
+    }
+
+    /// Clients built with an earlier key are dropped.
+    fn ai_keys_changed(&mut self) {
+        let config = self.settings().ai.as_ref().map(|s| s.to_config());
+        if let Some(Ok(config)) = config
+            && self.ai.as_ref().is_some_and(|ai| ai.has_service())
+            && let Some(service) = self.ai_mut().service_mut()
+        {
+            let _ = service.set_config(config);
+        }
+    }
+
     /// Start the service when secrets are first needed; when it loaded or
     /// undid a change, run configurations recheck their references.
     pub(crate) fn credentials_tick(&mut self) {
+        let ai_needs_keys = || {
+            self.ai.as_ref().is_some_and(|ai| ai.has_service())
+                && self
+                    .settings()
+                    .ai
+                    .as_ref()
+                    .is_some_and(|ai| !ai.stored_key_providers().is_empty())
+        };
         if !self.credentials.started()
-            && (self.run_configs.uses_secrets() || self.credentials.legacy_waiting())
+            && (self.run_configs.uses_secrets()
+                || self.credentials.legacy_waiting()
+                || ai_needs_keys())
         {
             self.credentials.ensure_started();
             self.mark(crate::invalidations::Invalidation::Credentials);
