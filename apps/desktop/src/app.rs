@@ -30,7 +30,6 @@ use crate::workflows::{
 use crate::{Args, style};
 
 const NOTICE_TTL: Duration = Duration::from_secs(8);
-const MEMORY_REFRESH: Duration = Duration::from_secs(2);
 
 enum ConflictAction {
     Overwrite(ExternalVersion),
@@ -205,7 +204,6 @@ pub struct AxiomApp {
     search: SearchPanel,
     applied_theme: String,
     was_focused: bool,
-    memory: Option<(Instant, Option<ProcessTreeMemory>)>,
     allow_close: bool,
     perf: Perf,
 }
@@ -245,7 +243,6 @@ impl AxiomApp {
             search: SearchPanel::default(),
             applied_theme: String::new(),
             was_focused: true,
-            memory: None,
             allow_close: false,
             perf: Perf {
                 process_start,
@@ -1148,25 +1145,23 @@ impl AxiomApp {
                 ui.label(format!("{encoding} · {}", doc.text.line_ending().label()));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let stale = self
-                    .memory
-                    .as_ref()
-                    .is_none_or(|(at, _)| at.elapsed() > MEMORY_REFRESH);
-                if stale {
-                    self.memory = Some((Instant::now(), process_tree_memory(std::process::id())));
-                }
-                if let Some((_, Some(tree))) = &self.memory {
-                    let mib = |kib: u64| kib as f64 / 1024.0;
-                    let (label, total) = match tree.total_pss_kib() {
-                        Some(pss) => ("PSS", pss),
-                        None => ("RSS", tree.total_rss_kib()),
+                // The resource monitor is the one sampler: the label shows
+                // its latest totals, and only while it samples (the person
+                // turned on `resources.sample_when_hidden`); nothing is
+                // sampled for the label itself.
+                if let Some(summary) = self.ide.resource_summary() {
+                    let text = match summary.headline() {
+                        Some((measure, kib)) => format!(
+                            "{} {:.0} MiB · {} proc",
+                            measure.label(),
+                            kib as f64 / 1024.0,
+                            summary.processes
+                        ),
+                        None => format!("{} proc", summary.processes),
                     };
-                    ui.label(format!(
-                        "{label} {:.0} MiB · {} proc",
-                        mib(total),
-                        tree.processes.len()
-                    ))
-                    .on_hover_text("Memory of the IDE and all child processes (language servers)");
+                    ui.label(text).on_hover_text(
+                        "Memory of Sorite and the processes it started, from the resource monitor",
+                    );
                 }
             });
         });

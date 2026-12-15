@@ -146,8 +146,22 @@ fn a_hidden_monitor_takes_no_samples() {
     wait(&mut ide, "a first sample", |ide| {
         ide.resource_view().sample.is_some()
     });
+    // A status bar reads the monitor's totals; it never samples itself.
+    let summary = ide.resource_summary().expect("totals while sampling");
+    assert!(summary.processes >= 1);
+    if cfg!(target_os = "linux") {
+        assert!(
+            summary
+                .headline()
+                .is_some_and(|(m, _)| m == MemoryMeasure::Pss)
+        );
+    }
     ide.set_resource_monitor_visible(false);
     assert!(!ide.resource_sampler_running(), "hiding stops the sampler");
+    assert!(
+        ide.resource_summary().is_none(),
+        "no totals while hidden: nothing samples for them"
+    );
     let last = ide.resource_view().sample.unwrap().cost.samples;
     for _ in 0..20 {
         ide.poll(Instant::now());
@@ -160,6 +174,7 @@ fn a_hidden_monitor_takes_no_samples() {
     ide.set_resource_sampling_when_hidden(true).unwrap();
     assert_eq!(ide.resource_view().sampling, Sampling::WhenHidden);
     assert!(ide.resource_sampler_running());
+    assert!(ide.resource_summary().is_some(), "the opt-in shows totals");
     ide.set_resource_sampling_when_hidden(false).unwrap();
     assert!(!ide.resource_sampler_running());
 }

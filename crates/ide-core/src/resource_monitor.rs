@@ -336,6 +336,29 @@ pub enum Sampling {
     WhenHidden,
 }
 
+/// The latest sample's totals ([`Ide::resource_summary`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ResourceSummary {
+    pub taken: Instant,
+    /// Totals of the measures that sum ([`MemoryMeasure::sums`]); `None`
+    /// where any process lacked one.
+    pub total: Memory,
+    pub total_cpu_percent: Option<f64>,
+    pub processes: usize,
+    pub measures: &'static [MemoryMeasure],
+}
+
+impl ResourceSummary {
+    /// The first of the platform's summable measures with a total, for a
+    /// one-figure display (`None` where no total is meaningful).
+    pub fn headline(&self) -> Option<(MemoryMeasure, u64)> {
+        self.measures
+            .iter()
+            .filter(|m| m.sums())
+            .find_map(|m| self.total.get(*m).map(|v| (*m, v)))
+    }
+}
+
 /// What the monitor shows.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResourceView {
@@ -926,6 +949,26 @@ impl Ide {
         self.resource_monitor.now = true;
         self.resource_monitor.waiting = false;
         self.resources_tick();
+    }
+
+    /// The latest sample's totals, for a compact display such as a status
+    /// bar: `None` while the monitor is not sampling (hidden, with sampling
+    /// while hidden off) or before its first sample. It reads what the
+    /// monitor already sampled and never samples itself, so a status bar
+    /// shows memory only when the person shows the monitor or turns on
+    /// `resources.sample_when_hidden`.
+    pub fn resource_summary(&self) -> Option<ResourceSummary> {
+        if self.resource_sampling() == Sampling::Off {
+            return None;
+        }
+        let sample = self.resource_monitor.latest.as_ref()?;
+        Some(ResourceSummary {
+            taken: sample.taken,
+            total: sample.total,
+            total_cpu_percent: sample.total_cpu_percent,
+            processes: sample.processes,
+            measures: sample.measures,
+        })
     }
 
     /// Samplers started so far (a hidden monitor starts none).
