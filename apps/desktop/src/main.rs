@@ -70,6 +70,10 @@ pub struct Args {
     /// slow and disconnecting provider).
     #[cfg(test)]
     pub vcs_providers: Vec<std::sync::Arc<dyn ide_vcs::VcsProvider>>,
+    /// Shortcut names in hints outside menus (UI tests fix them so a
+    /// recorded scene is the same on macOS); `None` is this platform's.
+    #[cfg(test)]
+    pub key_labels: Option<ide_workbench::keys::Platform>,
 }
 
 const USAGE: &str = "\

@@ -52,16 +52,28 @@ fn the_resources_window_samples_only_while_shown() {
     );
     let view = h.state().resource_monitor.view.clone().unwrap();
     let sample = view.sample.unwrap();
-    assert!(
-        sample
-            .rows
-            .iter()
-            .any(|r| r.kind == ide_core::resource_monitor::ResourceKind::Sorite),
-        "the Sorite process is a row"
-    );
-    if sample.unavailable.is_none() {
-        // Linux: figures are read; a missing one would say "unavailable".
-        assert!(sample.total.pss_kib.is_some() || sample.total.private_kib.is_some());
+    match &sample.unavailable {
+        None => {
+            // Linux: the tree is read; a missing figure would say
+            // "unavailable".
+            assert!(
+                sample
+                    .rows
+                    .iter()
+                    .any(|r| r.kind == ide_core::resource_monitor::ResourceKind::Sorite),
+                "the Sorite process is a row"
+            );
+            assert!(sample.total.pss_kib.is_some() || sample.total.private_kib.is_some());
+        }
+        Some(why) => {
+            // Elsewhere the core reads no processes yet (ADR 0087): the
+            // window says so rather than showing an empty or zero table.
+            if cfg!(target_os = "linux") {
+                panic!("Linux reads the tree: {why}");
+            }
+            assert!(sample.rows.is_empty(), "no process figures are invented");
+            assert!(h.query_by_label(why).is_some(), "the reason is shown");
+        }
     }
     assert_every_control_named(h.root().accesskit_node());
 

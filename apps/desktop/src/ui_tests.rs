@@ -55,7 +55,11 @@ fn wait_until(h: &mut Harness<'static, AxiomApp>, what: &str, done: impl Fn(&Axi
             h.step();
             return;
         }
-        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for {what}{}",
+            kit::notices(h.state())
+        );
         std::thread::sleep(Duration::from_millis(5));
     }
 }
@@ -671,6 +675,17 @@ fn the_references_window_groups_by_file_and_opens_from_the_keyboard() {
     .unwrap();
     let mut h = launch_with_server(&f);
     open_from_explorer(&mut h, &f, "src/main.rs");
+    // Asked before the server runs, the request has no one to answer it
+    // (the likely cause of its timeout on the Windows runner).
+    wait_until(&mut h, "the language server", |app| {
+        matches!(
+            app.ide.language_status(app.active().unwrap()).semantic,
+            ide_core::SemanticStatus::Service {
+                state: ide_core::languages::lsp::ServiceState::Running,
+                ..
+            }
+        )
+    });
     let id = h.state().active().unwrap();
     h.state_mut()
         .ide
@@ -3961,4 +3976,26 @@ fn show_listing_offers_the_files_listings_and_respects_trust() {
     if !trusted {
         assert!(h.state().ide.artifacts().is_empty(), "no listing was made");
     }
+}
+
+/// Without a fixed choice (UI tests fix one for recorded scenes) the
+/// empty editor names the search shortcut this platform's way: `⌘⇧A` on
+/// macOS (the key names are tested in `ide_workbench::keys`).
+#[test]
+fn the_empty_editor_names_the_search_shortcut_per_platform() {
+    use ide_workbench::keys::Platform;
+    let f = fixture();
+    let mut h = launch(&f);
+    frames(&mut h, 3);
+    assert_eq!(h.state().key_labels, Platform::current());
+    let key = h
+        .state()
+        .keymap
+        .label("search.everywhere", Platform::current())
+        .expect("search.everywhere has a default key");
+    assert!(
+        h.query_by_label_contains(&format!("Press {key} to search"))
+            .is_some(),
+        "the hint names {key}"
+    );
 }

@@ -637,7 +637,10 @@ impl AiView {
                     if let Some(root) = &root {
                         for (rel, line) in link_candidates(&text) {
                             let path = root.join(&rel);
-                            let known = ide.quick_open(&rel, MAX_LINKS).contains(&path);
+                            // The file list shows paths with the platform's
+                            // separator (`\` on Windows), so ask in it.
+                            let query = rel.replace('/', std::path::MAIN_SEPARATOR_STR);
+                            let known = ide.quick_open(&query, MAX_LINKS).contains(&path);
                             let label = match line {
                                 Some(l) => format!("{rel}:{l}"),
                                 None => rel.clone(),

@@ -909,6 +909,11 @@ fn the_version_control_scenes_in_both_themes() {
                 h.step();
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
+            // A status read the file watcher started (slower on Windows)
+            // must finish, or the scene catches its "Refreshing" note.
+            wait_until(&mut h, "the status to settle", |app| {
+                app.ide.vcs_repositories().iter().all(|r| !r.refreshing)
+            });
             frames(&mut h, 6);
             // How labels wrap and truncate is left out (their text is in
             // the label itself): only the tree, roles, names and fills.

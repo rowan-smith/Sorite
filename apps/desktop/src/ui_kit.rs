@@ -118,6 +118,8 @@ impl Workspace {
             path: Some(path),
             config: Some(self.config.clone()),
             vcs_providers,
+            // Recorded scenes name shortcuts the same way on every OS.
+            key_labels: Some(ide_workbench::keys::Platform::Other),
             ..Args::default()
         };
         Harness::builder()
@@ -139,9 +141,27 @@ pub fn wait_until(
             h.step();
             return;
         }
-        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for {what}{}",
+            notices(h.state())
+        );
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+/// The notifications, for a timed-out wait: what the core reported often
+/// says why (a failed Git command, a server that did not start).
+pub fn notices(app: &AxiomApp) -> String {
+    let page = app.ide.notifications_since(0);
+    let mut out = String::new();
+    for n in page.changed.iter().rev().take(8) {
+        out.push_str(&format!(
+            "\n  notice: {:?} {}: {}",
+            n.level, n.title, n.text
+        ));
+    }
+    out
 }
 
 /// Run frames until a node labelled `label` is in the tree.

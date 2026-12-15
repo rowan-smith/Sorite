@@ -112,7 +112,7 @@ impl AxiomApp {
             .find(|c| c.id == command)
             .map(|c| c.title.clone())
             .unwrap_or_else(|| command.to_owned());
-        match self.keymap.label(command, Platform::current()) {
+        match self.keymap.label(command, self.key_labels) {
             Some(key) => format!("{title} ({key})"),
             None => title,
         }
@@ -323,7 +323,7 @@ impl AxiomApp {
     }
 
     fn search_hint(&mut self) -> String {
-        match self.keymap.label("search.everywhere", Platform::current()) {
+        match self.keymap.label("search.everywhere", self.key_labels) {
             Some(key) => format!("Search  {key}"),
             None => "Search".into(),
         }

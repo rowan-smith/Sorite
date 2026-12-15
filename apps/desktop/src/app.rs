@@ -208,6 +208,9 @@ struct Perf {
 
 pub struct AxiomApp {
     ide: Ide,
+    /// Whose names shortcut hints outside menus use: this platform's, or
+    /// one fixed by UI tests so recorded scenes read the same on every OS.
+    pub(crate) key_labels: Platform,
     /// Docks, layout, editor groups, focus and pickers (NF-011): the
     /// shell draws this model and keeps none of it.
     shell: Shell,
@@ -333,8 +336,13 @@ impl AxiomApp {
         // Overrides naming no command, once every command is registered
         // (NF-R7).
         ide.check_keybindings();
+        #[cfg(test)]
+        let key_labels = args.key_labels.unwrap_or_else(Platform::current);
+        #[cfg(not(test))]
+        let key_labels = Platform::current();
         let mut app = Self {
             ide,
+            key_labels,
             shell: Shell::new(layouts),
             labels: crate::labels::Labels::default(),
             views: HashMap::new(),
@@ -2078,7 +2086,7 @@ impl AxiomApp {
                 brand(ui);
                 let palette = self
                     .keymap
-                    .label("search.everywhere", Platform::current())
+                    .label("search.everywhere", self.key_labels)
                     .map(|s| format!(" Press {s} to search files, symbols and actions."))
                     .unwrap_or_default();
                 ui.weak(format!(
