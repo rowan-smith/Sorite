@@ -10,7 +10,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 **Native state:** *working* means the native application reaches it from the model or the core; *partial* means it is reached but drawn by the egui application's own older view or only part of it is there; *missing* means the native application has no entry point yet. Every registered command is also reached from the command palette, which becomes Search Everywhere's actions (UI-005).
 
-Totals: 204 working, 14 partial, 25 missing.
+Totals: 208 working, 12 partial, 23 missing.
 
 ## Commands
 
@@ -140,6 +140,8 @@ Totals: 204 working, 14 partial, 25 missing.
 | Keyboard Shortcuts | `app.keyboardShortcuts` | toolbar | none (native shell only) | working | Application menu; Settings menu | UI-005 |
 | Open Settings File | `app.openSettings` | toolbar | none (native shell only) | working | Application menu; Settings menu | UI-005 |
 | Settings… | `app.settings` | toolbar | none (native shell only) | working | Toolbar: Settings | UI-005 |
+| Select Colour Theme… | `view.selectTheme` | palette; View menu: Theme submenu; Settings: Appearance | page command (palette) | working | Settings: Appearance | NF-023 |
+| Development Environment | `view.toolchains` | palette; application menu (Development Environment) | page command (palette) | working | Settings: Build, execution and deployment; Development Environment tool window | NF-023 |
 
 ### Run
 
@@ -222,7 +224,6 @@ Totals: 204 working, 14 partial, 25 missing.
 | Show Structure | `view.outline` | palette, right bar | page command (palette) | working | Right bar, contextual: Structure; breadcrumbs | NF-014 |
 | Reopen Closed Editor | `view.reopenClosedEditor` | palette, application menu | page command (palette) | working | Editor tab menu; keys | UI-007 |
 | Reset Layout | `view.resetLayout` | palette, application menu | page command (palette) | working | Application menu: View | UI-005 |
-| Select Color Theme | `view.selectTheme` | View menu: Theme submenu | page command (palette) | partial | Settings: Appearance | NF-023 |
 | Show Project | `view.showExplorer` | palette | none (native shell only) | working | Left bar: Project | UI-004 |
 | Show Output | `view.showOutput` | palette | none (native shell only) | working | Bottom dock: Output | UI-004 |
 | Split Editor | `view.splitEditor` | palette, application menu, editor tab menu, Open Files menu | page command (palette) | working | Editor tab menu | UI-007 |
@@ -242,7 +243,6 @@ Totals: 204 working, 14 partial, 25 missing.
 | Toggle Tasks Panel | `view.toggleTasks` | palette, application menu, key | palette, main menu, key | working | Left bar, bottom: Run (opens the dock) | UI-004 |
 | Toggle Terminal | `view.toggleTerminal` | palette | none (native shell only) | working | Left bar, bottom: Terminal (opens the dock) | UI-004 |
 | Toggle Light/Dark Theme | `view.toggleTheme` | palette, application menu | palette, main menu | working | Settings: Appearance | NF-023 |
-| Show Development Environment | `view.toolchains` | none | page command (palette) | missing | Settings: Build, execution and deployment; Development Environment tool window | NF-023 |
 
 ### Workspace
 
@@ -279,7 +279,7 @@ Totals: 204 working, 14 partial, 25 missing.
 | Local History | `history` | bar menu; off the bar by default | working | Left bar, registered: Local history | UI-007 |  |
 | Tests | `tests` | none | missing | Left bar: Tests tool window | Phase 3 026 (native view to follow) | core view registered by Phase 3 026 |
 | Outline | `outline` | right bar (Structure) | working | Right bar, contextual: Structure; breadcrumbs | NF-014 | Filter, fold, follow caret, keyboard tree |
-| Development Environment | `toolchains` | none (the egui app's Dev Environment list) | missing | Settings: Build, execution and deployment; Development Environment tool window | NF-023 |  |
+| Development Environment | `toolchains` | Settings: Languages and Frameworks; Build, execution and deployment | working | Settings: Build, execution and deployment; Development Environment tool window | NF-023 | NF-023 settings pages on model::toolchains; no separate tool window |
 | AI | `ai` | right bar (AI Assistant): Chat and Agent tabs | working | Right bar: AI assistance | NF-020 | model::ai, ai_ui.rs (NF-020) |
 | Markdown Preview | `preview` | palette, application menu | working | Editor workspace: Markdown preview tab | NF-021 | model::markdown_preview, markdown_preview_ui.rs on the isolated preview host (NF-021); Linux X11 only, elsewhere refused with a reason |
 | Dependencies | `dependencies` | none | missing | Right dock: Dependencies tool window | Phase 3 028 (native view to follow) | core view registered by Phase 3 028 |
@@ -343,7 +343,7 @@ Totals: 204 working, 14 partial, 25 missing.
 | `TaskEditor` | The task editor: a new command, or changes to a task (its name, extra arguments, folder and environment). | partial | Run and debug configurations dialog | Phase 3 018 | The egui app's own task editor; run configurations have their own native editor (run.editConfigurations) |
 | `TasksPanel` | The Tasks panel: the folder's tasks (from project discovery and the user's own commands), runs with their output, problems and test results, and the toolchain a project uses. | partial | Bottom dock: Run | NF-016 | Run window (tasks_ui.rs, text_view.rs) on model::tasks; problem and test lists use toolkit labels |
 | `TerminalPanel` | The Terminal panel. | working | Bottom dock: Terminal | NF-016 | terminal_ui.rs on model::terminal (NF-016) |
-| `Toolchains` | Development Environment (Phase 3 tasks 013A–013D): what each project needs and what it resolves to, what discovery found, the user's overrides, and the tools Sorite can install. | partial | Settings: Build, execution and deployment | NF-023 | The egui app's plain Dev Environment list |
+| `Toolchains` | Development Environment (Phase 3 tasks 013A–013D): what each project needs and what it resolves to, what discovery found, the user's overrides, and the tools Sorite can install. | working | Settings: Build, execution and deployment | NF-023 | NF-023 settings pages (settings_ui.rs on model::toolchains) |
 | `VcsHistory` | Version control history (Phase 3 task 009): a repository's, folder's or file's revisions read a page at a time, with graph lanes when the provider draws them (Git), a filter, the selected revision's details and changed files (opened in the shared diff view), and a file annotated as it was in a revision. | working | Git tool window: History | NF-019 | History tab (NF-019 slice 3) |
 | `VcsOperations` | Version control operations (Phase 3 task 008): pick an operation the provider offers, fill in its arguments (values come from the provider), review the core's plan, run it, and follow its progress. | working | Git tool window: actions | NF-019 | model::vcs_form (plan items, plan notes, run summary) and the operation form in toolbar_ui.rs (NF-019) |
 

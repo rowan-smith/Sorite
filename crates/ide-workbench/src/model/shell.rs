@@ -249,6 +249,18 @@ pub const SHELL_COMMANDS: &[(&str, &str, &str, &[CommandContext])] = {
         ),
         ("app.settings", "Settings…", "Preferences", &[]),
         (
+            "view.selectTheme",
+            "Select Colour Theme…",
+            "Preferences",
+            &[],
+        ),
+        (
+            "view.toolchains",
+            "Development Environment",
+            "Preferences",
+            &[],
+        ),
+        (
             "app.keyboardShortcuts",
             "Keyboard Shortcuts",
             "Preferences",

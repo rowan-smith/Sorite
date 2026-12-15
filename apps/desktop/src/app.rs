@@ -1119,6 +1119,12 @@ impl AxiomApp {
             "vcs.nextConflict" => self.step_conflict(true),
             "vcs.previousConflict" => self.step_conflict(false),
             toolbar::SETTINGS => self.open_settings(None),
+            "view.selectTheme" => {
+                self.open_settings(Some(ide_workbench::model::settings::Category::Appearance))
+            }
+            "view.toolchains" => {
+                self.open_settings(Some(ide_workbench::model::settings::Category::Languages))
+            }
             "run.selectTarget" => self.toolbar_open = Some(Slot::Target),
             "app.openSettings" => {
                 let path = self.ide.config_paths().settings();

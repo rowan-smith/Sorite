@@ -56,6 +56,7 @@ One row per claim that could not be verified where it should have been. Every ro
 | PV-11 | The native AI window (NF-020) in a real window on Windows and macOS, at 150 % and 200 %, and with a screen reader: the conversation, the preview and approval dialogs, the review dialog, the agent's steps, inline suggestions | No physical machine, tester or assistive technology; Linux under Xvfb only, with a local fake provider | kittest tests on three systems in CI (names, roles, keyboard, slow and lost provider); real-window screenshots on Linux | A person on each system, and NVDA, VoiceOver and Orca, against a real provider | NF-027 |
 | PV-12 | The native Markdown preview (NF-021) on Wayland (its own window), on Windows and macOS (an arrangement chosen by measurement), on physical hardware at 150 % and 200 %, and with a screen reader reading the page | No Wayland session, Windows or macOS arrangement, physical machine or assistive technology; Linux X11 under Xvfb only | Fake-host window tests on three systems in CI; the real host under Xvfb in CI; reclamation measured on a Linux VM | A Wayland desktop, a person on each system, and Orca, NVDA and VoiceOver | NF-027 |
 | PV-13 | Extension web panels (NF-022) on Windows and macOS (macOS: isolated host in its own window, WebContent sandbox and non-persistent store checked), on Wayland, and the hostile-page test on each system | No Windows or macOS host, Wayland session or physical machine; Linux X11 under Xvfb only | The real host with a hostile page under Xvfb in CI; fake-host tests of one process per extension on three systems | A Windows and a macOS host build, a Mac to verify the sandbox, and a Wayland desktop | NF-027 |
+| PV-14 | The native Settings dialog (NF-023) in a real window on Windows and macOS, at 150 % and 200 %, and with a screen reader: categories, search, scopes, theme preview, environment pages, embedded extension settings | No physical machine, tester or assistive technology; Linux under Xvfb only | kittest tests on three systems in CI (names, roles, keyboard, contrast, scenes); real-window screenshots on Linux | A person on each system, and NVDA, VoiceOver and Orca | NF-027 |
 
 ## Requests for shared-crate changes
 
@@ -67,6 +68,7 @@ Changes the native frontend needs in crates owned by the Phase 3 queue (`ide-cor
 | NF-R3 | `ide-core` | Mark core invalidations the workbench model needs: (1) `DocumentClosed` when a document closes (`close_document`, a removed folder, a deleted file); the contract variant exists but nothing marks it. (2) An invalidation for toolchain discovery and installs. (3) One for output channels. Until then the workbench forgets tabs of documents it closed itself, and the Development Environment and Output views pull when shown (`events::WITHOUT_EVENTS`) | NF-007 (adapters), NF-016 and NF-023 (views) | Agreed 2026-12-10. (1) Done in the Phase 3 queue's PF-010 commit (a83e919): `close_document` marks it, and the workbench's own-close adapter is gone (`workbench_model` now requires the mark). (2) and (3) done in PF-011 (3603ee7: `Invalidation::Toolchains`, `Output { channel }`, `RegistryKind::OutputChannels`, contract version 1.1). Consumed in NF-011 (7bcf161); the pull-on-show adapters are removed. **Done** |
 | NF-R12 | `ide-core`, `ide-text` | The core's typing rules (auto-indent, closing brackets and quotes, deleting a pair, comment continuation) applied at every selection in one transaction, one undo step, with the WebView editor's behaviour as the reference where it differs from the one-caret rule. Reference: `apps/desktop-web/tests/typing-vectors-multicaret.json` (generated from the WebView's code by `tools/native-frontend/multicaret_vectors.mjs`) | NF-013 | Landed 2026-12-11 (`phase3(fix)` 89f0a17: `Document::execute_each_with`, `Ide::set_selections`; merged here d0debca). The core's `typing_vectors.rs` checks the vector file with an allow-list of two deliberate differences |
 | NF-R17 | `ide-terminal`, `ide-core` | The terminal screen snapshot carries the cells' colours and attributes, in runs per row with their bytes and cells | NF-016 | Landed 2026-12-11 (41b0c5a: `ScreenSnapshot.styles`, `StyleRun { bytes, cols, style: CellStyle }`, `TermColor`; rows built in the same pass and still equal vt100's text). No cursor shape: vt100 does not report it. Consumed in NF-016 (3670a52). **Done** |
+| NF-R22 | `ide-core` | Write or remove one entry of a map setting (`[files] associations`, `[schemas] associations`) through the settings catalogue, with validation and the same invalidation | NF-023 (Languages page) | Requested 2026-12-15; not blocking: the page lists the associations and opens the settings file |
 
 Known future requests, from the specification: typed core events to views (PF-004, consumed by NF-007), presentation registry shapes (PF-010) and execution-target places (PF-006A, consumed by NF-008); terminal snapshot colours and core multi-caret typing rules (backlog candidates recorded in Stage C).
 
@@ -2196,6 +2198,46 @@ What an extension can put on screen in the native workbench: its commands on the
 
 **Limitations.** See [limitations](./limitations.md#native-workbench-in-progress): only the tree model; no main menu entries; Explorer commands run on the active document; no extension can open a panel yet; panels Linux only.
 
+## NF-023: Appearance, settings and development environment {#nf-023-settings}
+
+The native Settings dialog (U16), the development environment pages, and icons and sizes from the appearance settings. Guide: [settings and appearance](../guides/settings.md); design: [theming](../architecture/theming.md#design-tokens-native-workbench).
+
+**Commits** (`nf(023)`): a825f66 icons from the core's resolver; eb67e8b the settings dialog; 1b17533 development environment pages; d2ac5cd settings in Search Everywhere; 1f73afe pages from the core's settings catalogue (after NF-R21); 1204c2a icon size; 6f269e5 scenes, contrast check, embedded extension follows changes; 7808129 file associations; and the close-out.
+
+**Requests to Phase 3.** NF-R21 (settings catalogue: `settings_catalogue`, `setting`, `set_setting`, `reset_setting`, `Invalidation::Settings`; 6718bc1) landed and was merged. **NF-R22** (new, not blocking): a call that writes or removes one entry of a map setting (`[files] associations`, `[schemas] associations`), so the Languages page can edit associations instead of listing them.
+
+**Changed files.**
+
+- **Model** (`crates/ide-workbench/src/model/`): `settings.rs` (new: categories, fields from the catalogue and the dialog's own fields, draft and apply, scopes, planned features, search, associations), `toolchains.rs` (new: the environment pages' cache and texts), `file_icons.rs` (new: icons through `IconRef`), `tokens.rs` (`with_icon_size`), `shell.rs` (`view.selectTheme`, `view.toolchains`), `explorer.rs`, `breadcrumbs.rs`, `events.rs`.
+- **Views** (`apps/desktop/src/`): `settings_ui.rs` (new), `style.rs`, `app.rs`, `toolbar_ui.rs`, `shell_ui.rs`, `explorer.rs`, `extensions_ui.rs`; tests `settings_tests.rs` (new, 12).
+
+**Requirement to evidence.**
+
+| Requirement | Evidence |
+|---|---|
+| Tokens as data, light and dark, contrast rules | `both_themes_pass_contrast_for_every_text_pair` (tokens); `the_dialog_colours_pass_contrast_in_both_themes` (the visuals actually drawn) |
+| Dialog from the toolbar, searchable, categories only when they have settings, Experiments last | `settings_open_from_the_toolbar_with_their_categories`, `the_search_filters_categories_from_the_keyboard` |
+| Scopes, effective value and origin, validation, apply, cancel, reset, restart notes | `catalogued_editor_settings_apply_per_language` (language scope, refusal kept pending); model tests in `settings.rs` |
+| Settings in Search Everywhere | `search_everywhere_opens_a_setting` |
+| Live theme preview, Cancel restores | `the_theme_previews_at_once_and_cancel_puts_it_back` |
+| Experiments: real switches, planned features with their package | `experiments_apply_on_apply_and_list_planned_features` |
+| Development environment pages, nothing read while hidden | `the_development_environment_pages_read_only_while_shown` (read counter 0 while hidden, again only when versions move); model tests in `toolchains.rs` |
+| Supporting-file views | Schema status: status bar item (`sorite.status.schema`, NF-011) and `a_remote_schema_downloads_only_after_the_person_agrees`; associations: `the_languages_page_lists_file_associations`, `associations_list_languages_then_schemas` |
+| Icon resolver seam, lint, icon size, redraw on appearance | `views_use_tokens_only` (kind-and-icon rule); `the_icon_size_setting_sizes_icons`; `Effects.appearance` repaints |
+| Settings > Extensions embeds the extension settings | `an_extensions_settings_open_inside_the_dialog`, `an_embedded_extension_page_follows_a_change_made_elsewhere` |
+| Rainbow colours in Appearance | Under Extensions, with the contrast note (EM-006); Appearance points there |
+| Keyboard and accessibility | `assert_every_control_named` in each dialog test; search, arrows, Escape |
+| Scenes in both themes | `the_settings_scene_in_both_themes` (`settings-{dark,light}-appearance.scene`) |
+| Slow and changing states | Discovery in progress shows *Looking for installations…* and never blocks (the read-counter test waits for it); an extension changed elsewhere (above); a refused value stays pending with the core's reason |
+
+**Ported WebView tests.** `appearance.test.ts` and `src-tauri/tests/appearance.rs`: the theme list, preview and restore, icon size and high contrast (dialog and model tests); `toolchains.test.ts`: offers, job texts, requirement status, grouping (model tests in `toolchains.rs`); `src-tauri/tests/toolchains.rs`: covered by the core's own tests, which the pages call.
+
+**Checked by hand** in a real window (Linux, Xvfb): every category, the theme preview and Cancel, the Languages and Build pages, an extension's settings, and large icons. Screenshots `unified-ui/nf023-settings-0[1-8].png`, `unified-ui/nf023-icons-large.png`.
+
+**Pending verification.** PV-14 added (the dialog on Windows and macOS, at 150 % and 200 %, with a screen reader). No row is cleared.
+
+**Limitations.** See [limitations](./limitations.md#native-workbench-in-progress): associations and other map settings are listed, not edited (NF-R22); scopes are the application and a language only; a `theme` key written by hand shows its origin as the default.
+
 ## Test inventory
 
 The WebView frontend's tests at the NF-001 commit, by group, with the package that ports each one. Counts are generated (see the full list at the end of the [parity list](#parity-list)). Rule 10 of the specification applies: a test is ported, replaced by a native test of the same behaviour, or its removal is justified here.
@@ -2215,7 +2257,7 @@ The WebView frontend's tests at the NF-001 commit, by group, with the package th
 | AI | `ai`; `src-tauri/tests/ai.rs` | **NF-020**: `model/ai.rs` (10); `axiom-desktop` AI window tests (7) and `the_ai_scenes_in_both_themes` |
 | Markdown preview, sandbox | `markdownPreviewModel`; `src-tauri/src/sandbox.rs`, `src-tauri/tests/capabilities.rs`; script `sandbox_check.py` | NF-021 (preview host), NF-025 (review) |
 | Extensions | `src-tauri/tests/extensions.rs` | **EM-005** (list, details, settings and native consent: `tests/extensions_view.rs` and the desktop flow test; see [native Extensions view](#native-extensions-view)), NF-022 (the rest) |
-| Appearance, toolchains | `appearance`, `toolchains`; `src-tauri/tests/appearance.rs`, `toolchains.rs` | NF-023 |
+| Appearance, toolchains | `appearance`, `toolchains`; `src-tauri/tests/appearance.rs`, `toolchains.rs` | **NF-023** (see [NF-023](#nf-023-settings)) |
 | Dialogs, owner failure, recovery | `src-tauri/tests/owner.rs`, `src-tauri/src/app.rs`; script `dialog_check.py` | NF-024 |
 | Polyglot acceptance | `src-tauri/tests/acceptance.rs` (real tools, opt-in) | NF-018 (daily editing), NF-026 (parity) |
 | Bridge, transport, page refresh, contract, renderer policy | `protocol`, `transport`, `refresh`; `src-tauri/tests/ipc_fuzz.rs`; `src-tauri/src/contract.rs`, `renderer.rs` | **Not carried over**: the page bridge, its fuzzing, the replica reconciliation and the main-window renderer policy do not exist in the native application (specification, "Not carried over"). Bounded requests and the session-failure behaviour they protect are re-tested where they live in the native app (NF-008, NF-024) |

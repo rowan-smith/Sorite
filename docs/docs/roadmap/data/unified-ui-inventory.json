@@ -167,7 +167,7 @@
    "native_entry": "toolbar",
    "place": "Application menu; Settings menu",
    "package": "UI-005",
-   "note": "Opens settings.toml until the NF-023 settings dialog"
+   "note": "Opens settings.toml; the Settings dialog (app.settings) edits the same settings"
   },
   "app.previousTab": {
    "native": "working",
@@ -454,7 +454,7 @@
    "native_entry": "palette, application menu, toolbar settings menu",
    "place": "Extensions tool window (left dock)",
    "package": "EM-005",
-   "note": "Shows the Extensions tool window; the Settings page link arrives with the native Settings dialog (NF-023)"
+   "note": "Shows the Extensions tool window; Settings > Extensions embeds each extension's settings (NF-023)"
   },
   "file.close": {
    "native": "working",
@@ -891,11 +891,11 @@
    "note": ""
   },
   "view.selectTheme": {
-   "native": "partial",
-   "native_entry": "View menu: Theme submenu",
+   "native": "working",
+   "native_entry": "palette; View menu: Theme submenu; Settings: Appearance",
    "place": "Settings: Appearance",
    "package": "NF-023",
-   "note": ""
+   "note": "Opens Settings on Appearance (live preview, Cancel restores)"
   },
   "view.showExplorer": {
    "native": "working",
@@ -1024,11 +1024,11 @@
    "note": ""
   },
   "view.toolchains": {
-   "native": "missing",
-   "native_entry": "none",
+   "native": "working",
+   "native_entry": "palette; application menu (Development Environment)",
    "place": "Settings: Build, execution and deployment; Development Environment tool window",
    "package": "NF-023",
-   "note": ""
+   "note": "Opens Settings on Languages and Frameworks (installations, overrides, managed installs) and Build (project requirements)"
   },
   "workspace.addFolder": {
    "native": "working",
@@ -1334,11 +1334,11 @@
    "note": "Filter, fold, follow caret, keyboard tree"
   },
   "toolchains": {
-   "native": "missing",
-   "native_entry": "none (the egui app's Dev Environment list)",
+   "native": "working",
+   "native_entry": "Settings: Languages and Frameworks; Build, execution and deployment",
    "place": "Settings: Build, execution and deployment; Development Environment tool window",
    "package": "NF-023",
-   "note": ""
+   "note": "NF-023 settings pages on model::toolchains; no separate tool window"
   },
   "ai": {
    "native": "working",
@@ -1581,10 +1581,10 @@
    "native_entry": ""
   },
   "Toolchains": {
-   "native": "partial",
+   "native": "working",
    "place": "Settings: Build, execution and deployment",
    "package": "NF-023",
-   "note": "The egui app's plain Dev Environment list",
+   "note": "NF-023 settings pages (settings_ui.rs on model::toolchains)",
    "native_entry": ""
   },
   "VcsHistory": {
