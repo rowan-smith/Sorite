@@ -113,7 +113,7 @@ mod imp {
 #[cfg(windows)]
 mod imp {
     use super::*;
-    use std::os::windows::io::AsRawHandle;
+    use std::os::windows::io::{AsHandle, AsRawHandle};
     use std::sync::Mutex;
     use win32job::{ExtendedLimitInfo, Job};
 
@@ -121,6 +121,10 @@ mod imp {
     pub(crate) struct Tree {
         /// Closing the job kills every process in it.
         job: Mutex<Option<Job>>,
+        /// A handle of our own to the root process (a duplicate of the
+        /// one `Child` holds): reads its memory, and keeps its pid from
+        /// being reused while the tree is known.
+        root: std::os::windows::io::OwnedHandle,
     }
 
     /// `CREATE_NO_WINDOW`: a console program gets a console without a
@@ -145,9 +149,41 @@ mod imp {
             let job = Job::create_with_limit_info(&info).map_err(std::io::Error::other)?;
             job.assign_process(child.as_raw_handle() as isize)
                 .map_err(std::io::Error::other)?;
+            let root = child.as_handle().try_clone_to_owned()?;
             Ok(Self {
                 job: Mutex::new(Some(job)),
+                root,
             })
+        }
+
+        /// What the job reports: every process in it (with descendants
+        /// that did not break away, including detached daemons), the CPU
+        /// time of all of them (ended ones too), and the root's memory.
+        /// Read through the job and handles this tree holds; no other
+        /// process is opened.
+        pub(crate) fn usage(&self) -> crate::TreeUsage {
+            let mut usage = crate::TreeUsage::default();
+            if let Some(job) = crate::lock(&self.job).as_ref() {
+                // The list holds at most 1,024 processes; beyond that the
+                // query fails and membership is unavailable.
+                usage.members = job.query_process_id_list().ok().map(|list| {
+                    list.into_iter()
+                        .filter_map(|p| u32::try_from(p).ok())
+                        .collect()
+                });
+                if let Ok(info) = job.query_basic_and_io_accounting_info() {
+                    let cpu = info.total_user_time + info.total_kernel_time;
+                    usage.cpu_ns = u64::try_from(cpu.as_nanos()).ok();
+                    usage.active = Some(info.active_processes);
+                }
+            }
+            if let Ok(m) =
+                win32job::utils::get_process_memory_info(self.root.as_raw_handle() as isize)
+            {
+                usage.root_working_set_kib = u64::try_from(m.working_set_size / 1024).ok();
+                usage.root_private_commit_kib = u64::try_from(m.private_usage / 1024).ok();
+            }
+            usage
         }
 
         pub(crate) fn kill(&self) {

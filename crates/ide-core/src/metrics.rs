@@ -39,40 +39,116 @@ pub fn process_tree_memory(root_pid: u32) -> Option<ProcessTreeMemory> {
 /// kernel's user-space ABI fixes at 100 per second.
 pub const CPU_TICKS_PER_SECOND: u64 = 100;
 
+/// Nanoseconds in one `USER_HZ` tick.
+const NS_PER_TICK: u64 = 1_000_000_000 / CPU_TICKS_PER_SECOND;
+
 /// One process as the resource monitor reads it. Each measure is `None`
-/// where the platform or permissions do not give it; never zero.
+/// where the platform or permissions do not give it; never zero. Memory
+/// measures are named for what each platform means by them; see
+/// [`crate::resource_monitor::MemoryMeasure`].
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ProcessSample {
     pub pid: u32,
+    /// The process it descends from. On Windows, where processes are read
+    /// through job objects, the first process of the job it is in.
     pub parent: Option<u32>,
     pub name: String,
-    /// Start time in clock ticks after boot: with the pid, tells a reused
-    /// pid from the process seen before.
+    /// When it started (Linux: clock ticks after boot; Windows: the tree's
+    /// serial number). With the pid, tells a reused pid from the process
+    /// seen before.
     pub start: Option<u64>,
-    /// Resident set: counts every page in memory, shared ones in each
-    /// process that maps them.
+    /// Resident set (Linux, macOS): counts every page in memory, shared
+    /// ones in each process that maps them.
     pub rss_kib: Option<u64>,
-    /// Proportional set: shared pages divided among the processes that
-    /// share them, so sums do not count them twice.
+    /// Proportional set (Linux): shared pages divided among the processes
+    /// that share them, so sums do not count them twice.
     pub pss_kib: Option<u64>,
-    /// Pages only this process maps (unique set).
+    /// Pages only this process maps (Linux unique set).
     pub private_kib: Option<u64>,
+    /// Windows working set: resident pages, shared ones included.
+    pub working_set_kib: Option<u64>,
+    /// Windows private commit: memory only this process can use, resident
+    /// or paged out.
+    pub private_commit_kib: Option<u64>,
+    /// macOS physical footprint.
+    pub phys_footprint_kib: Option<u64>,
     pub threads: Option<u32>,
-    /// User and system CPU time, in [`CPU_TICKS_PER_SECOND`] ticks.
-    pub cpu_ticks: Option<u64>,
+    /// User and system CPU time, in nanoseconds.
+    pub cpu_ns: Option<u64>,
+    /// This process's CPU time is part of the given process's `cpu_ns`
+    /// (Windows: a job reports CPU for all its processes together, on the
+    /// job's first process).
+    pub cpu_counted_with: Option<u32>,
 }
 
 /// `root` and its descendants, root first, at most `limit` processes
 /// (`truncated` says whether more were found). `None` where the platform
-/// gives no per-process figures (only Linux does here).
+/// gives no process table to walk (only Linux does here; Windows is read
+/// through job objects, [`samples_from_jobs`]).
 pub fn sample_tree(root: u32, limit: usize) -> Option<(Vec<ProcessSample>, bool)> {
     imp::sample_tree(root, limit)
 }
 
-/// CPU time the calling thread has used, in [`CPU_TICKS_PER_SECOND`]
-/// ticks (Linux only): how the resource monitor measures its own cost.
-pub fn thread_cpu_ticks() -> Option<u64> {
-    imp::thread_cpu_ticks()
+/// CPU time the calling thread has used, in nanoseconds (Linux only): how
+/// the resource monitor measures its own cost.
+pub fn thread_cpu_ns() -> Option<u64> {
+    imp::thread_cpu_ticks().map(|t| t.saturating_mul(NS_PER_TICK))
+}
+
+/// Samples built from what the supervisors' job objects report (Windows):
+/// this process first (memory only; its CPU time has no safe source), then
+/// each tree's first process carrying the tree's CPU time and its own
+/// memory, then the tree's other processes, whose CPU is counted with the
+/// first and whose memory is unavailable. At most `limit` processes;
+/// `truncated` says whether more were reported.
+pub fn samples_from_jobs(
+    own: u32,
+    own_memory: ide_process::ProcessMemory,
+    trees: &[ide_process::TreeUsage],
+    limit: usize,
+) -> (Vec<ProcessSample>, bool) {
+    let mut out = vec![ProcessSample {
+        pid: own,
+        working_set_kib: own_memory.working_set_kib,
+        private_commit_kib: own_memory.private_commit_kib,
+        ..ProcessSample::default()
+    }];
+    let mut seen = std::collections::HashSet::from([own]);
+    let mut truncated = false;
+    for tree in trees {
+        if !seen.insert(tree.pid) {
+            continue;
+        }
+        if out.len() >= limit {
+            truncated = true;
+            break;
+        }
+        out.push(ProcessSample {
+            pid: tree.pid,
+            parent: Some(own),
+            start: Some(tree.serial),
+            working_set_kib: tree.root_working_set_kib,
+            private_commit_kib: tree.root_private_commit_kib,
+            cpu_ns: tree.cpu_ns,
+            ..ProcessSample::default()
+        });
+        for &pid in tree.members.iter().flatten() {
+            if !seen.insert(pid) {
+                continue;
+            }
+            if out.len() >= limit {
+                truncated = true;
+                break;
+            }
+            out.push(ProcessSample {
+                pid,
+                parent: Some(tree.pid),
+                cpu_counted_with: tree.cpu_ns.map(|_| tree.pid),
+                ..ProcessSample::default()
+            });
+        }
+    }
+    (out, truncated)
 }
 
 #[cfg(target_os = "linux")]
@@ -144,6 +220,7 @@ mod imp {
 
     fn sample(pid: u32) -> Option<super::ProcessSample> {
         let (parent, cpu_ticks, threads, start) = stat(pid)?;
+        let cpu_ns = cpu_ticks.map(|t| t.saturating_mul(super::NS_PER_TICK));
         let status = fs::read_to_string(format!("/proc/{pid}/status")).ok();
         let name = status
             .as_deref()
@@ -165,7 +242,8 @@ mod imp {
             pss_kib: field("Pss:"),
             private_kib,
             threads,
-            cpu_ticks,
+            cpu_ns,
+            ..super::ProcessSample::default()
         })
     }
 
@@ -281,7 +359,7 @@ mod tests {
         let own = &samples[0];
         assert_eq!(own.pid, std::process::id());
         assert!(own.rss_kib.is_some_and(|r| r > 0));
-        assert!(own.cpu_ticks.is_some() && own.threads.is_some_and(|t| t >= 1));
+        assert!(own.cpu_ns.is_some() && own.threads.is_some_and(|t| t >= 1));
         // PSS and private memory need smaps_rollup (Linux 4.14 and newer).
         if let (Some(pss), Some(private), Some(rss)) = (own.pss_kib, own.private_kib, own.rss_kib) {
             assert!(private <= pss && pss <= rss, "{own:?}");

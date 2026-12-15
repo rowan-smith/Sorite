@@ -1,8 +1,10 @@
 //! The resource monitor against real processes: a hidden monitor starts
 //! no sampler, a shown one attributes a task's whole tree and a terminal's
 //! shell to their owners, controls go through the owners and touch nothing
-//! else, and a stale control is refused. Per-process figures are read on
-//! Linux only, so the tree tests and their helpers are Linux-only.
+//! else, and a stale control is refused. Linux reads every process from
+//! `/proc`; Windows reads each supervised tree through its job object
+//! (Phase 3 030 amendment 1); macOS has no per-process figures in product
+//! builds until unsafe exception E-06 is approved.
 #![cfg_attr(not(target_os = "linux"), allow(dead_code, unused_imports))]
 
 use std::fs;
@@ -12,7 +14,9 @@ use std::time::{Duration, Instant};
 
 use ide_core::config::ConfigPaths;
 use ide_core::languages::provider::TaskAction;
-use ide_core::resource_monitor::{ResourceAction, ResourceKind, ResourceView, Sampling};
+use ide_core::resource_monitor::{
+    MemoryMeasure, ResourceAction, ResourceKind, ResourceView, Sampling,
+};
 use ide_core::tasks::{RunId, RunState, TaskCommand, TaskConfig};
 use ide_core::{Ide, IdeOptions};
 
@@ -160,6 +164,83 @@ fn a_hidden_monitor_takes_no_samples() {
     assert!(!ide.resource_sampler_running());
 }
 
+/// Windows: a task's job reports its whole tree (CPU once, on the first
+/// process), memory is named working set and private commit (never PSS)
+/// and is not summed over processes it was not read for, terminals are
+/// reported as unmeasured, and an ended task's row goes.
+#[cfg(windows)]
+#[test]
+fn job_trees_are_attributed_with_windows_measures() {
+    let f = fixture();
+    let mut ide = trusted(&f);
+    let _terminal = ide.open_terminal(24, 80).unwrap();
+    let run = tree_task(&mut ide);
+    let started = Instant::now();
+    ide.set_resource_monitor_visible(true);
+    let view =
+        sample_where(&mut ide, "a task row with CPU for its job", started, |v| {
+            v.sample.as_ref().unwrap().rows.iter().any(|r| {
+                r.kind == ResourceKind::Task && r.processes >= 2 && r.cpu_percent.is_some()
+            })
+        });
+    let sample = view.sample.unwrap();
+    assert!(sample.unavailable.is_none(), "{:?}", sample.unavailable);
+    assert_eq!(
+        sample.measures,
+        [MemoryMeasure::PrivateCommit, MemoryMeasure::WorkingSet]
+    );
+    let sorite = sample
+        .rows
+        .iter()
+        .find(|r| r.kind == ResourceKind::Sorite)
+        .unwrap();
+    assert!(
+        sorite.memory.private_commit_kib.is_some_and(|k| k > 0),
+        "{sorite:?}"
+    );
+    assert!(
+        sorite.memory.working_set_kib.is_some_and(|k| k > 0),
+        "{sorite:?}"
+    );
+    assert_eq!(sorite.cpu_percent, None, "own CPU has no safe source yet");
+    let task = sample
+        .rows
+        .iter()
+        .find(|r| r.kind == ResourceKind::Task)
+        .unwrap();
+    assert_eq!(task.actions, vec![ResourceAction::CancelTask(run)]);
+    assert_eq!(task.memory.working_set_kib, None, "no working-set sum");
+    assert_eq!(task.memory.private_commit_kib, None, "members unmeasured");
+    for row in &sample.rows {
+        assert_eq!(row.memory.pss_kib, None, "nothing is labelled PSS");
+        assert_eq!(row.memory.private_kib, None);
+    }
+    assert_eq!(sample.total_cpu_percent, None);
+    assert_eq!(sample.total.private_commit_kib, None, "no partial total");
+    assert!(
+        sample.limitations.iter().any(|l| l.contains("terminals")),
+        "{:?}",
+        sample.limitations
+    );
+    let counted: usize = sample.rows.iter().map(|r| r.processes).sum();
+    assert_eq!(counted, sample.processes);
+
+    ide.resource_action(&ResourceAction::CancelTask(run))
+        .unwrap();
+    wait(&mut ide, "the task to end", |ide| {
+        !ide.task_run(run).unwrap().state.is_active()
+    });
+    let after = Instant::now();
+    sample_where(&mut ide, "a sample without the task", after, |v| {
+        !v.sample
+            .as_ref()
+            .unwrap()
+            .rows
+            .iter()
+            .any(|r| r.kind == ResourceKind::Task)
+    });
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn owned_trees_are_attributed_and_controls_reach_only_their_owner() {
@@ -184,6 +265,15 @@ fn owned_trees_are_attributed_and_controls_reach_only_their_owner() {
     );
     let sample = view.sample.unwrap();
     assert!(sample.unavailable.is_none());
+    assert_eq!(
+        sample.measures,
+        [
+            MemoryMeasure::Pss,
+            MemoryMeasure::Private,
+            MemoryMeasure::Rss
+        ]
+    );
+    assert!(sample.limitations.is_empty(), "{:?}", sample.limitations);
     let sorite = sample
         .rows
         .iter()
@@ -376,6 +466,47 @@ fn language_services_restart_and_unload_through_their_owner() {
         })
     });
     ide.shutdown();
+}
+
+/// The cost of one sample with a task tree and a terminal open, printed
+/// for the validation ledger on every platform CI runs (advisory: nothing
+/// is asserted about the numbers). Run with `--nocapture` to see it.
+#[test]
+fn sample_cost_is_reported_on_every_platform() {
+    let f = fixture();
+    let mut ide = trusted(&f);
+    let _terminal = ide.open_terminal(24, 80).unwrap();
+    let _run = tree_task(&mut ide);
+    ide.set_resource_monitor_visible(true);
+    wait(&mut ide, "a first sample", |ide| {
+        ide.resource_view().sample.is_some()
+    });
+    let mut walls = Vec::new();
+    let mut last = ide.resource_view().sample.unwrap().cost.samples;
+    while walls.len() < 30 {
+        ide.refresh_resources();
+        wait(&mut ide, "a sample", |ide| {
+            ide.resource_view().sample.unwrap().cost.samples > last
+        });
+        let s = ide.resource_view().sample.unwrap();
+        last = s.cost.samples;
+        walls.push(s.cost.last_sample.as_secs_f64() * 1000.0);
+    }
+    walls.sort_by(f64::total_cmp);
+    let sample = ide.resource_view().sample.unwrap();
+    println!(
+        "{{\"metric\":\"resource_sample_cost\",\"os\":\"{}\",\"processes_read\":{},\"rows\":{},\"sample_ms_median\":{:.2},\"sample_ms_p95\":{:.2},\"sample_ms_max\":{:.2},\"sampler_cpu_ms\":{:?},\"unavailable\":{:?}}}",
+        std::env::consts::OS,
+        sample.cost.processes_read,
+        sample.rows.len(),
+        walls[walls.len() / 2],
+        walls[(walls.len() - 1) * 95 / 100], // not a size: a percentile
+        walls[walls.len() - 1],
+        sample.cost.cpu_ms,
+        sample.unavailable,
+    );
+    ide.set_resource_monitor_visible(false);
+    assert!(!ide.resource_sampler_running());
 }
 
 /// The monitor's own cost, for the ledger (advisory; prints JSON):

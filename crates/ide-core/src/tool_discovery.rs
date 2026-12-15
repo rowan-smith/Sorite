@@ -63,8 +63,8 @@ fn admit_probes(probes: &Probes) -> Result<(), ide_contracts::wire::ContractErro
 impl Ide {
     /// Live processes this subsystem started, with their owners (read by
     /// the resource monitor).
-    pub(crate) fn probe_processes(&self) -> Vec<(u32, ide_process::Owner)> {
-        self.tools.probes_supervisor.live()
+    pub(crate) fn probe_supervisor(&self) -> ide_process::Supervisor {
+        (*self.tools.probes_supervisor).clone()
     }
 
     /// The header of every registered provider, across families: language

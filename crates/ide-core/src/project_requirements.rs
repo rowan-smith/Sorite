@@ -124,8 +124,8 @@ impl Default for RequirementState {
 impl Ide {
     /// Live processes this subsystem started, with their owners (read by
     /// the resource monitor).
-    pub(crate) fn requirement_processes(&self) -> Vec<(u32, ide_process::Owner)> {
-        self.requirements.supervisor.live()
+    pub(crate) fn requirement_supervisor(&self) -> ide_process::Supervisor {
+        self.requirements.supervisor.clone()
     }
 
     /// Every project's requirements and what they resolve to. The first

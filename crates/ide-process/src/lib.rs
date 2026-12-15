@@ -249,6 +249,9 @@ struct State {
 
 struct Shared {
     pid: u32,
+    /// Unique among every tree this process has started: tells a tree from
+    /// a later one whose root got the same pid.
+    serial: u64,
     owner: Owner,
     state: Mutex<State>,
     changed: Condvar,
@@ -294,6 +297,60 @@ impl Shared {
         let at = Instant::now() + grace;
         state.kill_at = Some(state.kill_at.map_or(at, |t| t.min(at)));
         self.changed.notify_all();
+    }
+}
+
+/// Serial numbers of trees ([`TreeUsage::serial`]).
+static TREE_SERIAL: AtomicU64 = AtomicU64::new(1);
+
+/// One supervised tree as the operating system reports it
+/// ([`Supervisor::usage`]). Each figure is `None` where unavailable.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TreeUsage {
+    /// The root process.
+    pub pid: u32,
+    /// Unique per tree for the life of this process.
+    pub serial: u64,
+    /// Every process in the tree (Windows: the job's process list).
+    pub members: Option<Vec<u32>>,
+    /// CPU time (user and kernel) of every process that has been in the
+    /// tree, ended ones included.
+    pub cpu_ns: Option<u64>,
+    /// Processes in the tree now.
+    pub active: Option<u32>,
+    /// Windows working set of the root: resident pages, shared ones
+    /// included.
+    pub root_working_set_kib: Option<u64>,
+    /// Windows private commit of the root: memory only it can use,
+    /// whether resident or paged out.
+    pub root_private_commit_kib: Option<u64>,
+}
+
+/// Memory of this process as Windows reports it (`None` elsewhere, and
+/// where the system refuses).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ProcessMemory {
+    /// Working set: resident pages, shared ones included.
+    pub working_set_kib: Option<u64>,
+    /// Private commit: memory only this process can use, resident or not.
+    pub private_commit_kib: Option<u64>,
+}
+
+/// This process's memory (Windows, through `win32job`'s safe query of the
+/// current process). Other platforms read `/proc` or return nothing.
+pub fn current_memory() -> ProcessMemory {
+    #[cfg(windows)]
+    {
+        win32job::utils::get_process_memory_info(win32job::utils::get_current_process())
+            .map(|m| ProcessMemory {
+                working_set_kib: u64::try_from(m.working_set_size / 1024).ok(),
+                private_commit_kib: u64::try_from(m.private_usage / 1024).ok(),
+            })
+            .unwrap_or_default()
+    }
+    #[cfg(not(windows))]
+    {
+        ProcessMemory::default()
     }
 }
 
@@ -400,6 +457,7 @@ impl Supervisor {
         let stderr_tail = Arc::new(Mutex::new(output::Tail::default()));
         let shared = Arc::new(Shared {
             pid: child.id(),
+            serial: TREE_SERIAL.fetch_add(1, Ordering::Relaxed),
             owner: spec.owner.clone(),
             state: Mutex::new(State {
                 reaped: false,
@@ -520,6 +578,28 @@ impl Supervisor {
             .live
             .values()
             .map(|s| (s.pid, s.owner.clone()))
+            .collect()
+    }
+
+    /// What the operating system reports for each live tree, read through
+    /// what the supervisor already holds (on Windows, each tree's job
+    /// object and root handle). Empty elsewhere: there the resource
+    /// monitor reads the process table instead.
+    pub fn usage(&self) -> Vec<TreeUsage> {
+        let live: Vec<Arc<Shared>> = lock(&self.registry).live.values().cloned().collect();
+        live.iter()
+            .filter(|s| !lock(&s.state).reaped)
+            .map(|s| {
+                #[cfg(windows)]
+                let usage = s.tree.usage();
+                #[cfg(not(windows))]
+                let usage = TreeUsage::default();
+                TreeUsage {
+                    pid: s.pid,
+                    serial: s.serial,
+                    ..usage
+                }
+            })
             .collect()
     }
 

@@ -1423,8 +1423,8 @@ const SOURCE_FOLDERS: &[&str] = &[
 impl Ide {
     /// Live processes this subsystem started, with their owners (read by
     /// the resource monitor).
-    pub(crate) fn artifact_processes(&self) -> Vec<(u32, ide_process::Owner)> {
-        self.artifacts.supervisor.live()
+    pub(crate) fn artifact_supervisor(&self) -> ide_process::Supervisor {
+        self.artifacts.supervisor.clone()
     }
 
     /// Inspect the artifact at `path` (a file inside an open folder). The
