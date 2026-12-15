@@ -21,9 +21,23 @@
 //!   the command is refused (start fails; a lost reply or cancel marks the
 //!   adapter stalled, and a stalled agent's runs end with the reason).
 //!
-//! A thread stuck inside the adapter cannot be reclaimed in-process; that
-//! is one reason a real adapter must run out of process, which needs its
-//! own ADR and the owner's approval.
+//! - **Bounded memory.** Sizes are enforced on the worker, before anything
+//!   is queued: agent messages are cut at [`MAX_MESSAGE_BYTES`]; a tool
+//!   call with oversized arguments or name, or a proposal over
+//!   [`MAX_PROPOSAL_BYTES`], is refused to the agent and never queued;
+//!   requests waiting for the owner hold at most [`MAX_QUEUED_BYTES`] (or
+//!   one larger proposal alone). Tool results are cut at
+//!   [`MAX_RESULT_BYTES`] and the tool list at [`MAX_TOOLS_PER_SOURCE`]
+//!   entries with bounded descriptions and schemas. A source has at most
+//!   [`MAX_OPEN_CALLS`] calls open.
+//!
+//! **Not a sandbox.** A worker thread shares the process, its memory, its
+//! files and its permissions. It keeps a slow or flooding adapter from
+//! holding up the owner and bounds what it can queue; it does not contain
+//! a hostile or crashing adapter. A thread stuck inside the adapter cannot
+//! be reclaimed in-process. Production external adapters must run out of
+//! process, in a host that needs its own ADR and the owner's approval; the
+//! in-process adapters here are built-in and test adapters.
 
 use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
@@ -33,9 +47,13 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+use std::sync::atomic::AtomicUsize;
+
 use crate::interop::{
     AdapterInfo, AgentReply, AgentRequest, ExternalAgent, ExternalResult, ExternalTool,
-    ExternalToolSource,
+    ExternalToolSource, MAX_ARGS_BYTES, MAX_DESCRIPTION_CHARS, MAX_MESSAGE_BYTES, MAX_OPEN_CALLS,
+    MAX_PROPOSAL_BYTES, MAX_QUEUED_BYTES, MAX_RESULT_BYTES, MAX_SCHEMA_BYTES, MAX_TOOL_NAME_BYTES,
+    MAX_TOOLS_PER_SOURCE, bound_text,
 };
 
 /// Commands waiting for the worker.
@@ -56,10 +74,12 @@ enum AgentCommand {
 pub struct IsolatedAgent {
     info: AdapterInfo,
     commands: SyncSender<AgentCommand>,
-    requests: Receiver<(u64, AgentRequest)>,
+    requests: Receiver<(u64, usize, AgentRequest)>,
     /// The current run's epoch; requests of other epochs are dropped.
     epoch: Arc<AtomicU64>,
     stalled: Arc<AtomicBool>,
+    /// Bytes of requests waiting in the queue to the owner.
+    queued: Arc<AtomicUsize>,
 }
 
 impl std::fmt::Debug for IsolatedAgent {
@@ -78,9 +98,11 @@ impl IsolatedAgent {
         let (worker_requests, requests) = mpsc::sync_channel(OUTPUT_QUEUE);
         let epoch = Arc::new(AtomicU64::new(0));
         let stalled = Arc::new(AtomicBool::new(false));
+        let queued = Arc::new(AtomicUsize::new(0));
+        let worker_queued = Arc::clone(&queued);
         std::thread::Builder::new()
             .name("ai-agent-adapter".into())
-            .spawn(move || agent_worker(adapter, worker_commands, worker_requests))
+            .spawn(move || agent_worker(adapter, worker_commands, worker_requests, worker_queued))
             .map_err(|e| format!("could not start the adapter's thread: {e}"))?;
         Ok(Self {
             info,
@@ -88,6 +110,7 @@ impl IsolatedAgent {
             requests,
             epoch,
             stalled,
+            queued,
         })
     }
 
@@ -104,15 +127,56 @@ impl IsolatedAgent {
     }
 }
 
+/// Bring a request within bounds before it is queued: its size, or the
+/// refusal the agent gets instead (the request is then dropped).
+fn bound_request(request: AgentRequest) -> Result<(usize, AgentRequest), AgentReply> {
+    let cut = |text: String| bound_text(&text, MAX_MESSAGE_BYTES).0;
+    match request {
+        AgentRequest::Message(text) => {
+            let text = cut(text);
+            Ok((text.len(), AgentRequest::Message(text)))
+        }
+        AgentRequest::Finish { summary } => {
+            let summary = cut(summary);
+            Ok((summary.len(), AgentRequest::Finish { summary }))
+        }
+        AgentRequest::ToolCall { id, tool, args } => {
+            let size = serde_json::to_vec(&args).map_or(usize::MAX, |v| v.len());
+            if tool.len() > MAX_TOOL_NAME_BYTES || size > MAX_ARGS_BYTES {
+                return Err(AgentReply::ToolResult {
+                    id,
+                    output: Err(format!(
+                        "refused: a tool name is at most {MAX_TOOL_NAME_BYTES} bytes and arguments at most {MAX_ARGS_BYTES} bytes"
+                    )),
+                });
+            }
+            Ok((size + tool.len(), AgentRequest::ToolCall { id, tool, args }))
+        }
+        AgentRequest::Propose { id, proposal } => {
+            let size = serde_json::to_vec(&proposal).map_or(usize::MAX, |v| v.len());
+            if size > MAX_PROPOSAL_BYTES {
+                return Err(AgentReply::Proposed {
+                    id,
+                    outcome: Err(format!(
+                        "refused: a proposal is at most {MAX_PROPOSAL_BYTES} bytes"
+                    )),
+                });
+            }
+            Ok((size, AgentRequest::Propose { id, proposal }))
+        }
+    }
+}
+
 fn agent_worker(
     mut adapter: Box<dyn ExternalAgent>,
     commands: Receiver<AgentCommand>,
-    requests: SyncSender<(u64, AgentRequest)>,
+    requests: SyncSender<(u64, usize, AgentRequest)>,
+    queued: Arc<AtomicUsize>,
 ) {
     let mut epoch = 0;
     let mut running = false;
     // A request the queue had no room for: offered again first.
-    let mut held: Option<AgentRequest> = None;
+    let mut held: Option<(usize, AgentRequest)> = None;
     loop {
         // Between runs the worker sleeps until told otherwise: an idle
         // adapter costs no polling.
@@ -134,8 +198,13 @@ fn agent_worker(
                         // The owner learns it as the run's end.
                         let _ = requests.try_send((
                             epoch,
+                            0,
                             AgentRequest::Finish {
-                                summary: format!("the agent did not start: {err}"),
+                                summary: bound_text(
+                                    &format!("the agent did not start: {err}"),
+                                    MAX_MESSAGE_BYTES,
+                                )
+                                .0,
                             },
                         ));
                         false
@@ -168,11 +237,29 @@ fn agent_worker(
         if !running {
             continue;
         }
-        while let Some(request) = held.take().or_else(|| adapter.next_request()) {
-            match requests.try_send((epoch, request)) {
+        loop {
+            let (size, request) = match held.take() {
+                Some(next) => next,
+                None => match adapter.next_request().map(bound_request) {
+                    None => break,
+                    Some(Ok(next)) => next,
+                    Some(Err(refusal)) => {
+                        adapter.reply(refusal);
+                        continue;
+                    }
+                },
+            };
+            let waiting = queued.load(Ordering::Acquire);
+            if waiting > 0 && waiting + size > MAX_QUEUED_BYTES {
+                held = Some((size, request));
+                break;
+            }
+            queued.fetch_add(size, Ordering::AcqRel);
+            match requests.try_send((epoch, size, request)) {
                 Ok(()) => {}
-                Err(mpsc::TrySendError::Full((_, request))) => {
-                    held = Some(request);
+                Err(mpsc::TrySendError::Full((_, size, request))) => {
+                    queued.fetch_sub(size, Ordering::AcqRel);
+                    held = Some((size, request));
                     break;
                 }
                 Err(mpsc::TrySendError::Disconnected(_)) => return,
@@ -201,9 +288,13 @@ impl ExternalAgent for IsolatedAgent {
         let current = self.epoch.load(Ordering::Relaxed);
         loop {
             match self.requests.try_recv() {
-                Ok((epoch, request)) if epoch == current => return Some(request),
-                // A request of an earlier run (or after cancel) is late.
-                Ok(_) => {}
+                Ok((epoch, size, request)) => {
+                    self.queued.fetch_sub(size, Ordering::AcqRel);
+                    if epoch == current {
+                        return Some(request);
+                    }
+                    // A request of an earlier run (or after cancel) is late.
+                }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
                     self.stalled.store(true, Ordering::Relaxed);
@@ -251,6 +342,8 @@ pub struct IsolatedToolSource {
     tools: Receiver<Vec<ExternalTool>>,
     listed: Option<Vec<ExternalTool>>,
     stalled: Arc<AtomicBool>,
+    /// Calls started and not yet answered or cancelled.
+    open: HashSet<u64>,
 }
 
 impl std::fmt::Debug for IsolatedToolSource {
@@ -279,6 +372,7 @@ impl IsolatedToolSource {
             tools,
             listed: None,
             stalled: Arc::new(AtomicBool::new(false)),
+            open: HashSet::new(),
         })
     }
 
@@ -293,7 +387,22 @@ fn tool_worker(
     results: SyncSender<ExternalResult>,
     tools: SyncSender<Vec<ExternalTool>>,
 ) {
-    if tools.try_send(adapter.tools()).is_err() {
+    // Bounded before it is queued: entries, descriptions and schemas.
+    let listed: Vec<ExternalTool> = adapter
+        .tools()
+        .into_iter()
+        .filter(|t| {
+            t.name.len() <= MAX_TOOL_NAME_BYTES
+                && serde_json::to_vec(&t.input_schema).map_or(usize::MAX, |v| v.len())
+                    <= MAX_SCHEMA_BYTES
+        })
+        .take(MAX_TOOLS_PER_SOURCE)
+        .map(|mut t| {
+            t.description = t.description.chars().take(MAX_DESCRIPTION_CHARS).collect();
+            t
+        })
+        .collect();
+    if tools.try_send(listed).is_err() {
         return;
     }
     let mut held: VecDeque<ExternalResult> = VecDeque::new();
@@ -312,10 +421,10 @@ fn tool_worker(
                     Ok(()) => {
                         open.insert(call);
                     }
-                    Err(err) => held.push_back(ExternalResult {
+                    Err(err) => held.push_back(bound_result(ExternalResult {
                         call,
                         output: Err(err),
-                    }),
+                    })),
                 }
             }
             Ok(ToolCommand::Cancel(call)) => {
@@ -332,7 +441,7 @@ fn tool_worker(
         if !open.is_empty() && held.len() < OUTPUT_QUEUE {
             for result in adapter.poll().into_iter().take(OUTPUT_QUEUE) {
                 if open.remove(&result.call) {
-                    held.push_back(result);
+                    held.push_back(bound_result(result));
                 }
             }
         }
@@ -346,6 +455,19 @@ fn tool_worker(
                 Err(mpsc::TrySendError::Disconnected(_)) => return,
             }
         }
+    }
+}
+
+/// A result within bounds before it is queued: output cut at
+/// [`MAX_RESULT_BYTES`] (one more byte than that is kept so the host still
+/// sees that it was cut), an error at [`MAX_MESSAGE_BYTES`].
+fn bound_result(result: ExternalResult) -> ExternalResult {
+    ExternalResult {
+        call: result.call,
+        output: match result.output {
+            Ok(text) => Ok(bound_text(&text, MAX_RESULT_BYTES + 4).0),
+            Err(text) => Err(bound_text(&text, MAX_MESSAGE_BYTES).0),
+        },
     }
 }
 
@@ -364,6 +486,11 @@ impl ExternalToolSource for IsolatedToolSource {
     }
 
     fn start(&mut self, call: u64, tool: &str, args: &Value) -> Result<(), String> {
+        if self.open.len() >= MAX_OPEN_CALLS {
+            return Err(format!(
+                "the tool source already has {MAX_OPEN_CALLS} calls open"
+            ));
+        }
         self.commands
             .try_send(ToolCommand::Start {
                 call,
@@ -373,14 +500,19 @@ impl ExternalToolSource for IsolatedToolSource {
             .map_err(|_| {
                 self.stalled.store(true, Ordering::Relaxed);
                 "the tool source is not responding".to_owned()
-            })
+            })?;
+        self.open.insert(call);
+        Ok(())
     }
 
     fn poll(&mut self) -> Vec<ExternalResult> {
         let mut out = Vec::new();
         while out.len() < OUTPUT_QUEUE {
             match self.results.try_recv() {
-                Ok(result) => out.push(result),
+                Ok(result) => {
+                    self.open.remove(&result.call);
+                    out.push(result);
+                }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
                     self.stalled.store(true, Ordering::Relaxed);
@@ -392,6 +524,7 @@ impl ExternalToolSource for IsolatedToolSource {
     }
 
     fn cancel(&mut self, call: u64) {
+        self.open.remove(&call);
         if self.commands.try_send(ToolCommand::Cancel(call)).is_err() {
             self.stalled.store(true, Ordering::Relaxed);
         }
@@ -412,6 +545,7 @@ mod tests {
         cancelled: bool,
         results: Vec<ExternalResult>,
         polls: usize,
+        replies: Vec<AgentReply>,
     }
 
     struct Agent(Arc<Mutex<Log>>);
@@ -435,7 +569,9 @@ mod tests {
                 log.queue.pop_front()
             }
         }
-        fn reply(&mut self, _reply: AgentReply) {}
+        fn reply(&mut self, reply: AgentReply) {
+            self.0.lock().unwrap().replies.push(reply);
+        }
         fn cancel(&mut self) {
             self.0.lock().unwrap().cancelled = true;
         }
@@ -582,5 +718,160 @@ mod tests {
         std::thread::sleep(Duration::from_millis(50));
         assert_eq!(log.lock().unwrap().polls, polls);
         assert!(source.poll().is_empty());
+    }
+
+    fn proposal(explanation_bytes: usize) -> ide_contracts::wire::Proposal {
+        ide_contracts::wire::Proposal {
+            title: "t".into(),
+            source: ide_contracts::wire::CallerRecord::User,
+            explanation: "x".repeat(explanation_bytes),
+            evidence: Vec::new(),
+            changes: Vec::new(),
+        }
+    }
+
+    /// 036 review: sizes are enforced before anything is queued.
+    #[test]
+    fn oversized_requests_are_refused_or_cut_before_they_are_queued() {
+        let log = Arc::new(Mutex::new(Log::default()));
+        let mut agent = IsolatedAgent::spawn(Box::new(Agent(Arc::clone(&log)))).unwrap();
+        agent.start("big").unwrap();
+        {
+            let mut log = log.lock().unwrap();
+            log.queue.push_back(AgentRequest::ToolCall {
+                id: 1,
+                tool: "t".into(),
+                args: serde_json::json!({"a": "x".repeat(MAX_ARGS_BYTES)}),
+            });
+            log.queue.push_back(AgentRequest::ToolCall {
+                id: 2,
+                tool: "n".repeat(MAX_TOOL_NAME_BYTES + 1),
+                args: serde_json::json!({}),
+            });
+            log.queue.push_back(AgentRequest::Propose {
+                id: 3,
+                proposal: proposal(MAX_PROPOSAL_BYTES),
+            });
+            log.queue
+                .push_back(message(&"m".repeat(MAX_MESSAGE_BYTES * 4)));
+        }
+        wait("refused", || log.lock().unwrap().replies.len() == 3);
+        let replies = log.lock().unwrap().replies.clone();
+        assert!(
+            matches!(&replies[0], AgentReply::ToolResult { id: 1, output: Err(e) } if e.contains("refused"))
+        );
+        assert!(matches!(
+            &replies[1],
+            AgentReply::ToolResult {
+                id: 2,
+                output: Err(_)
+            }
+        ));
+        assert!(
+            matches!(&replies[2], AgentReply::Proposed { id: 3, outcome: Err(e) } if e.contains("refused"))
+        );
+        // Only the message reaches the owner, cut.
+        let mut got = None;
+        wait("message", || {
+            got = agent.next_request();
+            got.is_some()
+        });
+        assert!(matches!(got, Some(AgentRequest::Message(m)) if m.len() == MAX_MESSAGE_BYTES));
+        assert!(agent.next_request().is_none());
+        assert_eq!(agent.queued.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn queued_requests_are_bounded_in_bytes() {
+        let log = Arc::new(Mutex::new(Log::default()));
+        let mut agent = IsolatedAgent::spawn(Box::new(Agent(Arc::clone(&log)))).unwrap();
+        agent.start("bytes").unwrap();
+        let each = MAX_QUEUED_BYTES / 4;
+        for id in 0..10 {
+            log.lock().unwrap().queue.push_back(AgentRequest::Propose {
+                id,
+                proposal: proposal(each),
+            });
+        }
+        // The worker stops taking requests once the bytes are used up,
+        // although the queue still has room for more entries.
+        std::thread::sleep(Duration::from_millis(200));
+        let queued = agent.queued.load(Ordering::Acquire);
+        assert!(queued <= MAX_QUEUED_BYTES, "{queued}");
+        let left = log.lock().unwrap().queue.len();
+        assert!(left >= 10 - 4, "taken {}", 10 - left);
+        // Taking them frees room; all ten arrive in order.
+        let mut ids = Vec::new();
+        wait("all", || {
+            while let Some(AgentRequest::Propose { id, .. }) = agent.next_request() {
+                ids.push(id);
+            }
+            ids.len() == 10
+        });
+        assert_eq!(ids, (0..10).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_tool_source_has_bounded_open_calls_results_and_listing() {
+        struct Big(Arc<Mutex<Log>>);
+        impl ExternalToolSource for Big {
+            fn info(&self) -> AdapterInfo {
+                AdapterInfo {
+                    id: "t.tools/big".into(),
+                    name: "t".into(),
+                }
+            }
+            fn tools(&mut self) -> Vec<ExternalTool> {
+                (0..MAX_TOOLS_PER_SOURCE * 2)
+                    .map(|n| ExternalTool {
+                        name: format!("t{n}"),
+                        description: "d".repeat(MAX_DESCRIPTION_CHARS * 2),
+                        input_schema: serde_json::json!({"type": "object"}),
+                    })
+                    .collect()
+            }
+            fn start(&mut self, call: u64, _tool: &str, _args: &Value) -> Result<(), String> {
+                self.0.lock().unwrap().results.push(ExternalResult {
+                    call,
+                    output: Ok("r".repeat(MAX_RESULT_BYTES * 8)),
+                });
+                Ok(())
+            }
+            fn poll(&mut self) -> Vec<ExternalResult> {
+                std::mem::take(&mut self.0.lock().unwrap().results)
+            }
+            fn cancel(&mut self, _call: u64) {}
+        }
+        let log = Arc::new(Mutex::new(Log::default()));
+        let mut source = IsolatedToolSource::spawn(Box::new(Big(Arc::clone(&log)))).unwrap();
+        let mut tools = Vec::new();
+        wait("listed", || {
+            tools = source.tools();
+            !tools.is_empty()
+        });
+        assert_eq!(tools.len(), MAX_TOOLS_PER_SOURCE);
+        assert!(
+            tools
+                .iter()
+                .all(|t| t.description.chars().count() == MAX_DESCRIPTION_CHARS)
+        );
+        for call in 0..MAX_OPEN_CALLS as u64 {
+            source.start(call, "t0", &serde_json::json!({})).unwrap();
+        }
+        let refused = source.start(99, "t0", &serde_json::json!({})).unwrap_err();
+        assert!(refused.contains("calls open"), "{refused}");
+        let mut results = Vec::new();
+        wait("answered", || {
+            results.extend(source.poll());
+            results.len() == MAX_OPEN_CALLS
+        });
+        for result in &results {
+            let text = result.output.as_ref().unwrap();
+            assert!(text.len() > MAX_RESULT_BYTES && text.len() <= MAX_RESULT_BYTES + 4);
+        }
+        // Answered calls free their places.
+        source.start(100, "t0", &serde_json::json!({})).unwrap();
+        source.cancel(100);
+        source.start(101, "t0", &serde_json::json!({})).unwrap();
     }
 }

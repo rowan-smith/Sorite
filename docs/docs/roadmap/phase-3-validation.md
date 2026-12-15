@@ -2848,6 +2848,11 @@ In progress.
 - Regression tests (`ai_interop`, 12): a hung agent does not hold up 200 keystrokes (each edit plus poll under a generous 1 s bound, not a performance gate) and its run ends by the wall-clock limit; a hung agent is cancelled at once; a hung tool source is refused with "not responding" once its queue is full and a cancelled call answers at once; a flooding agent is held to the queue bound and at most 16 requests a turn; nothing is taken after cancellation; a late tool result after cancellation is dropped. `ide-ai` unit tests (4): late requests of a cancelled run dropped, flooding throttled at the source, idle agent never asked, tool source polled only for open calls. `foundations` now checks that after registration no adapter method runs on the owner thread at all, and that closing the AI session leaves no adapter thread behind.
 
 
+### Adapter bounds and schema subset (review) {#036-f2-review}
+
+- [ADR 0092](../adr/0092-ai-adapter-isolation-and-workflows.md) amendments: threads are documented as not a sandbox and production external adapters need a separately approved out-of-process host; every size is bounded on the adapter's thread before anything is queued (table in the ADR; worst case under 50 MiB for all allowed adapters); the JSON Schema subset is explicit and a schema using anything else is refused.
+- Tests: `ide-ai` `isolation` (7: oversized tool calls and proposals refused to the agent and never queued, messages cut; waiting requests bounded in bytes and delivered in order; tool list, results and open calls bounded) and `interop` (unsupported constraints refused at every depth, every supported one enforced at every depth). `ai_interop::a_stalled_tool_source_is_refused_not_waited_for` now meets the open-call bound (16) before the command queue (64).
+
 ### Workflows, diffs and tool schemas {#036-workflows}
 
 - Changes context (`sorite.context.vcs_changes`) now carries the changed lines of open shared files against each one's provider base (what the gutter shows), bounded at 600 lines; files that are not open are listed by status only.

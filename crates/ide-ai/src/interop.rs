@@ -38,6 +38,20 @@ pub const MAX_ARGS_BYTES: usize = 16 * 1024;
 pub const MAX_REQUESTS_PER_TURN: usize = 16;
 /// Registered tool sources and external agents, each.
 pub const MAX_ADAPTERS: usize = 8;
+/// Longest progress message or finish summary kept from an external agent
+/// (longer ones are cut).
+pub const MAX_MESSAGE_BYTES: usize = 4 * 1024;
+/// Longest tool name accepted in an agent's tool call.
+pub const MAX_TOOL_NAME_BYTES: usize = 256;
+/// Largest proposal (as JSON) taken from an external agent.
+pub const MAX_PROPOSAL_BYTES: usize = 4 * 1024 * 1024;
+/// Requests from one agent waiting for the owner, in bytes. One request
+/// larger than this (a proposal up to [`MAX_PROPOSAL_BYTES`]) may wait
+/// alone.
+pub const MAX_QUEUED_BYTES: usize = 4 * 1024 * 1024;
+/// Calls one tool source may have open (started, not answered or
+/// cancelled) at once.
+pub const MAX_OPEN_CALLS: usize = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AdapterRole {
@@ -139,11 +153,49 @@ pub fn valid_adapter_id(id: &str) -> bool {
 /// Deepest nesting a tool input schema may have.
 pub const MAX_SCHEMA_DEPTH: usize = 12;
 
-/// Check a tool's input schema before it is offered (036): a JSON object
-/// whose top level describes an object, within the size and depth limits,
-/// with references only inside itself (`#/…`) and no remote identifiers.
-/// An external schema is untrusted data: it is never fetched, resolved
-/// against anything outside itself or used to run code.
+/// Keywords that only describe; they are kept and never checked.
+const ANNOTATIONS: &[&str] = &[
+    "$schema",
+    "$id",
+    "$comment",
+    "title",
+    "description",
+    "default",
+    "examples",
+    "deprecated",
+    "readOnly",
+    "writeOnly",
+    // An annotation unless a format-assertion vocabulary is in use (JSON
+    // Schema 2020-12, 7.2); Sorite never asserts it.
+    "format",
+];
+
+/// Keywords [`check_args`] enforces.
+const CHECKED: &[&str] = &[
+    "type",
+    "enum",
+    "const",
+    "properties",
+    "required",
+    "additionalProperties",
+    "items",
+    "minimum",
+    "maximum",
+    "exclusiveMinimum",
+    "exclusiveMaximum",
+    "minLength",
+    "maxLength",
+    "minItems",
+    "maxItems",
+];
+
+/// Check an external tool's input schema before it is offered: a JSON
+/// object describing an object, at most [`MAX_SCHEMA_BYTES`] and
+/// [`MAX_SCHEMA_DEPTH`] deep, using only the supported subset of JSON
+/// Schema. Every keyword is either an annotation ([`ANNOTATIONS`]) or one
+/// that [`check_args`] enforces ([`CHECKED`]); a schema using any other
+/// keyword (`pattern`, `oneOf`, `$ref`, `patternProperties`, ...) is
+/// refused rather than accepted with a constraint nobody checks.
 pub fn check_schema(schema: &serde_json::Value) -> Result<(), String> {
     use serde_json::Value;
     if !schema.is_object() {
@@ -155,89 +207,199 @@ pub fn check_schema(schema: &serde_json::Value) -> Result<(), String> {
     if schema.get("type").and_then(Value::as_str) != Some("object") {
         return Err("the input schema must describe an object (\"type\": \"object\")".into());
     }
-    fn walk(value: &Value, depth: usize) -> Result<(), String> {
+    fn subschema(value: &Value, depth: usize) -> Result<(), String> {
         if depth > MAX_SCHEMA_DEPTH {
             return Err(format!(
                 "the input schema nests deeper than {MAX_SCHEMA_DEPTH}"
             ));
         }
-        match value {
-            Value::Object(map) => {
-                for (key, value) in map {
-                    let text = value.as_str();
-                    match key.as_str() {
-                        "$ref" | "$dynamicRef" | "$recursiveRef"
-                            if !text.is_some_and(|r| r.starts_with("#/") || r == "#") =>
-                        {
-                            return Err("the input schema refers outside itself".into());
-                        }
-                        // `$schema` names the dialect and is never fetched.
-                        "$id" | "$anchor" | "$dynamicAnchor"
-                            if text.is_some_and(|v| v.contains("://") || v.starts_with("//")) =>
-                        {
-                            return Err("the input schema names a remote identifier".into());
-                        }
-                        _ => {}
-                    }
-                    walk(value, depth + 1)?;
+        let Value::Object(map) = value else {
+            return Err("a schema inside the input schema is not an object".into());
+        };
+        for (key, value) in map {
+            let key = key.as_str();
+            if ANNOTATIONS.contains(&key) {
+                if key == "$id"
+                    && value
+                        .as_str()
+                        .is_some_and(|v| v.contains("://") || v.starts_with("//"))
+                {
+                    return Err("the input schema names a remote identifier".into());
                 }
-                Ok(())
+                continue;
             }
-            Value::Array(items) => items.iter().try_for_each(|v| walk(v, depth + 1)),
-            _ => Ok(()),
+            if !CHECKED.contains(&key) {
+                return Err(format!(
+                    "the input schema uses `{}`, which Sorite does not check",
+                    bound_text(key, 64).0
+                ));
+            }
+            match key {
+                "type" => {
+                    let names: Vec<&Value> = match value {
+                        Value::Array(names) => names.iter().collect(),
+                        other => vec![other],
+                    };
+                    for name in names {
+                        if !matches!(
+                            name.as_str(),
+                            Some(
+                                "string"
+                                    | "integer"
+                                    | "number"
+                                    | "boolean"
+                                    | "object"
+                                    | "array"
+                                    | "null"
+                            )
+                        ) {
+                            return Err("the input schema has an unknown `type`".into());
+                        }
+                    }
+                }
+                "enum" if !value.is_array() => {
+                    return Err("`enum` must be an array".into());
+                }
+                "properties" => {
+                    let Value::Object(properties) = value else {
+                        return Err("`properties` must be an object".into());
+                    };
+                    for property in properties.values() {
+                        subschema(property, depth + 1)?;
+                    }
+                }
+                "required"
+                    if !value
+                        .as_array()
+                        .is_some_and(|r| r.iter().all(Value::is_string)) =>
+                {
+                    return Err("`required` must be a list of names".into());
+                }
+                "additionalProperties" if !value.is_boolean() => {
+                    return Err(
+                        "`additionalProperties` must be true or false (a schema there is not checked)"
+                            .into(),
+                    );
+                }
+                "items" => subschema(value, depth + 1)?,
+                "minimum" | "maximum" | "exclusiveMinimum" | "exclusiveMaximum"
+                    if !value.is_number() =>
+                {
+                    return Err(format!("`{key}` must be a number"));
+                }
+                "minLength" | "maxLength" | "minItems" | "maxItems" if !value.is_u64() => {
+                    return Err(format!("`{key}` must be a whole number"));
+                }
+                _ => {}
+            }
         }
+        Ok(())
     }
-    walk(schema, 0)
+    subschema(schema, 0)
 }
 
-/// Check call arguments against a tool's (already checked) input schema,
-/// before anything is sent: an object; every `required` property present;
-/// each property's declared primitive `type` matched; no unknown property
-/// when `additionalProperties` is `false`. A subset of JSON Schema: what it
-/// does not check, the source must still treat as untrusted input.
+/// Check call arguments against a tool's input schema (already accepted by
+/// [`check_schema`]) before anything is sent, enforcing every constraint
+/// keyword it allows: `type`, `enum`, `const`, `properties`, `required`,
+/// `additionalProperties: false`, `items`, numeric bounds, string length
+/// (in characters) and array length, at every depth. The source must still
+/// treat its input as untrusted.
 pub fn check_args(schema: &serde_json::Value, args: &serde_json::Value) -> Result<(), String> {
-    use serde_json::Value;
-    let Some(args) = args.as_object() else {
+    if !args.is_object() {
         return Err("arguments must be a JSON object".into());
-    };
-    let properties = schema.get("properties").and_then(Value::as_object);
-    if let Some(required) = schema.get("required").and_then(Value::as_array) {
-        for name in required.iter().filter_map(Value::as_str) {
-            if !args.contains_key(name) {
-                return Err(format!("missing argument `{}`", bound_text(name, 64).0));
-            }
-        }
     }
-    let closed = schema.get("additionalProperties") == Some(&Value::Bool(false));
-    for (name, value) in args {
-        let declared = properties.and_then(|p| p.get(name));
-        let Some(declared) = declared else {
-            if closed {
-                return Err(format!("unknown argument `{}`", bound_text(name, 64).0));
-            }
-            continue;
-        };
-        let types: Vec<&str> = match declared.get("type") {
-            Some(Value::String(t)) => vec![t.as_str()],
-            Some(Value::Array(ts)) => ts.iter().filter_map(Value::as_str).collect(),
-            _ => continue,
-        };
-        let fits = types.iter().any(|t| match *t {
+    check_value(schema, args, "arguments")
+}
+
+fn check_value(
+    schema: &serde_json::Value,
+    value: &serde_json::Value,
+    at: &str,
+) -> Result<(), String> {
+    use serde_json::Value;
+    let types: Vec<&str> = match schema.get("type") {
+        Some(Value::String(t)) => vec![t.as_str()],
+        Some(Value::Array(ts)) => ts.iter().filter_map(Value::as_str).collect(),
+        _ => Vec::new(),
+    };
+    if !types.is_empty()
+        && !types.iter().any(|t| match *t {
             "string" => value.is_string(),
-            "integer" => value.is_i64() || value.is_u64(),
+            "integer" => {
+                value.is_i64() || value.is_u64() || value.as_f64().is_some_and(|f| f.fract() == 0.0)
+            }
             "number" => value.is_number(),
             "boolean" => value.is_boolean(),
             "object" => value.is_object(),
             "array" => value.is_array(),
             "null" => value.is_null(),
-            _ => true,
-        });
-        if !fits {
-            return Err(format!(
-                "argument `{}` must be {}",
-                bound_text(name, 64).0,
-                types.join(" or ")
-            ));
+            _ => false,
+        })
+    {
+        return Err(format!("{at} must be {}", types.join(" or ")));
+    }
+    if let Some(allowed) = schema.get("enum").and_then(Value::as_array)
+        && !allowed.contains(value)
+    {
+        return Err(format!("{at} is not one of the allowed values"));
+    }
+    if let Some(expected) = schema.get("const")
+        && expected != value
+    {
+        return Err(format!("{at} is not the required value"));
+    }
+    if let Some(n) = value.as_f64() {
+        let bound = |key: &str| schema.get(key).and_then(Value::as_f64);
+        let out = bound("minimum").is_some_and(|m| n < m)
+            || bound("maximum").is_some_and(|m| n > m)
+            || bound("exclusiveMinimum").is_some_and(|m| n <= m)
+            || bound("exclusiveMaximum").is_some_and(|m| n >= m);
+        if out {
+            return Err(format!("{at} is out of range"));
+        }
+    }
+    let count = |key: &str| schema.get(key).and_then(Value::as_u64);
+    let within = |len: usize, min: &str, max: &str| {
+        let len = len as u64;
+        count(min).is_none_or(|m| len >= m) && count(max).is_none_or(|m| len <= m)
+    };
+    if let Some(text) = value.as_str()
+        && !within(text.chars().count(), "minLength", "maxLength")
+    {
+        return Err(format!("{at} has the wrong length"));
+    }
+    if let Some(items) = value.as_array() {
+        if !within(items.len(), "minItems", "maxItems") {
+            return Err(format!("{at} has the wrong number of items"));
+        }
+        if let Some(item) = schema.get("items") {
+            for (n, value) in items.iter().enumerate() {
+                check_value(item, value, &format!("{at}[{n}]"))?;
+            }
+        }
+    }
+    if let Some(object) = value.as_object() {
+        let properties = schema.get("properties").and_then(Value::as_object);
+        if let Some(required) = schema.get("required").and_then(Value::as_array) {
+            for name in required.iter().filter_map(Value::as_str) {
+                if !object.contains_key(name) {
+                    return Err(format!("missing argument `{}`", bound_text(name, 64).0));
+                }
+            }
+        }
+        let closed = schema.get("additionalProperties") == Some(&Value::Bool(false));
+        for (name, value) in object {
+            match properties.and_then(|p| p.get(name)) {
+                Some(declared) => check_value(
+                    declared,
+                    value,
+                    &format!("argument `{}`", bound_text(name, 64).0),
+                )?,
+                None if closed => {
+                    return Err(format!("unknown argument `{}`", bound_text(name, 64).0));
+                }
+                None => {}
+            }
         }
     }
     Ok(())
@@ -285,19 +447,15 @@ mod tests {
     #[test]
     fn hostile_schemas_are_refused_and_arguments_checked() {
         use serde_json::json;
-        let ok = json!({"type": "object", "properties": {"a": {"$ref": "#/$defs/x"}},
-            "$defs": {"x": {"type": "string"}}});
+        let ok = json!({"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "description": "d", "properties": {"a": {"type": "string", "format": "uri"}}});
         assert_eq!(check_schema(&ok), Ok(()));
         for (bad, why) in [
             (json!("x"), "not a JSON object"),
             (json!({"type": "array"}), "must describe an object"),
             (
                 json!({"type": "object", "properties": {"a": {"$ref": "other.json"}}}),
-                "outside",
-            ),
-            (
-                json!({"type": "object", "properties": {"a": {"$ref": "file:///etc/passwd"}}}),
-                "outside",
+                "`$ref`",
             ),
             (
                 json!({"type": "object", "$id": "http://x.example/s"}),
@@ -313,7 +471,7 @@ mod tests {
         }
         let mut deep = json!({});
         for _ in 0..MAX_SCHEMA_DEPTH {
-            deep = json!({"items": [deep]});
+            deep = json!({"items": deep});
         }
         let deep = json!({"type": "object", "properties": {"a": deep}});
         assert!(check_schema(&deep).unwrap_err().contains("deeper"));
@@ -325,5 +483,101 @@ mod tests {
         assert!(check_args(&schema, &json!({"n": "1"})).is_err());
         assert!(check_args(&schema, &json!({"s": "x"})).is_err());
         assert!(check_args(&schema, &json!([1])).is_err());
+    }
+
+    /// 036 review: a constraint that would not be checked is refused, so
+    /// accepting a schema never implies validation that does not happen.
+    #[test]
+    fn constraints_sorite_does_not_check_are_refused() {
+        use serde_json::json;
+        for keyword in [
+            json!({"pattern": "^a"}),
+            json!({"oneOf": [{"type": "string"}]}),
+            json!({"anyOf": [{"type": "string"}]}),
+            json!({"allOf": [{"type": "string"}]}),
+            json!({"not": {"type": "string"}}),
+            json!({"if": {}, "then": {}}),
+            json!({"$ref": "#/$defs/x"}),
+            json!({"multipleOf": 2}),
+            json!({"uniqueItems": true}),
+            json!({"patternProperties": {"a": {}}}),
+            json!({"propertyNames": {"maxLength": 3}}),
+            json!({"prefixItems": [{}]}),
+            json!({"contains": {}}),
+            json!({"minProperties": 1}),
+            json!({"dependentRequired": {"a": ["b"]}}),
+            json!({"unevaluatedProperties": false}),
+            json!({"additionalProperties": {"type": "string"}}),
+            json!({"x-vendor": 1}),
+        ] {
+            let schema = json!({"type": "object", "properties": {"a": keyword}});
+            let err = check_schema(&schema).unwrap_err();
+            assert!(
+                err.contains("not check") || err.contains("true or false"),
+                "{schema}: {err}"
+            );
+            // At the top level too.
+            let mut top = keyword.clone();
+            top["type"] = json!("object");
+            assert!(check_schema(&top).is_err(), "{top}");
+        }
+    }
+
+    #[test]
+    fn every_supported_constraint_is_enforced_at_every_depth() {
+        use serde_json::json;
+        let schema = json!({
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["mode", "files"],
+            "properties": {
+                "mode": {"enum": ["fast", "full"]},
+                "version": {"const": 2},
+                "count": {"type": "integer", "minimum": 1, "maximum": 10},
+                "ratio": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1},
+                "name": {"type": "string", "minLength": 2, "maxLength": 4},
+                "files": {
+                    "type": "array", "minItems": 1, "maxItems": 2,
+                    "items": {
+                        "type": "object", "required": ["path"], "additionalProperties": false,
+                        "properties": {"path": {"type": "string"}}
+                    }
+                }
+            }
+        });
+        assert_eq!(check_schema(&schema), Ok(()));
+        let good = json!({"mode": "fast", "version": 2, "count": 3, "ratio": 0.5,
+            "name": "ééé", "files": [{"path": "a"}]});
+        assert_eq!(check_args(&schema, &good), Ok(()));
+        let with = |key: &str, value: serde_json::Value| {
+            let mut args = good.clone();
+            args[key] = value;
+            check_args(&schema, &args)
+        };
+        assert!(with("mode", json!("slow")).is_err(), "enum");
+        assert!(with("version", json!(3)).is_err(), "const");
+        assert!(with("count", json!(0)).is_err(), "minimum");
+        assert!(with("count", json!(11)).is_err(), "maximum");
+        assert!(with("count", json!(2.5)).is_err(), "integer");
+        assert!(with("ratio", json!(1)).is_err(), "exclusiveMaximum");
+        assert!(with("ratio", json!(0)).is_err(), "exclusiveMinimum");
+        assert!(with("name", json!("a")).is_err(), "minLength");
+        assert!(with("name", json!("abcde")).is_err(), "maxLength");
+        assert!(with("files", json!([])).is_err(), "minItems");
+        assert!(
+            with(
+                "files",
+                json!([{"path": "a"}, {"path": "b"}, {"path": "c"}])
+            )
+            .is_err(),
+            "maxItems"
+        );
+        assert!(with("files", json!([{"path": 1}])).is_err(), "nested type");
+        assert!(with("files", json!([{}])).is_err(), "nested required");
+        assert!(
+            with("files", json!([{"path": "a", "x": 1}])).is_err(),
+            "nested closed"
+        );
+        assert!(with("extra", json!(1)).is_err(), "closed");
     }
 }
