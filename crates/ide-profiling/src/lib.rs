@@ -28,6 +28,7 @@ pub mod bench;
 mod chrome;
 mod folded;
 mod jfr;
+mod perf;
 mod speedscope;
 
 /// Largest capture read, in bytes.
@@ -53,6 +54,8 @@ pub enum Format {
     Speedscope,
     /// Java Flight Recorder samples printed by `jfr print --json`.
     JfrJson,
+    /// Linux `perf` samples printed by `perf script`.
+    PerfScript,
 }
 
 impl Format {
@@ -62,6 +65,7 @@ impl Format {
             Format::ChromeCpuProfile => "Chrome CPU profile",
             Format::Speedscope => "speedscope",
             Format::JfrJson => "Java Flight Recorder",
+            Format::PerfScript => "perf",
         }
     }
 }
@@ -336,6 +340,9 @@ pub fn read(bytes: &[u8], name: &str) -> Result<Profile, ReadError> {
     }
     if start.starts_with('[') {
         return err("a JSON array is not a CPU profile (a trace-event file is not supported)");
+    }
+    if perf::detect(text) {
+        return perf::read(text);
     }
     folded::read(text)
 }

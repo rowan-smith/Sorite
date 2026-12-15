@@ -383,3 +383,56 @@ fn every_thread_of_a_speedscope_file_is_read_under_its_name() {
     assert_eq!(spin.self_weight, 12_000_000);
     assert!(p.frames.iter().any(|f| f.name == "Thread (2)"));
 }
+
+#[test]
+fn perf_script_samples_read_with_sources_inlining_and_rust_names() {
+    // Three samples by hand in `perf script -F comm,tid,ip,sym,srcline`
+    // layout: two in spin (one through an inlined helper), one in main.
+    let lines = [
+        "hot   100 ",
+        "\t    55dd444854c1 _RNvCsb1lSXxzcOsa_3hot4spin",
+        "  /w/hot/src/main.rs:5",
+        "\t    55dd44485446 _RNvCsb1lSXxzcOsa_3hot4main",
+        "  /w/hot/src/main.rs:14",
+        "\t    7fb11902a28b __libc_start_main@@GLIBC_2.34",
+        "  libc-start.c:128",
+        "",
+        "hot   100 ",
+        "\t    55dd444848d0 _ZN3hot6helper17h0123456789abcdefE",
+        "  /w/hot/src/main.rs:20 (inlined)",
+        "\t    55dd444848d0 _RNvCsb1lSXxzcOsa_3hot4spin",
+        "  /w/hot/src/main.rs:6",
+        "\t    55dd44485446 _RNvCsb1lSXxzcOsa_3hot4main",
+        "  /w/hot/src/main.rs:14",
+        "\t    7fb11902a28b __libc_start_main@@GLIBC_2.34",
+        "  libc-start.c:128",
+        "",
+        "hot   100 ",
+        "\t    55dd44485446 _RNvCsb1lSXxzcOsa_3hot4main",
+        "  /w/hot/src/main.rs:14",
+        "\t    55f669bcb545 [unknown]",
+        "  ??:0",
+    ];
+    let text = lines.join("\n");
+    let p = ide_profiling::read(text.as_bytes(), "perf.txt").unwrap();
+    assert_eq!(p.format, ide_profiling::Format::PerfScript);
+    assert_eq!(p.total(), 3);
+    let named = |name: &str| {
+        (0..p.frames.len() as u32)
+            .filter(|&i| p.frame(i).name == name)
+            .collect::<Vec<_>>()
+    };
+    // spin at two lines: two frames, both demangled and placed.
+    let spins = named("hot::spin");
+    assert_eq!(spins.len(), 2);
+    for &s in &spins {
+        assert_eq!(p.frame(s).file.as_deref(), Some("/w/hot/src/main.rs"));
+    }
+    let helper = named("hot::helper");
+    assert_eq!(helper.len(), 1);
+    assert_eq!(p.frame(helper[0]).line, Some(20));
+    // A frame without a known line keeps no place; an unknown one is unknown.
+    let libc = named("__libc_start_main");
+    assert_eq!(p.frame(libc[0]).file.as_deref(), Some("libc-start.c"));
+    assert!((0..p.frames.len() as u32).any(|i| !p.frame(i).known));
+}

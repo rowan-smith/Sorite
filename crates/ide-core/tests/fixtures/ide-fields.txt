@@ -85,6 +85,12 @@ resource_monitor
 # Subsystem: profile captures and benchmark runs kept for the session,
 # imports, exports and comparisons (Phase 3 031).
 profiling
+# Subsystem: the HTTP client's environment provider registry, selected
+# environment, requests in flight and session history (Phase 3 034).
+http
+# Subsystem: documentation pages fetched from the web on request
+# (Phase 3 034).
+documentation
 # Subsystem: appearance selection, built-in icon packs, overrides, the key
 # interner and classification rules (NF-R13, ADR 0065).
 appearance

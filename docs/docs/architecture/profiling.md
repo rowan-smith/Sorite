@@ -5,7 +5,7 @@ description: How Sorite takes, reads, compares and keeps CPU profiles and benchm
 
 # Profiling
 
-Sorite profiles a program with its ecosystem's own profiler, reads the capture into one shared model, and shows hotspots, a call tree and a flame graph. It also reads benchmark results and compares runs only when they ran under the same conditions ([ADR 0088](../adr/0088-profiling.md), Phase 3 031 and 032).
+Sorite profiles a program with its ecosystem's own profiler, reads the capture into one shared model, and shows hotspots, a call tree and a flame graph. It also reads benchmark results and compares runs only when they ran under the same conditions ([ADR 0088](../adr/0088-profiling.md), Phase 3 031 to 033).
 
 ## Taking a profile
 
@@ -34,18 +34,21 @@ sequenceDiagram
 
   | Language | Profiler | What it profiles | Source of a frame |
   |---|---|---|---|
-  | JavaScript | `node --cpu-prof` (built into Node) | a `.js`, `.mjs` or `.cjs` script | the capture's file and line |
+  | JavaScript, TypeScript | `node --cpu-prof` (built into Node); TypeScript through Node's type stripping (22.6+), nothing compiled | a `.js`, `.mjs`, `.cjs`, `.ts`, `.mts` or `.cts` script | the capture's file and line |
+  | Python | `py-spy` (MIT; installed by the person with `pip install py-spy`), with the project's interpreter | a `.py` script | the capture's file and line |
+  | Rust, C, C++ | Linux `perf` (DWARF unwinding at 499 Hz, `--max-size 256M`), printed by `perf script` with source lines | a built binary: its path, a Cargo binary in `target/debug` or `target/release`, or an executable under `build`, `builddir`, `out` or `cmake-build-debug` | the binary's debug line tables, read by `perf script` |
   | Java | Java Flight Recorder (built into the JDK 11+), converted by the JDK's `jfr print --json` | a `.java` file, a `.jar`, or a built main class (`target/classes`, `build/classes/java/main`) | class to `package/Outer.java` in the project's source roots, at the sample's line |
   | C# (.NET) | `dotnet-trace` (Microsoft, MIT; installed by the person with `dotnet tool install --global dotnet-trace`) | the built `.dll`, or the project's newest build output | the assembly's portable PDB (embedded or beside it): the method's first line |
 
   Other languages refuse with a reason. Nothing is built for the person: a target that has not been built is refused with what to do.
+- **Privilege is never raised.** py-spy samples its own child (no extra privilege on Linux; macOS needs root, so it fails there with py-spy's message). Native profiling is refused off Linux, and refused with the reason when `kernel.perf_event_paranoid` is above 2; Sorite never changes that setting, never runs `sudo` and never attaches to processes it did not start.
 - When a profiler writes a format only its own tools read, the plan names a **conversion** (contract 3.9). The core runs it after the capture appears, supervised, in the capture's folder, with its output bounded like a capture. A missing or failing converter fails the profile with the reason.
 - When frames carry no file, the core asks the provider to **locate** them (contract 3.9), on the reader thread. Only absolute paths inside the project are kept; overloads that cannot be told apart, runtime frames and anything outside are left without a file, so they never open.
 - The capture must be inside the folder the core made; a plan asking for any other place is refused before anything runs.
 - The run is an ordinary supervised task, so a restricted workspace refuses it, and its output appears in Tasks.
-- **Stop** keeps what the profiler wrote. Node, Flight Recorder and dotnet-trace write when the program ends by itself, so a stopped run usually has no capture, and the profile then says so. **Cancel** stops the run (and any conversion) and deletes the capture.
+- **Stop** keeps what the profiler wrote. Every profiler here writes when the program ends by itself, so a stopped run usually has no capture, and the profile then says so. **Cancel** stops the run (and any conversion) and deletes the capture.
 
-A capture file can also be imported: folded stacks (`perf script | stackcollapse`, py-spy `--format raw`), Chrome `.cpuprofile`, speedscope JSON (every thread, each under a frame named after it), or `jfr print --json` output.
+A capture file can also be imported: folded stacks (`perf script | stackcollapse`, py-spy `--format raw`), Chrome `.cpuprofile`, speedscope JSON (every thread, each under a frame named after it), `jfr print --json` output, or `perf script` output with the fields `comm,tid,ip,sym,srcline` (Rust names are demangled).
 
 :::note dotnet-trace's own frames
 dotnet-trace puts the time itself under pseudo-frames: `CPU_TIME`, `UNMANAGED_CODE_TIME` and `BLOCKED_TIME` below each method, and the process and thread above. Sorite shows them as written, so in a .NET profile a hot method's time is its **total**, and `CPU_TIME` heads the self-time list.
@@ -84,7 +87,8 @@ A capture holds function names, file paths and sometimes arguments of the person
 
 | Bound | Value |
 |---|---|
-| Capture size | 128 MiB |
+| Capture size (read, or a conversion's output) | 128 MiB |
+| `perf.data` written | 256 MiB (perf stops recording) |
 | Frames / nodes / depth | 500,000 / 2,000,000 / 1,024 |
 | Flame-graph rectangles | 100,000 |
 | Benchmark results file | 16 MiB |
@@ -96,13 +100,13 @@ A capture holds function names, file paths and sometimes arguments of the person
 |---|---|
 | Readers, model, comparison | `crates/ide-profiling` |
 | Provider contract | `ide-language-api` `profiling` module, `ProviderRole::Profiling` |
-| Adapters | `extensions/languages/{javascript,java,dotnet}/src/profiling.rs` |
+| Adapters | `extensions/languages/{javascript,java,dotnet,python,rust,cpp}/src/profiling.rs`; the shared native plan `ide_language_api::profiling::perf_plan` |
 | Subsystem | `ide-core/src/profiling.rs` (`ProfilingState`) |
 | View | `profiler`, bottom dock; flame graphs and comparisons as editor tabs (native workbench) |
 
 ## Not built yet
 
 - Attaching to a running process.
-- Memory, allocation, GC, thread-contention and counter profiles (P2). Flight Recorder records allocation and GC events and `dotnet-counters` reads runtime counters, but Sorite reads only CPU samples today; no view claims more.
-- Profilers for Python, Rust and C/C++.
+- Memory, allocation, heap, GC, thread-contention and counter profiles (P2). Each ecosystem has one (Flight Recorder allocation and GC events, `dotnet-counters`, Node `--heap-prof`, `memray` for Python, `heaptrack` or `perf mem` for native code), but Sorite reads only CPU samples today; no view claims more.
+- Native profiling on macOS and Windows (perf is Linux-only; samply, Instruments and ETW were not adopted yet).
 - Keeping profiles across sessions.

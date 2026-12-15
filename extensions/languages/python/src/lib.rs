@@ -14,6 +14,7 @@ mod dependencies;
 mod environments;
 mod packages;
 mod predict;
+mod profiling;
 mod providers;
 mod requirements;
 mod testing;

@@ -37,6 +37,8 @@ command dependencies.cancel Command
 command dependencies.goToCounterpart Command
 command dependencies.refresh Command
 command dependencies.resolve Command
+command documentation.fetchPage Command
+command documentation.showSymbol Command
 command edit.find Command
 command edit.redo Command
 command edit.replace Command
@@ -58,6 +60,12 @@ command file.saveAll Command
 command file.saveAs Command
 command go.quickOpen Command
 command go.toLine Command
+command http.cancelRequests Command
+command http.clearHistory Command
+command http.copyAsCurl Command
+command http.exportExchange Command
+command http.selectEnvironment Command
+command http.sendRequest Command
 command language.extract Command
 command language.findReferences Command
 command language.fixAll Command

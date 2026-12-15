@@ -581,6 +581,12 @@ fn builtin_entries() -> Vec<Presentation> {
         // 030). Always offered; frontends keep it hidden until opened
         // (unified UI U11), and it samples only while shown.
         view("resources", "Resources", Right, Vec::new()),
+        // Requests sent from .http files and the environments they use
+        // (Phase 3 034); requests are edited as documents and responses
+        // open beside them (unified UI U11).
+        view("http", "HTTP Requests", Right, Vec::new()),
+        // Project pages, symbol and package documentation (Phase 3 034).
+        view("documentation", "Documentation", Right, Vec::new()),
         view("problems", "Problems", Bottom, Vec::new()),
         view("locations", "References", Bottom, Vec::new()),
         view("tasks", "Tasks", Bottom, ws()),
@@ -614,7 +620,14 @@ fn builtin_entries() -> Vec<Presentation> {
     all.push(activity(
         "sorite.activity.secondary",
         "Secondary side bar",
-        &["ai", "preview", "dependencies", "resources"],
+        &[
+            "ai",
+            "preview",
+            "dependencies",
+            "resources",
+            "http",
+            "documentation",
+        ],
     ));
     all.push(activity(
         "sorite.activity.panel",

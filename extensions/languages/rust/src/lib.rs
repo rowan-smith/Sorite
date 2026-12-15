@@ -12,6 +12,7 @@ use ide_language_api::support::ServerProvider;
 mod dependencies;
 mod packages;
 mod predict;
+mod profiling;
 mod providers;
 mod requirements;
 mod testing;

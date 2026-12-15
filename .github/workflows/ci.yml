@@ -322,7 +322,7 @@ jobs:
           python-version: "3.13"
       - run: |
           # uv and Conan: dependency graphs (Phase 3 028).
-          python -m pip install pytest==9.1.1 debugpy==1.8.22 poetry==2.4.3 coverage==7.18.0 gcovr==8.9 uv==0.11.32 conan==2.32.0 pip-audit==2.10.1
+          python -m pip install pytest==9.1.1 debugpy==1.8.22 poetry==2.4.3 coverage==7.18.0 gcovr==8.9 uv==0.11.32 conan==2.32.0 pip-audit==2.10.1 py-spy==0.4.1
           npm install --global pyright@1.1.414
       # Node.js 22 pinned: run_configs_real runs TypeScript with
       # --experimental-strip-types (22.6 or newer).
@@ -333,6 +333,16 @@ jobs:
         run: npm install --global pnpm@10.34.10 yarn@1.22.22 typescript-language-server@5.3.0 typescript@5.9.3
       - name: Install C and C++ tools (CMake, Ninja, Meson, GoogleTest, clangd)
         run: sudo apt-get install --yes cmake ninja-build meson libgtest-dev catch2 clangd-18 clang-18 llvm-18
+      - name: Install Linux perf for native profiles (Phase 3 033)
+        # perf for the runner's kernel. Ubuntu forbids unprivileged
+        # sampling by default (perf_event_paranoid 4); the runner allows a
+        # program to profile what it starts (2). Sorite itself never
+        # changes this setting: without it the profile is refused with
+        # the reason, which the unit tests cover.
+        run: |
+          sudo apt-get install --yes "linux-tools-$(uname -r)" linux-tools-common
+          sudo sysctl -w kernel.perf_event_paranoid=2
+          perf --version
       - name: Install debug adapters (lldb-dap, netcoredbg)
         run: |
           sudo apt-get install --yes lldb-18
@@ -548,7 +558,7 @@ jobs:
           DOTNET_CLI_TELEMETRY_OPTOUT: "1"
           DOTNET_NOLOGO: "1"
         run: cargo test --locked -p ide-core --test coverage_real -- --ignored --test-threads=1
-      - name: Profiles taken with Node's V8 profiler, Java Flight Recorder and dotnet-trace
+      - name: Profiles taken with Node's V8 profiler, Java Flight Recorder, dotnet-trace, py-spy and perf
         if: ${{ !cancelled() }}
         env:
           PROFILING_REAL_REQUIRED: "1"

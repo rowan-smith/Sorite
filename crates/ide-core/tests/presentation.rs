@@ -557,9 +557,9 @@ fn many_contributions_cost_nothing_while_hidden() {
         f.ide.wait_for_background(Duration::from_millis(2));
     }
     assert_eq!(CALLS.with(std::cell::Cell::get), before);
-    // 17 built-in views (Dependencies since Phase 3 028, Resources since
-    // 030, Profiler since 031).
-    assert_eq!(f.ide.presentation().views().len(), 17 + MAX_PER_ORIGIN);
+    // 19 built-in views (Dependencies since Phase 3 028, Resources since
+    // 030, Profiler since 031, HTTP Requests and Documentation since 034).
+    assert_eq!(f.ide.presentation().views().len(), 19 + MAX_PER_ORIGIN);
 }
 
 fn status_item(id: &str, source: &str, origin: Origin) -> Presentation {

@@ -226,7 +226,7 @@ mod tests {
 
         let p = plan(&project(root), &request(root, Some("shop.App"))).unwrap();
         assert_eq!(p.args[1], "-cp");
-        assert_eq!(p.args[2], root.join("target/classes").display().to_string());
+        assert_eq!(Path::new(&p.args[2]), root.join("target").join("classes"));
         assert_eq!(p.args[3], "shop.App");
 
         for (bad, why) in [

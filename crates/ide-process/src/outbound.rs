@@ -1,8 +1,9 @@
 //! The one outbound HTTP client (PF-012, ADR 0053).
 //!
 //! Every network request of the IDE goes through [`prepare`] and
-//! [`Call::send`]: AI provider calls, schema downloads and toolchain
-//! downloads. A request names its purpose and caller; the module applies
+//! [`Call::send`]: AI provider calls, schema downloads, toolchain
+//! downloads, requests the person sends from an `.http` file and
+//! documentation they ask to fetch (Phase 3 034). A request names its purpose and caller; the module applies
 //! one policy:
 //!
 //! - HTTPS only; plain HTTP only to a loopback host and only when the
@@ -41,6 +42,10 @@ pub enum Purpose {
     AiProvider,
     SchemaDownload,
     ToolchainDownload,
+    /// A request the person sent from an `.http` file (Phase 3 034).
+    HttpClient,
+    /// Documentation the person asked to fetch (Phase 3 034).
+    Documentation,
 }
 
 impl Purpose {
@@ -49,6 +54,8 @@ impl Purpose {
             Purpose::AiProvider => "AI provider",
             Purpose::SchemaDownload => "schema download",
             Purpose::ToolchainDownload => "toolchain download",
+            Purpose::HttpClient => "HTTP client",
+            Purpose::Documentation => "documentation",
         }
     }
 }
@@ -57,7 +64,46 @@ impl Purpose {
 pub enum Method {
     Get,
     Post,
+    Put,
+    Patch,
+    Delete,
+    Head,
+    Options,
 }
+
+impl Method {
+    /// The method named `name` (case-insensitive). `CONNECT` and `TRACE`
+    /// are not offered.
+    pub fn parse(name: &str) -> Option<Self> {
+        Some(match name.to_ascii_uppercase().as_str() {
+            "GET" => Method::Get,
+            "POST" => Method::Post,
+            "PUT" => Method::Put,
+            "PATCH" => Method::Patch,
+            "DELETE" => Method::Delete,
+            "HEAD" => Method::Head,
+            "OPTIONS" => Method::Options,
+            _ => return None,
+        })
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Method::Get => "GET",
+            Method::Post => "POST",
+            Method::Put => "PUT",
+            Method::Patch => "PATCH",
+            Method::Delete => "DELETE",
+            Method::Head => "HEAD",
+            Method::Options => "OPTIONS",
+        }
+    }
+}
+
+/// Response headers kept; later ones are dropped.
+pub const MAX_RESPONSE_HEADERS: usize = 128;
+/// Longest response header value kept, in bytes; longer ones are cut.
+pub const MAX_HEADER_VALUE: usize = 8 * 1024;
 
 /// Time limits of one request; `None` leaves that phase unlimited.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -431,25 +477,33 @@ impl Call {
         Canceller(self.agent.clone())
     }
 
-    /// Send the request (with `body` for a POST) and return the response
+    /// Send the request (with `body` for POST, PUT, PATCH and, when
+    /// given, DELETE) and return the response
     /// head; the body is read from [`Response::into_reader`].
     pub fn send(self, body: Option<&[u8]>) -> Result<Response, OutboundError> {
         let sent = body.map_or(0, |b| b.len() as u64);
+        fn with<B>(
+            mut call: ureq::RequestBuilder<B>,
+            headers: &[(String, String)],
+        ) -> ureq::RequestBuilder<B> {
+            for (k, v) in headers {
+                call = call.header(k, v);
+            }
+            call
+        }
+        let (agent, url, headers) = (&self.agent, &self.request.url, &self.request.headers);
+        let payload = body.unwrap_or_default();
         let result = match self.request.method {
-            Method::Get => {
-                let mut call = self.agent.get(&self.request.url);
-                for (k, v) in &self.request.headers {
-                    call = call.header(k, v);
-                }
-                call.call()
-            }
-            Method::Post => {
-                let mut call = self.agent.post(&self.request.url);
-                for (k, v) in &self.request.headers {
-                    call = call.header(k, v);
-                }
-                call.send(body.unwrap_or_default())
-            }
+            Method::Get => with(agent.get(url), headers).call(),
+            Method::Head => with(agent.head(url), headers).call(),
+            Method::Options => with(agent.options(url), headers).call(),
+            Method::Delete if body.is_some() => with(agent.delete(url), headers)
+                .force_send_body()
+                .send(payload),
+            Method::Delete => with(agent.delete(url), headers).call(),
+            Method::Post => with(agent.post(url), headers).send(payload),
+            Method::Put => with(agent.put(url), headers).send(payload),
+            Method::Patch => with(agent.patch(url), headers).send(payload),
         };
         let response = match result {
             Ok(response) => response,
@@ -469,10 +523,21 @@ impl Call {
         };
         let location = header("location");
         let content_length = header("content-length").and_then(|v| v.trim().parse().ok());
+        let headers = response
+            .headers()
+            .iter()
+            .take(MAX_RESPONSE_HEADERS)
+            .map(|(name, value)| {
+                let bytes = value.as_bytes();
+                let value = String::from_utf8_lossy(&bytes[..bytes.len().min(MAX_HEADER_VALUE)]);
+                (name.as_str().to_owned(), value.into_owned())
+            })
+            .collect();
         Ok(Response {
             status,
             location,
             content_length,
+            headers,
             reader: BodyReader {
                 inner: Box::new(response.into_body().into_reader()),
                 received: 0,
@@ -511,6 +576,7 @@ pub struct Response {
     status: u16,
     location: Option<String>,
     content_length: Option<u64>,
+    headers: Vec<(String, String)>,
     reader: BodyReader,
 }
 
@@ -535,6 +601,12 @@ impl Response {
 
     pub fn content_length(&self) -> Option<u64> {
         self.content_length
+    }
+
+    /// The response headers as received (names lower case), at most
+    /// [`MAX_RESPONSE_HEADERS`], values cut at [`MAX_HEADER_VALUE`].
+    pub fn headers(&self) -> &[(String, String)] {
+        &self.headers
     }
 
     pub fn into_reader(self) -> BodyReader {

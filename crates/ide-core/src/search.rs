@@ -930,6 +930,12 @@ impl Ide {
         self.search.files.is_some()
     }
 
+    /// The listed files of the open folders (exclusions honoured); empty
+    /// until [`Ide::request_file_list`] has brought them.
+    pub(crate) fn listed_files(&self) -> &[PathBuf] {
+        self.search.files.as_deref().unwrap_or_default()
+    }
+
     /// Files matching a quick-open query, best first. Empty until the list
     /// requested with [`Ide::request_file_list`] has arrived.
     pub fn quick_open(&self, query: &str, limit: usize) -> Vec<PathBuf> {

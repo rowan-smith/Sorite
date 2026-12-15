@@ -192,6 +192,10 @@ fn the_page_reads_the_core_list() {
             // The resource monitor (Phase 3 030) is drawn natively only;
             // this page has no case for it and its layouts never place it.
             "resources",
+            // The HTTP client and documentation viewer (Phase 3 034):
+            // native only.
+            "http",
+            "documentation",
             "problems",
             "locations",
             "tasks",

@@ -835,3 +835,39 @@ fn package_details_say_where_the_files_are_and_inspect_them() {
         .unwrap_err();
     assert!(gone_err.contains("not on this machine"), "{gone_err}");
 }
+
+#[test]
+fn package_documentation_shows_what_the_graph_knows_and_a_local_readme_safely() {
+    let mut f = fixture(true);
+    f.write(
+        "tools/vendor/dir/README.md",
+        "# Dir\n\nUse it.\n\n<script>alert(1)</script>\n",
+    );
+    f.write("tools/.resolved.txt", "dir 1.0 vendor/dir\nbare 1.0\n");
+    read(&mut f, TOOLS);
+    f.ide.resolve_dependencies(TOOLS).unwrap();
+    wait(&mut f.ide, "the resolution", |ide| {
+        ide.dependency_projects()
+            .iter()
+            .any(|p| p.id == TOOLS && p.resolve == ResolveState::Done)
+    });
+    let view = f.ide.dependency_graph(TOOLS).unwrap();
+    let page = f
+        .ide
+        .dependency_documentation(TOOLS, index(&view, "dir@1.0"))
+        .unwrap();
+    assert_eq!(page.title, "dir 1.0");
+    assert!(page.html.contains("MIT"), "{}", page.html);
+    assert!(
+        page.html.contains("Use it."),
+        "the README is shown: {}",
+        page.html
+    );
+    assert!(!page.html.contains("<script"), "{}", page.html);
+    let bare = f
+        .ide
+        .dependency_documentation(TOOLS, index(&view, "bare@1.0"))
+        .unwrap();
+    assert!(!bare.html.contains("Use it."));
+    assert!(f.ide.dependency_documentation(TOOLS, 10_000).is_err());
+}

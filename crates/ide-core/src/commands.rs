@@ -202,6 +202,25 @@ pub mod ids {
     pub const BENCHMARK_IMPORT: &str = "profiling.importBenchmark";
     /// Compare two benchmark runs (a frontend picks them).
     pub const BENCHMARK_COMPARE: &str = "profiling.compareBenchmarks";
+    /// Send the `.http` request at the caret (Phase 3 034).
+    pub const HTTP_SEND: &str = "http.sendRequest";
+    /// Cancel requests being sent.
+    pub const HTTP_CANCEL: &str = "http.cancelRequests";
+    /// Pick the environment requests use (a frontend shows the list).
+    pub const HTTP_SELECT_ENVIRONMENT: &str = "http.selectEnvironment";
+    /// Copy the request at the caret as a `curl` command, secrets masked
+    /// (a frontend writes the clipboard).
+    pub const HTTP_COPY_AS_CURL: &str = "http.copyAsCurl";
+    /// Export an exchange to a file (a frontend picks both).
+    pub const HTTP_EXPORT: &str = "http.exportExchange";
+    /// Forget finished exchanges.
+    pub const HTTP_CLEAR_HISTORY: &str = "http.clearHistory";
+    /// Show the documentation of the symbol at the caret (a frontend asks
+    /// for the hover and shows the page).
+    pub const DOCUMENTATION_SYMBOL: &str = "documentation.showSymbol";
+    /// Fetch a documentation page from the web (a frontend asks for the
+    /// address).
+    pub const DOCUMENTATION_FETCH: &str = "documentation.fetchPage";
 }
 
 /// Who registered a command.
@@ -479,7 +498,8 @@ fn builtin_category(id: &str) -> &'static str {
         "artifact" => "View",
         "test" => "Run",
         "dependencies" | "packages" => "Workspace",
-        "profiling" => "Run",
+        "profiling" | "http" => "Run",
+        "documentation" => "View",
         _ => "Other",
     }
 }
@@ -531,6 +551,9 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::AI_INLINE_SUGGEST,
         ids::AI_EXPLAIN_SYMBOL,
         ids::AI_GENERATE_TESTS,
+        ids::HTTP_SEND,
+        ids::HTTP_COPY_AS_CURL,
+        ids::DOCUMENTATION_SYMBOL,
     ];
     let workspace = [
         ids::FIND_IN_FILES,
@@ -700,7 +723,8 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::RUN_RERUN | ids::TEST_RERUN_FAILED => Some("refresh"),
         ids::TEST_RUN_ALL | ids::TEST_RUN_AT_CURSOR | ids::TEST_RUN_WITH_COVERAGE => Some("play"),
         ids::TEST_DEBUG_AT_CURSOR => Some("debug"),
-        ids::TEST_CANCEL | ids::PROFILE_STOP => Some("stop"),
+        ids::TEST_CANCEL | ids::PROFILE_STOP | ids::HTTP_CANCEL => Some("stop"),
+        ids::HTTP_SEND => Some("play"),
         ids::PROFILE_SELECTED => Some("play"),
         ids::EDIT_CONFIGURATIONS => Some("settings"),
         ids::NEW_TERMINAL => Some("terminal"),
@@ -897,6 +921,14 @@ impl CommandRegistry {
             (ids::PROFILE_COMPARE, "Compare Profiles…"),
             (ids::BENCHMARK_IMPORT, "Import Benchmark Results…"),
             (ids::BENCHMARK_COMPARE, "Compare Benchmark Runs…"),
+            (ids::HTTP_SEND, "HTTP: Send Request"),
+            (ids::HTTP_CANCEL, "HTTP: Cancel Requests"),
+            (ids::HTTP_SELECT_ENVIRONMENT, "HTTP: Select Environment…"),
+            (ids::HTTP_COPY_AS_CURL, "HTTP: Copy Request as cURL"),
+            (ids::HTTP_EXPORT, "HTTP: Export Exchange…"),
+            (ids::HTTP_CLEAR_HISTORY, "HTTP: Clear History"),
+            (ids::DOCUMENTATION_SYMBOL, "Documentation: Show for Symbol"),
+            (ids::DOCUMENTATION_FETCH, "Documentation: Fetch Web Page…"),
             (ids::FOCUS_EDITOR, "Focus Editor"),
             (ids::EXPLAIN_SELECTION, "AI: Explain Selection"),
             (ids::AI_CHAT, "AI: Toggle Chat"),

@@ -58,10 +58,10 @@ pub use session::{
     SemanticStatus,
 };
 pub use session::{
-    coverage, debug, dependencies, fileops, history, package_ops, prediction, profiling,
-    project_requirements, recovery, replica, resource_monitor, resources, roots, search, semantics,
-    settings_catalogue, symbols, tasks, templates, terminals, test_explorer, tool_discovery,
-    toolchain_install, transaction, vcs, watch,
+    coverage, debug, dependencies, documentation, fileops, history, http_client, package_ops,
+    prediction, profiling, project_requirements, recovery, replica, resource_monitor, resources,
+    roots, search, semantics, settings_catalogue, symbols, tasks, templates, terminals,
+    test_explorer, tool_discovery, toolchain_install, transaction, vcs, watch,
 };
 
 pub use ide_ai as ai;

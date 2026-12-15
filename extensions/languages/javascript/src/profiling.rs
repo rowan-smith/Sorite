@@ -1,6 +1,9 @@
 //! CPU profiling with Node's built-in V8 profiler (`--cpu-prof`), which
 //! writes a Chrome `.cpuprofile` when the program exits (Phase 3 031).
 //! Node writes it only on a normal exit, so a stopped run leaves none.
+//! TypeScript (Phase 3 033) runs through Node's own type stripping
+//! (Node 22.6 or later), which keeps every position, so frames open at
+//! the right line of the `.ts` file; nothing is compiled first.
 
 use ide_language_api::prelude::*;
 use ide_language_api::profiling::{CaptureFormat, ProfilePlan, ProfileRequest};
@@ -11,7 +14,11 @@ pub(crate) const CAPTURE: &str = "profile.cpuprofile";
 const INTERVAL_US: &str = "500";
 
 fn script(target: &str) -> bool {
-    [".js", ".mjs", ".cjs"].iter().any(|e| target.ends_with(e))
+    [".js", ".mjs", ".cjs"].iter().any(|e| target.ends_with(e)) || typescript(target)
+}
+
+fn typescript(target: &str) -> bool {
+    [".ts", ".mts", ".cts"].iter().any(|e| target.ends_with(e))
 }
 
 pub(crate) fn plan(
@@ -19,11 +26,13 @@ pub(crate) fn plan(
     request: &ProfileRequest,
 ) -> Result<ProfilePlan, ProviderError> {
     let target = request.target.as_deref().ok_or_else(|| {
-        ProviderError::Invalid("name the script to profile (a .js, .mjs or .cjs file)".into())
+        ProviderError::Invalid(
+            "name the script to profile (a .js, .mjs, .cjs, .ts, .mts or .cts file)".into(),
+        )
     })?;
     if !script(target) {
         return Err(ProviderError::Invalid(format!(
-            "`{target}` is not a JavaScript file; Node profiles .js, .mjs and .cjs scripts (compile TypeScript first)"
+            "`{target}` is not a JavaScript or TypeScript file"
         )));
     }
     let path = request.cwd.join(target);
@@ -43,8 +52,11 @@ pub(crate) fn plan(
         CAPTURE.to_owned(),
         "--cpu-prof-interval".to_owned(),
         INTERVAL_US.to_owned(),
-        path.display().to_string(),
     ];
+    if typescript(target) {
+        args.push("--experimental-strip-types".into());
+    }
+    args.push(path.display().to_string());
     args.extend(request.args.iter().cloned());
     Ok(ProfilePlan {
         profiler: "Node --cpu-prof".into(),
@@ -54,7 +66,11 @@ pub(crate) fn plan(
         capture: request.folder.join(CAPTURE),
         format: CaptureFormat::ChromeCpuProfile,
         capture_on_stop: false,
-        requires: "Node.js 12 or later on the PATH".into(),
+        requires: if typescript(target) {
+            "Node.js 22.6 or later on the PATH (TypeScript runs through its type stripping)".into()
+        } else {
+            "Node.js 12 or later on the PATH".into()
+        },
         convert: None,
     })
 }
@@ -94,7 +110,20 @@ mod tests {
         assert_eq!(plan.args[0], "--cpu-prof");
         assert!(plan.args.contains(&folder.display().to_string()));
         assert_eq!(plan.args.last().unwrap(), "--fast");
-        for bad in [None, Some("main.ts"), Some("missing.js")] {
+        std::fs::write(dir.path().join("main.ts"), "1").unwrap();
+        let ts = ProfileRequest {
+            target: Some("main.ts".into()),
+            ..request.clone()
+        };
+        let p = super::plan(&project(dir.path()), &ts).unwrap();
+        let strip = p
+            .args
+            .iter()
+            .position(|a| a == "--experimental-strip-types")
+            .unwrap();
+        assert!(p.args[strip + 1].ends_with("main.ts"));
+        assert!(p.requires.contains("22.6"));
+        for bad in [None, Some("main.py"), Some("missing.js")] {
             let r = ProfileRequest {
                 target: bad.map(Into::into),
                 ..request.clone()
