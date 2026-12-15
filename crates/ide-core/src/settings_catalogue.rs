@@ -621,7 +621,127 @@ fn as_json(settings: &Settings) -> Value {
     serde_json::to_value(settings).unwrap_or(Value::Null)
 }
 
+/// Settings that are maps of glob to text, edited one entry at a time
+/// (NF-R22): `files.associations` (glob to language id) and
+/// `schemas.associations` (glob to a bundled schema id, an `https://` URL
+/// or a relative path).
+pub const MAP_SETTINGS: &[&str] = &["files.associations", "schemas.associations"];
+
+/// Most entries of one map setting (the limit its reader keeps).
+pub const MAX_MAP_ENTRIES: usize = 256;
+/// Longest schema reference.
+const MAX_SCHEMA_REFERENCE: usize = 2048;
+
+/// The entry's glob must compile the way its reader compiles it.
+fn check_glob(glob: &str) -> Result<(), SettingsError> {
+    let bad = |why: &str| Err(SettingsError::Invalid(format!("{glob:?} {why}")));
+    if glob.trim().is_empty() || glob.len() > MAX_TEXT {
+        return bad("is not a pattern");
+    }
+    if glob.chars().any(char::is_control) {
+        return bad("has control characters");
+    }
+    let pattern = if !glob.contains('/') || glob.starts_with("**/") {
+        glob.to_owned()
+    } else {
+        format!("**/{}", glob.trim_start_matches('/'))
+    };
+    match globset::GlobBuilder::new(&pattern)
+        .literal_separator(true)
+        .build()
+    {
+        Ok(_) => Ok(()),
+        Err(e) => bad(&format!("is not a valid pattern: {}", e.kind())),
+    }
+}
+
+fn check_schema_reference(target: &str) -> Result<(), SettingsError> {
+    let bad = |why: &str| Err(SettingsError::Invalid(format!("{target:?} {why}")));
+    if target.trim().is_empty() || target.len() > MAX_SCHEMA_REFERENCE {
+        return bad("is not a schema reference");
+    }
+    if target.chars().any(char::is_control) {
+        return bad("has control characters");
+    }
+    let lower = target.to_ascii_lowercase();
+    if lower.contains("://") && !lower.starts_with("https://") {
+        return bad("must be a bundled schema id, an https:// URL or a relative path");
+    }
+    Ok(())
+}
+
 impl Ide {
+    /// The entries of a map setting ([`MAP_SETTINGS`]).
+    pub fn setting_entries(
+        &self,
+        key: &str,
+    ) -> Result<std::collections::BTreeMap<String, String>, SettingsError> {
+        match key {
+            "files.associations" => Ok(self.settings.files.associations.clone()),
+            "schemas.associations" => Ok(self.settings.schemas.associations.clone()),
+            _ => Err(SettingsError::Unknown(key.into())),
+        }
+    }
+
+    /// Set (`Some`) or remove (`None`) one entry of a map setting.
+    /// Validated, saved, then applied: open documents take their language
+    /// or schema again. Removing an entry that is not there changes
+    /// nothing.
+    pub fn set_setting_entry(
+        &mut self,
+        key: &str,
+        entry: &str,
+        value: Option<&str>,
+    ) -> Result<Applied, SettingsError> {
+        if !MAP_SETTINGS.contains(&key) {
+            return Err(SettingsError::Unknown(key.into()));
+        }
+        let mut next = self.settings.clone();
+        let map = if key == "files.associations" {
+            &mut next.files.associations
+        } else {
+            &mut next.schemas.associations
+        };
+        match value {
+            Some(value) => {
+                check_glob(entry)?;
+                if key == "files.associations" {
+                    language_id(value)?;
+                } else {
+                    check_schema_reference(value)?;
+                }
+                if !map.contains_key(entry) && map.len() >= MAX_MAP_ENTRIES {
+                    return Err(SettingsError::Invalid(format!(
+                        "at most {MAX_MAP_ENTRIES} associations"
+                    )));
+                }
+                map.insert(entry.to_owned(), value.to_owned());
+            }
+            None => {
+                map.remove(entry);
+            }
+        }
+        if next == self.settings {
+            return Ok(Live);
+        }
+        next.save(&self.config_paths().settings())
+            .map_err(|e| SettingsError::Persist(e.to_string()))?;
+        self.settings = next;
+        if key == "files.associations" {
+            self.associations = crate::config::Associations::new(&self.settings.files);
+            self.apply_language_changes();
+        } else {
+            self.supporting.schema_associations =
+                ide_schemas::Associations::new(&self.settings.schemas.associations);
+            // Every structured document decides its schema again.
+            self.supporting.project_schemas_edited = true;
+        }
+        self.mark(Invalidation::Settings {
+            keys: vec![key.to_owned()],
+        });
+        Ok(Live)
+    }
+
     /// Sorite's own settings, described for a settings dialog.
     pub fn settings_catalogue(&self) -> &'static [SettingDescriptor] {
         catalogue()
