@@ -257,6 +257,11 @@ def plan(
 # checks them against .github/workflows/ci.yml.
 OTHER_OS = ("macos-latest", "windows-latest")
 DOTNET_SDKS = ("10.0", "11.0")
+# The legs of the real-toolchain job (matrix `slice` values in ci.yml).
+REAL_TOOLCHAIN_SLICES = (
+    "fuzz", "core", "python", "java", "javascript", "cpp", "tests-coverage",
+    "dependencies-packages", "profiling", "debug-acceptance", "webview-acceptance",
+)
 
 
 def required_jobs(flags: dict) -> list[str]:
@@ -269,7 +274,7 @@ def required_jobs(flags: dict) -> list[str]:
     if flags["other_os"] or flags["platform_lint"]:
         jobs += [f"Rust ({os})" for os in OTHER_OS]
     if flags["real_toolchains"]:
-        jobs.append("Real toolchains (opt-in tests)")
+        jobs += [f"Real toolchains ({leg})" for leg in REAL_TOOLCHAIN_SLICES]
         jobs += [f".NET SDK {sdk} (opt-in tests)" for sdk in DOTNET_SDKS]
     if flags["dependencies"]:
         jobs.append("Licences and advisories")
