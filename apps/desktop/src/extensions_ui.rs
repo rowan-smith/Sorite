@@ -133,7 +133,7 @@ impl AxiomApp {
         pane.refresh(&self.ide);
     }
 
-    fn extension_settings_page(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn extension_settings_page(&mut self, ui: &mut egui::Ui) {
         let mut acts = Vec::new();
         let background = {
             let e = style::colors(ui.ctx()).editor;

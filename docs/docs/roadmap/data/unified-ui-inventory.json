@@ -1680,12 +1680,6 @@
    "package": "P4-028, P4-029"
   },
   {
-   "name": "Restart",
-   "place": "Application menu",
-   "missing": "No restart of the application with the same workspace; needs a core request (session state hand-over)",
-   "package": "UI-005 (request to the Phase 3 owner)"
-  },
-  {
    "name": "Close project",
    "place": "Application menu",
    "missing": "The native application can open another folder but has no command that closes the workspace",
@@ -1698,27 +1692,15 @@
    "package": "UI-005 (request to the Phase 3 owner)"
   },
   {
-   "name": "Git branch selector",
-   "place": "Toolbar",
-   "missing": "Version control has no native view yet; the branch is shown in the status bar",
-   "package": "UI-005 (read-only selector), NF-019"
-  },
-  {
-   "name": "Notification centre",
-   "place": "Right bar: Notifications",
-   "missing": "Built in UI-006 on the core's notification service (NF-R8); no operating-system notifications, no persistence across restarts, no grouping by source",
-   "package": "UI-006"
-  },
-  {
    "name": "Tests tool window",
    "place": "Left bar, registered",
-   "missing": "Test results appear in task output; no test explorer",
-   "package": "Phase 3 026"
+   "missing": "The core test explorer is delivered (Phase 3 026); the native Tests tool window is not built yet",
+   "package": "Native adoption of Phase 3 026 and 027"
   },
   {
    "name": "HTTP tools, architecture visualisation, hierarchies, dependencies, resources",
    "place": "Right bar, contextual",
-   "missing": "Not implemented",
+   "missing": "Not implemented; the core dependency graph (Phase 3 028) has no native tool window yet",
    "package": "Phase 3 and Phase 4 packages"
   }
  ]

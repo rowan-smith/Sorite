@@ -349,10 +349,7 @@ These appear in the specification or the prototype but nothing in Sorite backs t
 | Invalidate caches | Application menu | No cache registry to clear; caches are per subsystem | P4-003 |
 | Indexing state ("Index ready") | Status bar | No indexing subsystem; language servers report their own state (shown today as the language service item) | P4-004 |
 | Database explorer and SQL consoles | Right bar: Database; editor workspace | No database tooling (owner decision 2026-12-11: the interface arrives with the feature) | P4-028, P4-029 |
-| Restart | Application menu | No restart of the application with the same workspace; needs a core request (session state hand-over) | UI-005 (request to the Phase 3 owner) |
 | Close project | Application menu | The native application can open another folder but has no command that closes the workspace | UI-005 (command), core request if needed |
 | Recent projects | Application menu; project selector | Recent folders exist in the native app's own menu; no shared list in the core for both frontends | UI-005 (request to the Phase 3 owner) |
-| Git branch selector | Toolbar | Version control has no native view yet; the branch is shown in the status bar | UI-005 (read-only selector), NF-019 |
-| Notification centre | Right bar: Notifications | Built in UI-006 on the core's notification service (NF-R8); no operating-system notifications, no persistence across restarts, no grouping by source | UI-006 |
-| Tests tool window | Left bar, registered | Test results appear in task output; no test explorer | Phase 3 026 |
-| HTTP tools, architecture visualisation, hierarchies, dependencies, resources | Right bar, contextual | Not implemented | Phase 3 and Phase 4 packages |
+| Tests tool window | Left bar, registered | The core test explorer is delivered (Phase 3 026); the native Tests tool window is not built yet | Native adoption of Phase 3 026 and 027 |
+| HTTP tools, architecture visualisation, hierarchies, dependencies, resources | Right bar, contextual | Not implemented; the core dependency graph (Phase 3 028) has no native tool window yet | Phase 3 and Phase 4 packages |

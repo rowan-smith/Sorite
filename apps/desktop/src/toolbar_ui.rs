@@ -452,14 +452,6 @@ impl AxiomApp {
                 command(ui, self, ids::EDIT_CONFIGURATIONS, out);
                 command(ui, self, ids::CONFIGURE_TASKS, out);
             }
-            Slot::Settings => {
-                command(ui, self, "app.openSettings", out);
-                command(ui, self, "app.keyboardShortcuts", out);
-                command(ui, self, ids::MANAGE_EXTENSIONS, out);
-                ui.separator();
-                command(ui, self, ids::TOGGLE_THEME, out);
-                ui.menu_button("Theme", |ui| self.theme_menu(ui));
-            }
             _ => {}
         }
     }
@@ -566,7 +558,7 @@ fn plan_editor(
 fn is_popup(slot: Slot) -> bool {
     matches!(
         slot,
-        Slot::Mark | Slot::Menu | Slot::Project | Slot::Branch | Slot::Target | Slot::Settings
+        Slot::Mark | Slot::Menu | Slot::Project | Slot::Branch | Slot::Target
     )
 }
 

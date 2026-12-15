@@ -1398,7 +1398,7 @@ fn the_toolbar_popups_open_from_their_commands() {
             "run.selectTarget",
             "No run targets: the language modules found none",
         ),
-        ("app.settings", "Open Settings File"),
+        ("app.settings", "Search settings"),
     ] {
         command(&mut h, command_id);
         frames(&mut h, 2);

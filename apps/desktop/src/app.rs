@@ -160,6 +160,8 @@ enum Dialog {
     TaskEditor(Box<TaskDraft>),
     /// The run and debug configurations (U15, after NF-018).
     RunConfigurations(Box<ide_workbench::model::run_configs::Editor>),
+    /// The settings dialog (U16).
+    Settings(Box<ide_workbench::model::settings::Settings>),
     /// An operation from the branch selector (UI-005).
     VcsOperation(Box<ide_workbench::model::vcs_form::OperationForm>),
     /// What a finished version control operation listed or left.
@@ -1122,7 +1124,7 @@ impl AxiomApp {
             "vcs.previousChange" => self.step_change(false),
             "vcs.nextConflict" => self.step_conflict(true),
             "vcs.previousConflict" => self.step_conflict(false),
-            toolbar::SETTINGS => self.toolbar_open = Some(Slot::Settings),
+            toolbar::SETTINGS => self.open_settings(None),
             "run.selectTarget" => self.toolbar_open = Some(Slot::Target),
             "app.openSettings" => {
                 let path = self.ide.config_paths().settings();
@@ -1431,6 +1433,7 @@ impl AxiomApp {
             self.run_cache.stale();
         }
         if fx.extensions {
+            self.settings_extensions_changed();
             self.extensions.stale();
         }
         self.follow_contributed(ctx, fx.presentation, &fx.kinds);
@@ -2978,6 +2981,11 @@ impl AxiomApp {
                     Picked::Nothing => next = Some(Dialog::RunTask(picker)),
                 }
             }
+            Dialog::Settings(mut settings) => {
+                if self.settings_dialog(ctx, &mut settings) {
+                    next = Some(Dialog::Settings(settings));
+                }
+            }
             Dialog::RunConfigurations(mut editor) => {
                 if self.run_config_editor(ctx, &mut editor) {
                     next = Some(Dialog::RunConfigurations(editor));
@@ -3757,6 +3765,9 @@ mod vcs_ui;
 
 #[path = "perf_workloads.rs"]
 mod perf_workloads;
+
+#[path = "settings_ui.rs"]
+mod settings_ui;
 
 #[cfg(test)]
 #[path = "ui_tests.rs"]
