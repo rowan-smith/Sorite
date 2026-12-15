@@ -4,11 +4,11 @@
 //! # Safety
 //!
 //! - **Operations.** Only `OpenProcess` with
-//!   `PROCESS_QUERY_LIMITED_INFORMATION` (the least access right that
-//!   reads times and memory counters; no right to read memory, change,
-//!   wait on or terminate the process), `GetCurrentProcess`,
-//!   `GetProcessTimes`, `K32GetProcessMemoryInfo`, `GetExitCodeProcess`
-//!   and `CloseHandle`.
+//!   `PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE` (the least rights
+//!   that read times and memory counters and tell whether the process has
+//!   ended; no right to read memory, change or terminate the process),
+//!   `GetCurrentProcess`, `GetProcessTimes`, `K32GetProcessMemoryInfo`,
+//!   `WaitForSingleObject` with a zero timeout only, and `CloseHandle`.
 //! - **Handles.** A [`Handle`] owns the handle `OpenProcess` returned and
 //!   closes it exactly once, in `Drop`; it is never copied out of this
 //!   module, so no other code can close or use it. The pseudo-handle of
@@ -19,10 +19,14 @@
 //! - **Buffers.** `FILETIME`, `PROCESS_MEMORY_COUNTERS_EX` and the exit
 //!   code are values owned by the calling function, zero-initialised and
 //!   passed with their exact sizes.
-//! - **Exit.** A process counts as ended when `GetExitCodeProcess` gives a
-//!   code other than `STILL_ACTIVE` (259) or `GetProcessTimes` gives a
-//!   non-zero exit time; the second catches a process that exited with
-//!   code 259 itself.
+//! - **Exit.** A process object is signalled when the process ends.
+//!   `WaitForSingleObject(handle, 0)` polls that state without blocking:
+//!   `WAIT_OBJECT_0` is ended, `WAIT_TIMEOUT` is running, `WAIT_FAILED` is
+//!   an error with its code; nothing else is expected for a process and is
+//!   reported as a failure. Exit codes (a process may exit with 259,
+//!   `STILL_ACTIVE`) and the exit time (undefined while running) are not
+//!   used. The state is read once more after the figures, so a process
+//!   that ends while it is read is reported ended, not measured.
 //! - **Identity.** While the handle is open the process object, and so its
 //!   pid, cannot be reused. The caller confirms after opening that the pid
 //!   still belongs to the process it expects (the resource monitor checks
@@ -39,14 +43,15 @@
 use std::mem::size_of;
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER, FILETIME, HANDLE, STILL_ACTIVE,
+    CloseHandle, ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER, FILETIME, HANDLE, WAIT_FAILED,
+    WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::System::ProcessStatus::{
     K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
 };
 use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, GetExitCodeProcess, GetProcessTimes, OpenProcess,
-    PROCESS_QUERY_LIMITED_INFORMATION,
+    GetCurrentProcess, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    PROCESS_SYNCHRONIZE, WaitForSingleObject,
 };
 
 use super::{Memory, ProcessUsage, Unavailable, kib};
@@ -83,7 +88,13 @@ impl Handle {
         }
         // SAFETY: plain call with an access mask, a BOOL and a pid; it
         // returns a new handle or null and touches no memory of ours.
-        let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        let raw = unsafe {
+            OpenProcess(
+                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+                0,
+                pid,
+            )
+        };
         if raw.is_null() {
             return Err(last_error());
         }
@@ -104,17 +115,21 @@ impl Handle {
         }
     }
 
-    pub(super) fn read(&self) -> Result<ProcessUsage, Unavailable> {
-        let mut code = 0u32;
-        // SAFETY: `self.raw` is a live handle this value owns (or the
-        // current-process pseudo-handle); `code` is owned here.
-        if unsafe { GetExitCodeProcess(self.raw, &raw mut code) } == 0 {
-            return Err(last_error());
+    /// Whether the process has ended, without waiting.
+    fn ended(&self) -> Result<bool, Unavailable> {
+        // SAFETY: `self.raw` is a live handle this value owns, opened with
+        // `SYNCHRONIZE` (or the current-process pseudo-handle, which has
+        // every right); a zero timeout returns at once.
+        match unsafe { WaitForSingleObject(self.raw, 0) } {
+            WAIT_OBJECT_0 => Ok(true),
+            WAIT_TIMEOUT => Ok(false),
+            WAIT_FAILED => Err(last_error()),
+            other => Err(Unavailable::Failed(other as i32)),
         }
-        // A process may exit with the code 259 (`STILL_ACTIVE`) itself, so
-        // the code only proves an exit, never life; the exit time below
-        // decides the rest.
-        if code != STILL_ACTIVE as u32 {
+    }
+
+    pub(super) fn read(&self) -> Result<ProcessUsage, Unavailable> {
+        if self.ended()? {
             return Err(Unavailable::Exited);
         }
         let zero = FILETIME {
@@ -136,14 +151,8 @@ impl Handle {
         if times == 0 {
             return Err(last_error());
         }
-        // The kernel records an exit time when the process ends and leaves
-        // it zero until then (the documentation calls the value undefined
-        // for a live process; the buffer is zeroed here, and the platform
-        // tests check live processes read as live). A process that exited
-        // with code 259 is caught here.
-        if filetime(exited) != 0 {
-            return Err(Unavailable::Exited);
-        }
+        // `exited` is undefined while the process runs and is not used.
+        let _ = exited;
         // 100-nanosecond intervals.
         let cpu_ns = filetime(kernel)
             .saturating_add(filetime(user))
@@ -185,6 +194,11 @@ impl Handle {
                 ..Memory::default()
             }
         };
+        // Ended while being read: its figures are a dead process's, so it
+        // is reported ended rather than measured.
+        if self.ended()? {
+            return Err(Unavailable::Exited);
+        }
         Ok(ProcessUsage {
             pid: self.pid,
             parent: None,

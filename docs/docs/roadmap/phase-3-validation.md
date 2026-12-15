@@ -2589,6 +2589,8 @@ Other results of that run, all fixed in the next commit: the WebView and session
 
 Local results (Linux VM): `cargo test -p ide-profiling` 11 passed; `-p ide-core --test profiling` 9 passed; `--test profiling_real -- --ignored` 2 passed; contract, command, presentation and access fixture tests pass; clippy clean on Linux and `x86_64-pc-windows-gnu`.
 
+**CI.** Extended run with development builds [49486411838](https://github.com/rowan-smith/Sorite/actions/runs/49486411838) on `fbb615a`: passed (22 jobs passed, 1 skipped by design), including the real Node profiling step and all eight application builds (native and WebView for Linux x64, Windows x64, macOS x64 and Apple silicon), downloadable from the run. The owner confirmed the result on 2026-12-15. The run before it, 49474824042, failed on stale WebView lockfiles, the manifest schema and a Windows test-fixture race, all fixed in `fbb615a` (see [030 amendments](#030-amendments)).
+
 **Unified UI.** The core gives the native workbench the profiles, benchmark runs, commands, view id and refresh signal. Profiling sessions belong in the bottom dock and flame graphs and comparisons in editor-workspace tabs, built on the shared table, tree and notification components by the native frontend thread. Profile is a run-configuration type, not a fixed toolbar button.
 
 **Limitations.** One real profiler (Node); others refuse with a reason. Node writes no capture when stopped. No attach; memory, allocation, GC and contention profiles are P2. Profiles last for the session only.
