@@ -2746,3 +2746,44 @@ Local runs (Linux VM): `ide-http` 14 tests, the new core tests and the registry 
 - History is in memory for the session only.
 - Dependency documentation reads only a README beside the package's files; documentation sites need an explicit fetch, and fetched HTML is shown as text.
 - The native views are not built yet (native frontend thread).
+
+## 035 — Welcome, recent projects, context menus and desktop maturity {#035}
+
+**Result:** core done; checkpoint (stop for independent review). Recent projects shared by every window, a startup policy, new projects from file-only templates, clone into a picked folder, context menus and status bar actions from the command registry, and settings export and import without secrets. Design: [Welcome, projects and context menus](../architecture/welcome-and-projects.md); decision: [ADR 0090](../adr/0090-welcome-recent-projects-templates.md) (proposed).
+
+**Commits:** `462868c` recent projects, `3427c2c` startup policy, `ca12998` project templates, `f138b57` clone into a picked folder, `4040ec9` context menus, `cd0e9b6` settings export and import, `3bdba27` clickable status items, this close-out. Follow-ups found on the way: `acec968` (034: cancelling a stalled HTTP request returned only after 20 s on Windows, which does not wake a blocked read when the socket is shut down; `send` now returns at once and the leftover connection thread counts towards the four in flight), `7867e11` (033: an empty perf capture reports perf's own last line; the documentation CI job moved off `ubuntu-slim`, whose jobs stop at 15 minutes).
+
+### What was built
+
+- **Recent projects** (`ide_core::recent_projects`, subsystem `recent`): canonical ids, name, label, pin, languages, opened time, tabs; availability (available, missing, unusable); alias merge; bounded to 50 keeping pins; search; remove, clear (keeps pins), relocate (tabs move); lock-protected re-read/merge/write; versioned file, migration from `workbench.toml`, newer format read-only, damaged file set aside. Opening a folder or workspace file remembers it. `Invalidation::RecentProjects` (vocabulary 1.15).
+- **Startup**: setting `startup.mode` (schema, catalogue) and `Ide::startup_plan`.
+- **Templates**: contract `sorite.project.templates` 1.0 in `ide-language-api` (provider trait, registry, `check_name`, `check_scaffold`, `StaticTemplates`); built-ins in the generic, Rust, Python and JavaScript crates; core subsystem `scaffolds` with `project_templates`, `register_project_template_provider`, `create_project`.
+- **Clone**: `Ide::vcs_new_project_offers` and the picked-folder rule in planning and running VCS operations.
+- **Commands and menus**: 40 commands (clipboard, Explorer, tabs, projects, recent-project entries, settings export and import, status bar actions); `CommandMeta.group`, `MENU_GROUPS`, `MenuLocation::RecentProjectContext`, `CommandRegistry::context_menu`, `Ide::context_menu`; `recent.clear` native.
+- **Settings transfer**: `Ide::export_settings`, `export_settings_to` (new file only), `import_settings`.
+- **Status bar**: built-in items run commands when clicked; new items indent, encoding (shown only), line endings, activity, AI; `Ide::set_document_line_ending`.
+
+### Tests
+
+| Requirement | Evidence |
+|---|---|
+| Restart, missing, moved, pinned, dedup, clear | `recent_projects`: `opened_projects_survive_a_restart_newest_first_with_pins_and_labels`, `a_missing_project_is_reported_and_can_be_relocated_with_its_tabs`, `one_folder_reached_two_ways_is_one_entry` (`..`, trailing separator, symbolic link), `clearing_and_removing_change_only_the_list_and_keep_pins`, `the_list_is_bounded_and_keeps_pinned_entries` |
+| Two-window write conflict, migration | `two_windows_merge_their_changes` (stale view merged, a held lock refused politely, then released), `the_old_list_is_migrated_once_and_damage_or_newer_formats_are_handled` |
+| No services on welcome | `listing_on_the_welcome_page_starts_no_services`, `startup_follows_the_setting_and_an_explicit_folder_always_wins` (nothing spawned) |
+| Create authorisation | `project_templates`: bundled templates make a project, run nothing, leave no staging folder; existing folder, bad names, unknown templates refused; synthetic second registrant admitted; duplicate and newer contract refused; an escaping scaffold writes nothing; `ide-language-api` path rules for every platform |
+| Clone authorisation | `vcs_ops::a_project_is_cloned_into_a_picked_folder_with_nothing_open_and_nothing_else_runs_there` (not before picking; only folder-creating operations; `git.init` refused; an agent refused; existing folder refused; the clone opens and is remembered) |
+| Context action equivalence | `commands::context_menus_list_grouped_commands_with_the_palettes_availability_and_run_the_same_way` (every menu, grouped in order, the palette's availability, one dispatch path, a restricted folder's terminal unavailable and refused) |
+| Status bar | `commands::status_items_click_through_registered_commands_and_line_endings_change_on_save` |
+| Settings without secrets | `settings_transfer` (a URL with a password left out and listed; export written only to a new file; round trip into another profile; read-only, unknown and invalid keys skipped; bounded) |
+| Registries | commands, access-class, presentation, writers and `ide-fields` fixtures regenerated and reviewed |
+
+Local runs (Linux VM): every new test passes; `ide-core` commands, access, presentation, proposals, subsystems, vcs, vcs_ops, settings, foundations, contracts and extensions suites pass; `ide-extensions` and `ide-language-api` pass; clippy with `-D warnings` clean. Before 035, the full local run of `ide-core` (83 targets), `ide-http` and `ide-process` passed 727 tests with 0 failures (101 ignored are opt-in real-toolchain tests). CI results are recorded once the run finishes.
+
+**Unified UI.** The welcome page is the empty-workspace state of the editor workspace (with the mark and "Intelligence by design"); recent projects appear in the application menu and the project selector; context menus use the shared context-menu component and `Ide::context_menu`; status items use the presentation registry. The native frontend builds these; the WebView workbench is not extended (it skips the recent-projects menu location).
+
+**Not in this package (native frontend, or later):**
+
+- The native welcome page, project selector, recent-projects menu, context menus and status bar actions (native frontend thread; core API ready).
+- Terminal ANSI styles, selection and links, IME, screen reader, DPI and keyboard evidence are native frontend work and its PV verification protocols.
+- Window placement, panel sizes and rails stay in `workbench.toml` with last-writer-wins between windows.
+- Tool-based templates (`cargo new`, `dotnet new`) need a decision (they run code). Document encodings are shown, not converted.
