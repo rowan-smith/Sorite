@@ -645,3 +645,205 @@ fn a_typescript_file_is_profiled_without_compiling_and_opens_at_its_line() {
     assert_eq!(path, f.root.join("main.ts"));
     assert_eq!(line, Some(1));
 }
+
+// ---- Linux perf for Rust and C (033) ---------------------------------------------
+
+fn have_perf() -> bool {
+    let permitted = std::fs::read_to_string("/proc/sys/kernel/perf_event_paranoid")
+        .ok()
+        .and_then(|t| t.trim().parse::<i32>().ok())
+        .is_some_and(|l| l <= 2);
+    let ok = cfg!(target_os = "linux")
+        && permitted
+        && std::process::Command::new("perf")
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success());
+    if !ok {
+        assert!(
+            std::env::var_os("PROFILING_REAL_REQUIRED").is_none(),
+            "`perf` with kernel.perf_event_paranoid <= 2 is needed here"
+        );
+        eprintln!("`perf` not usable here; skipped");
+    }
+    ok
+}
+
+const HOT_CARGO: &str =
+    "[package]\nname = \"hot\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n";
+
+/// `hot::spin` takes nearly all the time.
+const HOT_RS: &str = "use std::time::{Duration, Instant};
+
+#[inline(never)]
+fn spin(n: u64) -> u64 {
+    let mut x = 0u64;
+    for i in 0..n {
+        x = (x.wrapping_mul(31) + i) % 1_000_003;
+    }
+    std::hint::black_box(x)
+}
+
+fn main() {
+    let ms: u64 = std::env::args().nth(1).and_then(|a| a.parse().ok()).unwrap_or(1000);
+    let end = Instant::now() + Duration::from_millis(ms);
+    let mut total = 0u64;
+    while Instant::now() < end {
+        total = total.wrapping_add(spin(200_000));
+    }
+    if std::env::args().nth(2).is_some() {
+        std::thread::sleep(Duration::from_secs(600));
+    }
+    println!(\"done {}\", total > 0);
+}
+";
+
+/// `spin` takes nearly all the time.
+const HOT_C: &str = "#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+
+__attribute__((noinline)) static unsigned long spin(unsigned long n) {
+    volatile unsigned long x = 0;
+    for (unsigned long i = 0; i < n; i++) { x = (x * 31 + i) % 1000003; }
+    return x;
+}
+
+static double now(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec + t.tv_nsec / 1e9;
+}
+
+int main(int argc, char **argv) {
+    double end = now() + atof(argv[1]) / 1000;
+    unsigned long total = 0;
+    while (now() < end) { total += spin(200000); }
+    printf(\"done %d\\n\", total > 0);
+    return 0;
+}
+";
+
+const HOT_CMAKE: &str =
+    "cmake_minimum_required(VERSION 3.16)\nproject(hot C)\nadd_executable(hot hot.c)\n";
+
+fn build(root: &std::path::Path, program: &str, args: &[&str]) {
+    // The project's own target folder, whatever the test run uses.
+    let out = std::process::Command::new(program)
+        .args(args)
+        .current_dir(root)
+        .env_remove("CARGO_TARGET_DIR")
+        .env_remove("CARGO_BUILD_TARGET_DIR")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{program}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// Profile `busy`, and check `name` holds most samples and opens in
+/// `file` within `lines`.
+fn check_native(
+    ide: &mut Ide,
+    f: &Fixture,
+    name: &str,
+    file: &str,
+    lines: std::ops::RangeInclusive<u32>,
+) {
+    let id = ide.profile_run_configuration("busy").unwrap();
+    let folder = capture_folder(ide, id);
+    wait(ide, "the profile", 180, |ide| state(ide, id).is_finished());
+    assert_eq!(
+        state(ide, id),
+        ProfileState::Ready,
+        "{:?}",
+        ide.performance_profiles()
+    );
+    let entry = ide.performance_profiles().pop().unwrap();
+    assert_eq!(entry.profiler, "perf");
+    let profile = ide.performance_profile(id).unwrap();
+    let top = profile.hotspots(usize::MAX);
+    let hot: Vec<_> = top
+        .iter()
+        .filter(|h| profile.frame(h.frame).name == name)
+        .collect();
+    assert!(!hot.is_empty(), "{name} is not in {top:?}");
+    // Several lines of the function are separate frames; its own samples
+    // (the deepest frame of its name in each stack) dominate.
+    let total: u64 = hot.iter().map(|h| h.total_weight).max().unwrap();
+    assert!(total * 2 > profile.total(), "{top:?}");
+    let busiest = hot.iter().max_by_key(|h| h.self_weight).unwrap();
+    let (path, line) = ide.profile_frame_location(id, busiest.frame).unwrap();
+    assert_eq!(path, f.root.join(file));
+    assert!(line.is_some_and(|l| lines.contains(&l)), "{line:?}");
+    ide.delete_profile(id).unwrap();
+    assert!(!folder.exists());
+}
+
+#[test]
+#[ignore = "needs Linux perf and Cargo; run with --ignored"]
+fn a_rust_binary_is_sampled_by_perf_and_its_hot_function_opens_at_its_line() {
+    if !have_perf() {
+        return;
+    }
+    let (f, mut ide) = open_project(
+        &[("Cargo.toml", HOT_CARGO), ("src/main.rs", HOT_RS)],
+        "rust",
+        "hot",
+        &["1000"],
+    );
+    let why = ide.profile_run_configuration("busy").unwrap_err();
+    assert!(why.contains("has not been built"), "{why}");
+    build(&f.root, env!("CARGO"), &["build", "--quiet", "--offline"]);
+    check_native(&mut ide, &f, "hot::spin", "src/main.rs", 4..=9);
+}
+
+#[test]
+#[ignore = "needs Linux perf, CMake and a C compiler; run with --ignored"]
+fn a_c_program_is_sampled_by_perf_and_its_hot_function_opens_at_its_line() {
+    if !have_perf() {
+        return;
+    }
+    let (f, mut ide) = open_project(
+        &[("CMakeLists.txt", HOT_CMAKE), ("hot.c", HOT_C)],
+        "c",
+        "hot",
+        &["1000"],
+    );
+    build(
+        &f.root,
+        "cmake",
+        &["-S", ".", "-B", "build", "-DCMAKE_BUILD_TYPE=Debug"],
+    );
+    build(&f.root, "cmake", &["--build", "build"]);
+    check_native(&mut ide, &f, "spin", "hot.c", 5..=8);
+}
+
+#[test]
+#[ignore = "needs Linux perf and Cargo; run with --ignored"]
+fn a_cancelled_perf_recording_leaves_nothing() {
+    if !have_perf() {
+        return;
+    }
+    let (f, mut ide) = open_project(
+        &[("Cargo.toml", HOT_CARGO), ("src/main.rs", HOT_RS)],
+        "rust",
+        "hot",
+        &["100", "wait"],
+    );
+    build(&f.root, env!("CARGO"), &["build", "--quiet", "--offline"]);
+    let id = ide.profile_run_configuration("busy").unwrap();
+    let folder = capture_folder(&ide, id);
+    std::thread::sleep(Duration::from_millis(1000));
+    ide.cancel_profile(id).unwrap();
+    assert_eq!(state(&ide, id), ProfileState::Cancelled);
+    assert!(!folder.exists());
+    let ProfileSource::Run { run, .. } = ide.performance_profiles().pop().unwrap().source else {
+        unreachable!()
+    };
+    wait(&mut ide, "the cancelled run", 30, |ide| {
+        ide.task_run(run).is_none_or(|r| !r.state.is_active())
+    });
+}

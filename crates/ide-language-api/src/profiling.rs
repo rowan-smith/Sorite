@@ -42,6 +42,9 @@ pub enum CaptureFormat {
     /// Java Flight Recorder execution samples as `jfr print --json`
     /// writes them (contract 3.9).
     JfrJson,
+    /// Linux `perf` samples as `perf script -F comm,tid,ip,sym,srcline`
+    /// prints them (contract 3.10).
+    PerfScript,
 }
 
 /// Most environment variables a plan sets.
@@ -109,4 +112,77 @@ pub struct FrameQuery {
 pub struct FrameSource {
     pub path: PathBuf,
     pub line: Option<u32>,
+}
+
+/// The capture `perf record` writes inside the host's folder.
+pub const PERF_CAPTURE: &str = "perf.data";
+/// Largest `perf.data` written (perf stops recording there).
+pub const PERF_MAX_SIZE: &str = "256M";
+
+/// How to profile a native program (Rust, C, C++) with Linux `perf`
+/// (contract 3.10): sampled at 499 Hz with DWARF unwinding (stacks are
+/// whole without frame pointers), then printed with source lines by
+/// `perf script`. Shared by the native language providers; it only
+/// describes the command and runs nothing.
+///
+/// Refused with the reason on other platforms, and when the kernel does
+/// not let a program profile its own children
+/// (`kernel.perf_event_paranoid` above 2): Sorite never changes that
+/// setting or asks for more privilege.
+pub fn perf_plan(
+    program: &std::path::Path,
+    args: &[String],
+    folder: &std::path::Path,
+) -> Result<ProfilePlan, String> {
+    if !cfg!(target_os = "linux") {
+        return Err(
+            "native CPU profiling uses Linux perf; it is not available on this platform yet".into(),
+        );
+    }
+    if let Some(level) = std::fs::read_to_string("/proc/sys/kernel/perf_event_paranoid")
+        .ok()
+        .and_then(|t| t.trim().parse::<i32>().ok())
+        .filter(|&l| l > 2)
+    {
+        return Err(format!(
+            "this system does not let programs profile what they start (kernel.perf_event_paranoid is {level}; perf needs 2 or lower). Sorite does not change it; an administrator can, with `sysctl kernel.perf_event_paranoid=2`"
+        ));
+    }
+    let capture = folder.join(PERF_CAPTURE);
+    let mut plan_args = vec![
+        "record".to_owned(),
+        "--freq".into(),
+        "499".into(),
+        "--call-graph".into(),
+        "dwarf,16384".into(),
+        "--max-size".into(),
+        PERF_MAX_SIZE.into(),
+        "--output".into(),
+        capture.display().to_string(),
+        "--".into(),
+        program.display().to_string(),
+    ];
+    plan_args.extend(args.iter().cloned());
+    Ok(ProfilePlan {
+        profiler: "perf".into(),
+        program: "perf".into(),
+        args: plan_args,
+        env: Vec::new(),
+        capture,
+        format: CaptureFormat::PerfScript,
+        capture_on_stop: false,
+        requires: "Linux perf on the PATH (the linux-tools package for the running kernel)".into(),
+        convert: Some(ProfileConversion {
+            program: "perf".into(),
+            args: vec![
+                "script".into(),
+                "--input".into(),
+                CAPTURE_PLACEHOLDER.into(),
+                "--fields".into(),
+                "comm,tid,ip,sym,srcline".into(),
+                "--full-source-path".into(),
+            ],
+            requires: "Linux perf on the PATH".into(),
+        }),
+    })
 }
