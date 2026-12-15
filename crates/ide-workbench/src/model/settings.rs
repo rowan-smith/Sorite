@@ -324,6 +324,25 @@ pub fn catalogued(ide: &Ide) -> impl Iterator<Item = &'static SettingDescriptor>
         .filter(|d| !d.secret && !OWN_FIELDS.contains(&d.key.as_str()))
 }
 
+/// "1,200 of 50,000 tokens" or "1,200 tokens (no limit)".
+pub fn spend_text(spent: u64, limit: Option<u64>) -> String {
+    fn grouped(n: u64) -> String {
+        let digits = n.to_string();
+        let mut out = String::new();
+        for (i, c) in digits.chars().enumerate() {
+            if i > 0 && (digits.len() - i).is_multiple_of(3) {
+                out.push(',');
+            }
+            out.push(c);
+        }
+        out
+    }
+    match limit {
+        Some(limit) => format!("{} of {} tokens", grouped(spent), grouped(limit)),
+        None => format!("{} tokens (no limit)", grouped(spent)),
+    }
+}
+
 fn json_text(v: &Json) -> String {
     match v {
         Json::String(s) => s.clone(),
@@ -684,6 +703,26 @@ impl Settings {
                 scoped: false,
             },
         ];
+        // What this session has spent against the budget above it (the
+        // core enforces the limit; this only shows it).
+        if let Some(budget) = ide.ai().token_budget() {
+            out.push(Field {
+                id: "ai.session_spend",
+                category: Category::Ai,
+                title: "AI tokens spent this session",
+                description: "Counted by the AI service for every request of this session. Requests past the session limit are refused.".into(),
+                value: Value::ReadOnly {
+                    text: spend_text(budget.spent, budget.limit),
+                    reason: "Counted by Sorite; it cannot be edited.",
+                    command: None,
+                },
+                origin: "This session".into(),
+                changed: false,
+                live: false,
+                restart: false,
+                scoped: false,
+            });
+        }
         for d in catalogued(ide) {
             let key = d.key.as_str();
             let Some(v) = self.values.get(key) else {
@@ -1239,6 +1278,29 @@ mod tests {
         let s = Settings::open_at(&ide, Category::Appearance, "theme");
         assert_eq!(s.page(&ide).len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_ai_page_shows_the_catalogued_budgets_and_the_session_spend() {
+        let (ide, _dir) = ide("budgets");
+        let s = Settings::open(&ide, Some(Category::Ai));
+        let page = s.page(&ide);
+        for key in [
+            "ai.budgets.context_tokens",
+            "ai.budgets.agent_tool_calls",
+            "ai.budgets.session_tokens",
+        ] {
+            let f = page
+                .iter()
+                .find(|f| f.id == key)
+                .unwrap_or_else(|| panic!("{key}"));
+            assert!(
+                matches!(f.value, Value::Number { integer: true, .. }),
+                "{key}"
+            );
+        }
+        assert_eq!(spend_text(1200, Some(50_000)), "1,200 of 50,000 tokens");
+        assert_eq!(spend_text(7, None), "7 tokens (no limit)");
     }
 
     #[test]
