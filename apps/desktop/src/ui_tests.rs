@@ -3504,6 +3504,9 @@ mod dependencies;
 #[path = "profiler_tests.rs"]
 mod profiler;
 
+#[path = "http_tests.rs"]
+mod http;
+
 #[path = "dialogs_tests.rs"]
 mod dialogs;
 
@@ -3534,6 +3537,7 @@ fn views_reach_files_only_through_the_core() {
         "test_explorer_tests.rs",
         "dependencies_tests.rs",
         "profiler_tests.rs",
+        "http_tests.rs",
         "dialogs_tests.rs",
         "ui_kit.rs",
     ];

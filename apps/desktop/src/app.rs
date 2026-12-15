@@ -230,6 +230,11 @@ pub struct AxiomApp {
     tests: ide_workbench::model::tests_view::TestsView,
     dependencies: ide_workbench::model::dependencies_view::DependenciesView,
     profiler: ide_workbench::model::profiler::ProfilerView,
+    /// HTTP Requests and Documentation tool windows (Phase 3 034).
+    http: ide_workbench::model::http_requests::HttpRequestsView,
+    documentation: ide_workbench::model::documentation_view::DocumentationView,
+    /// Focus the Documentation window's address field next frame.
+    documentation_focus_address: bool,
     /// Dialogs raised by events while another was open (NF-024).
     waiting: ide_workbench::model::dialogs::Waiting<Dialog>,
     /// The Structure tool window (NF-014).
@@ -360,6 +365,9 @@ impl AxiomApp {
             tests: Default::default(),
             dependencies: Default::default(),
             profiler: Default::default(),
+            http: Default::default(),
+            documentation: Default::default(),
+            documentation_focus_address: false,
             waiting: Default::default(),
             structure: ide_workbench::model::structure::Structure::new(),
             toasts: Vec::new(),
@@ -896,6 +904,9 @@ impl AxiomApp {
         }
         if self.run_shell_command(id) {
             ctx.request_repaint();
+            return;
+        }
+        if self.run_http_command(id, ctx) || self.run_documentation_command(id, ctx) {
             return;
         }
         match id {
@@ -1489,6 +1500,14 @@ impl AxiomApp {
             self.profiler.stale();
         }
         self.follow_profiler();
+        if fx.kinds.contains("httpClient") {
+            self.http.stale();
+        }
+        self.follow_http();
+        if fx.kinds.contains("documentation") {
+            self.documentation.stale();
+        }
+        self.follow_documentation(ctx);
         if fx.projects {
             self.explorer.projects_changed();
         }
@@ -2263,8 +2282,8 @@ impl AxiomApp {
                     self.history_pane(&mut pane_ui, id, pane);
                     continue;
                 }
-                TabKey::Preview(doc) => {
-                    self.preview_pane(&mut pane_ui, doc, pane);
+                key @ (TabKey::Preview(_) | TabKey::Documentation(_)) => {
+                    self.preview_pane(&mut pane_ui, key, pane);
                     continue;
                 }
             };
@@ -3819,6 +3838,10 @@ mod perf_workloads;
 
 #[path = "dependencies_ui.rs"]
 mod dependencies_ui;
+#[path = "documentation_ui.rs"]
+mod documentation_ui;
+#[path = "http_ui.rs"]
+mod http_ui;
 #[path = "profiler_ui.rs"]
 mod profiler_ui;
 #[path = "resources_ui.rs"]

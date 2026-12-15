@@ -2412,6 +2412,7 @@ dependencies = [
  "ide-core",
  "ide-coverage",
  "ide-editor-view",
+ "ide-http",
  "ide-preview-channel",
  "ide-profiling",
  "ide-terminal",

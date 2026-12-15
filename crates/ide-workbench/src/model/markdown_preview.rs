@@ -165,8 +165,11 @@ pub enum Action {
     MoveCaret(u64),
     /// Ask the core to open this link (a file inside the workspace).
     OpenLink(String),
-    /// Tell the person something (a web link, a missing heading).
+    /// Tell the person something (a missing heading).
     Note(String),
+    /// A web link was chosen: never opened from the page. The Markdown
+    /// preview names it; a documentation page offers to fetch it.
+    WebLink(String),
     /// Give the keyboard focus back to the workbench.
     ReturnFocus,
 }
@@ -312,12 +315,7 @@ impl Preview {
                     }),
                 ),
                 LinkTarget::File(dest) => (Some(Action::OpenLink(dest)), None),
-                LinkTarget::External(dest) => (
-                    Some(Action::Note(format!(
-                        "Web links are not opened from the preview: {dest}"
-                    ))),
-                    None,
-                ),
+                LinkTarget::External(dest) => (Some(Action::WebLink(dest)), None),
             },
             FromHost::NoAnchor { id } => (Some(Action::Note(format!("No heading #{id}"))), None),
             FromHost::FocusReturn => (Some(Action::ReturnFocus), None),
@@ -550,9 +548,7 @@ mod tests {
                 dest: "https://x.y".into()
             })
             .0,
-            Some(Action::Note(
-                "Web links are not opened from the preview: https://x.y".into()
-            ))
+            Some(Action::WebLink("https://x.y".into()))
         );
         assert_eq!(
             p.message(&FromHost::NoAnchor { id: "zzz".into() }).0,

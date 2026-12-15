@@ -17,6 +17,7 @@ use eframe::egui;
 use ide_core::documents::DocumentId;
 use ide_core::text::Selection;
 use ide_preview_channel::ToHost;
+use ide_workbench::model::documentation_view as model_doc;
 use ide_workbench::model::markdown_preview::{self as model, Action, Preview, Stage};
 use ide_workbench::model::shell::TabKey;
 
@@ -43,7 +44,7 @@ pub(crate) struct Tab {
 }
 
 impl Tab {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             model: Preview::new(),
             host: None,
@@ -54,7 +55,7 @@ impl Tab {
         }
     }
 
-    fn end(&mut self) {
+    pub(crate) fn end(&mut self) {
         if let Some(host) = self.host.take() {
             host.end();
         }
@@ -66,7 +67,8 @@ impl Tab {
 /// Every preview of the window, and what they share.
 #[derive(Default)]
 pub(crate) struct Previews {
-    pub(crate) tabs: HashMap<DocumentId, Tab>,
+    /// By tab: Markdown previews and documentation pages.
+    pub(crate) tabs: HashMap<TabKey, Tab>,
     supervisor: ide_process::Supervisor,
     /// The host program and its arguments (tests use a fake host).
     pub(crate) program: Option<(PathBuf, Vec<String>)>,
@@ -142,7 +144,7 @@ impl AxiomApp {
         } else if !groups.split(key) {
             self.shell.open(key);
         }
-        self.previews.tabs.entry(doc).or_insert_with(Tab::new);
+        self.previews.tabs.entry(key).or_insert_with(Tab::new);
         // The editor keeps the keyboard; the preview follows its caret.
         self.shell.groups.focus_group(from);
         self.shell
@@ -165,7 +167,7 @@ impl AxiomApp {
 
     pub(super) fn close_preview_tab(&mut self, group: usize, doc: DocumentId) {
         let still_open = self.shell.close_tab(group, TabKey::Preview(doc), None);
-        if !still_open && let Some(mut tab) = self.previews.tabs.remove(&doc) {
+        if !still_open && let Some(mut tab) = self.previews.tabs.remove(&TabKey::Preview(doc)) {
             tab.end();
         }
     }
@@ -177,18 +179,21 @@ impl AxiomApp {
         self.dialog.is_some() || egui::Popup::is_any_open(ctx) || self.shell.palette.is_some()
     }
 
-    /// The preview tab of `doc` in `pane`.
-    pub(super) fn preview_pane(&mut self, ui: &mut egui::Ui, doc: DocumentId, pane: usize) {
+    /// The preview tab `key` (a Markdown preview or a documentation page)
+    /// in `pane`.
+    pub(super) fn preview_pane(&mut self, ui: &mut egui::Ui, key: TabKey, pane: usize) {
         let t = crate::style::tokens(ui.ctx());
         let c = crate::style::colors(ui.ctx());
         let covered = self.preview_covered(ui.ctx());
-        let tab = self.previews.tabs.entry(doc).or_insert_with(Tab::new);
+        let tab = self.previews.tabs.entry(key).or_insert_with(Tab::new);
         tab.drawn = true;
         let mut reload = false;
-        let title = self
-            .preview_tab_info(doc)
-            .map(|(_, hover)| hover)
-            .unwrap_or_default();
+        let title = match key {
+            TabKey::Preview(doc) => self.preview_tab_info(doc).map(|(_, hover)| hover),
+            TabKey::Documentation(n) => self.documentation.tab(n).map(|t| t.title.clone()),
+            _ => None,
+        }
+        .unwrap_or_default();
 
         // The frame's header: what is previewed, and Reload.
         let header = egui::Frame::new()
@@ -211,12 +216,21 @@ impl AxiomApp {
                 });
             });
         let _ = header;
-        let tab = self.previews.tabs.get_mut(&doc).expect("inserted above");
+        let tab = self.previews.tabs.get_mut(&key).expect("inserted above");
         if reload {
             tab.end();
             tab.model.reload();
         }
-        if let Some(status) = tab.model.status() {
+        let status = match (key, &tab.model.stage) {
+            (TabKey::Documentation(n), Stage::NoDocument) => {
+                match self.documentation.shown(&self.ide, n) {
+                    model_doc::Shown::Waiting(why) | model_doc::Shown::Failed(why) => Some(why),
+                    model_doc::Shown::Page(..) => None,
+                }
+            }
+            _ => tab.model.status(),
+        };
+        if let Some(status) = status {
             egui::Frame::new()
                 .inner_margin(egui::Margin::symmetric(
                     t.spacing.m as i8,
@@ -241,7 +255,7 @@ impl AxiomApp {
         let wants_focus = response.gained_focus();
 
         // Start the host on first show (never before, never kept warm).
-        let tab = self.previews.tabs.get_mut(&doc).expect("inserted above");
+        let tab = self.previews.tabs.get_mut(&key).expect("inserted above");
         if tab.host.is_none() && tab.model.stage == Stage::Starting {
             match self
                 .previews
@@ -279,8 +293,35 @@ impl AxiomApp {
         // Pages: when the document changed (after a short pause) or the
         // theme did.
         let toasts = self.previews.toasts;
-        let tab = self.previews.tabs.get_mut(&doc).expect("inserted above");
+        let tab = self.previews.tabs.get_mut(&key).expect("inserted above");
         let theme = model::theme(&t);
+        let doc = match key {
+            TabKey::Preview(doc) => doc,
+            TabKey::Documentation(n) => {
+                // A documentation page: sent when it (or the theme)
+                // changed; nothing to follow.
+                let revision = self.documentation.revision(&self.ide, n);
+                if tab.model.accepting() && tab.model.wants(revision, &theme) {
+                    match self.documentation.shown(&self.ide, n) {
+                        model_doc::Shown::Page(revision, page) => {
+                            if let Some(page) =
+                                tab.model
+                                    .page(revision, &page.html, page.truncated, &theme, None)
+                                && let Some(host) = &tab.host
+                            {
+                                host.send(page);
+                            }
+                        }
+                        model_doc::Shown::Waiting(_) | model_doc::Shown::Failed(_) => {
+                            tab.model.no_document();
+                        }
+                    }
+                }
+                self.place_preview(ui, key, body, covered, wants_focus, &response, toasts);
+                return;
+            }
+            _ => return,
+        };
         let caret = self.ide.document(doc).map(|d| d.selection.head as u64);
         match self.ide.document(doc).map(|d| d.revision().0) {
             None => tab.model.no_document(),
@@ -324,9 +365,25 @@ impl AxiomApp {
             host.send(reveal);
         }
 
-        // Place and show the host's window over the body, or hide it.
-        // Native windows cover whatever egui draws: the window stops
-        // above transient notifications.
+        self.place_preview(ui, key, body, covered, wants_focus, &response, toasts);
+    }
+
+    /// Place and show the host's window of tab `key` over the body, or
+    /// hide it. Native windows cover whatever egui draws: the window
+    /// stops above transient notifications.
+    #[allow(clippy::too_many_arguments)]
+    fn place_preview(
+        &mut self,
+        ui: &mut egui::Ui,
+        key: TabKey,
+        body: egui::Rect,
+        covered: bool,
+        wants_focus: bool,
+        response: &egui::Response,
+        toasts: Option<egui::Rect>,
+    ) {
+        let t = crate::style::tokens(ui.ctx());
+        let tab = self.previews.tabs.get_mut(&key).expect("inserted above");
         let mut body = body;
         if let Some(toasts) = toasts
             && toasts.intersects(body)
@@ -384,7 +441,7 @@ impl AxiomApp {
     /// [`Self::previews_after_frame`] hides what was not drawn.
     pub(super) fn follow_previews(&mut self, ctx: &egui::Context) {
         let mut actions = Vec::new();
-        for (doc, tab) in &mut self.previews.tabs {
+        for (key, tab) in &mut self.previews.tabs {
             tab.drawn = false;
             let events = tab
                 .host
@@ -400,7 +457,7 @@ impl AxiomApp {
                             host.send(reply);
                         }
                         if let Some(action) = action {
-                            actions.push((*doc, action));
+                            actions.push((*key, action));
                         }
                     }
                     HostEvent::Ended(why) if why == HIDDEN_END => {
@@ -416,8 +473,12 @@ impl AxiomApp {
                 }
             }
         }
-        for (doc, action) in actions {
-            self.preview_action(ctx, doc, action);
+        for (key, action) in actions {
+            match key {
+                TabKey::Preview(doc) => self.preview_action(ctx, doc, action),
+                TabKey::Documentation(n) => self.documentation_action(ctx, n, action),
+                _ => {}
+            }
         }
     }
 
@@ -467,6 +528,9 @@ impl AxiomApp {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             }
             Action::Note(text) => self.notify(Notice::Info(text)),
+            Action::WebLink(dest) => self.notify(Notice::Info(format!(
+                "Web links are not opened from the preview: {dest}"
+            ))),
             Action::ReturnFocus => {
                 focus_editor(self);
                 ctx.send_viewport_cmd(egui::ViewportCommand::Focus);

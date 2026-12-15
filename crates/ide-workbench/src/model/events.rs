@@ -43,6 +43,8 @@ pub fn views_for(invalidation: &Invalidation) -> &'static [&'static str] {
         Invalidation::Tests | Invalidation::Coverage => &["tests"],
         Invalidation::Dependencies => &["dependencies"],
         Invalidation::Profiling => &["profiler"],
+        Invalidation::HttpClient => &["http"],
+        Invalidation::Documentation => &["documentation"],
         Invalidation::Notifications => &["notifications"],
         Invalidation::Extensions | Invalidation::ExtensionSettings { .. } => &["extensions"],
         Invalidation::Output { .. }
@@ -248,6 +250,8 @@ mod tests {
             Invalidation::Coverage,
             Invalidation::Dependencies,
             Invalidation::Profiling,
+            Invalidation::HttpClient,
+            Invalidation::Documentation,
             Invalidation::Notifications,
             Invalidation::Extensions,
             Invalidation::Output {

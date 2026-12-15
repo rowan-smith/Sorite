@@ -163,6 +163,8 @@ pub const VIEWS: &[ViewDef] = &[
     view("preview", "Markdown Preview", Dock::Right, false),
     view("resources", "Resources", Dock::Right, false),
     view("dependencies", "Dependencies", Dock::Right, false),
+    view("http", "HTTP Requests", Dock::Right, false),
+    view("documentation", "Documentation", Dock::Right, false),
     view("problems", "Problems", Dock::Bottom, true),
     view("debug", "Debug", Dock::Bottom, true),
     view("tasks", "Run", Dock::Bottom, true),
@@ -585,7 +587,9 @@ mod tests {
                 "outline",
                 "preview",
                 "resources",
-                "dependencies"
+                "dependencies",
+                "http",
+                "documentation"
             ]
         );
         assert_eq!(

@@ -370,27 +370,41 @@ pub enum TabKey {
     History(u64),
     /// The Markdown preview of a document (NF-021).
     Preview(DocumentId),
+    /// A documentation page (Phase 3 034; the window's tab key).
+    Documentation(u64),
 }
 
 impl TabKey {
     pub fn document(self) -> Option<DocumentId> {
         match self {
             Self::Document(doc) => Some(doc),
-            Self::Artifact(_) | Self::Comparison(_) | Self::History(_) | Self::Preview(_) => None,
+            Self::Artifact(_)
+            | Self::Comparison(_)
+            | Self::History(_)
+            | Self::Preview(_)
+            | Self::Documentation(_) => None,
         }
     }
 
     pub fn artifact(self) -> Option<ArtifactId> {
         match self {
             Self::Artifact(id) => Some(id),
-            Self::Document(_) | Self::Comparison(_) | Self::History(_) | Self::Preview(_) => None,
+            Self::Document(_)
+            | Self::Comparison(_)
+            | Self::History(_)
+            | Self::Preview(_)
+            | Self::Documentation(_) => None,
         }
     }
 
     pub fn comparison(self) -> Option<u64> {
         match self {
             Self::Comparison(id) => Some(id),
-            Self::Document(_) | Self::Artifact(_) | Self::History(_) | Self::Preview(_) => None,
+            Self::Document(_)
+            | Self::Artifact(_)
+            | Self::History(_)
+            | Self::Preview(_)
+            | Self::Documentation(_) => None,
         }
     }
 }

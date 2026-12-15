@@ -55,6 +55,8 @@ pub(super) const NATIVE_VIEWS: &[&str] = &[
     "tests",
     "dependencies",
     "profiler",
+    "http",
+    "documentation",
 ];
 
 /// A tab being dragged: its group and document.
@@ -589,6 +591,8 @@ impl AxiomApp {
             "tests" => self.tests_view(ui),
             "dependencies" => self.dependencies_view(ui),
             "profiler" => self.profiler_view(ui),
+            "http" => self.http_view(ui),
+            "documentation" => self.documentation_view(ui),
             "outline" => self.structure_view(ui),
             "extensions" => self.extensions_view(ui),
             "vcs" => self.vcs_view(ui),
@@ -1436,6 +1440,15 @@ impl AxiomApp {
                 let (name, hover) = self.preview_tab_info(doc)?;
                 Some((name, FileIcon::file(), false, hover))
             }
+            TabKey::Documentation(n) => {
+                let title = self.documentation.tab(n)?.title.clone();
+                Some((
+                    title.clone(),
+                    FileIcon::file(),
+                    false,
+                    format!("Documentation: {title}"),
+                ))
+            }
         }
     }
 
@@ -1468,6 +1481,9 @@ impl AxiomApp {
             TabAction::Close(group, TabKey::Comparison(id)) => self.close_comparison_tab(group, id),
             TabAction::Close(group, TabKey::History(id)) => self.close_history_tab(group, id),
             TabAction::Close(group, TabKey::Preview(doc)) => self.close_preview_tab(group, doc),
+            TabAction::Close(group, TabKey::Documentation(n)) => {
+                self.close_documentation_tab(group, n);
+            }
             TabAction::Pin(group, doc, pinned) => self.shell.groups.pin(group, &doc, pinned),
             TabAction::CompareWithSaved(doc) => self.open_compare(doc),
             TabAction::Command(id, key) => {

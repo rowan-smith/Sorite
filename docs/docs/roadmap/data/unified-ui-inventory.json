@@ -1346,60 +1346,60 @@
    "note": ""
   },
   "http.sendRequest": {
-   "native": "partial",
-   "native_entry": "palette",
-   "place": "Right dock: HTTP Requests tool window; Send lens on each request line of a .http file",
-   "package": "Phase 3 034 (native view to follow)",
-   "note": "Phase 3 034 core command, reached from Search Everywhere; the native HTTP Requests tool window is not built yet"
+   "native": "working",
+   "native_entry": "HTTP Requests Send button per request; palette at the caret",
+   "place": "Right dock: HTTP Requests tool window",
+   "package": "Phase 3 034 / NF-027",
+   "note": "No Send lens inside the .http editor yet: the native editor's lenses come only from language servers"
   },
   "http.cancelRequests": {
-   "native": "partial",
-   "native_entry": "palette",
-   "place": "Right dock: HTTP Requests tool window; Send lens on each request line of a .http file",
-   "package": "Phase 3 034 (native view to follow)",
-   "note": "Phase 3 034 core command, reached from Search Everywhere; the native HTTP Requests tool window is not built yet"
+   "native": "working",
+   "native_entry": "Cancel beside a request being sent; palette",
+   "place": "Right dock: HTTP Requests tool window",
+   "package": "Phase 3 034 / NF-027",
+   "note": ""
   },
   "http.clearHistory": {
-   "native": "partial",
-   "native_entry": "palette",
-   "place": "Right dock: HTTP Requests tool window; Send lens on each request line of a .http file",
-   "package": "Phase 3 034 (native view to follow)",
-   "note": "Phase 3 034 core command, reached from Search Everywhere; the native HTTP Requests tool window is not built yet"
+   "native": "working",
+   "native_entry": "History Clear button; palette",
+   "place": "Right dock: HTTP Requests tool window",
+   "package": "Phase 3 034 / NF-027",
+   "note": ""
   },
   "http.selectEnvironment": {
-   "native": "missing",
-   "native_entry": "none",
-   "place": "Right dock: HTTP Requests tool window; Send lens on each request line of a .http file",
-   "package": "Phase 3 034 (native view to follow)",
-   "note": "Phase 3 034 frontend command; the native HTTP Requests tool window is not built yet"
+   "native": "working",
+   "native_entry": "Environment list at the top of HTTP Requests (the command shows the window)",
+   "place": "Right dock: HTTP Requests tool window",
+   "package": "Phase 3 034 / NF-027",
+   "note": "Secret values are never listed; their count shows on hover"
   },
   "http.copyAsCurl": {
-   "native": "missing",
-   "native_entry": "none",
-   "place": "Right dock: HTTP Requests tool window; Send lens on each request line of a .http file",
-   "package": "Phase 3 034 (native view to follow)",
-   "note": "Phase 3 034 frontend command; the native HTTP Requests tool window is not built yet"
+   "native": "working",
+   "native_entry": "curl button per request; palette at the caret",
+   "place": "Right dock: HTTP Requests tool window",
+   "package": "Phase 3 034 / NF-027",
+   "note": "Secrets masked by the core"
   },
   "http.exportExchange": {
-   "native": "missing",
-   "native_entry": "none",
-   "place": "Right dock: HTTP Requests tool window; Send lens on each request line of a .http file",
-   "package": "Phase 3 034 (native view to follow)",
-   "note": "Phase 3 034 frontend command; the native HTTP Requests tool window is not built yet"
+   "native": "working",
+   "native_entry": "Export… beside the shown exchange; palette (shown or newest exchange)",
+   "place": "Right dock: HTTP Requests tool window",
+   "package": "Phase 3 034 / NF-027",
+   "note": "Never replaces an existing file (core)"
   },
   "documentation.showSymbol": {
-   "native": "missing",
-   "native_entry": "none",
-   "place": "Right dock: Documentation tool window",
-   "package": "Phase 3 034 (native view to follow)",
-   "note": "Phase 3 034 frontend command; the native Documentation tool window is not built yet"
+   "native": "working",
+   "native_entry": "Show for Symbol in Documentation; palette at the caret",
+   "place": "Right dock: Documentation tool window; page tabs",
+   "package": "Phase 3 034 / NF-027",
+   "note": "Waits up to 10 s for the language server's hover, then says none came"
   },
   "documentation.fetchPage": {
-   "native": "missing",
-   "native_entry": "none",
-   "place": "Right dock: Documentation tool window",
-   "package": "Phase 3 034 (native view to follow)",
-   "note": "Phase 3 034 frontend command; the native Documentation tool window is not built yet"
+   "native": "working",
+   "native_entry": "Address field and Fetch in Documentation (the command focuses it)",
+   "place": "Right dock: Documentation tool window; page tabs",
+   "package": "Phase 3 034 / NF-027",
+   "note": "HTTPS only, fetched only on Fetch; web links on pages are offered, never followed"
   },
   "app.newWindow": {
    "native": "missing",
@@ -1782,18 +1782,18 @@
    "note": "profiler_ui.rs on model::profiler (list, hotspots, flame, compare, benchmarks)"
   },
   "http": {
-   "native": "missing",
-   "native_entry": "none",
-   "place": "Right dock: HTTP Requests tool window; Send lens on each request line of a .http file",
-   "package": "Phase 3 034 (native view to follow)",
-   "note": "core view registered by Phase 3 034"
+   "native": "working",
+   "native_entry": "Right dock tool window",
+   "place": "Right dock: HTTP Requests tool window",
+   "package": "Phase 3 034 / NF-027",
+   "note": "http_ui.rs on model::http_requests (requests, environment, preview, history, response)"
   },
   "documentation": {
-   "native": "missing",
-   "native_entry": "none",
-   "place": "Right dock: Documentation tool window",
-   "package": "Phase 3 034 (native view to follow)",
-   "note": "core view registered by Phase 3 034"
+   "native": "working",
+   "native_entry": "Right dock tool window; pages in preview tabs",
+   "place": "Right dock: Documentation tool window; page tabs",
+   "package": "Phase 3 034 / NF-027",
+   "note": "documentation_ui.rs on model::documentation_view; pages shown by the isolated preview host"
   }
  },
  "components": {

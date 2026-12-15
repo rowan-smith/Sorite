@@ -95,7 +95,10 @@ fn command(h: &mut Harness<'static, AxiomApp>, id: &str) {
 }
 
 fn stage(app: &AxiomApp, doc: ide_core::documents::DocumentId) -> Option<Stage> {
-    app.previews.tabs.get(&doc).map(|t| t.model.stage.clone())
+    app.previews
+        .tabs
+        .get(&TabKey::Preview(doc))
+        .map(|t| t.model.stage.clone())
 }
 
 fn logged(log: &Path) -> Vec<String> {
@@ -167,10 +170,14 @@ fn a_markdown_preview_opens_beside_its_document_and_its_host_lives_only_with_it(
     h.get_by_role_and_label(Role::Tab, "Preview README.md");
 
     // An edit sends a new page; nothing is sent while nothing changes.
-    let sent = h.state().previews.tabs[&doc].model.pages_sent;
+    let sent = h.state().previews.tabs[&TabKey::Preview(doc)]
+        .model
+        .pages_sent;
     frames(&mut h, 10);
     assert_eq!(
-        h.state().previews.tabs[&doc].model.pages_sent,
+        h.state().previews.tabs[&TabKey::Preview(doc)]
+            .model
+            .pages_sent,
         sent,
         "idle: no pages"
     );
@@ -223,11 +230,11 @@ fn a_hidden_preview_is_hidden_then_ended_and_comes_back_when_shown() {
     wait_until(&mut h, "the hidden host to end", |app| {
         app.previews
             .tabs
-            .get(&doc)
+            .get(&TabKey::Preview(doc))
             .is_some_and(|t| t.host.is_none())
     });
     assert_eq!(
-        h.state().previews.tabs[&doc].model.stage,
+        h.state().previews.tabs[&TabKey::Preview(doc)].model.stage,
         Stage::Starting,
         "ended, not failed"
     );
@@ -307,7 +314,9 @@ fn a_crashed_hung_or_rule_breaking_host_is_ended_and_reloads() {
         frames(&mut h, 3);
         h.get_by_label_contains("The preview stopped:");
         assert!(
-            h.state().previews.tabs[&doc].host.is_none(),
+            h.state().previews.tabs[&TabKey::Preview(doc)]
+                .host
+                .is_none(),
             "{mode}: ended"
         );
         // Reload with a working host.
@@ -378,4 +387,82 @@ fn clicks_and_links_in_the_page_move_the_caret_and_open_files() {
         })
     });
     let _ = ws;
+}
+
+fn doc_stage(app: &AxiomApp, key: u64) -> Option<Stage> {
+    app.previews
+        .tabs
+        .get(&TabKey::Documentation(key))
+        .map(|t| t.model.stage.clone())
+}
+
+/// Phase 3 034: a page of the Documentation window opens in a tab shown
+/// by the preview host; a link to another page of the folder opens it in
+/// a tab of its own; a web link is offered in the window, never fetched
+/// or opened from the page.
+#[test]
+fn documentation_pages_open_in_preview_tabs_and_web_links_are_only_offered() {
+    let Preview {
+        mut h,
+        ws: _ws,
+        log,
+        doc: _,
+    } = launch("link:../README.md", HostTiming::default());
+    assert_eq!(
+        h.state().documentation.reads,
+        0,
+        "a hidden window reads nothing"
+    );
+    h.state_mut().show_view("documentation");
+    wait_until(&mut h, "the folder's pages", |app| {
+        app.documentation.pages.len() == 2
+    });
+    frames(&mut h, 2);
+    assert_every_control_named(h.root().accesskit_node());
+    h.get_by_label("guide").click();
+    wait_until(&mut h, "the guide's page to show", |app| {
+        app.documentation
+            .tabs
+            .first()
+            .is_some_and(|(k, _)| doc_stage(app, *k) == Some(Stage::Shown))
+    });
+    wait_logged(&mut h, &log, "Show 1");
+    // The fake host follows the page's link to ../README.md: a second tab.
+    wait_until(&mut h, "the linked page's tab", |app| {
+        app.documentation.tabs.len() == 2
+    });
+    let (readme, tab) = h.state().documentation.tabs[1].clone();
+    assert_eq!(
+        tab.opened,
+        ide_workbench::model::documentation_view::Opened::File(_ws.path("README.md"))
+    );
+    assert!(
+        h.state()
+            .shell
+            .groups
+            .groups
+            .iter()
+            .any(|g| g.tabs.contains(&TabKey::Documentation(readme)))
+    );
+    assert!(h.state().ide.documentation_fetches().is_empty());
+
+    // A web link: offered in the window, nothing fetched.
+    let web = h.state().documentation.tabs[0].0;
+    let ctx = h.ctx.clone();
+    h.state_mut().documentation_action(
+        &ctx,
+        web,
+        ide_workbench::model::markdown_preview::Action::WebLink("https://example.com/x".into()),
+    );
+    frames(&mut h, 3);
+    assert_eq!(
+        h.state().documentation.offered.as_deref(),
+        Some("https://example.com/x")
+    );
+    assert!(h.query_by_label("https://example.com/x").is_some());
+    assert!(
+        h.state().ide.documentation_fetches().is_empty(),
+        "not fetched"
+    );
+    assert_every_control_named(h.root().accesskit_node());
 }

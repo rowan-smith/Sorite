@@ -202,6 +202,8 @@ pub fn of_view(id: &str) -> Icon {
         "tests" => Icon::Check,
         "dependencies" => Icon::Layers,
         "profiler" => Icon::Clock,
+        "http" => Icon::External,
+        "documentation" => Icon::Info,
         _ => Icon::Layers,
     }
 }

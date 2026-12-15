@@ -1036,9 +1036,12 @@ impl AxiomApp {
                 .iter()
                 .any(|t| t.text.contains(text)),
             Until::PreviewShown => self.active().is_some_and(|doc| {
-                self.previews.tabs.get(&doc).is_some_and(|t| {
-                    t.model.stage == ide_workbench::model::markdown_preview::Stage::Shown
-                })
+                self.previews
+                    .tabs
+                    .get(&ide_workbench::model::shell::TabKey::Preview(doc))
+                    .is_some_and(|t| {
+                        t.model.stage == ide_workbench::model::markdown_preview::Stage::Shown
+                    })
             }),
             Until::NoPreview => self.previews.tabs.is_empty(),
             Until::PreviewOpen => matches!(self.dialog, Some(Dialog::AiPreview { .. })),

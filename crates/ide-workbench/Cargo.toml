@@ -23,6 +23,9 @@ serde_json.workspace = true
 # already in the tree through ide-core.
 ide-coverage.workspace = true
 ide-profiling.workspace = true
+# Exchanges and response bodies as the core gives them (Phase 3 034);
+# already in the tree through ide-core.
+ide-http.workspace = true
 
 [dev-dependencies]
 # The synthetic execution target (PF-006A) for the workspace boundary tests.
