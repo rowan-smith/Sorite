@@ -21,7 +21,9 @@ use ide_contracts::{
 /// The project template contract.
 pub const CONTRACT_ID: &str = "sorite.project.templates";
 /// Version of [`TemplateProvider`] this build implements.
-pub const CONTRACT_VERSION: ContractVersion = ContractVersion::new(1, 0);
+/// 1.1 added tool-based templates ([`TemplateKind::Tool`],
+/// [`TemplateProvider::generator`]).
+pub const CONTRACT_VERSION: ContractVersion = ContractVersion::new(1, 1);
 /// Every provider method: it reads nothing of the workspace and returns
 /// names and file text it made itself.
 pub const TEMPLATES_ACCESS: AccessClass = AccessClass::Query(Sensitivity::Structure);
@@ -50,6 +52,92 @@ pub struct ProjectTemplate {
     pub description: String,
     /// Language ids the project uses (`rust`), for grouping and icons.
     pub languages: Vec<String>,
+    /// Files only, or the ecosystem's own generator (since 1.1).
+    pub kind: TemplateKind,
+}
+
+/// How a template makes its project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TemplateKind {
+    /// The provider describes files; nothing runs.
+    #[default]
+    Files,
+    /// The ecosystem's generator (`cargo new`, `dotnet new`) runs, with
+    /// the person's consent, supervised ([`TemplateProvider::generator`]).
+    Tool,
+}
+
+/// Longest generator argument list.
+pub const MAX_GENERATOR_ARGS: usize = 32;
+/// Longest generator argument or variable value, in bytes.
+pub const MAX_GENERATOR_ARG: usize = 512;
+
+/// The command a tool-based template runs: data only. The host resolves
+/// `program` on the person's PATH, runs it in a staging folder it owns,
+/// and moves the folder named `creates` into place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GeneratorPlan {
+    /// A bare program name (`cargo`, `dotnet`), never a path.
+    pub program: String,
+    /// Structured arguments; the project folder is given as `creates`,
+    /// relative to the working folder.
+    pub args: Vec<String>,
+    /// Variables that keep the tool offline and quiet.
+    pub env: Vec<(String, String)>,
+    /// The folder the tool makes inside its working folder; a checked
+    /// project name.
+    pub creates: String,
+    /// The file to show first, relative to the new project.
+    pub open: Option<String>,
+    /// What the person is told the tool does and does not do.
+    pub disclosure: Vec<String>,
+}
+
+/// A generator plan's shape: a bare program, bounded arguments and
+/// variables, a checked folder name.
+pub fn check_generator(plan: &GeneratorPlan) -> Result<(), String> {
+    let program_ok = !plan.program.is_empty()
+        && plan.program.len() <= MAX_NAME
+        && plan
+            .program
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
+        && !plan.program.starts_with('.');
+    if !program_ok {
+        return Err(format!(
+            "the generator `{}` is not a program name",
+            plan.program
+        ));
+    }
+    if plan.args.len() > MAX_GENERATOR_ARGS || plan.env.len() > MAX_GENERATOR_ARGS {
+        return Err("the generator has too many arguments".into());
+    }
+    let long = plan
+        .args
+        .iter()
+        .chain(plan.env.iter().flat_map(|(k, v)| [k, v]))
+        .any(|a| a.len() > MAX_GENERATOR_ARG || a.contains('\0'));
+    if long {
+        return Err("a generator argument is too long".into());
+    }
+    if plan
+        .env
+        .iter()
+        .any(|(k, _)| k.is_empty() || !k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+    {
+        return Err("a generator variable has an invalid name".into());
+    }
+    check_name(&plan.creates)?;
+    if let Some(open) = &plan.open {
+        check_scaffold(&Scaffold {
+            files: vec![ScaffoldFile {
+                path: open.clone(),
+                text: String::new(),
+            }],
+            open: None,
+        })?;
+    }
+    Ok(())
 }
 
 /// One file of a scaffold. `path` is relative, separated by `/`.
@@ -80,6 +168,13 @@ pub trait TemplateProvider: Send + Sync + fmt::Debug {
     /// The files of `template` for a project called `name` (already
     /// checked with [`check_name`]).
     fn scaffold(&self, template: &str, name: &str) -> Result<Scaffold, String>;
+
+    /// The generator of a [`TemplateKind::Tool`] template for a project
+    /// called `name` (already checked). Describes a command; never runs
+    /// one. Since 1.1.
+    fn generator(&self, _template: &str, _name: &str) -> Result<GeneratorPlan, String> {
+        Err("this template makes files only".into())
+    }
 }
 
 /// A project name: a letter, then letters, digits, `-` or `_`; at most
@@ -307,22 +402,53 @@ impl Registry {
         out
     }
 
-    /// The checked scaffold of template `id` (`provider#template`) for
-    /// `name`.
-    pub fn scaffold(&self, id: &str, name: &str) -> Result<Scaffold, String> {
-        check_name(name)?;
+    /// The provider and listing of template `id` (`provider#template`).
+    fn find(&self, id: &str) -> Result<(&Arc<dyn TemplateProvider>, ProjectTemplate), String> {
         let (provider_id, template) = id.split_once('#').ok_or("no such template")?;
         let (_, provider) = self
             .providers
             .iter()
             .find(|(h, _)| h.id.to_string() == provider_id)
             .ok_or("no such template")?;
-        if !provider.templates().iter().any(|t| t.id == template) {
-            return Err("no such template".into());
+        let listed = provider
+            .templates()
+            .into_iter()
+            .find(|t| t.id == template)
+            .ok_or("no such template")?;
+        Ok((provider, listed))
+    }
+
+    /// How template `id` makes its project.
+    pub fn kind(&self, id: &str) -> Result<TemplateKind, String> {
+        Ok(self.find(id)?.1.kind)
+    }
+
+    /// The checked scaffold of template `id` (`provider#template`) for
+    /// `name`.
+    pub fn scaffold(&self, id: &str, name: &str) -> Result<Scaffold, String> {
+        check_name(name)?;
+        let (provider, listed) = self.find(id)?;
+        if listed.kind != TemplateKind::Files {
+            return Err("this template runs a tool; preview its command first".into());
         }
-        let scaffold = provider.scaffold(template, name)?;
+        let scaffold = provider.scaffold(&listed.id, name)?;
         check_scaffold(&scaffold)?;
         Ok(scaffold)
+    }
+
+    /// The checked generator of tool template `id` for `name`.
+    pub fn generator(&self, id: &str, name: &str) -> Result<GeneratorPlan, String> {
+        check_name(name)?;
+        let (provider, listed) = self.find(id)?;
+        if listed.kind != TemplateKind::Tool {
+            return Err("this template makes files only".into());
+        }
+        let plan = provider.generator(&listed.id, name)?;
+        check_generator(&plan)?;
+        if plan.creates != name {
+            return Err("the generator would make a folder with another name".into());
+        }
+        Ok(plan)
     }
 }
 
@@ -422,6 +548,7 @@ impl TemplateProvider for StaticTemplates {
                 name: t.name.into(),
                 description: t.description.into(),
                 languages: t.languages.iter().map(|l| (*l).to_owned()).collect(),
+                kind: TemplateKind::Files,
             })
             .collect()
     }
@@ -463,5 +590,129 @@ impl<T: TemplateProvider + ?Sized> TemplateProvider for &'static T {
     }
     fn scaffold(&self, template: &str, name: &str) -> Result<Scaffold, String> {
         (**self).scaffold(template, name)
+    }
+    fn generator(&self, template: &str, name: &str) -> Result<GeneratorPlan, String> {
+        (**self).generator(template, name)
+    }
+}
+
+/// A tool-based template written as data: the generator's arguments, in
+/// which `{{name}}` becomes the project name (since 1.1).
+#[derive(Debug)]
+pub struct ToolTemplate {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub description: &'static str,
+    pub languages: &'static [&'static str],
+    pub program: &'static str,
+    pub args: &'static [&'static str],
+    pub env: &'static [(&'static str, &'static str)],
+    pub open: Option<&'static str>,
+    pub disclosure: &'static [&'static str],
+}
+
+/// A provider of [`ToolTemplate`]s, for ecosystems with their own
+/// project generator.
+#[derive(Debug)]
+pub struct ToolTemplates {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub templates: &'static [ToolTemplate],
+}
+
+impl TemplateProvider for ToolTemplates {
+    fn id(&self) -> &str {
+        self.id
+    }
+
+    fn label(&self) -> &str {
+        self.label
+    }
+
+    fn templates(&self) -> Vec<ProjectTemplate> {
+        self.templates
+            .iter()
+            .map(|t| ProjectTemplate {
+                id: t.id.into(),
+                name: t.name.into(),
+                description: t.description.into(),
+                languages: t.languages.iter().map(|l| (*l).to_owned()).collect(),
+                kind: TemplateKind::Tool,
+            })
+            .collect()
+    }
+
+    fn scaffold(&self, _template: &str, _name: &str) -> Result<Scaffold, String> {
+        Err("this template runs a tool".into())
+    }
+
+    fn generator(&self, template: &str, name: &str) -> Result<GeneratorPlan, String> {
+        let t = self
+            .templates
+            .iter()
+            .find(|t| t.id == template)
+            .ok_or("no such template")?;
+        let fill = |s: &str| s.replace("{{name}}", name);
+        Ok(GeneratorPlan {
+            program: t.program.into(),
+            args: t.args.iter().map(|a| fill(a)).collect(),
+            env: t
+                .env
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect(),
+            creates: name.to_owned(),
+            open: t.open.map(fill),
+            disclosure: t.disclosure.iter().map(|d| (*d).to_owned()).collect(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod generator_tests {
+    use super::*;
+
+    static TOOLS: ToolTemplates = ToolTemplates {
+        id: "tools",
+        label: "Tools",
+        templates: &[ToolTemplate {
+            id: "app",
+            name: "App",
+            description: "",
+            languages: &[],
+            program: "tool",
+            args: &["new", "{{name}}"],
+            env: &[("OFFLINE", "1")],
+            open: Some("src/main.x"),
+            disclosure: &["runs tool new"],
+        }],
+    };
+
+    #[test]
+    fn generators_are_data_and_checked() {
+        let mut registry = Registry::default();
+        assert!(registry.register(Registration::built_in("sorite.test", Arc::new(&TOOLS))));
+        let id = "sorite.test/tools#app";
+        assert_eq!(registry.kind(id).unwrap(), TemplateKind::Tool);
+        let plan = registry.generator(id, "demo").unwrap();
+        assert_eq!(plan.args, ["new", "demo"]);
+        assert_eq!(plan.creates, "demo");
+        assert!(registry.scaffold(id, "demo").is_err(), "no files to write");
+        assert!(registry.generator(id, "../x").is_err());
+
+        let mut bad = plan.clone();
+        for program in ["", "/usr/bin/tool", "..\\tool", ".tool", "a b"] {
+            bad.program = program.into();
+            assert!(check_generator(&bad).is_err(), "{program}");
+        }
+        let mut bad = plan.clone();
+        bad.args = vec!["x".repeat(MAX_GENERATOR_ARG + 1)];
+        assert!(check_generator(&bad).is_err());
+        let mut bad = plan.clone();
+        bad.env = vec![("A=B".into(), "1".into())];
+        assert!(check_generator(&bad).is_err());
+        let mut bad = plan;
+        bad.open = Some("../outside".into());
+        assert!(check_generator(&bad).is_err());
     }
 }

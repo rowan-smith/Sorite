@@ -142,7 +142,12 @@ static BASIC_TEMPLATES: ide_language_api::project_templates::StaticTemplates =
 pub fn bundled_template_providers() -> Vec<ide_language_api::project_templates::Registration> {
     use ide_language_api::project_templates::{BUILT_IN_EXTENSION, Registration};
     #[cfg_attr(
-        not(any(feature = "rust", feature = "python", feature = "javascript")),
+        not(any(
+            feature = "rust",
+            feature = "dotnet",
+            feature = "python",
+            feature = "javascript"
+        )),
         allow(unused_mut)
     )]
     let mut out = vec![Registration::built_in(
@@ -153,6 +158,16 @@ pub fn bundled_template_providers() -> Vec<ide_language_api::project_templates::
     out.push(Registration::built_in(
         "sorite.rust",
         Arc::new(&ide_lang_rust::templates::TEMPLATES),
+    ));
+    #[cfg(feature = "rust")]
+    out.push(Registration::built_in(
+        "sorite.rust",
+        Arc::new(&ide_lang_rust::templates::GENERATORS),
+    ));
+    #[cfg(feature = "dotnet")]
+    out.push(Registration::built_in(
+        "sorite.dotnet",
+        Arc::new(&ide_lang_dotnet::templates::GENERATORS),
     ));
     #[cfg(feature = "python")]
     out.push(Registration::built_in(

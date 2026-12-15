@@ -17,6 +17,7 @@ mod predict;
 mod profiling;
 mod providers;
 mod requirements;
+pub mod templates;
 mod testing;
 
 pub use requirements::{REQUIREMENT_FILES, read_version_files};
