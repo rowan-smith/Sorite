@@ -1,0 +1,735 @@
+//! The Tests tool window (Phase 3 026 and 027): every project's suites and
+//! tests with their latest results, the runs, continuous testing, and the
+//! coverage summary of the latest coverage result.
+//!
+//! The core owns discovery, runs and results; this model reads them after
+//! an `Invalidation::Tests` or `Invalidation::Coverage` marked it stale
+//! (only while the window shows), arranges the tree, and forwards the
+//! person's actions. A status is only ever what the core says: a test with
+//! no result reads *unknown*, never passed.
+
+use std::collections::{BTreeSet, HashMap};
+
+use ide_core::Ide;
+use ide_core::coverage::{CoverageRun, CoverageRunState, FileSummary};
+use ide_core::languages::testing::{TestKind, TestRef, TestSelection};
+use ide_core::test_explorer::{
+    ContinuousState, ContinuousStatus, TestNode, TestProject, TestRun, TestRunKind, TestRunState,
+    TestStatus,
+};
+use ide_coverage::Ratio;
+
+/// Runs listed under the tree (the core keeps up to 32).
+pub const MAX_RUNS_SHOWN: usize = 8;
+
+/// Covered files listed in the summary, lowest line coverage first.
+pub const MAX_COVERAGE_FILES: usize = 200;
+
+/// A project's tests as last read.
+#[derive(Debug, Clone)]
+pub struct ProjectTests {
+    pub project: TestProject,
+    pub nodes: Vec<TestNode>,
+}
+
+/// The latest coverage result and its files.
+#[derive(Debug, Clone)]
+pub struct CoverageSummary {
+    pub run: CoverageRun,
+    /// Lowest line coverage first, at most [`MAX_COVERAGE_FILES`].
+    pub files: Vec<FileSummary>,
+}
+
+/// One row of the tree: a project, or one of its suites or tests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Row {
+    pub project: usize,
+    /// `None` for the project's own row.
+    pub node: Option<usize>,
+    pub depth: usize,
+    pub has_children: bool,
+    pub collapsed: bool,
+}
+
+/// What a status looks like (the host picks colours and icons by it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    Passed,
+    Failed,
+    Skipped,
+    Unknown,
+    Running,
+}
+
+/// Counts of a project's tests by their latest status.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Counts {
+    pub passed: usize,
+    pub failed: usize,
+    pub errored: usize,
+    pub skipped: usize,
+    pub unknown: usize,
+    pub running: usize,
+    pub stale: usize,
+}
+
+/// The window's state over the core's test explorer.
+#[derive(Debug, Default)]
+pub struct TestsView {
+    pub projects: Vec<ProjectTests>,
+    /// Newest first, at most [`MAX_RUNS_SHOWN`].
+    pub runs: Vec<TestRun>,
+    pub coverage: Option<CoverageSummary>,
+    pub continuous: Option<ContinuousStatus>,
+    /// Folded suites and projects: (project id, node id; empty for the
+    /// project). Pruned to what exists on each read.
+    pub collapsed: BTreeSet<(String, String)>,
+    /// The selected row: (project id, node id; empty for the project).
+    pub selected: Option<(String, String)>,
+    /// Shows tests whose name contains it (any case), with their suites.
+    pub filter: String,
+    /// The last refusal, shown until the next action.
+    pub error: Option<String>,
+    stale: bool,
+    visible: bool,
+    /// Reads of the core (tests: none while hidden).
+    pub reads: u64,
+}
+
+impl TestsView {
+    /// Tests, results or coverage changed: read again when next shown.
+    pub fn stale(&mut self) {
+        self.stale = true;
+    }
+
+    /// Once per frame: read the core when shown and something changed.
+    pub fn follow(&mut self, ide: &Ide, shown: bool) {
+        if shown && !self.visible {
+            self.stale = true;
+        }
+        self.visible = shown;
+        if shown && self.stale {
+            self.stale = false;
+            self.read(ide);
+        }
+    }
+
+    fn read(&mut self, ide: &Ide) {
+        self.projects = ide
+            .test_projects()
+            .into_iter()
+            .map(|p| {
+                let nodes = ide.test_nodes(&p.id);
+                ProjectTests { project: p, nodes }
+            })
+            .collect();
+        let mut runs = ide.test_runs();
+        runs.sort_by_key(|r| std::cmp::Reverse(r.id));
+        runs.truncate(MAX_RUNS_SHOWN);
+        self.runs = runs;
+        self.coverage = ide
+            .coverage_runs()
+            .into_iter()
+            .max_by_key(|r| r.id)
+            .map(|run| {
+                let mut files = ide.coverage_files(run.id);
+                files.sort_by(|a, b| {
+                    let pa = a.totals.lines.percent().unwrap_or(100.0);
+                    let pb = b.totals.lines.percent().unwrap_or(100.0);
+                    pa.total_cmp(&pb).then_with(|| a.path.cmp(&b.path))
+                });
+                files.truncate(MAX_COVERAGE_FILES);
+                CoverageSummary { run, files }
+            });
+        self.continuous = Some(ide.continuous_tests());
+        let exists: BTreeSet<(String, String)> = self
+            .projects
+            .iter()
+            .flat_map(|p| {
+                std::iter::once((p.project.id.clone(), String::new())).chain(
+                    p.nodes
+                        .iter()
+                        .map(|n| (p.project.id.clone(), n.item.id.clone())),
+                )
+            })
+            .collect();
+        self.collapsed.retain(|k| exists.contains(k));
+        if self.selected.as_ref().is_some_and(|s| !exists.contains(s)) {
+            self.selected = None;
+        }
+        self.reads += 1;
+    }
+
+    /// The rows shown, in order: each project, then its suites and tests
+    /// as the tree nests them (by the items' parents; an item whose parent
+    /// is not listed sits at the top). With a filter, only matching tests
+    /// and the suites above them.
+    pub fn rows(&self) -> Vec<Row> {
+        let needle = self.filter.trim().to_lowercase();
+        let mut out = Vec::new();
+        for (pi, p) in self.projects.iter().enumerate() {
+            let pid = &p.project.id;
+            let tree = Tree::new(&p.nodes);
+            let keep = (!needle.is_empty()).then(|| tree.matching(&p.nodes, &needle));
+            if keep.as_ref().is_some_and(BTreeSet::is_empty) {
+                continue;
+            }
+            let collapsed = self.collapsed.contains(&(pid.clone(), String::new()));
+            out.push(Row {
+                project: pi,
+                node: None,
+                depth: 0,
+                has_children: !p.nodes.is_empty(),
+                collapsed,
+            });
+            if collapsed {
+                continue;
+            }
+            // Depth first, iteratively (trees can be deep).
+            let mut stack: Vec<(usize, usize)> = tree.roots.iter().rev().map(|&i| (i, 1)).collect();
+            while let Some((i, depth)) = stack.pop() {
+                if keep.as_ref().is_some_and(|k| !k.contains(&i)) {
+                    continue;
+                }
+                let kids = tree.children.get(&i).map_or(&[][..], Vec::as_slice);
+                let folded = self
+                    .collapsed
+                    .contains(&(pid.clone(), p.nodes[i].item.id.clone()));
+                out.push(Row {
+                    project: pi,
+                    node: Some(i),
+                    depth,
+                    has_children: !kids.is_empty(),
+                    collapsed: folded,
+                });
+                if !folded {
+                    stack.extend(kids.iter().rev().map(|&k| (k, depth + 1)));
+                }
+            }
+        }
+        out
+    }
+
+    /// The (project id, node id) of a row.
+    pub fn key(&self, row: &Row) -> (String, String) {
+        let p = &self.projects[row.project];
+        (
+            p.project.id.clone(),
+            row.node
+                .map(|i| p.nodes[i].item.id.clone())
+                .unwrap_or_default(),
+        )
+    }
+
+    pub fn toggle(&mut self, key: (String, String)) {
+        if !self.collapsed.remove(&key) {
+            self.collapsed.insert(key);
+        }
+    }
+
+    /// The selected node, if a suite or test is selected.
+    pub fn selected_node(&self) -> Option<(&TestProject, &TestNode)> {
+        let (pid, id) = self.selected.as_ref()?;
+        let p = self.projects.iter().find(|p| &p.project.id == pid)?;
+        let n = p.nodes.iter().find(|n| &n.item.id == id)?;
+        Some((&p.project, n))
+    }
+
+    /// What a row runs: a project row its whole project, a node itself
+    /// (a suite covers what is below it).
+    pub fn selection(&self, key: &(String, String)) -> (String, TestSelection) {
+        let (pid, id) = key;
+        if id.is_empty() {
+            return (pid.clone(), TestSelection::All);
+        }
+        let kind = self
+            .projects
+            .iter()
+            .find(|p| &p.project.id == pid)
+            .and_then(|p| p.nodes.iter().find(|n| &n.item.id == id))
+            .map_or(TestKind::Test, |n| n.item.kind);
+        let r = match kind {
+            TestKind::Suite => TestRef::suite(id.clone()),
+            _ => TestRef::test(id.clone()),
+        };
+        (pid.clone(), TestSelection::Items(vec![r]))
+    }
+
+    pub fn run(&mut self, ide: &mut Ide, key: &(String, String)) {
+        let (p, s) = self.selection(key);
+        self.done(ide.run_tests(&p, s).map(drop));
+    }
+
+    pub fn debug(&mut self, ide: &mut Ide, key: &(String, String)) {
+        let (p, s) = self.selection(key);
+        self.done(ide.debug_tests(&p, s).map(drop));
+    }
+
+    pub fn run_with_coverage(&mut self, ide: &mut Ide, key: &(String, String)) {
+        let (p, s) = self.selection(key);
+        self.done(ide.run_tests_with_coverage(&p, s).map(drop));
+    }
+
+    /// Run every project's tests (as `test.runAll`).
+    pub fn run_all(&mut self, ide: &mut Ide) {
+        let ids: Vec<String> = self.projects.iter().map(|p| p.project.id.clone()).collect();
+        let errors: Vec<String> = ids
+            .iter()
+            .filter_map(|p| ide.run_tests(p, TestSelection::All).err())
+            .collect();
+        self.done(errors.into_iter().next().map_or(Ok(()), Err));
+    }
+
+    /// Run again what failed, in every project that has failures.
+    pub fn rerun_failed(&mut self, ide: &mut Ide) {
+        let failing: Vec<String> = self
+            .projects
+            .iter()
+            .filter(|p| p.nodes.iter().any(|n| failing(n.status)))
+            .map(|p| p.project.id.clone())
+            .collect();
+        if failing.is_empty() {
+            self.done(Err("no test failed in the latest results".into()));
+            return;
+        }
+        let errors: Vec<String> = failing
+            .iter()
+            .filter_map(|p| ide.rerun_failed_tests(p).err())
+            .collect();
+        self.done(errors.into_iter().next().map_or(Ok(()), Err));
+    }
+
+    /// List every project's tests through its tool.
+    pub fn discover(&mut self, ide: &mut Ide) {
+        let ids: Vec<String> = self.projects.iter().map(|p| p.project.id.clone()).collect();
+        let errors: Vec<String> = ids.iter().filter_map(|p| ide.list_tests(p).err()).collect();
+        self.done(errors.into_iter().next().map_or(Ok(()), Err));
+    }
+
+    /// Cancel every running test run.
+    pub fn cancel(&mut self, ide: &mut Ide) {
+        for r in ide.test_runs() {
+            if r.state == TestRunState::Running {
+                ide.cancel_test_run(r.id);
+            }
+        }
+        self.done(Ok(()));
+    }
+
+    pub fn set_continuous(&mut self, ide: &mut Ide, on: bool) {
+        ide.set_continuous_tests(on);
+        self.done(Ok(()));
+    }
+
+    /// Whether any run is in progress.
+    pub fn running(&self) -> bool {
+        self.runs.iter().any(|r| r.state == TestRunState::Running)
+    }
+
+    fn done(&mut self, result: Result<(), String>) {
+        self.error = result.err();
+        self.stale = true;
+    }
+}
+
+/// The nesting of a project's nodes, by parent id.
+struct Tree {
+    roots: Vec<usize>,
+    children: HashMap<usize, Vec<usize>>,
+    parent: Vec<Option<usize>>,
+}
+
+impl Tree {
+    fn new(nodes: &[TestNode]) -> Self {
+        let by_id: HashMap<&str, usize> = nodes
+            .iter()
+            .enumerate()
+            .map(|(i, n)| (n.item.id.as_str(), i))
+            .collect();
+        let mut roots = Vec::new();
+        let mut children: HashMap<usize, Vec<usize>> = HashMap::new();
+        let mut parent = vec![None; nodes.len()];
+        for (i, n) in nodes.iter().enumerate() {
+            match n
+                .item
+                .parent
+                .as_deref()
+                .and_then(|p| by_id.get(p))
+                .filter(|&&p| p != i)
+            {
+                Some(&p) => {
+                    children.entry(p).or_default().push(i);
+                    parent[i] = Some(p);
+                }
+                None => roots.push(i),
+            }
+        }
+        // A cycle of parents would leave its nodes unreachable: list them
+        // at the top instead.
+        let mut seen = vec![false; nodes.len()];
+        let mut stack = roots.clone();
+        while let Some(i) = stack.pop() {
+            if !std::mem::replace(&mut seen[i], true) {
+                stack.extend(children.get(&i).into_iter().flatten().copied());
+            }
+        }
+        for (i, s) in seen.iter().enumerate() {
+            if !s {
+                roots.push(i);
+                if let Some(p) = parent[i].take()
+                    && let Some(k) = children.get_mut(&p)
+                {
+                    k.retain(|&c| c != i);
+                }
+            }
+        }
+        Self {
+            roots,
+            children,
+            parent,
+        }
+    }
+
+    /// Nodes whose label or id contains `needle` (lower case), with every
+    /// suite above them.
+    fn matching(&self, nodes: &[TestNode], needle: &str) -> BTreeSet<usize> {
+        let mut keep = BTreeSet::new();
+        for (i, n) in nodes.iter().enumerate() {
+            if n.item.label.to_lowercase().contains(needle)
+                || n.item.id.to_lowercase().contains(needle)
+            {
+                let mut at = Some(i);
+                while let Some(j) = at {
+                    if !keep.insert(j) {
+                        break;
+                    }
+                    at = self.parent[j];
+                }
+            }
+        }
+        keep
+    }
+}
+
+fn failing(s: TestStatus) -> bool {
+    matches!(s, TestStatus::Failed | TestStatus::Errored)
+}
+
+/// How a node's state looks.
+pub fn tone(n: &TestNode) -> Tone {
+    if n.running {
+        return Tone::Running;
+    }
+    match n.status {
+        TestStatus::Passed => Tone::Passed,
+        TestStatus::Failed | TestStatus::Errored => Tone::Failed,
+        TestStatus::Skipped => Tone::Skipped,
+        TestStatus::Unknown => Tone::Unknown,
+    }
+}
+
+/// A node's state in words, for its accessible name.
+pub fn status_text(n: &TestNode) -> String {
+    let mut s = if n.running {
+        "running".to_owned()
+    } else {
+        n.status.label().to_owned()
+    };
+    if n.stale {
+        s.push_str(", stale");
+    }
+    s
+}
+
+/// Counts of the tests (not suites) of a project.
+pub fn counts(nodes: &[TestNode]) -> Counts {
+    let mut c = Counts::default();
+    for n in nodes.iter().filter(|n| n.item.kind != TestKind::Suite) {
+        match n.status {
+            TestStatus::Passed => c.passed += 1,
+            TestStatus::Failed => c.failed += 1,
+            TestStatus::Errored => c.errored += 1,
+            TestStatus::Skipped => c.skipped += 1,
+            TestStatus::Unknown => c.unknown += 1,
+        }
+        c.running += usize::from(n.running);
+        c.stale += usize::from(n.stale);
+    }
+    c
+}
+
+/// Counts in words, leaving out what is zero (`no tests` when empty).
+pub fn counts_text(c: &Counts) -> String {
+    let parts: Vec<String> = [
+        (c.passed, "passed"),
+        (c.failed, "failed"),
+        (c.errored, "errored"),
+        (c.skipped, "skipped"),
+        (c.unknown, "unknown"),
+        (c.running, "running"),
+        (c.stale, "stale"),
+    ]
+    .into_iter()
+    .filter(|(n, _)| *n > 0)
+    .map(|(n, w)| format!("{n} {w}"))
+    .collect();
+    if parts.is_empty() {
+        "no tests".into()
+    } else {
+        parts.join(", ")
+    }
+}
+
+/// A run in one line: what it did and how it ended.
+pub fn run_text(r: &TestRun) -> String {
+    let what = match &r.kind {
+        TestRunKind::List => "List",
+        TestRunKind::Run(_) => "Run",
+        TestRunKind::Debug(_) => "Debug",
+        TestRunKind::Coverage(_) => "Coverage",
+    };
+    let state = match &r.state {
+        TestRunState::Running => "running".to_owned(),
+        TestRunState::Finished => "finished".to_owned(),
+        TestRunState::Cancelled => "cancelled".to_owned(),
+        TestRunState::Failed(why) => format!("failed: {why}"),
+    };
+    let mut s = format!("{what} {}: {state}", r.project);
+    let results: Vec<String> = [
+        (r.passed, "passed"),
+        (r.failed, "failed"),
+        (r.errored, "errored"),
+        (r.skipped, "skipped"),
+        (r.without_result, "without a result"),
+    ]
+    .into_iter()
+    .filter(|(n, _)| *n > 0)
+    .map(|(n, w)| format!("{n} {w}"))
+    .collect();
+    if !results.is_empty() {
+        s.push_str(" · ");
+        s.push_str(&results.join(", "));
+    }
+    if r.dropped > 0 {
+        s.push_str(&format!(" · {} not kept (limit)", r.dropped));
+    }
+    if let Some(d) = r.duration {
+        s.push_str(&format!(" · {}", duration_text(d)));
+    }
+    s
+}
+
+pub fn duration_text(d: std::time::Duration) -> String {
+    let ms = d.as_millis();
+    if ms < 1000 {
+        format!("{ms} ms")
+    } else {
+        format!("{:.1} s", d.as_secs_f64())
+    }
+}
+
+/// Continuous testing in words (`None` when off).
+pub fn continuous_text(s: &ContinuousStatus) -> Option<String> {
+    Some(match &s.state {
+        ContinuousState::Off => return None,
+        ContinuousState::Paused => "Continuous testing paused".into(),
+        ContinuousState::Idle => "Continuous testing on".into(),
+        ContinuousState::Waiting { projects } => {
+            format!("Continuous testing: changes in {projects} project(s), waiting for quiet")
+        }
+        ContinuousState::Running { project, .. } => {
+            format!("Continuous testing: running {project}")
+        }
+        ContinuousState::Blocked(why) => format!("Continuous testing blocked: {why}"),
+    })
+}
+
+/// A covered share: `covered/total (percent)`, or `none` when there is
+/// nothing to cover.
+pub fn ratio_text(r: Ratio) -> String {
+    match r.percent() {
+        Some(p) => format!("{}/{} ({p:.1}%)", r.covered, r.total),
+        None => "none".into(),
+    }
+}
+
+/// A coverage result's state and totals in one line.
+pub fn coverage_text(r: &CoverageRun) -> String {
+    let state = match &r.state {
+        CoverageRunState::Running => return format!("{}: running", r.label),
+        CoverageRunState::Reading => return format!("{}: reading the report", r.label),
+        CoverageRunState::Cancelled => return format!("{}: cancelled", r.label),
+        CoverageRunState::Failed(why) => return format!("{}: failed: {why}", r.label),
+        CoverageRunState::Ready => "",
+    };
+    let mut s = format!(
+        "{}{state}: lines {}, branches {}, functions {}",
+        r.label,
+        ratio_text(r.totals.lines),
+        ratio_text(r.totals.branches),
+        ratio_text(r.totals.functions)
+    );
+    if r.stale_files > 0 {
+        s.push_str(&format!(" · {} file(s) changed since", r.stale_files));
+    }
+    if r.unresolved > 0 {
+        s.push_str(&format!(
+            " · {} report path(s) not in the workspace",
+            r.unresolved
+        ));
+    }
+    if r.dropped > 0 {
+        s.push_str(&format!(" · {} not kept (limit)", r.dropped));
+    }
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ide_core::languages::testing::TestItem;
+    use std::path::PathBuf;
+
+    fn node(id: &str, parent: Option<&str>, kind: TestKind, status: TestStatus) -> TestNode {
+        let mut item = match kind {
+            TestKind::Suite => TestItem::suite(id, id, parent.map(Into::into)),
+            _ => TestItem::test(id, id, parent.map(Into::into)),
+        };
+        item.label = id.rsplit("::").next().unwrap_or(id).to_owned();
+        TestNode {
+            item,
+            status,
+            running: false,
+            stale: false,
+            location: None,
+            message: None,
+            details: None,
+            failure_location: None,
+            failure_line: None,
+            duration: None,
+            history: Vec::new(),
+            from_source: true,
+            from_listing: false,
+        }
+    }
+
+    fn view() -> TestsView {
+        let nodes = vec![
+            node("a", None, TestKind::Suite, TestStatus::Unknown),
+            node("a::one", Some("a"), TestKind::Test, TestStatus::Passed),
+            node("a::two", Some("a"), TestKind::Test, TestStatus::Failed),
+            node(
+                "b::lone",
+                Some("missing"),
+                TestKind::Test,
+                TestStatus::Unknown,
+            ),
+        ];
+        TestsView {
+            projects: vec![ProjectTests {
+                project: TestProject {
+                    id: "p".into(),
+                    language: "rust".into(),
+                    root: PathBuf::from("p"),
+                    tests: 3,
+                    dropped: 0,
+                    scanned: true,
+                    listed: false,
+                },
+                nodes,
+            }],
+            ..TestsView::default()
+        }
+    }
+
+    #[test]
+    fn the_tree_nests_by_parent_and_folds() {
+        let mut v = view();
+        let rows = v.rows();
+        let shape: Vec<(Option<usize>, usize)> = rows.iter().map(|r| (r.node, r.depth)).collect();
+        assert_eq!(
+            shape,
+            [
+                (None, 0),
+                (Some(0), 1),
+                (Some(1), 2),
+                (Some(2), 2),
+                (Some(3), 1)
+            ]
+        );
+        assert!(rows[1].has_children && !rows[2].has_children);
+        v.toggle(("p".into(), "a".into()));
+        assert_eq!(v.rows().len(), 3, "the suite's tests are folded away");
+        v.toggle(("p".into(), String::new()));
+        assert_eq!(v.rows().len(), 1, "a folded project shows only itself");
+    }
+
+    #[test]
+    fn a_filter_keeps_matching_tests_and_their_suites() {
+        let mut v = view();
+        v.filter = "TWO".into();
+        let nodes: Vec<Option<usize>> = v.rows().iter().map(|r| r.node).collect();
+        assert_eq!(nodes, [None, Some(0), Some(2)]);
+        v.filter = "nothing like it".into();
+        assert!(v.rows().is_empty(), "a project with no match is left out");
+    }
+
+    #[test]
+    fn a_parent_cycle_still_lists_every_node() {
+        let mut v = view();
+        v.projects[0].nodes = vec![
+            node("x", Some("y"), TestKind::Suite, TestStatus::Unknown),
+            node("y", Some("x"), TestKind::Suite, TestStatus::Unknown),
+        ];
+        assert_eq!(v.rows().len(), 3);
+    }
+
+    #[test]
+    fn counts_and_statuses_never_guess() {
+        let v = view();
+        let c = counts(&v.projects[0].nodes);
+        assert_eq!(counts_text(&c), "1 passed, 1 failed, 1 unknown");
+        assert_eq!(counts_text(&Counts::default()), "no tests");
+        let mut n = v.projects[0].nodes[3].clone();
+        assert_eq!(tone(&n), Tone::Unknown);
+        n.stale = true;
+        assert_eq!(status_text(&n), "unknown, stale");
+        n.running = true;
+        assert_eq!(tone(&n), Tone::Running);
+    }
+
+    #[test]
+    fn a_row_selects_what_it_runs() {
+        let v = view();
+        assert_eq!(
+            v.selection(&("p".into(), String::new())),
+            ("p".into(), TestSelection::All)
+        );
+        assert_eq!(
+            v.selection(&("p".into(), "a".into())).1,
+            TestSelection::Items(vec![TestRef::suite("a")])
+        );
+        assert_eq!(
+            v.selection(&("p".into(), "a::one".into())).1,
+            TestSelection::Items(vec![TestRef::test("a::one")])
+        );
+    }
+
+    #[test]
+    fn coverage_reads_none_where_nothing_is_covered() {
+        assert_eq!(
+            ratio_text(Ratio {
+                covered: 0,
+                total: 0
+            }),
+            "none"
+        );
+        assert_eq!(
+            ratio_text(Ratio {
+                covered: 3,
+                total: 4
+            }),
+            "3/4 (75.0%)"
+        );
+    }
+}

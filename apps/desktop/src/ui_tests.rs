@@ -3485,6 +3485,9 @@ mod settings;
 #[path = "resources_tests.rs"]
 mod resources;
 
+#[path = "test_explorer_tests.rs"]
+mod test_explorer;
+
 #[path = "dialogs_tests.rs"]
 mod dialogs;
 
@@ -3512,6 +3515,7 @@ fn views_reach_files_only_through_the_core() {
         "contributed_tests.rs",
         "settings_tests.rs",
         "resources_tests.rs",
+        "test_explorer_tests.rs",
         "dialogs_tests.rs",
         "ui_kit.rs",
     ];

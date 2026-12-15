@@ -155,18 +155,21 @@ pub const VIEWS: &[ViewDef] = &[
     view("vcs", "Version Control", Dock::Left, true),
     view("history", "Local History", Dock::Left, false),
     view("toolchains", "Development Environment", Dock::Left, false),
+    view("tests", "Tests", Dock::Left, false),
     view("extensions", "Extensions", Dock::Left, false),
     view("ai", "AI Assistant", Dock::Right, true),
     view("notifications", "Notifications", Dock::Right, true),
     view("outline", "Structure", Dock::Right, true),
     view("preview", "Markdown Preview", Dock::Right, false),
     view("resources", "Resources", Dock::Right, false),
+    view("dependencies", "Dependencies", Dock::Right, false),
     view("problems", "Problems", Dock::Bottom, true),
     view("debug", "Debug", Dock::Bottom, true),
     view("tasks", "Run", Dock::Bottom, true),
     view("terminal", "Terminal", Dock::Bottom, true),
     view("locations", "References", Dock::Bottom, false),
     view("output", "Output", Dock::Bottom, false),
+    view("profiler", "Profiler", Dock::Bottom, false),
 ];
 
 /// Views of the native window itself, which the core's presentation

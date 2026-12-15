@@ -199,6 +199,9 @@ pub fn of_view(id: &str) -> Icon {
         "extensions" => Icon::Extensions,
         "output" => Icon::Output,
         "resources" => Icon::Table,
+        "tests" => Icon::Check,
+        "dependencies" => Icon::Layers,
+        "profiler" => Icon::Clock,
         _ => Icon::Layers,
     }
 }

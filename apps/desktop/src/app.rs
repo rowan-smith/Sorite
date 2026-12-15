@@ -227,6 +227,7 @@ pub struct AxiomApp {
     notifications: ide_workbench::model::notifications::Centre,
     /// The Resources tool window over the core's monitor (Phase 3 030).
     resource_monitor: ide_workbench::model::resource_monitor::Monitor,
+    tests: ide_workbench::model::tests_view::TestsView,
     /// Dialogs raised by events while another was open (NF-024).
     waiting: ide_workbench::model::dialogs::Waiting<Dialog>,
     /// The Structure tool window (NF-014).
@@ -354,6 +355,7 @@ impl AxiomApp {
             workspace_epoch: 0,
             notifications: Default::default(),
             resource_monitor: Default::default(),
+            tests: Default::default(),
             waiting: Default::default(),
             structure: ide_workbench::model::structure::Structure::new(),
             toasts: Vec::new(),
@@ -1469,6 +1471,11 @@ impl AxiomApp {
         }
         // The monitor samples only while its window shows.
         self.follow_resources();
+        if fx.kinds.contains("tests") || fx.kinds.contains("coverage") {
+            self.tests.stale();
+            ctx.request_repaint();
+        }
+        self.follow_tests();
         if fx.projects {
             self.explorer.projects_changed();
         }
@@ -3788,6 +3795,8 @@ mod perf_workloads;
 mod resources_ui;
 #[path = "settings_ui.rs"]
 mod settings_ui;
+#[path = "tests_ui.rs"]
+mod tests_ui;
 
 #[cfg(test)]
 #[path = "ui_tests.rs"]

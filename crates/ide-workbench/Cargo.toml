@@ -19,6 +19,10 @@ ide-preview-channel.workspace = true
 # The wire kind of an invalidation, matched against a contributed view's
 # `refresh_on` (NF-022); already in the tree through ide-core.
 serde_json.workspace = true
+# Coverage ratios and profiles as the core gives them (Phase 3 027, 031);
+# already in the tree through ide-core.
+ide-coverage.workspace = true
+ide-profiling.workspace = true
 
 [dev-dependencies]
 # The synthetic execution target (PF-006A) for the workspace boundary tests.

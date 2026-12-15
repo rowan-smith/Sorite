@@ -52,6 +52,7 @@ pub(super) const NATIVE_VIEWS: &[&str] = &[
     "outline",
     "extensions",
     "resources",
+    "tests",
 ];
 
 /// A tab being dragged: its group and document.
@@ -244,7 +245,12 @@ impl AxiomApp {
     /// offered: without a provider it explains the setup (as the
     /// WebView's does).
     fn has_capability(&self, name: &str) -> bool {
-        matches!(name, "ai" | "localHistory")
+        match name {
+            "ai" | "localHistory" => true,
+            // Offered where a project has a tests provider (Phase 3 026).
+            "tests" => !self.ide.test_projects().is_empty(),
+            _ => false,
+        }
     }
 
     /// The views this window can show now, in the default order.
@@ -576,6 +582,7 @@ impl AxiomApp {
             "history" => self.history_view(ui),
             "notifications" => self.notifications_view(ui),
             "resources" => self.resources_view(ui),
+            "tests" => self.tests_view(ui),
             "outline" => self.structure_view(ui),
             "extensions" => self.extensions_view(ui),
             "vcs" => self.vcs_view(ui),

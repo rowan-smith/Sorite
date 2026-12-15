@@ -2398,8 +2398,10 @@ name = "ide-workbench"
 version = "0.1.0"
 dependencies = [
  "ide-core",
+ "ide-coverage",
  "ide-editor-view",
  "ide-preview-channel",
+ "ide-profiling",
  "ide-terminal",
  "ide-vcs",
  "serde_json",

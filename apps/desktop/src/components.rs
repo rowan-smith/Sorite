@@ -21,6 +21,7 @@ use ide_workbench::model::components::{
 };
 use ide_workbench::model::icons::Icon;
 
+use crate::labels::Labels;
 use crate::{icons, style};
 
 /// Report a selected state to assistive technology (egui reports
@@ -1234,4 +1235,38 @@ pub fn contributed_entries(
         }
     }
     clicked
+}
+
+/// The height of a list or tree row: the row size token, or the body text
+/// with padding when that is taller.
+pub fn row_height(ui: &egui::Ui) -> f32 {
+    let t = style::tokens(ui.ctx());
+    t.sizes
+        .row
+        .max((ui.text_style_height(&egui::TextStyle::Body) + t.spacing.s).round())
+}
+
+/// Paint `texts` left to right in a row's rect, after `indent`, through
+/// the editor view's text engine (any script); what does not fit is left
+/// out.
+pub fn paint_texts(
+    ui: &egui::Ui,
+    labels: &mut Labels,
+    rect: egui::Rect,
+    indent: f32,
+    texts: &[(&str, egui::Color32)],
+) {
+    let t = style::tokens(ui.ctx());
+    let mid = rect.center().y;
+    let mut x = rect.left() + t.spacing.s + indent;
+    for (text, color) in texts {
+        let room = rect.right() - x - t.spacing.s;
+        if room < t.spacing.m {
+            break;
+        }
+        let l = labels.lay(ui.ctx(), text, *color, room);
+        let s = Labels::size(ui.ctx(), &l);
+        labels.paint(ui.painter(), egui::pos2(x, mid - s.y / 2.0), &l);
+        x += s.x + t.spacing.m;
+    }
 }

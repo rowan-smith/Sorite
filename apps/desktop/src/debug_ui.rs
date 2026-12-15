@@ -7,7 +7,8 @@
 //! editor view. Variables are fetched only when a node is opened, watches
 //! only when evaluated. Hiding the dock never ends a session.
 
-use eframe::egui::{self, Color32, Key, Role, WidgetInfo};
+use crate::components::{paint_texts, row_height};
+use eframe::egui::{self, Key, Role, WidgetInfo};
 use ide_core::Ide;
 use ide_core::debug::{DataAccess, InstructionStep};
 use ide_editor_view::View;
@@ -281,36 +282,6 @@ fn prediction(ui: &mut egui::Ui, view: &DebugView) {
                 ui.weak("Some annotations were left out (limit reached).");
             }
         });
-}
-
-fn row_height(ui: &egui::Ui) -> f32 {
-    let t = style::tokens(ui.ctx());
-    t.sizes
-        .row
-        .max((ui.text_style_height(&egui::TextStyle::Body) + t.spacing.s).round())
-}
-
-/// Paint `texts` left to right in a row's rect, after `indent`.
-fn paint_texts(
-    ui: &egui::Ui,
-    labels: &mut Labels,
-    rect: egui::Rect,
-    indent: f32,
-    texts: &[(&str, Color32)],
-) {
-    let t = style::tokens(ui.ctx());
-    let mid = rect.center().y;
-    let mut x = rect.left() + t.spacing.s + indent;
-    for (text, color) in texts {
-        let room = rect.right() - x - t.spacing.s;
-        if room < t.spacing.m {
-            break;
-        }
-        let l = labels.lay(ui.ctx(), text, *color, room);
-        let s = Labels::size(ui.ctx(), &l);
-        labels.paint(ui.painter(), egui::pos2(x, mid - s.y / 2.0), &l);
-        x += s.x + t.spacing.m;
-    }
 }
 
 fn variables_tab(
