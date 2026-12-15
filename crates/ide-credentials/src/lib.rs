@@ -159,7 +159,7 @@ impl SystemStore {
         #[cfg(all(unix, not(target_os = "macos")))]
         let (name, store) = (
             "Secret Service",
-            zbus_secret_service_keyring_store::Store::new().map_err(unavailable)?
+            zbus_secret_service_keyring_store::Store::new().map_err(classify_open)?
                 as Arc<CredentialStore>,
         );
         Ok(Self { name, store })
@@ -171,8 +171,68 @@ impl SystemStore {
     }
 }
 
+#[cfg(any(windows, target_os = "macos"))]
 fn unavailable(error: Error) -> StoreError {
     StoreError::Unavailable(error.to_string())
+}
+
+/// Why the Secret Service could not be opened. Only a missing session bus
+/// or no provider on it is `Unavailable` (the caller may then use its
+/// fallback); a locked collection, a dismissed prompt or a refusal is
+/// `Denied`, and anything else (a stalled bus, a daemon restarting) is a
+/// transient `Failed`. Neither of those may downgrade the storage.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn classify_open(error: Error) -> StoreError {
+    let service = match &error {
+        Error::PlatformFailure(e) | Error::NoStorageAccess(e) => {
+            e.downcast_ref::<secret_service::Error>()
+        }
+        _ => None,
+    };
+    classify_service(service, &error.to_string())
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn classify_service(service: Option<&secret_service::Error>, text: &str) -> StoreError {
+    use secret_service::Error as S;
+    const NO_PROVIDER: [&str; 2] = [
+        "org.freedesktop.DBus.Error.ServiceUnknown",
+        "org.freedesktop.DBus.Error.NameHasNoOwner",
+    ];
+    match service {
+        Some(S::Unavailable) => StoreError::Unavailable(text.to_owned()),
+        Some(S::Zbus(zbus::Error::MethodError(name, _, _)))
+            if NO_PROVIDER.contains(&name.as_str()) =>
+        {
+            StoreError::Unavailable(format!(
+                "no Secret Service provider on the session bus ({name})"
+            ))
+        }
+        // No session bus at its address (nothing there, or nobody
+        // listening on a stale socket).
+        Some(S::Zbus(zbus::Error::Connection(io, _) | zbus::Error::InputOutput(io)))
+            if matches!(
+                io.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+            ) =>
+        {
+            StoreError::Unavailable(format!("no D-Bus session: {text}"))
+        }
+        Some(S::Zbus(zbus::Error::Address(_) | zbus::Error::InterfaceNotFound)) => {
+            StoreError::Unavailable(format!("no D-Bus session: {text}"))
+        }
+        Some(S::Zbus(zbus::Error::Connection(io, _) | zbus::Error::InputOutput(io)))
+            if io.kind() == std::io::ErrorKind::PermissionDenied =>
+        {
+            StoreError::Denied(text.to_owned())
+        }
+        Some(S::Locked | S::Prompt | S::NoResult | S::PromptDisconnected) => {
+            StoreError::Denied(text.to_owned())
+        }
+        _ => StoreError::Failed(format!(
+            "the Secret Service could not be reached now: {text}"
+        )),
+    }
 }
 
 impl SecretStore for SystemStore {
@@ -264,5 +324,65 @@ mod tests {
             store.set("run/b", &long),
             Err(StoreError::Invalid(_))
         ));
+    }
+
+    /// No bus or no provider may use a fallback; locked, refused or a
+    /// stalled bus may not (036 review: never downgrade a store that is
+    /// only inaccessible now).
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn a_missing_secret_service_is_told_apart_from_a_locked_or_failing_one() {
+        use secret_service::Error as S;
+        let unknown = zbus::Error::MethodError(
+            zbus::names::OwnedErrorName::try_from("org.freedesktop.DBus.Error.ServiceUnknown")
+                .unwrap(),
+            None,
+            zbus::message::Message::method_call("/", "Ping")
+                .unwrap()
+                .build(&())
+                .unwrap(),
+        );
+        let cases = [
+            (S::Unavailable, "unavailable"),
+            (S::Zbus(unknown), "unavailable"),
+            (S::Locked, "denied"),
+            (S::Prompt, "denied"),
+            (S::PromptDisconnected, "denied"),
+            (
+                S::Zbus(zbus::Error::InputOutput(std::sync::Arc::new(
+                    std::io::Error::from(std::io::ErrorKind::TimedOut),
+                ))),
+                "failed",
+            ),
+            (
+                S::Zbus(zbus::Error::Failure("bus stalled".into())),
+                "failed",
+            ),
+            (
+                S::Zbus(zbus::Error::Connection(
+                    std::sync::Arc::new(std::io::Error::from(std::io::ErrorKind::NotFound)),
+                    "unix:path=/run/user/0/bus".parse().unwrap(),
+                )),
+                "unavailable",
+            ),
+            (
+                S::Zbus(zbus::Error::Connection(
+                    std::sync::Arc::new(std::io::Error::from(std::io::ErrorKind::PermissionDenied)),
+                    "unix:path=/run/user/0/bus".parse().unwrap(),
+                )),
+                "denied",
+            ),
+        ];
+        for (error, want) in cases {
+            let text = error.to_string();
+            let got = match classify_service(Some(&error), &text) {
+                StoreError::Unavailable(_) => "unavailable",
+                StoreError::Denied(_) => "denied",
+                StoreError::Failed(_) => "failed",
+                StoreError::Invalid(_) => "invalid",
+            };
+            assert_eq!(got, want, "{text}");
+        }
+        assert!(matches!(classify_service(None, "?"), StoreError::Failed(_)));
     }
 }
