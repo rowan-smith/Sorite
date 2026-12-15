@@ -1,4 +1,4 @@
-# NF-028 — WebView workbench disposition; workspace contract kept
+# NF-028 — Two frontends after the switch; workspace contract kept
 
 **Task identifier:** NF-028. **Queue:** native frontend migration. **Priority:** P1.
 
@@ -92,3 +92,22 @@ Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundati
 ## Amendment 2026-12-11: transitional decoration code
 
 Owner decision with ADR 0073. If the frozen WebView kept its TypeScript rainbow bracket code as a documented transitional exception (EM-005B), it is removed here with the WebView workbench's disposition; there are no two long-term decoration architectures.
+
+## Amendment 2026-12-15: retain both frontends (owner, checkpoint C)
+
+The owner approved checkpoint C on 2026-12-15 with a decision on this package. It replaces the "if kept" and "if removed" options above. **Both frontends are kept.**
+
+- **Native workbench** (`apps/desktop`): intended to become the preferred local desktop frontend, subject to the production verification of NF-027. The default does not change without the owner's separate, explicit approval.
+- **WebView workbench** (`apps/desktop-web`): maintained and available, not frozen towards removal. It may become the base for future browser-based and cloud development. It keeps building and testing in CI and keeps its development artifacts.
+- **One core.** Both use the shared core and service contracts. Business logic and language intelligence are not duplicated in either frontend. A feature reaches the WebView through the core and the session host's contract, not through a second implementation.
+- **Browser deployment is separate future work.** The Tauri application is not cloud-ready: it is a local desktop process with local files, processes and trust. A browser or cloud product needs its own plan, transport, authentication and threat model.
+
+This package therefore becomes:
+
+- Name each frontend's role in the README, getting started, the architecture overview and `desktop-web.md`. One default is stated at any time, and that is the WebView until NF-027's approval.
+- Keep both applications building, tested and producing development artifacts on three systems. State which CI jobs cover each.
+- Keep the session host's contract types documented as the workspace-facing contract (the starting point for a remote protocol), with their tests. Remove nothing the WebView, the preview host or that contract needs.
+- Record in ADR 0029 and ADR 0044 (statuses or amendments) that both frontends are retained, with the roles above.
+- Say in the limitations page how the two differ, without promising parity work on the WebView beyond what the core delivers to both.
+
+The rainbow-bracket TypeScript exception of the earlier amendment is still removed. A kept WebView draws decorations from the core's decoration contract, so that there is one decoration architecture.

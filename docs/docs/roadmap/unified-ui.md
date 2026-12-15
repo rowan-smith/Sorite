@@ -32,7 +32,7 @@ This reference **replaces the Architect V3 values** that Phase 5 was planned on 
 
 ## Where it is built
 
-"Prefer the existing frontend and rendering architecture" (U19) means the **native workbench** of [ADR 0044](../adr/0044-native-workbench-and-editor.md): `ide-workbench` (toolkit-free model), `ide-editor-view`, and the egui application in `apps/desktop`, over the shared Rust core. The WebView workbench is frozen for parity since Phase 3 013E and receives fixes only, so the unified interface is built once, natively. The WebView workbench keeps its current appearance until its disposition (NF-028).
+"Prefer the existing frontend and rendering architecture" (U19) means the **native workbench** of [ADR 0044](../adr/0044-native-workbench-and-editor.md): `ide-workbench` (toolkit-free model), `ide-editor-view`, and the egui application in `apps/desktop`, over the shared Rust core. The WebView workbench is frozen for parity since Phase 3 013E and receives fixes only, so the unified interface is built once, natively. The WebView workbench keeps its current appearance. Since checkpoint C (2026-12-15) it is kept and maintained beside the native workbench, as a possible base for future browser work ([amendment](./native-frontend-migration.md#amendment-2026-12-15-both-frontends-are-kept)); it is not removed.
 
 ```mermaid
 flowchart LR
@@ -256,7 +256,7 @@ Every package below carries a section "Amendment 2026-12-11: unified UI integrat
 | U5 Power Save Mode, invalidate caches | P4-003, P4-004 (the subsystems do not exist before them; the menu entries appear with them) |
 | U20 Performance | UI-001 (baseline), UI-008, NF-018, NF-026, NF-027; P4H-001, P4H-002, P4H-017; P5-018 |
 | U21 Accessibility | UI-003, every view package; NF-027; P5-017 |
-| U22 step 9 Remove superseded UI | UI-007 and NF-026 (native duplicates), NF-028 (WebView workbench) |
+| U22 step 9 Remove superseded UI | UI-007 and NF-026 (native duplicates); the WebView workbench is kept (owner, checkpoint C) |
 | U23, U24 Acceptance and report | Interim reports at UI-008, NF-018, NF-026; final at P5-020 and FINAL-001 |
 
 ### Phase 5 becomes the polish phase
@@ -272,7 +272,7 @@ flowchart TB
   CK --> NF13[NF-013 to NF-017 on the shell] --> B{NF-018 checkpoint B}
   B --> NF19[NF-019 to NF-025] --> C{NF-026 parity}
   B --> P3[Phase 3 018 on: views built natively on the shell]
-  C --> SW[NF-027 switch, NF-028 WebView disposition, NF-029]
+  C --> SW[NF-027 switch, NF-028 both frontends kept, NF-029]
   P3 --> P4[Phase 4] --> P4H[Phase 4H] --> P5[Phase 5 polish] --> FIN[FINAL-001 report]
 ```
 

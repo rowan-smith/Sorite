@@ -6,6 +6,12 @@ title: Architecture overview
 
 Sorite's default desktop app is a Rust process hosting a WebView frontend (React and CodeMirror 6 in Tauri 2 + Wry), plus one child process per *active* language server. Everything language-, file- and policy-related lives in a UI-independent core. The frontend shows core state and turns input into core calls through `sorite-session-host`; see [WebView desktop app](architecture/desktop-web.md). The egui app (`apps/desktop`) is a lightweight fallback over the same core ([ADR 0029](adr/0029-frontend-roles-after-phase-2-5h.md)).
 
+:::info[Two frontends, one core]
+
+The native workbench in `apps/desktop` is being built to become the preferred local desktop frontend, subject to production verification ([native frontend migration](roadmap/native-frontend-migration.md), NF-027). The default changes only with the owner's approval. The WebView workbench stays maintained after that, as a possible foundation for future browser-based and cloud work. Browser deployment is separate future work: the Tauri app is a local desktop process and is not cloud-ready. Both frontends use the same core and service contracts, and neither holds business logic or language intelligence of its own.
+
+:::
+
 ```mermaid
 flowchart TB
   subgraph Process["Sorite process"]

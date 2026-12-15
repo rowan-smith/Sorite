@@ -192,7 +192,7 @@ flowchart LR
 | NF-025 | Security review of the native application | 021, 022, 024 |
 | NF-026 | **Checkpoint C:** parity | 019 to 025 |
 | NF-027 | Production verification and default switch (owner approval required) | 026 |
-| NF-028 | WebView workbench disposition; workspace contract kept | 027 |
+| NF-028 | Two frontends after the switch; workspace contract kept | 027 |
 | NF-029 | Hardening and final acceptance (**checkpoint D**) | 028 |
 
 ### Checkpoints
@@ -375,8 +375,24 @@ What this ordering costs: Phase 3 views wait for the native shell, so visible Ph
 2. Who performs the manual screen-reader and input-method protocols, and on which machines.
 3. The decisions of the foundational architecture review that NF-007 and NF-008 consume (core events, registration of contribution points, the home of shared contract types).
 4. The Architect design artefacts, needed before theme token names are fixed in NF-023.
-5. The fate of the WebView workbench after the switch (NF-028).
+5. ~~The fate of the WebView workbench after the switch (NF-028).~~ Decided at checkpoint C: both frontends are kept (amendment below).
 
 ## Amendment 2026-12-11: unified UI integration
 
 The owner asked for the [unified interface](./unified-ui.md) to be built as the migration proceeds. The queue `next-impl/unified-ui/` (UI-001 to UI-008: audit and baseline, tokens, shared components, shell retrofit, toolbar, notifications, retrofit of delivered views, checkpoint) runs in this track after the package in progress and before NF-013. NF-013 to NF-029 build on that shell as their amendments say. Parity (NF-026) is then shown on the unified shell, and the removal of superseded native panels is part of it. Nothing else in this specification changes: budgets, ownership, checkpoints and the default-switch conditions stand.
+
+## Amendment 2026-12-15: both frontends are kept
+
+The owner decided this at checkpoint C (NF-026). The native workbench is intended to become the preferred **local desktop** frontend, subject to production verification (NF-027). The default changes only with the owner's separate approval. The WebView workbench stays **maintained and available**. It may become the foundation for future browser-based and cloud development, so it is not frozen towards removal.
+
+Both frontends use the shared core and service contracts. Neither duplicates business logic or language intelligence. Development artifacts keep being produced for both. Browser-based deployment is separate future work: the Tauri application is a local desktop process and is not cloud-ready.
+
+```mermaid
+flowchart LR
+  N["Native workbench<br/>apps/desktop<br/>(intended local desktop default)"] --> C["Shared core and service contracts<br/>ide-core and lower crates"]
+  W["WebView workbench<br/>apps/desktop-web via sorite-session-host<br/>(maintained; possible browser base)"] --> C
+  B["Browser or cloud product<br/>(future work, own plan)"] -. "would build on" .-> S["Session host contract"]
+  W --> S
+```
+
+NF-028 now keeps both and documents their roles (its task file has the details). Nothing else in this specification changes.
