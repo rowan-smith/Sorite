@@ -1559,6 +1559,7 @@ impl ResolveJob {
             supervisor: &self.supervisor,
             cancel: &self.cancel,
             owner: format!("dependencies:{}", self.provider.id()),
+            operation: 0,
             deadline: RESOLVE_TIME,
             limit: MAX_RESOLVE_OUTPUT,
             stderr_lines: 12,
@@ -1652,6 +1653,8 @@ pub(crate) struct ToolRun<'a> {
     pub supervisor: &'a ide_process::Supervisor,
     pub cancel: &'a CancelToken,
     pub owner: String,
+    /// The owner's operation (a package run's id; 0 for a resolution).
+    pub operation: u64,
     pub deadline: Duration,
     pub limit: usize,
     pub stderr_lines: usize,
@@ -1721,7 +1724,7 @@ pub(crate) fn run_tool(run: &ToolRun<'_>) -> Result<ide_process::ExitReport, Too
     let owner = ide_process::Owner {
         workspace: run.root.to_path_buf(),
         provider: run.owner.clone(),
-        operation: 0,
+        operation: run.operation,
     };
     let mut spec = ide_process::ProcessSpec::new(&program, &cwd, owner).args(&invocation.args);
     spec.env = env.into_iter().map(|(k, v)| (k.into(), v.into())).collect();

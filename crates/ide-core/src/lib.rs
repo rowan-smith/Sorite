@@ -59,9 +59,9 @@ pub use session::{
 };
 pub use session::{
     coverage, debug, dependencies, fileops, history, package_ops, prediction, project_requirements,
-    recovery, replica, resources, roots, search, semantics, settings_catalogue, symbols, tasks,
-    templates, terminals, test_explorer, tool_discovery, toolchain_install, transaction, vcs,
-    watch,
+    recovery, replica, resource_monitor, resources, roots, search, semantics, settings_catalogue,
+    symbols, tasks, templates, terminals, test_explorer, tool_discovery, toolchain_install,
+    transaction, vcs, watch,
 };
 
 pub use ide_ai as ai;

@@ -295,6 +295,12 @@ const META: &[Meta] = &[
         Live,
     ),
     meta("tests.continuous", "Continuous testing", C::Build, Live),
+    meta(
+        "resources.sample_when_hidden",
+        "Sample resources while the view is hidden",
+        C::Performance,
+        Live,
+    ),
     // Read once per session.
     meta(
         "toolchains.import_login_shell",
@@ -769,6 +775,11 @@ impl Ide {
             "tests.continuous" => {
                 self.set_continuous_tests(next.tests.continuous);
                 return Ok(());
+            }
+            "resources.sample_when_hidden" => {
+                return self
+                    .set_resource_sampling_when_hidden(next.resources.sample_when_hidden)
+                    .map_err(SettingsError::Persist);
             }
             _ => {}
         }

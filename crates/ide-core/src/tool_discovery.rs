@@ -61,6 +61,12 @@ fn admit_probes(probes: &Probes) -> Result<(), ide_contracts::wire::ContractErro
 }
 
 impl Ide {
+    /// Live processes this subsystem started, with their owners (read by
+    /// the resource monitor).
+    pub(crate) fn probe_processes(&self) -> Vec<(u32, ide_process::Owner)> {
+        self.tools.probes_supervisor.live()
+    }
+
     /// The header of every registered provider, across families: language
     /// providers, version control providers and toolchain probe sets
     /// (PF-011). For diagnostics; sorted by contract, then id.
@@ -176,6 +182,8 @@ pub(crate) struct ToolDiscovery {
     host: Option<Host>,
     /// Sorite-managed installations (`$SORITE_TOOLCHAINS` in probes).
     managed_root: PathBuf,
+    /// Where the probes run (the runner holds the same one).
+    probes_supervisor: Arc<ide_process::Supervisor>,
 }
 
 impl ToolDiscovery {
@@ -186,6 +194,7 @@ impl ToolDiscovery {
     ) -> Self {
         let (tx, rx) = channel();
         let launch = LaunchEnvironment::of(host.as_ref().unwrap_or(&Host::current()));
+        let probes_supervisor = Arc::new(ide_process::Supervisor::new());
         Self {
             probes: all_probes(),
             active: BTreeSet::new(),
@@ -198,7 +207,7 @@ impl ToolDiscovery {
             import: ShellImport::Off,
             launch,
             runner: Arc::new(CachingRunner::new(
-                SupervisedRunner::new(Arc::new(ide_process::Supervisor::new())),
+                SupervisedRunner::new(Arc::clone(&probes_supervisor)),
                 PROBE_FAILURE_COOLDOWN,
             )),
             tx,
@@ -206,6 +215,7 @@ impl ToolDiscovery {
             waker,
             host,
             managed_root,
+            probes_supervisor,
         }
     }
 

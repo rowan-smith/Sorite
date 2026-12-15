@@ -673,6 +673,12 @@ impl TaskState {
 }
 
 impl Ide {
+    /// Live processes this subsystem started, with their owners (read by
+    /// the resource monitor).
+    pub(crate) fn task_processes(&self) -> Vec<(u32, ide_process::Owner)> {
+        self.tasks.supervisor.live()
+    }
+
     // ---- configuration ----------------------------------------------------
 
     /// Tasks of the open workspace: provider tasks (after project

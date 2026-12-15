@@ -51,6 +51,7 @@ module.exports = {
         'architecture/testing',
         'architecture/dependencies',
         'architecture/package-operations',
+        'architecture/resource-monitor',
         'architecture/lazy-loading',
         'architecture/profiles',
         'architecture/extensions',
