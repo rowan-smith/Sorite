@@ -19,6 +19,10 @@
 //! - **Buffers.** `FILETIME`, `PROCESS_MEMORY_COUNTERS_EX` and the exit
 //!   code are values owned by the calling function, zero-initialised and
 //!   passed with their exact sizes.
+//! - **Exit.** A process counts as ended when `GetExitCodeProcess` gives a
+//!   code other than `STILL_ACTIVE` (259) or `GetProcessTimes` gives a
+//!   non-zero exit time; the second catches a process that exited with
+//!   code 259 itself.
 //! - **Identity.** While the handle is open the process object, and so its
 //!   pid, cannot be reused. The caller confirms after opening that the pid
 //!   still belongs to the process it expects (the resource monitor checks
@@ -107,6 +111,9 @@ impl Handle {
         if unsafe { GetExitCodeProcess(self.raw, &raw mut code) } == 0 {
             return Err(last_error());
         }
+        // A process may exit with the code 259 (`STILL_ACTIVE`) itself, so
+        // the code only proves an exit, never life; the exit time below
+        // decides the rest.
         if code != STILL_ACTIVE as u32 {
             return Err(Unavailable::Exited);
         }
@@ -128,6 +135,14 @@ impl Handle {
         };
         if times == 0 {
             return Err(last_error());
+        }
+        // The kernel records an exit time when the process ends and leaves
+        // it zero until then (the documentation calls the value undefined
+        // for a live process; the buffer is zeroed here, and the platform
+        // tests check live processes read as live). A process that exited
+        // with code 259 is caught here.
+        if filetime(exited) != 0 {
+            return Err(Unavailable::Exited);
         }
         // 100-nanosecond intervals.
         let cpu_ns = filetime(kernel)

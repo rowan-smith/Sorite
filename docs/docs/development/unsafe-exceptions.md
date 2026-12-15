@@ -65,6 +65,17 @@ Kept as Candidate so the decision and its evidence stay visible. E-04: safe alte
 - **Invariants.** Every buffer is an owned, zeroed value passed with its exact size; the returned size is checked. The Windows handle is owned by `Process`, closed once in `Drop`, and has the minimum right; the current process's pseudo-handle is never closed. Identity: macOS reads the start time before and after the other figures and reports `Exited` if it changed; Windows reads through a handle (which pins the pid), and the caller confirms the pid is still the one it expects (the job's process list) after opening. Documented in each module's `# Safety` section.
 - **Reuse.** Job-object accounting (`win32job`, safe) stays the source of each supervised tree's CPU and membership on Windows; E-06 adds only what jobs do not give: Sorite's own CPU time and the memory of each process in Sorite's own jobs.
 - **Tests.** `crates/ide-sys/tests/process_metrics.rs` on macOS and Windows CI: own process with only that platform's measures, a child listed and read, an ended child reported `Exited` through a held handle, a reused pid seen as a new process, refused processes (launchd, System) reported honestly, the child list bounded, 2,000 open and read cycles leaving no handles, four threads at once, and the cost per call (advisory).
+- **Preliminary review** (independent source review at `09d9d30`, 2026-12-15: architecture acceptable, six corrections):
+
+  | Finding | Correction |
+  |---|---|
+  | 1. Generic `pidinfo<T: Copy>` could zero-initialise an unsuitable type | Replaced by concrete `bsd_info` and `task_info` wrappers over one private `unsafe fn` with a written contract; no generic zero-initialisation remains |
+  | 2. A process may exit with code 259 (`STILL_ACTIVE`) | The exit time from `GetProcessTimes` also decides: non-zero means ended. Test `a_process_that_exited_with_code_259_reads_as_ended` |
+  | 3. CPU conversion untested against a known workload | `cpu_time_matches_a_controlled_workload`: a child spins one thread for 800 ms; the CPU read must be 0.4 to 1.6 times that (a wrong Mach timebase is about 40 times off), and idling must add under 100 ms. The ratio is printed per platform and architecture |
+  | 4. `proc_listchildpids` units and errors | libproc returns a pid count, and 0 for a refused call as for "no children". `children` now probes with no buffer (a positive estimate whenever the kernel answers), checks the parent is the same process before and after, and treats a full buffer as possibly cut. An ended parent is an error, never an empty tree (test) |
+  | 5. Identity and attribution at integration | Integration requirement: Windows confirms job membership after opening each handle; macOS treats an exit, a changed parent or a changed start time as a new or ended process, and an unreadable child list as incomplete |
+  | 6. Platform evidence | Windows and macOS CI results, handle-cleanup counts and per-call cost recorded in the [validation ledger](../roadmap/phase-3-validation.md#030-amendments); the full soundness review is still to come |
+
 - **Status.** Approved in principle on 2026-12-15. Not shipped: no product crate depends on `ide-sys` until an independent soundness review passes and the owner gives final approval; the boundary check enforces this.
 - **Fallback.** Without it, macOS figures are unavailable and Windows rows show job totals and supervised roots' memory only (today's behaviour).
 - **Exit.** Retire if `std` or a small maintained safe crate provides these readings.

@@ -2553,7 +2553,7 @@ The owner approved 030 and ADR 0087 on 2026-12-15 (04:51Z) with five amendments,
 
 ## 031 — Shared profiling, flame graphs and benchmark infrastructure
 
-**Result:** done in the core with one real profiler, Node's V8 sampler, and readers for the common capture and benchmark formats. The Profiler view and flame-graph tabs are drawn by the native workbench; the WebView workbench is not extended. Design: [Profiling](../architecture/profiling.md); [ADR 0088](../adr/0088-profiling.md) (proposed).
+**Result:** done in the core with one real profiler, Node's V8 sampler, and readers for the common capture and benchmark formats. The Profiler view and flame-graph tabs are drawn by the native workbench; the WebView workbench is not extended. Design: [Profiling](../architecture/profiling.md); [ADR 0088](../adr/0088-profiling.md), accepted by the owner on 2026-12-15.
 
 **Commits:** `af2f258` (ide-profiling), `0a195e3` (contract, adapter, subsystem), this close-out.
 

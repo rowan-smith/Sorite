@@ -51,6 +51,95 @@ fn report(what: &str, times: &mut [Duration]) {
     );
 }
 
+/// A helper run as a child: spins one thread for `E06_SPIN_MS` of wall
+/// time, says so on stdout, then idles until killed.
+#[test]
+#[ignore = "a helper the CPU accuracy test starts"]
+fn spin_helper() {
+    let Some(ms) = std::env::var("E06_SPIN_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+    else {
+        return;
+    };
+    let end = Instant::now() + Duration::from_millis(ms);
+    let mut x = 0u64;
+    while Instant::now() < end {
+        x = std::hint::black_box(x.wrapping_mul(31).wrapping_add(7));
+    }
+    println!("spun {x}");
+    std::thread::sleep(Duration::from_secs(30));
+}
+
+/// CPU time of a child that spun one thread for `spin` of wall time and
+/// now idles, read with `read_cpu` once it says it is done.
+#[cfg(any(windows, target_os = "macos"))]
+fn spun_cpu(spin: Duration, read_cpu: impl Fn(u32) -> u64) -> (u64, u64) {
+    use std::io::BufRead;
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--ignored",
+            "--exact",
+            "spin_helper",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env("E06_SPIN_MS", spin.as_millis().to_string())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    let mut lines = std::io::BufReader::new(child.stdout.take().unwrap()).lines();
+    assert!(lines.any(|l| l.is_ok_and(|l| l.contains("spun"))));
+    let first = read_cpu(pid);
+    std::thread::sleep(Duration::from_millis(300));
+    let idle = read_cpu(pid);
+    end(child);
+    (first, idle)
+}
+
+/// The CPU time read for a controlled workload matches it: one thread
+/// spinning for 800 ms of wall time uses close to 800 ms of CPU (less if
+/// the machine was busy, a little more for the test harness starting),
+/// and idling adds almost nothing. A wrong time unit (the Mach timebase
+/// is 125/3 on Apple silicon) would be off by a factor of about 40.
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn cpu_time_matches_a_controlled_workload() {
+    let spin = Duration::from_millis(800);
+    #[cfg(target_os = "macos")]
+    let read_cpu = |pid: u32| process_metrics::read(pid).unwrap().cpu_ns.unwrap();
+    #[cfg(windows)]
+    let read_cpu = |pid: u32| {
+        ide_sys::process_metrics::Process::open(pid)
+            .unwrap()
+            .read()
+            .unwrap()
+            .cpu_ns
+            .unwrap()
+    };
+    let (cpu, idle) = spun_cpu(spin, read_cpu);
+    let ratio = cpu as f64 / spin.as_nanos() as f64;
+    println!(
+        "{{\"metric\":\"e06_cpu_accuracy\",\"os\":\"{}\",\"arch\":\"{}\",\"spin_ms\":{},\"cpu_ms\":{:.1},\"ratio\":{:.3},\"idle_300ms_cpu_ms\":{:.1}}}",
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        spin.as_millis(),
+        cpu as f64 / 1e6,
+        ratio,
+        idle.saturating_sub(cpu) as f64 / 1e6
+    );
+    assert!(
+        (0.4..=1.6).contains(&ratio),
+        "cpu {cpu} ns for {spin:?} of spinning"
+    );
+    assert!(idle >= cpu, "CPU time ran backwards");
+    // Idle: under 100 ms of CPU in 300 ms.
+    assert!(idle - cpu < 100_000_000, "{cpu} -> {idle}");
+}
+
 #[cfg(target_os = "macos")]
 mod macos {
     use super::*;
@@ -94,7 +183,11 @@ mod macos {
         let read = process_metrics::read(pid).unwrap();
         assert_eq!(read.parent, Some(std::process::id()));
         assert_eq!(read.name, "sleep");
+        // A process with no children has an empty list, said to be whole.
+        assert_eq!(process_metrics::children(pid, 8), Ok((Vec::new(), false)));
         end(child);
+        // A parent that is gone is an error, never an empty tree.
+        assert!(process_metrics::children(pid, 8).is_err());
         // Reaped: the pid no longer names a process (unless reused, which
         // shows as a different start time).
         match process_metrics::read(pid) {
@@ -216,6 +309,27 @@ mod windows {
             Err(e) => panic!("{e}"),
         }
         assert_eq!(Process::open(0).unwrap_err(), Unavailable::Exited);
+    }
+
+    #[test]
+    fn a_process_that_exited_with_code_259_reads_as_ended() {
+        // 259 is STILL_ACTIVE, the code GetExitCodeProcess gives a live
+        // process; the exit time tells them apart.
+        let mut child = Command::new("cmd")
+            .args(["/C", "exit 259"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let status = child.wait().unwrap();
+        assert_eq!(status.code(), Some(259));
+        // `child` still holds its handle, so the ended process (and its
+        // pid) is kept and can be opened.
+        let process = Process::open(pid).unwrap();
+        assert_eq!(process.read(), Err(Unavailable::Exited));
+        drop(child);
     }
 
     #[test]

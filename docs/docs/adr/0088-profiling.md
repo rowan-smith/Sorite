@@ -1,6 +1,6 @@
 # 0088: Profiles through each ecosystem's profiler, read and kept privately by the core
 
-- Status: Proposed (2026-12-15), Phase 3 031
+- Status: Accepted (2026-12-15, by the owner), Phase 3 031
 - Date: 2026-12-15
 - Builds on [0051](./0051-contribution-registries.md) (registries), [0052](./0052-core-invalidation-events.md) (invalidations), [0054](./0054-subsystem-ownership.md) (subsystems), [0063](./0063-run-configurations.md) (run configurations); design: [Profiling](../architecture/profiling.md)
 
