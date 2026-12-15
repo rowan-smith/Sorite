@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use ide_core::config::ConfigPaths;
-use ide_core::languages::provider::{OutputStream, TaskAction};
+use ide_core::languages::provider::TaskAction;
 use ide_core::tasks::{TaskCommand, TaskConfig};
 use ide_core::testing::TestTarget;
 use ide_core::{Ide, IdeOptions};
@@ -65,7 +65,12 @@ fn a_flood_of_output_is_read_in_bounded_steps_and_kept_bounded() {
         // offset jumps by the dropped bytes, which are not read.
         let skipped = r
             .ide
-            .task_output_since(run, OutputStream::Stdout, before, READ_PER_FRAME)
+            .task_output_since(
+                run,
+                ide_core::languages::provider::OutputStream::Stdout,
+                before,
+                READ_PER_FRAME,
+            )
             .map_or(0, |c| c.skipped);
         let more = tasks.sync_output(&r.ide);
         let after = tasks.output().map_or(0, |b| b.offset);

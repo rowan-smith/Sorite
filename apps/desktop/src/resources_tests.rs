@@ -63,20 +63,25 @@ fn the_resources_window_samples_only_while_shown() {
                     .any(|r| r.kind == ide_core::resource_monitor::ResourceKind::Sorite),
                 "the Sorite process is a row"
             );
-            // The total has a figure in a measure of this platform that
-            // sums (PSS or private on Linux). On Windows the figures come
-            // from job objects, so with no supervised process yet (and the
-            // per-process reader off, E-06) the total is unavailable: the
-            // window must say so, never show zero.
+            // On Linux the Sorite process's own memory is always read.
+            if cfg!(target_os = "linux") {
+                let own = sample
+                    .rows
+                    .iter()
+                    .find(|r| r.kind == ide_core::resource_monitor::ResourceKind::Sorite)
+                    .unwrap();
+                assert!(own.memory.pss_kib.is_some(), "{:?}", own.memory);
+            }
+            // The total sums every process of the tree, so one process
+            // that could not be read (a test's child that exited between
+            // the listing and the read on Linux; no supervised process
+            // yet on Windows, with E-06 off) leaves it unavailable. The
+            // window must then say so, never show a partial sum or zero.
             let summed = sample
                 .measures
                 .iter()
                 .any(|m| m.sums() && sample.total.get(*m).is_some());
-            if cfg!(target_os = "linux") {
-                assert!(summed, "{:?} {:?}", sample.measures, sample.total);
-            } else if !summed {
-                // What the window's total line shows for each summing
-                // measure: unavailable, never a zero.
+            if !summed {
                 use ide_workbench::model::resource_monitor as model;
                 let shown = model::measures(None, &sample.total, sample.measures);
                 let summing: Vec<_> = sample.measures.iter().filter(|m| m.sums()).collect();
