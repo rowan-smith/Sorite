@@ -189,6 +189,9 @@ fn the_page_reads_the_core_list() {
             "ai",
             "preview",
             "dependencies",
+            // The resource monitor (Phase 3 030) is drawn natively only;
+            // this page has no case for it and its layouts never place it.
+            "resources",
             "problems",
             "locations",
             "tasks",
