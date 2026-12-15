@@ -115,6 +115,8 @@ pub mod http_client;
 
 #[path = "documentation.rs"]
 pub mod documentation;
+#[path = "recent_projects.rs"]
+pub mod recent_projects;
 
 #[path = "supporting.rs"]
 pub(crate) mod supporting;
@@ -572,6 +574,7 @@ pub struct Ide {
     pub(crate) profiling: profiling::ProfilingState,
     pub(crate) http: http_client::HttpClientState,
     pub(crate) documentation: documentation::DocumentationState,
+    pub(crate) recent: recent_projects::RecentProjectsState,
     pub(crate) breakpoints: crate::breakpoints::BreakpointStore,
     pub(crate) appearance: crate::appearance::Appearance,
     pub(crate) artifacts: crate::artifacts::ArtifactState,
@@ -815,6 +818,7 @@ impl Ide {
             profiling: profiling::ProfilingState::new(),
             http: http_client::HttpClientState::new(),
             documentation: documentation::DocumentationState::new(),
+            recent: recent_projects::RecentProjectsState::new(&paths),
             breakpoints: crate::breakpoints::BreakpointStore::new(&paths),
             appearance: crate::appearance::Appearance::new(
                 settings.appearance.clone(),
@@ -1164,6 +1168,11 @@ impl Ide {
         self.roots.push(workspace);
         self.roots_changed();
         self.scan_recovery();
+        // A list that cannot be written is shown on the welcome page; it
+        // never stops a folder from opening.
+        if let Some(root) = self.roots.last().map(|r| r.root().to_path_buf()) {
+            let _ = self.remember_recent_project(&root);
+        }
         Ok(())
     }
 
@@ -4531,6 +4540,7 @@ pub(crate) struct Parts<'a> {
     pub(crate) profiling: &'a mut profiling::ProfilingState,
     pub(crate) http: &'a mut http_client::HttpClientState,
     pub(crate) documentation: &'a mut documentation::DocumentationState,
+    pub(crate) recent: &'a mut recent_projects::RecentProjectsState,
 }
 
 impl Ide {
@@ -4566,6 +4576,7 @@ impl Ide {
             profiling: &mut self.profiling,
             http: &mut self.http,
             documentation: &mut self.documentation,
+            recent: &mut self.recent,
         }
     }
 
@@ -4596,8 +4607,9 @@ impl Ide {
             profiling,
             http,
             documentation,
+            recent,
         } = self.parts(now);
-        let all: [&mut dyn Subsystem; 18] = [
+        let all: [&mut dyn Subsystem; 19] = [
             tasks,
             terminals,
             vcs,
@@ -4616,6 +4628,7 @@ impl Ide {
             profiling,
             http,
             documentation,
+            recent,
         ];
         for subsystem in all {
             step(subsystem, &mut cx);

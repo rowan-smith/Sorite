@@ -91,6 +91,8 @@ http
 # Subsystem: documentation pages fetched from the web on request
 # (Phase 3 034).
 documentation
+# Subsystem: recent projects shared by every window (035)
+recent
 # Subsystem: appearance selection, built-in icon packs, overrides, the key
 # interner and classification rules (NF-R13, ADR 0065).
 appearance

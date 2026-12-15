@@ -87,6 +87,11 @@ impl ConfigPaths {
         self.dir.join("recovery")
     }
 
+    /// Recent projects, shared by every window (Phase 3 035).
+    pub fn recent_projects(&self) -> PathBuf {
+        self.dir.join("recent-projects.toml")
+    }
+
     /// Workbench state between sessions: layout and recent folders.
     /// Downloaded schemas (one file per URL).
     pub fn schema_cache(&self) -> PathBuf {

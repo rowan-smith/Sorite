@@ -31,6 +31,11 @@ linefiles.rs text
 # proposal.
 package_ops.rs disk
 proposals.rs disk
+# recent_projects.rs keeps the recent projects list (035) in
+# <config>/recent-projects.toml with its lock file, and renames a damaged
+# list aside; it never writes a project and is not an agent or extension
+# operation.
+recent_projects.rs disk
 recovery.rs disk text
 resources.rs disk
 run_configs.rs disk
