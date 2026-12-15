@@ -2550,3 +2550,37 @@ The owner approved 030 and ADR 0087 on 2026-12-15 (04:51Z) with five amendments,
 **Overhead.** `sample_cost_is_reported_on_every_platform` prints the cost of 30 back-to-back samples (task tree and terminal open) on every CI platform; E-06's tests print the cost per call. Local Linux VM (4 vCPU Xeon 2.10 GHz, debug build): 4 processes, median 1.16 ms, p95 1.90 ms, max 2.60 ms. CI results for Windows and macOS: to be recorded from the run below.
 
 **Pending.** E-06 independent soundness review and the owner's final approval; then the monitor uses it for macOS and for Windows' own CPU and members' memory. Physical hardware (Windows, Apple silicon, Intel Mac) has not been measured; CI runners are virtual machines.
+
+## 031 — Shared profiling, flame graphs and benchmark infrastructure
+
+**Result:** done in the core with one real profiler, Node's V8 sampler, and readers for the common capture and benchmark formats. The Profiler view and flame-graph tabs are drawn by the native workbench; the WebView workbench is not extended. Design: [Profiling](../architecture/profiling.md); [ADR 0088](../adr/0088-profiling.md) (proposed).
+
+**Commits:** `af2f258` (ide-profiling), `0a195e3` (contract, adapter, subsystem), this close-out.
+
+### What was built
+
+- **`ide-profiling`**: folded stacks, Chrome `.cpuprofile` (cycle and dangling-child checks, time weights) and speedscope (sampled and evented) into one call tree; hotspots, flame layout, comparison by share; Google Benchmark, pytest-benchmark and Criterion results with metadata, compared only under equal conditions. All bounded.
+- **Contract 3.8**: `ProviderRole::Profiling`, `profile(project, request) -> ProfilePlan`; manifest role `profiling`; contract `sorite.language.profiling`. JavaScript plans `node --cpu-prof`.
+- **Subsystem** `ProfilingState`: profile run configurations as supervised tasks into private temporary folders, reading off the owner thread, import, export (copy, never replaces), compare, stop, cancel, delete, source navigation only inside open folders, benchmark import and runs; `Invalidation::Profiling` (vocabulary 1.13); notifications for progress and outcome.
+- **Commands**: `profiling.profileSelected` (trusted), `profiling.stop`; `importProfile`, `exportProfile`, `compareProfiles`, `importBenchmark`, `compareBenchmarks` are drawn by a frontend (file pickers).
+- **View**: `profiler`, bottom dock.
+
+### Tests
+
+| Requirement | Evidence |
+|---|---|
+| Synthetic known weights, call tree, flame graph | `ide-profiling` `captures` (11 tests); core `a_synthetic_profiler_runs_supervised_and_its_capture_has_the_known_weights` (synthetic provider through a real supervised process) |
+| Malformed and huge captures | `malformed_huge_and_truncated_captures_are_refused_with_a_reason` (cycle, truncated JSON, 128 MiB + 1 sparse file refused from its size) |
+| Real minimal adapter | `profiling_real` `a_node_script_is_profiled_and_its_hot_function_opens_in_the_workspace` (Node 22 locally; CI real-toolchains step) |
+| Cancel and cleanup | `profiling_needs_trust_and_a_cancelled_profile_leaves_nothing`; `profiling_real` stop and cancel test (stopped Node run reports why, folders deleted) |
+| Source navigation, invalid symbols | `an_imported_capture_is_read_off_the_owner_thread_and_navigates_only_into_the_workspace` (unknown frames, outside folders, missing files, folded stacks without files) |
+| Benchmark metadata | `benchmark_runs_compare_only_under_the_same_conditions` (build type, workload) |
+| Second registrant, refused plan | `a_second_profiler_that_writes_outside_its_folder_is_refused_before_running` |
+| Bounds | `profiles_are_bounded_and_the_oldest_finished_one_goes` |
+
+Local results (Linux VM): `cargo test -p ide-profiling` 11 passed; `-p ide-core --test profiling` 9 passed; `--test profiling_real -- --ignored` 2 passed; contract, command, presentation and access fixture tests pass; clippy clean on Linux and `x86_64-pc-windows-gnu`.
+
+**Unified UI.** The core gives the native workbench the profiles, benchmark runs, commands, view id and refresh signal. Profiling sessions belong in the bottom dock and flame graphs and comparisons in editor-workspace tabs, built on the shared table, tree and notification components by the native frontend thread. Profile is a run-configuration type, not a fixed toolbar button.
+
+**Limitations.** One real profiler (Node); others refuse with a reason. Node writes no capture when stopped. No attach; memory, allocation, GC and contention profiles are P2. Profiles last for the session only.
+
