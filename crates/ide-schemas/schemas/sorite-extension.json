@@ -151,7 +151,8 @@
                   "prediction": {"$ref": "#/definitions/providerId"},
                   "ai_context": {"$ref": "#/definitions/providerId"},
                   "tests": {"$ref": "#/definitions/providerId"},
-                  "dependencies": {"$ref": "#/definitions/providerId"}
+                  "dependencies": {"$ref": "#/definitions/providerId"},
+                  "profiling": {"$ref": "#/definitions/providerId"}
                 }
               }
             }

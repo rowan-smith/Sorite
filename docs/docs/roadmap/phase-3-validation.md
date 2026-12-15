@@ -2547,7 +2547,16 @@ The owner approved 030 and ADR 0087 on 2026-12-15 (04:51Z) with five amendments,
 | Hidden means no sampling | `a_hidden_monitor_takes_no_samples` now also checks `resource_summary` is empty while hidden and present only by the opt-in |
 | macOS and Windows E-06 calls | `crates/ide-sys/tests/process_metrics.rs` (own process with only that platform's measures, child listing and its bound, reaped child, refused process, 2,000 open/read cycles without leaked handles, four threads) |
 
-**Overhead.** `sample_cost_is_reported_on_every_platform` prints the cost of 30 back-to-back samples (task tree and terminal open) on every CI platform; E-06's tests print the cost per call. Local Linux VM (4 vCPU Xeon 2.10 GHz, debug build): 4 processes, median 1.16 ms, p95 1.90 ms, max 2.60 ms. CI results for Windows and macOS: to be recorded from the run below.
+**Overhead.** `sample_cost_is_reported_on_every_platform` prints the cost of 30 back-to-back samples (task tree and terminal open) on every CI platform; E-06's tests print the cost per call. Local Linux VM (4 vCPU Xeon 2.10 GHz, debug build): 4 processes, median 1.16 ms, p95 1.90 ms, max 2.60 ms. CI results, extended run [49474824042](https://github.com/rowan-smith/Sorite/actions/runs/49474824042) on `5bf25f9` (GitHub-hosted virtual runners, debug builds; advisory):
+
+| Platform | E-06 tests | Cost per call (median / p95 / max) | CPU accuracy (800 ms single-thread spin) | Monitor sample (median / p95 / max) |
+|---|---|---|---|---|
+| macOS 15, Apple silicon (aarch64) | 6 of 6 passed | `read`: 2.7 / 3.4 / 23.4 µs | 799.2 ms read (ratio 0.999); idle 300 ms added 0.0 ms | 0.00 / 0.01 / 0.05 ms: no processes read (E-06 not enabled in product builds) |
+| Windows Server, x64 | 7 of 7 passed (handle count steady over 2,000 open and read cycles) | `open` + `read`: 3.6 / 4.1 / 25.6 µs | 750.0 ms read (ratio 0.938); idle 300 ms added 0.0 ms | 0.07 / 0.11 / 0.19 ms: 4 processes through job objects, 2 rows |
+
+The owner checked the same run independently (2026-12-15, 07:07Z) and found the same figures. The CPU figures confirm the Mach timebase conversion on Apple silicon: a wrong unit would read about 40 times too high.
+
+Other results of that run, all fixed in the next commit: the WebView and session-host lockfiles lacked `ide-profiling` (refreshed offline, nothing else changed); the extension manifest schema did not know the `profiling` provider role; and on Windows `targets::a_lost_reply_is_reported_and_not_replayed` timed out because a folder listing started by attaching the target was still in flight when the test armed its one lost reply, so the listing took the fault and the save succeeded. The product behaved correctly (the listing's failure was reported; nothing was replayed); the fixture now waits for three quiet rounds before a test injects a fault.
 
 **Pending.** E-06 independent soundness review and the owner's final approval; then the monitor uses it for macOS and for Windows' own CPU and members' memory. Physical hardware (Windows, Apple silicon, Intel Mac) has not been measured; CI runners are virtual machines.
 

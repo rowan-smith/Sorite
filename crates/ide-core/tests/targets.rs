@@ -38,6 +38,7 @@ fn fixture() -> Fixture {
     ide.poll(Instant::now());
     let id = ide.workspace().unwrap().id();
     let remote = TestTarget::attach(&mut ide, id, "box");
+    settle(&mut ide);
     ide.take_invalidations();
     Fixture {
         _dir: dir,
@@ -45,6 +46,25 @@ fn fixture() -> Fixture {
         ide,
         doc,
         remote,
+    }
+}
+
+/// Let work started before a test (listings after attaching, late file
+/// watcher events, which Windows delivers later than the other platforms)
+/// finish, so an injected fault hits the request the test makes and not a
+/// listing still in flight: three quiet rounds in a row, at most 3 s.
+fn settle(ide: &mut Ide) {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut quiet = 0;
+    while quiet < 3 && Instant::now() < deadline {
+        let polled = ide.poll(Instant::now());
+        let finished = ide.wait_for_background(Duration::from_millis(100));
+        if polled.is_empty() && finished.is_empty() {
+            quiet += 1;
+        } else {
+            quiet = 0;
+        }
+        std::thread::sleep(Duration::from_millis(30));
     }
 }
 

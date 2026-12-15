@@ -545,6 +545,7 @@ dependencies = [
  "ide-languages",
  "ide-private-file",
  "ide-process",
+ "ide-profiling",
  "ide-schemas",
  "ide-terminal",
  "ide-text",
@@ -766,6 +767,14 @@ dependencies = [
  "thiserror 2.0.21",
  "ureq",
  "win32job",
+]
+
+[[package]]
+name = "ide-profiling"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
