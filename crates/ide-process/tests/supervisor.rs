@@ -306,3 +306,46 @@ fn only_the_local_target_launches() {
     let handle = supervisor.spawn(emulated, None).unwrap();
     assert!(handle.wait_timeout(Duration::from_secs(10)).is_some());
 }
+
+#[test]
+fn merged_output_keeps_the_order_the_child_wrote() {
+    use std::io::Read;
+    let supervisor = Supervisor::new();
+    // Alternating streams, many times: two pipes read on two threads
+    // would interleave them as they arrive.
+    let steps: Vec<String> = (0..200)
+        .map(|i| {
+            if i % 2 == 0 {
+                format!("err:e{i}")
+            } else {
+                format!("out:o{i}")
+            }
+        })
+        .collect();
+    let mut args = vec!["script"];
+    args.extend(steps.iter().map(String::as_str));
+    let mut s = spec(&args);
+    s.stdout = OutputMode::Piped;
+    s.stderr = ide_process::ErrorMode::Merged;
+    let mut handle = supervisor.spawn(s, None).unwrap();
+    assert!(handle.take_stdout().is_none() && handle.take_stderr().is_none());
+    let mut text = String::new();
+    handle
+        .take_merged()
+        .expect("one stream")
+        .read_to_string(&mut text)
+        .unwrap();
+    let want: Vec<String> = (0..200)
+        .map(|i| format!("{}{i}", if i % 2 == 0 { 'e' } else { 'o' }))
+        .collect();
+    assert_eq!(text.lines().collect::<Vec<_>>(), want);
+    assert!(handle.wait_timeout(WAIT).unwrap().success);
+
+    // Merging needs a piped stdout.
+    let mut wrong = spec(&["exit", "0"]);
+    wrong.stderr = ide_process::ErrorMode::Merged;
+    assert!(matches!(
+        supervisor.spawn(wrong, None),
+        Err(SpawnError::Spawn { .. })
+    ));
+}
