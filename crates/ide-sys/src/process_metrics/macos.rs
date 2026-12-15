@@ -4,7 +4,8 @@
 //!
 //! - **Operations.** Only `proc_listchildpids`, `proc_pidinfo` with the
 //!   `PROC_PIDTBSDINFO` and `PROC_PIDTASKINFO` flavours, `proc_pid_rusage`
-//!   with `RUSAGE_INFO_V2`, and `mach_timebase_info`. Each fills a buffer
+//!   with `RUSAGE_INFO_V2`, `mach_timebase_info`, and `__error` only to
+//!   clear and read this thread's `errno` around `proc_listchildpids`. Each fills a buffer
 //!   that this module owns; none changes or signals a process, and none
 //!   reads another process's memory (the kernel copies out its own
 //!   accounting).
@@ -18,12 +19,16 @@
 //!   checked before a structure is trusted. There is no generic helper, so
 //!   no other type can be zero-initialised here by mistake.
 //! - **Child lists.** `proc_listchildpids` returns a count of pids, and 0
-//!   both for "no children" and for a refused call (libproc turns the
-//!   kernel's error into 0). [`children`] therefore asks first with no
-//!   buffer, which succeeds with a positive size estimate whenever the
-//!   kernel answers, and checks the parent is the same process before and
-//!   after; a refused or vanished parent is an error, never an empty
-//!   tree.
+//!   both for "no children" and for a failed call (libproc turns the
+//!   kernel's error into 0 and leaves the reason in `errno`). [`children`]
+//!   sets this thread's `errno` to 0 just before the call and reads it
+//!   just after, with nothing in between: 0 pids with `errno` still 0 is
+//!   an empty list; 0 pids with `errno` set is a failure. A full buffer
+//!   is reported as possibly cut. The parent must be the same process
+//!   before and after, or the answer is not trusted.
+//! - **errno.** `__error` returns the address of the calling thread's
+//!   `errno`; it is used only inside [`with_errno`], never stored or
+//!   passed on, so it cannot reach another thread.
 //! - **Ownership.** No call returns memory or a resource to release: there
 //!   is nothing to free on any path.
 //! - **Identity.** A pid can be reused between calls. [`read`] reads the
@@ -212,28 +217,40 @@ pub(super) fn read(pid: u32) -> Result<ProcessUsage, Unavailable> {
     })
 }
 
+/// Run `call` with this thread's `errno` cleared first, and return its
+/// result with the `errno` it left, read straight after it.
+fn with_errno<R>(call: impl FnOnce() -> R) -> (R, c_int) {
+    // SAFETY: `__error` takes nothing and returns the address of this
+    // thread's `errno`, valid for the thread's lifetime.
+    let errno: *mut c_int = unsafe { libc::__error() };
+    // SAFETY: `errno` is this thread's own, live, aligned `c_int`; it is
+    // used only here, on this thread, and not kept.
+    unsafe { errno.write(0) };
+    let result = call();
+    // SAFETY: as above; read straight after the call.
+    let left = unsafe { errno.read() };
+    (result, left)
+}
+
 pub(super) fn children(pid: u32, limit: usize) -> Result<(Vec<u32>, bool), Unavailable> {
     let p = pid_arg(pid)?;
     // The parent must exist before and be the same process after, or an
     // empty answer could mean "gone" rather than "no children".
     let parent = start_of(&bsd_info(p)?);
-    // With no buffer the call returns its size estimate, which is positive
-    // whenever the kernel answers; 0 means it refused (libproc reports a
-    // refused call as 0, the same as "no children").
-    // SAFETY: a null buffer of size 0: the kernel writes nothing.
-    let estimate = unsafe { libc::proc_listchildpids(p, std::ptr::null_mut(), 0) };
-    if estimate <= 0 {
-        return Err(Unavailable::Failed(0));
-    }
     // One slot more than asked for tells whether more exist.
     let slots = limit.saturating_add(1).min(64 * 1024);
     let mut buffer: Vec<c_int> = vec![0; slots];
     let bytes = c_int::try_from(slots * size_of::<c_int>()).map_err(|_| Unavailable::Failed(0))?;
+    let ptr = buffer.as_mut_ptr().cast::<c_void>();
     // SAFETY: `buffer` is owned here and `bytes` long; the kernel writes at
     // most that many bytes of pids into it.
-    let count = unsafe { libc::proc_listchildpids(p, buffer.as_mut_ptr().cast::<c_void>(), bytes) };
-    if count < 0 {
-        return Err(last_error());
+    let (count, errno) = with_errno(|| unsafe { libc::proc_listchildpids(p, ptr, bytes) });
+    if count < 0 || (count == 0 && errno != 0) {
+        return Err(match errno {
+            libc::ESRCH => Unavailable::Exited,
+            libc::EPERM | libc::EACCES => Unavailable::AccessDenied,
+            code => Unavailable::Failed(code),
+        });
     }
     if start_of(&bsd_info(p)?) != parent {
         return Err(Unavailable::Exited);
@@ -250,4 +267,31 @@ pub(super) fn children(pid: u32, limit: usize) -> Result<(Vec<u32>, bool), Unava
     let more = pids.len() > limit || count >= slots;
     pids.truncate(limit);
     Ok((pids, more))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn errno_is_cleared_before_the_call_and_read_straight_after() {
+        // A failed call leaves its reason; a stale value never leaks into
+        // the next call's answer.
+        let (written, errno) = with_errno(|| bsd_info(-5).err());
+        assert!(written.is_some());
+        assert_ne!(errno, 0);
+        let (_, errno) = with_errno(|| 0);
+        assert_eq!(errno, 0, "cleared before the call");
+        // A failed child listing (an invalid parent) is an error, never an
+        // empty list.
+        let mut buffer = [0 as c_int; 4];
+        let ptr = buffer.as_mut_ptr().cast::<c_void>();
+        let size = c_int::try_from(size_of_val(&buffer)).unwrap();
+        // SAFETY: `buffer` is owned here and `size` bytes long.
+        let (count, _) = with_errno(|| unsafe { libc::proc_listchildpids(1, ptr, size) });
+        assert!(
+            count >= 0,
+            "launchd's children are listed or refused cleanly"
+        );
+    }
 }

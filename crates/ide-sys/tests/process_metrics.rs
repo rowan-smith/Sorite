@@ -51,6 +51,51 @@ fn report(what: &str, times: &mut [Duration]) {
     );
 }
 
+/// A child killed while another thread keeps reading it: every read is
+/// either a measurement or "ended", never a failure or a stale reading
+/// after the end, and once it is reaped it stays ended.
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn a_process_ended_while_being_sampled_reads_as_ended() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    for _ in 0..5 {
+        let child = sleeper();
+        let pid = child.id();
+        let stop = Arc::new(AtomicBool::new(false));
+        let reader = {
+            let stop = Arc::clone(&stop);
+            std::thread::spawn(move || {
+                #[cfg(windows)]
+                let process = ide_sys::process_metrics::Process::open(pid).unwrap();
+                let mut ended = false;
+                let mut reads = 0;
+                while !stop.load(Ordering::Relaxed) || !ended {
+                    #[cfg(windows)]
+                    let result = process.read();
+                    #[cfg(target_os = "macos")]
+                    let result = process_metrics::read(pid);
+                    match result {
+                        Ok(usage) => {
+                            assert!(!ended, "read as running after it ended: {usage:?}");
+                            assert_eq!(usage.pid, pid);
+                        }
+                        Err(Unavailable::Exited) => ended = true,
+                        Err(e) => panic!("{e}"),
+                    }
+                    reads += 1;
+                    assert!(reads < 1_000_000, "never seen to end");
+                }
+                reads
+            })
+        };
+        std::thread::sleep(Duration::from_millis(50));
+        end(child);
+        stop.store(true, Ordering::Relaxed);
+        assert!(reader.join().unwrap() > 0);
+    }
+}
+
 /// A helper run as a child: spins one thread for `E06_SPIN_MS` of wall
 /// time, says so on stdout, then idles until killed.
 #[test]

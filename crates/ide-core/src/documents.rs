@@ -160,6 +160,10 @@ pub struct OpenDocument {
     pub(crate) uri: Option<Uri>,
     /// Language service this document is registered with, if any.
     pub(crate) service: Option<ServiceKey>,
+    /// The language service the user unloaded for it: the document is not
+    /// attached again (by discovery, trust or root changes) until that
+    /// service, or every service, is restarted.
+    pub(crate) unloaded: Option<ServiceKey>,
     /// The version last loaded or saved; `None` before the first save.
     pub(crate) fingerprint: Option<Fingerprint>,
     pub disk_state: DiskState,

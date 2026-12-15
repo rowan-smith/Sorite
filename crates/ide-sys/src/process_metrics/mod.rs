@@ -126,7 +126,8 @@ pub fn children(pid: u32, limit: usize) -> Result<(Vec<u32>, bool), Unavailable>
 }
 
 /// An open, read-only reference to a process (Windows): the handle has
-/// only the right to query limited information, and is closed when this
+/// only the rights to query limited information and to see whether
+/// the process has ended (`SYNCHRONIZE`, polled with a zero timeout), and is closed when this
 /// is dropped. While it is open the process's pid cannot be reused.
 #[derive(Debug)]
 pub struct Process {

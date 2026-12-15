@@ -83,28 +83,77 @@ fn weight(v: f64, scale: Option<f64>) -> u64 {
     }
 }
 
+/// Most profiles (threads) of one file read; more are counted as dropped.
+const MAX_PROFILES: usize = 256;
+
 pub(crate) fn read(text: &str) -> Result<Profile, ReadError> {
     let file: File =
         serde_json::from_str(text).map_err(|e| ReadError(format!("not a speedscope file: {e}")))?;
-    let Some(first) = file.profiles.into_iter().next() else {
-        return err("the file has no profiles");
-    };
-    let unit_name = match &first {
+    let unit_of = |p: &RawProfile| match p {
         RawProfile::Sampled { unit, .. } | RawProfile::Evented { unit, .. } => unit.clone(),
     };
+    let Some(first) = file.profiles.first() else {
+        return err("the file has no profiles");
+    };
+    let unit_name = unit_of(first);
     let (u, scale) = unit(&unit_name)?;
     let mut b = Builder::new(Format::Speedscope, u);
     let mut ids = Vec::with_capacity(file.shared.frames.len());
     for f in &file.shared.frames {
         ids.push(b.frame(Frame::new(&f.name, f.file.as_deref(), f.line)));
     }
+    // One profile per thread (dotnet-trace writes one for each): all are
+    // read, each under a frame naming it when there are several.
+    let several = file.profiles.len() > 1;
+    let total = file.profiles.len();
+    let mut name = None;
+    for (n, profile) in file.profiles.into_iter().enumerate() {
+        if n >= MAX_PROFILES {
+            b.dropped((total - MAX_PROFILES) as u64);
+            break;
+        }
+        if unit_of(&profile) != unit_name {
+            return err("the file's profiles count different units");
+        }
+        let prefix = if several {
+            let label = match &profile {
+                RawProfile::Sampled { name, .. } | RawProfile::Evented { name, .. } => {
+                    name.clone().unwrap_or_else(|| format!("profile {}", n + 1))
+                }
+            };
+            b.frame(Frame::new(&label, None, None))
+        } else {
+            None
+        };
+        let own = add_profile(&mut b, &ids, profile, prefix, scale)?;
+        if n == 0 {
+            name = own;
+        }
+    }
+    let name = if several {
+        file.name.or(name)
+    } else {
+        name.or(file.name)
+    };
+    Ok(b.finish(name, None))
+}
+
+/// Add one profile's stacks, under `prefix` when given; returns its name.
+fn add_profile(
+    b: &mut Builder,
+    ids: &[Option<u32>],
+    profile: RawProfile,
+    prefix: Option<u32>,
+    scale: Option<f64>,
+) -> Result<Option<String>, ReadError> {
     let id = |i: usize| -> Result<Option<u32>, ReadError> {
         ids.get(i)
             .copied()
             .ok_or_else(|| ReadError(format!("frame {i} does not exist")))
     };
+    let base: Vec<u32> = prefix.into_iter().collect();
     let name;
-    match first {
+    match profile {
         RawProfile::Sampled {
             name: n,
             samples,
@@ -118,6 +167,7 @@ pub(crate) fn read(text: &str) -> Result<Profile, ReadError> {
             let mut stack = Vec::new();
             for (s, w) in samples.iter().zip(&weights) {
                 stack.clear();
+                stack.extend_from_slice(&base);
                 let mut cut = false;
                 for f in s {
                     match id(*f)? {
@@ -143,13 +193,13 @@ pub(crate) fn read(text: &str) -> Result<Profile, ReadError> {
                 return err("the profile ends before it starts");
             }
             // Between events, the open stack accrues the elapsed time.
-            let mut open: Vec<u32> = Vec::new();
+            let mut open: Vec<u32> = base.clone();
             let mut last = start_value;
             for e in &events {
                 if e.at < last {
                     return err("events are not in time order");
                 }
-                if !open.is_empty() {
+                if open.len() > base.len() {
                     b.add(&open, weight(e.at - last, scale))?;
                 }
                 last = e.at;
@@ -165,17 +215,17 @@ pub(crate) fn read(text: &str) -> Result<Profile, ReadError> {
                         }
                     }
                     "C" => {
-                        if open.pop() != f {
+                        if open.len() <= base.len() || open.pop() != f {
                             return err("a close event does not match the open frame");
                         }
                     }
                     other => return err(format!("event type `{other}` is not O or C")),
                 }
             }
-            if !open.is_empty() {
+            if open.len() > base.len() {
                 return err("frames are still open at the end");
             }
         }
     }
-    Ok(b.finish(name.or(file.name), None))
+    Ok(name)
 }

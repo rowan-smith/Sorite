@@ -473,6 +473,23 @@ fn language_services_restart_and_unload_through_their_owner() {
         service_pid(ide).is_none()
     });
     wait(&mut ide, "the process to exit", |_| !alive(second));
+    // Unloading lasts: a change that attaches waiting documents (here a
+    // new root) does not start the server again behind the user's back.
+    let other = f.root.parent().unwrap().join("other-root");
+    fs::create_dir_all(&other).unwrap();
+    ide.add_roots(vec![other]).unwrap();
+    let until = Instant::now() + Duration::from_millis(500);
+    while Instant::now() < until {
+        ide.poll(Instant::now());
+        let statuses = ide.service_statuses();
+        assert!(
+            statuses
+                .iter()
+                .all(|s| !matches!(s.state.label(), "starting" | "running")),
+            "{statuses:?}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
     let err = ide.resource_action(unload).unwrap_err();
     assert!(err.contains("no longer running"), "{err}");
 
