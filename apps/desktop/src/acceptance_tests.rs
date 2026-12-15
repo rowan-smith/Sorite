@@ -702,15 +702,16 @@ fn language_acceptance(lang: &'static Lang) {
                 )
             });
         let p = &view.problems[index];
+        // The Run window's result row: message, severity, place.
         let row = format!(
-            "error {}:{}{}  {}",
+            "{}, error, {}:{}{}",
+            p.diagnostic.message,
             p.diagnostic.path.display(),
             p.diagnostic.line,
             p.diagnostic
                 .column
                 .map(|c| format!(":{c}"))
-                .unwrap_or_default(),
-            p.diagnostic.message
+                .unwrap_or_default()
         );
         h.key_press_modifiers(Modifiers::COMMAND, Key::Home);
         h.get_by_label_contains("Problems (").click();
@@ -1540,7 +1541,9 @@ fn the_mixed_workspace_through_the_desktop_app() {
     frames(&mut h, 2);
     h.get_by_label("Run Task…").click();
     frames(&mut h, 4);
-    h.get_by_label("Run").click();
+    // The confirmation's button, not the bottom panel's Run tab.
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Run")
+        .click();
     wait_for(&mut h, "the agent to finish", SLOW, |app| {
         agent_state(app) == "finished"
     });

@@ -75,11 +75,16 @@ fn the_resources_window_samples_only_while_shown() {
             if cfg!(target_os = "linux") {
                 assert!(summed, "{:?} {:?}", sample.measures, sample.total);
             } else if !summed {
-                let total = h
-                    .query_by_label_contains("Total:")
-                    .map(|n| n.accesskit_node().label().unwrap_or_default())
-                    .unwrap_or_default();
-                assert!(total.contains("unavailable"), "{total}");
+                // What the window's total line shows for each summing
+                // measure: unavailable, never a zero.
+                use ide_workbench::model::resource_monitor as model;
+                let shown = model::measures(None, &sample.total, sample.measures);
+                let summing: Vec<_> = sample.measures.iter().filter(|m| m.sums()).collect();
+                assert!(!summing.is_empty(), "{:?}", sample.measures);
+                for m in summing {
+                    let v = shown.iter().find(|(k, _)| *k == m.label()).map(|(_, v)| v);
+                    assert_eq!(v.map(String::as_str), Some(model::UNAVAILABLE), "{shown:?}");
+                }
             }
         }
         Some(why) => {
