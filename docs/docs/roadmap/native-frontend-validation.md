@@ -57,6 +57,7 @@ One row per claim that could not be verified where it should have been. Every ro
 | PV-12 | The native Markdown preview (NF-021) on Wayland (its own window), on Windows and macOS (an arrangement chosen by measurement), on physical hardware at 150 % and 200 %, and with a screen reader reading the page | No Wayland session, Windows or macOS arrangement, physical machine or assistive technology; Linux X11 under Xvfb only | Fake-host window tests on three systems in CI; the real host under Xvfb in CI; reclamation measured on a Linux VM | A Wayland desktop, a person on each system, and Orca, NVDA and VoiceOver | NF-027 |
 | PV-13 | Extension web panels (NF-022) on Windows and macOS (macOS: isolated host in its own window, WebContent sandbox and non-persistent store checked), on Wayland, and the hostile-page test on each system | No Windows or macOS host, Wayland session or physical machine; Linux X11 under Xvfb only | The real host with a hostile page under Xvfb in CI; fake-host tests of one process per extension on three systems | A Windows and a macOS host build, a Mac to verify the sandbox, and a Wayland desktop | NF-027 |
 | PV-14 | The native Settings dialog (NF-023) in a real window on Windows and macOS, at 150 % and 200 %, and with a screen reader: categories, search, scopes, theme preview, environment pages, embedded extension settings | No physical machine, tester or assistive technology; Linux under Xvfb only | kittest tests on three systems in CI (names, roles, keyboard, contrast, scenes); real-window screenshots on Linux | A person on each system, and NVDA, VoiceOver and Orca | NF-027 |
+| PV-15 | The native text, label and channel fuzz campaigns (NF-025) on Windows and macOS builds | The long campaigns run only on the Linux extended job | Fast-tier fuzz tests pass on three systems in CI; long campaigns on Linux | Long campaigns on Windows and macOS runners (no physical machine needed) | NF-027 |
 
 ## Requests for shared-crate changes
 
@@ -2286,6 +2287,80 @@ The native Settings dialog (U16), the development environment pages, and icons a
 
 **Limitations.** See [limitations](./limitations.md#native-workbench-in-progress): associations and other map settings are listed, not edited (NF-R22); scopes are the application and a language only; a `theme` key written by hand shows its origin as the default.
 
+## NF-025: Security review {#nf-025-security}
+
+A review of the native application and the preview channel against the [security model](../architecture/security.md), before parity is declared. **It was written by the same author who built the native frontend**: it is a self-review, done with the security, fuzz-testing and code-review checklists, and not an independent audit. What was not examined is listed at the end.
+
+**Commits** (`nf(025)`): c46617c preview channel fuzz campaign; b40674c scheme handler decision as one tested function, label fuzz; c0c4239 terminal paste fix, preview host under `cargo deny`; d01af62 hostile drops; 515cc80 caller source check; NF-R23 from Phase 3 (145acb3, merged as 14e8647); and the close-out.
+
+**Conditions.** Linux x86_64 container (Ubuntu 24.04, no GPU, Xvfb), `rustc 1.97.0`, `cargo-deny 0.22.3`. Windows and macOS run the same tests in CI (the fast tier); the long fuzz campaigns run on the Linux extended job only.
+
+### Findings
+
+| Id | Finding | Severity | State |
+|---|---|---|---|
+| S-1 | **Terminal paste could end its bracket early.** `ide-terminal` removed the end-of-paste marker `ESC[201~` from pasted text once; a nested marker (`ESC[20` `ESC[201~` `1~`) became a marker after one pass, so the rest of a hostile clipboard would run as typed commands even with bracketed paste on. Only the native terminal calls this path (xterm.js brackets pastes itself in the WebView). | High | **Fixed**: the core removes the marker until none is left (NF-R23, 145acb3, Phase 3 unit test); the native terminal also passes pastes through `clipboard::for_terminal` (`a_terminal_paste_cannot_end_its_bracket_early`). |
+| S-2 | The preview host is its own Cargo workspace (WebKitGTK and Wry bindings) and its lock file was not checked by `cargo deny` in CI. | Low | **Fixed**: the CI dependency job now checks `apps/preview-host` with the same `deny.toml` (advisories, bans, licences, sources: all ok locally). |
+| S-3 | The native development builds do not ship the preview host, so their third-party notices list only the workbench binary's crates. If the host is bundled (NF-027), its lock file must feed the notices too. | Info | Recorded for NF-027; nothing shipped is missing a notice today. |
+| S-4 | Untrusted text is shaped and rasterised in the main process, which no sandbox contains (Stage C C5). | Medium, residual | **Owner to accept or direct.** Mitigations: the stack is Rust; fonts come from the system or the binary, never a workspace; text, label and channel fuzzing in CI (below); labels and lines are bounded. |
+| S-5 | `fontique` memory-maps system font files (`memmap2`). Another process truncating a mapped font could crash the workbench (SIGBUS). | Low, residual | **Owner to accept.** System fonts only; the same is true of most native applications. |
+| S-6 | GPU drivers run in the main process (the WebView keeps them in its own processes). | Low, residual | Accepted in Stage C; a software renderer remains available. |
+
+No critical finding was found. The one high finding is fixed with regression tests in both layers.
+
+### Threat review
+
+- **Parsing and shaping of untrusted content in the main process.** File text, file names, tool output, provider replies and extension titles reach the screen only as glyphs: the editor view for documents, `Shared::label` for every other piece of user text (one row, at most `LABEL_MAX_CHARS` glyphs, controls and line breaks shown as one row). Nothing is interpreted as markup or script; there is no script engine in the process. Fuzzing: `arbitrary_text_never_panics` (editor view, 5 minutes in the extended tier since NF-002) and new `arbitrary_labels_are_bounded_and_never_panic` (labels: arbitrary bytes, direction controls, joiners, any width; one row, bounded glyphs, a cut label fits its room; 2 minutes in the extended tier, 60 s local release run passed).
+- **Preview channel and scheme handler.** The channel is line-based JSON with typed messages and size limits per direction; the host is ended on any violation (NF-021). New `channel_fuzz.rs`: a seeded mutation fuzzer over every message of both directions, the page script's messages, navigation and extension-id checks, the script calls built from text, and the scheme handler's decision. Oracles: no panic; an accepted message is bounded and round-trips; the line reader never holds more than its limit; only the page itself (or `about:blank`) may be navigated to; a panel id cannot contain `/`, `:` or `%`; text given to a page script reads back as the same text (no break-out); the page is served only at its exact address and every answer, 404 included, carries the content policy and `no-store`; each input is handled within 250 ms. Fast tier 3,000 inputs; extended tier 1,000,000 with a new seed each run; locally 200,000 (seed 12345) passed in 2.25 s. `the_scheme_serves_the_page_only_at_its_exact_address` covers near misses (query, fragment, case, encoded and `..` paths, user info, another extension's origin). The scheme handler's decision moved into `ide_preview_channel::scheme_answer` so the host and the tests share it.
+- **Extension panels per platform.** Linux: one isolated host process per extension (`sorite-panel://<id>`), incognito store, no devtools, clipboard or new windows, strict policy; the real-host hostile-page test (NF-022) shows that a panel reaches nothing but its channel. Windows and macOS: panels are refused (no host), so there is nothing to attack; PV-13 stays open. No manifest field can open a panel yet.
+- **Confirmations and focus.** First-party modal dialogs worded by the asking code, safe answer focused, one at a time, refused in unattended runs (NF-024). Contributed views cannot take the keyboard from a confirmation (`a_confirmation_keeps_the_keyboard_from_a_contributed_view`); native child windows (preview, panels) are hidden while a dialog or popup is open (NF-021). Extension themes contribute editor colours only and share the chrome tokens of their kind, so they cannot hide or imitate trust, approval or attribution chrome (`extension_themes_keep_their_editor_colours_and_share_the_chrome`). Unified UI surfaces (toolbar selectors, Search Everywhere, notification actions and targets, contributed activity-bar entries and settings pages) run commands through the one command path and the core's checks; none of them can raise a confirmation.
+- **Access check at the frontend boundary.** The frontend never names a caller: the core sets the user caller at its entry and `Caller` has no `Deserialize`. New source check `the_frontend_never_names_a_caller` over `apps/desktop` and `ide-workbench`.
+- **Clipboard and drag and drop.** Copy writes plain text; the X11/Wayland primary selection is offered only up to 1 MiB. Paste into the editor is an edit through the core (undoable); paste into the terminal is S-1. Files dropped on the window are the person's choice and open like files from the Open dialog, at most 32 per drop and then only as far as the core's bounded background queue allows (a full queue refuses with a notice); a folder opens as a workspace in restricted mode, never while one is open. A dropped pipe or device is refused by the core before any read, so it cannot block the frame or a worker (`hostile_drops_are_bounded_and_never_block`).
+- **Recovery data.** Written and read by the core (`<config>/recovery/`, owner-only folder, atomic records, header and scan limits, one owner session per record). The native workbench only offers it (one dialog, waiting behind another if one is open) and shows names as labels.
+
+### `unsafe`
+
+The project's native frontend crates (`axiom-desktop`, `ide-editor-view`, `ide-workbench`, `ide-preview-channel`, the preview host) contain no `unsafe`: each forbids it (the workspace lint `unsafe_code = "forbid"`, and the preview host's own manifest), and `tools/ci/unsafe_check.py` passes for 45 manifests.
+
+The text stack (occurrences of the `unsafe` keyword in each crate's source, a count, not a review): `skrifa` and `read-fonts` forbid it; `harfrust` forbids it; `parley` 0 (the hits are the word in comments); `egui` 0 in code; `epaint`, `accesskit`, `accesskit_unix` 0; `swash` about 50 (unchecked reads in its font table parser and text tables); `fontique` about 60 (system font enumeration through fontconfig, DirectWrite and Core Text, and the font file memory map, S-5); `zeno` and `unicode-bidi` 1 each. Windowing and rendering are native-API wrappers with much more (`winit` about 900, `glow` about 2,700, `wgpu-hal` about 2,600, `wgpu-core` about 600), as is `webkit2gtk` in the preview host (about 1,800). Untrusted input reaches `swash`, `parley`/`harfrust` and `skrifa` as text only; font bytes are never taken from a workspace.
+
+### Dependencies
+
+`cargo deny check` (advisories, bans, licences, sources) passes for the workspace (588 packages) and for the preview host (237 packages); CI now checks both (S-2), plus the WebView app's two workspaces as before. Advisories policy (`deny.toml`): a RustSec vulnerability or a yanked version fails the job; an unmaintained notice for a crate the workspace depends on directly is reported for triage; exceptions are listed with a reason. The advisory database is fetched on every CI run, so a new advisory fails the next run of the dependency job. `cargo audit` was not installed in this container; `cargo deny` reads the same RustSec database. Notices for the native build: `tools/native-frontend/package_dev_build.py` lists every crate the binary links on its target (S-3 for the host).
+
+### WebView protection to native equivalent
+
+| WebView workbench protection | Native equivalent | Test or gap |
+|---|---|---|
+| Typed command contract; Tauri capabilities list only the app's commands; no plugins | No bridge: the workbench calls the core in-process. Previews and panels reach the workbench only through the typed, versioned, bounded channel | `channel_fuzz` (both tests), `an_extension_panel_reaches_nothing_but_its_channel_and_keeps_its_data_to_itself` |
+| Content policy allowing only bundled scripts | Preview: no script at all; panel: its own inline script only, no network; the policy is sent with every answer of the scheme handler | `the_scheme_serves_the_page_only_at_its_exact_address`, scheme oracle in `channel_fuzz` |
+| Paths from the page are workspace-relative, resolved by the core | Views reach files only through the core; a preview or panel cannot name a path (only its page is served) | `views_reach_files_only_through_the_core`, scheme tests |
+| Trust and sharing grants only in a host-worded native dialog with the real path, Cancel by default | Native modal dialog worded by the workbench, safe answer focused | `enter_on_a_fresh_confirmation_takes_the_safe_answer` |
+| AI sends, inline opt-in, debugger sharing and agent approvals confirmed natively; sealed preview | Native AI approval dialog over the core's sealed preview | `chat_previews_exactly_streams_cancels_retries_and_links_only_real_files` and the NF-020 tests |
+| One dialog at a time; refused in unattended runs | `model::dialogs::Waiting`, `App::unattended` | `a_save_conflict_waits_for_the_open_dialog`, model tests (NF-024) |
+| WebKit web processes sandboxed (bubblewrap, seccomp) | The preview host checks the sandbox before any content and refuses otherwise | `a_refused_sandbox_is_explained_and_nothing_is_loaded`; preview host CI job |
+| Network process and X11 connection not isolated | Same, only while a preview or panel is open | **Gap** (unchanged in kind) |
+| Bounded payloads, `busy` backpressure | The core's own limits; channel limits; labels (`LABEL_MAX_CHARS`); drops (32, then the core's queue); waiting dialogs (4) | `long_labels_are_bounded`, `hostile_drops_are_bounded_and_never_block`, channel fuzz |
+| IPC fuzzing (`ipc_fuzz.rs`) | Channel, scheme, editor text and label fuzzing | Four campaigns in the fast and extended tiers |
+| Page cannot assert who it is | The frontend never names a caller | `the_frontend_never_names_a_caller` |
+| Extension themes cannot restyle chrome | Shared chrome tokens per kind | `extension_themes_keep_their_editor_colours_and_share_the_chrome` |
+| Engine security updates come with the operating system | Native dependencies updated by the project | `cargo deny` on both lock files in CI; **maintenance cost moves to the project** |
+| Text shaped inside the engine's sandboxed web process | Shaped in the main process | **Gap** (S-4, owner decision) |
+| Bracketed paste handled by xterm.js | The core's terminal paste | S-1 fixed; `a_terminal_paste_cannot_end_its_bracket_early` |
+
+**Checks.** `cargo fmt --check`; `cargo clippy` on the four native crates (clean); `axiom-desktop` 206 passed, 4 ignored (under Xvfb); `ide-workbench`, `ide-editor-view` and `ide-preview-channel` all pass; `selection.py check-tiers` and `unsafe_check.py` pass; docs build. One NF-024 test (`an_external_change_is_shown_and_reloading_asks_first`) failed once under full-suite load because it counted frames for a background reload; it now waits for the reload.
+
+### Not examined
+
+- No independent reviewer, and no external tool beyond `cargo deny` and the project's own fuzzers (no `cargo-fuzz`, sanitizers or Miri).
+- The `unsafe` in dependencies was counted, not reviewed.
+- Windows and macOS: panels and previews are refused there; the fuzz campaigns ran on Linux only.
+- Accessibility output as an attack surface (a screen reader reading hostile text) was not examined beyond the bounded windows of NF-005.
+- Pasting a very large clipboard into the editor was not measured for time.
+- The core's own protections (workspace-anchored reads, trust, recovery storage) belong to Phase 3 and were read, not re-reviewed.
+
+**Pending verification.** PV-15 added (fuzzing on Windows and macOS builds). PV-12 and PV-13 still cover previews and panels on other systems.
+
 ## Test inventory
 
 The WebView frontend's tests at the NF-001 commit, by group, with the package that ports each one. Counts are generated (see the full list at the end of the [parity list](#parity-list)). Rule 10 of the specification applies: a test is ported, replaced by a native test of the same behaviour, or its removal is justified here.
@@ -2303,7 +2378,7 @@ The WebView frontend's tests at the NF-001 commit, by group, with the package th
 | Debugger | `debug`; `src-tauri/tests/debug.rs` | **NF-017** (model `ide_workbench::model::debug` and `tests/debugger.rs`; see [NF-017](#nf-017-debugger-and-prediction)) |
 | Version control | `vcs`, `vcsHistory`, `vcsOps`, `diff`, `merge`; `src-tauri/tests/vcs.rs` | **NF-019** (see [NF-019](#nf-019-version-control-views)) |
 | AI | `ai`; `src-tauri/tests/ai.rs` | **NF-020**: `model/ai.rs` (10); `axiom-desktop` AI window tests (7) and `the_ai_scenes_in_both_themes` |
-| Markdown preview, sandbox | `markdownPreviewModel`; `src-tauri/src/sandbox.rs`, `src-tauri/tests/capabilities.rs`; script `sandbox_check.py` | NF-021 (preview host), NF-025 (review) |
+| Markdown preview, sandbox | `markdownPreviewModel`; `src-tauri/src/sandbox.rs`, `src-tauri/tests/capabilities.rs`; script `sandbox_check.py` | NF-021 (preview host), **NF-025** (see [NF-025](#nf-025-security)) |
 | Extensions | `src-tauri/tests/extensions.rs` | **EM-005** (list, details, settings and native consent: `tests/extensions_view.rs` and the desktop flow test; see [native Extensions view](#native-extensions-view)), NF-022 (the rest) |
 | Appearance, toolchains | `appearance`, `toolchains`; `src-tauri/tests/appearance.rs`, `toolchains.rs` | **NF-023** (see [NF-023](#nf-023-settings)) |
 | Dialogs, owner failure, recovery | `src-tauri/tests/owner.rs`, `src-tauri/src/app.rs`; script `dialog_check.py` | **NF-024** (see [NF-024](#nf-024-dialogs)) |

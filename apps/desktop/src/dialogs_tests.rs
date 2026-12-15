@@ -118,8 +118,12 @@ fn an_external_change_is_shown_and_reloading_asks_first() {
     h.get_by_label("Reload from disk…").click();
     frames(&mut h, 3);
     h.get_by_label("Reload and discard mine").click();
-    frames(&mut h, 3);
-    assert_eq!(text(&h), "fn other() {}\n");
+    // The reload reads the disk in the background.
+    wait_until(&mut h, "the reload", |app| {
+        app.active()
+            .and_then(|d| app.ide.document(d))
+            .is_some_and(|d| d.text.text() == "fn other() {}\n")
+    });
 }
 
 /// Closing a tab with unsaved changes asks; Enter keeps it open.

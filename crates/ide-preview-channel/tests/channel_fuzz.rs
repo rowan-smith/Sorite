@@ -28,13 +28,48 @@ use ide_preview_channel::{
 };
 
 const DICTIONARY: &[&str] = &[
-    "{", "}", "[", "]", ",", ":", "\"", "\\", "\\u0000", "\\u001b", "\\ud800", "\n", "null",
-    "true", "-1", "1e999", "18446744073709551616", "\"t\":", "\"t\":\"Link\"",
-    "\"t\":\"Hello\"", "\"t\":\"PanelMessage\"", "\"t\":\"Show\"", "\"t\":\"Place\"",
-    "\"sandbox\":{\"s\":\"Enforced\",\"how\":\"x\"}", "\"dest\":", "\"data\":", "\"html\":",
-    "\"extra\":1", "\"version\":2", "click:", "link:", "missing:", "escape",
-    "sorite-panel://", "sorite-preview://", "about:blank", "javascript:", "%2e%2e/",
-    "\u{202e}", "\u{2028}", "</script>", "\u{feff}",
+    "{",
+    "}",
+    "[",
+    "]",
+    ",",
+    ":",
+    "\"",
+    "\\",
+    "\\u0000",
+    "\\u001b",
+    "\\ud800",
+    "\n",
+    "null",
+    "true",
+    "-1",
+    "1e999",
+    "18446744073709551616",
+    "\"t\":",
+    "\"t\":\"Link\"",
+    "\"t\":\"Hello\"",
+    "\"t\":\"PanelMessage\"",
+    "\"t\":\"Show\"",
+    "\"t\":\"Place\"",
+    "\"sandbox\":{\"s\":\"Enforced\",\"how\":\"x\"}",
+    "\"dest\":",
+    "\"data\":",
+    "\"html\":",
+    "\"extra\":1",
+    "\"version\":2",
+    "click:",
+    "link:",
+    "missing:",
+    "escape",
+    "sorite-panel://",
+    "sorite-preview://",
+    "about:blank",
+    "javascript:",
+    "%2e%2e/",
+    "\u{202e}",
+    "\u{2028}",
+    "</script>",
+    "\u{feff}",
 ];
 
 struct Rng(u64);
@@ -115,9 +150,14 @@ fn seeds() -> Vec<Vec<u8>> {
     let mut out: Vec<Vec<u8>> = from.iter().map(|m| m.encode().into_bytes()).collect();
     out.extend(to.iter().map(|m| m.encode().unwrap().into_bytes()));
     out.extend(
-        ["click:12", "link:https://a.invalid", "missing:intro", "escape"]
-            .iter()
-            .map(|s| s.as_bytes().to_vec()),
+        [
+            "click:12",
+            "link:https://a.invalid",
+            "missing:intro",
+            "escape",
+        ]
+        .iter()
+        .map(|s| s.as_bytes().to_vec()),
     );
     out
 }
@@ -230,7 +270,10 @@ fn check(input: &[u8]) {
     if panel::navigation_allowed(line, "sorite.test") {
         assert!(line == panel::page_url("sorite.test") || line == "about:blank");
     }
-    assert!(!panel::navigation_allowed(&panel::page_url("other.ext"), "sorite.test"));
+    assert!(!panel::navigation_allowed(
+        &panel::page_url("other.ext"),
+        "sorite.test"
+    ));
     if panel::valid_extension(line) {
         assert!(line.len() <= panel::MAX_EXTENSION_ID);
         assert!(!line.contains('/') && !line.contains(':') && !line.contains('%'));
@@ -246,7 +289,11 @@ fn check(input: &[u8]) {
         let answer = scheme_answer(line, &serves, policy);
         assert_eq!(answer.page, line == serves);
         assert_eq!(answer.status, if answer.page { 200 } else { 404 });
-        assert!(answer.headers.contains(&("Content-Security-Policy", policy)));
+        assert!(
+            answer
+                .headers
+                .contains(&("Content-Security-Policy", policy))
+        );
         assert!(answer.headers.contains(&("Cache-Control", "no-store")));
     }
 

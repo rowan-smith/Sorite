@@ -133,8 +133,23 @@ fn arbitrary_labels_are_bounded_and_never_panic() {
         state
     };
     const SPECIALS: &[&str] = &[
-        "\u{202E}", "\u{2066}", "\u{2069}", "\u{200D}", "\u{FE0F}", "\u{301}", "\t", "\n", "\r",
-        "\u{0}", "\u{FFFD}", "👨‍👩‍👧", "سلام", "שלום", "日本", "\u{1F1E6}", "\u{E0001}",
+        "\u{202E}",
+        "\u{2066}",
+        "\u{2069}",
+        "\u{200D}",
+        "\u{FE0F}",
+        "\u{301}",
+        "\t",
+        "\n",
+        "\r",
+        "\u{0}",
+        "\u{FFFD}",
+        "👨‍👩‍👧",
+        "سلام",
+        "שלום",
+        "日本",
+        "\u{1F1E6}",
+        "\u{E0001}",
     ];
     let mut sh = shared();
     let mut round = 0u64;
