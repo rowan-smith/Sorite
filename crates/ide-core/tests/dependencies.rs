@@ -871,3 +871,49 @@ fn package_documentation_shows_what_the_graph_knows_and_a_local_readme_safely() 
     assert!(!bare.html.contains("Use it."));
     assert!(f.ide.dependency_documentation(TOOLS, 10_000).is_err());
 }
+
+/// 036: the AI context of a project's manifests, lockfiles and graph is
+/// what the provider read, bounded, with paths shared only where allowed.
+#[test]
+fn dependency_context_carries_the_graph_files_and_findings() {
+    use ide_core::ai::host::{AiHost, ContextRequest, HostError};
+    let mut f = fixture(false);
+    let request = ContextRequest::Dependencies {
+        project: APP.into(),
+    };
+    assert!(matches!(
+        f.ide.ai_context(&request),
+        Err(HostError::Unavailable(m)) if m.contains("not been read")
+    ));
+    assert!(matches!(
+        f.ide.ai_context(&ContextRequest::Dependencies { project: "nope".into() }),
+        Err(HostError::Unavailable(m)) if m.contains("no project")
+    ));
+    read(&mut f, APP);
+    let item = f.ide.ai_context(&request).unwrap();
+    let text = &item.text;
+    assert!(
+        text.starts_with(&format!("dependencies of {APP} (depa, app): ")),
+        "{text}"
+    );
+    assert!(text.contains("as locked"), "{text}");
+    assert!(text.contains("app/deps.json (manifest)"), "{text}");
+    assert!(text.contains("app/deps.lock.json (lockfile)"), "{text}");
+    assert!(text.contains("left 1.2.0 ["), "{text}");
+    assert!(text.contains("depth 1]"), "{text}");
+    assert!(text.contains("requested as normal ^1"), "{text}");
+    assert!(text.contains("loop 1") || text.contains("loop@1"), "{text}");
+    assert!(text.contains("unreached"), "{text}");
+    assert!(text.contains("not matched to a package:\n"), "{text}");
+    assert!(text.contains("not in the lockfile"), "{text}");
+    assert!(
+        text.contains("in more than one version:\n  shared: 1.0.0, 2.0.0"),
+        "{text}"
+    );
+    assert!(text.contains("cycles:\n"), "{text}");
+    // The same graph gives the same revision; a change gives a new one.
+    assert_eq!(f.ide.ai_context(&request).unwrap().revision, item.revision);
+
+    // Paths are relative to the open folder, never absolute.
+    assert!(!text.contains(f.root.to_str().unwrap()), "{text}");
+}

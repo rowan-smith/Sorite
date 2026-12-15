@@ -41,6 +41,10 @@ pub enum SourceKind {
     Debugger,
     VcsChanges,
     VcsHistory,
+    VcsAnnotation,
+    Locations,
+    Documentation,
+    Dependencies,
     Tests,
     Coverage,
     Profile,
@@ -65,6 +69,12 @@ impl SourceKind {
             ContextRequest::TestResults { .. } => SourceKind::Tests,
             ContextRequest::Coverage { .. } => SourceKind::Coverage,
             ContextRequest::Profile { .. } => SourceKind::Profile,
+            ContextRequest::VcsAnnotation { .. } => SourceKind::VcsAnnotation,
+            ContextRequest::Locations => SourceKind::Locations,
+            ContextRequest::SymbolDocumentation | ContextRequest::ProjectDocumentation { .. } => {
+                SourceKind::Documentation
+            }
+            ContextRequest::Dependencies { .. } => SourceKind::Dependencies,
         }
     }
 
@@ -90,6 +100,10 @@ impl SourceKind {
             SourceKind::Debugger => "debugger",
             SourceKind::VcsChanges => "vcs-changes",
             SourceKind::VcsHistory => "vcs-history",
+            SourceKind::VcsAnnotation => "vcs-annotation",
+            SourceKind::Locations => "locations",
+            SourceKind::Documentation => "documentation",
+            SourceKind::Dependencies => "dependencies",
             SourceKind::Tests => "tests",
             SourceKind::Coverage => "coverage",
             SourceKind::Profile => "profile",

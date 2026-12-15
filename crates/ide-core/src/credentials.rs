@@ -13,9 +13,22 @@
 //!   the reason.
 //! - **Never on the owner thread.** Store calls can block (a locked
 //!   keychain asks the person; D-Bus can stall), so a worker thread makes
-//!   them. Requests carry an id and a deadline; a request that does not
-//!   finish in time is reported as failed, its change undone in the cache,
-//!   and a late answer is ignored.
+//!   them, one at a time, in the order they were made. Requests carry an
+//!   id and a deadline; a request that does not finish in time is reported
+//!   as not saved and its change undone in the cache.
+//! - **Late answers are reconciled, never trusted blindly.** A timed-out
+//!   request the worker has not started yet is skipped, so it can never
+//!   land later. One already inside the store may still finish: when its
+//!   answer arrives late, the worker reads back what the store now holds
+//!   for that account and the cache adopts it, unless a newer change to the
+//!   account is still on its way (that change comes after it in the
+//!   worker's order, so a stale change never overwrites a newer one).
+//! - **Unavailable is not inaccessible.** A Unix computer with no store at
+//!   all uses the private file. A store that was used before but cannot be
+//!   reached now, or that is locked or refuses access, is never replaced
+//!   by the file: saving is refused with the reason and the store is tried
+//!   again. When a store appears where the file was used, the file's
+//!   values move into the store.
 //! - **Profiles.** Each configuration folder has its own random profile id
 //!   (`credentials.toml`), the prefix of every account name, so two
 //!   profiles, or two test runs, never see each other's secrets.
@@ -42,8 +55,15 @@ use serde::{Deserialize, Serialize};
 pub const STORE_DEADLINE: Duration = Duration::from_secs(20);
 /// Credentials one profile keeps.
 pub const MAX_CREDENTIALS: usize = 512;
-/// Store requests waiting at once.
+/// Store requests waiting at once, counting timed-out ones the worker has
+/// not answered yet (so a hung store cannot grow the queue).
 const MAX_PENDING: usize = 64;
+/// How often an inaccessible store is tried again, at most.
+const REOPEN_EVERY: Duration = if cfg!(test) {
+    Duration::from_millis(20)
+} else {
+    Duration::from_secs(5)
+};
 
 /// Which store an [`crate::IdeOptions`] asks for.
 #[derive(Clone, Default)]
@@ -54,13 +74,21 @@ pub enum CredentialChoice {
     System,
     /// A given store (tests; a session that keeps nothing).
     Store(Arc<dyn SecretStore>),
+    /// A store opened by this function, standing in for the operating
+    /// system's (tests of stores that cannot be reached, are locked or
+    /// appear later).
+    Opener(Arc<StoreOpener>),
 }
+
+/// Opens a store, as [`ide_credentials::SystemStore::open`] does.
+pub type StoreOpener = dyn Fn() -> Result<Arc<dyn SecretStore>, StoreError> + Send + Sync;
 
 impl std::fmt::Debug for CredentialChoice {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::System => f.write_str("System"),
             Self::Store(s) => write!(f, "Store({})", s.name()),
+            Self::Opener(_) => f.write_str("Opener"),
         }
     }
 }
@@ -76,6 +104,10 @@ pub enum CredentialBackend {
     Store { name: String },
     /// Unix without a store: the private file, and why.
     PrivateFile { path: PathBuf, reason: String },
+    /// The store this profile uses cannot be reached now, is locked or
+    /// refuses access. Nothing moves to a weaker place: saving is refused
+    /// and the store is tried again.
+    Inaccessible { reason: String },
     /// Nothing can keep secrets; saving is refused.
     Unavailable { reason: String },
 }
@@ -99,7 +131,14 @@ struct Index {
     profile: String,
     #[serde(default)]
     accounts: Vec<String>,
+    /// Where this profile's secrets were last kept: `system` (an
+    /// operating-system store) or `private-file`; empty before first use.
+    #[serde(default)]
+    backend: String,
 }
+
+const BACKEND_SYSTEM: &str = "system";
+const BACKEND_FILE: &str = "private-file";
 
 enum Request {
     Set {
@@ -107,6 +146,8 @@ enum Request {
         account: String,
         value: Option<Secret>,
     },
+    /// Read back what the store holds for an account (after a late answer).
+    Reconcile { account: String },
 }
 
 enum Reply {
@@ -118,6 +159,11 @@ enum Reply {
     Done {
         id: u64,
         result: Result<(), String>,
+    },
+    /// What the store holds for an account now (`None`: nothing).
+    Actual {
+        account: String,
+        value: Result<Option<Secret>, String>,
     },
 }
 
@@ -163,6 +209,12 @@ pub(crate) struct CredentialState {
     /// runs where the owner's state cannot be borrowed.
     shared: SharedValues,
     pending: BTreeMap<u64, Pending>,
+    /// Timed-out requests the worker has not answered yet, by id: their
+    /// account. Counted against [`MAX_PENDING`].
+    expired: BTreeMap<u64, String>,
+    /// Requests the owner gave up on; the worker skips any it has not
+    /// started.
+    abandoned: Arc<std::sync::Mutex<std::collections::BTreeSet<u64>>>,
     next: u64,
     requests: Sender<Request>,
     replies: Receiver<Reply>,
@@ -202,6 +254,7 @@ impl CredentialState {
                     legacy_path: legacy_path.clone(),
                     replies: mpsc::channel().0,
                     waker,
+                    abandoned: Arc::default(),
                 },
                 choice,
             }),
@@ -212,6 +265,8 @@ impl CredentialState {
             values: BTreeMap::new(),
             shared: SharedValues::default(),
             pending: BTreeMap::new(),
+            expired: BTreeMap::new(),
+            abandoned: Arc::default(),
             next: 1,
             requests,
             replies,
@@ -231,6 +286,7 @@ impl CredentialState {
         let (requests, worker_requests) = mpsc::channel();
         let (worker_replies, replies) = mpsc::channel();
         worker.replies = worker_replies;
+        worker.abandoned = Arc::clone(&self.abandoned);
         self.requests = requests;
         self.replies = replies;
         self.changed = true;
@@ -310,7 +366,7 @@ impl CredentialState {
         {
             return Err("too many secrets are saved; remove one first".into());
         }
-        if self.pending.len() >= MAX_PENDING {
+        if self.pending.len() + self.expired.len() >= MAX_PENDING {
             return Err("too many changes are waiting for the credential store".into());
         }
         let id = self.next;
@@ -378,14 +434,21 @@ impl CredentialState {
                     changed = true;
                 }
                 Ok(Reply::Done { id, result }) => {
-                    // A late answer to an expired request is ignored.
                     if let Some(pending) = self.pending.remove(&id) {
                         if let Err(reason) = result {
                             self.undo(pending);
                             self.problem = Some(reason);
                         }
                         changed = true;
+                    } else if let Some(account) = self.expired.remove(&id) {
+                        // A late answer (done, refused or skipped): ask
+                        // what the store holds rather than guess.
+                        let _ = result;
+                        let _ = self.requests.send(Request::Reconcile { account });
                     }
+                }
+                Ok(Reply::Actual { account, value }) => {
+                    changed |= self.reconcile(account, value);
                 }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
@@ -407,6 +470,11 @@ impl CredentialState {
             .collect();
         for id in expired {
             if let Some(pending) = self.pending.remove(&id) {
+                self.abandoned
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .insert(id);
+                self.expired.insert(id, pending.account.clone());
                 self.problem = Some(format!(
                     "the credential store did not answer within {} s; the change to `{}` was not saved",
                     STORE_DEADLINE.as_secs(),
@@ -452,6 +520,43 @@ impl CredentialState {
         self.publish();
     }
 
+    /// Adopt what the store holds for `account` after a late answer,
+    /// unless a newer change to it is still on its way (it comes later in
+    /// the worker's order and decides). `true` when the cache changed.
+    fn reconcile(&mut self, account: String, value: Result<Option<Secret>, String>) -> bool {
+        if self.pending.values().any(|p| p.account == account) {
+            return false;
+        }
+        let value = match value {
+            Ok(value) => value,
+            Err(reason) => {
+                self.problem = Some(format!(
+                    "a late change to `{}` could not be checked: {reason}",
+                    account.split_once('/').map_or("", |(_, n)| n)
+                ));
+                return true;
+            }
+        };
+        if self.values.get(&account) == value.as_ref() {
+            return false;
+        }
+        self.problem = Some(format!(
+            "the credential store finished a change to `{}` late; the value it holds now is used",
+            account.split_once('/').map_or("", |(_, n)| n)
+        ));
+        match value {
+            Some(v) => {
+                self.values.insert(account, v);
+            }
+            None => {
+                self.values.remove(&account);
+            }
+        }
+        self.names_changed = true;
+        self.publish();
+        true
+    }
+
     /// Names changed since the last call (loaded, or a change undone).
     pub(crate) fn take_names_changed(&mut self) -> bool {
         std::mem::take(&mut self.names_changed)
@@ -473,6 +578,10 @@ impl CredentialState {
                         self.undo(pending);
                         self.problem = Some(reason);
                     }
+                    self.expired.remove(&id);
+                }
+                Ok(Reply::Actual { account, value }) => {
+                    self.reconcile(account, value);
                 }
                 Ok(_) | Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -578,6 +687,17 @@ struct Worker {
     legacy_path: PathBuf,
     replies: Sender<Reply>,
     waker: Arc<dyn Fn() + Send + Sync>,
+    abandoned: Arc<std::sync::Mutex<std::collections::BTreeSet<u64>>>,
+}
+
+/// What the worker could open.
+enum Opened {
+    Store(Arc<dyn SecretStore>, CredentialBackend, &'static str),
+    /// A store this profile depends on cannot be used now: retry later.
+    Inaccessible(String),
+    /// Nothing can keep secrets here (Windows without Credential Manager).
+    #[cfg_attr(unix, allow(dead_code))]
+    Unavailable(String),
 }
 
 impl Worker {
@@ -588,24 +708,87 @@ impl Worker {
     }
 
     fn run(self, choice: CredentialChoice, requests: Receiver<Request>) {
-        let (store, backend) = self.open(choice);
-        self.send(Reply::Opened(backend));
-        let Some(store) = store else {
-            self.send(Reply::Loaded {
-                values: BTreeMap::new(),
-                problem: self.legacy_left_note(),
-            });
-            // Nothing can be saved; answer every request with the refusal.
-            for request in requests {
-                let Request::Set { id, .. } = request;
-                self.send(Reply::Done {
-                    id,
-                    result: Err("secrets cannot be saved on this computer".into()),
-                });
-            }
-            return;
-        };
         let mut index = self.read_index();
+        let mut opened = self.open(&choice, &index);
+        let mut tried = Instant::now();
+        let mut announced = false;
+        // Refuse every change until a store opens (retried at most every
+        // REOPEN_EVERY while it is only inaccessible).
+        let (store, kind) = loop {
+            match opened {
+                Opened::Store(store, backend, kind) => {
+                    self.send(Reply::Opened(backend));
+                    break (store, kind);
+                }
+                Opened::Inaccessible(_) | Opened::Unavailable(_) if announced => {}
+                Opened::Inaccessible(ref reason) => {
+                    announced = true;
+                    self.send(Reply::Opened(CredentialBackend::Inaccessible {
+                        reason: reason.clone(),
+                    }));
+                    self.send(Reply::Loaded {
+                        values: BTreeMap::new(),
+                        problem: Some(format!(
+                            "saved secrets cannot be read now: {reason}. They were not moved anywhere else; Sorite tries the store again when a secret is saved."
+                        )),
+                    });
+                }
+                Opened::Unavailable(ref reason) => {
+                    announced = true;
+                    self.send(Reply::Opened(CredentialBackend::Unavailable {
+                        reason: reason.clone(),
+                    }));
+                    self.send(Reply::Loaded {
+                        values: BTreeMap::new(),
+                        problem: self.legacy_left_note(),
+                    });
+                }
+            }
+            let retry = matches!(opened, Opened::Inaccessible(_));
+            // Wait for a request; answer it with the refusal unless the
+            // store opens now.
+            let Ok(request) = requests.recv() else {
+                return;
+            };
+            if retry && tried.elapsed() >= REOPEN_EVERY {
+                tried = Instant::now();
+                opened = self.open(&choice, &index);
+                if let Opened::Store(store, backend, kind) = opened {
+                    self.send(Reply::Opened(backend));
+                    // Load, then carry out the request that woke us.
+                    let store = self.load(store, kind, &mut index);
+                    self.apply(store.as_ref(), &mut index, request);
+                    return self.serve(store.as_ref(), &mut index, requests);
+                }
+            }
+            match request {
+                Request::Set { id, .. } => self.send(Reply::Done {
+                    id,
+                    result: Err(match &opened {
+                        Opened::Inaccessible(reason) => format!(
+                            "the credential store cannot be used now ({reason}); the secret was not saved, and not saved anywhere weaker"
+                        ),
+                        _ => "secrets cannot be saved on this computer".into(),
+                    }),
+                }),
+                Request::Reconcile { account } => self.send(Reply::Actual {
+                    account,
+                    value: Err("the credential store cannot be used now".into()),
+                }),
+            }
+        };
+        let store = self.load(store, kind, &mut index);
+        self.serve(store.as_ref(), &mut index, requests);
+    }
+
+    /// Read the profile's values (and move the old secrets file, and a
+    /// private file the store now replaces, into it).
+    fn load(
+        &self,
+        store: Arc<dyn SecretStore>,
+        kind: &str,
+        index: &mut Index,
+    ) -> Arc<dyn SecretStore> {
         let mut values = BTreeMap::new();
         let mut problem = None;
         let mut kept = Vec::new();
@@ -623,71 +806,183 @@ impl Worker {
             }
         }
         index.accounts = kept;
-        if let Some(note) = self.migrate(store.as_ref(), &mut index, &mut values) {
+        #[cfg(unix)]
+        if kind == BACKEND_SYSTEM
+            && index.backend == BACKEND_FILE
+            && let Some(note) = self.move_private_file(store.as_ref(), index, &mut values)
+        {
             problem = Some(note);
         }
-        self.write_index(&index);
+        if let Some(note) = self.migrate(store.as_ref(), index, &mut values) {
+            problem = Some(note);
+        }
+        // Only a profile that is not waiting to move out of the file
+        // switches what it records.
+        if !(kind == BACKEND_SYSTEM && index.backend == BACKEND_FILE && self.fallback_path.exists())
+        {
+            index.backend = kind.to_owned();
+        }
+        self.write_index(index);
         self.send(Reply::Loaded { values, problem });
+        store
+    }
+
+    /// Carry out requests in order until the owner goes away.
+    fn serve(&self, store: &dyn SecretStore, index: &mut Index, requests: Receiver<Request>) {
         for request in requests {
-            let Request::Set { id, account, value } = request;
-            let full = format!("{}/{account}", index.profile);
-            let result = match &value {
-                Some(v) => store.set(&full, v),
-                None => store.delete(&full),
-            }
-            .map_err(|e| e.to_string());
-            if result.is_ok() {
-                index.accounts.retain(|a| a != &account);
-                if value.is_some() {
-                    index.accounts.push(account);
-                }
-                index.accounts.sort();
-                self.write_index(&index);
-            }
-            self.send(Reply::Done { id, result });
+            self.apply(store, index, request);
         }
     }
 
-    fn open(&self, choice: CredentialChoice) -> (Option<Arc<dyn SecretStore>>, CredentialBackend) {
-        match choice {
-            CredentialChoice::Store(store) => {
-                let name = store.name().to_owned();
-                (Some(store), CredentialBackend::Store { name })
-            }
-            CredentialChoice::System => match ide_credentials::SystemStore::open() {
-                Ok(store) => {
-                    let name = store.name().to_owned();
-                    (Some(Arc::new(store)), CredentialBackend::Store { name })
+    fn apply(&self, store: &dyn SecretStore, index: &mut Index, request: Request) {
+        match request {
+            Request::Set { id, account, value } => {
+                // The owner gave up on it before it started: it never
+                // lands, so nothing the person was told is contradicted.
+                if self
+                    .abandoned
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .remove(&id)
+                {
+                    self.send(Reply::Done {
+                        id,
+                        result: Err("given up before it started".into()),
+                    });
+                    return;
                 }
-                Err(e) => self.fallback(e),
-            },
+                let full = format!("{}/{account}", index.profile);
+                let result = match &value {
+                    Some(v) => store.set(&full, v),
+                    None => store.delete(&full),
+                }
+                .map_err(|e| e.to_string());
+                if result.is_ok() {
+                    index.accounts.retain(|a| a != &account);
+                    if value.is_some() {
+                        index.accounts.push(account);
+                    }
+                    index.accounts.sort();
+                    self.write_index(index);
+                }
+                self.abandoned
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .remove(&id);
+                self.send(Reply::Done { id, result });
+            }
+            Request::Reconcile { account } => {
+                let value = store
+                    .get(&format!("{}/{account}", index.profile))
+                    .map_err(|e| e.to_string());
+                self.send(Reply::Actual { account, value });
+            }
+        }
+    }
+
+    /// Open the store. A profile that kept its secrets in the system store
+    /// before, or a store that is locked or refuses access, is never
+    /// replaced by the private file.
+    fn open(&self, choice: &CredentialChoice, index: &Index) -> Opened {
+        let result = match choice {
+            CredentialChoice::Store(store) => Ok(Arc::clone(store)),
+            CredentialChoice::Opener(open) => open(),
+            CredentialChoice::System => {
+                ide_credentials::SystemStore::open().map(|s| Arc::new(s) as Arc<dyn SecretStore>)
+            }
+        };
+        match result {
+            Ok(store) => {
+                let name = store.name().to_owned();
+                Opened::Store(store, CredentialBackend::Store { name }, BACKEND_SYSTEM)
+            }
+            Err(error) => {
+                // Only a store that is not there at all (no session bus, no
+                // provider) may be replaced, and only for a profile that has
+                // not kept secrets in one. Locked, refused or failing now
+                // (a stalled bus, a restarting daemon) never downgrades.
+                let used_before = index.backend == BACKEND_SYSTEM && !index.accounts.is_empty();
+                if used_before || !matches!(error, StoreError::Unavailable(_)) {
+                    log::warn!(
+                        "the credential store cannot be used now ({error}); not falling back"
+                    );
+                    Opened::Inaccessible(error.to_string())
+                } else {
+                    self.fallback(error)
+                }
+            }
         }
     }
 
     #[cfg(unix)]
-    fn fallback(&self, error: StoreError) -> (Option<Arc<dyn SecretStore>>, CredentialBackend) {
+    fn fallback(&self, error: StoreError) -> Opened {
         log::warn!("no credential store ({error}); using the private file");
-        (
-            Some(Arc::new(PrivateFileStore {
+        Opened::Store(
+            Arc::new(PrivateFileStore {
                 path: self.fallback_path.clone(),
-            })),
+            }),
             CredentialBackend::PrivateFile {
                 path: self.fallback_path.clone(),
                 reason: error.to_string(),
             },
+            BACKEND_FILE,
         )
     }
 
     #[cfg(not(unix))]
-    fn fallback(&self, error: StoreError) -> (Option<Arc<dyn SecretStore>>, CredentialBackend) {
+    fn fallback(&self, error: StoreError) -> Opened {
         let _ = &self.fallback_path;
         log::warn!("no credential store ({error}); secrets are refused");
-        (
-            None,
-            CredentialBackend::Unavailable {
-                reason: error.to_string(),
-            },
-        )
+        Opened::Unavailable(error.to_string())
+    }
+
+    /// The store now exists where the private file was used: move the
+    /// file's values of this profile into it, then delete the file. Values
+    /// the store already holds for an account are kept (they are newer).
+    #[cfg(unix)]
+    fn move_private_file(
+        &self,
+        store: &dyn SecretStore,
+        index: &mut Index,
+        values: &mut BTreeMap<String, Secret>,
+    ) -> Option<String> {
+        let file = PrivateFileStore {
+            path: self.fallback_path.clone(),
+        };
+        let held = match file.read() {
+            Ok(held) => held,
+            Err(e) => return Some(format!("the private secrets file could not be read: {e}")),
+        };
+        let prefix = format!("{}/", index.profile);
+        for (full, value) in &held.values {
+            let Some(account) = full.strip_prefix(&prefix) else {
+                continue;
+            };
+            if values.contains_key(account) {
+                continue;
+            }
+            let secret = Secret::new(value.clone());
+            if let Err(e) = store.set(full, &secret) {
+                return Some(format!(
+                    "{} was kept: its secrets could not be moved into the credential store ({e})",
+                    self.fallback_path.display()
+                ));
+            }
+            if !index.accounts.iter().any(|a| a == account) {
+                index.accounts.push(account.to_owned());
+            }
+            values.insert(account.to_owned(), secret);
+        }
+        index.accounts.sort();
+        index.backend = BACKEND_SYSTEM.to_owned();
+        self.write_index(index);
+        match std::fs::remove_file(&self.fallback_path) {
+            Ok(()) => None,
+            Err(e) => Some(format!(
+                "the secrets were moved into the credential store, but {} could not be deleted: {e}",
+                self.fallback_path.display()
+            )),
+        }
     }
 
     fn read_index(&self) -> Index {
@@ -738,6 +1033,11 @@ impl Worker {
         let mut failed = None;
         for (name, value) in legacy.entries() {
             let account = format!("run/{name}");
+            // Moved by an earlier, interrupted migration (or changed since):
+            // what the store holds is newer than the old file.
+            if index.accounts.contains(&account) {
+                continue;
+            }
             let secret = Secret::new(value.to_owned());
             match store.set(&format!("{}/{account}", index.profile), &secret) {
                 Ok(()) => {
@@ -890,6 +1190,13 @@ mod tests {
         /// Held while set calls should stall.
         gate: Mutex<()>,
         refuse: std::sync::atomic::AtomicBool,
+        /// Refuse sets after this many have succeeded (0: never).
+        refuse_after: std::sync::atomic::AtomicUsize,
+        sets: std::sync::atomic::AtomicUsize,
+        /// Every key the store holds now (MemoryStore can't be listed).
+        keys: Mutex<std::collections::BTreeSet<String>>,
+        /// Calls that reached set or delete (stalled ones included).
+        entered: std::sync::atomic::AtomicUsize,
     }
 
     impl SecretStore for TestStore {
@@ -900,21 +1207,36 @@ mod tests {
             self.inner.get(account)
         }
         fn set(&self, account: &str, value: &Secret) -> Result<(), StoreError> {
+            self.entered
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             let _held = self.gate.lock().unwrap_or_else(|e| e.into_inner());
-            if self.refuse.load(std::sync::atomic::Ordering::SeqCst) {
+            use std::sync::atomic::Ordering::SeqCst;
+            let after = self.refuse_after.load(SeqCst);
+            if self.refuse.load(SeqCst) || (after > 0 && self.sets.load(SeqCst) >= after) {
                 return Err(StoreError::Denied("locked".into()));
             }
-            self.inner.set(account, value)
+            self.sets.fetch_add(1, SeqCst);
+            self.inner.set(account, value)?;
+            self.keys.lock().unwrap().insert(account.to_owned());
+            Ok(())
         }
         fn delete(&self, account: &str) -> Result<(), StoreError> {
-            self.inner.delete(account)
+            self.entered
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let _held = self.gate.lock().unwrap_or_else(|e| e.into_inner());
+            self.inner.delete(account)?;
+            self.keys.lock().unwrap().remove(account);
+            Ok(())
         }
     }
 
     fn state(dir: &Path, store: Arc<TestStore>) -> CredentialState {
+        state_with(dir, CredentialChoice::Store(store))
+    }
+
+    fn state_with(dir: &Path, choice: CredentialChoice) -> CredentialState {
         let paths = crate::config::ConfigPaths::at(dir);
-        let mut state =
-            CredentialState::new(&paths, CredentialChoice::Store(store), Arc::new(|| {}));
+        let mut state = CredentialState::new(&paths, choice, Arc::new(|| {}));
         assert!(
             !state.started() && !state.tick(Instant::now()),
             "nothing until needed"
@@ -960,8 +1282,48 @@ mod tests {
         assert!(s.take_names_changed());
     }
 
+    /// Tick until `done` (answers from the worker arrive).
+    fn until(state: &mut CredentialState, what: &str, done: impl Fn(&CredentialState) -> bool) {
+        let end = Instant::now() + Duration::from_secs(10);
+        while !done(state) {
+            assert!(Instant::now() < end, "timed out: {what}");
+            state.tick(Instant::now());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn past_deadline() -> Instant {
+        Instant::now() + STORE_DEADLINE + Duration::from_secs(1)
+    }
+
+    /// Wait until `n` calls reached the store (so one is stalled inside).
+    fn stalled(store: &TestStore, n: usize) {
+        let end = Instant::now() + Duration::from_secs(10);
+        while store.entered.load(std::sync::atomic::Ordering::SeqCst) < n {
+            assert!(Instant::now() < end, "the store was never called");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn held(store: &TestStore, account: &str) -> Option<String> {
+        // Accounts are filed under the profile id; find by suffix.
+        let suffix = format!("/{account}");
+        let key = store
+            .keys
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|k| k.ends_with(&suffix))
+            .cloned()?;
+        store
+            .inner
+            .get(&key)
+            .unwrap()
+            .map(|v| v.expose().to_owned())
+    }
+
     #[test]
-    fn a_stalled_store_times_out_and_its_late_answer_is_ignored() {
+    fn a_late_write_is_reconciled_with_what_the_store_holds() {
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(TestStore::default());
         let mut s = state(dir.path(), store.clone());
@@ -969,15 +1331,249 @@ mod tests {
         s.set("run/db", secret("one")).unwrap();
         assert_eq!(s.status().saving, 1);
         // The owner never waits: past the deadline the change is undone.
-        assert!(s.tick(Instant::now() + STORE_DEADLINE + Duration::from_secs(1)));
+        stalled(&store, 1);
+        assert!(s.tick(past_deadline()));
         assert_eq!(s.value("run/db"), None);
         assert!(s.status().problem.unwrap().contains("did not answer"));
         assert_eq!(s.status().saving, 0);
+        // The store finishes late: the cache adopts what it holds.
         drop(gate);
-        // The store finishes late; the answer is ignored.
-        std::thread::sleep(Duration::from_millis(100));
+        until(&mut s, "reconciled", |s| s.value("run/db").is_some());
+        assert_eq!(s.value("run/db").unwrap().expose(), "one");
+        assert_eq!(held(&store, "run/db").as_deref(), Some("one"));
+        assert!(s.status().problem.unwrap().contains("late"));
+        assert!(s.expired.is_empty());
+        // And a restart sees the same.
+        drop(s);
+        let again = state(dir.path(), store.clone());
+        assert_eq!(again.value("run/db").unwrap().expose(), "one");
+    }
+
+    #[test]
+    fn a_change_given_up_before_it_started_never_lands() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(TestStore::default());
+        let mut s = state(dir.path(), store.clone());
+        let gate = store.gate.lock().unwrap();
+        s.set("run/a", secret("one")).unwrap(); // inside the store, stalled
+        s.set("run/b", secret("two")).unwrap(); // queued behind it
+        stalled(&store, 1);
+        s.tick(past_deadline());
+        assert_eq!((s.value("run/a"), s.value("run/b")), (None, None));
+        drop(gate);
+        until(&mut s, "answers", |s| s.expired.is_empty());
+        // `a` was already in the store and is reconciled; `b` was skipped.
+        until(&mut s, "reconciled", |s| s.value("run/a").is_some());
+        assert_eq!(held(&store, "run/b"), None, "skipped, never written");
+        assert_eq!(s.value("run/b"), None);
+    }
+
+    #[test]
+    fn a_newer_change_is_never_overwritten_by_a_late_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(TestStore::default());
+        let mut s = state(dir.path(), store.clone());
+        let gate = store.gate.lock().unwrap();
+        s.set("run/db", secret("one")).unwrap();
+        stalled(&store, 1);
+        s.tick(past_deadline());
+        // The person changes it again while the first change is stuck.
+        s.set("run/db", secret("two")).unwrap();
+        assert_eq!(s.value("run/db").unwrap().expose(), "two");
+        drop(gate);
+        until(&mut s, "settled", |s| {
+            s.pending.is_empty() && s.expired.is_empty()
+        });
+        std::thread::sleep(Duration::from_millis(50));
         s.tick(Instant::now());
-        assert_eq!(s.value("run/db"), None);
+        assert_eq!(s.value("run/db").unwrap().expose(), "two");
+        assert_eq!(held(&store, "run/db").as_deref(), Some("two"));
+    }
+
+    #[test]
+    fn a_late_deletion_is_reconciled() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(TestStore::default());
+        let mut s = state(dir.path(), store.clone());
+        s.set("run/db", secret("one")).unwrap();
+        settle(&mut s);
+        let gate = store.gate.lock().unwrap();
+        s.set("run/db", None).unwrap();
+        stalled(&store, 2);
+        s.tick(past_deadline());
+        assert_eq!(s.value("run/db").unwrap().expose(), "one", "undone");
+        drop(gate);
+        until(&mut s, "reconciled", |s| s.value("run/db").is_none());
+        assert_eq!(held(&store, "run/db"), None);
+        drop(s);
+        assert_eq!(
+            state(dir.path(), store).value("run/db"),
+            None,
+            "after a restart"
+        );
+    }
+
+    #[test]
+    fn waiting_and_timed_out_changes_share_one_bound() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(TestStore::default());
+        let mut s = state(dir.path(), store.clone());
+        let gate = store.gate.lock().unwrap();
+        for n in 0..MAX_PENDING {
+            s.set(&format!("run/k{n}"), secret("v")).unwrap();
+        }
+        assert!(s.set("run/more", secret("v")).is_err(), "bounded");
+        stalled(&store, 1);
+        s.tick(past_deadline());
+        assert_eq!(s.status().saving, 0);
+        // Timed out but unanswered still count: a hung store cannot grow
+        // the queue.
+        assert!(s.set("run/more", secret("v")).is_err());
+        drop(gate);
+        until(&mut s, "answers", |s| s.expired.is_empty());
+        s.set("run/more", secret("v")).unwrap();
+    }
+
+    #[test]
+    fn an_interrupted_migration_resumes_without_overwriting_newer_values() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("run-secrets.toml"),
+            "[secret]\na = \"a1\"\nb = \"b1\"\n",
+        )
+        .unwrap();
+        let store = Arc::new(TestStore::default());
+        store
+            .refuse_after
+            .store(1, std::sync::atomic::Ordering::SeqCst);
+        let mut s = state(dir.path(), store.clone());
+        assert!(s.status().problem.unwrap().contains("was left as it is"));
+        assert!(dir.path().join("run-secrets.toml").exists());
+        let moved: Vec<String> = s.names("run");
+        assert_eq!(moved.len(), 1, "{moved:?}");
+        // The person changes the moved one; then the store works again.
+        store
+            .refuse_after
+            .store(0, std::sync::atomic::Ordering::SeqCst);
+        let first = moved[0].clone();
+        s.set(&format!("run/{first}"), secret("newer")).unwrap();
+        settle(&mut s);
+        drop(s);
+        let s = state(dir.path(), store);
+        assert_eq!(s.value(&format!("run/{first}")).unwrap().expose(), "newer");
+        assert_eq!(s.names("run").len(), 2);
+        assert!(!dir.path().join("run-secrets.toml").exists());
+    }
+
+    fn opener(
+        result: impl Fn() -> Result<Arc<dyn SecretStore>, StoreError> + Send + Sync + 'static,
+    ) -> CredentialChoice {
+        CredentialChoice::Opener(Arc::new(result))
+    }
+
+    #[test]
+    fn a_store_used_before_is_never_replaced_by_the_file_when_inaccessible() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(TestStore::default());
+        let mut s = state(dir.path(), store.clone());
+        s.set("run/db", secret("one")).unwrap();
+        settle(&mut s);
+        drop(s);
+        // Now the store cannot be reached (a stalled bus, a daemon restart).
+        let up = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (flag, kept) = (Arc::clone(&up), Arc::clone(&store));
+        let mut s = state_with(
+            dir.path(),
+            opener(move || {
+                if flag.load(std::sync::atomic::Ordering::SeqCst) {
+                    Ok(kept.clone() as Arc<dyn SecretStore>)
+                } else {
+                    Err(StoreError::Unavailable(
+                        "no session bus after a restart".into(),
+                    ))
+                }
+            }),
+        );
+        until(&mut s, "opened", |s| {
+            matches!(s.backend, CredentialBackend::Inaccessible { .. })
+        });
+        assert!(
+            s.status()
+                .problem
+                .unwrap()
+                .contains("not moved anywhere else")
+        );
+        s.set("run/db", secret("two")).unwrap();
+        settle(&mut s);
+        assert!(
+            s.status()
+                .problem
+                .unwrap()
+                .contains("not saved anywhere weaker")
+        );
+        assert!(!dir.path().join("credentials-private.toml").exists());
+        // It comes back: the next change opens it, loads and saves.
+        up.store(true, std::sync::atomic::Ordering::SeqCst);
+        std::thread::sleep(REOPEN_EVERY * 2);
+        s.set("run/db", secret("three")).unwrap();
+        settle(&mut s);
+        until(&mut s, "store", |s| {
+            matches!(s.backend, CredentialBackend::Store { .. })
+        });
+        assert_eq!(s.value("run/db").unwrap().expose(), "three");
+        assert_eq!(held(&store, "run/db").as_deref(), Some("three"));
+    }
+
+    #[test]
+    fn a_locked_or_failing_store_on_first_use_is_not_replaced_by_the_file() {
+        for error in [
+            StoreError::Denied("the keyring is locked".into()),
+            StoreError::Failed("the bus did not answer".into()),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let error = Arc::new(error);
+            let mut s = state_with(
+                dir.path(),
+                opener(move || {
+                    Err(match &*error {
+                        StoreError::Denied(r) => StoreError::Denied(r.clone()),
+                        other => StoreError::Failed(other.to_string()),
+                    })
+                }),
+            );
+            until(&mut s, "opened", |s| {
+                matches!(s.backend, CredentialBackend::Inaccessible { .. })
+            });
+            s.set("run/db", secret("x")).unwrap();
+            settle(&mut s);
+            assert_eq!(s.value("run/db"), None);
+            assert!(!dir.path().join("credentials-private.toml").exists());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn no_store_uses_the_file_visibly_and_moves_into_a_store_that_appears() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = state_with(
+            dir.path(),
+            opener(|| Err(StoreError::Unavailable("no session bus".into()))),
+        );
+        until(&mut s, "opened", |s| {
+            matches!(s.backend, CredentialBackend::PrivateFile { .. })
+        });
+        s.set("run/db", secret("one")).unwrap();
+        settle(&mut s);
+        assert!(dir.path().join("credentials-private.toml").exists());
+        drop(s);
+        let store = Arc::new(TestStore::default());
+        let s = state(dir.path(), store.clone());
+        assert_eq!(s.value("run/db").unwrap().expose(), "one");
+        assert_eq!(held(&store, "run/db").as_deref(), Some("one"));
+        assert!(
+            !dir.path().join("credentials-private.toml").exists(),
+            "moved"
+        );
     }
 
     #[test]

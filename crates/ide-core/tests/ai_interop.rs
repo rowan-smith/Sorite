@@ -826,11 +826,14 @@ fn a_stalled_tool_source_is_refused_not_waited_for() {
         .with_ai(|ai, _| ai.register_tool_source(Box::new(HungSource(Mutex::new(hang)))))
         .unwrap();
     pump(&mut f, |f| !f.ide.ai().external_tools().is_empty());
-    // Calls queue up to the bound, then are refused at once.
+    // Calls queue up to the open-call bound (below the command queue's),
+    // then are refused at once.
+    const _: () =
+        assert!(ide_core::ai::interop::MAX_OPEN_CALLS < ide_core::ai::isolation::COMMAND_QUEUE);
     let mut refused = None;
     let mut first = None;
     let started = Instant::now();
-    for n in 0..(ide_core::ai::isolation::COMMAND_QUEUE + 2) {
+    for n in 0..(ide_core::ai::interop::MAX_OPEN_CALLS + 2) {
         let cx = run_cx();
         match f.ide.with_ai(|ai, ide| {
             ai.call_external_tool(ide, &cx, "acme.hungtools/main", "lookup", json!({"n": n}))
@@ -847,7 +850,7 @@ fn a_stalled_tool_source_is_refused_not_waited_for() {
     assert!(started.elapsed() < Duration::from_secs(1));
     let refused = refused.expect("a full queue refuses the call");
     assert_eq!(refused.kind, ToolErrorKind::Failed);
-    assert!(refused.message.contains("not responding"), "{refused:?}");
+    assert!(refused.message.contains("calls open"), "{refused:?}");
     // A caller who stops waiting gets the cancellation at once, though
     // the adapter is still stuck in that call.
     let (call, cx) = first.expect("the first calls are queued");

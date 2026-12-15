@@ -19,6 +19,15 @@ Run configuration secrets lived in `run-secrets.toml`: mode `0600` on Unix, and 
 7. **Names only on disk.** `credentials.toml` holds the profile id and account names, never values. Values are `Secret` (zeroized on drop, never printed).
 8. **E-01 retires.** `crates/ide-private-file` is deleted, and its Unix-only helpers (`O_NOFOLLOW` open, `fchmod`, `0600` create) move into the core's file module through `rustix` with no `unsafe`.
 
+## Amendments after the 036 checkpoint review (2026-12-15)
+
+The owner accepted the direction and asked for these before final acceptance:
+
+1. **Late operations are reconciled.** A change that timed out stays counted (with the waiting ones, one bound of 64) until the store answers. A late answer, success or refusal, makes the worker read what the store actually holds for that account, and the cache adopts it unless a newer change to that account is still waiting (changes run in order, so the newer one lands after and decides). A timed-out change that had not started is skipped by the worker and never reaches the store. This replaces "a late answer is ignored" in decision 3.
+2. **Missing is not the same as locked or failing.** `ide-credentials` classifies why the Secret Service could not be opened: no session bus, no provider on it or a stale socket is `Unavailable`; a locked collection, a prompt or denied access is `Denied`; anything else (a bus that does not answer) is `Failed`. Only `Unavailable`, for a profile that has never kept secrets in a store (`credentials.toml` now records `backend`), uses the private file. Everything else is *inaccessible*: saving is refused with the reason, nothing moves anywhere weaker, and the store is tried again on the next change. This narrows decision 5.
+3. **Migration interruption.** An interrupted migration resumes and skips accounts already stored, so a value changed since is never overwritten by the old file; values the private file held move into a store that appears later without overwriting what it holds.
+4. Windows stays fail-closed; fallback visibility, the `0600` file, profile isolation and redaction are unchanged.
+
 ## Alternatives considered
 
 - **`keyring` 3 (the older single crate).** It carries every platform backend behind features and is being replaced by the split `keyring-core` crates; choosing the split crates keeps the dependency set smaller.
@@ -34,7 +43,7 @@ Run configuration secrets lived in `run-secrets.toml`: mode `0600` on Unix, and 
 
 ## Validation
 
-- Unit tests: a stalled store times out and its late answer is ignored; a refused change is undone and reported; profiles stay apart; unavailable stores refuse; values never print; the Unix fallback file is private and made private again; links are not followed.
+- Unit tests (13): a late write and a late deletion are reconciled with what the store holds, also after a restart; a change given up before it started never lands; a newer change is never overwritten by a late one; waiting and timed-out changes share one bound; an interrupted migration resumes without overwriting newer values; a store used before is never replaced by the file when inaccessible, and comes back on the next change; a locked or failing store on first use is not replaced by the file; no store uses the file visibly and moves into a store that appears; a refused change is undone and reported; profiles stay apart; unavailable stores refuse; values never print; the Unix fallback file is private and made private again; links are not followed.
 - `run_configs` tests: secrets persist across sessions through the store, the old file is migrated and deleted, removals persist.
-- `ide-credentials` `system_store`: the real store on Windows and macOS CI must keep, read and delete a secret; on Linux an absent Secret Service is reported as environmentally unavailable.
+- `ide-credentials` `system_store`: the real store on Windows and macOS CI must keep, read and delete a secret; on Linux an absent Secret Service is reported as environmentally unavailable. A unit test checks the Secret Service classification (missing bus or provider, locked, prompt, permission denied, timeout); checked for real here without a session bus (`Unavailable: no D-Bus session`) and under `dbus-run-session` with no provider (`Unavailable: ... ServiceUnknown`).
 - `foundations`: no credential thread or D-Bus connection until needed.

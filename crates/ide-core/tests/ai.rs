@@ -488,6 +488,18 @@ fn symbols_windows_and_other_sources_come_from_core_state() {
         (ContextRequest::Coverage { run: None }, "coverage"),
         (ContextRequest::Profile { profile: 1 }, "profile"),
         (ContextRequest::VcsHistory { history: 1 }, "history"),
+        (ContextRequest::VcsAnnotation { document: 999 }, "closed"),
+        (ContextRequest::Locations, "no definitions or references"),
+        (
+            ContextRequest::SymbolDocumentation,
+            "no symbol documentation",
+        ),
+        (
+            ContextRequest::Dependencies {
+                project: "none".into(),
+            },
+            "no project",
+        ),
     ] {
         assert!(
             matches!(ide.ai_context(&request), Err(HostError::Unavailable(m)) if m.contains(why)),

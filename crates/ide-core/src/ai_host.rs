@@ -510,7 +510,7 @@ impl Ide {
     /// `MAX_FILE_BYTES` bytes. Ignored and secret files are refused before
     /// anything is opened. An open document at that path is shared as
     /// edited, with its revision.
-    fn file_context(&self, path: &Path) -> Result<ContextItem, HostError> {
+    pub(crate) fn file_context(&self, path: &Path) -> Result<ContextItem, HostError> {
         // The root that owns the path (lexically; the reader never follows
         // links out of it). A relative path is inside the primary root, or
         // inside the root whose label it starts with when several are open.
