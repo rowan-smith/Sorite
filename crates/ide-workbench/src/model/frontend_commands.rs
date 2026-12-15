@@ -102,8 +102,12 @@ pub fn set_indentation(ide: &mut Ide, language: &str, choice: Indentation) -> Re
         serde_json::Value::Bool(choice.spaces),
     )
     .map_err(|e| e.to_string())?;
-    ide.set_setting("editor.tab_size", &scope, serde_json::Value::from(choice.size))
-        .map_err(|e| e.to_string())?;
+    ide.set_setting(
+        "editor.tab_size",
+        &scope,
+        serde_json::Value::from(choice.size),
+    )
+    .map_err(|e| e.to_string())?;
     Ok(())
 }
 

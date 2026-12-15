@@ -87,7 +87,10 @@ fn tab_menu(
             } else {
                 e.label.as_str()
             };
-            if ui.add_enabled(e.enabled, egui::Button::new(label)).clicked() {
+            if ui
+                .add_enabled(e.enabled, egui::Button::new(label))
+                .clicked()
+            {
                 actions.push(TabAction::Command(e.id.clone(), group, doc));
                 ui.close();
             }

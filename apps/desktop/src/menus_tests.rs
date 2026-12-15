@@ -74,10 +74,7 @@ fn the_tab_menu_comes_from_the_registry_and_runs_on_its_tab() {
     ] {
         assert!(h.query_by_label(label).is_some(), "{label} is in the menu");
     }
-    assert!(
-        h.query_by_label("Reveal in File Manager").is_none(),
-        "left out until the core can reveal (NF-R26)"
-    );
+    h.get_by_label("Reveal in File Manager");
     assert_every_control_named(h.root().accesskit_node());
     h.get_by_label("Close Others").click();
     frames(&mut h, 4);
@@ -85,9 +82,11 @@ fn the_tab_menu_comes_from_the_registry_and_runs_on_its_tab() {
         .tabs
         .iter()
         .filter_map(|k| match k {
-            ide_workbench::model::shell::TabKey::Document(d) => {
-                h.state().ide.document(*d).map(|d| d.path.display().to_string())
-            }
+            ide_workbench::model::shell::TabKey::Document(d) => h
+                .state()
+                .ide
+                .document(*d)
+                .map(|d| d.path.display().to_string()),
             _ => None,
         })
         .collect();
@@ -96,7 +95,8 @@ fn the_tab_menu_comes_from_the_registry_and_runs_on_its_tab() {
     assert!(left.iter().any(|p| p.ends_with("util.rs")), "unsaved stays");
     assert!(
         notices(h.state()).contains("unsaved changes stayed open")
-            || h.query_by_label_contains("unsaved changes stayed open").is_some()
+            || h.query_by_label_contains("unsaved changes stayed open")
+                .is_some()
     );
 
     // Pin from the palette works on the active tab.

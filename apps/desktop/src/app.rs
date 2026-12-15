@@ -3899,6 +3899,8 @@ mod dependencies_ui;
 mod documentation_ui;
 #[path = "http_ui.rs"]
 mod http_ui;
+#[path = "menus_ui.rs"]
+mod menus_ui;
 #[path = "profiler_ui.rs"]
 mod profiler_ui;
 #[path = "resources_ui.rs"]
@@ -3909,8 +3911,6 @@ mod settings_ui;
 mod tests_ui;
 #[path = "welcome_ui.rs"]
 mod welcome_ui;
-#[path = "menus_ui.rs"]
-mod menus_ui;
 
 #[cfg(test)]
 #[path = "ui_tests.rs"]

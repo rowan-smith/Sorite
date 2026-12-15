@@ -31,6 +31,7 @@ pub mod files;
 pub mod focus;
 pub mod folding;
 pub mod frames;
+pub mod frontend_commands;
 pub mod geometry;
 pub mod history;
 pub mod http_requests;
@@ -70,7 +71,6 @@ pub mod vcs;
 pub mod vcs_form;
 pub mod vcs_history;
 pub mod views;
-pub mod frontend_commands;
 pub mod welcome;
 
 pub use geometry::{Point, Rect, Size};

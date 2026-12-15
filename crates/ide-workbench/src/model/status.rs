@@ -458,16 +458,20 @@ fn built_in(ide: &Ide, active: Option<DocumentId>, id: &str) -> Option<Entry> {
         "sorite.status.editing" => None,
         "sorite.status.encoding" | "sorite.status.eol" => {
             let [enc, eol] = <[Entry; 2]>::try_from(file_format(ide, active)).ok()?;
-            let mut e = if id == "sorite.status.encoding" { enc } else { eol };
+            let mut e = if id == "sorite.status.encoding" {
+                enc
+            } else {
+                eol
+            };
             e.id = id.into();
             Some(e)
         }
         // The shell's notification centre draws the running operations
         // under this id (`notifications::status_entry`).
         "sorite.status.activity" => None,
-        "sorite.status.ai" => ide.ai_enabled().then(|| {
-            entry(id, "AI", "AI assistant: click to open the chat")
-        }),
+        "sorite.status.ai" => ide
+            .ai_enabled()
+            .then(|| entry(id, "AI", "AI assistant: click to open the chat")),
         "sorite.status.schema" => {
             doc?;
             let s = ide.schema_status(active?)?;

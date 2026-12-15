@@ -5,7 +5,7 @@
 //! workbench's `commandModel.ts` and the palette filter.
 
 use ide_core::commands::{
-    CommandContext, ids, CommandDescriptor, CommandRegistry, CommandState, MenuLocation,
+    CommandContext, CommandDescriptor, CommandRegistry, CommandState, MenuLocation,
 };
 use ide_core::documents::DocumentId;
 use ide_core::{CommandOutcome, Ide};
@@ -142,21 +142,10 @@ pub fn contributed<'a>(
         .collect()
 }
 
-/// Commands of the core's registry the native shell cannot carry out yet:
-/// they need a core API (NF-R26: revealing in the file manager, reading
-/// an imported settings file). Left out of its menus; the palette says
-/// why.
-pub const NATIVE_PENDING: &[&str] = &[
-    ids::REVEAL_IN_OS,
-    ids::RECENT_REVEAL,
-    ids::SETTINGS_IMPORT,
-];
-
 /// A context menu the core's registry lists at `location` (Phase 3 035:
 /// tabs, Explorer entries, recent projects): its commands, extensions'
 /// among them, in the core's groups and group order, without `skip` (the
-/// entries a surface draws itself) and [`NATIVE_PENDING`]; enabled by the
-/// surface's `scene`.
+/// entries a surface draws itself); enabled by the surface's `scene`.
 pub fn registry_entries(
     ide: &Ide,
     location: MenuLocation,
@@ -176,7 +165,7 @@ pub fn registry_entries(
     let mut out: Vec<Vec<Entry>> = Vec::new();
     let mut group: Option<String> = None;
     for item in ide.commands().context_menu(location, &every) {
-        if skip.contains(&item.id.as_str()) || NATIVE_PENDING.contains(&item.id.as_str()) {
+        if skip.contains(&item.id.as_str()) {
             continue;
         }
         let Some(command) = ide.commands().get(&item.id) else {

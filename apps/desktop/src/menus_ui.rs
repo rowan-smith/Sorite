@@ -108,11 +108,11 @@ impl AxiomApp {
                     self.duplicate_entry(&key);
                 }
             }
-            ids::REVEAL_IN_OS | ids::RECENT_REVEAL | ids::SETTINGS_IMPORT => {
-                self.notify(Notice::Info(format!(
-                    "`{id}` is not available in this window yet: it needs a core service the native shell does not have"
-                )));
-            }
+            ids::REVEAL_IN_OS => match self.active_file() {
+                Some(path) => self.run_on_path(id, &path, false, ctx),
+                None => self.notify(Notice::Info("Open a file first".into())),
+            },
+            ids::SETTINGS_IMPORT => self.import_settings(),
             ids::NEW_WINDOW => self.start_window(None),
             ids::SHOW_WELCOME => {
                 if self.ide.workspace().is_some() {
@@ -201,7 +201,7 @@ impl AxiomApp {
             }
             ids::SPLIT_RIGHT => self.tab_action(TabAction::Split(key), ctx),
             ids::REOPEN_CLOSED => self.run_command("view.reopenClosedEditor", ctx),
-            ids::COPY_PATH | ids::COPY_RELATIVE_PATH => {
+            ids::COPY_PATH | ids::COPY_RELATIVE_PATH | ids::REVEAL_IN_OS => {
                 let path = match key {
                     TabKey::Document(d) | TabKey::Preview(d) => self
                         .ide
@@ -263,42 +263,36 @@ impl AxiomApp {
                 self.search.fields.show_scope = true;
                 self.run_command(ids::FIND_IN_FILES, ctx);
             }
+            ids::REVEAL_IN_OS | ids::RECENT_REVEAL => {
+                if let Err(err) = self.ide.reveal_in_os(path) {
+                    self.notify(Notice::Warning(err));
+                }
+            }
             ids::OPEN_IN_TERMINAL => {
-                // The core opens terminals at a workspace folder; one at a
-                // folder inside it waits for NF-R26.
-                let root = self
-                    .ide
-                    .roots()
-                    .iter()
-                    .filter(|r| path.starts_with(r.root()))
-                    .max_by_key(|r| r.root().components().count())
-                    .map(|r| (r.id(), r.root().to_path_buf()));
-                let Some((root, at)) = root else {
-                    self.notify(Notice::Info(
-                        "The folder is outside the workspace folders".into(),
-                    ));
-                    return;
+                let at = if folder {
+                    path.to_path_buf()
+                } else {
+                    path.parent()
+                        .map_or_else(|| path.to_path_buf(), Path::to_path_buf)
                 };
                 self.show_view("terminal");
-                match self.ide.open_terminal_in(root, 24, 80) {
+                match self.ide.open_terminal_at(&at, 24, 80) {
                     Ok(t) => {
                         self.terminal.model.active = Some(t);
                         self.terminal.model.error = None;
-                        if at != path {
-                            self.notify(Notice::Info(format!(
-                                "The terminal starts in {}, the workspace folder",
-                                at.display()
-                            )));
-                        }
                     }
-                    Err(err) => self.notify(Notice::Warning(err)),
+                    Err(err) => {
+                        self.terminal.model.error = Some(err.clone());
+                        self.notify(Notice::Warning(err));
+                    }
                 }
             }
             ids::NEW_FOLDER => {
                 let folder = if folder {
                     path.to_path_buf()
                 } else {
-                    path.parent().map_or_else(|| path.to_path_buf(), Path::to_path_buf)
+                    path.parent()
+                        .map_or_else(|| path.to_path_buf(), Path::to_path_buf)
                 };
                 self.ask_name(NameKind::NewFolder, folder);
             }
@@ -334,6 +328,7 @@ impl AxiomApp {
                 ctx.copy_text(p.entry.path.display().to_string());
                 Ok(())
             }
+            ids::RECENT_REVEAL => self.ide.reveal_in_os(&p.entry.path),
             _ => {
                 self.run_command(id, ctx);
                 Ok(())
@@ -348,11 +343,13 @@ impl AxiomApp {
     fn duplicate_entry(&mut self, key: &TreeKey) {
         use ide_workbench::model::files::{self, Preview};
         let ran = files::duplicate(&self.ide, key).and_then(|plan| {
-            files::run(&mut self.ide, &plan).map(|_| ()).map_err(|p| match p {
-                Preview::Refused(why) => why.join("; "),
-                Preview::Unsaved(name) => format!("{name} has unsaved changes"),
-                Preview::Steps(_) => String::new(),
-            })
+            files::run(&mut self.ide, &plan)
+                .map(|_| ())
+                .map_err(|p| match p {
+                    Preview::Refused(why) => why.join("; "),
+                    Preview::Unsaved(name) => format!("{name} has unsaved changes"),
+                    Preview::Steps(_) => String::new(),
+                })
         });
         if let Err(err) = ran
             && !err.is_empty()
@@ -386,6 +383,42 @@ impl AxiomApp {
                 "Settings exported to {} (secrets are never exported)",
                 file.display()
             ))),
+            Err(err) => self.notify(Notice::Error(err)),
+        }
+    }
+
+    fn import_settings(&mut self) {
+        let Some(file) = rfd::FileDialog::new()
+            .add_filter("Settings", &["toml"])
+            .pick_file()
+        else {
+            return;
+        };
+        match self.ide.import_settings_from(&file) {
+            Ok(report) => {
+                let mut text = format!(
+                    "Imported {} settings ({} already set)",
+                    report.applied.len(),
+                    report.unchanged
+                );
+                if !report.skipped.is_empty() {
+                    let skipped: Vec<String> = report
+                        .skipped
+                        .iter()
+                        .take(5)
+                        .map(|(key, why)| format!("{key}: {why}"))
+                        .collect();
+                    text.push_str(&format!(
+                        "; {} skipped: {}",
+                        report.skipped.len(),
+                        skipped.join("; ")
+                    ));
+                }
+                if report.restart_needed {
+                    text.push_str(". Some take effect after a restart");
+                }
+                self.notify(Notice::Info(text));
+            }
             Err(err) => self.notify(Notice::Error(err)),
         }
     }
