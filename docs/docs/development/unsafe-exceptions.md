@@ -19,6 +19,7 @@ No exception can be granted in the application, `ide-core`, language services, t
 | E-03 | Handle-based save publication | `crates/ide-sys/src/windows/fs.rs` (proposed) | Windows | Correctness (data integrity) | Candidate, conditional, **unapproved** |
 | E-04 | Session ownership through `pre_exec` + `setsid` | none | Unix | Correctness | Candidate, **unapproved** |
 | E-05 | glibc `mallopt` / `malloc_trim` | none | Linux (glibc) | Performance | Candidate, **unapproved** |
+| E-06 | Read-only process accounting | `crates/ide-sys/src/process_metrics/macos.rs`, `crates/ide-sys/src/process_metrics/windows.rs` | macOS, Windows | Correctness (resource monitor) | **Approved in principle** 2026-12-15 |
 
 The reasoning for each is in the [limitations review](../roadmap/unsafe-exception-review.md). Statuses are defined in ADR 0064 section 9.
 
@@ -55,6 +56,29 @@ The reasoning for each is in the [limitations review](../roadmap/unsafe-exceptio
 ### E-04 and E-05 (unapproved)
 
 Kept as Candidate so the decision and its evidence stay visible. E-04: safe alternatives are preferred (UP-007); reconsidered only if they prove unworkable and `std` has not stabilised `process_setsid`. E-05: reconsidered only through the Phase 4H allocator evaluation (P4H-006, amended by UP-008) with reproducible evidence that `mallopt` or `malloc_trim` clearly beats launcher tunables and a replacement allocator.
+
+### E-06: read-only process accounting (`ide-sys`)
+
+- **Why.** The resource monitor (ADR 0087) needs each process's CPU time and memory. Linux reads `/proc` safely. macOS and Windows have no safe API for another process's figures: `std` has none, `win32job` (already used) covers job totals and our own handles only, `sysinfo` is a large dependency that reports only resident or working-set memory (and Windows private commit as "virtual memory"), and `libproc` needs `bindgen` and `libclang` in every macOS build and still leaves CPU units unconverted. The comparison is in [ADR 0087](../adr/0087-resource-monitor.md#cross-platform-figures).
+- **Approved operations** (and nothing else): macOS `proc_listchildpids`, `proc_pidinfo` with `PROC_PIDTBSDINFO` and `PROC_PIDTASKINFO`, `proc_pid_rusage` with `RUSAGE_INFO_V2`, `mach_timebase_info`; Windows `OpenProcess` with `PROCESS_QUERY_LIMITED_INFORMATION` only, `GetCurrentProcess`, `GetProcessTimes`, `K32GetProcessMemoryInfo`, `GetExitCodeProcess`, `CloseHandle`. Read-only: no process is changed, signalled, waited on, terminated or has its memory read.
+- **Safe interface.** `ide_sys::process_metrics`: `read(pid)` and `children(pid, limit)` (macOS), `Process::open(pid)`, `Process::current()` and `Process::read()` (Windows). They return `ProcessUsage` with `Memory { resident_kib, phys_footprint_kib, working_set_kib, private_commit_kib }`, each named for its platform's meaning, or `Unavailable { Exited, AccessDenied, Unsupported, Failed }`. No pointer or handle crosses the crate boundary.
+- **Invariants.** Every buffer is an owned, zeroed value passed with its exact size; the returned size is checked. The Windows handle is owned by `Process`, closed once in `Drop`, and has the minimum right; the current process's pseudo-handle is never closed. Identity: macOS reads the start time before and after the other figures and reports `Exited` if it changed; Windows reads through a handle (which pins the pid), and the caller confirms the pid is still the one it expects (the job's process list) after opening. Documented in each module's `# Safety` section.
+- **Reuse.** Job-object accounting (`win32job`, safe) stays the source of each supervised tree's CPU and membership on Windows; E-06 adds only what jobs do not give: Sorite's own CPU time and the memory of each process in Sorite's own jobs.
+- **Tests.** `crates/ide-sys/tests/process_metrics.rs` on macOS and Windows CI: own process with only that platform's measures, a child listed and read, an ended child reported `Exited` through a held handle, a reused pid seen as a new process, refused processes (launchd, System) reported honestly, the child list bounded, 2,000 open and read cycles leaving no handles, four threads at once, and the cost per call (advisory).
+- **Preliminary review** (independent source review at `09d9d30`, 2026-12-15: architecture acceptable, six corrections):
+
+  | Finding | Correction |
+  |---|---|
+  | 1. Generic `pidinfo<T: Copy>` could zero-initialise an unsuitable type | Replaced by concrete `bsd_info` and `task_info` wrappers over one private `unsafe fn` with a written contract; no generic zero-initialisation remains |
+  | 2. A process may exit with code 259 (`STILL_ACTIVE`) | The exit time from `GetProcessTimes` also decides: non-zero means ended. Test `a_process_that_exited_with_code_259_reads_as_ended` |
+  | 3. CPU conversion untested against a known workload | `cpu_time_matches_a_controlled_workload`: a child spins one thread for 800 ms; the CPU read must be 0.4 to 1.6 times that (a wrong Mach timebase is about 40 times off), and idling must add under 100 ms. The ratio is printed per platform and architecture |
+  | 4. `proc_listchildpids` units and errors | libproc returns a pid count, and 0 for a refused call as for "no children". `children` now probes with no buffer (a positive estimate whenever the kernel answers), checks the parent is the same process before and after, and treats a full buffer as possibly cut. An ended parent is an error, never an empty tree (test) |
+  | 5. Identity and attribution at integration | Integration requirement: Windows confirms job membership after opening each handle; macOS treats an exit, a changed parent or a changed start time as a new or ended process, and an unreadable child list as incomplete |
+  | 6. Platform evidence | Windows and macOS CI results, handle-cleanup counts and per-call cost recorded in the [validation ledger](../roadmap/phase-3-validation.md#030-amendments); the full soundness review is still to come |
+
+- **Status.** Approved in principle on 2026-12-15. Not shipped: no product crate depends on `ide-sys` until an independent soundness review passes and the owner gives final approval; the boundary check enforces this.
+- **Fallback.** Without it, macOS figures are unavailable and Windows rows show job totals and supervised roots' memory only (today's behaviour).
+- **Exit.** Retire if `std` or a small maintained safe crate provides these readings.
 
 ## Adding or changing an entry
 

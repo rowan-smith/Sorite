@@ -42,6 +42,7 @@ tests = "sorite.javascript/tasks"
 debug = "sorite.javascript/debug"
 prediction = "sorite.javascript/predict"
 dependencies = "sorite.javascript/dependencies"
+profiling = "sorite.javascript/tasks"
 
 [[contributes.languages]]
 id = "typescriptreact"
@@ -60,6 +61,7 @@ tests = "sorite.javascript/tasks"
 debug = "sorite.javascript/debug"
 prediction = "sorite.javascript/predict"
 dependencies = "sorite.javascript/dependencies"
+profiling = "sorite.javascript/tasks"
 
 [[contributes.languages]]
 id = "javascript"
@@ -91,3 +93,4 @@ tests = "sorite.javascript/tasks"
 debug = "sorite.javascript/debug"
 prediction = "sorite.javascript/predict"
 dependencies = "sorite.javascript/dependencies"
+profiling = "sorite.javascript/tasks"

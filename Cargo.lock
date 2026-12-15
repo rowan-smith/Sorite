@@ -2042,6 +2042,7 @@ dependencies = [
  "ide-languages",
  "ide-private-file",
  "ide-process",
+ "ide-profiling",
  "ide-schemas",
  "ide-terminal",
  "ide-text",
@@ -2303,6 +2304,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ide-profiling"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "ide-schemas"
 version = "0.1.0"
 dependencies = [
@@ -2313,6 +2322,14 @@ dependencies = [
  "regex",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "ide-sys"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

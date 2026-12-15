@@ -467,6 +467,12 @@ impl LanguageServiceManager {
         self.spawn_count
     }
 
+    /// The supervisor of every server process (the resource monitor
+    /// reads what it reports about them).
+    pub fn supervisor(&self) -> &Supervisor {
+        &self.supervisor
+    }
+
     pub fn statuses(&self) -> Vec<ServiceStatus> {
         let mut statuses: Vec<_> = self
             .services

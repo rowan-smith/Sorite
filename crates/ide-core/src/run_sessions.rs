@@ -569,7 +569,10 @@ impl Ide {
 
     /// The folder a configuration runs in: its `root` label, else the
     /// folder whose file holds it.
-    fn configuration_folder(&self, config: &RunConfiguration) -> Result<PathBuf, String> {
+    pub(crate) fn configuration_folder(
+        &self,
+        config: &RunConfiguration,
+    ) -> Result<PathBuf, String> {
         if let Some(label) = &config.root {
             return self
                 .roots()
@@ -612,7 +615,10 @@ impl Ide {
     /// A configuration's variables as Run and Debug both pass them:
     /// values, secrets read now (marked secret), then the toolchain's
     /// variables (its `PATH` first) unless the configuration sets them.
-    fn resolved_env(&self, config: &RunConfiguration) -> Result<Vec<EnvOverride>, String> {
+    pub(crate) fn resolved_env(
+        &self,
+        config: &RunConfiguration,
+    ) -> Result<Vec<EnvOverride>, String> {
         let mut env: Vec<EnvOverride> = Vec::new();
         for entry in &config.env {
             let (value, secret) = match &entry.value {

@@ -33,15 +33,20 @@ sequenceDiagram
 
 ## What the numbers mean
 
-| Measure | Meaning | Summed? |
-|---|---|---|
-| PSS | Proportional set: shared pages divided among the processes sharing them | Yes: rows add up to the total |
-| Private | Pages only this process maps | Yes |
-| RSS | Resident set: every page in memory, shared ones in each process | **No**: shown only for a row of one process |
-| CPU | Percent of one CPU since the previous sample | Yes; none on the first sample |
-| Threads | Threads of the row's processes | Yes |
+Each platform reports its own memory measures, named for what they are. A sample lists the measures it has (`ProcessSnapshot::measures`), and frontends show those columns, so nothing on Windows or macOS is labelled PSS.
 
-A measure the system does not give is **unavailable**, never zero. If any process of a row lacks it, the row's sum is unavailable too, because a partial sum would read as the whole. A pid reused by a new process is told apart by its start time.
+| Measure | Platform | Meaning | Summed? |
+|---|---|---|---|
+| PSS | Linux | Proportional set: shared pages divided among the processes sharing them | Yes: rows add up to the total |
+| Private | Linux | Pages only this process maps | Yes |
+| RSS | Linux, macOS | Resident set: every page in memory, shared ones in each process | **No**: one process only |
+| Private commit | Windows | Memory only this process can use, resident or paged out ("private bytes") | Yes |
+| Working set | Windows | Resident pages, shared ones in each process | **No**: one process only |
+| Footprint | macOS | Memory macOS charges to the process (Activity Monitor's "Memory") | **No**: one process only |
+| CPU | all | Percent of one CPU since the previous sample | Yes; none on the first sample |
+| Threads | Linux, macOS | Threads of the row's processes | Yes |
+
+A measure the system does not give is **unavailable**, never zero. If any process of a row lacks it, the row's sum is unavailable too, because a partial sum would read as the whole; the same holds for totals. A pid reused by a new process is told apart by its start time (Windows: by the supervised tree's serial number). Each sample also lists, in words, what it could not measure.
 
 Each sample also says what it cost: its wall time, the sampler thread's CPU time and the processes it read. Disk use of the managed toolchains and the download cache is read on the first sample and then every 15 samples, visiting at most 100,000 entries.
 
@@ -77,16 +82,26 @@ The native workbench's **Resources** tool window (right dock, hidden until opene
 - `Ide::refresh_resources()`: sample now.
 - `Ide::resource_action(&ResourceAction)`: carry out a row's action.
 - `Ide::set_resource_sampling_when_hidden(bool)`, or the `resources.sample_when_hidden` setting.
-- View `resources` in the presentation registry, right side, hidden until opened ([unified UI](../roadmap/unified-ui.md), U11). Nothing is added to the status bar.
+- `Ide::resource_summary()`: the latest totals for a compact display such as a status-bar memory figure. It is `None` unless the monitor is already sampling, and never samples for its caller: the monitor is the only sampler.
+- View `resources` in the presentation registry, right side, hidden until opened ([unified UI](../roadmap/unified-ui.md), U11).
 
 ## Platforms
 
-:::warning Linux only for per-process figures
-Per-process CPU, memory and threads are read from `/proc` on Linux. On Windows and macOS the sample says the figures are unavailable; owners, controls and in-process counters still work. Reading them there needs operating-system APIs that are `unsafe` (ADR 0064) or a new dependency, which is an open decision.
+| Platform | Processes | CPU | Memory |
+|---|---|---|---|
+| Linux | Every process below Sorite, from `/proc` | Per process | PSS, private, RSS |
+| Windows | Each supervised tree, from the job object `ide-process` already holds | Per tree (every process ever in the job, ended ones too) | Private commit and working set of Sorite and of each tree's first process |
+| macOS | None yet | None | None |
+
+:::info Windows and macOS gaps wait for unsafe exception E-06
+Sorite's own CPU on Windows, the memory of a tree's other processes, terminals on Windows (their shells are not in a job), and everything on macOS need operating-system calls with no safe API. They are implemented in `ide-sys` as register entry E-06, approved in principle, and are not used by Sorite until an independent soundness review passes and the owner approves them ([unsafe exception register](../development/unsafe-exceptions.md)). Until then the sample says what is not measured.
 :::
+
+### Detached build daemons
+
+Build servers outlive the command that started them. Observed on Linux: the Gradle daemon starts its own session, and the Roslyn compiler server is reparented to init when its build ends; the MSBuild node and Kotlin daemons detach the same way by design, and macOS behaves like Linux here (not yet observed). They leave Sorite's tree, so they are not counted, and cancelling a task does not stop them once the task has ended. On Windows they stay in the task's job, count with the task, and end with it. Sorite does not track them by name or pid, and adds no subreaper or control groups ([ADR 0087](../adr/0087-resource-monitor.md#detached-daemons)).
 
 Other limits:
 
-- A process that leaves Sorite's tree (a daemon that detaches, such as a Gradle or MSBuild build server) is not seen.
 - In-process work has counters but no CPU or memory of its own.
 - AI usage is the provider's token count for the last answer; cost needs configured prices.

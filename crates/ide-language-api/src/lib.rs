@@ -18,6 +18,7 @@ pub mod packages;
 pub mod predict;
 #[cfg(feature = "tree-sitter")]
 mod predict_syntax;
+pub mod profiling;
 pub mod provider;
 mod server;
 pub mod snapshot;

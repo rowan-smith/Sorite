@@ -279,6 +279,13 @@ jobs:
           path: ${{ runner.temp }}/kit-${{ matrix.os }}.json
           retention-days: 14
           if-no-files-found: ignore
+      # Advisory figures for the validation ledger (Phase 3 030): what one
+      # process-metrics sample costs here. Never a gate.
+      - name: Process metric costs (advisory, printed)
+        if: ${{ !cancelled() && needs.plan.outputs.other_os_tests == 'true' }}
+        run: |
+          cargo test --locked -p ide-sys --test process_metrics -- --nocapture 2>&1 | grep -E '^\{|test result' || true
+          cargo test --locked -p ide-core --test resource_monitor sample_cost -- --nocapture 2>&1 | grep -E '^\{|test result' || true
 
   real-toolchains:
     name: Real toolchains (opt-in tests)
@@ -539,6 +546,11 @@ jobs:
           DOTNET_CLI_TELEMETRY_OPTOUT: "1"
           DOTNET_NOLOGO: "1"
         run: cargo test --locked -p ide-core --test coverage_real -- --ignored --test-threads=1
+      - name: Profiles taken with Node's V8 profiler
+        if: ${{ !cancelled() }}
+        env:
+          PROFILING_REAL_REQUIRED: "1"
+        run: cargo test --locked -p ide-core --test profiling_real -- --ignored --test-threads=1
       - name: Native binaries and compiler listings against llvm-objdump, clang and GCC
         if: ${{ !cancelled() }}
         env:

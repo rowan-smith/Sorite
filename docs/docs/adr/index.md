@@ -99,7 +99,8 @@ Since the Phase 3 013E checkpoint (2026-12-10) every ADR listed here is accepted
 | [0084](./0084-preview-host-arrangement-per-platform.md) | Preview host arrangement per platform | Proposed (NF-021) |
 | [0085](./0085-dependency-graphs.md) | Dependency graphs with labelled facts, resolved only on request | Proposed |
 | [0086](./0086-package-operations.md) | Package operations planned by providers, run with consent, changes previewed in a copy | Accepted with amendments |
-| [0087](./0087-resource-monitor.md) | Resource monitor attributes process trees to their owners and samples only while shown | Proposed |
+| [0087](./0087-resource-monitor.md) | Resource monitor attributes process trees to their owners and samples only while shown | Accepted (with amendments) |
+| [0088](./0088-profiling.md) | Profiles through each ecosystem's profiler, read and kept privately by the core | Accepted 2026-12-15 |
 
 ## Template
 

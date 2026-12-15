@@ -187,6 +187,21 @@ pub mod ids {
     pub const PACKAGES_RESTORE: &str = "packages.restore";
     /// Stop running package operations.
     pub const PACKAGES_CANCEL: &str = "packages.cancel";
+    /// Run the selected `profile` run configuration under its language's
+    /// profiler (Phase 3 031).
+    pub const PROFILE_SELECTED: &str = "profiling.profileSelected";
+    /// Stop profiled programs; what the profiler wrote is kept.
+    pub const PROFILE_STOP: &str = "profiling.stop";
+    /// Import a capture file (a frontend picks it).
+    pub const PROFILE_IMPORT: &str = "profiling.importProfile";
+    /// Export a profile's capture to a file (a frontend picks both).
+    pub const PROFILE_EXPORT: &str = "profiling.exportProfile";
+    /// Compare two profiles (a frontend picks them).
+    pub const PROFILE_COMPARE: &str = "profiling.compareProfiles";
+    /// Import a benchmark results file (a frontend picks it).
+    pub const BENCHMARK_IMPORT: &str = "profiling.importBenchmark";
+    /// Compare two benchmark runs (a frontend picks them).
+    pub const BENCHMARK_COMPARE: &str = "profiling.compareBenchmarks";
 }
 
 /// Who registered a command.
@@ -464,6 +479,7 @@ fn builtin_category(id: &str) -> &'static str {
         "artifact" => "View",
         "test" => "Run",
         "dependencies" | "packages" => "Workspace",
+        "profiling" => "Run",
         _ => "Other",
     }
 }
@@ -555,6 +571,14 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::PACKAGES_AUDIT,
         ids::PACKAGES_RESTORE,
         ids::PACKAGES_CANCEL,
+        // Reading captures and results files runs nothing; profiling runs
+        // the program, so it is in `trusted` below.
+        ids::PROFILE_STOP,
+        ids::PROFILE_IMPORT,
+        ids::PROFILE_EXPORT,
+        ids::PROFILE_COMPARE,
+        ids::BENCHMARK_IMPORT,
+        ids::BENCHMARK_COMPARE,
         // Servers only run in trusted folders; restarting elsewhere is a
         // harmless no-op, so it needs no trust of its own.
         ids::RESTART_SERVERS,
@@ -579,6 +603,8 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::TEST_RUN_WITH_COVERAGE,
         // Runs the project's build tool, which may use the network.
         ids::DEPENDENCIES_RESOLVE,
+        // Runs the program under its profiler.
+        ids::PROFILE_SELECTED,
     ];
     if editor.contains(&id)
         || [
@@ -674,7 +700,8 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::RUN_RERUN | ids::TEST_RERUN_FAILED => Some("refresh"),
         ids::TEST_RUN_ALL | ids::TEST_RUN_AT_CURSOR | ids::TEST_RUN_WITH_COVERAGE => Some("play"),
         ids::TEST_DEBUG_AT_CURSOR => Some("debug"),
-        ids::TEST_CANCEL => Some("stop"),
+        ids::TEST_CANCEL | ids::PROFILE_STOP => Some("stop"),
+        ids::PROFILE_SELECTED => Some("play"),
         ids::EDIT_CONFIGURATIONS => Some("settings"),
         ids::NEW_TERMINAL => Some("terminal"),
         _ if id.starts_with("ai.") => Some("sparkle"),
@@ -711,6 +738,7 @@ fn builtin_meta(id: &str) -> CommandMeta {
         | ids::PACKAGES_AUDIT
         | ids::PACKAGES_RESTORE
         | ids::PACKAGES_CANCEL => vec!["sorite.language.dependencies"],
+        ids::PROFILE_SELECTED => vec!["sorite.language.profiling"],
         ids::GOTO_DEFINITION
         | ids::FIND_REFERENCES
         | ids::GOTO_IMPLEMENTATIONS
@@ -862,6 +890,13 @@ impl CommandRegistry {
             (ids::PACKAGES_AUDIT, "Audit Packages for Vulnerabilities"),
             (ids::PACKAGES_RESTORE, "Restore Packages"),
             (ids::PACKAGES_CANCEL, "Cancel Package Operations"),
+            (ids::PROFILE_SELECTED, "Profile"),
+            (ids::PROFILE_STOP, "Stop Profiling"),
+            (ids::PROFILE_IMPORT, "Import Profile…"),
+            (ids::PROFILE_EXPORT, "Export Profile…"),
+            (ids::PROFILE_COMPARE, "Compare Profiles…"),
+            (ids::BENCHMARK_IMPORT, "Import Benchmark Results…"),
+            (ids::BENCHMARK_COMPARE, "Compare Benchmark Runs…"),
             (ids::FOCUS_EDITOR, "Focus Editor"),
             (ids::EXPLAIN_SELECTION, "AI: Explain Selection"),
             (ids::AI_CHAT, "AI: Toggle Chat"),

@@ -1,0 +1,41 @@
+[package]
+name = "ide-sys"
+description = "Narrow, safe wrappers over operating-system calls that have no safe API: only the modules and operations registered as unsafe exceptions (ADR 0064). Today E-06, read-only per-process CPU and memory on macOS and Windows for the resource monitor."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# A leaf: no workspace crates. Register entry E-06 is approved in principle
+# only, so no other first-party crate may depend on this one until the owner
+# gives final approval (tools/ci/unsafe_check.py enforces it).
+[dependencies]
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2.191"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+] }
+
+# Register entries E-02 and E-06 (ADR 0064): the workspace lint set with
+# `unsafe_code` at deny; only the registered modules allow it.
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+undocumented_unsafe_blocks = "deny"
+missing_safety_doc = "deny"
+multiple_unsafe_ops_per_block = "deny"
+unnecessary_safety_comment = "deny"
+unnecessary_safety_doc = "deny"

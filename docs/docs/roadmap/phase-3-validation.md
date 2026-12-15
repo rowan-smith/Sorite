@@ -2455,7 +2455,7 @@ The amendments (`b2fd31a` on) are covered by the extended run at the 030 checkpo
 
 ## 030 — IDE resource monitor and service controls
 
-**Result:** done in the core. Every process Sorite started is attributed to its owner with CPU, PSS, private memory and threads; work inside the Sorite process is reported from the registries' counters; controls go through the owners; nothing samples while the view is hidden. The Resources tool window is drawn by the native workbench (right side, hidden until opened); the WebView workbench is not extended. Design: [Resource monitor](../architecture/resource-monitor.md); [ADR 0087](../adr/0087-resource-monitor.md) (proposed).
+**Result:** done in the core. Every process Sorite started is attributed to its owner with CPU, PSS, private memory and threads; work inside the Sorite process is reported from the registries' counters; controls go through the owners; nothing samples while the view is hidden. The Resources tool window is drawn by the native workbench (right side, hidden until opened); the WebView workbench is not extended. Design: [Resource monitor](../architecture/resource-monitor.md); [ADR 0087](../adr/0087-resource-monitor.md) (accepted with amendments; see [Checkpoint amendments](#030-amendments)).
 
 **Commits:** this change (`phase3(030)`).
 
@@ -2466,7 +2466,7 @@ The amendments (`b2fd31a` on) are covered by the extended run at the 030 checkpo
 - **Controls:** `Ide::resource_action` with `RestartLanguageService`, `UnloadLanguageService`, `CancelTask`, `StopDebugSession`, `CloseTerminal`, `CancelPackageOperation`; each re-checked with its owner. Package commands now carry their run id as the supervisor operation so their row can be cancelled.
 - **Wiring:** `Invalidation::Resources` (vocabulary 1.12); view `resources` in the presentation registry (right, secondary side bar); setting `resources.sample_when_hidden` (schema, catalogue under Performance, off by default); a crashed or failed language service's notification targets the Resources view.
 
-**Unified UI.** The core gives the native Resources tool window its data, actions and refresh signal; the window itself, hidden by default and opened from the View menu or from a service notification, is built in the native workbench by the native frontend thread, on the shared shell, tokens and components, with the registry's view id. Nothing is added to the status bar. The native app's status-bar memory label samples the process tree on its own timer; that is the frontend's, not the monitor's, and is listed as an open decision.
+**Unified UI.** The core gives the native Resources tool window its data, actions and refresh signal; the window itself, hidden by default and opened from the View menu or from a service notification, is built in the native workbench by the native frontend thread, on the shared shell, tokens and components, with the registry's view id. Nothing is added to the status bar. (At the checkpoint the fallback app's status-bar memory label still sampled on its own timer; amendment 2 moved it onto the monitor.)
 
 ### Tests
 
@@ -2497,8 +2497,8 @@ So showing the monitor costs about 0.1 % of one CPU with a small tree and about 
 
 ### Limits
 
-- **Per-process figures on Linux only.** Windows and macOS report them unavailable; owners, actions and counters work. An implementation there needs OS APIs (`unsafe` under ADR 0064) or a dependency: open decision.
-- A process that detaches from Sorite's tree (Gradle, MSBuild or Kotlin build daemons) is not seen.
+- **Per-process figures.** At the checkpoint, Linux only; see [Checkpoint amendments](#030-amendments) for Windows (job objects) and macOS (E-06, approved in principle).
+- A process that detaches from Sorite's tree (Gradle, MSBuild or Kotlin build daemons) is not seen on Linux and macOS; see [detached daemons](../adr/0087-resource-monitor.md#detached-daemons).
 - In-process work (extensions, indexing, AI client, version-control status) has counters, not its own CPU or memory.
 - AI: token counts of the last chat answer only; no per-agent usage, cost only with configured prices.
 - Version control, dependency reads, artifact tools, requirement checks and toolchain probes have no actions (short and cancelled by their owners).
@@ -2519,3 +2519,68 @@ The checkpoint run covers everything since 029: the ADR 0086 amendments (`b2fd31
 - **Rust** Linux, Windows and macOS, **WebView** Linux, Windows and macOS, .NET SDK 10 and 11 opt-in tests, licences and advisories, the unsafe boundary check and the documentation build passed.
 - **Dev builds** (downloadable from run 49452022325 until 2026-12-29): native and WebView for Linux x86_64, Windows x86_64, macOS x86_64 and macOS arm64. The native Resources window is on the native frontend branch: its dev builds are in run [49449166630](https://github.com/rowan-smith/Sorite/actions/runs/49449166630) on `213a966` (all eight passed).
 - Not in this run: `145acb3` (NF-R23, bracketed paste) and `fa31ea7` (NF-R24, CRLF merge resolve) came after it; their push CI covers them.
+
+### Checkpoint amendments {#030-amendments}
+
+The owner approved 030 and ADR 0087 on 2026-12-15 (04:51Z) with five amendments, and E-06 in principle (04:59Z). Status of each:
+
+| Amendment | Done | Evidence |
+|---|---|---|
+| 1. Windows and macOS per-process figures, honest semantics | Windows through job objects (no new unsafe); macOS and the remaining Windows figures in `ide-sys` as E-06, approved in principle, not used by product builds | `fc4c2aa`, `80f3898`; comparison in [ADR 0087](../adr/0087-resource-monitor.md#cross-platform-figures) |
+| 2. One sampler | `Ide::resource_summary` reads the monitor's totals and never samples; the fallback app's status bar dropped its 2 s timer. The native workbench has no status-bar memory label (removed in NF-011); its perf modes take one-shot measurements for benchmarks only | `e3f319f` |
+| 3. Detached daemons | Observed on Linux and documented; job membership attributes them on Windows; heuristics, subreapers and control groups rejected | [ADR 0087](../adr/0087-resource-monitor.md#detached-daemons) |
+| 4. Validation | Tests below; overhead from CI on each platform (pending the run) | below |
+| 5. Continue to 031 | after this | — |
+
+**Memory semantics.** `MemoryMeasure` names each platform's measures (Linux PSS, private, RSS; Windows private commit, working set; macOS footprint, RSS); a sample lists them and frontends draw those columns. Only PSS, private and private commit sum; a row or total missing a measure for any process shows it as unavailable. On Windows a tree whose other processes' memory is not read therefore shows no memory sum rather than its first process's figure.
+
+**Tests added.**
+
+| Requirement | Evidence |
+|---|---|
+| Windows accounting | `job_trees_are_attributed_with_windows_measures` (Windows CI: a real task's job, CPU per tree, Windows measures only, no PSS anywhere, no partial totals, terminals reported unmeasured, the row goes when the task ends); unit `job_trees_count_cpu_once_and_never_sum_partial_memory` |
+| PID reuse | unit `a_reused_root_pid_is_a_new_tree_and_the_bound_holds` (tree serial); `cpu_is_the_tick_difference_and_a_reused_pid_starts_again` (Linux start time); E-06 tests read a reaped child's pid as ended or as a new process |
+| Process exit | Windows job test; Linux owned-tree test; E-06 `a_child_is_read_through_its_handle_and_reported_ended` (an ended process reads as ended through its handle) |
+| Inaccessible metrics | E-06 tests read launchd and the System process as refused or read, never misreported; `a_missing_measure_is_unavailable_not_zero` |
+| Incomplete samples | the Windows tests (members without memory); `samples_from_jobs` bound and nested-job deduplication |
+| No double counting | the measures test (RSS, working set and footprint never sum); the Linux test's rows' PSS equal the total |
+| Hidden means no sampling | `a_hidden_monitor_takes_no_samples` now also checks `resource_summary` is empty while hidden and present only by the opt-in |
+| macOS and Windows E-06 calls | `crates/ide-sys/tests/process_metrics.rs` (own process with only that platform's measures, child listing and its bound, reaped child, refused process, 2,000 open/read cycles without leaked handles, four threads) |
+
+**Overhead.** `sample_cost_is_reported_on_every_platform` prints the cost of 30 back-to-back samples (task tree and terminal open) on every CI platform; E-06's tests print the cost per call. Local Linux VM (4 vCPU Xeon 2.10 GHz, debug build): 4 processes, median 1.16 ms, p95 1.90 ms, max 2.60 ms. CI results for Windows and macOS: to be recorded from the run below.
+
+**Pending.** E-06 independent soundness review and the owner's final approval; then the monitor uses it for macOS and for Windows' own CPU and members' memory. Physical hardware (Windows, Apple silicon, Intel Mac) has not been measured; CI runners are virtual machines.
+
+## 031 — Shared profiling, flame graphs and benchmark infrastructure
+
+**Result:** done in the core with one real profiler, Node's V8 sampler, and readers for the common capture and benchmark formats. The Profiler view and flame-graph tabs are drawn by the native workbench; the WebView workbench is not extended. Design: [Profiling](../architecture/profiling.md); [ADR 0088](../adr/0088-profiling.md), accepted by the owner on 2026-12-15.
+
+**Commits:** `af2f258` (ide-profiling), `0a195e3` (contract, adapter, subsystem), this close-out.
+
+### What was built
+
+- **`ide-profiling`**: folded stacks, Chrome `.cpuprofile` (cycle and dangling-child checks, time weights) and speedscope (sampled and evented) into one call tree; hotspots, flame layout, comparison by share; Google Benchmark, pytest-benchmark and Criterion results with metadata, compared only under equal conditions. All bounded.
+- **Contract 3.8**: `ProviderRole::Profiling`, `profile(project, request) -> ProfilePlan`; manifest role `profiling`; contract `sorite.language.profiling`. JavaScript plans `node --cpu-prof`.
+- **Subsystem** `ProfilingState`: profile run configurations as supervised tasks into private temporary folders, reading off the owner thread, import, export (copy, never replaces), compare, stop, cancel, delete, source navigation only inside open folders, benchmark import and runs; `Invalidation::Profiling` (vocabulary 1.13); notifications for progress and outcome.
+- **Commands**: `profiling.profileSelected` (trusted), `profiling.stop`; `importProfile`, `exportProfile`, `compareProfiles`, `importBenchmark`, `compareBenchmarks` are drawn by a frontend (file pickers).
+- **View**: `profiler`, bottom dock.
+
+### Tests
+
+| Requirement | Evidence |
+|---|---|
+| Synthetic known weights, call tree, flame graph | `ide-profiling` `captures` (11 tests); core `a_synthetic_profiler_runs_supervised_and_its_capture_has_the_known_weights` (synthetic provider through a real supervised process) |
+| Malformed and huge captures | `malformed_huge_and_truncated_captures_are_refused_with_a_reason` (cycle, truncated JSON, 128 MiB + 1 sparse file refused from its size) |
+| Real minimal adapter | `profiling_real` `a_node_script_is_profiled_and_its_hot_function_opens_in_the_workspace` (Node 22 locally; CI real-toolchains step) |
+| Cancel and cleanup | `profiling_needs_trust_and_a_cancelled_profile_leaves_nothing`; `profiling_real` stop and cancel test (stopped Node run reports why, folders deleted) |
+| Source navigation, invalid symbols | `an_imported_capture_is_read_off_the_owner_thread_and_navigates_only_into_the_workspace` (unknown frames, outside folders, missing files, folded stacks without files) |
+| Benchmark metadata | `benchmark_runs_compare_only_under_the_same_conditions` (build type, workload) |
+| Second registrant, refused plan | `a_second_profiler_that_writes_outside_its_folder_is_refused_before_running` |
+| Bounds | `profiles_are_bounded_and_the_oldest_finished_one_goes` |
+
+Local results (Linux VM): `cargo test -p ide-profiling` 11 passed; `-p ide-core --test profiling` 9 passed; `--test profiling_real -- --ignored` 2 passed; contract, command, presentation and access fixture tests pass; clippy clean on Linux and `x86_64-pc-windows-gnu`.
+
+**Unified UI.** The core gives the native workbench the profiles, benchmark runs, commands, view id and refresh signal. Profiling sessions belong in the bottom dock and flame graphs and comparisons in editor-workspace tabs, built on the shared table, tree and notification components by the native frontend thread. Profile is a run-configuration type, not a fixed toolbar button.
+
+**Limitations.** One real profiler (Node); others refuse with a reason. Node writes no capture when stopped. No attach; memory, allocation, GC and contention profiles are P2. Profiles last for the session only.
+

@@ -42,7 +42,7 @@ use ide_languages::lsp::{ServiceKey, ServiceState};
 
 use super::Ide;
 use crate::invalidations::Invalidation;
-use crate::metrics::{self, CPU_TICKS_PER_SECOND, ProcessSample};
+use crate::metrics::{self, ProcessSample};
 use crate::subsystem::{Cx, Subsystem};
 use crate::tasks::RunId;
 use crate::terminals::TerminalId;
@@ -143,16 +143,110 @@ pub struct OwnedProcess {
     pub actions: Vec<ResourceAction>,
 }
 
-/// Memory of a row. Each is `None` where unavailable.
+/// Memory of a row. Each is `None` where unavailable: on platforms that do
+/// not report it, for a process the system refused, and for a sum when any
+/// process in it lacks the measure. Which measures a platform reports, and
+/// what each means, is [`MemoryMeasure`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Memory {
-    /// Proportional set size: sums without counting shared pages twice.
+    /// Linux proportional set size: sums without counting shared pages
+    /// twice.
     pub pss_kib: Option<u64>,
-    /// Pages no other process maps.
+    /// Linux pages no other process maps.
     pub private_kib: Option<u64>,
-    /// Resident set, only for a row of one process (a sum would count
-    /// shared pages once per process).
+    /// Resident set (Linux, macOS), only for a row of one process (a sum
+    /// would count shared pages once per process).
     pub rss_kib: Option<u64>,
+    /// Windows working set, only for a row of one process (shared pages
+    /// count in every process).
+    pub working_set_kib: Option<u64>,
+    /// Windows private commit: sums, since no other process can use it;
+    /// includes memory paged out.
+    pub private_commit_kib: Option<u64>,
+    /// macOS physical footprint, only for a row of one process.
+    pub phys_footprint_kib: Option<u64>,
+}
+
+impl Memory {
+    pub fn get(&self, measure: MemoryMeasure) -> Option<u64> {
+        match measure {
+            MemoryMeasure::Pss => self.pss_kib,
+            MemoryMeasure::Private => self.private_kib,
+            MemoryMeasure::Rss => self.rss_kib,
+            MemoryMeasure::WorkingSet => self.working_set_kib,
+            MemoryMeasure::PrivateCommit => self.private_commit_kib,
+            MemoryMeasure::PhysFootprint => self.phys_footprint_kib,
+        }
+    }
+}
+
+/// A memory measure, named for what its platform means by it. None of the
+/// non-Linux measures is PSS, and they are never shown as one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MemoryMeasure {
+    /// Linux proportional set size.
+    Pss,
+    /// Linux unique set (private clean and dirty pages).
+    Private,
+    /// Resident set size (Linux, macOS).
+    Rss,
+    /// Windows working set.
+    WorkingSet,
+    /// Windows private commit (`PrivateUsage`).
+    PrivateCommit,
+    /// macOS physical footprint.
+    PhysFootprint,
+}
+
+impl MemoryMeasure {
+    /// The measures this platform reports, in the order to show them.
+    pub fn for_platform() -> &'static [Self] {
+        if cfg!(windows) {
+            &[Self::PrivateCommit, Self::WorkingSet]
+        } else if cfg!(target_os = "macos") {
+            &[Self::PhysFootprint, Self::Rss]
+        } else {
+            &[Self::Pss, Self::Private, Self::Rss]
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Pss => "PSS",
+            Self::Private => "Private",
+            Self::Rss => "RSS",
+            Self::WorkingSet => "Working set",
+            Self::PrivateCommit => "Private commit",
+            Self::PhysFootprint => "Footprint",
+        }
+    }
+
+    /// One sentence on what it counts, for tooltips and accessible text.
+    pub fn meaning(self) -> &'static str {
+        match self {
+            Self::Pss => {
+                "Resident memory with shared pages divided among the processes sharing them"
+            }
+            Self::Private => "Resident pages no other process maps",
+            Self::Rss => "Resident memory, counting shared pages in every process that maps them",
+            Self::WorkingSet => {
+                "Resident memory, counting shared pages in every process that maps them (Windows working set)"
+            }
+            Self::PrivateCommit => {
+                "Memory only this process can use, whether resident or paged out (Windows private bytes)"
+            }
+            Self::PhysFootprint => {
+                "Memory charged to the process by macOS (Activity Monitor's \"Memory\")"
+            }
+        }
+    }
+
+    /// Whether a sum over processes means something: shared pages are not
+    /// counted twice. Measures that do not sum are shown for single
+    /// processes only.
+    pub fn sums(self) -> bool {
+        matches!(self, Self::Pss | Self::Private | Self::PrivateCommit)
+    }
 }
 
 /// One line of the monitor.
@@ -215,6 +309,11 @@ pub struct ProcessSnapshot {
     pub unavailable: Option<String>,
     pub disk: Vec<DiskUse>,
     pub cost: MonitorCost,
+    /// The memory measures this platform reports ([`MemoryMeasure`]).
+    pub measures: &'static [MemoryMeasure],
+    /// What this sample could not measure, in words (for example terminals
+    /// on Windows, or a tree whose process list was refused).
+    pub limitations: Vec<String>,
 }
 
 /// `[resources]` settings.
@@ -235,6 +334,29 @@ pub enum Sampling {
     Visible,
     /// The person turned on `resources.sample_when_hidden`.
     WhenHidden,
+}
+
+/// The latest sample's totals ([`Ide::resource_summary`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ResourceSummary {
+    pub taken: Instant,
+    /// Totals of the measures that sum ([`MemoryMeasure::sums`]); `None`
+    /// where any process lacked one.
+    pub total: Memory,
+    pub total_cpu_percent: Option<f64>,
+    pub processes: usize,
+    pub measures: &'static [MemoryMeasure],
+}
+
+impl ResourceSummary {
+    /// The first of the platform's summable measures with a total, for a
+    /// one-figure display (`None` where no total is meaningful).
+    pub fn headline(&self) -> Option<(MemoryMeasure, u64)> {
+        self.measures
+            .iter()
+            .filter(|m| m.sums())
+            .find_map(|m| self.total.get(*m).map(|v| (*m, v)))
+    }
 }
 
 /// What the monitor shows.
@@ -271,7 +393,7 @@ pub fn attribute(
     let mut partial: HashMap<usize, Partial> = HashMap::new();
 
     for sample in samples {
-        if let Some(t) = sample.cpu_ticks {
+        if let Some(t) = sample.cpu_ns {
             ticks.insert((sample.pid, sample.start), t);
         }
         let row = row_for(own, sample, &by_pid, &owner_of);
@@ -318,18 +440,21 @@ pub fn attribute(
             });
             rows.len() - 1
         });
-        let cpu = previous.and_then(|(before, elapsed)| {
-            let now = sample.cpu_ticks?;
-            // A process new since the last sample counts from its start.
-            let then = before
-                .get(&(sample.pid, sample.start))
-                .copied()
-                .unwrap_or(0);
-            let secs = elapsed.as_secs_f64();
-            (secs > 0.0).then(|| {
-                now.saturating_sub(then) as f64 / CPU_TICKS_PER_SECOND as f64 / secs * 100.0
+        let cpu = if sample.cpu_counted_with.is_some() {
+            // Counted in the job's first process.
+            Some(0.0)
+        } else {
+            previous.and_then(|(before, elapsed)| {
+                let now = sample.cpu_ns?;
+                // A process new since the last sample counts from its start.
+                let then = before
+                    .get(&(sample.pid, sample.start))
+                    .copied()
+                    .unwrap_or(0);
+                let secs = elapsed.as_secs_f64();
+                (secs > 0.0).then(|| now.saturating_sub(then) as f64 / 1e9 / secs * 100.0)
             })
-        });
+        };
         partial
             .entry(at)
             .or_default()
@@ -341,10 +466,14 @@ pub fn attribute(
         row.pids = p.pids;
         row.threads = p.threads;
         row.cpu_percent = p.cpu;
+        let single = |v: Option<u64>| if p.processes == 1 { v } else { None };
         row.memory = Memory {
             pss_kib: p.pss,
             private_kib: p.private,
-            rss_kib: if p.processes == 1 { p.rss } else { None },
+            rss_kib: single(p.rss),
+            working_set_kib: single(p.working_set),
+            private_commit_kib: p.private_commit,
+            phys_footprint_kib: single(p.footprint),
         };
     }
     rows.sort_by(|a, b| a.kind.cmp(&b.kind).then_with(|| a.label.cmp(&b.label)));
@@ -361,6 +490,9 @@ struct Partial {
     pss: Option<u64>,
     private: Option<u64>,
     rss: Option<u64>,
+    working_set: Option<u64>,
+    private_commit: Option<u64>,
+    footprint: Option<u64>,
 }
 
 impl Default for Partial {
@@ -373,6 +505,9 @@ impl Default for Partial {
             pss: Some(0),
             private: Some(0),
             rss: Some(0),
+            working_set: Some(0),
+            private_commit: Some(0),
+            footprint: Some(0),
         }
     }
 }
@@ -395,6 +530,9 @@ impl Partial {
         self.pss = sum(self.pss, s.pss_kib);
         self.private = sum(self.private, s.private_kib);
         self.rss = sum(self.rss, s.rss_kib);
+        self.working_set = sum(self.working_set, s.working_set_kib);
+        self.private_commit = sum(self.private_commit, s.private_commit_kib);
+        self.footprint = sum(self.footprint, s.phys_footprint_kib);
     }
 }
 
@@ -449,14 +587,17 @@ fn empty_row() -> ResourceRow {
     }
 }
 
-/// Totals over every process: PSS and private memory sum correctly; RSS
-/// does not, so it is left out.
+/// Totals over every process: only measures that sum ([`MemoryMeasure::
+/// sums`]: PSS, private, private commit), and only when every process
+/// reported them; resident set, working set and footprint are left out.
 fn totals(samples: &[ProcessSample], rows: &[ResourceRow]) -> (Memory, Option<f64>) {
     let mut pss = Some(0u64);
     let mut private = Some(0u64);
+    let mut commit = Some(0u64);
     for s in samples {
         pss = pss.zip(s.pss_kib).map(|(a, b)| a + b);
         private = private.zip(s.private_kib).map(|(a, b)| a + b);
+        commit = commit.zip(s.private_commit_kib).map(|(a, b)| a + b);
     }
     let cpu = rows
         .iter()
@@ -465,7 +606,8 @@ fn totals(samples: &[ProcessSample], rows: &[ResourceRow]) -> (Memory, Option<f6
         Memory {
             pss_kib: pss,
             private_kib: private,
-            rss_kib: None,
+            private_commit_kib: commit,
+            ..Memory::default()
         },
         cpu,
     )
@@ -476,6 +618,8 @@ fn totals(samples: &[ProcessSample], rows: &[ResourceRow]) -> (Memory, Option<f6
 
 struct Request {
     owned: Vec<OwnedProcess>,
+    /// Where Windows reads each supervised tree (job objects).
+    supervisors: Vec<ide_process::Supervisor>,
     disk: Vec<(String, PathBuf)>,
     not_before: Instant,
 }
@@ -527,7 +671,7 @@ fn sampler_loop(
     stop: &AtomicBool,
     waker: &Arc<dyn Fn() + Send + Sync>,
 ) {
-    let started = metrics::thread_cpu_ticks();
+    let started = metrics::thread_cpu_ns();
     let own = std::process::id();
     let mut previous: Option<(Ticks, Instant)> = None;
     let mut disk: Vec<DiskUse> = Vec::new();
@@ -549,7 +693,7 @@ fn sampler_loop(
             return;
         }
         let began = Instant::now();
-        let read = metrics::sample_tree(own, MAX_PROCESSES);
+        let (read, limitations) = read_processes(own, &request);
         let taken = Instant::now();
         let (rows, ticks, total, cpu, processes, truncated, unavailable) = match &read {
             Some((tree, truncated)) => {
@@ -567,7 +711,10 @@ fn sampler_loop(
                 None,
                 0,
                 false,
-                Some("Per-process figures are read on Linux only so far".to_owned()),
+                Some(
+                    "Per-process figures are not available on this platform in this build"
+                        .to_owned(),
+                ),
             ),
         };
         previous = ticks.map(|t| (t, taken));
@@ -582,8 +729,8 @@ fn sampler_loop(
         let cost = MonitorCost {
             last_sample: began.elapsed(),
             cpu_ms: started
-                .zip(metrics::thread_cpu_ticks())
-                .map(|(a, b)| b.saturating_sub(a) * 1000 / CPU_TICKS_PER_SECOND),
+                .zip(metrics::thread_cpu_ns())
+                .map(|(a, b)| b.saturating_sub(a) / 1_000_000),
             samples,
             processes_read: processes,
         };
@@ -600,12 +747,73 @@ fn sampler_loop(
             unavailable,
             disk: disk.clone(),
             cost,
+            measures: MemoryMeasure::for_platform(),
+            limitations,
         };
         if results.send(snapshot).is_err() {
             return;
         }
         waker();
     }
+}
+
+/// Read the processes: Linux walks `/proc` from this process; Windows
+/// reads each supervised tree through its job object; elsewhere nothing.
+/// Also says, in words, what could not be measured.
+fn read_processes(
+    own: u32,
+    request: &Request,
+) -> (Option<(Vec<ProcessSample>, bool)>, Vec<String>) {
+    if let Some(tree) = metrics::sample_tree(own, MAX_PROCESSES) {
+        return (Some(tree), Vec::new());
+    }
+    if !cfg!(windows) {
+        // macOS: the reader (E-06, ide-sys) waits for its review and final
+        // approval before product builds use it.
+        return (
+            None,
+            vec![
+                "Per-process CPU and memory are not read on this platform yet; only \
+                 Sorite's own work is shown"
+                    .to_owned(),
+            ],
+        );
+    }
+    let trees: Vec<ide_process::TreeUsage> =
+        request.supervisors.iter().flat_map(|s| s.usage()).collect();
+    let mut limitations =
+        vec!["Sorite's own CPU time is not read on Windows yet; totals leave CPU out".to_owned()];
+    let unlisted = trees
+        .iter()
+        .filter(|t| t.members.is_none() && t.active.unwrap_or(0) > 1)
+        .count();
+    if unlisted > 0 {
+        limitations.push(format!(
+            "{unlisted} process trees did not list their processes; only their first process is counted"
+        ));
+    }
+    let measured: std::collections::HashSet<u32> = trees.iter().map(|t| t.pid).collect();
+    let terminals = request
+        .owned
+        .iter()
+        .filter(|o| o.kind == ResourceKind::Terminal && !measured.contains(&o.pid))
+        .count();
+    if terminals > 0 {
+        limitations.push(format!(
+            "{terminals} terminals are not measured on Windows (their shells are not in a job object)"
+        ));
+    }
+    if trees
+        .iter()
+        .any(|t| t.members.as_ref().is_some_and(|m| m.len() > 1))
+    {
+        limitations.push(
+            "Memory of processes a tree's first process started is not read on Windows yet; such rows show CPU for the whole tree and memory as unavailable".to_owned(),
+        );
+    }
+    let read =
+        metrics::samples_from_jobs(own, ide_process::current_memory(), &trees, MAX_PROCESSES);
+    (Some(read), limitations)
 }
 
 /// Bytes under `path`, without following links, visiting at most
@@ -752,6 +960,26 @@ impl Ide {
         self.resources_tick();
     }
 
+    /// The latest sample's totals, for a compact display such as a status
+    /// bar: `None` while the monitor is not sampling (hidden, with sampling
+    /// while hidden off) or before its first sample. It reads what the
+    /// monitor already sampled and never samples itself, so a status bar
+    /// shows memory only when the person shows the monitor or turns on
+    /// `resources.sample_when_hidden`.
+    pub fn resource_summary(&self) -> Option<ResourceSummary> {
+        if self.resource_sampling() == Sampling::Off {
+            return None;
+        }
+        let sample = self.resource_monitor.latest.as_ref()?;
+        Some(ResourceSummary {
+            taken: sample.taken,
+            total: sample.total,
+            total_cpu_percent: sample.total_cpu_percent,
+            processes: sample.processes,
+            measures: sample.measures,
+        })
+    }
+
     /// Samplers started so far (a hidden monitor starts none).
     pub fn resource_samplers_started(&self) -> u64 {
         self.resource_monitor.started
@@ -787,6 +1015,7 @@ impl Ide {
         };
         let request = Request {
             owned: self.owned_processes(),
+            supervisors: self.process_supervisors(),
             disk: self.managed_stores(),
             not_before,
         };
@@ -914,7 +1143,7 @@ impl Ide {
             });
         }
         let runs = self.task_runs();
-        for (pid, owner) in self.task_processes() {
+        for (pid, owner) in self.task_supervisor().live() {
             let run = runs.iter().find(|r| r.id.0 == owner.operation);
             out.push(OwnedProcess {
                 pid,
@@ -927,7 +1156,7 @@ impl Ide {
             });
         }
         let sessions = self.debug_sessions();
-        for (pid, owner) in self.debug_processes() {
+        for (pid, owner) in self.debug_supervisor().live() {
             let session = sessions.iter().find(|s| s.id == owner.operation);
             let adapter = owner
                 .provider
@@ -964,10 +1193,13 @@ impl Ide {
             });
         }
         let plain = [
-            (ResourceKind::VersionControl, self.vcs_processes()),
-            (ResourceKind::Artifacts, self.artifact_processes()),
-            (ResourceKind::Requirements, self.requirement_processes()),
-            (ResourceKind::Toolchains, self.probe_processes()),
+            (ResourceKind::VersionControl, self.vcs_supervisor().live()),
+            (ResourceKind::Artifacts, self.artifact_supervisor().live()),
+            (
+                ResourceKind::Requirements,
+                self.requirement_supervisor().live(),
+            ),
+            (ResourceKind::Toolchains, self.probe_supervisor().live()),
         ];
         for (kind, live) in plain {
             for (pid, owner) in live {
@@ -1000,6 +1232,20 @@ impl Ide {
             });
         }
         out
+    }
+
+    /// Every supervisor whose processes the monitor attributes.
+    fn process_supervisors(&self) -> Vec<ide_process::Supervisor> {
+        vec![
+            self.services.supervisor().clone(),
+            self.task_supervisor(),
+            self.debug_supervisor(),
+            self.dependency_supervisor(),
+            self.vcs_supervisor(),
+            self.artifact_supervisor(),
+            self.requirement_supervisor(),
+            self.probe_supervisor(),
+        ]
     }
 
     /// Stores whose disk use is reported.
@@ -1137,9 +1383,13 @@ mod tests {
             pss_kib: Some(pss),
             private_kib: Some(private),
             threads: Some(2),
-            cpu_ticks: Some(ticks),
+            cpu_ns: Some(ticks * TICK),
+            ..ProcessSample::default()
         }
     }
+
+    /// One `USER_HZ` tick in nanoseconds, as Linux samples convert.
+    const TICK: u64 = 10_000_000;
 
     fn owned(pid: u32, kind: ResourceKind, owner: &str) -> OwnedProcess {
         OwnedProcess {
@@ -1215,11 +1465,11 @@ mod tests {
         let (_, before) = attribute(1, &tree(), &owners, None);
         let mut later = tree();
         for s in &mut later {
-            s.cpu_ticks = s.cpu_ticks.map(|t| t + 100);
+            s.cpu_ns = s.cpu_ns.map(|t| t + 100 * TICK);
         }
         // pid 22 is a new process with the old number.
         later[5].start = Some(9999);
-        later[5].cpu_ticks = Some(50);
+        later[5].cpu_ns = Some(50 * TICK);
         let (rows, _) = attribute(1, &later, &owners, Some((&before, Duration::from_secs(2))));
         let task = row(&rows, "task:1");
         // 20 and 21: 100 ticks each over 2 s = 50 % each; 22 counts its
@@ -1234,7 +1484,7 @@ mod tests {
     fn a_missing_measure_is_unavailable_not_zero() {
         let mut samples = tree();
         samples[2].pss_kib = None; // 11: smaps_rollup unreadable
-        samples[2].cpu_ticks = None;
+        samples[2].cpu_ns = None;
         let owners = [owned(10, ResourceKind::LanguageService, "lsp:ra")];
         let (_, before) = attribute(1, &tree(), &owners, None);
         let (rows, _) = attribute(
@@ -1284,6 +1534,135 @@ mod tests {
                 assert_eq!(disk_use("t", &locked, &stop).bytes, None);
             }
             std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+
+    fn job(
+        pid: u32,
+        serial: u64,
+        members: Option<Vec<u32>>,
+        cpu_ms: u64,
+    ) -> ide_process::TreeUsage {
+        ide_process::TreeUsage {
+            pid,
+            serial,
+            active: Some(members.as_ref().map_or(1, |m| m.len() as u32)),
+            members,
+            cpu_ns: Some(cpu_ms * 1_000_000),
+            root_working_set_kib: Some(4096),
+            root_private_commit_kib: Some(1024),
+        }
+    }
+
+    fn own_memory() -> ide_process::ProcessMemory {
+        ide_process::ProcessMemory {
+            working_set_kib: Some(90_000),
+            private_commit_kib: Some(60_000),
+        }
+    }
+
+    /// Windows: a job reports CPU for all its processes on its first one;
+    /// memory is known for the first process only, so a row of several
+    /// processes shows no memory sum rather than a partial one.
+    #[test]
+    fn job_trees_count_cpu_once_and_never_sum_partial_memory() {
+        let owners = [
+            owned(10, ResourceKind::LanguageService, "lsp:ra"),
+            owned(20, ResourceKind::Task, "task:1"),
+        ];
+        let trees = [
+            job(10, 1, Some(vec![10]), 0),
+            job(20, 2, Some(vec![20, 21, 22]), 0),
+        ];
+        let (samples, truncated) = metrics::samples_from_jobs(1, own_memory(), &trees, 512);
+        assert!(!truncated);
+        assert_eq!(samples.len(), 5, "{samples:#?}");
+        let (_, before) = attribute(1, &samples, &owners, None);
+        let later_trees = [
+            job(10, 1, Some(vec![10]), 500),
+            job(20, 2, Some(vec![20, 21, 22]), 3000),
+        ];
+        let (later, _) = metrics::samples_from_jobs(1, own_memory(), &later_trees, 512);
+        let (rows, _) = attribute(1, &later, &owners, Some((&before, Duration::from_secs(2))));
+        let lsp = row(&rows, "lsp:ra");
+        assert_eq!(lsp.processes, 1);
+        assert_eq!(lsp.memory.working_set_kib, Some(4096));
+        assert_eq!(lsp.memory.private_commit_kib, Some(1024));
+        assert_eq!(lsp.memory.pss_kib, None, "never labelled PSS");
+        assert!((lsp.cpu_percent.unwrap() - 25.0).abs() < 1e-6);
+        let task = row(&rows, "task:1");
+        assert_eq!(task.processes, 3);
+        // 3 s of CPU over 2 s for the whole job: counted once.
+        assert!((task.cpu_percent.unwrap() - 150.0).abs() < 1e-6);
+        assert_eq!(task.memory.working_set_kib, None, "no working-set sum");
+        assert_eq!(task.memory.private_commit_kib, None, "members unmeasured");
+        let sorite = row(&rows, "sorite");
+        assert_eq!(sorite.memory.private_commit_kib, Some(60_000));
+        assert_eq!(sorite.cpu_percent, None, "own CPU has no safe source");
+        let (total, cpu) = totals(&later, &rows);
+        assert_eq!(total, Memory::default(), "no misleading total");
+        assert_eq!(cpu, None);
+    }
+
+    /// A job whose root pid was reused by a later tree starts its CPU
+    /// again (the tree serial differs), and the process bound holds.
+    #[test]
+    fn a_reused_root_pid_is_a_new_tree_and_the_bound_holds() {
+        let owners = [owned(20, ResourceKind::Task, "task:1")];
+        let (first, _) =
+            metrics::samples_from_jobs(1, own_memory(), &[job(20, 2, Some(vec![20]), 9000)], 512);
+        let (_, before) = attribute(1, &first, &owners, None);
+        let (second, _) =
+            metrics::samples_from_jobs(1, own_memory(), &[job(20, 3, Some(vec![20]), 1000)], 512);
+        let (rows, _) = attribute(1, &second, &owners, Some((&before, Duration::from_secs(1))));
+        // Counted from the new tree's start, not 1000 - 9000 (or zero).
+        assert!((row(&rows, "task:1").cpu_percent.unwrap() - 100.0).abs() < 1e-6);
+        let many: Vec<u32> = (100..200).collect();
+        let (bounded, truncated) =
+            metrics::samples_from_jobs(1, own_memory(), &[job(100, 4, Some(many), 0)], 10);
+        assert!(truncated);
+        assert_eq!(bounded.len(), 10);
+        // A process listed by two jobs (nested jobs) is counted once.
+        let (once, _) = metrics::samples_from_jobs(
+            1,
+            own_memory(),
+            &[
+                job(20, 2, Some(vec![20, 21]), 0),
+                job(30, 5, Some(vec![30, 21]), 0),
+            ],
+            512,
+        );
+        assert_eq!(once.iter().filter(|s| s.pid == 21).count(), 1);
+    }
+
+    #[test]
+    fn measures_name_their_platform_and_only_summable_ones_total() {
+        let measures = MemoryMeasure::for_platform();
+        if cfg!(windows) {
+            assert_eq!(
+                measures,
+                [MemoryMeasure::PrivateCommit, MemoryMeasure::WorkingSet]
+            );
+        } else if cfg!(target_os = "macos") {
+            assert_eq!(measures, [MemoryMeasure::PhysFootprint, MemoryMeasure::Rss]);
+        } else {
+            assert_eq!(
+                measures,
+                [
+                    MemoryMeasure::Pss,
+                    MemoryMeasure::Private,
+                    MemoryMeasure::Rss
+                ]
+            );
+        }
+        assert!(!MemoryMeasure::WorkingSet.label().contains("PSS"));
+        assert!(!MemoryMeasure::PhysFootprint.label().contains("PSS"));
+        for m in [
+            MemoryMeasure::Rss,
+            MemoryMeasure::WorkingSet,
+            MemoryMeasure::PhysFootprint,
+        ] {
+            assert!(!m.sums(), "{m:?} counts shared pages more than once");
         }
     }
 }

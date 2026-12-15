@@ -9,6 +9,7 @@ members = [
     "crates/ide-text",
     "crates/ide-process",
     "crates/ide-private-file",
+    "crates/ide-sys",
     "extensions/languages/rust",
     "extensions/languages/dotnet",
     "extensions/languages/python",
@@ -26,6 +27,7 @@ members = [
     "crates/ide-artifacts",
     "crates/ide-artifacts-native",
     "crates/ide-coverage",
+    "crates/ide-profiling",
     "extensions/editor/rainbow",
     "crates/ide-schemas",
     "crates/ide-toolchains",
@@ -41,6 +43,7 @@ default-members = [
     "crates/ide-text",
     "crates/ide-process",
     "crates/ide-private-file",
+    "crates/ide-sys",
     "extensions/languages/rust",
     "extensions/languages/dotnet",
     "extensions/languages/python",
@@ -58,6 +61,7 @@ default-members = [
     "crates/ide-artifacts",
     "crates/ide-artifacts-native",
     "crates/ide-coverage",
+    "crates/ide-profiling",
     "extensions/editor/rainbow",
     "crates/ide-schemas",
     "crates/ide-toolchains",
@@ -102,6 +106,7 @@ ide-vcs-git = { path = "extensions/version-control/git" }
 ide-artifacts = { path = "crates/ide-artifacts" }
 ide-artifacts-native = { path = "crates/ide-artifacts-native" }
 ide-coverage = { path = "crates/ide-coverage" }
+ide-profiling = { path = "crates/ide-profiling" }
 ide-editor-decorations = { path = "extensions/editor/rainbow" }
 ide-schemas = { path = "crates/ide-schemas" }
 ide-toolchains = { path = "crates/ide-toolchains" }

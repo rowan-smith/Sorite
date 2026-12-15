@@ -1,0 +1,534 @@
+//! Phase 3 031: profiles and benchmark runs in the core, without real
+//! profilers (`profiling_real` runs Node's). Imports read on a worker
+//! thread; malformed, huge and incomplete captures are refused or marked;
+//! source navigation never guesses; comparisons are refused when the two
+//! sides do not count the same thing; exports never replace a file.
+
+use std::fs;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use ide_core::config::ConfigPaths;
+use ide_core::profiling::{ProfileId, ProfileState};
+use ide_core::runconfig::{RunConfiguration, RunKind, Scope};
+use ide_core::{Ide, IdeOptions};
+
+struct Fixture {
+    _dir: tempfile::TempDir,
+    root: PathBuf,
+    outside: PathBuf,
+    config: PathBuf,
+}
+
+fn fixture() -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("w");
+    let outside = dir.path().join("outside");
+    fs::create_dir_all(&root).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    Fixture {
+        root: ide_core::workspace::canonicalize(&root).unwrap(),
+        outside: ide_core::workspace::canonicalize(&outside).unwrap(),
+        config: dir.path().join("config"),
+        _dir: dir,
+    }
+}
+
+fn open(f: &Fixture) -> Ide {
+    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(&f.config)));
+    ide.open_workspace(&f.root).unwrap();
+    ide
+}
+
+fn read(ide: &mut Ide, id: ProfileId) -> ProfileState {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        ide.poll(Instant::now());
+        let state = ide
+            .performance_profiles()
+            .into_iter()
+            .find(|p| p.id == id)
+            .unwrap()
+            .state;
+        if state.is_finished() {
+            return state;
+        }
+        assert!(Instant::now() < deadline, "the profile was not read");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn url(path: &std::path::Path) -> String {
+    let p = path.to_string_lossy().replace('\\', "/");
+    if p.starts_with('/') {
+        format!("file://{p}")
+    } else {
+        format!("file:///{p}")
+    }
+}
+
+fn chrome(file_url: &str, hot_line: i64) -> String {
+    format!(
+        r#"{{"nodes": [
+  {{"id": 1, "callFrame": {{"functionName": "(root)", "url": "", "lineNumber": -1}}, "children": [2]}},
+  {{"id": 2, "callFrame": {{"functionName": "main", "url": "{file_url}", "lineNumber": 0}}, "children": [3, 4]}},
+  {{"id": 3, "callFrame": {{"functionName": "hot", "url": "{file_url}", "lineNumber": {hot_line}}}}},
+  {{"id": 4, "callFrame": {{"functionName": "", "url": "", "lineNumber": -1}}}}
+], "startTime": 0, "endTime": 400, "samples": [3, 3, 3, 4], "timeDeltas": [0, 100, 100, 100]}}"#
+    )
+}
+
+#[test]
+fn an_imported_capture_is_read_off_the_owner_thread_and_navigates_only_into_the_workspace() {
+    let f = fixture();
+    let mut ide = open(&f);
+    fs::write(
+        f.root.join("app.js"),
+        "function main() {}\n\nfunction hot() {}\n",
+    )
+    .unwrap();
+    let capture = f.outside.join("CPU.cpuprofile");
+    fs::write(&capture, chrome(&url(&f.root.join("app.js")), 2)).unwrap();
+    let id = ide.import_profile(&capture).unwrap();
+    assert_eq!(read(&mut ide, id), ProfileState::Ready);
+    let entry = ide.performance_profiles().pop().unwrap();
+    let summary = entry.summary.unwrap();
+    assert_eq!(summary.dropped, 0);
+    assert_eq!(entry.profiler, "Chrome CPU profile");
+    let profile = ide.performance_profile(id).unwrap();
+    let top = profile.hotspots(5);
+    let hot = top
+        .iter()
+        .find(|h| profile.frame(h.frame).name == "hot")
+        .unwrap();
+    // A known frame inside the workspace opens at its (one-based) line.
+    let (path, line) = ide.profile_frame_location(id, hot.frame).unwrap();
+    assert_eq!(path, f.root.join("app.js"));
+    assert_eq!(line, Some(3));
+    // An unknown frame is never guessed.
+    let unknown = top.iter().find(|h| !profile.frame(h.frame).known).unwrap();
+    let why = ide.profile_frame_location(id, unknown.frame).unwrap_err();
+    assert!(why.contains("could not name"), "{why}");
+    assert!(ide.profile_frame_location(id, 9_999).is_err());
+
+    // A capture naming a file outside the open folders does not open it.
+    fs::write(f.outside.join("lib.js"), "x").unwrap();
+    let other = f.outside.join("other.cpuprofile");
+    fs::write(&other, chrome(&url(&f.outside.join("lib.js")), 0)).unwrap();
+    let id2 = ide.import_profile(&other).unwrap();
+    assert_eq!(read(&mut ide, id2), ProfileState::Ready);
+    let p2 = ide.performance_profile(id2).unwrap();
+    let hot2 = p2
+        .hotspots(5)
+        .into_iter()
+        .find(|h| p2.frame(h.frame).name == "hot")
+        .unwrap();
+    let why = ide.profile_frame_location(id2, hot2.frame).unwrap_err();
+    assert!(why.contains("outside the open folders"), "{why}");
+    // ...and one naming a file that is gone says so.
+    fs::remove_file(f.outside.join("lib.js")).unwrap();
+    assert!(ide.profile_frame_location(id2, hot2.frame).is_err());
+
+    // Folded stacks carry no files at all.
+    let folded = f.outside.join("perf.folded");
+    fs::write(&folded, "main;hot 8\nmain;cold 2\n").unwrap();
+    let id3 = ide.import_profile(&folded).unwrap();
+    assert_eq!(read(&mut ide, id3), ProfileState::Ready);
+    let p3 = ide.performance_profile(id3).unwrap();
+    let f3 = p3.hotspots(1)[0].frame;
+    let why = ide.profile_frame_location(id3, f3).unwrap_err();
+    assert!(why.contains("no file"), "{why}");
+
+    // Samples and nanoseconds are not compared; two Chrome captures are.
+    let why = ide.compare_profiles(id, id3).unwrap_err();
+    assert!(why.contains("samples"), "{why}");
+    assert!(ide.compare_profiles(id, id2).is_ok());
+
+    // Deleting forgets the profile but not the person's own file.
+    ide.delete_profile(id).unwrap();
+    assert!(capture.is_file());
+    assert!(ide.performance_profile(id).is_none());
+}
+
+#[test]
+fn malformed_huge_and_truncated_captures_are_refused_with_a_reason() {
+    let f = fixture();
+    let mut ide = open(&f);
+    let bad = f.outside.join("bad.cpuprofile");
+    fs::write(&bad, r#"{"nodes": [{"id": 1, "callFrame": {"functionName": "a"}, "children": [1]}], "samples": [1], "timeDeltas": [0]}"#).unwrap();
+    let id = ide.import_profile(&bad).unwrap();
+    let ProfileState::Failed(why) = read(&mut ide, id) else {
+        panic!("a cyclic capture was read");
+    };
+    assert!(why.contains("cycle"), "{why}");
+
+    let cut = f.outside.join("cut.cpuprofile");
+    let text = chrome("file:///x.js", 0);
+    fs::write(&cut, &text[..text.len() / 2]).unwrap();
+    let id = ide.import_profile(&cut).unwrap();
+    assert!(matches!(read(&mut ide, id), ProfileState::Failed(_)));
+
+    // Larger than the bound: refused from its size, never read into memory.
+    let huge = f.outside.join("huge.folded");
+    let file = fs::File::create(&huge).unwrap();
+    file.set_len(ide_profiling_bound() + 1).unwrap();
+    drop(file);
+    let id = ide.import_profile(&huge).unwrap();
+    let ProfileState::Failed(why) = read(&mut ide, id) else {
+        panic!("a huge capture was read");
+    };
+    assert!(why.contains("MiB"), "{why}");
+
+    assert!(ide.import_profile(&f.outside.join("missing")).is_err());
+    assert!(ide.import_profile(&f.outside).is_err());
+}
+
+fn ide_profiling_bound() -> u64 {
+    128 * 1024 * 1024
+}
+
+#[test]
+fn an_export_is_a_copy_the_person_asked_for_and_never_replaces_a_file() {
+    let f = fixture();
+    let mut ide = open(&f);
+    let folded = f.outside.join("perf.folded");
+    fs::write(&folded, "main;hot 8\n").unwrap();
+    let id = ide.import_profile(&folded).unwrap();
+    assert_eq!(read(&mut ide, id), ProfileState::Ready);
+    let dest = f.outside.join("copy.folded");
+    ide.export_profile(id, &dest).unwrap();
+    assert_eq!(fs::read(&dest).unwrap(), fs::read(&folded).unwrap());
+    let why = ide.export_profile(id, &dest).unwrap_err();
+    assert!(why.contains("exists"), "{why}");
+    assert!(
+        ide.export_profile(ProfileId(9_999), &f.outside.join("x"))
+            .is_err()
+    );
+}
+
+#[test]
+fn profiles_are_bounded_and_the_oldest_finished_one_goes() {
+    let f = fixture();
+    let mut ide = open(&f);
+    let folded = f.outside.join("perf.folded");
+    fs::write(&folded, "main;hot 8\n").unwrap();
+    let mut ids = Vec::new();
+    for _ in 0..ide_core::profiling::MAX_PROFILES + 3 {
+        let id = ide.import_profile(&folded).unwrap();
+        read(&mut ide, id);
+        ids.push(id);
+    }
+    let kept: Vec<_> = ide.performance_profiles().iter().map(|p| p.id).collect();
+    assert_eq!(kept.len(), ide_core::profiling::MAX_PROFILES);
+    assert_eq!(kept, ids[3..]);
+}
+
+#[test]
+fn a_configuration_is_profiled_only_when_it_is_a_profile_one_with_a_profiler() {
+    let f = fixture();
+    let mut ide = open(&f);
+    let mut launch = RunConfiguration::new("launch", "Launch", RunKind::Launch);
+    launch.project = Some("x".into());
+    launch.target = Some("a.js".into());
+    ide.save_run_configuration(launch, Scope::Private, None)
+        .unwrap();
+    let mut profile = RunConfiguration::new("profile", "Profile", RunKind::Profile);
+    profile.project = Some("x".into());
+    ide.save_run_configuration(profile, Scope::Private, None)
+        .unwrap();
+    // A project that is not open (or not yet discovered) starts nothing.
+    let why = ide.profile_run_configuration("profile").unwrap_err();
+    assert!(why.contains("project"), "{why}");
+    let why = ide.profile_run_configuration("launch").unwrap_err();
+    assert!(why.contains("not a profile configuration"), "{why}");
+    assert!(ide.profile_run_configuration("missing").is_err());
+    assert!(ide.performance_profiles().is_empty());
+}
+
+const GOOGLE: &str = r#"{
+  "context": {"host_name": "box", "num_cpus": 8, "library_build_type": "release"},
+  "benchmarks": [
+    {"name": "BM_Parse", "run_name": "BM_Parse", "run_type": "iteration", "iterations": 1000, "real_time": 2.5, "time_unit": "us"}
+  ]
+}"#;
+
+#[test]
+fn benchmark_runs_compare_only_under_the_same_conditions() {
+    let f = fixture();
+    let mut ide = open(&f);
+    let a = f.outside.join("a.json");
+    let b = f.outside.join("b.json");
+    let c = f.outside.join("c.json");
+    fs::write(&a, GOOGLE).unwrap();
+    fs::write(&b, GOOGLE.replace("2.5", "2.0")).unwrap();
+    fs::write(&c, GOOGLE.replace("release", "debug")).unwrap();
+    let a = ide.import_benchmark(&a, "parser").unwrap();
+    let b = ide.import_benchmark(&b, "parser").unwrap();
+    let c = ide.import_benchmark(&c, "parser").unwrap();
+    let d = ide.compare_benchmarks(a, b).unwrap();
+    assert!((d[0].change + 0.2).abs() < 1e-9, "{d:?}");
+    let why = ide.compare_benchmarks(a, c).unwrap_err();
+    assert!(
+        why.iter().any(|w| w.contains("library_build_type")),
+        "{why:?}"
+    );
+    // A different workload is refused too.
+    let e = f.outside.join("e.json");
+    fs::write(&e, GOOGLE).unwrap();
+    let e = ide.import_benchmark(&e, "lexer").unwrap();
+    assert!(ide.compare_benchmarks(a, e).is_err());
+    // Not a results file.
+    let junk = f.outside.join("junk.json");
+    fs::write(&junk, "{}").unwrap();
+    assert!(ide.import_benchmark(&junk, "parser").is_err());
+    ide.delete_benchmark(c).unwrap();
+    assert_eq!(ide.benchmarks().len(), 3);
+}
+
+// ---- synthetic profiling providers (contract 3.8) -------------------------------
+
+use std::sync::Arc;
+
+use ide_core::ProjectsState;
+use ide_core::languages::LanguageId;
+use ide_core::languages::profiling::{CaptureFormat, ProfilePlan, ProfileRequest};
+use ide_core::languages::provider::{
+    CancelToken, LanguageProvider, ProjectDescriptor, ProviderError, ProviderId, ProviderRole,
+    WorkspaceSnapshot,
+};
+
+fn built(package: &str, bin: &str) -> PathBuf {
+    let exe = std::env::current_exe().unwrap();
+    let dir = exe.parent().unwrap().parent().unwrap();
+    let path = dir.join(format!("{bin}{}", std::env::consts::EXE_SUFFIX));
+    if !path.exists() {
+        let status = std::process::Command::new(env!("CARGO"))
+            .args(["build", "-p", package, "--bin", bin])
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+    path
+}
+
+/// `profa` "profiles" by having the fake process copy the project's
+/// `known.folded` into the host's folder after `.sleep` ms; `profb` asks
+/// for its capture outside the folder, which the host refuses.
+#[derive(Debug)]
+struct Prof {
+    id: ProviderId,
+    lang: &'static str,
+    proc: PathBuf,
+}
+
+impl LanguageProvider for Prof {
+    fn id(&self) -> &ProviderId {
+        &self.id
+    }
+    fn roles(&self) -> &[ProviderRole] {
+        &[ProviderRole::Project, ProviderRole::Profiling]
+    }
+    fn discover_projects(
+        &self,
+        snapshot: &WorkspaceSnapshot,
+        _: &CancelToken,
+    ) -> Result<Vec<ProjectDescriptor>, ProviderError> {
+        let marker = format!("{}.proj", self.lang);
+        Ok(snapshot
+            .files()
+            .filter(|e| e.file_name() == marker)
+            .map(|e| ProjectDescriptor {
+                id: format!("{}#{}", self.id, e.folder()),
+                provider: self.id.clone(),
+                root: snapshot.absolute(e.folder()),
+                language: LanguageId::new(self.lang),
+                toolchain: None,
+                targets: Vec::new(),
+            })
+            .collect())
+    }
+    fn profile(
+        &self,
+        project: &ProjectDescriptor,
+        request: &ProfileRequest,
+    ) -> Result<ProfilePlan, ProviderError> {
+        let capture = if self.lang == "profa" {
+            request.folder.join("cap.folded")
+        } else {
+            project.root.join("cap.folded")
+        };
+        let sleep = fs::read_to_string(project.root.join(".sleep")).unwrap_or_default();
+        Ok(ProfilePlan {
+            profiler: format!("{} sampler", self.lang),
+            program: self.proc.display().to_string(),
+            args: vec![
+                "script".into(),
+                format!("sleep:{}", sleep.trim()),
+                format!(
+                    "copy:{}=>{}",
+                    project.root.join("known.folded").display(),
+                    capture.display()
+                ),
+            ],
+            env: Vec::new(),
+            capture,
+            format: CaptureFormat::Folded,
+            capture_on_stop: false,
+            requires: "nothing".into(),
+        })
+    }
+}
+
+fn prof_manifest(lang: &str) -> String {
+    format!(
+        "manifest_version = 2\nid = \"test.{lang}\"\nname = \"{lang}\"\nversion = \"0.1.0\"\nengine = \"^0.1\"\n\
+         [[contributes.languages]]\nid = \"{lang}\"\nname = \"{lang}\"\nextensions = [\"{lang}x\"]\n\
+         providers = {{ project = \"test.{lang}/p\", profiling = \"test.{lang}/p\" }}\n"
+    )
+}
+
+/// Known weights: main 10 = hot 7 (+ leaf 3 of it) + cold 3.
+const KNOWN: &str = "main;hot;leaf 3\nmain;hot 4\nmain;cold 3\n";
+
+fn synthetic(trusted: bool) -> (Fixture, Ide) {
+    let f = fixture();
+    for (path, text) in [
+        ("a/profa.proj", ""),
+        ("a/known.folded", KNOWN),
+        ("b/profb.proj", ""),
+        ("b/known.folded", KNOWN),
+    ] {
+        let path = f.root.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    let proc = built("ide-process", "ide-fake-proc");
+    let mut options = IdeOptions::new(ConfigPaths::at(&f.config));
+    options.extra_extensions = ["profa", "profb"]
+        .iter()
+        .map(|l| prof_manifest(l))
+        .collect();
+    options.providers = ["profa", "profb"]
+        .into_iter()
+        .map(|lang| {
+            Arc::new(Prof {
+                id: ProviderId::parse(&format!("test.{lang}/p")).unwrap(),
+                lang,
+                proc: proc.clone(),
+            }) as Arc<dyn LanguageProvider>
+        })
+        .collect();
+    let mut ide = Ide::new(options);
+    ide.open_workspace(&f.root).unwrap();
+    if trusted {
+        ide.set_workspace_trust(true).unwrap();
+    }
+    ide.request_projects().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !matches!(ide.projects(), ProjectsState::Ready(r) if r.projects.len() == 2) {
+        assert!(Instant::now() < deadline, "no projects");
+        ide.poll(Instant::now());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    for lang in ["profa", "profb"] {
+        let mut c = RunConfiguration::new(lang, lang, RunKind::Profile);
+        c.project = Some(format!(
+            "test.{lang}/p#{}",
+            if lang == "profa" { "a" } else { "b" }
+        ));
+        ide.save_run_configuration(c, Scope::Private, None).unwrap();
+    }
+    (f, ide)
+}
+
+#[test]
+fn a_synthetic_profiler_runs_supervised_and_its_capture_has_the_known_weights() {
+    let (f, mut ide) = synthetic(true);
+    let id = ide.profile_run_configuration("profa").unwrap();
+    let folder = ide.profile_capture_folder(id).unwrap();
+    assert!(folder.is_dir());
+    assert_eq!(read(&mut ide, id), ProfileState::Ready);
+    let entry = ide.performance_profiles().pop().unwrap();
+    assert_eq!(entry.profiler, "profa sampler");
+    let p = ide.performance_profile(id).unwrap();
+    assert_eq!(p.total(), 10);
+    let weight = |name: &str| {
+        p.hotspots(10)
+            .into_iter()
+            .find(|h| p.frame(h.frame).name == name)
+            .map(|h| (h.self_weight, h.total_weight))
+            .unwrap()
+    };
+    assert_eq!(weight("main"), (0, 10));
+    assert_eq!(weight("hot"), (4, 7));
+    assert_eq!(weight("leaf"), (3, 3));
+    assert_eq!(weight("cold"), (3, 3));
+    // The flame graph: under the root (depth 0) main spans everything;
+    // hot, at depth 2, is 7 of 10 wide.
+    let (rects, cut) = p.flame(0.0);
+    assert!(!cut);
+    let hot = rects
+        .iter()
+        .find(|r| p.frame(p.nodes[r.node as usize].frame).name == "hot")
+        .unwrap();
+    assert_eq!((hot.depth, hot.width), (2, 7));
+    // Progress and the outcome went through the notification service.
+    let page = ide.notifications_since(0);
+    let note = page
+        .changed
+        .iter()
+        .find(|n| {
+            n.title == "Profile profa"
+                && n.source == ide_core::notifications::NotificationSource::Subsystem("profiling")
+        })
+        .expect("a profile notification");
+    assert!(note.finished, "{note:?}");
+    assert_eq!(note.text, "Ready");
+    // Export copies the capture; delete removes the private folder.
+    let out = f.outside.join("known-copy.folded");
+    ide.export_profile(id, &out).unwrap();
+    assert_eq!(fs::read_to_string(&out).unwrap(), KNOWN);
+    ide.delete_profile(id).unwrap();
+    assert!(!folder.exists());
+}
+
+#[test]
+fn a_second_profiler_that_writes_outside_its_folder_is_refused_before_running() {
+    let (f, mut ide) = synthetic(true);
+    let why = ide.profile_run_configuration("profb").unwrap_err();
+    assert!(why.contains("outside the private folder"), "{why}");
+    assert!(ide.performance_profiles().is_empty());
+    assert!(!f.root.join("b/cap.folded").exists());
+}
+
+#[test]
+fn profiling_needs_trust_and_a_cancelled_profile_leaves_nothing() {
+    let (f, mut ide) = synthetic(false);
+    // Restricted: the task subsystem refuses to run the program.
+    match ide.profile_run_configuration("profa") {
+        Err(why) => assert!(why.contains("trust") || why.contains("restricted"), "{why}"),
+        Ok(id) => {
+            let ProfileState::Failed(why) = read(&mut ide, id) else {
+                panic!("a restricted workspace ran a profiler");
+            };
+            assert!(why.contains("trust") || why.contains("restricted"), "{why}");
+        }
+    }
+    ide.set_workspace_trust(true).unwrap();
+    fs::write(f.root.join("a/.sleep"), "5000").unwrap();
+    let id = ide.profile_run_configuration("profa").unwrap();
+    let folder = ide.profile_capture_folder(id).unwrap();
+    ide.poll(Instant::now());
+    ide.cancel_profile(id).unwrap();
+    assert_eq!(
+        ide.performance_profiles().pop().unwrap().state,
+        ProfileState::Cancelled
+    );
+    assert!(!folder.exists());
+    assert!(ide.cancel_profile(id).is_err());
+    // Stopping when nothing runs is refused through the command too.
+    let why = ide
+        .execute_command(ide_core::commands::ids::PROFILE_STOP, None)
+        .unwrap_err();
+    assert!(why.contains("nothing is being profiled"), "{why}");
+}
