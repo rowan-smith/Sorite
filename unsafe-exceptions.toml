@@ -87,3 +87,33 @@ modules = []
 operations = []
 platforms = ["linux"]
 adr = "0064"
+
+[[exception]]
+id = "E-06"
+title = "Read-only process accounting on macOS and Windows"
+status = "approved-in-principle"
+crate = "crates/ide-sys"
+modules = [
+    "crates/ide-sys/src/process_metrics/macos.rs#",
+    "crates/ide-sys/src/process_metrics/windows.rs#",
+]
+operations = [
+    # macOS (libproc, Mach)
+    "proc_listchildpids",
+    "proc_pidinfo",
+    "proc_pid_rusage",
+    "mach_timebase_info",
+    # Windows (kernel32), query-only handles
+    "OpenProcess",
+    "GetCurrentProcess",
+    "GetProcessTimes",
+    "K32GetProcessMemoryInfo",
+    "GetExitCodeProcess",
+    "CloseHandle",
+]
+# proc_pidinfo only with PROC_PIDTBSDINFO and PROC_PIDTASKINFO;
+# proc_pid_rusage only with RUSAGE_INFO_V2; OpenProcess only with
+# PROCESS_QUERY_LIMITED_INFORMATION.
+platforms = ["macos", "windows"]
+approved = { date = "2026-12-15", source = "Owner decision in thread \"Implement Sorite Phase 3 queue\" (Phase 3 030 amendment 1; approved in principle, final approval after implementation and independent soundness review)" }
+adr = "0064"
