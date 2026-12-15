@@ -25,6 +25,7 @@ pub mod host;
 mod http;
 pub mod inline;
 pub mod interop;
+pub mod isolation;
 pub mod model;
 mod openai;
 pub mod permission;

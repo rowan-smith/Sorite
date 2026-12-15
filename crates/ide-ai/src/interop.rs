@@ -18,7 +18,9 @@
 //! identity. Everything an adapter returns is untrusted data.
 //!
 //! Every method is called on the owner thread and must not block: work
-//! happens elsewhere and results are collected by polling.
+//! happens elsewhere and results are collected by polling. The host does
+//! not rely on that: it runs every adapter it registers on its own thread
+//! behind bounded channels ([`crate::isolation`]).
 
 use serde_json::Value;
 

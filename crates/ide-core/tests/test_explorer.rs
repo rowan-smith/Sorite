@@ -449,11 +449,16 @@ fn continuous_testing_needs_trust() {
 fn test_results_are_shared_as_context_with_their_run() {
     use ide_core::ai::host::{AiHost, ContextRequest};
     let mut f = fixture(true);
-    let none = f.ide.ai_context(&ContextRequest::TestResults { project: None });
+    let none = f
+        .ide
+        .ai_context(&ContextRequest::TestResults { project: None });
     assert!(none.is_err(), "{none:?}");
     results(
         &f,
-        &["PASS cart.spect::adds", "FAIL cart.spect::wrong two and two"],
+        &[
+            "PASS cart.spect::adds",
+            "FAIL cart.spect::wrong two and two",
+        ],
     );
     let run = run_all(&mut f);
     let text = f

@@ -61,8 +61,57 @@ struct Source {
     id: String,
     adapter: Box<dyn ExternalToolSource>,
     tools: Vec<ExternalTool>,
+    /// Until when the host waits for the source's tool list (`None` once
+    /// it arrived or the wait ended).
+    listing: Option<Instant>,
     calls: HashMap<u64, PendingCall>,
     done: HashMap<u64, Result<String, ToolError>>,
+}
+
+/// How long a newly registered source has to list its tools. A source
+/// that misses it offers none.
+pub const LIST_DEADLINE: Duration = Duration::from_secs(10);
+
+impl Source {
+    /// Take the adapter's tool list once it has one: names checked,
+    /// descriptions cut, schemas bounded. `true` when the list changed.
+    fn take_tools(&mut self, now: Instant) -> bool {
+        let Some(deadline) = self.listing else {
+            return false;
+        };
+        let listed = self.adapter.tools();
+        if listed.is_empty() {
+            if now >= deadline {
+                self.listing = None;
+                log::warn!("`{}` did not list its tools in time", self.id);
+            }
+            return false;
+        }
+        self.listing = None;
+        let mut tools: Vec<ExternalTool> = Vec::new();
+        for mut tool in listed.into_iter().take(MAX_TOOLS_PER_SOURCE) {
+            let name_ok = !tool.name.is_empty()
+                && tool.name.len() <= 64
+                && tool
+                    .name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
+            let schema_ok = tool.input_schema.is_object()
+                && serde_json::to_vec(&tool.input_schema).map_or(0, |v| v.len())
+                    <= MAX_SCHEMA_BYTES;
+            if !name_ok || !schema_ok || tools.iter().any(|t| t.name == tool.name) {
+                continue;
+            }
+            tool.description = tool
+                .description
+                .chars()
+                .take(MAX_DESCRIPTION_CHARS)
+                .collect();
+            tools.push(tool);
+        }
+        self.tools = tools;
+        !self.tools.is_empty()
+    }
 }
 
 struct PendingCall {
@@ -131,7 +180,7 @@ impl AiSession {
     /// names checked, descriptions cut, schemas bounded.
     pub fn register_tool_source(
         &mut self,
-        mut adapter: Box<dyn ExternalToolSource>,
+        adapter: Box<dyn ExternalToolSource>,
     ) -> Result<(), String> {
         let info = adapter.info();
         checked_info(&info)?;
@@ -141,34 +190,20 @@ impl AiSession {
         if self.interop.sources.iter().any(|s| s.id == info.id) {
             return Err(format!("`{}` is already registered", info.id));
         }
-        let mut tools = Vec::new();
-        for mut tool in adapter.tools().into_iter().take(MAX_TOOLS_PER_SOURCE) {
-            let name_ok = !tool.name.is_empty()
-                && tool.name.len() <= 64
-                && tool
-                    .name
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
-            let schema_ok = tool.input_schema.is_object()
-                && serde_json::to_vec(&tool.input_schema).map_or(0, |v| v.len())
-                    <= MAX_SCHEMA_BYTES;
-            if !name_ok || !schema_ok || tools.iter().any(|t: &ExternalTool| t.name == tool.name) {
-                continue;
-            }
-            tool.description = tool
-                .description
-                .chars()
-                .take(MAX_DESCRIPTION_CHARS)
-                .collect();
-            tools.push(tool);
-        }
-        self.interop.sources.push(Source {
+        // The adapter runs on its own thread from now on (F-2); its tools
+        // arrive when it lists them.
+        let adapter: Box<dyn ExternalToolSource> =
+            Box::new(ide_ai::isolation::IsolatedToolSource::spawn(adapter)?);
+        let mut source = Source {
             id: info.id,
             adapter,
-            tools,
+            tools: Vec::new(),
+            listing: Some(Instant::now() + LIST_DEADLINE),
             calls: HashMap::new(),
             done: HashMap::new(),
-        });
+        };
+        source.take_tools(Instant::now());
+        self.interop.sources.push(source);
         self.changed();
         Ok(())
     }
@@ -254,7 +289,10 @@ impl AiSession {
     }
 
     fn collect_external_results(&mut self) {
+        let mut listed = false;
+        let now = Instant::now();
         for source in &mut self.interop.sources {
+            listed |= source.take_tools(now);
             // A cancelled or late caller: stop the call, keep no result.
             let cancelled: Vec<u64> = source
                 .calls
@@ -295,6 +333,9 @@ impl AiSession {
                 source.done.remove(&oldest);
             }
         }
+        if listed {
+            self.changed();
+        }
     }
 
     // ---- external agents ----------------------------------------------------
@@ -311,6 +352,9 @@ impl AiSession {
         if self.interop.agents.len() >= MAX_ADAPTERS {
             return Err("too many external agents".into());
         }
+        // The driver runs on its own thread from now on (F-2).
+        let adapter: Box<dyn ExternalAgent> =
+            Box::new(ide_ai::isolation::IsolatedAgent::spawn(adapter)?);
         self.agents
             .register(AgentDescriptor {
                 id: info.id.clone().into(),
@@ -606,9 +650,32 @@ impl AiSession {
         }
     }
 
+    /// Sorite is closing: release every adapter. Each one hears a cancel
+    /// for a run in flight, and its thread ends once the host lets go of
+    /// it (one stuck inside the adapter ends with the process).
+    pub(super) fn interop_shutdown(&mut self) {
+        for (id, mut driver) in std::mem::take(&mut self.interop.agents) {
+            if self.interop.runs.values().any(|r| r.adapter == id) {
+                driver.cancel();
+            }
+            self.agents.unregister(&id);
+        }
+        for mut source in std::mem::take(&mut self.interop.sources) {
+            for call in source.calls.keys() {
+                source.adapter.cancel(*call);
+            }
+        }
+        self.changed();
+    }
+
     /// Whether any external work is in flight (for polling).
     pub(super) fn interop_busy(&self) -> bool {
-        !self.interop.runs.is_empty() || self.interop.sources.iter().any(|s| !s.calls.is_empty())
+        !self.interop.runs.is_empty()
+            || self
+                .interop
+                .sources
+                .iter()
+                .any(|s| !s.calls.is_empty() || s.listing.is_some())
     }
 
     /// How soon external work wants another turn.

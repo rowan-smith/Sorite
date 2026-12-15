@@ -16,7 +16,7 @@ use ide_core::ai::interop::{
     ExternalToolSource, MAX_DESCRIPTION_CHARS, MAX_REQUESTS_PER_TURN,
 };
 use ide_core::ai::run::{RunId, RunState};
-use ide_core::ai::tools::ToolErrorKind;
+use ide_core::ai::tools::{ToolError, ToolErrorKind};
 use ide_core::config::ConfigPaths;
 use ide_core::contracts::wire::{
     self, CallerRecord, Change, Expect, Position, RelPath, RootId, TextEdit, TextTarget,
@@ -357,9 +357,20 @@ fn an_external_agent_cannot_write_run_processes_or_approve() {
 fn nothing_is_taken_from_an_agent_after_cancellation() {
     let mut f = fixture(true);
     let (script, run) = agent(&mut f, vec![read_main(1)]);
-    // Cancel before the first turn: the queued request is never taken.
+    // Cancel before the first turn. The adapter's thread may already have
+    // asked for the queued request; the host never acts on it.
     f.ide
         .with_ai(|ai, ide| ai.cancel_external_agent(ide, run, "stopped by the person"));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !script.lock().unwrap().cancelled {
+        assert!(
+            Instant::now() < deadline,
+            "the adapter never heard the cancel"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let taken = script.lock().unwrap().taken;
+    assert!(taken <= 1);
     script
         .lock()
         .unwrap()
@@ -368,12 +379,12 @@ fn nothing_is_taken_from_an_agent_after_cancellation() {
             id: 2,
             proposal: proposal(&f),
         });
-    for _ in 0..5 {
+    for _ in 0..10 {
         f.ide.poll(Instant::now());
+        std::thread::sleep(Duration::from_millis(5));
     }
     let s = script.lock().unwrap();
-    assert!(s.cancelled);
-    assert_eq!(s.taken, 0);
+    assert_eq!(s.taken, taken, "nothing taken after the cancel");
     assert!(s.replies.is_empty());
     assert_eq!(state(&f, run), RunState::Cancelled);
     assert!(f.ide.pending_proposals().is_empty());
@@ -381,17 +392,31 @@ fn nothing_is_taken_from_an_agent_after_cancellation() {
 
 #[test]
 fn a_flooding_agent_gets_a_bounded_share_of_each_turn() {
+    use ide_core::ai::isolation::OUTPUT_QUEUE;
     let mut f = fixture(true);
     let (script, run) = agent(&mut f, Vec::new());
     script.lock().unwrap().flood = true;
-    f.ide.poll(Instant::now());
-    assert_eq!(script.lock().unwrap().taken, MAX_REQUESTS_PER_TURN);
-    // The person's edits keep applying between turns.
+    // Backpressure: with nobody taking its requests, the adapter is asked
+    // for no more than the bounded queue holds.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while script.lock().unwrap().taken < OUTPUT_QUEUE {
+        assert!(Instant::now() < deadline, "the adapter was never asked");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(script.lock().unwrap().taken <= OUTPUT_QUEUE + 1);
+    // The person's edits keep applying between turns, and each turn
+    // takes a bounded share.
     let doc = f.ide.open_file(&f.root.join("t.txt")).unwrap();
-    for _ in 0..50 {
+    for turn in 1..=50 {
         let started = Instant::now();
         f.ide.poll(Instant::now());
         assert!(started.elapsed() < Duration::from_secs(1));
+        let taken = script.lock().unwrap().taken;
+        assert!(
+            taken <= OUTPUT_QUEUE + 1 + turn * MAX_REQUESTS_PER_TURN,
+            "turn {turn}: {taken} taken"
+        );
         if state(&f, run).is_terminal() {
             break;
         }
@@ -446,7 +471,30 @@ fn source(f: &mut Fixture) -> Arc<Mutex<SourceLog>> {
     f.ide
         .with_ai(|ai, _| ai.register_tool_source(Box::new(adapter)))
         .unwrap();
+    // The source lists its tools on its own thread.
+    pump(f, |f| !f.ide.ai().external_tools().is_empty());
     log
+}
+
+/// Wait for an external call's framed result.
+fn finished(f: &mut Fixture, call: u64) -> Result<String, ToolError> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(result) = f.ide.ai_mut().poll_external_tool(call) {
+            return result;
+        }
+        assert!(Instant::now() < deadline, "timed out");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// Wait until the adapter's log shows `done`.
+fn until(log: &Arc<Mutex<SourceLog>>, done: impl Fn(&SourceLog) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !done(&log.lock().unwrap()) {
+        assert!(Instant::now() < deadline, "timed out");
+        std::thread::sleep(Duration::from_millis(2));
+    }
 }
 
 fn run_cx() -> CallContext {
@@ -491,16 +539,12 @@ fn external_tools_are_untrusted_data_and_need_the_sharing_permission() {
                 ai.call_external_tool(ide, &cx, "acme.tools/main", "lookup", json!({"n": n}))
             })
             .unwrap();
+        until(&log, |l| l.started.iter().any(|(c, ..)| *c == call));
         log.lock().unwrap().results.push(ExternalResult {
             call,
             output: Ok((*injection).to_owned()),
         });
-        let framed = f
-            .ide
-            .ai_mut()
-            .poll_external_tool(call)
-            .expect("finished")
-            .unwrap();
+        let framed = finished(&mut f, call).unwrap();
         assert!(framed.starts_with("<external-output adapter=\"acme.tools/main\" tool=\"lookup\""));
         assert_eq!(framed.matches("</external-output>").count(), 1, "{framed}");
     }
@@ -517,15 +561,19 @@ fn a_cancelled_external_tool_call_is_stopped_and_its_late_result_dropped() {
         .ide
         .with_ai(|ai, ide| ai.call_external_tool(ide, &cx, "acme.tools/main", "lookup", json!({})))
         .unwrap();
+    until(&log, |l| l.started.len() == 1);
     cx.cancel().cancel();
     let result = f.ide.ai_mut().poll_external_tool(call).unwrap();
     assert_eq!(result.unwrap_err().kind, ToolErrorKind::Cancelled);
-    assert_eq!(log.lock().unwrap().cancelled, [call]);
+    until(&log, |l| l.cancelled == [call]);
     log.lock().unwrap().results.push(ExternalResult {
         call,
         output: Ok("late".into()),
     });
-    assert!(f.ide.ai_mut().poll_external_tool(call).is_none());
+    for _ in 0..20 {
+        assert!(f.ide.ai_mut().poll_external_tool(call).is_none());
+        std::thread::sleep(Duration::from_millis(2));
+    }
     // Unknown tools and oversized arguments are refused before the source.
     let cx = run_cx();
     assert!(
@@ -561,7 +609,168 @@ fn an_unused_ai_session_costs_no_polling() {
         f.ide.poll(Instant::now());
     }
     assert_eq!(f.ide.ai().version(), before, "nothing ran");
-    // Registering adapters starts nothing either.
+    // Registering a tool source asks it for its list once; after that the
+    // session is idle again.
     let _log = source(&mut f);
     assert!(f.ide.ai().idle());
+    assert!(f.ide.ai().next_deadline(Instant::now()).is_none());
+}
+
+// ---- F-2: adapters cannot block the owner thread ---------------------------
+
+/// An agent stuck inside the adapter until the test ends.
+struct HungAgent(Mutex<std::sync::mpsc::Receiver<()>>);
+
+impl ExternalAgent for HungAgent {
+    fn info(&self) -> AdapterInfo {
+        AdapterInfo {
+            id: "acme.hung/main".into(),
+            name: "Hung agent".into(),
+        }
+    }
+    fn start(&mut self, _objective: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn next_request(&mut self) -> Option<AgentRequest> {
+        // Never returns while the test runs.
+        let _ = self.0.lock().unwrap().recv();
+        None
+    }
+    fn reply(&mut self, _reply: AgentReply) {}
+    fn cancel(&mut self) {}
+}
+
+#[test]
+fn a_stalled_agent_does_not_hold_up_typing_and_its_run_still_ends() {
+    let mut f = fixture(true);
+    let (release, hang) = std::sync::mpsc::channel::<()>();
+    let id = f
+        .ide
+        .with_ai(|ai, _| ai.register_external_agent(Box::new(HungAgent(Mutex::new(hang))), "Hung"))
+        .unwrap();
+    let run = f
+        .ide
+        .with_ai(|ai, ide| ai.start_external_agent(ide, &id, "anything"))
+        .unwrap();
+    // Typing while the adapter hangs: every edit and poll returns promptly
+    // (a generous bound for loaded runners; this is not a performance gate).
+    let doc = f.ide.open_file(&f.root.join("t.txt")).unwrap();
+    let mut slowest = Duration::ZERO;
+    for _ in 0..200 {
+        let started = Instant::now();
+        f.ide
+            .edit(doc, ide_core::text::EditCommand::Insert("x".into()));
+        f.ide.poll(Instant::now());
+        slowest = slowest.max(started.elapsed());
+    }
+    assert!(
+        slowest < Duration::from_secs(1),
+        "slowest keystroke {slowest:?}"
+    );
+    assert!(
+        f.ide
+            .document(doc)
+            .unwrap()
+            .text
+            .text()
+            .starts_with(&"x".repeat(200))
+    );
+    assert!(!state(&f, run).is_terminal());
+    // The run's wall-clock limit ends it without the adapter's help.
+    let limit = ide_core::ai::run::RunLimits::default().max_wall;
+    let started = Instant::now();
+    f.ide.poll(Instant::now() + limit + Duration::from_secs(1));
+    assert!(started.elapsed() < Duration::from_secs(1));
+    assert_eq!(state(&f, run), RunState::Failed);
+    drop(release);
+}
+
+#[test]
+fn a_stalled_agent_can_be_cancelled_at_once() {
+    let mut f = fixture(true);
+    let (release, hang) = std::sync::mpsc::channel::<()>();
+    let id = f
+        .ide
+        .with_ai(|ai, _| ai.register_external_agent(Box::new(HungAgent(Mutex::new(hang))), "Hung"))
+        .unwrap();
+    let run = f
+        .ide
+        .with_ai(|ai, ide| ai.start_external_agent(ide, &id, "anything"))
+        .unwrap();
+    f.ide.poll(Instant::now());
+    let started = Instant::now();
+    f.ide
+        .with_ai(|ai, ide| ai.cancel_external_agent(ide, run, "stopped by the person"));
+    f.ide.poll(Instant::now());
+    assert!(started.elapsed() < Duration::from_secs(1));
+    assert_eq!(state(&f, run), RunState::Cancelled);
+    drop(release);
+}
+
+/// A tool source whose calls never return from `start`.
+struct HungSource(Mutex<std::sync::mpsc::Receiver<()>>);
+
+impl ExternalToolSource for HungSource {
+    fn info(&self) -> AdapterInfo {
+        AdapterInfo {
+            id: "acme.hungtools/main".into(),
+            name: "Hung tools".into(),
+        }
+    }
+    fn tools(&mut self) -> Vec<ExternalTool> {
+        vec![ExternalTool {
+            name: "lookup".into(),
+            description: String::new(),
+            input_schema: json!({"type": "object"}),
+        }]
+    }
+    fn start(&mut self, _call: u64, _tool: &str, _args: &serde_json::Value) -> Result<(), String> {
+        let _ = self.0.lock().unwrap().recv();
+        Ok(())
+    }
+    fn poll(&mut self) -> Vec<ExternalResult> {
+        Vec::new()
+    }
+    fn cancel(&mut self, _call: u64) {}
+}
+
+#[test]
+fn a_stalled_tool_source_is_refused_not_waited_for() {
+    let mut f = fixture(true);
+    let (release, hang) = std::sync::mpsc::channel::<()>();
+    f.ide
+        .with_ai(|ai, _| ai.register_tool_source(Box::new(HungSource(Mutex::new(hang)))))
+        .unwrap();
+    pump(&mut f, |f| !f.ide.ai().external_tools().is_empty());
+    // Calls queue up to the bound, then are refused at once.
+    let mut refused = None;
+    let mut first = None;
+    let started = Instant::now();
+    for n in 0..(ide_core::ai::isolation::COMMAND_QUEUE + 2) {
+        let cx = run_cx();
+        match f.ide.with_ai(|ai, ide| {
+            ai.call_external_tool(ide, &cx, "acme.hungtools/main", "lookup", json!({"n": n}))
+        }) {
+            Ok(call) => {
+                first.get_or_insert((call, cx));
+            }
+            Err(err) => {
+                refused = Some(err);
+                break;
+            }
+        }
+    }
+    assert!(started.elapsed() < Duration::from_secs(1));
+    let refused = refused.expect("a full queue refuses the call");
+    assert_eq!(refused.kind, ToolErrorKind::Failed);
+    assert!(refused.message.contains("not responding"), "{refused:?}");
+    // A caller who stops waiting gets the cancellation at once, though
+    // the adapter is still stuck in that call.
+    let (call, cx) = first.expect("the first calls are queued");
+    cx.cancel().cancel();
+    let started = Instant::now();
+    let result = f.ide.ai_mut().poll_external_tool(call).expect("answered");
+    assert!(started.elapsed() < Duration::from_secs(1));
+    assert_eq!(result.unwrap_err().kind, ToolErrorKind::Cancelled);
+    drop(release);
 }

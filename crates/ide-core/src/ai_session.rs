@@ -860,6 +860,7 @@ impl AiSession {
         for run in active {
             self.runs.cancel(run, "Sorite is closing");
         }
+        self.interop_shutdown();
     }
 
     fn poll(&mut self, ide: &mut Ide, now: Instant) -> Vec<AiOutput> {
