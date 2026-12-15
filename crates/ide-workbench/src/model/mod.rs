@@ -42,6 +42,7 @@ pub mod notifications;
 pub mod output;
 pub mod palette;
 pub mod problems;
+pub mod profiler;
 pub mod references;
 pub mod resource_monitor;
 pub mod resources;
