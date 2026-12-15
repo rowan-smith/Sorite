@@ -5,7 +5,7 @@ sidebar_label: Native frontend validation
 
 # Native frontend validation
 
-:::info[Checkpoint B (NF-018) approved; native run configurations next]
+:::info[Checkpoint C (NF-026) presented; awaiting the owner]
 
 Evidence for the [native frontend migration](./native-frontend-migration.md) ([ADR 0044](../adr/0044-native-workbench-and-editor.md)), queue `next-impl/native-frontend`. Approved as a coordinated parallel track beside Phase 3A Stage B on 2026-12-10. The WebView workbench stays the production default until the owner approves the switch (NF-027). A package is marked done only with the evidence in its section. Performance figures are advisory and never a CI, merge or release gate.
 
@@ -14,7 +14,7 @@ Evidence for the [native frontend migration](./native-frontend-migration.md) ([A
 | Package | Scope | Status |
 |---|---|---|
 | NF-001 | Promote the view and model crates; queue, ledger and CI | Done (limits listed) |
-| NF-002 | Editor view text correctness | Done (one open defect, limits listed) |
+| NF-002 | Editor view text correctness | Done (open defect reduced at NF-026: 8 of 4,000 generated lines; limits listed) |
 | NF-003 | The native application uses the editor view | Done (limits listed) |
 | NF-004 | Rendering: presenters, renderer choice, retained surface, caret | Done (VM-only evidence, ADR 0045 proposed) |
 | NF-005 | Accessibility foundation and document-relative text | Done (screen readers pending, PV-5) |
@@ -31,7 +31,15 @@ Evidence for the [native frontend migration](./native-frontend-migration.md) ([A
 | NF-016 | Terminal and tasks | Done (real window on Linux only; Windows and macOS pending, PV-3) |
 | NF-017 | Debugger and prediction | Done (real window with debugpy on Linux only; Windows and macOS pending, PV-3) |
 | NF-018 | Checkpoint B (daily editing) | Approved by the owner 2026-12-11 (extended CI green; pending verification listed) |
-| NF-019 to NF-029 | Views, parity, switch, hardening | Pending |
+| NF-019 | Version control views | Done (real window on Linux only, PV-10) |
+| NF-020 | AI views | Done (real window on Linux only, PV-11) |
+| NF-021 | Preview host and Markdown preview | Done (Linux only; ADR 0084 proposed; PV-12) |
+| NF-022 | Extension user interface | Done (panels on Linux only, PV-13) |
+| NF-023 | Appearance, settings and development environment | Done (PV-14) |
+| NF-024 | Dialogs, trust, external changes, recovery | Done |
+| NF-025 | Security review | Done (self-review; S-4 and S-5 await the owner; PV-15) |
+| NF-026 | Checkpoint C (parity) | Presented to the owner 2026-12-15; awaiting approval |
+| NF-027 to NF-029 | Switch, disposition, hardening | Pending |
 
 ## Entry format
 
@@ -2360,6 +2368,195 @@ The text stack (occurrences of the `unsafe` keyword in each crate's source, a co
 - The core's own protections (workspace-anchored reads, trust, recovery storage) belong to Phase 3 and were read, not re-reviewed.
 
 **Pending verification.** PV-15 added (fuzzing on Windows and macOS builds). PV-12 and PV-13 still cover previews and panels on other systems.
+
+## NF-026: Checkpoint C (parity) {#nf-026-checkpoint-c}
+
+**Presented to the owner on 2026-12-15; not yet approved. NF-027 does not start without the owner's approval.** NF-019 to NF-025 were reviewed together. Every feature of the frozen WebView workbench now has a native equivalent, line by line, except the gaps listed below, each with a package or a request for the owner's decision. The native workbench is still not the default, and hardware, real screen readers, real input methods, and Windows and macOS in a real window remain unverified (pending verification table).
+
+**Commits** (`nf(026)`): 9bbb3c6 the wrapped mixed-direction defect (two causes found and fixed) and three inventory corrections; and the close-out. NF-019 to NF-025 are recorded in their own sections.
+
+### Changed files
+
+- `crates/ide-editor-view/src/layout.rs`: with soft wrap, a zero-width space separates a piece's own text from the stand-ins written after it.
+- `crates/ide-editor-view/src/view.rs`: the bidi scan writes a sequence's start stand-in from the entry's settled level (`Seq::opened`, `open_start`), so an isolate opened by U+2068 and decided later starts in its decided direction.
+- `crates/ide-editor-view/tests/text_correctness.rs`: two regression tests, minimised from generated seeds 48 and 182; both fail without the fix.
+- `docs/docs/roadmap/data/unified-ui-inventory.json` and its page: three corrections (below).
+- This section, the status table, the pending verification table, the [specification](./native-frontend-migration.md) status, the [remaining roadmap](./remaining-roadmap.md), [unified UI validation](./unified-ui-validation.md#nf-026-checkpoint-c), [limitations](./limitations.md); the queue's task file (removed).
+
+### Review of NF-019 to NF-025 against ADR 0044 and the specification
+
+| Rule | Finding | Evidence |
+|---|---|---|
+| Model and editor view are toolkit-free | Holds. New models since checkpoint B: `vcs`, `diff`, `vcs_history`, `merge`, `references`, `ai`, `markdown_preview`, `declarative`, `settings`, `toolchains`, `file_icons`, `dialogs`, `resource_monitor`, all without egui, eframe, winit, wgpu or glow types | `grep` over `crates/ide-workbench` and `crates/ide-editor-view`; `tests/boundary.rs` |
+| Views reach files, processes and paths only through the core | Holds, with no allowance left (NF-020 removed the last one) | `views_reach_files_only_through_the_core` |
+| The frontend asserts no identity | Holds | `the_frontend_never_names_a_caller` (NF-025) |
+| No unsafe code | Holds in every native frontend crate and the preview host (`forbid`) | `tools/ci/unsafe_check.py`; NF-025 |
+| Every queue, cache and buffer bounded | Holds. Added since checkpoint B: version control pages and annotation labels, AI transcripts, preview channel lines and messages, panel hosts (4), declarative pages and interned view ids (512), waiting dialogs (4), dropped files (32), the Resources window's sample | The packages' sections; NF-025 |
+| Editor never waits on a workspace service | Holds. Version control, AI, preview, contributed views and the resource monitor are requests with a pending state | `typing_never_waits_on_a_slow_or_lost_workspace`; the slow or lost tests of NF-019, NF-020, NF-022 |
+| Hidden views build nothing; nothing polls | Holds. Each new view reads only while shown (counters in its model); the preview host ends when hidden; the resource monitor samples only while its window is shown | `the_resources_window_samples_only_while_shown`, `a_hidden_preview_is_hidden_then_ended_and_comes_back_when_shown`, `the_ai_window_is_named_works_from_the_keyboard_and_idles_while_hidden` |
+| Trust, permissions, confirmations | Holds; NF-024 made confirmations one at a time, safe by default and refused in unattended runs | NF-024, NF-025 |
+| Shared crates changed only by agreement | Holds: NF-R19 to NF-R23, each landed by the Phase 3 owner | [Requests](#requests-for-shared-crate-changes) |
+
+### Defect fixed at this checkpoint
+
+NF-002's open defect (wrapped mixed-direction rows), which the owner asked to have fixed before this checkpoint, had two causes:
+
+1. **Stand-ins after a piece moved a row break.** With soft wrap, a piece reads further than it keeps, and after what it reads come stand-ins for the rest of the line's direction context. They were shaped on the same row as the piece's text, so a row that the unbroken line ends at a later break could end earlier, and the piece kept that row. A zero-width space (a boundary neutral, which the bidi algorithm ignores) now lets the stand-ins move to a row of their own; that row is never kept.
+2. **An isolate decided after it opened.** An isolate opened by U+2068 counts as left to right until a strong character decides it. Its sequence's start stand-in was fixed when it opened, so one decided right to left later still started left to right in the next piece's prefix, and a number after a nested isolate moved. The start stand-in is now written from the entry's settled level.
+
+| Generated lines (`SORITE_TEXT_SEEDS=2000`, release) | Before | After |
+|---|---|---|
+| Wrapped (`any_split_of_generated_text_wraps_like_the_unbroken_line`) | 45 of 2,000 differ | 6 of 2,000 differ (seeds 414, 810, 856, 1305, 1800, 1850) |
+| Unwrapped (`any_split_of_generated_text_matches_the_unbroken_line`) | 2 of 2,000 differ | 2 of 2,000 differ (seeds 660, 1046) |
+| 300 seeds of each (the earlier record) | 3 wrapped differ (48, 182, 196) | All pass |
+
+**Still open, not accepted as a gap:** 8 of 4,000 generated lines with many nested, unmatched direction controls still lay out one glyph run differently in pieces than whole. Only lines longer than the piece threshold (4,096 bytes in the application) are cut into pieces, and only the drawing differs; the text is unchanged. The causes of the remaining seeds were not investigated at this checkpoint. See the owner decisions.
+
+### Parity status by area
+
+| Area | Status | Packages | What differs or is missing |
+|---|---|---|---|
+| Shell | At parity, with additions | NF-011, UI-004, UI-005 | Popups and pickers stay inside the window. The macOS menu bar has not been tried on a Mac (UV-6) |
+| Files | At parity | NF-012, UI-007 | Local History shows relative times; Move To and Copy To preview on the interface thread |
+| Editor | At parity, with two recorded multi-caret differences | NF-013, NF-019 | The two core multi-caret rules (accepted at checkpoint B). The find bar is on the shared components since NF-019 |
+| Language features | At parity except the lens position | NF-014 | Lenses at the end of the line |
+| Search and problems | At parity | NF-015 | As at checkpoint B |
+| Terminal | Ahead of the WebView | NF-016 | As at checkpoint B; a pasted end-of-paste marker is now removed however nested (NF-025) |
+| Tasks | At parity, partial in style | NF-016, Phase 3 018 | The Run window's problem and test lists use toolkit labels; the task editor is the egui application's own dialog |
+| Debugger | At parity except for editors | NF-017, Phase 3 019 | No editor for conditions or log messages |
+| Run configurations | Native only (Phase 3 018 came after the WebView freeze) | After checkpoint B | None |
+| Version control | At parity | NF-019 | As listed in [limitations](./limitations.md#version-control) |
+| AI | At parity | NF-020 | As listed in [limitations](./limitations.md#extensions-profiles-ai) |
+| Markdown preview | Linux only | NF-021 | Windows and macOS refuse (no host); Wayland opens its own window (PV-12) |
+| Extensions | At parity | EM-005, NF-022 | Tree views only, as in the WebView; web panels refuse on Windows and macOS (PV-13) |
+| Appearance and settings | At parity, with additions | NF-023 | Associations are listed, not edited (NF-R22 has now landed in the core; the editor is not built) |
+| Dialogs, trust, recovery | At parity | NF-024 | No hot exit in either workbench |
+| Security | Mapped protection by protection | NF-025 | Text shaping in the main process (S-4) and the font file map (S-5) await the owner |
+
+**Inventory.** 244 entries: **214 working, 7 partial, 23 missing** (checkpoint B: 216 entries, 169, 19, 28). Three lines were corrected here: `view.localHistory` (the native command is `view.toggleHistory`), the shell component `App` (UI-004 and UI-005 are done) and `DeclarativeView` (the tree is drawn and other models say they are not available, exactly as `DeclarativeView.tsx` does).
+
+The 7 partial and 23 missing lines fall into two groups:
+
+- **WebView features (parity):** the Run window's two lists (`tasks`, `TasksPanel`) and the task editor (`TaskEditor`). Each works natively; they are partial because they are drawn with toolkit labels or the egui application's own dialog rather than the shared components.
+- **Phase 3 features delivered after the WebView freeze (native only, not parity):** the Tests tool window and coverage marks (026, 027: 12 commands, one view, one status item), the Dependencies tool window (028: 4 commands, one view) and the package dialogs (029: 4 missing, 4 partial). The WebView workbench has none of them. The owner decided at checkpoint B that new Phase 3 views are native only; no package in the queue builds these yet (owner decision below).
+
+### Correctness requirements of the specification
+
+| Requirement | State | Evidence or reason |
+|---|---|---|
+| Shaping with context across borders | Closed (NF-002) | `a_joined_run_longer_than_any_window_keeps_its_letter_forms` |
+| Direction controls carried across borders | Closed for the tests; 2 of 2,000 generated unwrapped lines still differ | `explicit_direction_controls_are_carried_across_borders`; the seed run above |
+| Line direction from the whole line | Closed (NF-002) | `line_direction_follows_the_first_strong_character_anywhere_in_the_line` |
+| Labels shaped by the editor's layout | Closed (NF-011); fuzzed since NF-025 | `labels.rs`, `arbitrary_labels_are_bounded_and_never_panic` |
+| Continuous soft wrap across borders | Closed for the tests; 6 of 2,000 generated wrapped lines still differ | `soft_wrap_runs_on_across_borders`, the two new regression tests; the seed run above |
+| Stable wrapped-row estimates | Closed (NF-002) | `scrolling_through_a_wrapped_long_line_does_not_jump_when_rows_are_measured` |
+| Document-relative accessibility positions | Closed in tests (NF-005); screen readers pending | PV-5 |
+| Rectangles for lines off screen | Open: runs off screen have no rectangles until scrolled into view | Limitations; owner decision |
+| A long line exposed completely | Open in part: lines off screen in a windowed document expose their first 4,096 bytes | Limitations; owner decision |
+| Inlay hints do not shift selection requests | Closed (NF-005, NF-013) | `assistive_technology_gets_document_text_around_inlays_and_tabs` |
+| Typing rules at every caret | Two differences recorded at checkpoint B | NF-013 |
+| Caret affinity survives undo, redo and external edits | Closed (NF-013) | NF-013 section |
+| Real input methods | Pending | PV-6 |
+| Terminal colours and attributes | Closed (NF-016) | NF-016 section |
+| Side-by-side comparison with staging and editing | Closed (NF-019) | `a_comparison_tab_stages_one_change_of_a_file` |
+| Popups may leave the window | Open: popups and pickers stay inside the window | Limitations; owner decision |
+
+### Older egui panels (U22 step 9)
+
+- **Removed or converted since checkpoint B:** the references list and the find bar (NF-019), the AI and agent views and the review and preview dialogs (NF-020, `agent_ui.rs` deleted), the Extensions dialog (EM-005, NF-022), the Development Environment list (NF-023, into Settings), and the prompt banners (NF-024, one shared banner).
+- **Still present:** the task editor dialog (`tasks_ui::task_editor`) and the Run window's two lists. No duplicate entry point remains: each of these is the only native way to its feature.
+
+### Pending verification: plan for clearing each row
+
+No row is cleared at this checkpoint; PV-15 was added by NF-025. Every row blocks the default switch (NF-027) and nothing else.
+
+| Rows | What clears them | Who and what is needed | When |
+|---|---|---|---|
+| PV-2, PV-4 | The checkpoint C measurement set (below) repeated on a physical Linux, Windows and macOS machine with a GPU, with `kit.py` and the renderer overrides | The owner's machines, or Stage A hardware; about half a day a machine | Before NF-027 |
+| PV-3, PV-5, PV-6 | The manual screen-reader and input-method protocols (NF-005, NF-006) with Orca, NVDA, Narrator, VoiceOver and real input methods on each system | A tester with each system and assistive technology (an open owner question since the specification) | Before NF-027 |
+| PV-1, PV-8 to PV-14 | A real window on Windows and macOS at 100, 150 and 200 %: the per-package scripts in each package's section (shell, Explorer, version control, AI, preview, panels, settings) | A person on each system; a few hours each | Before NF-027 |
+| PV-7 | External start-up and key-to-pixels tools for Windows, macOS and Wayland, or an accepted replacement (the application's own figures) | Tool work (NF-027) or an owner decision | NF-027 |
+| PV-12, PV-13 (platform part) | A preview and panel host for Windows and macOS (ADR 0084 §6), then the hostile-page test on each | Implementation; a Mac for the WebContent sandbox check | NF-027 or later, by owner decision |
+| PV-15 | The long fuzz campaigns on the Windows and macOS extended jobs | CI only (no machine needed) | NF-027 |
+
+### Re-estimate of the remaining effort
+
+- **Done:** NF-001 to NF-025 (25 of 29 packages), plus the native adoption of Phase 3 018 to 025, EM-005, the resource monitor (030) and the unified UI queue.
+- **Implementation still owed before the switch:** native Tests and coverage, Dependencies and package dialogs (Phase 3 026 to 029); the Run window lists and task editor on the shared components; popups outside the window; the remaining 8 generated text lines; off-screen accessibility rectangles and whole long lines. Together about four to six packages of the size of NF-019 to NF-023.
+- **Verification (NF-027):** bounded by access to physical machines, testers and assistive technology, not by implementation. If the owner provides them, the protocols are a few days of a person's time per system; any defects they find are not estimable now.
+- **NF-028 and NF-029:** as specified; NF-028 is mostly documentation and build changes, NF-029 a hardening pass.
+- **Against the specification's estimate** (two to three and a half times the WebView migration): the implementation is within it so far; platform verification, which the estimate named as the least certain part, has not started.
+
+### Owner decisions needed
+
+1. **Approve checkpoint C**, with the parity gaps above, so that NF-027 may be prepared.
+2. **The 8 remaining generated text lines** (nested, unmatched direction controls in lines over 4,096 bytes): fix before NF-027 (recommended), or accept as a recorded limit.
+3. **Native views for Phase 3 026 to 029** (Tests and coverage, Dependencies, package dialogs): which package builds them, and whether they must exist before the default switch. Recommended: one native adoption package now, before NF-027, as was done for 018 to 025.
+4. **Remaining unified-UI partials** (Run window lists, task editor): convert before NF-027 (recommended, small) or accept.
+5. **Popups inside the window and the two open accessibility limits** (off-screen rectangles, long lines in large documents): fix before NF-027 or accept until real screen-reader results (PV-5) show whether they matter. Recommended: decide after PV-5.
+6. **NF-025 residual risks:** accept S-4 (untrusted text shaped in the main process) and S-5 (memory-mapped system fonts), or direct further work.
+7. **Who verifies, and on which machines** (unchanged open question): needed to start PV-2 to PV-14.
+8. **For information:** GitHub reports 21 Dependabot alerts on the default branch `main` (3 critical, 8 high). They concern `main`, not these branches, and were not examined here.
+
+### Measurements by scope
+
+**Conditions.**
+
+- **Machine:** a virtual machine with 4 vCPU (Xeon 2.1 GHz) and 15.7 GiB, running Linux 6.18. Display: Xvfb at 1920 × 1080, scale 1, no refresh rate. Rendering: llvmpipe (software, Mesa 25.2.8).
+- **Native application:** release build of `9bbb3c6` (the checkpoint's code; later commits change documentation only) in `target/perf`, with glow, the mesh presenter and a steady caret.
+- **Baseline:** the UI-001 baseline (`9f4bff6`) release build, the same binary as at checkpoint B (same SHA-256), run in the same session right after.
+- **WebView workbench:** its frozen release build, the same binary as at checkpoint B (same SHA-256), measured in the same run as the native application.
+- **Runs:** three per measurement, medians reported; warm start.
+- **Commands:** `xvfb-run -a -s "-screen 0 1920x1080x24" python3 tools/native-frontend/kit.py run --native target/perf/release/axiom --web /home/user/bins/sorite-web --tools <xready, xlatency> --machine virtual --runs 3 --workloads open50,tabs,scroll,large,longline,split,multiselect,idle,terminal,panels,search,notifications`; the baseline with its binary, without `--web` and without `notifications` (it has no such workload).
+- **Raw file:** `data/native-frontend-nf026-kit.json`. Advisory: a virtual machine, not hardware (PV-2).
+
+| Measurement | Boundary | UI-001 baseline, same session | Checkpoint B (NF-018), its session | NF-026 native | WebView, same session |
+|---|---|---|---|---|---|
+| Key to changed pixels, 100 KB Rust (100 keys) | Outside the process (X11) | p50 13.2, p95 17.0 ms | p50 12.0, p95 14.3 ms | p50 12.8, p95 15.2 ms | p50 23.9, p95 29.4 ms |
+| First pixels after spawn | Outside the process (X11) | 133 ms (text 155) | 155 ms (text 179) | 145 ms (text 169) | 174 ms (text not detected) |
+| Start-up, warm, to first frame / ready | Each app's own mark | 153 to 169 ms | 164 to 184 ms | 156 to 177 ms | 499 to 533 ms to ready |
+| Typing frame, 100 KB sample (200 keys) | App's own (`ui_pass` / frame CPU) | 1.39 / 2.88 ms | 1.48 / 3.05 ms | 1.83 / 3.67 ms | Next frame 16 ms (its own mark) |
+| Idle memory, whole tree, after 12 s | Process tree (PSS) | 120.1 MiB, 1 process | 126.1 MiB | 130.3 MiB, 1 process | 255.5 MiB, 5 processes |
+| `open50` per open | Steps | p50 22.7, p95 31.0 ms; PSS 145 MiB | p50 20.3, p95 23.7 ms | p50 26.9, p95 35.2 ms; PSS 155 MiB | p50 87, p95 139 ms; PSS 395 MiB |
+| `tabs` switch | Steps | p50 10.4, p95 13.0 ms | p50 10.5, p95 12.5 ms | p50 12.6, p95 17.2 ms | p50 64, p95 74 ms |
+| `scroll` page | Steps | p50 10.2, p95 12.9 ms | p50 10.6, p95 13.0 ms | p50 12.7, p95 16.6 ms | p50 46, p95 73 ms |
+| `large` (10 MB) open / typing | Steps | 66.3 ms / p50 10.6, p95 12.4 ms | 73.4 ms / p50 9.7, p95 12.1 ms | 81.8 ms / p50 11.6, p95 14.0 ms | 310 ms / p50 32, p95 35 ms |
+| `longline` (1 MiB line) open / typing | Steps | 33.0 ms / p50 17.6, p95 21.2 ms | 39.9 ms / p50 16.2, p95 20.4 ms | 35.1 ms / p50 18.3, p95 24.0 ms | 107 ms / p50 32, p95 33 ms |
+| `split`, typing in both panes | Steps | p50 14.1, p95 17.5 ms; PSS 165 MiB | p50 13.8, p95 16.3 ms | p50 14.4, p95 17.8 ms; PSS 174 MiB | p50 71, p95 86 ms; PSS 393 MiB |
+| `multiselect`, 10 carets | Steps | p50 11.8, p95 16.4 ms | p50 10.0, p95 13.3 ms | p50 11.6, p95 14.9 ms | p50 25, p95 33 ms |
+| `terminal` flood | Steps | 279.2 ms; frame p50 19.5 ms | 218.8 ms | 239.6 ms; frame p50 12.0 ms | 281 ms |
+| `idle`, 10 s window | CPU from `/proc` | 0.16 CPU s; 4 frame gaps | 0.2 CPU s | 0.24 CPU s; 7 frame gaps; PSS 133.8 MiB | 0.18 CPU s; PSS 266 MiB |
+| `panels`, show a tool window | Steps | p50 9.0, p95 11.7 ms | p50 7.5, p95 8.9 ms | p50 8.2, p95 10.0 ms | Native only |
+| `search`, workspace text search | Steps | p50 25.4, p95 28.5 ms | p50 24.8, p95 31.2 ms | p50 28.0, p95 38.9 ms | Native only |
+| `notifications` | Steps | None | Burst p50 7.8, typing under load p50 7.8, centre 11.7 ms | Burst p50 8.9, p95 10.0; typing under load p50 8.4, p95 10.7; centre 12.0 ms; PSS peak 137.6 MiB | Native only |
+
+**Reading the figures.** Figures from different sessions are not compared directly; each checkpoint is read against the baseline of its own session.
+
+- **Native and WebView.** The native workbench is still faster than the WebView workbench on every editing step (two to six times), about half the key-to-pixels time, about half the memory in one process instead of five, and a faster terminal flood. The WebView, the same binary as at checkpoint B, measured between 2 % faster and 21 % slower than in checkpoint B's session (for example `open50` 87 against 76 ms, the flood 281 against 232 ms), which shows this machine's spread between sessions.
+- **Native against the baseline, unchanged since checkpoint B:** key-to-pixels, start-up, `split`, `multiselect`, `longline` and `panels` are within the run-to-run spread. The terminal flood is faster (NF-R18).
+- **Native against the baseline, grown since checkpoint B (regressions to investigate):**
+  - `scroll` page: +2.5 ms p50 (+0.3 at checkpoint B);
+  - `tabs` switch: +2.2 ms p50 (+0.8 at checkpoint B);
+  - `open50`: +4.2 ms p50 (+0.1 at checkpoint B);
+  - opening `large`: +15 ms (+11 at checkpoint B);
+  - the app's own typing frame: +0.4 ms `ui_pass` and +0.8 ms frame CPU (+0.2 and +0.6 at checkpoint B);
+  - idle: +0.08 CPU s and three more frames in 10 s.
+
+  The packages since checkpoint B added per-frame drawing to the editor and shell (version control change marks and annotations, rainbow decorations, contributed toolbar, status and menu items, file icons) and more state to the shell. **These were not profiled at this checkpoint.** They are listed for investigation before NF-027 (owner decisions).
+- **Memory.** Idle memory is 10.2 MiB above the baseline in this session (130.3 against 120.1 MiB); at checkpoint B it was 16.5 MiB in its session, before the label atlas change.
+
+Not measured here: cold start (UV-1); memory with language servers running; CPU while a language server indexes; anything on hardware (PV-2, PV-4).
+
+### CI {#nf-026-ci}
+
+Both runs are on 9bbb3c6, the commit with the NF-002 fix. Status when this report was written (2026-12-15):
+
+| Run | Kind | Finished and passed | Still running |
+|---|---|---|---|
+| [49456127466](https://github.com/rowan-smith/Sorite/actions/runs/49456127466) | push | Plan, Rust on Linux, macOS and Windows, Unsafe boundary check, Licences and advisories, Documentation build, Preview host (Linux), WebView candidate (Linux); CI result: success | Native and WebView dev builds for 4 targets each |
+| [49456697321](https://github.com/rowan-smith/Sorite/actions/runs/49456697321) | extended, real tools on other OS, dev builds | Plan, Rust (Linux), Unsafe boundary check, Licences and advisories, Documentation build, Preview host (Linux), .NET SDK 10.0 and 11.0 | Rust on macOS and Windows, real toolchains, real tools on macOS and Windows, WebView candidates on 3 OSes, then dev builds |
+
+No job had failed. The final conclusions and the dev-build artifact names are recorded here when the runs finish; until then this checkpoint does not claim them. The last fully green run with all 8 dev builds is [49449166630](https://github.com/rowan-smith/Sorite/actions/runs/49449166630) on 213a966, which predates the NF-002 fix.
 
 ## Test inventory
 

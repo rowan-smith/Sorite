@@ -780,3 +780,35 @@ Run configurations now follow U15 in the native workbench. Details and tests are
 - **Status bar (U17).** The run item shows the selected configuration and how many sessions run, and clicking it opens the selector.
 - **Shared components only.** The dialog, setting rows, icon buttons, tree rows and focus ring; no new bespoke control.
 - **Inventory.** 173 working, 18 partial, 25 missing, of 216.
+
+## NF-026: Checkpoint C {#nf-026-checkpoint-c}
+
+The native frontend queue's checkpoint C presents parity with the frozen WebView workbench on the unified shell. The full checkpoint is in the [native frontend ledger](./native-frontend-validation.md#nf-026-checkpoint-c). This section holds the unified-UI parts that the queue's amendment asks for.
+
+### Measurements (U20)
+
+Native, the UI-001 baseline and WebView were measured with the same kit, workloads and session on the virtual machine; the table and its reading are in [the native frontend ledger](native-frontend-validation.md#nf-026-checkpoint-c). In short: native regressions against the baseline grew since checkpoint B (scroll, tabs, opening 50 files, opening a large file, typing p95 and idle CPU) and are listed for investigation before NF-027. These are advisory virtual-machine numbers, not hardware results.
+
+### Inventory status
+
+244 entries: **214 working, 7 partial, 23 missing** (checkpoint B: 216 entries, 169, 19, 28).
+
+- **Corrected here:** `view.localHistory` (reached as `view.toggleHistory`), the shell component `App` (UI-004 and UI-005 done) and `DeclarativeView` (as the WebView: trees drawn, other models unavailable).
+- **Partial:** the Run window's lists and the task editor (drawn with toolkit labels or the egui application's own dialog), and four package commands whose results arrive as notifications until a Dependencies window exists.
+- **Missing:** the native views of Phase 3 026 to 029 (Tests, coverage, Dependencies, package dialogs), which the WebView never had. Every open line names its package or waits for the owner's decision.
+- **Planned features without a subsystem** (Power Save Mode, cache invalidation, indexing state, databases, close project, recent projects in the core) are unchanged.
+
+### Older egui panels (U22 step 9)
+
+Removed or converted since checkpoint B: the references list and find bar (NF-019), the AI and agent views and dialogs (NF-020), the Extensions dialog (EM-005, NF-022), the Development Environment list (NF-023) and the prompt banners (NF-024). Still present: the task editor dialog and the Run window's two lists. No duplicate entry point remains.
+
+### Interim report (U24)
+
+- **Summary of UI changes since checkpoint B.** Version control (NF-019), the AI window (NF-020), the Markdown preview in its own host (NF-021), contributed views, commands and status items (NF-022), the Settings dialog with appearance, icons and the development environment (NF-023), dialogs one at a time with safe defaults and a shared banner (NF-024), the Resources window (Phase 3 030), native run configurations, the Debugger additions and artifact listings.
+- **Features integrated.** 214 of 244 inventory entries.
+- **Incomplete or unavailable.** 7 partial and 23 missing (above); the preview and panels on Windows and macOS.
+- **Architectural changes.** ADR 0084 (preview host, proposed). Shared-crate changes came as NF-R19 to NF-R23, each landed by the core's owner.
+- **Removed or consolidated.** See above.
+- **Test results.** In the [ledger](./native-frontend-validation.md#nf-026-checkpoint-c).
+- **Before and after measurements.** Above.
+- **Remaining defects and follow-up:** the 8 generated text lines; the Run window lists and task editor; popups inside the window; native views for Phase 3 026 to 029; the label atlas memory; UV-1 to UV-6; the pending verification rows.
