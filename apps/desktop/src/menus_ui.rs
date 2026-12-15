@@ -33,6 +33,8 @@ pub(super) enum MenuDialog {
     LanguageStatus(DocumentId),
     /// The welcome page over an open workspace.
     Welcome,
+    /// Pick the coverage result to compare the newest one with.
+    CompareCoverage(Picker),
 }
 
 #[derive(Clone, Copy)]
@@ -113,6 +115,32 @@ impl AxiomApp {
                 None => self.notify(Notice::Info("Open a file first".into())),
             },
             ids::SETTINGS_IMPORT => self.import_settings(),
+            ids::TEST_IMPORT_COVERAGE => {
+                if let Some(file) = rfd::FileDialog::new()
+                    .set_title("Import Coverage Report")
+                    .pick_file()
+                {
+                    match self.ide.import_coverage(&file) {
+                        Ok(_) => self.show_view("tests"),
+                        Err(err) => self.notify(Notice::Error(err)),
+                    }
+                }
+            }
+            ids::TEST_COMPARE_COVERAGE => {
+                let runs = ide_workbench::model::tests_view::comparable_runs(&self.ide);
+                if runs.len() < 2 {
+                    self.notify(Notice::Info(
+                        "Comparing needs two finished coverage results".into(),
+                    ));
+                } else {
+                    self.dialog =
+                        Some(Dialog::Menu(MenuDialog::CompareCoverage(Picker::default())));
+                }
+            }
+            ids::TEST_CLEAR_COVERAGE => {
+                self.tests.comparison = None;
+                return false;
+            }
             ids::NEW_WINDOW => self.start_window(None),
             ids::SHOW_WELCOME => {
                 if self.ide.workspace().is_some() {
@@ -587,6 +615,42 @@ impl AxiomApp {
                     return Some(MenuDialog::Choose(Choice::Language, doc, Picker::default()));
                 }
                 (!close).then_some(MenuDialog::LanguageStatus(doc))
+            }
+            MenuDialog::CompareCoverage(mut picker) => {
+                let runs = ide_workbench::model::tests_view::comparable_runs(&self.ide);
+                let (newest, older) = runs.split_first()?;
+                let shown: Vec<String> = older
+                    .iter()
+                    .map(ide_workbench::model::tests_view::coverage_text)
+                    .collect();
+                let filtered: Vec<usize> = (0..shown.len())
+                    .filter(|&j| {
+                        picker.query.is_empty()
+                            || ide_core::search::fuzzy_score(&picker.query, &shown[j]).is_some()
+                    })
+                    .collect();
+                let list: Vec<String> = filtered.iter().map(|&j| shown[j].clone()).collect();
+                let mut picked = Picked::Nothing;
+                modal.show(ctx, |ui| {
+                    ui.set_width(crate::style::sizes(ui.ctx()).dialog);
+                    ui.strong(format!("Compare {} with…", newest.label));
+                    picked = workflows::picker(ui, &mut picker, "Filter results", &list);
+                });
+                match picked {
+                    Picked::Chosen(i) => {
+                        let before = older[filtered[i]].id;
+                        match self.ide.compare_coverage(before, newest.id) {
+                            Ok(c) => {
+                                self.tests.comparison = Some(c);
+                                self.show_view("tests");
+                            }
+                            Err(err) => self.notify(Notice::Error(err)),
+                        }
+                        None
+                    }
+                    Picked::Cancelled => None,
+                    Picked::Nothing => Some(MenuDialog::CompareCoverage(picker)),
+                }
             }
             MenuDialog::Welcome => {
                 let mut close = false;

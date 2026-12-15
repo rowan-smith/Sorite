@@ -83,6 +83,9 @@ pub struct TestsView {
     /// Newest first, at most [`MAX_RUNS_SHOWN`].
     pub runs: Vec<TestRun>,
     pub coverage: Option<CoverageSummary>,
+    /// The last coverage comparison asked for (Compare Coverage…), until
+    /// coverage is cleared.
+    pub comparison: Option<ide_core::coverage::CoverageComparison>,
     pub continuous: Option<ContinuousStatus>,
     /// Folded suites and projects: (project id, node id; empty for the
     /// project). Pruned to what exists on each read.
@@ -653,6 +656,51 @@ pub fn ratio_text(r: Ratio) -> String {
         Some(p) => format!("{}/{} ({p:.1}%)", r.covered, r.total),
         None => "none".into(),
     }
+}
+
+/// The ready coverage results a comparison can use, newest first.
+pub fn comparable_runs(ide: &Ide) -> Vec<CoverageRun> {
+    let mut runs: Vec<CoverageRun> = ide
+        .coverage_runs()
+        .into_iter()
+        .filter(|r| r.state == CoverageRunState::Ready)
+        .collect();
+    runs.sort_by_key(|r| std::cmp::Reverse(r.id.0));
+    runs
+}
+
+/// A comparison in lines: the totals, then each changed file with the
+/// lines that lost or gained coverage (one-based, the first few).
+pub fn comparison_lines(c: &ide_core::coverage::CoverageComparison) -> Vec<String> {
+    let lines = |v: &[u32]| {
+        let shown: Vec<String> = v.iter().take(8).map(u32::to_string).collect();
+        let more = if v.len() > 8 { ", …" } else { "" };
+        format!("{}{more}", shown.join(", "))
+    };
+    let mut out = vec![format!(
+        "Lines {} to {}",
+        ratio_text(c.totals_before.lines),
+        ratio_text(c.totals_after.lines)
+    )];
+    if c.files.is_empty() {
+        out.push("No file's coverage changed".into());
+    }
+    for f in &c.files {
+        let mut text = format!(
+            "{}: {} to {}",
+            f.path.display(),
+            f.before.map_or("none".into(), |t| ratio_text(t.lines)),
+            f.after.map_or("none".into(), |t| ratio_text(t.lines)),
+        );
+        if !f.newly_uncovered.is_empty() {
+            text.push_str(&format!("; no longer run: {}", lines(&f.newly_uncovered)));
+        }
+        if !f.newly_covered.is_empty() {
+            text.push_str(&format!("; newly run: {}", lines(&f.newly_covered)));
+        }
+        out.push(text);
+    }
+    out
 }
 
 /// A coverage result's state and totals in one line.

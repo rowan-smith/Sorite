@@ -1165,10 +1165,10 @@
   },
   "test.debugAtCursor": {
    "native": "partial",
-   "native_entry": "palette; Tests tool window row (Debug)",
+   "native_entry": "palette, editor context menu, Tests tool window row",
    "place": "Left bar: Tests tool window; editor gutter",
-   "package": "Phase 3 026 / NF checkpoint C",
-   "note": "the row action Debugs the selected test; no editor gutter run marks yet"
+   "package": "Phase 3 026 / NF-027",
+   "note": "the editor context menu runs the test at the caret; no gutter run marks yet (code lenses show where providers offer them)"
   },
   "test.discover": {
    "native": "working",
@@ -1193,10 +1193,10 @@
   },
   "test.runAtCursor": {
    "native": "partial",
-   "native_entry": "palette; Tests tool window row (Run)",
+   "native_entry": "palette, editor context menu, Tests tool window row",
    "place": "Left bar: Tests tool window; editor gutter",
-   "package": "Phase 3 026 / NF checkpoint C",
-   "note": "the row action Runs the selected test; no editor gutter run marks yet"
+   "package": "Phase 3 026 / NF-027",
+   "note": "the editor context menu runs the test at the caret; no gutter run marks yet (code lenses show where providers offer them)"
   },
   "test.runWithCoverage": {
    "native": "working",
@@ -1206,25 +1206,25 @@
    "note": "coverage summary per file in the Tests tool window"
   },
   "test.importCoverage": {
-   "native": "missing",
-   "native_entry": "none",
-   "place": "Left bar: Tests tool window; editor gutter (coverage marks)",
-   "package": "Phase 3 027 (native picker to follow)",
-   "note": "frontend command: the native file pickers for coverage import and compare are not built yet"
-  },
-  "test.compareCoverage": {
-   "native": "missing",
-   "native_entry": "none",
-   "place": "Left bar: Tests tool window; editor gutter (coverage marks)",
-   "package": "Phase 3 027 (native picker to follow)",
-   "note": "frontend command: the native file pickers for coverage import and compare are not built yet"
-  },
-  "test.clearCoverage": {
-   "native": "partial",
+   "native": "working",
    "native_entry": "palette",
    "place": "Left bar: Tests tool window; editor gutter (coverage marks)",
-   "package": "Phase 3 027 / NF checkpoint C",
-   "note": "clears the summary in the Tests tool window; native editor coverage marks are not built yet"
+   "package": "Phase 3 027 / NF-027",
+   "note": "File picker; the Tests tool window shows the result and editors mark its lines"
+  },
+  "test.compareCoverage": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Left bar: Tests tool window; editor gutter (coverage marks)",
+   "package": "Phase 3 027 / NF-027",
+   "note": "Picks an older result to compare with the newest; the Tests tool window lists totals and changed lines"
+  },
+  "test.clearCoverage": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Left bar: Tests tool window; editor gutter (coverage marks)",
+   "package": "Phase 3 027 / NF-027",
+   "note": "Clears the results, the comparison and the editor marks"
   },
   "test.toggleContinuous": {
    "native": "working",
@@ -1262,11 +1262,11 @@
    "note": ""
   },
   "dependencies.goToCounterpart": {
-   "native": "partial",
-   "native_entry": "Dependencies tool window rows open the manifest line; palette",
+   "native": "working",
+   "native_entry": "palette, editor context menu, Dependencies tool window rows",
    "place": "Editor context menu; Dependencies tool window",
-   "package": "Phase 3 028 / NF checkpoint C",
-   "note": "no editor context-menu entry yet"
+   "package": "Phase 3 028 / NF-027",
+   "note": ""
   },
   "packages.search": {
    "native": "working",
@@ -2122,11 +2122,11 @@
    "note": "The selected configuration and how many sessions run; its tooltip says why it cannot run. Click to choose another"
   },
   "sorite.status.tests": {
-   "native": "missing",
-   "place": "Status bar, contextual (continuous testing on)",
-   "package": "Phase 3 027 (native view to follow)",
-   "note": "Phase 3 027 core item; drawn natively with the Tests tool window",
-   "native_entry": "none"
+   "native": "working",
+   "place": "Status bar, while continuous testing runs, waits, is blocked or paused; click to pause or resume",
+   "package": "Phase 3 027 / NF-027",
+   "note": "",
+   "native_entry": "status bar"
   },
   "sorite.status.activity": {
    "native": "working",

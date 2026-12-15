@@ -128,6 +128,7 @@ fn show(ui: &mut egui::Ui, m: &TestsView, labels: &mut Labels, acts: &mut Vec<Ac
     if m.projects.is_empty() {
         ui.add_space(sp.m);
         ui.weak("No project here has a tests provider.");
+        coverage_section(ui, m, acts);
         return;
     }
     let mut filter = m.filter.clone();
@@ -209,6 +210,18 @@ fn show(ui: &mut egui::Ui, m: &TestsView, labels: &mut Labels, acts: &mut Vec<Ac
     }
 
     ui.separator();
+    coverage_section(ui, m, acts);
+    if !m.runs.is_empty() {
+        ui.label(egui::RichText::new("Runs").strong());
+        for r in &m.runs {
+            ui.weak(model::run_text(r, &m.project_label(&r.project)));
+        }
+    }
+}
+
+/// The latest coverage result and the last comparison: shown also when
+/// no project has a tests provider (an imported report).
+fn coverage_section(ui: &mut egui::Ui, m: &TestsView, acts: &mut Vec<Act>) {
     if let Some(cov) = &m.coverage {
         ui.label(egui::RichText::new("Coverage").strong());
         ui.weak(model::coverage_text(&cov.run));
@@ -228,10 +241,10 @@ fn show(ui: &mut egui::Ui, m: &TestsView, labels: &mut Labels, acts: &mut Vec<Ac
                 }
             });
     }
-    if !m.runs.is_empty() {
-        ui.label(egui::RichText::new("Runs").strong());
-        for r in &m.runs {
-            ui.weak(model::run_text(r, &m.project_label(&r.project)));
+    if let Some(c) = &m.comparison {
+        ui.label(egui::RichText::new("Coverage Comparison").strong());
+        for line in model::comparison_lines(c) {
+            ui.weak(line);
         }
     }
 }

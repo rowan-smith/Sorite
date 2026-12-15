@@ -239,6 +239,7 @@ pub fn title(id: &str) -> Option<&'static str> {
         "sorite.status.eol" => "Line Endings",
         "sorite.status.activity" => "Background Activity",
         "sorite.status.ai" => "AI Assistant",
+        "sorite.status.tests" => "Continuous Testing",
         "sorite.status.schema" => "Schema",
         "sorite.status.sync" => "Remote Sync",
         _ => return None,
@@ -469,6 +470,23 @@ fn built_in(ide: &Ide, active: Option<DocumentId>, id: &str) -> Option<Entry> {
         // The shell's notification centre draws the running operations
         // under this id (`notifications::status_entry`).
         "sorite.status.activity" => None,
+        // Continuous testing (Phase 3 027): only while it is running,
+        // waiting, blocked or paused; clicking pauses or resumes it.
+        "sorite.status.tests" => {
+            use ide_core::test_explorer::ContinuousState as S;
+            let status = ide.continuous_tests();
+            let text = match &status.state {
+                S::Off | S::Idle => return None,
+                S::Paused => "Tests: paused",
+                S::Waiting { .. } => "Tests: waiting",
+                S::Running { .. } => "Tests: running",
+                S::Blocked(_) => "Tests: blocked",
+            };
+            let tooltip = super::tests_view::continuous_text(&status).unwrap_or_default();
+            let mut e = entry(id, text, format!("{tooltip}. Click to pause or resume"));
+            e.problem = matches!(status.state, S::Blocked(_));
+            Some(e)
+        }
         "sorite.status.ai" => ide
             .ai_enabled()
             .then(|| entry(id, "AI", "AI assistant: click to open the chat")),
@@ -851,6 +869,35 @@ mod tests {
         assert!(
             e.iter().take(2).all(|e| e.side == Side::Left)
                 && e.iter().skip(2).all(|e| e.side == Side::Right)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_tests_item_shows_only_while_continuous_testing_needs_attention() {
+        use ide_core::settings_catalogue::SettingScope;
+        let (mut ide, dir) = ide("continuous");
+        ide.open_workspace(&dir.join("ws")).unwrap();
+        let tests = |ide: &Ide| {
+            entries(ide, None)
+                .into_iter()
+                .find(|e| e.id == "sorite.status.tests")
+        };
+        assert!(tests(&ide).is_none(), "off");
+        ide.set_setting(
+            "tests.continuous",
+            &SettingScope::Application,
+            serde_json::Value::Bool(true),
+        )
+        .unwrap();
+        assert!(tests(&ide).is_none(), "on and idle: nothing to say");
+        ide.execute_command(ide_core::commands::ids::TEST_PAUSE_CONTINUOUS, None)
+            .unwrap();
+        let e = tests(&ide).expect("paused is shown");
+        assert_eq!(e.text, "Tests: paused");
+        assert_eq!(
+            e.command.as_deref(),
+            Some(ide_core::commands::ids::TEST_PAUSE_CONTINUOUS)
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

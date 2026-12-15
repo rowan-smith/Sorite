@@ -1535,6 +1535,10 @@ impl AxiomApp {
         }
         // The monitor samples only while its window shows.
         self.follow_resources();
+        if fx.kinds.contains("coverage") {
+            // Editors read their coverage marks again.
+            self.editor.coverage_generation += 1;
+        }
         if fx.kinds.contains("tests") || fx.kinds.contains("coverage") {
             self.tests.stale();
             ctx.request_repaint();

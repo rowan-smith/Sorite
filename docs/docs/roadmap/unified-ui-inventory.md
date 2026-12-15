@@ -10,7 +10,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 **Native state:** *working* means the native application reaches it from the model or the core; *partial* means it is reached but drawn by the egui application's own older view or only part of it is there; *missing* means the native application has no entry point yet. Every registered command is also reached from the command palette, which becomes Search Everywhere's actions (UI-005).
 
-Totals: 301 working, 4 partial, 3 missing.
+Totals: 306 working, 2 partial, 0 missing.
 
 ## Commands
 
@@ -200,15 +200,15 @@ Totals: 301 working, 4 partial, 3 missing.
 | Run Task… | `tasks.runTask` | palette, application menu | palette, main menu | working | Toolbar: run configuration selector and Run | UI-005 |
 | Run Test Task | `tasks.test` | palette, application menu | palette, main menu | working | Toolbar: run configuration selector and Run | UI-005 |
 | Cancel Test Runs | `test.cancel` | Tests tool window header; palette | palette, main menu | working | Left bar: Tests tool window; editor gutter | Phase 3 026 / NF checkpoint C |
-| Clear Coverage | `test.clearCoverage` | palette | palette, main menu | partial | Left bar: Tests tool window; editor gutter (coverage marks) | Phase 3 027 / NF checkpoint C |
-| Compare Coverage… | `test.compareCoverage` | none | palette, main menu | missing | Left bar: Tests tool window; editor gutter (coverage marks) | Phase 3 027 (native picker to follow) |
-| Debug Test at Cursor | `test.debugAtCursor` | palette; Tests tool window row (Debug) | palette, main menu, editor menu | partial | Left bar: Tests tool window; editor gutter | Phase 3 026 / NF checkpoint C |
+| Clear Coverage | `test.clearCoverage` | palette | palette, main menu | working | Left bar: Tests tool window; editor gutter (coverage marks) | Phase 3 027 / NF-027 |
+| Compare Coverage… | `test.compareCoverage` | palette | palette, main menu | working | Left bar: Tests tool window; editor gutter (coverage marks) | Phase 3 027 / NF-027 |
+| Debug Test at Cursor | `test.debugAtCursor` | palette, editor context menu, Tests tool window row | palette, main menu, editor menu | partial | Left bar: Tests tool window; editor gutter | Phase 3 026 / NF-027 |
 | Discover Tests | `test.discover` | Tests tool window header; palette | palette, main menu | working | Left bar: Tests tool window; editor gutter | Phase 3 026 / NF checkpoint C |
-| Import Coverage Report… | `test.importCoverage` | none | palette, main menu | missing | Left bar: Tests tool window; editor gutter (coverage marks) | Phase 3 027 (native picker to follow) |
+| Import Coverage Report… | `test.importCoverage` | palette | palette, main menu | working | Left bar: Tests tool window; editor gutter (coverage marks) | Phase 3 027 / NF-027 |
 | Pause or Resume Continuous Testing | `test.pauseContinuous` | palette; state shown in the Tests tool window header | palette, main menu | working | Left bar: Tests tool window; editor gutter (coverage marks) | Phase 3 027 / NF checkpoint C |
 | Rerun Failed Tests | `test.rerunFailed` | Tests tool window header; palette | palette, main menu | working | Left bar: Tests tool window; editor gutter | Phase 3 026 / NF checkpoint C |
 | Run All Tests | `test.runAll` | Tests tool window header; palette | palette, main menu | working | Left bar: Tests tool window; editor gutter | Phase 3 026 / NF checkpoint C |
-| Run Test at Cursor | `test.runAtCursor` | palette; Tests tool window row (Run) | palette, main menu, editor menu | partial | Left bar: Tests tool window; editor gutter | Phase 3 026 / NF checkpoint C |
+| Run Test at Cursor | `test.runAtCursor` | palette, editor context menu, Tests tool window row | palette, main menu, editor menu | partial | Left bar: Tests tool window; editor gutter | Phase 3 026 / NF-027 |
 | Run All Tests with Coverage | `test.runWithCoverage` | Tests tool window row (Run with Coverage); palette | palette, main menu | working | Left bar: Tests tool window; editor gutter (coverage marks) | Phase 3 027 / NF checkpoint C |
 | Toggle Continuous Testing (Experimental) | `test.toggleContinuous` | Tests tool window header (Continuous testing); palette | palette, main menu | working | Left bar: Tests tool window; editor gutter (coverage marks) | Phase 3 027 / NF checkpoint C |
 
@@ -303,7 +303,7 @@ Totals: 301 working, 4 partial, 3 missing.
 | Command | Id | Native today | WebView today | State | Unified place | Package |
 |---|---|---|---|---|---|---|
 | Cancel Dependency Resolution | `dependencies.cancel` | Dependencies tool window header (Cancel); palette | palette, main menu | working | Right dock: Dependencies tool window | Phase 3 028 / NF checkpoint C |
-| Go to Lockfile Entry or Manifest | `dependencies.goToCounterpart` | Dependencies tool window rows open the manifest line; palette | palette, main menu, editor menu | partial | Editor context menu; Dependencies tool window | Phase 3 028 / NF checkpoint C |
+| Go to Lockfile Entry or Manifest | `dependencies.goToCounterpart` | palette, editor context menu, Dependencies tool window rows | palette, main menu, editor menu | working | Editor context menu; Dependencies tool window | Phase 3 028 / NF-027 |
 | Refresh Dependencies | `dependencies.refresh` | Dependencies tool window (project picker); palette | palette, main menu | working | Right dock: Dependencies tool window header | Phase 3 028 / NF checkpoint C |
 | Resolve Dependency Graph | `dependencies.resolve` | Dependencies tool window header (Resolve); palette | palette, main menu | working | Right dock: Dependencies tool window | Phase 3 028 / NF checkpoint C |
 | Add Package… | `packages.add` | Dependencies tool window (Add with version) | palette, main menu | working | Right dock: Dependencies tool window (package dialogs) | Phase 3 029 / NF checkpoint C |
@@ -358,7 +358,7 @@ Totals: 301 working, 4 partial, 3 missing.
 | profile | `sorite.status.profile` | status bar, only when not the generic profile | working | Status bar, contextual | UI-004 | Rowan 02:10Z: shown only when relevant (UI-004) |
 | vcs | `sorite.status.vcs` | toolbar; status bar when shown | working | Toolbar: branch selector (not repeated in the status bar) | UI-005 | Off the status bar by default since the UI-008 polish (the toolbar shows the branch); the bar's menu shows it again |
 | run | `sorite.status.run` | status bar | working | Status bar: the running configuration | Native run configurations | The selected configuration and how many sessions run; its tooltip says why it cannot run. Click to choose another |
-| tests | `sorite.status.tests` | none | missing | Status bar, contextual (continuous testing on) | Phase 3 027 (native view to follow) | Phase 3 027 core item; drawn natively with the Tests tool window |
+| tests | `sorite.status.tests` | status bar | working | Status bar, while continuous testing runs, waits, is blocked or paused; click to pause or resume | Phase 3 027 / NF-027 |  |
 | caret | `sorite.status.caret` | status bar | working | Status bar: cursor position | UI-004 |  |
 | indent | `sorite.status.indent` | status bar | working | Status bar: indentation and EditorConfig, click to change | Phase 3 035 / NF-027 |  |
 | encoding | `sorite.status.encoding` | status bar | working | Status bar: file encoding | Phase 3 035 / NF-027 |  |

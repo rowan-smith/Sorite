@@ -95,6 +95,9 @@ pub struct Host {
     /// Linux primary selection, and the selection last offered to it.
     primary: crate::clipboard::Primary,
     primary_offered: Option<(DocumentId, usize, usize, ide_core::text::Revision)>,
+    /// Bumped by the app when the core's coverage results change: editors
+    /// read their coverage marks again (not every frame).
+    pub coverage_generation: u64,
 }
 
 impl Default for Host {
@@ -119,6 +122,7 @@ impl Host {
             focused_widget: None,
             primary: crate::clipboard::Primary::default(),
             primary_offered: None,
+            coverage_generation: 0,
         }
     }
 
@@ -243,6 +247,9 @@ pub struct ViewState {
     snippet_seen: Option<u64>,
     /// Version control change marks of the document.
     changes: Changes,
+    /// Coverage marks (Phase 3 027): the coverage generation and document
+    /// revision they were read for, and each covered line's state.
+    coverage: Option<(u64, u64, CoverageLines)>,
     /// Language results drawn in the text: semantic colours, inlay hints,
     /// occurrences, code lenses; and the outline.
     semantic: Semantic,
@@ -432,6 +439,10 @@ struct Extras {
     /// added, modified and deleted lines.
     changes: Vec<ChangeMark>,
     change_colors: [Rgba; 3],
+    /// Coverage marks by line (sorted) and the colours of covered,
+    /// partly covered and uncovered lines.
+    coverage: CoverageLines,
+    coverage_colors: [Rgba; 3],
     /// Core decorations by block of lines, for this frame only.
     blocks: RefCell<HashMap<usize, Rc<Vec<Decoration>>>>,
     /// The decorations of a line in its byte offsets, sorted by start, for
@@ -442,6 +453,13 @@ struct Extras {
     /// role's fallback).
     roles: RefCell<HashMap<RoleRef, Rgba>>,
 }
+
+/// Coverage marks of a document: line and state, sorted by line.
+type CoverageLines = Rc<Vec<(usize, ide_core::coverage::LineState)>>;
+
+/// The gutter column of coverage marks, after the fold markers; reserved
+/// only while the document has coverage.
+const COVERAGE_COLUMN: u8 = FOLD_COLUMN + 1;
 
 /// Byte range in a line, the decoration's kind.
 type LineDecos = Vec<(Range<usize>, DecorationKind)>;
@@ -458,6 +476,8 @@ impl Extras {
             brackets: Rc::default(),
             changes: Vec::new(),
             change_colors: [[0; 4]; 3],
+            coverage: Rc::default(),
+            coverage_colors: [[0; 4]; 3],
             blocks: RefCell::default(),
             lines: RefCell::default(),
             roles: RefCell::default(),
@@ -930,6 +950,21 @@ impl Source for AppSource<'_> {
                 column: ide_editor_view::EDGE_COLUMN,
             });
         }
+        // Coverage: a glyph per line that ran or did not (shape, not only
+        // colour: `+` covered, `~` partly, `-` not run).
+        if let Ok(i) = e.coverage.binary_search_by_key(&line, |(l, _)| *l) {
+            use ide_core::coverage::LineState;
+            let (glyph, color) = match e.coverage[i].1 {
+                LineState::Covered => ('+', e.coverage_colors[0]),
+                LineState::Partial => ('~', e.coverage_colors[1]),
+                LineState::Uncovered => ('-', e.coverage_colors[2]),
+            };
+            out.gutter.push(Mark {
+                shape: MarkShape::Glyph(glyph),
+                color,
+                column: COVERAGE_COLUMN,
+            });
+        }
         // Fold markers: open blocks that can fold, and folded ones.
         let folded = self.folding.is_folded(line);
         if folded || self.folding.can_fold(&self.core, line, self.tab) {
@@ -940,6 +975,34 @@ impl Source for AppSource<'_> {
             });
         }
     }
+}
+
+/// The coverage marks of `id`, read again only when the core's coverage
+/// results (`generation`) or the document changed.
+fn coverage_lines(
+    ide: &Ide,
+    id: DocumentId,
+    state: &mut ViewState,
+    generation: u64,
+) -> CoverageLines {
+    let revision = ide.document(id).map_or(0, |d| d.revision().0);
+    if let Some((g, r, lines)) = &state.coverage
+        && *g == generation
+        && *r == revision
+    {
+        return lines.clone();
+    }
+    let lines: CoverageLines = Rc::new(
+        ide.coverage_marks(id)
+            .map(|m| {
+                let mut v: Vec<_> = m.lines.iter().map(|l| (l.line as usize, l.state)).collect();
+                v.sort_by_key(|(l, _)| *l);
+                v
+            })
+            .unwrap_or_default(),
+    );
+    state.coverage = Some((generation, revision, lines.clone()));
+    lines
 }
 
 /// Show the editor of document `id` in `ui`, in `pane` (0, or 1 for the
@@ -980,12 +1043,18 @@ pub fn show(
         .filter(|(r, _)| Some(*r) == revision)
         .map(|(_, m)| m.clone());
     extras.changes = state.changes.marks().to_vec();
+    extras.coverage = coverage_lines(ide, id, state, host.coverage_generation);
     extras.change_colors = [
         crate::style::tokens(&ctx)
             .palette
             .tone(ide_core::languages::IconTone::Green)
             .0,
         rgba(extras.theme.info),
+        rgba(extras.theme.error),
+    ];
+    extras.coverage_colors = [
+        extras.change_colors[0],
+        rgba(extras.theme.warning),
         rgba(extras.theme.error),
     ];
     {
@@ -1052,7 +1121,8 @@ pub fn show(
 
     let mut view = std::mem::take(&mut state.panes[pane].view);
     view.set_size(size.x, size.y);
-    view.set_mark_columns(FOLD_COLUMN + 1);
+    let coverage_column = u8::from(!extras.coverage.is_empty());
+    view.set_mark_columns(FOLD_COLUMN + 1 + coverage_column);
     view.set_sticky(host.sticky);
     if main {
         let now = Instant::now();

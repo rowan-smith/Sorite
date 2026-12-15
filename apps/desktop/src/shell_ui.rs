@@ -254,7 +254,8 @@ impl AxiomApp {
         match name {
             "ai" | "localHistory" => true,
             // Offered where a project has a tests provider (Phase 3 026).
-            "tests" => !self.ide.test_projects().is_empty(),
+            // Also for an imported coverage report alone.
+            "tests" => !self.ide.test_projects().is_empty() || !self.ide.coverage_runs().is_empty(),
             // Where a project has a dependencies provider (Phase 3 028).
             "dependencies" => !self.ide.dependency_projects().is_empty(),
             _ => false,

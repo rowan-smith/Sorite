@@ -232,3 +232,76 @@ fn explorer_and_recent_menus_run_on_their_entry() {
     let recent = h.state().ide.recent_projects();
     assert_eq!(recent[0].entry.label.as_deref(), Some("Main work"));
 }
+
+/// Coverage (Phase 3 027): an imported report marks the editor's lines by
+/// shape; Compare Coverage… picks the older result and the Tests tool
+/// window lists what changed; Clear Coverage takes the marks away.
+#[test]
+fn coverage_marks_import_compare_and_clear() {
+    let ws = Workspace::new().file("src/lib.rs", "fn a() {}\nfn b() {}\nfn c() {}\n");
+    let file = ws.path("src/lib.rs");
+    let report = |name: &str, hits: [u32; 3]| {
+        let path = ws.path(name);
+        let body = format!(
+            "SF:{}\nDA:1,{}\nDA:2,{}\nDA:3,{}\nend_of_record\n",
+            file.display(),
+            hits[0],
+            hits[1],
+            hits[2]
+        );
+        std::fs::write(&path, body).unwrap();
+        path
+    };
+    let first = report("first.info", [1, 0, 0]);
+    let second = report("second.info", [1, 1, 0]);
+    let mut h = ws.open_file("src/lib.rs");
+    let ready = |h: &mut egui_kittest::Harness<'static, super::super::AxiomApp>, n: usize| {
+        wait_until(h, "coverage to be read", |app| {
+            app.ide
+                .coverage_runs()
+                .iter()
+                .filter(|r| r.state == ide_core::coverage::CoverageRunState::Ready)
+                .count()
+                == n
+        });
+        frames(h, 3);
+    };
+    h.state_mut().ide.import_coverage(&first).unwrap();
+    ready(&mut h, 1);
+    let scene = super::kit::editor_scene(&h);
+    // A glyph in the coverage column (3) of each reported line, in two
+    // colours (run, not run).
+    let marks: Vec<&str> = scene
+        .lines()
+        .filter(|l| l.starts_with("glyphs row"))
+        .filter_map(|l| l.split(" #").find(|p| p.ends_with("cols 3..4")))
+        .collect();
+    assert_eq!(marks.len(), 3, "{scene}");
+    assert!(marks[0] != marks[1] && marks[1] == marks[2], "{marks:?}");
+
+    h.state_mut().ide.import_coverage(&second).unwrap();
+    ready(&mut h, 2);
+    run(&mut h, ids::TEST_COMPARE_COVERAGE);
+    assert!(matches!(h.state().dialog, Some(Dialog::Menu(_))));
+    assert_every_control_named(h.root().accesskit_node());
+    h.key_press(egui::Key::Enter);
+    frames(&mut h, 4);
+    let lines = ide_workbench::model::tests_view::comparison_lines(
+        h.state().tests.comparison.as_ref().expect("a comparison"),
+    );
+    assert!(
+        lines[0].contains("1/3") && lines[0].contains("2/3"),
+        "{lines:?}"
+    );
+    assert!(
+        lines.iter().any(|l| l.contains("newly run: 2")),
+        "{lines:?}"
+    );
+    h.get_by_label("Coverage Comparison");
+
+    run(&mut h, ids::TEST_CLEAR_COVERAGE);
+    frames(&mut h, 3);
+    assert!(h.state().tests.comparison.is_none());
+    let scene = super::kit::editor_scene(&h);
+    assert!(!scene.contains("cols 3..4"), "the column is gone: {scene}");
+}
