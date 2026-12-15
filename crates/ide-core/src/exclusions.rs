@@ -17,7 +17,9 @@
 //!   still hides them, as before.
 //!
 //! AI privacy is a separate decision (`[ai]` exclusions and sharing
-//! permissions) and is not made here. None of this is a security boundary:
+//! permissions) made in the AI host; since Phase 3 036 it also asks this
+//! service, so an ignored file is not shared unless `[ai]
+//! include_ignored` names it. None of this is a security boundary:
 //! an ignored file can still be opened by the user, and trust decisions do
 //! not look at ignore rules.
 
