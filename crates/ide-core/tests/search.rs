@@ -307,6 +307,18 @@ fn quick_open_and_go_to_line() {
             .any(|p| p.starts_with(f.root.join("node_modules")))
     );
 
+    // A path typed with '/' finds a nested file on every platform (the
+    // platform separator is not part of the scored text); on Windows a
+    // typed '\\' counts as '/'.
+    let nested = f.root.join("src").join("nested").join("b.rs");
+    assert_eq!(ide.quick_open("src/nested/b.rs", 10).first(), Some(&nested));
+    if cfg!(windows) {
+        assert_eq!(
+            ide.quick_open("src\\nested\\b.rs", 10).first(),
+            Some(&nested)
+        );
+    }
+
     let a = ide.open_file(&f.root.join("src/a.rs")).unwrap();
     ide.go_to_line(a, 2, Some(5));
     let doc = ide.document(a).unwrap();
