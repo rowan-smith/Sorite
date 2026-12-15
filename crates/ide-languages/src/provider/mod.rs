@@ -14,7 +14,10 @@ use std::sync::Arc;
 
 use crate::language::LanguageId;
 
-pub use bundled::{bundled_artifact_providers, bundled_listing_providers, bundled_providers};
+pub use bundled::{
+    bundled_artifact_providers, bundled_listing_providers, bundled_providers,
+    bundled_template_providers,
+};
 /// The provider contract itself lives in `ide-language-api` (ADR 0042);
 /// it is re-exported here unchanged.
 pub use ide_language_api::provider::*;

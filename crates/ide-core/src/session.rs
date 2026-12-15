@@ -115,6 +115,8 @@ pub mod http_client;
 
 #[path = "documentation.rs"]
 pub mod documentation;
+#[path = "project_templates.rs"]
+pub mod project_templates;
 #[path = "recent_projects.rs"]
 pub mod recent_projects;
 
@@ -575,6 +577,7 @@ pub struct Ide {
     pub(crate) http: http_client::HttpClientState,
     pub(crate) documentation: documentation::DocumentationState,
     pub(crate) recent: recent_projects::RecentProjectsState,
+    pub(crate) scaffolds: project_templates::ProjectTemplatesState,
     pub(crate) breakpoints: crate::breakpoints::BreakpointStore,
     pub(crate) appearance: crate::appearance::Appearance,
     pub(crate) artifacts: crate::artifacts::ArtifactState,
@@ -819,6 +822,7 @@ impl Ide {
             http: http_client::HttpClientState::new(),
             documentation: documentation::DocumentationState::new(),
             recent: recent_projects::RecentProjectsState::new(&paths),
+            scaffolds: project_templates::ProjectTemplatesState::new(),
             breakpoints: crate::breakpoints::BreakpointStore::new(&paths),
             appearance: crate::appearance::Appearance::new(
                 settings.appearance.clone(),
@@ -4541,6 +4545,7 @@ pub(crate) struct Parts<'a> {
     pub(crate) http: &'a mut http_client::HttpClientState,
     pub(crate) documentation: &'a mut documentation::DocumentationState,
     pub(crate) recent: &'a mut recent_projects::RecentProjectsState,
+    pub(crate) scaffolds: &'a mut project_templates::ProjectTemplatesState,
 }
 
 impl Ide {
@@ -4577,6 +4582,7 @@ impl Ide {
             http: &mut self.http,
             documentation: &mut self.documentation,
             recent: &mut self.recent,
+            scaffolds: &mut self.scaffolds,
         }
     }
 
@@ -4608,8 +4614,9 @@ impl Ide {
             http,
             documentation,
             recent,
+            scaffolds,
         } = self.parts(now);
-        let all: [&mut dyn Subsystem; 19] = [
+        let all: [&mut dyn Subsystem; 20] = [
             tasks,
             terminals,
             vcs,
@@ -4629,6 +4636,7 @@ impl Ide {
             http,
             documentation,
             recent,
+            scaffolds,
         ];
         for subsystem in all {
             step(subsystem, &mut cx);

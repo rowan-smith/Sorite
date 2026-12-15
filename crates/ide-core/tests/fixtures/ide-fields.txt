@@ -93,6 +93,8 @@ http
 documentation
 # Subsystem: recent projects shared by every window (035)
 recent
+# Subsystem: project template providers for new projects (035)
+scaffolds
 # Subsystem: appearance selection, built-in icon packs, overrides, the key
 # interner and classification rules (NF-R13, ADR 0065).
 appearance

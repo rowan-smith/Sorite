@@ -120,3 +120,49 @@ impl LanguageProvider for MarkerOnly {
         self.markers
     }
 }
+
+/// The generic template (`sorite.templates/basic`): an empty project
+/// with a README, for any language.
+static BASIC_TEMPLATES: ide_language_api::project_templates::StaticTemplates =
+    ide_language_api::project_templates::StaticTemplates {
+        id: "basic",
+        label: "General",
+        templates: &[ide_language_api::project_templates::StaticTemplate {
+            id: "empty",
+            name: "Empty project",
+            description: "A folder with a README.",
+            languages: &[],
+            files: &[("README.md", "# {{name}}\n")],
+            open: Some("README.md"),
+        }],
+    };
+
+/// The project template providers compiled into this build (Phase 3 035):
+/// the generic one and each enabled ecosystem crate's.
+pub fn bundled_template_providers() -> Vec<ide_language_api::project_templates::Registration> {
+    use ide_language_api::project_templates::{BUILT_IN_EXTENSION, Registration};
+    #[cfg_attr(
+        not(any(feature = "rust", feature = "python", feature = "javascript")),
+        allow(unused_mut)
+    )]
+    let mut out = vec![Registration::built_in(
+        BUILT_IN_EXTENSION,
+        Arc::new(&BASIC_TEMPLATES),
+    )];
+    #[cfg(feature = "rust")]
+    out.push(Registration::built_in(
+        "sorite.rust",
+        Arc::new(&ide_lang_rust::templates::TEMPLATES),
+    ));
+    #[cfg(feature = "python")]
+    out.push(Registration::built_in(
+        "sorite.python",
+        Arc::new(&ide_lang_python::templates::TEMPLATES),
+    ));
+    #[cfg(feature = "javascript")]
+    out.push(Registration::built_in(
+        "sorite.javascript",
+        Arc::new(&ide_lang_javascript::templates::TEMPLATES),
+    ));
+    out
+}

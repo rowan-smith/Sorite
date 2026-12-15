@@ -30,6 +30,10 @@ linefiles.rs text
 # preview a package manager's change; the project changes through a reviewed
 # proposal.
 package_ops.rs disk
+# project_templates.rs writes a new project's files, checked, into a new
+# folder the person named (035); it never writes into an existing folder
+# and is not an agent or extension operation.
+project_templates.rs disk
 proposals.rs disk
 # recent_projects.rs keeps the recent projects list (035) in
 # <config>/recent-projects.toml with its lock file, and renames a damaged
