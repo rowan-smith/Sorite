@@ -110,6 +110,13 @@ fn the_status_bar_items_open_pickers_that_write_through_the_core() {
     let ws = Workspace::new().file("src/main.rs", "fn main() {\n    x();\n}\n");
     let mut h = ws.open_file("src/main.rs");
     let doc = h.state().active().unwrap();
+    // Escape closes a picker.
+    h.get_by_label("LF").click();
+    frames(&mut h, 3);
+    assert!(matches!(h.state().dialog, Some(Dialog::Menu(_))));
+    h.key_press(egui::Key::Escape);
+    frames(&mut h, 3);
+    assert!(h.state().dialog.is_none(), "Escape closes the picker");
     // Line endings: the item runs the core's command; the picker sets CRLF.
     h.get_by_label("LF").click();
     frames(&mut h, 3);

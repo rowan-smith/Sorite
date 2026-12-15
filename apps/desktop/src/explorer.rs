@@ -208,7 +208,7 @@ fn row_menu(
             ui.close();
         }
     }
-    if row.kind == Kind::File && ui.button("Inspect Artifact").clicked() {
+    if row.kind == Kind::File && !row.folder && ui.button("Inspect Artifact").clicked() {
         actions.push(ExplorerAction::Inspect(row.key.clone()));
         ui.close();
     }

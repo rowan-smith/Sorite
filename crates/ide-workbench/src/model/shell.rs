@@ -43,9 +43,8 @@ pub const SHELL_COMMANDS: &[(&str, &str, &str, &[CommandContext])] = {
             "File",
             &[Editor],
         ),
-        ("edit.cut", "Cut", "Edit", &[Editor]),
-        ("edit.copy", "Copy", "Edit", &[Editor]),
-        ("edit.paste", "Paste", "Edit", &[Editor]),
+        // Cut, Copy and Paste are the core's since Phase 3 035 (it lists
+        // them in the editor's menu); the shell carries them out.
         ("editor.copyLineUp", "Copy Line Up", "Edit", &[Editor]),
         ("editor.duplicateLine", "Duplicate Line", "Edit", &[Editor]),
         ("editor.deleteLine", "Delete Line", "Edit", &[Editor]),
@@ -297,9 +296,6 @@ pub fn line_command(id: &str) -> Option<ide_editor_view::LineOp> {
 pub const EDITOR_CONTEXT: &[&str] = &[
     "editor.codeLensActions",
     "editor.surroundWith",
-    "edit.cut",
-    "edit.copy",
-    "edit.paste",
     "vcs.annotate",
     "vcs.fileHistory",
     "vcs.revertChange",
