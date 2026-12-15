@@ -2642,7 +2642,7 @@ Local results (Linux VM): `cargo test -p ide-profiling` 11 passed; `-p ide-core 
 | Sensitive capture sharing denied | unchanged from 031: captures stay in owner-only folders, export never replaces a file (`an_export_is_a_copy_the_person_asked_for_and_never_replaces_a_file`) |
 | Formats | `ide-profiling` `captures` (13 tests, including Flight Recorder samples with lines and truncation, and every speedscope thread) |
 
-Local runs (Linux VM): `profiling_real` 6 of 6 passed twice (Node 22, OpenJDK 25.0.5.1, .NET SDK 10.0.115 with dotnet-trace 10.0.750501); `profiling` 10 of 10; `ide-profiling` 13 of 13; Java and .NET extension unit tests passed; workspace clippy with `-D warnings` clean. CI results are recorded below once the run finishes.
+Local runs (Linux VM): `profiling_real` 6 of 6 passed twice (Node 22, OpenJDK 25.0.5.1, .NET SDK 10.0.115 with dotnet-trace 10.0.750501); `profiling` 10 of 10; `ide-profiling` 13 of 13; Java and .NET extension unit tests passed; workspace clippy with `-D warnings` clean. CI: [032 to 035](#032-035-ci).
 
 **Unified UI.** No new view. Java and .NET profiles appear in the same Profiler view, flame-graph tabs and source navigation that the native workbench built for 031; the profiler's name and the located frames come from the core.
 
@@ -2687,7 +2687,7 @@ Local runs (Linux VM): `profiling_real` 6 of 6 passed twice (Node 22, OpenJDK 25
 | Cancellation and cleanup | `a_cancelled_py_spy_profile_leaves_nothing`, `a_cancelled_perf_recording_leaves_nothing` (run ends, private folder deleted); the hot-function slices delete their profiles and check the folder is gone |
 | Formats | `ide-profiling` `captures` 14 tests, including `perf_script_samples_read_with_sources_inlining_and_rust_names`; perf reader unit test (offsets, symbol versions, Rust v0 and legacy names) |
 
-Local runs (Linux VM, `perf_event_paranoid` 2): `profiling_real` 12 of 12 passed (Node 22.23, TypeScript, OpenJDK 25, .NET 10 with dotnet-trace, py-spy 0.4.1, perf 6.8 on a 6.18 kernel, CMake with GCC); unit tests of the six language crates and `ide-profiling` passed; workspace clippy with `-D warnings` clean. CI results are recorded once the run finishes.
+Local runs (Linux VM, `perf_event_paranoid` 2): `profiling_real` 12 of 12 passed (Node 22.23, TypeScript, OpenJDK 25, .NET 10 with dotnet-trace, py-spy 0.4.1, perf 6.8 on a 6.18 kernel, CMake with GCC); unit tests of the six language crates and `ide-profiling` passed; workspace clippy with `-D warnings` clean. CI: [032 to 035](#032-035-ci).
 
 ### P2 capabilities, assessed
 
@@ -2735,7 +2735,7 @@ Local runs (Linux VM, `perf_event_paranoid` 2): `profiling_real` 12 of 12 passed
 | Unsafe active content refused | only preview elements and `data-*`/`title`/`class`/`id` attributes in rendered pages; `javascript:`, `data:`, `file:` and folder-leaving links refused; HTTP and non-https fetches refused; fetched HTML reduced to text without scripts, styles, frames or SVG (unit test) |
 | Registries | presentation, commands and access-class fixtures; `ide-fields` allow-list |
 
-Local runs (Linux VM): `ide-http` 14 tests, the new core tests and the registry suites passed; workspace clippy with `-D warnings` clean. CI results are recorded once the run finishes.
+Local runs (Linux VM): `ide-http` 14 tests, the new core tests and the registry suites passed; workspace clippy with `-D warnings` clean. CI: [032 to 035](#032-035-ci).
 
 **Unified UI.** The core gives the native workbench the request list of an `.http` document (for "Send" lenses at each request line), environments, previews, history, response views, documentation pages and link targets, eight commands, two view ids and two refresh signals. Requests are documents in the editor with the response beside or below; the `http` tool window lists history and environments; the documentation viewer is a right tool window or preview tab. These are built natively by the native frontend thread; the WebView workbench is not extended.
 
@@ -2779,7 +2779,26 @@ Local runs (Linux VM): `ide-http` 14 tests, the new core tests and the registry 
 
 **026 fix (stream order).** Extended CI 49532867590 failed `tests_real::rust_tests_through_cargo` (the library's results stayed unknown). Reproduced locally in about 4 runs in 10, also as a listing that missed the library's tests. Cause: Cargo names each test binary on stderr (`Running unittests src/lib.rs (…)`) before its results on stdout, and two pipes read on two threads arrive in either order. Fix: contract 3.11 `OutputParser::merged_output`; the host then gives the tool one pipe for both streams (`ide_process::ErrorMode::Merged`, `ProcessHandle::take_merged`) and the Cargo test parser asks for it. After the fix: 0 failures in 30 runs; `ide-process` `merged_output_keeps_the_order_the_child_wrote` (200 alternating lines in order; a merged stream without piped stdout is refused); all `tests_real` and `coverage_real` slices pass locally.
 
-Local runs (Linux VM): every new test passes; `ide-core` commands, access, presentation, proposals, subsystems, vcs, vcs_ops, settings, foundations, contracts and extensions suites pass; `ide-extensions` and `ide-language-api` pass; clippy with `-D warnings` clean. Before 035, the full local run of `ide-core` (83 targets), `ide-http` and `ide-process` passed 727 tests with 0 failures (101 ignored are opt-in real-toolchain tests). CI results are recorded once the run finishes.
+Local runs (Linux VM): every new test passes; `ide-core` commands, access, presentation, proposals, subsystems, vcs, vcs_ops, settings, foundations, contracts and extensions suites pass; `ide-extensions` and `ide-language-api` pass; clippy with `-D warnings` clean. Before 035, the full local run of `ide-core` (83 targets), `ide-http` and `ide-process` passed 727 tests with 0 failures (101 ignored are opt-in real-toolchain tests). On the 035 head (`90356c8`) the same full local run passed 744 tests in 86 targets with 0 failures.
+
+### Owner decision (2026-12-15) {#035-decision}
+
+Approved with amendments; continue to 036. ADR 0088's addenda (contracts 3.9 and 3.10) accepted; ADR 0089 accepted, with reviews of encoded secret variants and aggregate history memory before final acceptance; ADR 0090 accepted with amendments (tool-based templates approved with consent, preview, supervision and no network; an active recent-projects writer never loses its lock; layout last-writer-wins recorded as a limitation; native screens coordinated with the native frontend thread). Linux `perf` CI becomes capability-aware: a probe records a minimal software event; when the kernel refuses, the real slices report the environment as unavailable with the exact reason, every other profiling test stays mandatory, and a capable Linux runner must pass them before final acceptance. E-06 stays approved in principle until the final independent soundness review is recorded; it is not enabled in product builds. Core APIs do not make the native UI requirements complete. The amendment work is recorded in [035 amendments](#035-amendments).
+
+### 035 amendments {#035-amendments}
+
+In progress.
+
+### CI for 032 to 035 {#032-035-ci}
+
+Extended runs on this branch from 032 on. Earlier runs on `c53f180`, `706647b` and `133b892` were superseded (cancelled by the next dispatch) after their failures had been read and fixed: the WebView lockfiles and Windows path tests (`c53f180`), and the Windows HTTP cancel (`acec968`).
+
+| Run | Commit | Result |
+|---|---|---|
+| [49532867590](https://github.com/rowan-smith/sorite/actions/runs/49532867590) | `ccafb87` | Rust on Linux, macOS and Windows, the three WebView candidates, documentation, .NET 10 and 11, unsafe boundary and licences passed. Real toolchains failed: Maven Central answered 429 (Java, Maven, Gradle, JaCoCo, and the java-debug and Vineflower downloads); perf could not open any events; and `tests_real::rust_tests_through_cargo` failed (the stream-order bug fixed in `a3ba1ca`, above). |
+| [49547401376](https://github.com/rowan-smith/sorite/actions/runs/49547401376) | `3898084` | Rust on Linux, macOS and Windows, WebView Linux and Windows, documentation, .NET 10 and 11, unsafe boundary and licences passed. Real toolchains: everything passed (every Java, Maven, Gradle, package, dependency, coverage, test, debugger and profiling slice, including Java and .NET profiling and py-spy) except the two perf slices. The macOS WebView job got no runner (GitHub macOS capacity) and was re-run: passed. |
+
+**perf on the hosted runner.** On the runner's kernel (`7.0.0-1018-aws`, perf 7.0.14, `perf_event_paranoid` set to 2) perf exits with "Failure to open any events for recording", even for the `cpu-clock` software event. The two perf slices pass locally (perf 6.8, paranoid 2). Sorite reports this case as a failed capture with perf's own reason. The CI check is left as it is; whether to keep, move or mark these slices is an owner decision.
 
 **Unified UI.** The welcome page is the empty-workspace state of the editor workspace (with the mark and "Intelligence by design"); recent projects appear in the application menu and the project selector; context menus use the shared context-menu component and `Ide::context_menu`; status items use the presentation registry. The native frontend builds these; the WebView workbench is not extended (it skips the recent-projects menu location).
 

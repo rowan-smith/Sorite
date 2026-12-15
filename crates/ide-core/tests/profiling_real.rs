@@ -648,6 +648,15 @@ fn a_typescript_file_is_profiled_without_compiling_and_opens_at_its_line() {
 
 // ---- Linux perf for Rust and C (033) ---------------------------------------------
 
+/// Linux `perf` is installed and the kernel allows unprivileged sampling
+/// (`kernel.perf_event_paranoid` at most 2); missing either fails under
+/// `PROFILING_REAL_REQUIRED`. Then a capability probe records a minimal
+/// software event (`cpu-clock`): some kernels (hosted runners among them)
+/// refuse every perf event even so. That environment is reported as
+/// unavailable with perf's own reason, on stderr and appended to the file
+/// named by `SORITE_UNAVAILABLE_REPORT`, and the slice stops; with
+/// `PERF_CAPABLE_REQUIRED` (a runner known to be capable) it fails instead.
+/// When the probe records, the slice must pass.
 fn have_perf() -> bool {
     let permitted = std::fs::read_to_string("/proc/sys/kernel/perf_event_paranoid")
         .ok()
@@ -665,8 +674,55 @@ fn have_perf() -> bool {
             "`perf` with kernel.perf_event_paranoid <= 2 is needed here"
         );
         eprintln!("`perf` not usable here; skipped");
+        return false;
     }
-    ok
+    match perf_probe() {
+        Ok(()) => true,
+        Err(reason) => {
+            assert!(
+                std::env::var_os("PERF_CAPABLE_REQUIRED").is_none(),
+                "this runner must be able to record perf events: {reason}"
+            );
+            let line = format!("perf: environment unavailable: {reason}");
+            eprintln!("{line}");
+            if let Some(report) = std::env::var_os("SORITE_UNAVAILABLE_REPORT") {
+                use std::io::Write;
+                let mut file = fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(report)
+                    .expect("the unavailable report can be written");
+                writeln!(file, "{line}").expect("the unavailable report can be written");
+            }
+            false
+        }
+    }
+}
+
+/// Record the smallest software event Sorite's plan uses: `Err` with
+/// perf's last line when the kernel refuses.
+fn perf_probe() -> Result<(), String> {
+    let dir = tempfile::tempdir().expect("a temporary folder");
+    let data = dir.path().join("probe.data");
+    let out = std::process::Command::new("perf")
+        .args(["record", "--quiet", "--event", "cpu-clock", "--output"])
+        .arg(&data)
+        .args(["--", "sleep", "0.05"])
+        .output()
+        .map_err(|e| format!("perf could not start: {e}"))?;
+    if out.status.success() && fs::metadata(&data).is_ok_and(|m| m.len() > 0) {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let reason = stderr
+        .lines()
+        .map(str::trim)
+        .rfind(|l| !l.is_empty())
+        .unwrap_or("no output");
+    Err(format!(
+        "`perf record --event cpu-clock` failed ({}): {reason}",
+        out.status
+    ))
 }
 
 const HOT_CARGO: &str =

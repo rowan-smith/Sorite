@@ -1,6 +1,6 @@
 # 0090: Recent projects shared by windows, file-only project templates, and context menus from the command registry
 
-- Status: Proposed (2026-12-15), Phase 3 035
+- Status: Accepted with amendments (2026-12-15, by the owner), Phase 3 035
 - Date: 2026-12-15
 - Builds on [0051](./0051-contribution-registries.md) (registries), [0052](./0052-core-invalidation-events.md) (invalidations), [0053](./0053-caller-identity-and-access-classes.md) (access classes), [0054](./0054-subsystem-ownership.md) (subsystems); design: [Welcome, projects and context menus](../architecture/welcome-and-projects.md)
 
@@ -20,12 +20,18 @@ Phase 3 035 asks for a welcome page that starts no services, recent projects (ca
 ## Consequences
 
 - Recent projects work across windows without a coordinating process; the cost is one small file read and write per change.
-- Tool-based templates (`cargo new`, `dotnet new`) need a later decision, since they would run code.
 - The WebView frontend gets none of the new menus or screens; it skips the new menu location.
-- Window layout state in `workbench.toml` still has last-writer-wins semantics.
+- Window layout state in `workbench.toml` still has last-writer-wins semantics (an outstanding limitation).
+- A core API is not a finished feature: the welcome page, project selector, context menus and status bar actions are complete only when the native frontend ships them.
+
+## Owner decision (2026-12-15): amendments
+
+1. **Tool-based templates are approved** (`cargo new`, `dotnet new` and other ecosystem-native generators), alongside file-only templates, in the same registry. They need explicit execution consent with a preview of the command, working folder and destination; registered providers and structured arguments; the existing task supervision; no implicit downloads, installations, dependency restoration or network access; staged creation where supported, never overwriting an existing project; bounded output, cancellation and clean-up; and no automatic trust or language-service activation that bypasses the trust policy. Ecosystem-native templates are preferred where they make more accurate projects than static scaffolds.
+2. **Recent projects stay conflict-safe across windows**, and an active writer must never lose its lock to another window's stale-lock recovery.
+3. Remaining last-writer-wins layout persistence is recorded as a limitation.
+4. The welcome page, project selector, context menus, HTTP client and documentation views are coordinated with the native frontend thread.
 
 ## Alternatives considered
 
 - **Keep recent folders in `workbench.toml`.** Rejected: that file holds layouts that change often, and a lock around it would serialise unrelated writes.
-- **Run template tools in a task with consent.** Deferred: it is execution, and needs the task consent flow and its own review.
 - **Require trust of the picked folder for a clone.** Rejected: trust is about a folder's own code, and the clone target does not exist yet; asking would train people to trust arbitrary parent folders.

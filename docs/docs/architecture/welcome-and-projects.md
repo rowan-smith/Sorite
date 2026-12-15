@@ -28,7 +28,7 @@ sequenceDiagram
     A->>F: reload: alpha and beta
 ```
 
-Each change takes a short lock, re-reads the file, applies itself and writes atomically, so two windows merge rather than overwrite each other. A lock left by a crashed window is taken over after 10 seconds. The file carries a version: the old `recent` list of `workbench.toml` is imported once; a file from a newer Sorite is shown but never rewritten; a damaged file is renamed to `recent-projects.toml.damaged` and the list starts again, with a notice.
+Each change takes a short lock, re-reads the file, applies itself and writes atomically, so two windows merge rather than overwrite each other. The lock file holds its holder's token. A lock left by a crashed window is taken over after 10 seconds: it is moved aside under a name only the taker uses and checked there, and a fresh lock moved by mistake is put back with a hard link, which never replaces a file. A holder checks its token again just before writing and releases only its own lock, so a window paused past 10 seconds writes nothing and the window that took over keeps its change. Window layouts in `workbench.toml` are still last-writer-wins (a known limitation). The file carries a version: the old `recent` list of `workbench.toml` is imported once; a file from a newer Sorite is shown but never rewritten; a damaged file is renamed to `recent-projects.toml.damaged` and the list starts again, with a notice.
 
 ## What opens at startup
 
