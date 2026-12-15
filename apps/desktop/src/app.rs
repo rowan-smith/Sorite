@@ -30,7 +30,7 @@ use ide_workbench::model::shell::{Shell, TabKey};
 use ide_workbench::model::views::{self, Dock};
 
 /// Files opened from one drop on the window.
-const MAX_DROPPED_FILES: usize = 32;
+pub(crate) const MAX_DROPPED_FILES: usize = 32;
 
 enum ConflictAction {
     Overwrite(ExternalVersion),

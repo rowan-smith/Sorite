@@ -142,7 +142,10 @@ mod tests {
         let out = for_terminal(nested);
         assert!(!out.contains(PASTE_END));
         assert_eq!(out, "echo safe\x1b[201~\rrm -rf ~\r".replace(PASTE_END, ""));
-        let deep = format!("a{}b", "\x1b[20".repeat(5) + &"\x1b[201~".repeat(3) + &"1~".repeat(5));
+        let deep = format!(
+            "a{}b",
+            "\x1b[20".repeat(5) + &"\x1b[201~".repeat(3) + &"1~".repeat(5)
+        );
         assert!(!for_terminal(&deep).contains(PASTE_END));
         assert_eq!(for_terminal("plain\ntext"), "plain\ntext");
     }

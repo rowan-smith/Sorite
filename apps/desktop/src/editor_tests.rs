@@ -1640,3 +1640,58 @@ fn the_bracket_at_the_caret_and_its_partner_are_marked() {
     assert_eq!(count(&h, unmatched), 1, "a ( without a partner");
     assert_eq!(count(&h, matched), 0);
 }
+
+/// NF-025: drops are untrusted input. A named pipe or a device dropped on
+/// the window does not block the frame or open a tab, and a drop of many
+/// files opens at most `MAX_DROPPED_FILES` of them.
+#[cfg(unix)]
+#[test]
+fn hostile_drops_are_bounded_and_never_block() {
+    #[derive(Debug)]
+    struct Dropped(PathBuf);
+    impl egui::DroppedFile for Dropped {
+        fn path(&self) -> &Path {
+            &self.0
+        }
+        fn bytes(&self) -> Result<Vec<u8>, String> {
+            Err("not read".into())
+        }
+    }
+    let (dir, mut h) = editor_with("one\n", "");
+    let before = h.state().ide.documents().count();
+    let fifo = dir.path().join("project").join("pipe");
+    let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+    assert!(made.is_ok_and(|s| s.success()), "mkfifo");
+    for path in [fifo, PathBuf::from("/dev/zero")] {
+        h.input_mut()
+            .dropped_files
+            .push(std::sync::Arc::new(Dropped(path)));
+    }
+    let started = std::time::Instant::now();
+    // The core refuses both before reading (a pipe would block a reader).
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while h.query_all_by_label_contains("not a regular file").count() < 2 {
+        assert!(std::time::Instant::now() < deadline, "both refused");
+        h.step();
+    }
+    frames(&mut h, 30);
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    assert_eq!(h.state().ide.documents().count(), before, "nothing opened");
+
+    let many = crate::app::MAX_DROPPED_FILES + 8;
+    for i in 0..many {
+        let file = dir.path().join("project").join(format!("f{i}.txt"));
+        fs::write(&file, "x\n").unwrap();
+        h.input_mut()
+            .dropped_files
+            .push(std::sync::Arc::new(Dropped(file)));
+    }
+    // The core's bounded background queue may refuse some of them as
+    // busy (with a notice); never more than the cap are opened.
+    wait_until(&mut h, "dropped files to open", |app| {
+        app.ide.documents().count() > before
+    });
+    frames(&mut h, 200);
+    let opened = h.state().ide.documents().count() - before;
+    assert!(opened <= crate::app::MAX_DROPPED_FILES, "{opened} opened");
+}
