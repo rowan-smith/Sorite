@@ -43,6 +43,20 @@
    "package": "Phase 3 036 / NF-027",
    "note": "Run by the core; the native shell shows the prepared request in the AI preview dialog"
   },
+  "ai.explainDependencies": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Right bar: AI tool window (preview, then the answer in the chat); the core picks the active document's project",
+   "package": "Phase 3 036 / NF-027",
+   "note": "Run by the core; the native shell shows the prepared request in the AI preview dialog"
+  },
+  "ai.explainArtifact": {
+   "native": "working",
+   "native_entry": "palette",
+   "place": "Right bar: AI tool window (preview, then the answer in the chat); the core picks the last inspected artifact",
+   "package": "Phase 3 036 / NF-027",
+   "note": "Run by the core; the native shell shows the prepared request in the AI preview dialog"
+  },
   "ai.explainDebuggerState": {
    "native": "working",
    "native_entry": "palette, application menu",

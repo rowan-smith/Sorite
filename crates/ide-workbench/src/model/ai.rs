@@ -160,41 +160,6 @@ pub fn split_blocks(text: &str) -> Vec<Block<'_>> {
     blocks
 }
 
-/// Paths an answer names (`path` or `path:line`) that could be workspace
-/// files: relative, inside the folder by their spelling, with an
-/// extension, and not ignored or secret. Whether they exist is the core's
-/// file list's answer ([`AiView::build`]); URLs and absolute paths stay
-/// text.
-pub fn link_candidates(text: &str) -> Vec<(String, Option<usize>)> {
-    let mut links: Vec<(String, Option<usize>)> = Vec::new();
-    for raw in text.split(|c: char| c.is_whitespace() || "`'\"()[]<>,".contains(c)) {
-        if links.len() >= MAX_LINKS {
-            break;
-        }
-        let token = raw.trim_end_matches(['.', ':', ';']);
-        if token.is_empty() || token.contains("://") {
-            continue;
-        }
-        let (path, line) = match token.rsplit_once(':') {
-            Some((p, l)) if !l.is_empty() && l.chars().all(|c| c.is_ascii_digit()) => {
-                (p, l.parse::<usize>().ok().filter(|l| *l > 0))
-            }
-            _ => (token, None),
-        };
-        let path = path.strip_prefix("./").unwrap_or(path);
-        if Path::new(path).extension().is_none()
-            || ide_core::ai::edit::check_relative(path).is_err()
-            || ide_core::ai::context::ignored_reason(path).is_some()
-        {
-            continue;
-        }
-        if !links.iter().any(|(p, l)| p == path && *l == line) {
-            links.push((path.to_owned(), line));
-        }
-    }
-    links
-}
-
 // ---- transcripts ------------------------------------------------------------
 
 /// How a transcript line is drawn.
@@ -613,7 +578,6 @@ impl AiView {
         let setup = ide.with_ai(|ai, ide| ai.setup(ide));
         ide.with_ai(|ai, ide| ai.refresh_debugger_note(ide));
         let agent_cost_known = ide.with_ai(|ai, ide| ai.agent_cost_known(ide));
-        let root = ide.workspace().map(|w| w.root().to_path_buf());
         let ai = ide.ai();
         let chat = &ai.chat;
         let skip = chat.turns.len().saturating_sub(MAX_TURNS);
@@ -634,18 +598,20 @@ impl AiView {
             match turn.role {
                 Role::Assistant => {
                     conversation.push_answer(&text);
-                    if let Some(root) = &root {
-                        for (rel, line) in link_candidates(&text) {
-                            let path = root.join(&rel);
-                            let known = ide.quick_open(&rel, MAX_LINKS).contains(&path);
-                            let label = match line {
-                                Some(l) => format!("{rel}:{l}"),
-                                None => rel.clone(),
-                            };
-                            let seen = links.iter().any(|l: &AnswerLink| l.label == label);
-                            if known && !seen && links.len() < MAX_LINKS * 4 {
-                                links.push(AnswerLink { label, path, line });
+                    // The core decides which names are links: files of
+                    // any open root and symbols of the current outline.
+                    for link in ide.ai_answer_links(&text) {
+                        let (label, path, line) = match link {
+                            ide_core::ai_links::AnswerLink::File { text, path, line } => {
+                                (text, path, line.map(|l| l as usize))
                             }
+                            ide_core::ai_links::AnswerLink::Symbol { text, path, line } => {
+                                (text, path, Some(line as usize))
+                            }
+                        };
+                        let seen = links.iter().any(|l: &AnswerLink| l.label == label);
+                        if !seen && links.len() < MAX_LINKS * 4 {
+                            links.push(AnswerLink { label, path, line });
                         }
                     }
                 }
@@ -955,19 +921,6 @@ mod tests {
                 ("let b = 2;", Look::Code),
                 ("```", Look::Muted),
                 ("Done", Look::Plain),
-            ]
-        );
-    }
-
-    #[test]
-    fn link_candidates_are_relative_files_that_are_not_secret() {
-        let text = "See `src/main.rs:3` and ./src/main.rs, not ../secret.rs, /etc/passwd, \
-                    .env, id_rsa, src, https://evil.example/src/main.rs or src/main.rs:0.";
-        assert_eq!(
-            link_candidates(text),
-            vec![
-                ("src/main.rs".to_owned(), Some(3)),
-                ("src/main.rs".to_owned(), None),
             ]
         );
     }
