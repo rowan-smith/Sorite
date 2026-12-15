@@ -75,7 +75,26 @@ impl LanguageProvider for JavaTasks {
         &self.id
     }
     fn roles(&self) -> &[ProviderRole] {
-        &[ProviderRole::Tasks, ProviderRole::Tests]
+        &[
+            ProviderRole::Tasks,
+            ProviderRole::Tests,
+            ProviderRole::Profiling,
+        ]
+    }
+    fn profile(
+        &self,
+        project: &ProjectDescriptor,
+        request: &ide_language_api::profiling::ProfileRequest,
+    ) -> Result<ide_language_api::profiling::ProfilePlan, ProviderError> {
+        crate::profiling::plan(project, request)
+    }
+    fn locate_profile_frames(
+        &self,
+        project: &ProjectDescriptor,
+        request: &ide_language_api::profiling::ProfileRequest,
+        frames: &[ide_language_api::profiling::FrameQuery],
+    ) -> Vec<Option<ide_language_api::profiling::FrameSource>> {
+        crate::profiling::locate(project, request, frames)
     }
     fn test_files(
         &self,
@@ -526,7 +545,7 @@ impl JavaParser {
 
 /// Folders sources live in: the project root (standalone), and the main
 /// and test roots of the root and of its modules one and two levels down.
-fn source_roots(root: &Path) -> Vec<PathBuf> {
+pub(crate) fn source_roots(root: &Path) -> Vec<PathBuf> {
     let mut out = vec![root.to_path_buf()];
     let mut modules = vec![root.to_path_buf()];
     for level in 0..2 {

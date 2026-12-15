@@ -14,6 +14,7 @@ pub mod assembly;
 mod dependencies;
 mod packages;
 mod predict;
+mod profiling;
 mod providers;
 mod requirements;
 mod testing;

@@ -55,6 +55,7 @@ pub(crate) fn plan(
         format: CaptureFormat::ChromeCpuProfile,
         capture_on_stop: false,
         requires: "Node.js 12 or later on the PATH".into(),
+        convert: None,
     })
 }
 

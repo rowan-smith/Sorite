@@ -1016,7 +1016,26 @@ impl LanguageProvider for DotnetTasks {
         &self.id
     }
     fn roles(&self) -> &[ProviderRole] {
-        &[ProviderRole::Tasks, ProviderRole::Tests]
+        &[
+            ProviderRole::Tasks,
+            ProviderRole::Tests,
+            ProviderRole::Profiling,
+        ]
+    }
+    fn profile(
+        &self,
+        project: &ProjectDescriptor,
+        request: &ide_language_api::profiling::ProfileRequest,
+    ) -> Result<ide_language_api::profiling::ProfilePlan, ProviderError> {
+        crate::profiling::plan(project, request)
+    }
+    fn locate_profile_frames(
+        &self,
+        project: &ProjectDescriptor,
+        request: &ide_language_api::profiling::ProfileRequest,
+        frames: &[ide_language_api::profiling::FrameQuery],
+    ) -> Vec<Option<ide_language_api::profiling::FrameSource>> {
+        crate::profiling::locate(project, request, frames)
     }
     fn test_files(
         &self,

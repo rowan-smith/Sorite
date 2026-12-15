@@ -2558,6 +2558,15 @@ The owner checked the same run independently (2026-12-15, 07:07Z) and found the 
 
 Other results of that run, all fixed in the next commit: the WebView and session-host lockfiles lacked `ide-profiling` (refreshed offline, nothing else changed); the extension manifest schema did not know the `profiling` provider role; and on Windows `targets::a_lost_reply_is_reported_and_not_replayed` timed out because a folder listing started by attaching the target was still in flight when the test armed its one lost reply, so the listing took the fault and the save succeeded. The product behaved correctly (the listing's failure was reported; nothing was replayed); the fixture now waits for three quiet rounds before a test injects a fault.
 
+**After the follow-up review** (`35b0f58`: Windows exit by a zero-timeout wait, macOS `errno` around the child listing). Extended run [49504550793](https://github.com/rowan-smith/Sorite/actions/runs/49504550793), Rust jobs passed on both platforms (Windows 620 tests, macOS 628, none failed; advisory figures):
+
+| Platform | New tests | Cost per call (median / p95 / max) | CPU accuracy (800 ms spin) |
+|---|---|---|---|
+| macOS 15, Apple silicon | `errno_is_cleared_before_the_call_and_read_straight_after`, `a_process_ended_while_being_sampled_reads_as_ended`, `cpu_time_matches_a_controlled_workload` passed | `read`: 3.2 / 4.5 / 83.1 µs | 786.3 ms (ratio 0.983); idle 300 ms added 0.0 ms |
+| Windows Server, x64 | `a_process_that_exited_with_code_259_reads_as_ended`, `a_process_ended_while_being_sampled_reads_as_ended`, `cpu_time_matches_a_controlled_workload` passed | `open` + `read`: 2.8 / 3.2 / 2,375.1 µs | 671.9 ms (ratio 0.840); idle 300 ms added 0.0 ms |
+
+The Windows CPU figure is lower than the previous run's 750 ms. Windows charges CPU time in scheduler ticks (about 15.6 ms) and a shared virtual runner may deschedule the spinning thread, so a lower ratio there is expected; the reading is never above the work done. The one slow Windows call (2.4 ms) is a single outlier of 1,000.
+
 **Pending.** E-06 independent soundness review and the owner's final approval; then the monitor uses it for macOS and for Windows' own CPU and members' memory. Physical hardware (Windows, Apple silicon, Intel Mac) has not been measured; CI runners are virtual machines.
 
 ## 031 — Shared profiling, flame graphs and benchmark infrastructure
@@ -2595,3 +2604,53 @@ Local results (Linux VM): `cargo test -p ide-profiling` 11 passed; `-p ide-core 
 
 **Limitations.** One real profiler (Node); others refuse with a reason. Node writes no capture when stopped. No attach; memory, allocation, GC and contention profiles are P2. Profiles last for the session only.
 
+
+## 032 — .NET and JVM profiling
+
+**Result:** done for CPU profiles. Java programs are profiled with Java Flight Recorder and .NET programs with `dotnet-trace`. Each captures, reads into the shared model, and opens its hot methods at their source lines. Memory, allocation, GC, thread and counter profiles are not built (P2); no view claims them. Design: [Profiling](../architecture/profiling.md); contract 3.9 is an addendum to [ADR 0088](../adr/0088-profiling.md#addendum-conversion-and-frame-locations-phase-3-032-proposed), proposed.
+
+**Commits:** `57dd6b4` (Flight Recorder reader, every speedscope thread), `b53fcb5` (contract 3.9), `08c0e80` (Java), `1775385` (.NET), this close-out.
+
+### Evaluation
+
+| Option | Chosen | Why |
+|---|---|---|
+| Java Flight Recorder + `jfr print --json` | yes | Built into every JDK 11+; samples carry line numbers; the JDK converts its own binary format |
+| async-profiler | no | A native agent the person must download per platform; not needed for CPU samples |
+| `dotnet-trace collect --format speedscope` | yes | Microsoft's cross-platform EventPipe tracer (MIT); writes speedscope, which Sorite already reads |
+| `dotnet-counters` | no (P2) | Runtime counters, not CPU stacks |
+| Reading `.nettrace` or `.jfr` in Sorite | no | Two large binary formats that the ecosystems' own tools already export |
+
+### What was built
+
+- **Contract 3.9**: `ProfilePlan::convert` (a supervised conversion step with a `{capture}` placeholder, output bounded at 128 MiB) and `LanguageProvider::locate_profile_frames` (sources for frames without a file; the core keeps only absolute paths inside the project; at most 4,096 frames, on the reader thread). `CaptureFormat::JfrJson`.
+- **`ide-profiling`**: a reader for `jfr print --json` execution samples (truncated stacks counted as incomplete); speedscope files now read every thread, each under a frame named after it.
+- **Java** (`sorite.java/tasks`): a `.java` file, a `.jar` or a built main class runs with `-XX:StartFlightRecording=…,settings=profile`; `jfr print --json --events jdk.ExecutionSample` converts. Frames are located from package and top-level class in the project's source roots. An unbuilt class is refused with "build the project first".
+- **.NET** (`sorite.csharp/dotnet`): the target `.dll`, or the project's newest `bin/` output, runs under `dotnet-trace collect --format speedscope -- dotnet <dll>`. Frames are located through the assembly's portable PDB (embedded, or beside the `.dll`) at the method's first line, using the extension's own metadata reader. Overloads of the same arity are not told apart, so they get no file.
+- **Core**: the reader thread runs the conversion, reads, and asks the provider to locate frames; cancelling a profile also cancels its conversion. The reader now wakes the owner thread when it finishes; before, the result waited for the next turn.
+- **CI**: real-toolchains installs `dotnet-trace` 10.0.750501; the profiling step runs the Node, Java and .NET slices with `PROFILING_REAL_REQUIRED`.
+
+### Tests
+
+| Requirement | Evidence |
+|---|---|
+| Known hot method, captured and navigated (Java) | `profiling_real` `a_java_program_is_recorded_converted_and_its_hot_method_opens_at_its_line`: `Hot.spin` holds over half the self time and opens in `Hot.java` inside `spin` |
+| Known hot method, captured and navigated (.NET) | `profiling_real` `a_dotnet_program_is_traced_and_its_hot_method_opens_through_its_pdb`: `Hot.Busy.Spin` holds over half the time and opens in `Program.cs` at its first line through the PDB |
+| Cancel and delete capture | `an_unbuilt_java_class_is_refused_and_a_cancelled_recording_leaves_nothing`, `a_cancelled_dotnet_trace_leaves_nothing`; both hot-method tests delete the profile and check its folder is gone |
+| Unavailable runtime or tool | core `a_capture_is_converted_by_its_providers_tool_and_frames_are_located_only_in_the_project` (a failing converter, a missing converter, a missing profiler, each with its reason); an unbuilt class or assembly refused before anything runs (provider unit tests) |
+| Located frames stay in the project | the same core test (outside the project, relative and `..` paths dropped); Java unit test (runtime classes, lambdas, nested classes); .NET unit test (unknown modules and path-like module names) |
+| Sensitive capture sharing denied | unchanged from 031: captures stay in owner-only folders, export never replaces a file (`an_export_is_a_copy_the_person_asked_for_and_never_replaces_a_file`) |
+| Formats | `ide-profiling` `captures` (13 tests, including Flight Recorder samples with lines and truncation, and every speedscope thread) |
+
+Local runs (Linux VM): `profiling_real` 6 of 6 passed twice (Node 22, OpenJDK 25.0.5.1, .NET SDK 10.0.115 with dotnet-trace 10.0.750501); `profiling` 10 of 10; `ide-profiling` 13 of 13; Java and .NET extension unit tests passed; workspace clippy with `-D warnings` clean. CI results are recorded below once the run finishes.
+
+**Unified UI.** No new view. Java and .NET profiles appear in the same Profiler view, flame-graph tabs and source navigation that the native workbench built for 031; the profiler's name and the located frames come from the core.
+
+**Limitations.**
+
+- CPU only. Allocation, GC, thread and counter profiles are P2.
+- dotnet-trace attributes time to pseudo-frames (`CPU_TIME`, `UNMANAGED_CODE_TIME`, `BLOCKED_TIME`), shown as written. A hot .NET method's time is its total; `CPU_TIME` heads the self-time list.
+- All three profilers write their capture when the program ends by itself; a stopped run usually has no capture and says so.
+- `dotnet-trace` is a tool the person installs; without it the profile fails, naming how to install it. Java needs `jfr` (JDK 11+) on the PATH.
+- .NET overloads with the same number of parameters are not located. Java frames take the recording's line, so a method whose line is missing opens at the file's top.
+- Physical hardware and Windows/macOS runs of the real slices have not been made; CI runs them on Linux.

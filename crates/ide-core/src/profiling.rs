@@ -5,7 +5,12 @@
 //! 3.8) says how, the host runs that as a supervised task (trust,
 //! output, cancellation) with the capture written into a private folder
 //! made for it, then reads the capture with [`ide_profiling`] on a worker
-//! thread. A capture file can also be imported. Each profile has
+//! thread. When the profiler writes a format only its own tools read,
+//! the provider names a conversion (contract 3.9) that the host runs,
+//! supervised and bounded, on that thread; frames that name no file are
+//! then given to the provider to locate (contract 3.9), and only
+//! locations inside the project are kept. A capture file can also be
+//! imported. Each profile has
 //! hotspots, a call tree and a flame-graph layout ([`ide_profiling`]);
 //! two profiles that count the same thing can be compared.
 //!
@@ -25,8 +30,13 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::SystemTime;
 
-use ide_languages::profiling::{MAX_PROFILE_ARGS, MAX_PROFILE_ENV, ProfilePlan, ProfileRequest};
-use ide_languages::provider::{ProviderRole, TaskAction};
+use ide_languages::profiling::{
+    CAPTURE_PLACEHOLDER, FrameQuery, MAX_LOCATED_FRAMES, MAX_PROFILE_ARGS, MAX_PROFILE_ENV,
+    ProfilePlan, ProfileRequest,
+};
+use ide_languages::provider::{
+    CancelToken, Invocation, LanguageProvider, ProjectDescriptor, ProviderRole, TaskAction,
+};
 use ide_profiling::bench::{self, BenchDelta, BenchmarkRun};
 use ide_profiling::{FrameDelta, Profile};
 
@@ -45,6 +55,10 @@ pub const MAX_BENCHMARKS: usize = 32;
 pub const MAX_BENCHMARK_BYTES: u64 = 16 * 1024 * 1024;
 /// File times are compared with this much slack.
 const CLOCK_SLACK: std::time::Duration = std::time::Duration::from_secs(2);
+/// How long a capture conversion may run.
+const CONVERSION_TIME: std::time::Duration = std::time::Duration::from_secs(120);
+/// Error lines of a failed conversion kept.
+const CONVERSION_ERROR_LINES: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ProfileId(pub u64);
@@ -130,6 +144,47 @@ struct Entry {
     home: Option<PathBuf>,
     stopped: bool,
     reading: Option<Receiver<Result<Profile, String>>>,
+    /// The provider and project of a profiled run, for conversion and
+    /// frame locations.
+    origin: Option<Origin>,
+    /// Ends a conversion in progress when the profile is cancelled,
+    /// deleted or dropped.
+    cancel: CancelToken,
+}
+
+impl Drop for Entry {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+    }
+}
+
+#[derive(Clone)]
+struct Origin {
+    provider: Arc<dyn LanguageProvider>,
+    project: ProjectDescriptor,
+    request: ProfileRequest,
+}
+
+/// What a worker does with a capture: convert it if the plan says so,
+/// read it, then have frames without a file located.
+struct ReadJob {
+    path: PathBuf,
+    convert: Option<Conversion>,
+    origin: Option<Origin>,
+    waker: Arc<dyn Fn() + Send + Sync>,
+}
+
+struct Conversion {
+    invocation: Invocation,
+    requires: String,
+    /// The capture's private folder: the conversion runs there.
+    folder: PathBuf,
+    root: PathBuf,
+    path: Vec<PathBuf>,
+    homes: Vec<(String, PathBuf)>,
+    supervisor: ide_process::Supervisor,
+    cancel: CancelToken,
+    owner: String,
 }
 
 struct BenchEntry {
@@ -207,24 +262,46 @@ impl Subsystem for ProfilingState {
     }
 }
 
-/// Read a capture on a worker thread, bounded by its size.
-fn start_reading(path: PathBuf) -> Receiver<Result<Profile, String>> {
+/// Read a capture on a worker thread, bounded by its size; the waker
+/// brings the owner back when it is done.
+fn start_reading(job: ReadJob) -> Receiver<Result<Profile, String>> {
     let (tx, rx) = mpsc::channel();
+    let waker = Arc::clone(&job.waker);
     let spawned = std::thread::Builder::new()
         .name("profile-reader".into())
         .spawn(move || {
-            let result = read_capture(&path);
+            let result = read_job(&job);
             let _ = tx.send(result);
+            (job.waker)();
         });
     if let Err(e) = spawned {
         let (tx, rx) = mpsc::channel();
         let _ = tx.send(Err(format!("could not start reading: {e}")));
+        waker();
         return rx;
     }
     rx
 }
 
-fn read_capture(path: &Path) -> Result<Profile, String> {
+fn read_job(job: &ReadJob) -> Result<Profile, String> {
+    let name = job
+        .path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let bytes = match &job.convert {
+        Some(conversion) => convert(conversion, &job.path)?,
+        None => read_capture_bytes(&job.path)?,
+    };
+    let mut profile = ide_profiling::read(&bytes, &name).map_err(|e| e.0)?;
+    drop(bytes);
+    if let Some(origin) = &job.origin {
+        locate_frames(&mut profile, origin);
+    }
+    Ok(profile)
+}
+
+fn read_capture_bytes(path: &Path) -> Result<Vec<u8>, String> {
     let meta = std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
     if !meta.is_file() {
         return Err(format!("{} is not a file", path.display()));
@@ -236,12 +313,101 @@ fn read_capture(path: &Path) -> Result<Profile, String> {
             ide_profiling::MAX_CAPTURE_BYTES / (1024 * 1024)
         ));
     }
-    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    ide_profiling::read(&bytes, &name).map_err(|e| e.0)
+    std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Run the provider's conversion on `capture`: supervised, in the
+/// capture's folder, with output bounded like a capture.
+fn convert(c: &Conversion, capture: &Path) -> Result<Vec<u8>, String> {
+    use crate::dependencies::{ToolError, ToolRun, run_tool};
+    let capture = capture.to_string_lossy();
+    let mut invocation = c.invocation.clone();
+    for arg in &mut invocation.args {
+        *arg = arg.replace(CAPTURE_PLACEHOLDER, &capture);
+    }
+    let report = run_tool(&ToolRun {
+        invocation: &invocation,
+        root: &c.root,
+        cwd_base: &c.folder,
+        path: &c.path,
+        homes: &c.homes,
+        supervisor: &c.supervisor,
+        cancel: &c.cancel,
+        owner: c.owner.clone(),
+        operation: 0,
+        deadline: CONVERSION_TIME,
+        limit: ide_profiling::MAX_CAPTURE_BYTES,
+        stderr_lines: CONVERSION_ERROR_LINES,
+    })
+    .map_err(|e| match e {
+        ToolError::Cancelled => "cancelled".to_owned(),
+        ToolError::Missing(why) => format!("{why}; converting the capture needs {}", c.requires),
+        ToolError::Refused(why) | ToolError::Failed(why) => {
+            format!("the capture could not be converted: {why}")
+        }
+    })?;
+    if !report.success {
+        let why = report
+            .stderr_tail
+            .iter()
+            .map(|l| l.trim())
+            .find(|l| !l.is_empty())
+            .unwrap_or("no message");
+        return Err(format!(
+            "the capture could not be converted ({}): {why}",
+            report.status
+        ));
+    }
+    if report.stdout_truncated {
+        return Err(format!(
+            "the converted capture is larger than the {} MiB that is read",
+            ide_profiling::MAX_CAPTURE_BYTES / (1024 * 1024)
+        ));
+    }
+    Ok(report.stdout)
+}
+
+/// Give frames that name no file to the provider; keep only locations
+/// inside the project (absolute, without `..`).
+fn locate_frames(profile: &mut Profile, origin: &Origin) {
+    let wanted: Vec<usize> = profile
+        .frames
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| f.known && f.file.is_none())
+        .map(|(i, _)| i)
+        .take(MAX_LOCATED_FRAMES)
+        .collect();
+    if wanted.is_empty() {
+        return;
+    }
+    let queries: Vec<FrameQuery> = wanted
+        .iter()
+        .map(|&i| FrameQuery {
+            name: profile.frames[i].name.clone(),
+            line: profile.frames[i].line,
+        })
+        .collect();
+    let found = origin
+        .provider
+        .locate_profile_frames(&origin.project, &origin.request, &queries);
+    for (&i, source) in wanted.iter().zip(found) {
+        let Some(source) = source else { continue };
+        let inside = source.path.is_absolute()
+            && source.path.starts_with(&origin.project.root)
+            && !source
+                .path
+                .components()
+                .any(|c| matches!(c, std::path::Component::ParentDir));
+        if !inside {
+            continue;
+        }
+        let frame = &mut profile.frames[i];
+        frame.file = Some(source.path.to_string_lossy().into_owned());
+        if source.line.is_some() {
+            frame.line = source.line;
+        }
+    }
 }
 
 fn summary(p: &Profile) -> ProfileSummary {
@@ -368,7 +534,13 @@ impl Ide {
         let plan = provider
             .profile(&project, &request)
             .map_err(|e| e.to_string())?;
-        if plan.args.len() > MAX_PROFILE_ARGS || plan.env.len() > MAX_PROFILE_ENV {
+        if plan.args.len() > MAX_PROFILE_ARGS
+            || plan.env.len() > MAX_PROFILE_ENV
+            || plan
+                .convert
+                .as_ref()
+                .is_some_and(|c| c.args.len() > MAX_PROFILE_ARGS)
+        {
             return Err("the profiler's command is larger than the contract allows".into());
         }
         if !plan.capture.starts_with(folder.path()) {
@@ -429,6 +601,12 @@ impl Ide {
             home: Some(home),
             stopped: false,
             reading: None,
+            origin: Some(Origin {
+                provider,
+                project,
+                request,
+            }),
+            cancel: CancelToken::new(),
         });
         self.mark(Invalidation::Profiling);
         self.notify_profile(pid, &format!("Profile {}", config.name));
@@ -521,6 +699,7 @@ impl Ide {
             _ => None,
         };
         entry.view.state = ProfileState::Cancelled;
+        entry.cancel.cancel();
         entry.reading = None;
         entry.profile = None;
         entry.folder = None; // deletes the capture
@@ -583,7 +762,14 @@ impl Ide {
             plan: None,
             home: path.parent().map(Path::to_path_buf),
             stopped: false,
-            reading: Some(start_reading(path.to_path_buf())),
+            reading: Some(start_reading(ReadJob {
+                path: path.to_path_buf(),
+                convert: None,
+                origin: None,
+                waker: Arc::clone(&self.waker),
+            })),
+            origin: None,
+            cancel: CancelToken::new(),
         });
         self.mark(Invalidation::Profiling);
         let title = format!(
@@ -783,6 +969,36 @@ impl Ide {
 
     // ---- the owner turn -------------------------------------------------------------
 
+    /// How to run a plan's conversion of `capture`: in its folder, with the
+    /// project's tools on the PATH, under the dependency supervisor.
+    fn conversion(
+        &self,
+        convert: &ide_languages::profiling::ProfileConversion,
+        origin: &Origin,
+        capture: &Path,
+        cancel: CancelToken,
+    ) -> Conversion {
+        let environment = self.task_environment(Some(&origin.project));
+        Conversion {
+            invocation: Invocation {
+                program: PathBuf::from(&convert.program),
+                args: convert.args.clone(),
+                cwd: PathBuf::new(),
+                env: Default::default(),
+            },
+            requires: convert.requires.clone(),
+            folder: capture
+                .parent()
+                .map_or_else(|| origin.request.folder.clone(), Path::to_path_buf),
+            root: origin.project.root.clone(),
+            path: environment.path,
+            homes: environment.homes,
+            supervisor: self.dependency_supervisor(),
+            cancel,
+            owner: format!("profiling:{}", origin.provider.id()),
+        }
+    }
+
     /// Owner turn: finished profiled runs move to reading, readings
     /// arrive, benchmark sessions that ended have their results read.
     pub(crate) fn profiling_tick(&mut self) {
@@ -807,19 +1023,37 @@ impl Ide {
             if state.is_active() {
                 continue;
             }
-            let Some(entry) = self.profiling.entry_mut(id) else {
+            let Some(entry) = self.profiling.entry(id) else {
                 continue;
             };
             let plan = entry.plan.clone();
+            let origin = entry.origin.clone();
+            let cancel = entry.cancel.clone();
             let found = plan
                 .as_ref()
                 .and_then(|p| fresh_capture(&p.capture, entry.view.started));
+            let job = match (&found, &plan) {
+                (Some(path), Some(plan)) => Some(ReadJob {
+                    path: path.clone(),
+                    convert: plan
+                        .convert
+                        .as_ref()
+                        .zip(origin.as_ref())
+                        .map(|(c, o)| self.conversion(c, o, path, cancel)),
+                    origin,
+                    waker: Arc::clone(&self.waker),
+                }),
+                _ => None,
+            };
+            let Some(entry) = self.profiling.entry_mut(id) else {
+                continue;
+            };
             changed = true;
             match (found, plan) {
                 (Some(path), _) => {
-                    entry.capture = Some(path.clone());
+                    entry.capture = Some(path);
                     entry.view.state = ProfileState::Reading;
-                    entry.reading = Some(start_reading(path));
+                    entry.reading = job.map(start_reading);
                 }
                 (None, Some(plan)) => {
                     let stopped = entry.stopped && state == RunState::Cancelled;

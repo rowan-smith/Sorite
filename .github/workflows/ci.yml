@@ -313,6 +313,8 @@ jobs:
         run: |
           dotnet tool install --global csharp-ls --version 0.28.0
           dotnet tool install --global ilspycmd --version 11.2.0.10050
+          # dotnet-trace (MIT): CPU profiles of .NET programs (Phase 3 032).
+          dotnet tool install --global dotnet-trace --version 10.0.750501
           echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
       - name: Install Python, pytest and Pyright
         uses: actions/setup-python@v5
@@ -546,10 +548,12 @@ jobs:
           DOTNET_CLI_TELEMETRY_OPTOUT: "1"
           DOTNET_NOLOGO: "1"
         run: cargo test --locked -p ide-core --test coverage_real -- --ignored --test-threads=1
-      - name: Profiles taken with Node's V8 profiler
+      - name: Profiles taken with Node's V8 profiler, Java Flight Recorder and dotnet-trace
         if: ${{ !cancelled() }}
         env:
           PROFILING_REAL_REQUIRED: "1"
+          DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+          DOTNET_NOLOGO: "1"
         run: cargo test --locked -p ide-core --test profiling_real -- --ignored --test-threads=1
       - name: Native binaries and compiler listings against llvm-objdump, clang and GCC
         if: ${{ !cancelled() }}
