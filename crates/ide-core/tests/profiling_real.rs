@@ -702,15 +702,37 @@ fn have_perf() -> bool {
 /// Record the smallest software event Sorite's plan uses: `Err` with
 /// perf's last line when the kernel refuses.
 fn perf_probe() -> Result<(), String> {
+    // Two steps, so the reason is exact: a minimal software event, then
+    // exactly what the provider's plan records (event, frequency and
+    // call-graph mode), each of a short `sleep`.
     let dir = tempfile::tempdir().expect("a temporary folder");
-    let data = dir.path().join("probe.data");
+    let minimal = dir.path().join("minimal.data");
+    let mut args: Vec<String> = ["record", "--quiet", "--event", "cpu-clock", "--output"]
+        .map(str::to_owned)
+        .to_vec();
+    args.push(minimal.display().to_string());
+    perf_record(&args, &minimal, "a minimal software event (cpu-clock)")?;
+    let plan = ide_languages::profiling::perf_plan(
+        std::path::Path::new("sleep"),
+        &["0.05".to_owned()],
+        dir.path(),
+    )?;
+    let shown = plan.args[..plan.args.len().saturating_sub(5)].join(" ");
+    perf_record(
+        &plan.args[..plan.args.len() - 3],
+        &plan.capture,
+        &format!("the provider's recording (`perf {shown}`); a minimal software event works"),
+    )
+}
+
+/// `perf <args> -- sleep 0.05` must leave a non-empty `capture`.
+fn perf_record(args: &[String], capture: &std::path::Path, what: &str) -> Result<(), String> {
     let out = std::process::Command::new("perf")
-        .args(["record", "--quiet", "--event", "cpu-clock", "--output"])
-        .arg(&data)
+        .args(args)
         .args(["--", "sleep", "0.05"])
         .output()
         .map_err(|e| format!("perf could not start: {e}"))?;
-    if out.status.success() && fs::metadata(&data).is_ok_and(|m| m.len() > 0) {
+    if out.status.success() && fs::metadata(capture).is_ok_and(|m| m.len() > 0) {
         return Ok(());
     }
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -720,7 +742,7 @@ fn perf_probe() -> Result<(), String> {
         .rfind(|l| !l.is_empty())
         .unwrap_or("no output");
     Err(format!(
-        "`perf record --event cpu-clock` failed ({}): {reason}",
+        "the kernel refused {what} ({}): {reason}",
         out.status
     ))
 }
