@@ -9,7 +9,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use ide_core::ai::ToolCall;
-use ide_core::ai::host::{AiHost, ContextRequest};
+use ide_core::ai::host::{AiHost, ContextRequest, HostError};
 use ide_core::ai::tools::{ToolHost, ToolStart};
 use ide_core::ai_tools::{AgentTools, ToolSession};
 use ide_core::config::ConfigPaths;
@@ -201,8 +201,10 @@ fn consumers_share_the_ignore_service_with_their_own_policies() {
     assert!(output.content.contains("src/main.rs"), "{}", output.content);
     assert!(!output.content.contains("build/out.rs"));
     assert!(!output.content.contains("run.log"));
-    // AI privacy is its own decision: the AI-excluded file is searchable
-    // (above) but never shared, while an ignored file is not private.
+    // AI privacy is its own decision on top of the shared service: the
+    // AI-excluded file is searchable (above) but never shared, and an
+    // ignored file is not shared either unless `[ai] include_ignored`
+    // names it (036; see ai_privacy).
     assert!(!output.content.contains("secret.env"));
     let secret = f.ide.ai_context(&ContextRequest::File {
         path: f.root.join("secret.env"),
@@ -211,7 +213,10 @@ fn consumers_share_the_ignore_service_with_their_own_policies() {
     let ignored = f.ide.ai_context(&ContextRequest::File {
         path: f.root.join("run.log"),
     });
-    assert!(ignored.is_ok(), "{ignored:?}");
+    assert!(
+        matches!(&ignored, Err(HostError::Unavailable(why)) if why.contains("ignored by version control")),
+        "{ignored:?}"
+    );
 }
 
 #[test]
