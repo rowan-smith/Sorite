@@ -198,6 +198,13 @@ jobs:
       - name: Test
         if: needs.plan.outputs.other_os_tests == 'true'
         run: cargo test --workspace --locked --no-fail-fast
+      # Advisory figures for the validation ledger (Phase 3 030): what one
+      # process-metrics sample costs here. Never a gate.
+      - name: Process metric costs (advisory, printed)
+        if: ${{ !cancelled() && needs.plan.outputs.other_os_tests == 'true' }}
+        run: |
+          cargo test --locked -p ide-sys --test process_metrics -- --nocapture 2>&1 | grep -E '^\{|test result' || true
+          cargo test --locked -p ide-core --test resource_monitor sample_cost -- --nocapture 2>&1 | grep -E '^\{|test result' || true
 
   real-toolchains:
     name: Real toolchains (opt-in tests)

@@ -148,7 +148,15 @@ fn a_hidden_monitor_takes_no_samples() {
     });
     // A status bar reads the monitor's totals; it never samples itself.
     let summary = ide.resource_summary().expect("totals while sampling");
-    assert!(summary.processes >= 1);
+    if cfg!(any(target_os = "linux", windows)) {
+        assert!(summary.processes >= 1);
+    } else {
+        // No per-process reader here yet: nothing is counted, and the
+        // sample says so instead of showing zeros as figures.
+        assert_eq!(summary.processes, 0);
+        let sample = ide.resource_view().sample.unwrap();
+        assert!(!sample.limitations.is_empty());
+    }
     if cfg!(target_os = "linux") {
         assert!(
             summary

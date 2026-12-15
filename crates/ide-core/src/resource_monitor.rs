@@ -768,7 +768,16 @@ fn read_processes(
         return (Some(tree), Vec::new());
     }
     if !cfg!(windows) {
-        return (None, Vec::new());
+        // macOS: the reader (E-06, ide-sys) waits for its review and final
+        // approval before product builds use it.
+        return (
+            None,
+            vec![
+                "Per-process CPU and memory are not read on this platform yet; only \
+                 Sorite's own work is shown"
+                    .to_owned(),
+            ],
+        );
     }
     let trees: Vec<ide_process::TreeUsage> =
         request.supervisors.iter().flat_map(|s| s.usage()).collect();
