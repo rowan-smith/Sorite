@@ -281,6 +281,55 @@ fn an_isolate_decided_after_it_opened_starts_in_its_direction() {
     check_carets(text, 199, Some(570.0));
 }
 
+/// Checkpoint C: a line whose text all runs above the paragraph's level
+/// (an unterminated embedding) has no place at that level to cut it; the
+/// cut now goes to the start of the run, the line's start, rather than
+/// into the run. Minimised from generated seed 1046 (without wrap).
+#[test]
+fn a_line_inside_one_embedding_is_not_cut_into_its_run() {
+    let text = "314\u{202b}3.14עולם 3.14=> עולם]\u{202b}... \u{202d} مرحبا\u{2067})שלוםhel=12 ffi \u{2067}helloไทย\u{202b}👍🏽 日本語 ไทยhelloسلامعليكم\u{202c}👍🏽 )";
+    check(text, 81, None).unwrap();
+    check_carets(text, 81, None);
+}
+
+/// Checkpoint C: punctuation, digits and spaces are shaped in the script
+/// of the text before them (here Hebrew, so "..." takes no Latin
+/// ligature); the prefix of a piece carries that script past its own
+/// stand-ins. Minimised from generated seed 660 (without wrap).
+#[test]
+fn text_without_a_script_keeps_the_script_before_the_border() {
+    let text = "\u{202d}日לם \u{202c} -\u{200d}👩\t\u{202d} \u{202c}\t] 👍🏽 ... ";
+    check(text, 23, None).unwrap();
+    check_carets(text, 23, None);
+}
+
+/// The generated lines that still differed at checkpoint C (NF-026), kept
+/// for good whatever `SORITE_TEXT_SEEDS` says.
+#[test]
+fn the_seeds_open_at_checkpoint_c_stay_fixed() {
+    let mut failed = Vec::new();
+    for seed in [660u64, 1046] {
+        let mut g = Gen(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let n = 900 + g.below(1500);
+        let text = g.text(n, seed % 3 == 0);
+        let piece = 64 + g.below(400);
+        if let Err(e) = check(&text, piece, None) {
+            failed.push(format!("{seed} (no wrap): {e}"));
+        }
+    }
+    for seed in [414u64, 810] {
+        let mut g = Gen(seed.wrapping_mul(0xD1B5_4A32_D192_ED03));
+        let n = 900 + g.below(1500);
+        let text = g.text(n, false);
+        let piece = 96 + g.below(400);
+        let width = 200.0 + g.below(600) as f32;
+        if let Err(e) = check(&text, piece, Some(width)) {
+            failed.push(format!("{seed} (wrap): {e}"));
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
 /// Seeds to try: `SORITE_TEXT_SEEDS` (the extended CI tier sets a larger
 /// number), else the default.
 fn seeds(default: u64) -> u64 {

@@ -814,9 +814,25 @@ impl View {
             let rtl = paragraph_rtl(src, line);
             LineInfo {
                 rtl,
+                first_script: None,
                 marks: vec![(0, Scan::new(rtl))],
             }
         })
+    }
+
+    /// The line's first character with a script of its own (scanned once
+    /// per revision, up to that character).
+    fn first_script(&mut self, src: &dyn Source, line: usize) -> Option<char> {
+        if let Some(found) = self.line_info(src, line).first_script {
+            return found;
+        }
+        let mut found = None;
+        src.scan(line, 0..src.line_len(line), &mut |_, text| {
+            found = text.chars().find(|&c| has_script(c));
+            found.is_none()
+        });
+        self.line_info(src, line).first_script = Some(found);
+        found
     }
 
     /// Whether a long line runs right to left: the Unicode paragraph rule
@@ -934,6 +950,11 @@ impl View {
             }
             hi = lo;
         }
+        if floor == 0 {
+            // No place at the paragraph's level back to the line start: the
+            // run starts the line, which is its start.
+            return 0;
+        }
         best.map_or(nominal.max(1).min(len), |b| b.2)
     }
 
@@ -1031,6 +1052,20 @@ impl View {
             let from = src.floor_boundary(line, a.saturating_sub(CONTEXT));
             let scan = self.scan_to(src, line, from);
             ctx.prefix = scan.prefix(rtl);
+            let carried = match scan.script {
+                Some(c) => Some(c),
+                None => self.first_script(src, line),
+            };
+            // With soft wrap and nothing before the piece, the prefix
+            // shares the piece's first row and would show: the script is
+            // carried after the piece instead, where needed (below).
+            let late = self.wrap && from == a;
+            if let Some(c) = carried
+                && !late
+                && (scan.level() as usize) + 1 < MAX_DEPTH
+            {
+                carry_script(&mut ctx.prefix, c);
+            }
             src.read(line, from..a, &mut ctx.before);
             let mut col = scan.clone();
             col.advance(&ctx.before, 4);
@@ -1044,6 +1079,16 @@ impl View {
                     to
                 };
                 let state = self.scan_to(src, line, to);
+                if late
+                    && state.script.is_none()
+                    && let Some(c) = carried
+                {
+                    // The piece has no character with a script of its own:
+                    // its text takes the script of the line's first one
+                    // (after it), which the stand-ins after it must not
+                    // replace. That text is never on a row the piece keeps.
+                    ctx.after.extend([LRI, c, PDI]);
+                }
                 ctx.after.push_str(&suffix(src, line, to, &state));
             }
         }
@@ -2832,6 +2877,56 @@ fn strong(c: char) -> Option<bool> {
     }
 }
 
+/// Script of a character (UAX #24), without a table search for ASCII.
+fn script_of(c: char) -> icu_properties::props::Script {
+    use icu_properties::props::Script;
+    if c.is_ascii() {
+        return if c.is_ascii_alphabetic() {
+            Script::Latin
+        } else {
+            Script::Common
+        };
+    }
+    icu_properties::CodePointMapData::<Script>::new().get(c)
+}
+
+/// Whether a character has a script of its own: text without one takes
+/// the script of the text before it when it is shaped (or of the first
+/// text after it, at the start).
+fn has_script(c: char) -> bool {
+    use icu_properties::props::Script;
+    !matches!(
+        script_of(c),
+        Script::Common | Script::Inherited | Script::Unknown
+    )
+}
+
+/// Make the text after a piece's prefix shape in the script it has in the
+/// whole line: `carrier` is the line's last character with a script of its
+/// own before that point (or its first). The prefix's stand-ins have
+/// scripts of their own (Latin, Hebrew, Arabic), so where the last of them
+/// differs the carrier is written after them, in an isolate, which the
+/// bidi algorithm treats as one neutral character: before a trailing
+/// number (which has no script), so that a separator or terminator after
+/// the number still joins it (W4, W5); after an Arabic-Indic one, which
+/// has the Arabic script.
+fn carry_script(prefix: &mut String, carrier: char) {
+    let want = script_of(carrier);
+    if prefix.chars().rev().find(|&c| has_script(c)).map(script_of) == Some(want) {
+        return;
+    }
+    let at = if prefix.ends_with('0') {
+        prefix.len() - 1
+    } else {
+        prefix.len()
+    };
+    let mut isolate = String::with_capacity(8);
+    isolate.push(LRI);
+    isolate.push(carrier);
+    isolate.push(PDI);
+    prefix.insert_str(at, &isolate);
+}
+
 /// Bidi class, without a table search for ASCII (most of a long line of
 /// code). Of ASCII punctuation only what this module tells apart is kept:
 /// brackets are other neutrals, the rest white space.
@@ -2863,6 +2958,9 @@ fn stand_in(c: char) -> Option<char> {
 #[derive(Debug)]
 struct LineInfo {
     rtl: bool,
+    /// The line's first character with a script of its own, once looked
+    /// for: text before it is shaped in its script.
+    first_script: Option<Option<char>>,
     /// Scan states every piece's length from the line start.
     marks: Vec<(usize, Scan)>,
 }
@@ -2901,6 +2999,10 @@ struct Scan {
     /// Per level (the paragraph's, then each open entry of `stack`): the
     /// part of its isolating run sequence that later text depends on.
     seqs: Vec<Seq>,
+    /// The last character with a script of its own (not Common or
+    /// Inherited): text without one, such as punctuation, digits and
+    /// spaces, is shaped in that script (see [`carry_script`]).
+    script: Option<char>,
 }
 
 /// What text after a point depends on in an isolating run sequence: the
@@ -2939,6 +3041,7 @@ struct Seg {
 const MAX_BRACKETS: usize = 63;
 const STAND_L: char = 'a';
 const STAND_R: char = '\u{05D0}';
+const STAND_AL: char = '\u{0627}';
 
 impl Seq {
     /// A sequence whose start (sos, X10) runs in this direction: written
@@ -2995,7 +3098,7 @@ impl Seq {
                 let s = match class {
                     L => STAND_L,
                     R => STAND_R,
-                    _ => '\u{0627}',
+                    _ => STAND_AL,
                 };
                 self.strong = Some(s);
                 self.open_start = false;
@@ -3024,6 +3127,11 @@ impl Seq {
                 // written as an Arabic number.
                 let ltr = class == EN
                     && (self.strong == Some(STAND_L) || (self.strong.is_none() && !rtl_level));
+                // A European number after a right-to-left letter stays a
+                // European number (W2 changes it only after an Arabic
+                // letter): written as one, it joins a separator or
+                // terminator after it as the line's number does (W4, W5).
+                let arabic = class == AN || self.strong == Some(STAND_AL);
                 let top = self.top();
                 if ltr {
                     top.l = true;
@@ -3031,7 +3139,7 @@ impl Seq {
                     top.num = None;
                 } else {
                     top.r = true;
-                    top.num = Some('\u{0660}');
+                    top.num = Some(if arabic { '\u{0660}' } else { '0' });
                 }
             }
             ON if !self.overflow => {
@@ -3130,6 +3238,9 @@ impl Scan {
     fn advance(&mut self, text: &str, _tab: usize) {
         for c in text.chars() {
             self.col = if c == '\t' { 0 } else { self.col + 1 };
+            if has_script(c) {
+                self.script = Some(c);
+            }
             self.step(c);
         }
     }

@@ -117,6 +117,9 @@ parley = { version = "=0.14.0", default-features = false, features = ["std", "sy
 fontique = { version = "=0.14.0", default-features = false, features = ["fontconfig-dlopen"] }
 swash = { version = "0.2.10", default-features = false, features = ["std", "scale", "render"] }
 unicode-bidi = { version = "0.3", default-features = false, features = ["hardcoded-data", "std"] }
+# Script of a character (the native editor view carries it across piece
+# borders); already in the tree through parley.
+icu_properties = { version = "=2.4.0", default-features = false, features = ["compiled_data"] }
 tree-sitter = "0.27.2"
 tree-sitter-rust = "0.24.2"
 tree-sitter-typescript = "0.23.2"

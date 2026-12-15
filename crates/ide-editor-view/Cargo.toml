@@ -14,6 +14,7 @@ fontique.workspace = true
 swash.workspace = true
 unicode-segmentation.workspace = true
 unicode-bidi.workspace = true
+icu_properties.workspace = true
 
 [dev-dependencies]
 # Picture snapshots (tests/snapshots.rs); already in the tree through eframe.

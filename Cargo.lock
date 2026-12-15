@@ -2095,6 +2095,7 @@ name = "ide-editor-view"
 version = "0.1.0"
 dependencies = [
  "fontique 0.14.0",
+ "icu_properties",
  "parley",
  "png",
  "swash",
