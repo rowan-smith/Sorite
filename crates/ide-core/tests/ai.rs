@@ -480,7 +480,14 @@ fn symbols_windows_and_other_sources_come_from_core_state() {
         ),
         (ContextRequest::SearchResults, "Find in Files"),
         (ContextRequest::DebugSnapshot, "not paused"),
-        (ContextRequest::VcsChanges, "version-control"),
+        (ContextRequest::VcsChanges, "version control"),
+        (
+            ContextRequest::TestResults { project: None },
+            "test project",
+        ),
+        (ContextRequest::Coverage { run: None }, "coverage"),
+        (ContextRequest::Profile { profile: 1 }, "profile"),
+        (ContextRequest::VcsHistory { history: 1 }, "history"),
     ] {
         assert!(
             matches!(ide.ai_context(&request), Err(HostError::Unavailable(m)) if m.contains(why)),
@@ -719,7 +726,8 @@ fn commands_explain_missing_capabilities_and_the_caret_window_is_marked() {
     let mut ide = ide(&f);
     let s = setup();
     let doc = ide.open_file(&f.root.join("src/main.rs")).unwrap();
-    // Review Changes needs version control, which this version lacks.
+    // Review Changes needs version control's status, which is not active
+    // in this session (it starts only when something shows it).
     let review = ide_core::ai::commands::AiCommand::ReviewChanges;
     let requests = review
         .context(&ide_core::ai::commands::CommandSite::default())
@@ -735,7 +743,10 @@ fn commands_explain_missing_capabilities_and_the_caret_window_is_marked() {
             ContextBudget::default(),
         )
         .unwrap_err();
-    assert!(err.to_string().contains("version-control"), "{err}");
+    assert!(
+        err.to_string().contains("version control is not active"),
+        "{err}"
+    );
 
     // The inline window carries the caret marker at the caret.
     ide.go_to_line(doc, 2, Some(5));

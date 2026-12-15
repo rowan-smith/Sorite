@@ -448,7 +448,7 @@ fn queries() -> Vec<Capability> {
 }
 
 fn context_sources() -> Vec<Capability> {
-    use Sensitivity::{Content, Debugger, Runtime, Structure};
+    use Sensitivity::{Content, Debugger, History, Runtime, Structure};
     vec![
         source(
             "sorite.context.file",
@@ -536,6 +536,38 @@ fn context_sources() -> Vec<Capability> {
             Content,
             2,
             Ide::vcs_changes_source,
+            Ide::no_estimate,
+        ),
+        source(
+            "sorite.context.vcs_history",
+            "An opened version-control history view (no email addresses).",
+            History,
+            2,
+            Ide::vcs_history_source,
+            Ide::no_estimate,
+        ),
+        source(
+            "sorite.context.tests",
+            "The latest test results and failing tests.",
+            Runtime,
+            2,
+            Ide::tests_source,
+            Ide::no_estimate,
+        ),
+        source(
+            "sorite.context.coverage",
+            "A coverage result's totals and least-covered files.",
+            Structure,
+            2,
+            Ide::coverage_source,
+            Ide::no_estimate,
+        ),
+        source(
+            "sorite.context.profile",
+            "A profile's summary and hottest functions, as sampled.",
+            Runtime,
+            2,
+            Ide::profile_source,
             Ide::no_estimate,
         ),
         source(

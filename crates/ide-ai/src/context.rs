@@ -40,6 +40,10 @@ pub enum SourceKind {
     TaskResult,
     Debugger,
     VcsChanges,
+    VcsHistory,
+    Tests,
+    Coverage,
+    Profile,
     Search,
 }
 
@@ -57,6 +61,10 @@ impl SourceKind {
             ContextRequest::DebugSnapshot => SourceKind::Debugger,
             ContextRequest::VcsChanges => SourceKind::VcsChanges,
             ContextRequest::SearchResults => SourceKind::Search,
+            ContextRequest::VcsHistory { .. } => SourceKind::VcsHistory,
+            ContextRequest::TestResults { .. } => SourceKind::Tests,
+            ContextRequest::Coverage { .. } => SourceKind::Coverage,
+            ContextRequest::Profile { .. } => SourceKind::Profile,
         }
     }
 
@@ -81,6 +89,10 @@ impl SourceKind {
             SourceKind::TaskResult => "task-result",
             SourceKind::Debugger => "debugger",
             SourceKind::VcsChanges => "vcs-changes",
+            SourceKind::VcsHistory => "vcs-history",
+            SourceKind::Tests => "tests",
+            SourceKind::Coverage => "coverage",
+            SourceKind::Profile => "profile",
             SourceKind::Search => "search",
         }
     }

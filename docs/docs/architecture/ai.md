@@ -262,7 +262,13 @@ The final outcome (finished, cancelled or failed) is kept outside the event queu
 | `SymbolAt` | the function, method or class around a line (syntax tree); in documents over 256 KiB, the ten lines either side, without parsing | 3 related |
 | `Diagnostics`, `Projects`, `TaskResult`, `DebugSnapshot` | problems, project graph, a task result, the paused debugger | 3 related |
 | `SearchResults` | the last Find in Files results | 4 search |
-| `GitChanges` | not available: there is no version-control integration yet | — |
+| `VcsChanges` | uncommitted changes per repository, from version control's status: provider, repository and revision, each change kind and the provider's own labels (Git: staged); needs version control active this session | 3 related |
+| `VcsHistory` | a history view you opened: short id, date, author name and subject (never email addresses) | 3 related |
+| `TestResults` | the newest finished test run per project: totals, failing tests and their messages (redacted) | 3 related |
+| `Coverage` | a ready coverage result: totals and the least-covered files | 3 related |
+| `Profile` | a ready profile: totals and the hottest functions by self time, labelled as sampled | 3 related |
+
+The version-control, test, coverage and profile sources (036) read state the core already holds; nothing runs for them. They go through the provider-neutral version-control interfaces, name a file only when it may be shared (ignored, secret, excluded and restricted files are counted, not named), and are bounded (200 changes per repository, 100 revisions, 50 failures, 40 files, 30 functions).
 
 - **Ranking** is fixed: by tier, then in the order asked. **Retrieval is lazy**: once a budget is spent, the rest is not even read.
 - **Budgets** (defaults): 16 items, 64 KiB, 24 000 estimated tokens, 500 ms. With a configured context window, the token budget shrinks to leave 4 096 tokens for the answer.

@@ -2831,3 +2831,8 @@ In progress.
 - `Ide::ai_models` and `Ide::set_ai_route`: configured models only, the registry's checks before saving, no fallback.
 - Tests `ai_credentials` (2, loopback fixture): no key means nothing is sent and the reason names the store; the stored key reaches the `Authorization` header; a changed key is used by the next request; no file in the configuration folder and no status carries the key; a removed key stops requests; the picker refuses unconfigured models, unknown purposes and an agent route to a model without tools, and its routes survive a restart.
 
+### Context sources {#036-context}
+
+- New registered context sources (vocabulary of `ContextRequest`): `sorite.context.vcs_changes` (now real: status through the provider-neutral interfaces, provider, repository, revision, provider labels), `vcs_history` (an opened view, no email), `tests`, `coverage`, `profile`. Each reads state the core holds, is bounded, and shares a path only through the one outbound path policy.
+- Tests: `ai_context_sources` (3, real Git: provenance, `.env` and an excluded folder counted not named, no email, closed view and sharing off refused; coverage and profile from imported reports); `test_explorer` `test_results_are_shared_as_context_with_their_run`; `ai` (unavailable reasons for every new source; Review Changes now explains that version control is not active instead of "not supported").
+
