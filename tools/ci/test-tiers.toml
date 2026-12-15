@@ -11,6 +11,7 @@
 ide-artifacts = ["archive", "registry"]
 ide-artifacts-native = ["native"]
 ide-coverage = ["reports"]
+ide-profiling = ["captures"]
 ide-contracts = ["contracts", "dependencies"]
 ide-ai = ["adapters", "agent", "context", "providers", "service", "transport", "workflows"]
 ide-debug = ["sessions"]
