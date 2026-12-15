@@ -139,3 +139,33 @@ fn import_skips_what_it_must_not_change_and_what_does_not_validate() {
         "bounded"
     );
 }
+
+/// Importing from a picked file (NF-R26): bounded, a file only, text.
+#[test]
+fn settings_import_from_a_file_is_bounded() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ide = ide_with(&dir, "to", "");
+    let file = dir.path().join("export.toml");
+    fs::write(&file, "[editor]\ntab_size = 3\n").unwrap();
+    ide.import_settings_from(&file).unwrap();
+    assert_eq!(ide.settings().editor.tab_size, 3);
+    let big = dir.path().join("big.toml");
+    fs::write(
+        &big,
+        "#".repeat(ide_core::settings_transfer::MAX_IMPORT_BYTES + 1),
+    )
+    .unwrap();
+    assert!(
+        ide.import_settings_from(&big)
+            .unwrap_err()
+            .contains("larger")
+    );
+    assert!(ide.import_settings_from(dir.path()).is_err());
+    let binary = dir.path().join("bin.toml");
+    fs::write(&binary, [0xff, 0xfe, 0x00]).unwrap();
+    assert!(
+        ide.import_settings_from(&binary)
+            .unwrap_err()
+            .contains("UTF-8")
+    );
+}

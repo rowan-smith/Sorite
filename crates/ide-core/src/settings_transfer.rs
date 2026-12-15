@@ -184,6 +184,35 @@ impl Ide {
         Ok(export)
     }
 
+    /// Import settings from a file the person picked (an export, or a
+    /// `settings.toml`): read with the size bound, then
+    /// [`Ide::import_settings`].
+    pub fn import_settings_from(&mut self, path: &std::path::Path) -> Result<ImportReport, String> {
+        use std::io::Read as _;
+        let shown = || path.display().to_string();
+        let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", shown()))?;
+        if !file
+            .metadata()
+            .map_err(|e| format!("{}: {e}", shown()))?
+            .is_file()
+        {
+            return Err(format!("{} is not a file", shown()));
+        }
+        let mut bytes = Vec::new();
+        file.take(MAX_IMPORT_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| format!("{}: {e}", shown()))?;
+        if bytes.len() > MAX_IMPORT_BYTES {
+            return Err(format!(
+                "the file is larger than {} KiB",
+                MAX_IMPORT_BYTES / 1024
+            ));
+        }
+        let text =
+            String::from_utf8(bytes).map_err(|_| format!("{} is not UTF-8 text", shown()))?;
+        self.import_settings(&text)
+    }
+
     /// Import settings from TOML text (an export, or a `settings.toml`).
     pub fn import_settings(&mut self, text: &str) -> Result<ImportReport, String> {
         if text.len() > MAX_IMPORT_BYTES {

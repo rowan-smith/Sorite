@@ -327,3 +327,14 @@ fn startup_follows_the_setting_and_an_explicit_folder_always_wins() {
         other => panic!("{other:?}"),
     }
 }
+
+/// Revealing in the file manager (NF-R26) refuses what does not exist and
+/// never waits for the opener.
+#[test]
+fn reveal_refuses_a_missing_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ide = ide_core::Ide::new(ide_core::IdeOptions::new(
+        ide_core::config::ConfigPaths::at(dir.path().join("config")),
+    ));
+    assert!(ide.reveal_in_os(&dir.path().join("missing")).is_err());
+}

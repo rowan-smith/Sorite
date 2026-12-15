@@ -251,6 +251,9 @@ fn no_root_runs_or_shares_on_another_roots_authority() {
     let vendor = id_of(&f.ide, &f.vendor);
     assert!(f.ide.open_terminal_in(other, 24, 80).is_err());
     assert!(f.ide.open_terminal_in(vendor, 24, 80).is_err());
+    // A terminal in a subfolder needs its whole root's grant: `app/src`
+    // is refused while `app` holds the restricted `vendor`.
+    assert!(f.ide.open_terminal_at(&f.app.join("src"), 24, 80).is_err());
 
     // Language servers: a Rust file in `app/src` gets one (rooted in
     // `app`), files in `vendor` and `other` never do.
@@ -331,6 +334,14 @@ fn revoking_one_root_stops_only_its_work() {
         .unwrap();
     let t_other = f.ide.open_terminal_in(other, 24, 80).unwrap();
     let t_second = f.ide.open_terminal_in(second_id, 24, 80).unwrap();
+    // A terminal in a subfolder belongs to its root, and needs the same
+    // grant; a folder outside every root is refused.
+    std::fs::create_dir_all(second.join("sub")).unwrap();
+    let t_sub = f.ide.open_terminal_at(&second.join("sub"), 24, 80).unwrap();
+    assert_eq!(f.ide.terminal_root(t_sub), Some(second.as_path()));
+    f.ide.close_terminal(t_sub);
+    let outside = tempfile::tempdir().unwrap();
+    assert!(f.ide.open_terminal_at(outside.path(), 24, 80).is_err());
     // Revoke `other`: its authorisation and terminal end, `second` keeps
     // both.
     f.ide
