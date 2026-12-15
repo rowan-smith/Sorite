@@ -671,6 +671,30 @@ impl ide_vcs::VcsProvider for SlowProvider {
     }
 }
 
+/// Opens a change row's menu and returns once `item` is on it. A status
+/// read the file watcher starts (the Windows runner's Git touches the
+/// index on each read) redraws the list and can drop the menu, so the
+/// menu is opened again after the read settles, a few times at most. The
+/// menu's items are asserted by the caller as before.
+fn open_change_menu(h: &mut Harness<'static, AxiomApp>, row: &str, item: &str) {
+    for _ in 0..5 {
+        wait_until(h, "the status read to settle", |app| {
+            app.ide.vcs_repositories().iter().all(|r| !r.refreshing)
+        });
+        frames(h, 3);
+        h.get(by().label_contains(row).role(Role::TreeItem))
+            .click_secondary();
+        frames(h, 4);
+        if h.query_by_label(item).is_some() {
+            return;
+        }
+    }
+    for line in super::kit::outline(h.root().accesskit_node()) {
+        eprintln!("{line}");
+    }
+    panic!("the menu of {row} never showed {item}");
+}
+
 /// Frames for `wanted`, each well under the provider's delay: the view
 /// never waits on it. Returns once `done` holds.
 fn frames_until(
@@ -856,19 +880,10 @@ fn the_version_control_scenes_in_both_themes() {
             frames(&mut h, 3);
             match page {
                 "diff" => {
-                    // A status read the file watcher starts redraws the
-                    // list and closes its menu (seen on the Windows
-                    // runner): open the menu once the status settles.
-                    wait_until(&mut h, "the change, settled", |app| {
-                        app.ide
-                            .vcs_repositories()
-                            .iter()
-                            .any(|r| r.changes == 1 && !r.refreshing)
+                    wait_until(&mut h, "the change", |app| {
+                        app.ide.vcs_repositories().iter().any(|r| r.changes == 1)
                     });
-                    frames(&mut h, 3);
-                    h.get(by().label("notes.txt, Modified").role(Role::TreeItem))
-                        .click_secondary();
-                    frames(&mut h, 4);
+                    open_change_menu(&mut h, "notes.txt, Modified", "Show Changes");
                     h.get_by_label("Show Changes").click();
                     wait_until(&mut h, "the comparison", |app| {
                         app.shell
@@ -895,16 +910,10 @@ fn the_version_control_scenes_in_both_themes() {
                     });
                 }
                 _ => {
-                    wait_until(&mut h, "the conflict, settled", |app| {
-                        app.ide
-                            .vcs_repositories()
-                            .iter()
-                            .any(|r| r.changes == 1 && !r.refreshing)
+                    wait_until(&mut h, "the conflict", |app| {
+                        app.ide.vcs_repositories().iter().any(|r| r.changes == 1)
                     });
-                    frames(&mut h, 3);
-                    h.get(by().label_contains("notes.txt").role(Role::TreeItem))
-                        .click_secondary();
-                    frames(&mut h, 4);
+                    open_change_menu(&mut h, "notes.txt", "Open in Merge Editor");
                     h.get_by_label("Open in Merge Editor").click();
                     wait_until(&mut h, "the merge to load", |app| {
                         app.merge_ready_blocks() == Some(2)
@@ -2031,10 +2040,7 @@ fn a_comparison_tab_stages_one_change_of_a_file() {
     wait_until(&mut h, "the change", |app| {
         app.ide.vcs_repositories().iter().any(|r| r.changes == 1)
     });
-    frames(&mut h, 3);
-    h.get(by().label("a.txt, Modified").role(Role::TreeItem))
-        .click_secondary();
-    frames(&mut h, 4);
+    open_change_menu(&mut h, "a.txt, Modified", "Show Changes");
     h.get_by_label("Show Changes").click();
     wait_until(&mut h, "the comparison", |app| {
         app.shell

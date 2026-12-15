@@ -185,6 +185,9 @@ jobs:
       - name: Measurement kit self-test (NF-009)
         if: needs.plan.outputs.desktop_smoke == 'true'
         run: python3 tools/native-frontend/kit.py selftest
+      - name: Owner-run results tool self-test (NF-027)
+        if: needs.plan.outputs.desktop_smoke == 'true'
+        run: python3 tools/native-frontend/owner_results.py selftest
       - name: Measurement kit end to end on the runner (extended tier, advisory, NF-009)
         # Figures from a CI runner: never a hardware result, never a gate.
         # The step fails only if the kit cannot run or writes a result

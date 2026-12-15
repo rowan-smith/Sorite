@@ -2691,6 +2691,30 @@ On 2026-12-15 the owner wrote: "Accept the checkpoint C close-out and approve co
 
 The 5000-seed run at checkpoint C left four wrapped seeds differing from the unbroken line: 2883, 3811, 3846 and 4467. Minimising 3846 showed the cause. An embedding opened near the end of a piece and never closed (U+202B followed only by a space) is still a level run of its own in the whole line, and that run ends the run before it (UAX #9, X10: the end of a run takes the higher of the two levels). The suffix after the piece wrote the U+202B but nothing for the space after it, so in the piece the embedding held no character, vanished (X9), and the neutral characters before it resolved left-to-right instead of right-to-left. The suffix now writes a neutral stand-in for the first character after an opening embedding or override that has no stand-in of its own. All four seeds pass at their own cut points; they join `the_seeds_open_at_checkpoint_c_stay_fixed`, and the minimised line of 3846 is `an_embedding_with_only_neutral_text_after_it_still_ends_the_run_before_it`.
 
+### Native integration of Phase 3 034 to 036
+
+Condition 4 asked for the Phase 3 features to be wired into the native workbench through the shared registries and core APIs. Every inventory line is now working or partial: 306 working, 2 partial, 0 missing.
+
+| Commit | What |
+|---|---|
+| `feca6e8` | HTTP Requests and Documentation windows (034) |
+| `a11ce5f` | Run-configuration secrets through the credential store (036) |
+| `5f24921` | Welcome page: recent projects, New Project (file and tool templates), Clone (035) |
+| `3fd200f` | Core AI workflows open the native preview before anything is sent (036) |
+| `e6706d0`, `c572251` | Tab, Explorer, editor and recent-project context menus from the core registry; status-bar items and pickers (line endings, language, indentation, trust, language status, activity) |
+| `8a1ae91` | Coverage: import, compare and clear, and editor gutter marks |
+
+The two partial lines are `test.runAtCursor` and `test.debugAtCursor`: they run from the palette and menus, but the editor gutter has no run marks yet. Tests: `welcome_tests.rs`, `menus_tests.rs`, `a_core_ai_workflow_previews_before_sending`, the status model tests and the scene snapshots. Screenshots: `nf027-tab-menu-dark.png`, `nf027-explorer-menu-dark.png` and `nf027-line-endings-picker-dark.png`.
+
+### Owner-run kit
+
+The [owner-run kit](../testing/owner-run-kit.md) lists every check that needs a physical machine, a screen reader or an input method, as 26 checks in four sessions (M measurements, S screen readers, I input methods, W real windows). `tools/native-frontend/owner_results.py` writes the result file, and its summary becomes one section here per machine and tester. A file from a virtual machine or a CI runner clears no row. No owner-run result has been received yet.
+
+### CI during NF-027
+
+- Extended run 49624011019 (`3fd200f`): the fuzz leg's runner received a shutdown signal after the editor-view fuzzing had passed, which is an infrastructure failure, not a pass of the leg. Rust (Linux) failed with "No space left on device" on the runner. `95fafe1` frees unused runner images and reports the free space before the build.
+- The same run's Windows Rust job failed two version-control tests (211 passed, 2 failed). When the failure dump was taken, the change row's context menu was not open and a status read was running. A status read that the file watcher starts while the menu opens can drop the menu there. The tests could not reproduce this on Linux, even with forced reads at the click. The two tests now open the menu again after the read settles, at most five times. Every menu item is still asserted. Whether a background read closes a menu that a person has open is a real-window check on Windows (W4).
+
 ## Test inventory
 
 The WebView frontend's tests at the NF-001 commit, by group, with the package that ports each one. Counts are generated (see the full list at the end of the [parity list](#parity-list)). Rule 10 of the specification applies: a test is ported, replaced by a native test of the same behaviour, or its removal is justified here.

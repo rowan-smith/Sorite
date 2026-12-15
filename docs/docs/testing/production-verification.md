@@ -12,7 +12,7 @@ Passing every item here does not switch the default. The switch is a separate co
 
 ## What is needed, and what is missing
 
-Nothing below has been run yet. The project has no physical machine, no GPU, and no tester with a screen reader or an input method. Each row stays pending until a person runs it, and a run in CI or in a virtual machine is never counted in its place.
+Nothing below has been run yet. The project has no physical machine, no GPU, and no tester with a screen reader or an input method. Each row stays pending until a person runs it, and a run in CI or in a virtual machine is never counted in its place. The [owner-run kit](./owner-run-kit.md) gives the exact commands, the expected behaviour of each check, and the result file to send back.
 
 | Item | Pending rows | Needs | Available now |
 |---|---|---|---|
