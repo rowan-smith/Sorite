@@ -123,6 +123,14 @@ jobs:
       PACKAGES: ${{ needs.plan.outputs.packages }}
     steps:
       - uses: actions/checkout@v4
+      # The extended tier filled the runner's disk on 2026-12-15 (extended
+      # 49624011019: "No space left on device", runner lost): drop SDKs
+      # this job never uses, as the real-toolchain legs do.
+      - name: Free and report disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift
+          df -h /
       - name: Install the toolchain pinned in rust-toolchain.toml
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
