@@ -1423,6 +1423,11 @@ impl AxiomApp {
         if fx.run {
             self.run_cache.stale();
         }
+        if fx.kinds.contains("settings")
+            && let Some(Dialog::Settings(s)) = &mut self.dialog
+        {
+            s.read_values(&self.ide);
+        }
         if fx.extensions {
             self.settings_extensions_changed();
             self.extensions.stale();

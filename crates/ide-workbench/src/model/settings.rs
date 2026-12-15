@@ -9,12 +9,20 @@
 //! back. Extension settings are written as they are changed, as in the
 //! Extensions tool window, whose component the Extensions page embeds.
 //!
-//! Scoped settings (workspace, project and language layers) wait for the
-//! core's settings catalogue (NF-R21); until then the pages show the
-//! application-wide settings the core can already read and write.
+//! Most fields come from the core's settings catalogue (NF-R21): its
+//! descriptors say the kind, bounds, scopes and whether a restart is
+//! needed, and the core validates every write. A few settings have their
+//! own fields here: appearance (for the live preview), the keymap (a
+//! choice of the keymaps extensions contribute), predictive debugging and
+//! continuous testing (an experiment).
 
 use ide_core::Ide;
 use ide_core::appearance::{AppearanceSettings, IconSize};
+use ide_core::settings_catalogue::{
+    Editable, ScopeKind, SettingCategory, SettingDescriptor, SettingKind, SettingOrigin,
+    SettingScope, SettingValue,
+};
+use serde_json::Value as Json;
 
 use super::extensions::Pane;
 use super::tokens;
@@ -85,7 +93,7 @@ impl Category {
 }
 
 /// What a field holds.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Value {
     /// One of `options` (value, label).
     Choice {
@@ -93,17 +101,74 @@ pub enum Value {
         options: Vec<(String, String)>,
     },
     Toggle(bool),
+    Number {
+        value: f64,
+        min: Option<f64>,
+        max: Option<f64>,
+        integer: bool,
+    },
+    Text {
+        text: String,
+        max_len: usize,
+    },
+    /// A list of text, edited as one comma-separated line.
+    List(Vec<String>),
+    /// `#rrggbb` or `#rrggbbaa`.
+    Colour(String),
+    /// Shown, not edited here: the value, why, and the command that
+    /// changes it.
+    ReadOnly {
+        text: String,
+        reason: &'static str,
+        command: Option<&'static str>,
+    },
 }
 
 /// The value a field is set to.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Set {
     Choice(String),
     Toggle(bool),
+    /// A catalogued setting's new value (the core validates it on Apply).
+    Json(Json),
+}
+
+impl Set {
+    /// A number (rounded for an integer setting).
+    pub fn number(v: f64, integer: bool) -> Self {
+        Set::Json(if integer {
+            Json::from(v.round() as i64)
+        } else {
+            Json::from(v)
+        })
+    }
+
+    pub fn text(t: &str) -> Self {
+        Set::Json(Json::String(t.to_owned()))
+    }
+
+    /// A comma-separated line as a list (empty items dropped).
+    pub fn list(line: &str) -> Self {
+        Set::Json(Json::Array(
+            line.split(',')
+                .map(str::trim)
+                .filter(|i| !i.is_empty())
+                .map(|i| Json::String(i.to_owned()))
+                .collect(),
+        ))
+    }
+}
+
+/// A pending change of a catalogued setting.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Edit {
+    Set(Json),
+    /// Back to the default (or, in a language scope, the application's).
+    Reset,
 }
 
 /// One setting on a page.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Field {
     pub id: &'static str,
     pub category: Category,
@@ -113,13 +178,15 @@ pub struct Field {
     pub value: Value,
     /// Where the effective value comes from: "Default" or the layer that
     /// sets it.
-    pub origin: &'static str,
+    pub origin: String,
     /// The draft differs from what is saved.
     pub changed: bool,
     /// Applied at once for a live preview (Cancel restores it).
     pub live: bool,
     /// Takes effect after a restart.
     pub restart: bool,
+    /// Can be set for one language (the page offers the scope).
+    pub scoped: bool,
 }
 
 /// A planned feature the Experiments page lists as not available yet.
@@ -206,6 +273,129 @@ pub struct Settings {
     pub pane: Pane,
     /// The development environment pages (read only while they show).
     pub toolchains: Toolchains,
+    /// Where catalogued settings are read and written.
+    pub scope: SettingScope,
+    /// Catalogued settings' values in `scope` (read when the dialog opens,
+    /// the scope changes, or the core says settings changed).
+    pub values: std::collections::BTreeMap<&'static str, SettingValue>,
+    /// Pending changes of catalogued settings, with their scope.
+    pub edits: Vec<(&'static str, SettingScope, Edit)>,
+    /// Catalogued settings that can be set per language.
+    pub scoped: std::collections::BTreeSet<&'static str>,
+    /// The scopes offered (read when the dialog opens).
+    pub languages: Vec<(SettingScope, String)>,
+}
+
+/// Longest comma-separated line a list field takes.
+pub const MAX_LIST_TEXT: usize = 4096;
+
+/// Settings with their own fields in this dialog, left out of the
+/// catalogue's.
+const OWN_FIELDS: &[&str] = &[
+    "appearance.color_theme",
+    "appearance.icon_size",
+    "appearance.high_contrast",
+    "keymap",
+    "tests.continuous",
+];
+
+/// The dialog's category of a catalogue category.
+pub fn category_of(c: SettingCategory) -> Category {
+    match c {
+        SettingCategory::General => Category::General,
+        SettingCategory::Appearance => Category::Appearance,
+        SettingCategory::Editor => Category::Editor,
+        SettingCategory::Languages => Category::Languages,
+        SettingCategory::Build => Category::Build,
+        SettingCategory::Debugger => Category::Debugger,
+        SettingCategory::VersionControl => Category::VersionControl,
+        SettingCategory::Terminal => Category::Terminal,
+        SettingCategory::Ai => Category::Ai,
+        SettingCategory::Security => Category::Security,
+        SettingCategory::Performance => Category::Performance,
+        SettingCategory::Advanced => Category::Advanced,
+    }
+}
+
+/// The catalogued settings this dialog shows through the catalogue.
+pub fn catalogued(ide: &Ide) -> impl Iterator<Item = &'static SettingDescriptor> {
+    ide.settings_catalogue()
+        .iter()
+        .filter(|d| !d.secret && !OWN_FIELDS.contains(&d.key.as_str()))
+}
+
+fn json_text(v: &Json) -> String {
+    match v {
+        Json::String(s) => s.clone(),
+        Json::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
+fn origin_text(o: &SettingOrigin) -> String {
+    match o {
+        SettingOrigin::Default => "Default".into(),
+        SettingOrigin::Application => "Application settings".into(),
+        SettingOrigin::Language(id) => format!("Language settings ({id})"),
+    }
+}
+
+/// A catalogued setting's field from its descriptor and value.
+fn catalogue_field(
+    d: &'static SettingDescriptor,
+    v: &Json,
+    origin: String,
+    changed: bool,
+) -> Field {
+    let value = match (&d.editable, &d.kind) {
+        (Editable::ReadOnly { reason, command }, _) => Value::ReadOnly {
+            text: match v {
+                Json::Array(items) => items.iter().map(json_text).collect::<Vec<_>>().join(", "),
+                other => json_text(other),
+            },
+            reason,
+            command: *command,
+        },
+        (_, SettingKind::Bool) => Value::Toggle(v.as_bool().unwrap_or(false)),
+        (_, SettingKind::Integer { min, max }) => Value::Number {
+            value: v.as_f64().unwrap_or(0.0),
+            min: min.map(|m| m as f64),
+            max: max.map(|m| m as f64),
+            integer: true,
+        },
+        (_, SettingKind::Number { min, max }) => Value::Number {
+            value: v.as_f64().unwrap_or(0.0),
+            min: *min,
+            max: *max,
+            integer: false,
+        },
+        (_, SettingKind::Text { max_len }) => Value::Text {
+            text: json_text(v),
+            max_len: *max_len,
+        },
+        (_, SettingKind::Choice { values }) => Value::Choice {
+            selected: json_text(v),
+            options: values.clone(),
+        },
+        (_, SettingKind::List { .. }) => Value::List(
+            v.as_array()
+                .map(|a| a.iter().map(json_text).collect())
+                .unwrap_or_default(),
+        ),
+        (_, SettingKind::Colour) => Value::Colour(json_text(v)),
+    };
+    Field {
+        id: d.key.as_str(),
+        category: category_of(d.category),
+        title: d.title.as_str(),
+        description: d.description.clone(),
+        value,
+        origin,
+        changed,
+        live: false,
+        restart: d.restart_needed,
+        scoped: d.scopes.contains(&ScopeKind::Language),
+    }
 }
 
 /// The pages drawn from a subsystem rather than from fields, with the
@@ -253,8 +443,14 @@ impl Settings {
             extensions: Vec::new(),
             pane: Pane::default(),
             toolchains: Toolchains::default(),
+            scope: SettingScope::Application,
+            values: Default::default(),
+            edits: Vec::new(),
+            scoped: Default::default(),
+            languages: Self::scopes(ide),
         };
         s.read_extensions(ide);
+        s.read_values(ide);
         let shown = s.categories(ide);
         s.category = category
             .filter(|c| shown.contains(c))
@@ -270,6 +466,69 @@ impl Settings {
         s.query = query.to_owned();
         s.category = category;
         s
+    }
+
+    /// Read the catalogued settings' values again (after the scope
+    /// changed, an Apply, or `Invalidation::Settings`).
+    pub fn read_values(&mut self, ide: &Ide) {
+        self.scoped = catalogued(ide)
+            .filter(|d| d.scopes.contains(&ScopeKind::Language))
+            .map(|d| d.key.as_str())
+            .collect();
+        self.values = catalogued(ide)
+            .filter_map(|d| {
+                let scope = if d.scopes.contains(&ScopeKind::Language) {
+                    &self.scope
+                } else {
+                    &SettingScope::Application
+                };
+                ide.setting(&d.key, scope).ok().map(|v| (d.key.as_str(), v))
+            })
+            .collect();
+    }
+
+    /// The scope catalogued settings are read and written in. Pending
+    /// changes keep the scope they were made in.
+    pub fn set_scope(&mut self, ide: &Ide, scope: SettingScope) {
+        self.scope = scope;
+        self.read_values(ide);
+    }
+
+    /// The scopes a page with language-scoped settings offers: the
+    /// application, then each language (id, title).
+    pub fn scopes(ide: &Ide) -> Vec<(SettingScope, String)> {
+        let mut out = vec![(SettingScope::Application, "All languages".to_owned())];
+        let mut langs: Vec<_> = ide
+            .languages()
+            .iter()
+            .map(|l| (l.id.as_str().to_owned(), l.name.clone()))
+            .collect();
+        langs.sort_by_key(|l| l.1.to_lowercase());
+        out.extend(
+            langs
+                .into_iter()
+                .map(|(id, name)| (SettingScope::Language(id), name)),
+        );
+        out
+    }
+
+    /// The scope a write of `key` goes to: the page's scope for a
+    /// language-scoped setting, else the application.
+    fn scope_for(&self, key: &str) -> SettingScope {
+        if self.scoped.contains(key) {
+            self.scope.clone()
+        } else {
+            SettingScope::Application
+        }
+    }
+
+    fn edit_of(&self, key: &str) -> Option<&Edit> {
+        let scope = self.scope_for(key);
+        self.edits
+            .iter()
+            .rev()
+            .find(|(k, s, _)| *k == key && *s == scope)
+            .map(|(_, _, e)| e)
     }
 
     /// Read the extensions with settings again (after
@@ -329,7 +588,7 @@ impl Settings {
             .keymap
             .as_ref()
             .is_some_and(|k| !ide.keymaps().iter().any(|m| &m.id == k));
-        vec![
+        let mut out = vec![
             Field {
                 id: THEME,
                 category: Category::Appearance,
@@ -339,10 +598,11 @@ impl Settings {
                     selected: theme,
                     options: themes,
                 },
-                origin: origin(d.appearance.color_theme.is_none()),
+                origin: origin(d.appearance.color_theme.is_none()).into(),
                 changed: d.appearance.color_theme != o.appearance.color_theme,
                 live: true,
                 restart: false,
+                scoped: false,
             },
             Field {
                 id: ICON_SIZE,
@@ -362,10 +622,11 @@ impl Settings {
                         })
                         .collect(),
                 },
-                origin: origin(d.appearance.icon_size == defaults.icon_size),
+                origin: origin(d.appearance.icon_size == defaults.icon_size).into(),
                 changed: d.appearance.icon_size != o.appearance.icon_size,
                 live: true,
                 restart: false,
+                scoped: false,
             },
             Field {
                 id: HIGH_CONTRAST,
@@ -373,10 +634,11 @@ impl Settings {
                 title: "High-contrast icons",
                 description: "Draw icon tones in the text colour.".into(),
                 value: Value::Toggle(d.appearance.high_contrast),
-                origin: origin(!d.appearance.high_contrast),
+                origin: origin(!d.appearance.high_contrast).into(),
                 changed: d.appearance.high_contrast != o.appearance.high_contrast,
                 live: true,
                 restart: false,
+                scoped: false,
             },
             Field {
                 id: KEYMAP,
@@ -391,10 +653,11 @@ impl Settings {
                     selected: d.keymap.clone().unwrap_or_default(),
                     options: keymaps,
                 },
-                origin: origin(d.keymap.is_none()),
+                origin: origin(d.keymap.is_none()).into(),
                 changed: d.keymap != o.keymap,
                 live: false,
                 restart: false,
+                scoped: false,
             },
             Field {
                 id: PREDICTION,
@@ -402,10 +665,11 @@ impl Settings {
                 title: "Predictive debugging",
                 description: "Predict values from the code before it runs, for languages without their own setting.".into(),
                 value: Value::Toggle(d.prediction),
-                origin: origin(d.prediction),
+                origin: origin(d.prediction).into(),
                 changed: d.prediction != o.prediction,
                 live: false,
                 restart: false,
+                scoped: false,
             },
             Field {
                 id: CONTINUOUS,
@@ -413,12 +677,30 @@ impl Settings {
                 title: "Continuous testing",
                 description: "Experimental. Runs the affected tests after files change. Off by default: nothing runs in the background unless you turn it on.".into(),
                 value: Value::Toggle(d.continuous_tests),
-                origin: origin(!d.continuous_tests),
+                origin: origin(!d.continuous_tests).into(),
                 changed: d.continuous_tests != o.continuous_tests,
                 live: false,
                 restart: false,
+                scoped: false,
             },
-        ]
+        ];
+        for d in catalogued(ide) {
+            let key = d.key.as_str();
+            let Some(v) = self.values.get(key) else {
+                continue;
+            };
+            let (value, origin, changed) = match self.edit_of(key) {
+                Some(Edit::Set(new)) => (new.clone(), origin_text(&v.origin), true),
+                Some(Edit::Reset) => (
+                    d.default.clone().unwrap_or(Json::Null),
+                    "Default".to_owned(),
+                    true,
+                ),
+                None => (v.effective.clone(), origin_text(&v.origin), false),
+            };
+            out.push(catalogue_field(d, &value, origin, changed));
+        }
+        out
     }
 
     fn query_words(&self) -> Vec<String> {
@@ -560,7 +842,17 @@ impl Settings {
             (KEYMAP, Set::Choice(k)) => d.keymap = (!k.is_empty()).then_some(k),
             (PREDICTION, Set::Toggle(on)) => d.prediction = on,
             (CONTINUOUS, Set::Toggle(on)) => d.continuous_tests = on,
-            _ => {}
+            (key, value) => {
+                let Some(key) = self.values.keys().find(|k| **k == key).copied() else {
+                    return;
+                };
+                let edit = match value {
+                    Set::Json(v) => Edit::Set(v),
+                    Set::Toggle(on) => Edit::Set(Json::Bool(on)),
+                    Set::Choice(c) => Edit::Set(Json::String(c)),
+                };
+                self.put_edit(key, edit);
+            }
         }
     }
 
@@ -593,6 +885,36 @@ impl Settings {
             Category::Experiments => self.draft.continuous_tests = false,
             _ => {}
         }
+        // Catalogued settings of the page that are not at their default.
+        let keys: Vec<&'static str> = self
+            .fields(ide)
+            .into_iter()
+            .filter(|f| {
+                f.category == self.category
+                    && f.origin != "Default"
+                    && self.values.contains_key(f.id)
+                    && !matches!(f.value, Value::ReadOnly { .. })
+            })
+            .map(|f| f.id)
+            .collect();
+        for key in keys {
+            self.put_edit(key, Edit::Reset);
+        }
+    }
+
+    /// Record a pending change of a catalogued setting (replacing an
+    /// earlier one in the same scope); a value equal to the saved one
+    /// drops the change.
+    fn put_edit(&mut self, key: &'static str, edit: Edit) {
+        let scope = self.scope_for(key);
+        self.edits.retain(|(k, s, _)| !(*k == key && *s == scope));
+        let saved = self.values.get(key).map(|v| &v.effective);
+        if let Edit::Set(v) = &edit
+            && Some(v) == saved
+        {
+            return;
+        }
+        self.edits.push((key, scope, edit));
     }
 
     /// The current page has a value that is not its default.
@@ -605,7 +927,7 @@ impl Settings {
     /// Something is not applied yet (appearance previews count: Cancel
     /// would undo them).
     pub fn changed(&self) -> bool {
-        self.draft != self.original
+        self.draft != self.original || !self.edits.is_empty()
     }
 
     /// Write the draft. Returns false, with the reasons in `errors`, when
@@ -624,6 +946,24 @@ impl Settings {
         if d.continuous_tests != self.original.continuous_tests {
             ide.set_continuous_tests(d.continuous_tests);
         }
+        let titles: std::collections::BTreeMap<&str, &str> = catalogued(ide)
+            .map(|d| (d.key.as_str(), d.title.as_str()))
+            .collect();
+        let mut kept = Vec::new();
+        for (key, scope, edit) in std::mem::take(&mut self.edits) {
+            let done = match &edit {
+                Edit::Set(v) => ide.set_setting(key, &scope, v.clone()),
+                Edit::Reset => ide.reset_setting(key, &scope),
+            };
+            if let Err(e) = done {
+                self.errors
+                    .push(format!("{}: {e}", titles.get(key).copied().unwrap_or(key)));
+                // A refused value stays pending, to be corrected.
+                kept.push((key, scope, edit));
+            }
+        }
+        self.edits = kept;
+        self.read_values(ide);
         self.original = Values::read(ide);
         self.draft = self.original.clone();
         self.theme_at_open = ide.theme().id.clone();
@@ -645,6 +985,7 @@ impl Settings {
             self.errors.push(e);
         }
         self.draft = self.original.clone();
+        self.edits.clear();
     }
 }
 
@@ -678,7 +1019,14 @@ pub fn search(ide: &Ide, text: &str, limit: usize) -> Vec<Found> {
         extensions: Vec::new(),
         pane: Pane::default(),
         toolchains: Toolchains::default(),
+        scope: SettingScope::Application,
+        values: Default::default(),
+        edits: Vec::new(),
+        scoped: Default::default(),
+        languages: Vec::new(),
     };
+    let mut probe = probe;
+    probe.read_values(ide);
     let mut out: Vec<Found> = probe
         .fields(ide)
         .into_iter()
@@ -727,12 +1075,13 @@ mod tests {
         let (ide, dir) = ide("categories");
         let s = Settings::open(&ide, None);
         let shown = s.categories(&ide);
-        assert_eq!(shown.first(), Some(&Category::Appearance));
+        assert_eq!(shown.first(), Some(&Category::General));
+        assert!(shown.contains(&Category::Editor) && shown.contains(&Category::Advanced));
         assert_eq!(shown.last(), Some(&Category::Experiments));
         assert!(shown.contains(&Category::Keymap) && shown.contains(&Category::Debugger));
         assert!(shown.contains(&Category::Languages) && shown.contains(&Category::Build));
         // Nothing to show yet: not listed.
-        assert!(!shown.contains(&Category::Database) && !shown.contains(&Category::General));
+        assert!(!shown.contains(&Category::Database));
         assert!(shown.windows(2).all(|w| w[0] < w[1]));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -849,6 +1198,70 @@ mod tests {
         assert!(search(&ide, "zzzz", 8).is_empty());
         let s = Settings::open_at(&ide, Category::Appearance, "theme");
         assert_eq!(s.page(&ide).len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn catalogued_settings_wait_for_apply_and_scope_by_language() {
+        let (mut ide, dir) = ide("catalogue");
+        let mut s = Settings::open(&ide, Some(Category::Editor));
+        let tab = s
+            .page(&ide)
+            .into_iter()
+            .find(|f| f.id == "editor.tab_size")
+            .unwrap();
+        assert!(tab.scoped && tab.origin == "Default");
+        s.set(&mut ide, "editor.tab_size", Set::Json(serde_json::json!(2)));
+        assert!(s.changed());
+        assert_eq!(ide.settings().editor.tab_size, 4, "not before Apply");
+        assert!(s.apply(&mut ide), "{:?}", s.errors);
+        assert_eq!(ide.settings().editor.tab_size, 2);
+        let tab = s
+            .page(&ide)
+            .into_iter()
+            .find(|f| f.id == "editor.tab_size")
+            .unwrap();
+        assert_eq!(tab.origin, "Application settings");
+        // A language's own value.
+        s.set_scope(&ide, SettingScope::Language("rust".into()));
+        s.set(&mut ide, "editor.tab_size", Set::Json(serde_json::json!(8)));
+        assert!(s.apply(&mut ide), "{:?}", s.errors);
+        let tab = s
+            .page(&ide)
+            .into_iter()
+            .find(|f| f.id == "editor.tab_size")
+            .unwrap();
+        assert_eq!(tab.origin, "Language settings (rust)");
+        assert_eq!(
+            ide.settings().editor.tab_size,
+            2,
+            "the application value stays"
+        );
+        // A refused value stays pending with the core's reason.
+        s.set(
+            &mut ide,
+            "editor.tab_size",
+            Set::Json(serde_json::json!(-3)),
+        );
+        assert!(!s.apply(&mut ide));
+        assert!(s.errors[0].starts_with("Tab size:"), "{:?}", s.errors);
+        assert!(s.changed());
+        s.cancel(&mut ide);
+        // Restore Defaults resets the page in its scope.
+        s.set_scope(&ide, SettingScope::Application);
+        s.restore_defaults(&mut ide);
+        assert!(s.apply(&mut ide), "{:?}", s.errors);
+        assert_eq!(ide.settings().editor.tab_size, 4);
+        // Read-only settings say why.
+        s.select(Category::Security);
+        let sources = s
+            .page(&ide)
+            .into_iter()
+            .find(|f| f.id == "toolchains.sources");
+        assert!(matches!(
+            sources.map(|f| f.value),
+            Some(Value::ReadOnly { .. })
+        ));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

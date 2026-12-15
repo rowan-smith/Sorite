@@ -1239,6 +1239,62 @@
    "place": "Editor context menu; Dependencies tool window",
    "package": "Phase 3 028 (native view to follow)",
    "note": "Phase 3 028 core command; the native Dependencies tool window is not built yet"
+  },
+  "packages.search": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Right dock: Dependencies tool window (package dialogs)",
+   "package": "Phase 3 029 (native dialogs to follow)",
+   "note": "Phase 3 029 frontend command: the native search, add, update and remove dialogs are not built yet"
+  },
+  "packages.add": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Right dock: Dependencies tool window (package dialogs)",
+   "package": "Phase 3 029 (native dialogs to follow)",
+   "note": "Phase 3 029 frontend command: the native search, add, update and remove dialogs are not built yet"
+  },
+  "packages.update": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Right dock: Dependencies tool window (package dialogs)",
+   "package": "Phase 3 029 (native dialogs to follow)",
+   "note": "Phase 3 029 frontend command: the native search, add, update and remove dialogs are not built yet"
+  },
+  "packages.remove": {
+   "native": "missing",
+   "native_entry": "none",
+   "place": "Right dock: Dependencies tool window (package dialogs)",
+   "package": "Phase 3 029 (native dialogs to follow)",
+   "note": "Phase 3 029 frontend command: the native search, add, update and remove dialogs are not built yet"
+  },
+  "packages.outdated": {
+   "native": "partial",
+   "native_entry": "palette",
+   "place": "Right dock: Dependencies tool window header",
+   "package": "Phase 3 029 (native view to follow)",
+   "note": "Phase 3 029 core command, reached from Search Everywhere; results arrive as notifications until the native Dependencies tool window exists"
+  },
+  "packages.audit": {
+   "native": "partial",
+   "native_entry": "palette",
+   "place": "Right dock: Dependencies tool window header",
+   "package": "Phase 3 029 (native view to follow)",
+   "note": "Phase 3 029 core command, reached from Search Everywhere; results arrive as notifications until the native Dependencies tool window exists"
+  },
+  "packages.restore": {
+   "native": "partial",
+   "native_entry": "palette",
+   "place": "Right dock: Dependencies tool window header",
+   "package": "Phase 3 029 (native view to follow)",
+   "note": "Phase 3 029 core command, reached from Search Everywhere; results arrive as notifications until the native Dependencies tool window exists"
+  },
+  "packages.cancel": {
+   "native": "partial",
+   "native_entry": "palette",
+   "place": "Right dock: Dependencies tool window header",
+   "package": "Phase 3 029 (native view to follow)",
+   "note": "Phase 3 029 core command, reached from Search Everywhere; results arrive as notifications until the native Dependencies tool window exists"
   }
  },
  "views": {

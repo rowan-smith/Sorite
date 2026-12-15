@@ -4,6 +4,7 @@
 //! lists planned features as unavailable, embeds an extension's settings,
 //! and every control is named for a screen reader.
 
+use eframe::egui::accesskit::Role;
 use eframe::egui::{Key, Modifiers};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -54,7 +55,7 @@ fn settings_open_from_the_toolbar_with_their_categories() {
         "the toolbar's Settings opens the dialog"
     );
     let tabs = tabs(&h);
-    assert_eq!(tabs.first().map(String::as_str), Some("Appearance"));
+    assert_eq!(tabs.first().map(String::as_str), Some("General"));
     assert_eq!(tabs.last().map(String::as_str), Some("Experiments"));
     assert!(
         !tabs.iter().any(|t| t == "Database"),
@@ -76,6 +77,8 @@ fn the_theme_previews_at_once_and_cancel_puts_it_back() {
         (BUILTIN_DARK, "Sorite Dark")
     };
     open(&mut h);
+    h.get_by_label("Appearance").click();
+    frames(&mut h, 3);
     h.get_by_label_contains("Colour theme:").click();
     frames(&mut h, 4);
     h.get_by_label(label).click();
@@ -177,6 +180,10 @@ fn the_development_environment_pages_read_only_while_shown() {
     frames(&mut h, 3);
     assert!(h.query_by_label("Rediscover").is_some());
     assert!(h.query_by_label("Installed by Sorite").is_some());
+    wait_until(&mut h, "discovery to settle", |app| {
+        !app.ide.toolchains_discovering()
+    });
+    frames(&mut h, 3);
     let after = reads(&h);
     assert!(after > 0);
     frames(&mut h, 5);
@@ -211,4 +218,68 @@ fn search_everywhere_opens_a_setting() {
     };
     assert_eq!(s.category.title(), "Appearance");
     assert!(h.query_by_label_contains("Colour theme:").is_some());
+}
+
+/// Editor settings from the core's catalogue: a number waits for Apply,
+/// can be set for one language, and the core's refusal is shown.
+#[test]
+fn catalogued_editor_settings_apply_per_language() {
+    let (mut h, _ws) = launch();
+    open(&mut h);
+    h.get_by_label("Editor").click();
+    frames(&mut h, 3);
+    assert!(
+        h.query_by_role_and_label(Role::SpinButton, "Tab size")
+            .is_some()
+    );
+    assert!(
+        h.query_by_label_contains("Settings scope: All languages")
+            .is_some()
+    );
+    // The language list is longer than its popup: choose the scope as the
+    // combo box's entry does.
+    {
+        let app = h.state_mut();
+        let Some(Dialog::Settings(s)) = &mut app.dialog else {
+            panic!("open");
+        };
+        let rust = ide_core::settings_catalogue::SettingScope::Language("rust".into());
+        assert!(
+            s.languages
+                .iter()
+                .any(|(scope, name)| *scope == rust && name == "Rust")
+        );
+        s.set_scope(&app.ide, rust);
+    }
+    frames(&mut h, 3);
+    assert!(h.query_by_label_contains("Settings scope: Rust").is_some());
+    {
+        let app = h.state_mut();
+        let Some(Dialog::Settings(s)) = &mut app.dialog else {
+            panic!("open");
+        };
+        s.set(
+            &mut app.ide,
+            "editor.tab_size",
+            ide_workbench::model::settings::Set::number(2.0, true),
+        );
+    }
+    frames(&mut h, 3);
+    assert!(h.query_by_label_contains("not applied yet").is_some());
+    h.get_by_label("Apply").click();
+    frames(&mut h, 3);
+    {
+        let app = h.state();
+        let Some(Dialog::Settings(s)) = &app.dialog else {
+            panic!("open");
+        };
+        assert!(s.errors.is_empty(), "{:?}", s.errors);
+        let tab = s
+            .page(&app.ide)
+            .into_iter()
+            .find(|f| f.id == "editor.tab_size");
+        assert_eq!(tab.unwrap().origin, "Language settings (rust)");
+    }
+    assert_eq!(h.state().ide.settings().editor.tab_size, 4);
+    assert_every_control_named(h.root().accesskit_node());
 }

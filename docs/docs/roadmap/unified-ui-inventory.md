@@ -10,7 +10,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 **Native state:** *working* means the native application reaches it from the model or the core; *partial* means it is reached but drawn by the egui application's own older view or only part of it is there; *missing* means the native application has no entry point yet. Every registered command is also reached from the command palette, which becomes Search Everywhere's actions (UI-005).
 
-Totals: 204 working, 10 partial, 21 missing.
+Totals: 204 working, 14 partial, 25 missing.
 
 ## Commands
 
@@ -252,6 +252,14 @@ Totals: 204 working, 10 partial, 21 missing.
 | Go to Lockfile Entry or Manifest | `dependencies.goToCounterpart` | none | palette, main menu, editor menu | missing | Editor context menu; Dependencies tool window | Phase 3 028 (native view to follow) |
 | Refresh Dependencies | `dependencies.refresh` | none | palette, main menu | missing | Right dock: Dependencies tool window header | Phase 3 028 (native view to follow) |
 | Resolve Dependency Graph | `dependencies.resolve` | none | palette, main menu | missing | Right dock: Dependencies tool window | Phase 3 028 (native view to follow) |
+| Add Package… | `packages.add` | none | palette, main menu | missing | Right dock: Dependencies tool window (package dialogs) | Phase 3 029 (native dialogs to follow) |
+| Audit Packages for Vulnerabilities | `packages.audit` | palette | palette, main menu | partial | Right dock: Dependencies tool window header | Phase 3 029 (native view to follow) |
+| Cancel Package Operations | `packages.cancel` | palette | palette, main menu | partial | Right dock: Dependencies tool window header | Phase 3 029 (native view to follow) |
+| Check for Outdated Packages | `packages.outdated` | palette | palette, main menu | partial | Right dock: Dependencies tool window header | Phase 3 029 (native view to follow) |
+| Remove Package… | `packages.remove` | none | palette, main menu | missing | Right dock: Dependencies tool window (package dialogs) | Phase 3 029 (native dialogs to follow) |
+| Restore Packages | `packages.restore` | palette | palette, main menu | partial | Right dock: Dependencies tool window header | Phase 3 029 (native view to follow) |
+| Search Packages… | `packages.search` | none | palette, main menu | missing | Right dock: Dependencies tool window (package dialogs) | Phase 3 029 (native dialogs to follow) |
+| Update Package… | `packages.update` | none | palette, main menu | missing | Right dock: Dependencies tool window (package dialogs) | Phase 3 029 (native dialogs to follow) |
 | Add Folder to Workspace… | `workspace.addFolder` | palette | page command (palette) | working | Application menu; project selector | UI-005 |
 | Allow Sharing This Folder with AI | `workspace.allowSharing` | palette, application menu | palette, main menu | working | Status bar: trust and sharing item; project tool window: folder menu | UI-004 |
 | Turn Off Sharing This Folder with AI | `workspace.denySharing` | palette, application menu | palette, main menu | working | Status bar: trust and sharing item; project tool window: folder menu | UI-004 |

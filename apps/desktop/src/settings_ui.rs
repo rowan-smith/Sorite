@@ -35,6 +35,8 @@ enum Act {
     CancelJob(u64),
     Choose(String, String, String),
     ClearOverride(String),
+    Scope(ide_core::settings_catalogue::SettingScope),
+    Command(String),
     Apply,
     Ok,
     Cancel,
@@ -148,6 +150,14 @@ impl AxiomApp {
                     s.toolchains.select(&mut self.ide, &project, &tool, &exe)
                 }
                 Act::ClearOverride(tool) => s.toolchains.clear_override(&mut self.ide, &tool),
+                Act::Scope(scope) => s.set_scope(&self.ide, scope),
+                Act::Command(id) => {
+                    // Leave the dialog for the command's own place.
+                    s.cancel(&mut self.ide);
+                    open = false;
+                    let ctx = ctx.clone();
+                    self.run_command(&id, &ctx);
+                }
                 Act::Apply => {
                     s.apply(&mut self.ide);
                 }
@@ -262,6 +272,9 @@ fn page_body(
     if s.category == Category::Appearance {
         ui.weak("Changes here are shown at once; Cancel puts the previous look back.");
     }
+    if page.iter().any(|f| f.scoped) {
+        scope_selector(ui, s, acts);
+    }
     ui.add_space(t.spacing.s);
     for field in page {
         field_row(ui, field, acts);
@@ -328,6 +341,68 @@ fn field_row(ui: &mut egui::Ui, field: &Field, acts: &mut Vec<Act>) {
                     .widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, &name));
             });
         }
+        Value::Number {
+            value,
+            min,
+            max,
+            integer,
+        } => {
+            ui.horizontal(|ui| {
+                ui.label(field.title);
+                let mut v = *value;
+                let mut drag = egui::DragValue::new(&mut v);
+                drag = drag.range(min.unwrap_or(f64::MIN)..=max.unwrap_or(f64::MAX));
+                if *integer {
+                    drag = drag.fixed_decimals(0).speed(1);
+                }
+                let r = ui.add(drag);
+                let name = field.title;
+                r.widget_info(|| WidgetInfo::labeled(Role::SpinButton, true, name));
+                if r.changed() {
+                    acts.push(Act::Set(field.id, Set::number(v, *integer)));
+                }
+            });
+        }
+        Value::Text { text, max_len } => {
+            let mut text = text.clone();
+            text_line(ui, field.title, &mut text, *max_len, |t| {
+                acts.push(Act::Set(field.id, Set::text(&t)));
+            });
+        }
+        Value::Colour(text) => {
+            let mut text = text.clone();
+            text_line(ui, field.title, &mut text, 9, |t| {
+                acts.push(Act::Set(field.id, Set::text(&t)));
+            });
+        }
+        Value::List(items) => {
+            let mut text = items.join(", ");
+            text_line(ui, field.title, &mut text, model::MAX_LIST_TEXT, |t| {
+                acts.push(Act::Set(field.id, Set::list(&t)));
+            });
+        }
+        Value::ReadOnly {
+            text,
+            reason,
+            command,
+        } => {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(field.title);
+                ui.label(if text.is_empty() { "(none)" } else { text });
+            });
+            ui.weak(*reason);
+            if let Some(command) = command {
+                let r = ui.button("Change…");
+                let name = format!("Change {}", field.title);
+                r.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+                if r.clicked() {
+                    acts.push(Act::Command(command.to_string()));
+                }
+            }
+        }
+    }
+    if field.scoped {
+        ui.weak("Can be set for one language: choose it in Scope above.");
     }
     ui.weak(&field.description);
     let mut state = format!("Set by: {}", field.origin);
@@ -651,4 +726,54 @@ fn requirements_page(ui: &mut egui::Ui, t: &tc::Toolchains, env: &Env, acts: &mu
             ui.colored_label(c.warning, format!("{}: {message}", file.display()));
         }
     }
+}
+
+/// A one-line text field with its label; `changed` gets the new text.
+fn text_line(
+    ui: &mut egui::Ui,
+    title: &str,
+    text: &mut String,
+    max_len: usize,
+    changed: impl FnOnce(String),
+) {
+    ui.horizontal(|ui| {
+        ui.label(title);
+        let r = ui.add(
+            egui::TextEdit::singleline(text)
+                .char_limit(max_len)
+                .desired_width(style::sizes(ui.ctx()).field),
+        );
+        let name = title.to_owned();
+        r.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, &name));
+        if r.changed() {
+            changed(text.clone());
+        }
+    });
+}
+
+/// Where the page's language-scoped settings are read and written.
+fn scope_selector(ui: &mut egui::Ui, s: &Settings, acts: &mut Vec<Act>) {
+    let scopes = &s.languages;
+    let shown = scopes
+        .iter()
+        .find(|(sc, _)| *sc == s.scope)
+        .map_or("All languages", |(_, l)| l.as_str())
+        .to_owned();
+    ui.horizontal(|ui| {
+        ui.label("Scope");
+        let combo = egui::ComboBox::from_id_salt("settings-scope")
+            .selected_text(&shown)
+            .width(style::sizes(ui.ctx()).field_narrow)
+            .show_ui(ui, |ui| {
+                for (scope, label) in scopes {
+                    if ui.selectable_label(*scope == s.scope, label).clicked() {
+                        acts.push(Act::Scope(scope.clone()));
+                    }
+                }
+            });
+        let name = format!("Settings scope: {shown}");
+        combo
+            .response
+            .widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, &name));
+    });
 }
