@@ -1,10 +1,12 @@
 command ai.allowDebuggerSharing Command
 command ai.allowInline Command
 command ai.editSelection Command
+command ai.explainArtifact Command
 command ai.explainBuildFailure Command
 command ai.explainConflict Command
 command ai.explainCoverage Command
 command ai.explainDebuggerState Command
+command ai.explainDependencies Command
 command ai.explainDiagnostic Command
 command ai.explainPrediction Command
 command ai.explainProfile Command

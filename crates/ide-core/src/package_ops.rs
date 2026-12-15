@@ -261,6 +261,16 @@ impl std::fmt::Debug for PackageOps {
 }
 
 impl PackageOps {
+    /// The most recent audit of `project` that has an outcome.
+    pub(crate) fn latest_audit(&self, project: &str) -> Option<PackageRun> {
+        self.runs
+            .iter()
+            .rev()
+            .map(|r| &r.run)
+            .find(|r| r.project == project && r.audit_status().is_some())
+            .cloned()
+    }
+
     fn id(&mut self) -> u64 {
         self.next += 1;
         self.next

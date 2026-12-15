@@ -27,6 +27,12 @@ const NATIVE: &[(&str, &str, NativeFn)] = &[
     (ids::AI_EXPLAIN_PROFILE, "ai", |ide, call| {
         workflow(ide, call, "sorite.workflow.explainProfile")
     }),
+    (ids::AI_EXPLAIN_DEPENDENCIES, "ai", |ide, call| {
+        workflow(ide, call, "sorite.workflow.explainDependencies")
+    }),
+    (ids::AI_EXPLAIN_ARTIFACT, "ai", |ide, call| {
+        workflow(ide, call, "sorite.workflow.explainArtifact")
+    }),
     (ids::HTTP_SEND, "http", |ide, call| {
         let id = call.active.ok_or("no .http document is active")?;
         let line = ide

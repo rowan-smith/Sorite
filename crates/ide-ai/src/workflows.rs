@@ -34,6 +34,11 @@ pub struct CommandSite {
     pub last_run: Option<u64>,
     /// The most recent profile that has been read, if any.
     pub profile: Option<u64>,
+    /// The project whose dependencies apply here: the one holding the
+    /// active document, or the only one.
+    pub project: Option<String>,
+    /// The most recently opened compiled artifact that has been inspected.
+    pub artifact: Option<u64>,
 }
 
 /// One item of a context recipe. Each names a registered context source
@@ -66,6 +71,11 @@ pub enum ContextNeed {
     Coverage,
     /// The most recent profile that has been read.
     Profile,
+    /// The project's manifests, lockfiles, dependency graph and latest
+    /// vulnerability audit.
+    Dependencies,
+    /// The most recently opened inspected artifact's summary.
+    Artifact,
 }
 
 /// How the answer is used.
@@ -186,6 +196,17 @@ impl Workflow {
                     profile: site
                         .profile
                         .ok_or_else(|| "record or import a profile first".to_owned())?,
+                },
+                ContextNeed::Dependencies => ContextRequest::Dependencies {
+                    project: site.project.clone().ok_or_else(|| {
+                        "open a file of a project whose dependencies Sorite reads".to_owned()
+                    })?,
+                },
+                ContextNeed::Artifact => ContextRequest::Artifact {
+                    artifact: site
+                        .artifact
+                        .ok_or_else(|| "open and inspect a compiled artifact first".to_owned())?,
+                    document: None,
                 },
             });
         }
@@ -416,6 +437,29 @@ pub fn built_in_workflows() -> Vec<Workflow> {
              suggestion on the measured samples shown, give the measured share, and label \
              anything the profile does not show as a hypothesis to measure.",
             [Profile],
+            Prose,
+            None
+        ),
+        built_in!(
+            "sorite.workflow.explainDependencies",
+            "Explain dependencies and vulnerabilities",
+            "Explain this project's dependencies: what pulls in each problem package, the \
+             duplicates and cycles, and the vulnerability audit's findings by severity with the \
+             smallest upgrade that fixes each. The audit's findings come from its source, not \
+             from you: say where a package was not checked, never call an incomplete audit \
+             clean, and label anything not shown here as a hypothesis. Do not change anything.",
+            [Dependencies],
+            Prose,
+            None
+        ),
+        built_in!(
+            "sorite.workflow.explainArtifact",
+            "Explain artifact",
+            "Explain this compiled artifact from its inspection: what it is, what it contains \
+             and anything unusual. Say which parts were read from the file and which are \
+             decompiled or disassembled (and so may differ from the source), and label anything \
+             else as a hypothesis.",
+            [Artifact],
             Prose,
             None
         ),

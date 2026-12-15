@@ -349,3 +349,80 @@ fn a_root_label_is_not_judged_as_a_folder_name() {
     );
     assert!(!prepared.body.contains("const y"), "{}", prepared.body);
 }
+
+/// Reviewed configuration and version-control file edits: a plan that
+/// changes a manifest and `.gitignore` is applied to buffers through the
+/// review, and nothing is saved, staged or committed.
+#[test]
+fn config_and_vcs_files_are_edited_only_through_the_review() {
+    let mut f = fixture();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(&f.server)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("HOME", &f.server)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let manifest = "[package]\nname = \"server\"\n";
+    fs::write(f.server.join("Cargo.toml"), manifest).unwrap();
+    fs::write(f.server.join(".gitignore"), "/target\n").unwrap();
+    git(&["init", "-q"]);
+    git(&["add", "."]);
+    git(&[
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.invalid",
+        "commit",
+        "-q",
+        "-m",
+        "init",
+    ]);
+    let cargo = f.server.join("Cargo.toml");
+    let ignore = f.server.join(".gitignore");
+    let prepared = prepare(&f, &[&cargo, &ignore]);
+    let shared = prepared.shared_files();
+    assert_eq!(shared.len(), 2, "{shared:?}");
+    let plan = serde_json::json!({
+        "explanation": "ignore logs and add an edition",
+        "changes": [
+            {"path": "server/Cargo.toml", "revision": revision_of(&shared, &cargo).to_string(),
+             "edits": [{"start_line": 3, "end_line": 2, "old_text": "",
+                "new_text": "edition = \"2024\"\n"}]},
+            {"path": "server/.gitignore", "revision": revision_of(&shared, &ignore).to_string(),
+             "edits": [{"start_line": 2, "end_line": 1, "old_text": "", "new_text": "*.log\n"}]}
+        ]
+    })
+    .to_string();
+    let proposal = f
+        .ide
+        .proposal_from_plan(
+            "AI: config",
+            "local/m",
+            &parse_edit_plan(&plan).unwrap(),
+            &shared,
+        )
+        .unwrap();
+    let reviewed = f.ide.preview_proposal(&proposal).unwrap();
+    f.ide
+        .apply_reviewed(&proposal, &|_, _| true, &reviewed)
+        .unwrap();
+    let text = |path: &Path| {
+        f.ide
+            .documents()
+            .find(|d| d.path == path)
+            .unwrap()
+            .text
+            .text()
+    };
+    assert!(text(&cargo).ends_with("edition = \"2024\"\n"));
+    assert_eq!(text(&ignore), "/target\n*.log\n");
+    // Nothing written, staged or committed.
+    assert_eq!(fs::read_to_string(&cargo).unwrap(), manifest);
+    assert_eq!(git(&["status", "--porcelain"]), "");
+    assert_eq!(git(&["rev-list", "--count", "HEAD"]).trim(), "1");
+}
