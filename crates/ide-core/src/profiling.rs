@@ -1230,6 +1230,16 @@ fn read_benchmark(path: &Path, workload: &str) -> Result<BenchmarkRun, String> {
     .map_err(|e| e.0)
 }
 
+/// The last non-empty line of `text`, cut to 300 characters.
+fn last_line(text: &Option<String>) -> Option<String> {
+    let line = text
+        .as_deref()?
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())?;
+    Some(line.trim().chars().take(300).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::file_url_path;
@@ -1252,14 +1262,4 @@ mod tests {
         assert_eq!(file_url_path("node:internal/main"), None);
         assert_eq!(file_url_path("https://example.com/a.js"), None);
     }
-}
-
-/// The last non-empty line of `text`, cut to 300 characters.
-fn last_line(text: &Option<String>) -> Option<String> {
-    let line = text
-        .as_deref()?
-        .lines()
-        .rev()
-        .find(|l| !l.trim().is_empty())?;
-    Some(line.trim().chars().take(300).collect())
 }
