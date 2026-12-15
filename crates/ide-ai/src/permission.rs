@@ -15,8 +15,25 @@ use crate::registry::Route;
 /// Any trust or permission change bumps the epoch, invalidating grants.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct WorkspaceScope {
+    /// The primary root.
     pub root: PathBuf,
     pub epoch: u64,
+    /// Every open root with its label, in order, when several are open
+    /// (empty with one). Shared paths are then named `label/relative`
+    /// after the deepest root that holds them, so a plan can name a file
+    /// in any root; each root's own decisions still apply to its files.
+    pub roots: Vec<(String, PathBuf)>,
+}
+
+impl WorkspaceScope {
+    /// A scope with one root.
+    pub fn single(root: PathBuf, epoch: u64) -> Self {
+        Self {
+            root,
+            epoch,
+            roots: Vec::new(),
+        }
+    }
 }
 
 /// What a grant allows. Execution and writes exist so they can be refused

@@ -78,6 +78,16 @@ flowchart LR
 - Each changed file must be one that was shared, at the **revision** shown in its `<context>` element; anything else is refused, as are ignored and secret files and paths that leave the folder, including through links.
 - Old text is checked again by the common preflight, so a proposal that no longer matches cannot apply.
 - The review shows every change with per-edit and all-at-once accept. Applying changes open buffers only: nothing is saved, and **Undo Last Multi-File Change** reverts every file together.
+
+#### Cross-language edits across roots
+
+A change that spans languages, such as renaming an endpoint in a Rust server and in the TypeScript client that calls it, is one edit plan and one proposal. This is the basic, reviewed form; semantic cross-language refactoring belongs to Phase 4, and nothing here understands either language.
+
+- With several roots open, every shared file is named after its root's label (`server/src/api.rs`, `web/src/client.ts`), chosen by the deepest root that holds it, so the model can name a file in any root. With one root, names are unchanged.
+- A plan's path starting with a root's label is resolved inside that root; any other path is inside the primary root. The built-in never-shared list and your exclusions are applied inside the root, so a root's label is never mistaken for a folder name (a root folder called `build` is still shared; a `build` folder inside a root is not).
+- **Each root decides for its own files.** A request naming a file in a root whose sharing is off is refused as a whole. If sharing is turned off after the request was sent, a plan that changes that root's file is refused, and nothing partial is proposed.
+- Revisions, the review's preview, conflict detection and undo are those of every other proposal: a change on disk or in the editor in either root, before or during the review, stops the whole change, and one undo reverts every file in every root.
+- Agents are unchanged: their tools stay inside the primary root.
 - New files must go in an existing folder.
 
 ### Inline suggestions (ghost text)
