@@ -937,23 +937,30 @@ impl Ide {
             return Vec::new();
         };
         // Shown (and scored) as the path inside its root, prefixed with the
-        // root's label when several roots are open.
+        // root's label when several roots are open. Scored with '/' between
+        // components on every platform, and a '\\' typed on Windows counts
+        // as '/', so "src/util.rs" finds `src\\util.rs` there too.
         let multi = self.roots().len() > 1;
+        let query = if cfg!(windows) {
+            query.replace('\\', "/")
+        } else {
+            query.to_owned()
+        };
         let mut scored: Vec<(i64, &PathBuf)> = files
             .iter()
             .filter_map(|p| {
                 let shown = match self.owner_root(p) {
                     Some(r) => {
-                        let rel = p.strip_prefix(r.root()).unwrap_or(p).to_string_lossy();
+                        let rel = slash(p.strip_prefix(r.root()).unwrap_or(p));
                         if multi {
                             format!("{}/{rel}", r.label())
                         } else {
-                            rel.into_owned()
+                            rel
                         }
                     }
                     None => p.to_string_lossy().into_owned(),
                 };
-                fuzzy_score(query, &shown).map(|s| (s, p))
+                fuzzy_score(&query, &shown).map(|s| (s, p))
             })
             .collect();
         scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(b.1)));

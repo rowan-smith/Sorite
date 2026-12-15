@@ -2504,3 +2504,18 @@ So showing the monitor costs about 0.1 % of one CPU with a small tree and about 
 - Version control, dependency reads, artifact tools, requirement checks and toolchain probes have no actions (short and cancelled by their owners).
 - An unloaded language service starts again when a document needs it (for example when the workspace's projects are read again).
 - Screenshots of the native tool window come from the native frontend thread.
+
+### Extended CI {#030-ci}
+
+The checkpoint run covers everything since 029: the ADR 0086 amendments (`b2fd31a` on), NF-R21, 030, NF-R22 and the fixes below.
+
+- **Run [49446708882](https://github.com/rowan-smith/Sorite/actions/runs/49446708882) on `66011d9`** found two real problems and was then cancelled:
+  - Rust on Windows and macOS did not build `resource_monitor`'s tests: helpers used only by the Linux-only tests were dead code there (`-D warnings`).
+  - WebView (all three OSes) `the_page_reads_the_core_list`: the core now lists the `resources` view. Looking at it showed that the WebView page would have offered empty Resources, Tests and Dependencies entries, because it offered every built-in view it did not know. The page now offers no Resources view (it is drawn natively only), and offers a built-in view that needs a frontend capability only when it reports that capability.
+  - Fixed in `86fa6ab`, which also states in the test file that the tree tests are Linux-only.
+- **Run [49452022325](https://github.com/rowan-smith/Sorite/actions/runs/49452022325) on `86fa6ab`**, extended tier with dev builds:
+  - **Attempt 1:** every job passed except real toolchains. There, Maven Central answered `429 Too Many Requests` to the runner: the java-debug and Vineflower downloads failed, and with them the Java slices of `java_real`, `tests_real`, `dependencies_real`, `packages_real` and `coverage_real`, while the step with the opt-in language-server tests was skipped. Every non-Java slice passed. No code was involved.
+  - **Attempt 2 (re-run of the failed jobs):** real toolchains **passed** (03:54–04:25Z), every step including the skipped one; Maven still throttled some requests, which its retries absorbed. The CI result passed and the dev builds ran.
+- **Rust** Linux, Windows and macOS, **WebView** Linux, Windows and macOS, .NET SDK 10 and 11 opt-in tests, licences and advisories, the unsafe boundary check and the documentation build passed.
+- **Dev builds** (downloadable from run 49452022325 until 2026-12-29): native and WebView for Linux x86_64, Windows x86_64, macOS x86_64 and macOS arm64. The native Resources window is on the native frontend branch: its dev builds are in run [49449166630](https://github.com/rowan-smith/Sorite/actions/runs/49449166630) on `213a966` (all eight passed).
+- Not in this run: `145acb3` (NF-R23, bracketed paste) and `fa31ea7` (NF-R24, CRLF merge resolve) came after it; their push CI covers them.
