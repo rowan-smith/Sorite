@@ -475,39 +475,10 @@ fn form(
 }
 
 /// A setting row whose control the caller draws.
-fn labelled<R>(ui: &mut egui::Ui, label: &str, control: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    ui.horizontal_top(|ui| {
-        let width = style::sizes(ui.ctx()).field_narrow;
-        let (rect, _) = ui.allocate_exact_size(
-            egui::vec2(width, ui.spacing().interact_size.y),
-            Sense::hover(),
-        );
-        ui.painter().text(
-            egui::pos2(rect.left(), rect.center().y),
-            egui::Align2::LEFT_CENTER,
-            label,
-            egui::TextStyle::Body.resolve(ui.style()),
-            ui.visuals().text_color(),
-        );
-        control(ui)
-    })
-    .inner
-}
+use crate::components::{labelled, readonly};
 
 fn hinted(ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str) {
-    labelled(ui, label, |ui| {
-        let r = ui.add(
-            egui::TextEdit::singleline(value)
-                .hint_text(hint)
-                .desired_width(style::sizes(ui.ctx()).field),
-        );
-        let name = label.to_owned();
-        r.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, &name));
-    });
-}
-
-fn readonly(ui: &mut egui::Ui, label: &str, value: &str) {
-    labelled(ui, label, |ui| ui.label(value));
+    components::hinted(ui, label, value, hint);
 }
 
 /// Variables: name, value or secret; a secret's value is never shown.

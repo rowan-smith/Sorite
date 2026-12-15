@@ -1869,8 +1869,14 @@ impl AxiomApp {
 
     fn tasks_panel(&mut self, ui: &mut egui::Ui) {
         let font_size = self.ide.settings().font_size;
-        let actions =
-            tasks_ui::tasks_panel(ui, &self.ide, &mut self.tasks, &mut self.editor, font_size);
+        let actions = tasks_ui::tasks_panel(
+            ui,
+            &self.ide,
+            &mut self.tasks,
+            &mut self.editor,
+            &mut self.labels,
+            font_size,
+        );
         for action in actions {
             match action {
                 TasksAction::Run(task) => self.run_task(&task),
@@ -3060,11 +3066,7 @@ impl AxiomApp {
                 }
             }
             Dialog::TaskEditor(mut draft) => {
-                let mut action = DraftAction::None;
-                modal.show(ctx, |ui| {
-                    ui.set_width(crate::style::sizes(ui.ctx()).dialog);
-                    action = tasks_ui::task_editor(ui, &mut draft);
-                });
+                let action = tasks_ui::task_editor(ctx, &mut draft);
                 match action {
                     DraftAction::Save => {
                         let base = draft

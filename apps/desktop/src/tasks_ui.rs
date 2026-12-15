@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 
-use eframe::egui::{self, Key};
+use eframe::egui;
 use ide_core::Ide;
 use ide_core::languages::provider::{TaskAction, TaskSeverity, TestOutcome};
 use ide_core::tasks::{EnvOverride, RunId, TaskCommand, TaskConfig, TaskId};
@@ -16,8 +16,10 @@ use ide_workbench::model::icons::Icon;
 use ide_workbench::model::tasks::{OutputSource, Tab, Tasks, state_text};
 use ide_workbench::model::terminal::LinkTarget;
 
-use crate::components::{self, ToolItem};
+use crate::components::{self, ToolItem, TreeKey};
 use crate::editor_host::Host;
+use crate::icons;
+use crate::labels::Labels;
 use crate::present::OUTPUT_SLOT;
 use crate::text_view;
 use crate::workflows::named;
@@ -33,6 +35,9 @@ pub struct TasksPanel {
     output: Option<View>,
     /// Keep the end of the output in view.
     follow: bool,
+    /// The selected row of the problems and the tests lists.
+    problem_row: Option<usize>,
+    test_row: Option<usize>,
 }
 
 impl std::fmt::Debug for TasksPanel {
@@ -85,6 +90,7 @@ pub fn tasks_panel(
     ide: &Ide,
     panel: &mut TasksPanel,
     host: &mut Host,
+    labels: &mut Labels,
     font_size: f32,
 ) -> Vec<TasksAction> {
     let mut actions = Vec::new();
@@ -340,77 +346,187 @@ pub fn tasks_panel(
             }
         }
         Tab::Problems => {
-            egui::ScrollArea::vertical()
-                .id_salt("task-problems")
-                .show(ui, |ui| {
-                    if run.problems.is_empty() {
-                        ui.weak("The tool reported no problems Sorite could read.");
-                    }
-                    for (i, p) in run.problems.iter().enumerate() {
-                        let d = &p.diagnostic;
-                        let severity = match d.severity {
-                            TaskSeverity::Error => "error",
-                            TaskSeverity::Warning => "warning",
-                            TaskSeverity::Note => "note",
-                        };
-                        let text = format!(
-                            "{severity} {}:{}{}  {}",
+            let c = crate::style::colors(ui.ctx());
+            let rows: Vec<ResultRow> = run
+                .problems
+                .iter()
+                .map(|p| {
+                    let d = &p.diagnostic;
+                    let (icon, color, severity) = match d.severity {
+                        TaskSeverity::Error => (Icon::Alert, c.error, "error"),
+                        TaskSeverity::Warning => (Icon::Alert, c.warning, "warning"),
+                        TaskSeverity::Note => (Icon::Info, c.muted, "note"),
+                    };
+                    ResultRow {
+                        icon,
+                        color,
+                        name: d.message.clone(),
+                        detail: format!(
+                            "{}:{}{}",
                             d.path.display(),
                             d.line,
-                            d.column.map(|c| format!(":{c}")).unwrap_or_default(),
-                            d.message
-                        );
-                        if p.location.is_some() {
-                            if ui.selectable_label(false, text).clicked() {
-                                actions.push(TasksAction::OpenProblem(run.id, i));
-                            }
-                        } else {
-                            ui.label(text).on_hover_text("Outside the open folder");
-                        }
+                            d.column.map(|c| format!(":{c}")).unwrap_or_default()
+                        ),
+                        kind: severity,
+                        opens: p.location.is_some(),
                     }
-                    for line in &run.malformed {
-                        ui.weak(format!("unreadable: {line}"));
-                    }
-                    if run.dropped_items > 0 {
-                        ui.weak(format!("{} more results were not kept", run.dropped_items));
-                    }
-                });
+                })
+                .collect();
+            let mut notes: Vec<String> = run
+                .malformed
+                .iter()
+                .map(|line| format!("unreadable: {line}"))
+                .collect();
+            if run.dropped_items > 0 {
+                notes.push(format!("{} more results were not kept", run.dropped_items));
+            }
+            let empty = "The tool reported no problems Sorite could read.";
+            if let Some(i) = result_list(
+                ui,
+                labels,
+                "task-problems",
+                &rows,
+                &notes,
+                empty,
+                &mut panel.problem_row,
+            ) {
+                actions.push(TasksAction::OpenProblem(run.id, i));
+            }
         }
         Tab::Tests => {
-            egui::ScrollArea::vertical()
-                .id_salt("task-tests")
-                .show(ui, |ui| {
-                    if run.tests.is_empty() {
-                        ui.weak("No test results were reported.");
+            let c = crate::style::colors(ui.ctx());
+            let rows: Vec<ResultRow> = run
+                .tests
+                .iter()
+                .map(|t| {
+                    let (icon, color, kind) = match t.result.outcome {
+                        TestOutcome::Passed => (Icon::Check, c.success, "passed"),
+                        TestOutcome::Failed => (Icon::Close, c.error, "failed"),
+                        TestOutcome::Skipped => (Icon::Minus, c.muted, "skipped"),
+                        TestOutcome::Errored => (Icon::Alert, c.error, "errored"),
+                    };
+                    ResultRow {
+                        icon,
+                        color,
+                        name: t.result.name.clone(),
+                        detail: t.result.message.clone().unwrap_or_default(),
+                        kind,
+                        opens: t.location.is_some(),
                     }
-                    for (i, t) in run.tests.iter().enumerate() {
-                        let outcome = match t.result.outcome {
-                            TestOutcome::Passed => "PASS",
-                            TestOutcome::Failed => "FAIL",
-                            TestOutcome::Skipped => "SKIP",
-                            TestOutcome::Errored => "ERROR",
-                        };
-                        let text = format!(
-                            "{outcome} {}{}",
-                            t.result.name,
-                            t.result
-                                .message
-                                .as_deref()
-                                .map(|m| format!("  {m}"))
-                                .unwrap_or_default()
-                        );
-                        if t.location.is_some() {
-                            if ui.selectable_label(false, text).clicked() {
-                                actions.push(TasksAction::OpenTest(run.id, i));
-                            }
-                        } else {
-                            ui.label(text);
-                        }
-                    }
-                });
+                })
+                .collect();
+            if let Some(i) = result_list(
+                ui,
+                labels,
+                "task-tests",
+                &rows,
+                &[],
+                "No test results were reported.",
+                &mut panel.test_row,
+            ) {
+                actions.push(TasksAction::OpenTest(run.id, i));
+            }
         }
     }
     actions
+}
+
+/// A row of the Run window's problems or tests: the shared tree row with
+/// an icon, the text and a muted detail.
+struct ResultRow {
+    icon: Icon,
+    color: egui::Color32,
+    name: String,
+    detail: String,
+    /// "error", "passed", …: said to a screen reader with the name.
+    kind: &'static str,
+    /// Inside the open folder: Enter or a click opens it.
+    opens: bool,
+}
+
+/// The rows of a result list, scrolled by row (only the visible ones are
+/// laid out). Returns the row to open.
+fn result_list(
+    ui: &mut egui::Ui,
+    labels: &mut Labels,
+    id: &str,
+    rows: &[ResultRow],
+    notes: &[String],
+    empty: &str,
+    selected: &mut Option<usize>,
+) -> Option<usize> {
+    if rows.is_empty() {
+        ui.weak(empty);
+    }
+    if selected.is_some_and(|i| i >= rows.len()) {
+        *selected = None;
+    }
+    let t = crate::style::tokens(ui.ctx());
+    let c = crate::style::colors(ui.ctx());
+    let h = components::row_height(ui);
+    let tab = selected.unwrap_or(0);
+    let mut open = None;
+    egui::ScrollArea::vertical()
+        .id_salt(id)
+        .auto_shrink([false, true])
+        .show_rows(ui, h, rows.len() + notes.len(), |ui, range| {
+            for i in range {
+                let Some(r) = rows.get(i) else {
+                    ui.weak(&notes[i - rows.len()]);
+                    continue;
+                };
+                let mut name = format!("{}, {}", r.name, r.kind);
+                if !r.detail.is_empty() {
+                    name.push_str(&format!(", {}", r.detail));
+                }
+                if !r.opens {
+                    name.push_str(", outside the open folder");
+                }
+                let out = components::tree_row(
+                    ui,
+                    egui::Id::unique(("sorite-", id, i)),
+                    h,
+                    &name,
+                    1,
+                    None,
+                    *selected == Some(i),
+                    i == tab,
+                );
+                let icon = t.sizes.icon;
+                let at = egui::Rect::from_min_size(
+                    egui::pos2(
+                        out.rect.left() + t.spacing.s,
+                        out.rect.center().y - icon / 2.0,
+                    ),
+                    egui::vec2(icon, icon),
+                );
+                icons::paint(ui.painter(), at, r.icon, r.color);
+                let text = if r.opens { c.text } else { c.muted };
+                components::paint_texts(
+                    ui,
+                    labels,
+                    out.rect,
+                    icon + t.spacing.xs,
+                    &[(&r.name, text), (&r.detail, c.muted)],
+                );
+                match out.key {
+                    Some(TreeKey::Down) if i + 1 < rows.len() => *selected = Some(i + 1),
+                    Some(TreeKey::Up) if i > 0 => *selected = Some(i - 1),
+                    Some(TreeKey::Enter) if r.opens => open = Some(i),
+                    _ => {}
+                }
+                if out.response.clicked() {
+                    *selected = Some(i);
+                    if r.opens {
+                        open = Some(i);
+                    }
+                }
+                if !r.opens {
+                    out.response.on_hover_text("Outside the open folder");
+                }
+            }
+        });
+    open
 }
 
 // ---- task editor ---------------------------------------------------------------
@@ -536,123 +652,191 @@ pub enum DraftAction {
     Cancel,
 }
 
-pub fn task_editor(ui: &mut egui::Ui, draft: &mut TaskDraft) -> DraftAction {
+/// The task editor: a dialog on the shared form components (the run
+/// configuration editor's fields, toggles and footer).
+pub fn task_editor(ctx: &egui::Context, draft: &mut TaskDraft) -> DraftAction {
     let mut action = DraftAction::None;
-    ui.heading(if draft.id.is_some() {
+    let title = if draft.id.is_some() {
         "Edit Task"
     } else {
         "New Command"
-    });
-    egui::Grid::new("task-editor")
-        .num_columns(2)
-        .show(ui, |ui| {
-            let label = ui.label("Name:");
-            ui.text_edit_singleline(&mut draft.label)
-                .labelled_by(label.id);
-            ui.end_row();
-            let label = ui.label("Kind:");
-            if draft.provider {
-                ui.label(draft.action.label());
-            } else {
-                egui::ComboBox::from_id_salt("task-kind")
-                    .selected_text(draft.action.label())
-                    .show_ui(ui, |ui| {
-                        for action in TaskAction::ALL {
-                            ui.selectable_value(&mut draft.action, action, action.label());
-                        }
-                    })
-                    .response
-                    .labelled_by(label.id);
+    };
+    let deletable = draft.id.is_some() && !draft.provider;
+    let response = components::dialog(
+        ctx,
+        egui::Id::unique(("sorite-", "task-editor")),
+        title,
+        |ui| task_fields(ui, draft),
+        |ui| {
+            // Right to left: the primary action is last in reading order
+            // only visually; Tab follows the order drawn.
+            if ui.button("Cancel").clicked() {
+                action = DraftAction::Cancel;
             }
-            ui.end_row();
-            let label = ui.label("Program:");
-            if draft.provider {
-                ui.label(&draft.program);
-            } else {
-                ui.add(
-                    egui::TextEdit::singleline(&mut draft.program)
-                        .hint_text("a name on PATH, or a path")
-                        .desired_width(crate::style::sizes(ui.ctx()).field_wide),
-                )
-                .labelled_by(label.id);
+            if deletable && ui.button("Delete").clicked() {
+                action = DraftAction::Delete;
             }
-            ui.end_row();
-            let label = ui.label(if draft.provider {
-                "Extra arguments\n(one per line):"
-            } else {
-                "Arguments\n(one per line):"
-            });
-            ui.add(
-                egui::TextEdit::multiline(&mut draft.args)
-                    .desired_rows(3)
-                    .desired_width(crate::style::sizes(ui.ctx()).field_wide)
-                    .font(egui::TextStyle::Monospace),
-            )
-            .labelled_by(label.id);
-            ui.end_row();
-            let label = ui.label("Folder:");
-            ui.add(
-                egui::TextEdit::singleline(&mut draft.cwd)
-                    .hint_text("relative to the workspace (empty: default)")
-                    .desired_width(crate::style::sizes(ui.ctx()).field_wide),
-            )
-            .labelled_by(label.id);
-            ui.end_row();
-        });
-    ui.label("Environment:");
-    let mut remove = None;
-    for (i, (name, value, secret)) in draft.env.iter_mut().enumerate() {
-        ui.horizontal(|ui| {
-            named(
-                ui.add(
-                    egui::TextEdit::singleline(name)
-                        .desired_width(crate::style::sizes(ui.ctx()).field_narrow)
-                        .hint_text("NAME"),
-                ),
-                &format!("Variable {} name", i + 1),
-            );
-            named(
-                ui.add(
-                    egui::TextEdit::singleline(value)
-                        .desired_width(crate::style::sizes(ui.ctx()).field_narrow)
-                        .password(*secret)
-                        .hint_text(if *secret { "unchanged" } else { "value" }),
-                ),
-                &format!("Variable {} value", i + 1),
-            );
-            ui.checkbox(secret, "Secret");
-            if ui.small_button("×").on_hover_text("Remove").clicked() {
-                remove = Some(i);
+            if ui.button("Save").clicked() {
+                action = DraftAction::Save;
             }
-        });
+        },
+    );
+    if response.escape {
+        action = DraftAction::Cancel;
     }
-    if let Some(i) = remove {
-        draft.env.remove(i);
-    }
-    if ui.small_button("+ Variable").clicked() {
-        draft.env.push((String::new(), String::new(), false));
-    }
-    ui.weak("Arguments are passed exactly as written; nothing is run through a shell. Secret values are hidden here and never logged or shared.");
-    if let Some(error) = &draft.error {
-        ui.colored_label(ui.visuals().error_fg_color, error);
-    }
-    ui.horizontal(|ui| {
-        if ui.button("Save").clicked() {
-            action = DraftAction::Save;
-        }
-        if draft.id.is_some() && !draft.provider && ui.button("Delete").clicked() {
-            action = DraftAction::Delete;
-        }
-        if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
-            action = DraftAction::Cancel;
-        }
-    });
     action
+}
+
+fn task_fields(ui: &mut egui::Ui, draft: &mut TaskDraft) {
+    components::setting_text(ui, "Name", &mut draft.label);
+    if draft.provider {
+        components::readonly(ui, "Kind", draft.action.label());
+        components::readonly(ui, "Program", &draft.program);
+    } else {
+        let mut i = TaskAction::ALL
+            .iter()
+            .position(|a| *a == draft.action)
+            .unwrap_or(0);
+        let options: Vec<&str> = TaskAction::ALL.iter().map(|a| a.label()).collect();
+        if components::setting_select(ui, "Kind", &mut i, &options).changed() {
+            draft.action = TaskAction::ALL[i];
+        }
+        components::hinted(
+            ui,
+            "Program",
+            &mut draft.program,
+            "a name on PATH, or a path",
+        );
+    }
+    let args = if draft.provider {
+        "Extra arguments (one per line)"
+    } else {
+        "Arguments (one per line)"
+    };
+    components::lines_field(ui, args, &mut draft.args);
+    components::hinted(
+        ui,
+        "Folder",
+        &mut draft.cwd,
+        "relative to the workspace (empty: default)",
+    );
+    environment(ui, &mut draft.env);
+    ui.weak(
+        "Arguments are passed exactly as written; nothing is run through a shell. \
+         Secret values are hidden here and never logged or shared.",
+    );
+    if let Some(error) = &draft.error {
+        ui.colored_label(crate::style::colors(ui.ctx()).error, error);
+    }
+}
+
+/// Variables: name, value, and whether it is a secret (whose value the
+/// editor never holds: empty keeps the saved one).
+fn environment(ui: &mut egui::Ui, env: &mut Vec<(String, String, bool)>) {
+    let s = crate::style::sizes(ui.ctx());
+    components::labelled(ui, "Environment", |ui| {
+        ui.vertical(|ui| {
+            let mut remove = None;
+            for (i, (name, value, secret)) in env.iter_mut().enumerate() {
+                ui.horizontal(|ui| {
+                    named(
+                        ui.add(
+                            egui::TextEdit::singleline(name)
+                                .desired_width(s.field_narrow * 0.6) // not a size: a share of the narrow field
+                                .hint_text("NAME"),
+                        ),
+                        &format!("Variable {} name", i + 1),
+                    );
+                    named(
+                        ui.add(
+                            egui::TextEdit::singleline(value)
+                                .desired_width(s.field_narrow * 0.8) // not a size: a share of the narrow field
+                                .password(*secret)
+                                .hint_text(if *secret { "unchanged" } else { "value" }),
+                        ),
+                        &format!("Variable {} value", i + 1),
+                    );
+                    let mut on = *secret;
+                    if components::text_toggle(
+                        ui,
+                        "Secret",
+                        &format!("Variable {} is a secret", i + 1),
+                        &mut on,
+                    )
+                    .clicked()
+                    {
+                        *secret = on;
+                        // A plain value made secret is not kept in the form.
+                        value.clear();
+                    }
+                    if icons::button(ui, Icon::Minus, &format!("Remove variable {}", i + 1))
+                        .clicked()
+                    {
+                        remove = Some(i);
+                    }
+                });
+            }
+            if let Some(i) = remove {
+                env.remove(i);
+            }
+            if icons::button(ui, Icon::Plus, "Add variable").clicked() {
+                env.push((String::new(), String::new(), false));
+            }
+        });
+    });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The Run window's problems and tests are shared tree rows: named
+    /// with their kind and place, opened by click or Enter only inside the
+    /// folder, and walked with the arrows.
+    #[test]
+    fn result_rows_are_tree_rows_that_open_inside_the_folder() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
+        use std::cell::RefCell;
+        let rows = vec![
+            ResultRow {
+                icon: Icon::Alert,
+                color: egui::Color32::RED,
+                name: "mismatched types".into(),
+                detail: "src/main.rs:3:9".into(),
+                kind: "error",
+                opens: true,
+            },
+            ResultRow {
+                icon: Icon::Alert,
+                color: egui::Color32::YELLOW,
+                name: "unused import".into(),
+                detail: "/elsewhere/lib.rs:1".into(),
+                kind: "warning",
+                opens: false,
+            },
+        ];
+        let state = RefCell::new((None::<usize>, Vec::<usize>::new(), Labels::default()));
+        let mut h = Harness::new_ui(|ui| {
+            let (selected, opened, labels) = &mut *state.borrow_mut();
+            if let Some(i) = result_list(ui, labels, "t", &rows, &[], "none", selected) {
+                opened.push(i);
+            }
+        });
+        h.run();
+        h.get_by_label("mismatched types, error, src/main.rs:3:9")
+            .click();
+        h.run();
+        assert_eq!(state.borrow().1, [0]);
+        h.get_by_label("unused import, warning, /elsewhere/lib.rs:1, outside the open folder")
+            .click();
+        h.run();
+        assert_eq!(state.borrow().0, Some(1), "selected");
+        assert_eq!(state.borrow().1, [0], "but not opened");
+        h.key_press(egui::Key::ArrowUp);
+        h.run();
+        assert_eq!(state.borrow().0, Some(0));
+    }
 
     /// The editor never holds a secret's value; saving it unchanged keeps
     /// the value (the WebView's `…without_revealing_secrets`).

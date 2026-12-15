@@ -853,7 +853,7 @@ fn language_acceptance(lang: &'static Lang) {
     frames(&mut h, 2);
     if has_location {
         open(&mut h, &main);
-        h.get_by_label_contains(&format!("FAIL {failing_name}"))
+        h.get_by_label_contains(&format!("{failing_name}, failed"))
             .click();
         wait_for(&mut h, "the failing test", STEP, |app| {
             active_path(app).as_deref() == Some(tests.as_path())
@@ -863,7 +863,7 @@ fn language_acceptance(lang: &'static Lang) {
             "{}: the runner reported no location for the failure",
             lang.name
         );
-        h.get_by_label_contains(&format!("FAIL {failing_name}"));
+        h.get_by_label_contains(&format!("{failing_name}, failed"));
     }
     open(&mut h, &tests);
     undo_to(&mut h, &tests_text);

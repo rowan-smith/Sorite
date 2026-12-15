@@ -2039,14 +2039,14 @@ fn tasks_run_from_the_keyboard_with_separate_output_and_cancel() {
         h.event(egui::Event::Text(text.into()));
         frames(h, 1);
     };
-    fill(&mut h, "Name:", Role::TextInput, "Say hello");
+    fill(&mut h, "Name", Role::TextInput, "Say hello");
     fill(
         &mut h,
-        "Program:",
+        "Program",
         Role::TextInput,
         &fake_proc().to_string_lossy(),
     );
-    let args = "Arguments\n(one per line):";
+    let args = "Arguments (one per line)";
     fill(&mut h, args, Role::MultilineTextInput, "script");
     for line in ["out:hello from task", "err:oops on stderr", "exit:2"] {
         h.key_press(Key::Enter);

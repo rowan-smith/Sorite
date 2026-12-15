@@ -767,6 +767,62 @@ fn setting_row<R>(ui: &mut egui::Ui, label: &str, control: impl FnOnce(&mut egui
     .inner
 }
 
+/// A form row whose label sits at the top of a control that may be taller
+/// than one line (an editor's fields: run configurations, tasks).
+pub fn labelled<R>(ui: &mut egui::Ui, label: &str, control: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.horizontal_top(|ui| {
+        let width = style::sizes(ui.ctx()).field_narrow;
+        let (rect, _) = ui.allocate_exact_size(
+            egui::vec2(width, ui.spacing().interact_size.y),
+            Sense::hover(),
+        );
+        ui.painter().text(
+            egui::pos2(rect.left(), rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            label,
+            egui::TextStyle::Body.resolve(ui.style()),
+            ui.visuals().text_color(),
+        );
+        control(ui)
+    })
+    .inner
+}
+
+/// A line of text with a hint shown while it is empty, named by its label.
+pub fn hinted(ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str) -> egui::Response {
+    labelled(ui, label, |ui| {
+        let r = ui.add(
+            egui::TextEdit::singleline(value)
+                .hint_text(hint)
+                .desired_width(style::sizes(ui.ctx()).field),
+        );
+        let name = label.to_owned();
+        r.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, &name));
+        r
+    })
+}
+
+/// Lines of text (one item a line), in the monospace font, named by its
+/// label.
+pub fn lines_field(ui: &mut egui::Ui, label: &str, value: &mut String) -> egui::Response {
+    labelled(ui, label, |ui| {
+        let r = ui.add(
+            egui::TextEdit::multiline(value)
+                .desired_rows(3)
+                .desired_width(style::sizes(ui.ctx()).field)
+                .font(egui::TextStyle::Monospace),
+        );
+        let name = label.to_owned();
+        r.widget_info(|| WidgetInfo::labeled(Role::MultilineTextInput, true, &name));
+        r
+    })
+}
+
+/// A value shown, not edited.
+pub fn readonly(ui: &mut egui::Ui, label: &str, value: &str) {
+    labelled(ui, label, |ui| ui.label(value));
+}
+
 /// A switch setting.
 pub fn setting_toggle(ui: &mut egui::Ui, label: &str, value: &mut bool) -> egui::Response {
     setting_row(ui, label, |ui| {
