@@ -1315,6 +1315,10 @@ impl LanguageServiceManager {
                         }
                         Ok(init)
                     }) {
+                        // Stopped while starting: the stop stands. The
+                        // shutdown already sent ends the connection, which
+                        // then reads as stopped, never as a crash.
+                        _ if service.state == ServiceState::Stopping => {}
                         Ok(init)
                             if init.capabilities.position_encoding.as_ref().is_some_and(
                                 |encoding| *encoding != PositionEncodingKind::UTF16,

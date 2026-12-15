@@ -1051,6 +1051,11 @@ impl Ide {
                 }
                 self.reset_semantics();
                 self.reported_failures.remove(key);
+                for doc in self.documents.values_mut() {
+                    if doc.unloaded.as_ref() == Some(key) {
+                        doc.unloaded = None;
+                    }
+                }
                 self.services.restart(key).map_err(|e| e.to_string())?;
                 self.attach_unattached();
             }
@@ -1065,7 +1070,7 @@ impl Ide {
                 self.reset_semantics();
                 for doc in self.documents.values_mut() {
                     if doc.service.as_ref() == Some(key) {
-                        doc.service = None;
+                        doc.unloaded = doc.service.take();
                         doc.diagnostics.clear();
                     }
                 }

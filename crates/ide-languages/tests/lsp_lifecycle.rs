@@ -1368,3 +1368,38 @@ fn server_commands_wait_longer_than_other_requests() {
         manager.shutdown_all(Duration::from_secs(2));
     }
 }
+
+/// A stop asked while the server is still starting stands: the late answer
+/// to `initialize` does not make it running again, and the connection that
+/// the shutdown ends reads as stopped, never as a crash.
+#[test]
+fn a_stop_while_starting_is_not_undone_by_the_initialize_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let config = fake_server(&[]);
+    let mut manager = LanguageServiceManager::new(policy(60_000), || {});
+    let doc = Document::from_text("fn main() {}\n");
+    let u = uri(root, "main.rs");
+    manager
+        .open_document(&key(root), &config, u, "rust", 0, || doc.text())
+        .unwrap();
+    assert_eq!(
+        manager.status(&key(root)).unwrap().state,
+        ServiceState::Starting
+    );
+    manager.stop(&key(root));
+    let mut seen = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while manager.status(&key(root)).is_some() {
+        assert!(Instant::now() < deadline, "still known: {seen:?}");
+        for event in manager.poll(Instant::now()) {
+            match event {
+                ManagerEvent::StateChanged { state, .. } => seen.push(state),
+                ManagerEvent::Ready { .. } => panic!("a stopped server became ready"),
+                _ => {}
+            }
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(seen, [ServiceState::Stopped]);
+}

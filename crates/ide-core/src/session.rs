@@ -1383,6 +1383,7 @@ impl Ide {
             diagnostics_freshness: DiagnosticsFreshness::None,
             lsp_base: 0,
             service: None,
+            unloaded: None,
             fingerprint,
             disk_state: DiskState::InSync,
             external: None,
@@ -2627,6 +2628,9 @@ impl Ide {
     /// Restart every language service used by open documents.
     pub fn restart_language_services(&mut self) {
         self.reset_semantics();
+        for doc in self.documents.values_mut() {
+            doc.unloaded = None;
+        }
         let keys: BTreeSet<_> = self
             .documents
             .values()
@@ -2692,7 +2696,7 @@ impl Ide {
         let Some(doc) = self.documents.get(&id) else {
             return;
         };
-        if doc.service.is_some() {
+        if doc.service.is_some() || doc.unloaded.is_some() {
             return;
         }
         // Authorised by the root that owns the document.
