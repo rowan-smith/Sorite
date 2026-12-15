@@ -2657,7 +2657,14 @@ So text drives only safe Rust. The `unsafe` in the stack reads font files, and t
 | [49486575155](https://github.com/rowan-smith/Sorite/actions/runs/49486575155) | `57d280a`, extended | Failed: workbench view tests, rustfmt (`7b8eeaf`), session-host lock and schema (Phase 3 `fbb615a`), Windows resources test (`7c131b7`); real toolchains: runner shutdown |
 | [49494208215](https://github.com/rowan-smith/Sorite/actions/runs/49494208215) | `7c131b7`, extended | Failed: the parity inventory lacked Phase 3's profiler commands (`c518d4e`), Windows resources total with no supervised process (`045fb48`); real toolchains: runner shutdown |
 
-Results for `045fb48` and later are recorded when the runs finish.
+| [49502042395](https://github.com/rowan-smith/Sorite/actions/runs/49502042395) | `912b069`, extended | Failed: a core race in unloading a language server (Phase 3 `e371b05`, merged), Windows resources total, real-toolchain acceptance labels (`23e6da1`) |
+| [49502036318](https://github.com/rowan-smith/Sorite/actions/runs/49502036318) | `912b069`, push | Passed, with all 8 dev builds (native and WebView, 4 targets each) |
+| [49511740234](https://github.com/rowan-smith/Sorite/actions/runs/49511740234) | `23e6da1`, extended | Failed: a run-output bound on macOS and a comparison on Windows, both timing in the tests (`7b04767`); Phase 3's .NET path test on Windows (`c53f180`, merged); real toolchains: runner shutdown |
+| [49524469450](https://github.com/rowan-smith/Sorite/actions/runs/49524469450) | `7b04767`, extended | Cancelled by the next run; it had shown a Unix-only import on Windows and a resources total read while a test's child exited (`40680f4`) |
+| [49531870409](https://github.com/rowan-smith/Sorite/actions/runs/49531870409) | `40680f4`, extended | Failed: Phase 3's writer list (fixed on its branch, merged), AI window rebuild count on macOS (`a62f802`); real toolchains: runner shutdown |
+| [49538548646](https://github.com/rowan-smith/Sorite/actions/runs/49538548646) | `a62f802`, extended | Linux, Windows, WebView candidates, documentation, licences and the unsafe check passed. macOS: one Phase 3 035 test (settings export shortcut text), reported to Phase 3. Real toolchains: runner shutdown; failed jobs re-run |
+
+The real-toolchain acceptance tests (Rust, Python, the mixed workspace) were run locally on `514cd4e` and passed; C# passed its new steps and stopped at the debugger, which is not installed in that container (CI installs it). After merging Phase 3 034 and 035 the inventory reads 245 working, 7 partial, 52 missing: the 45 new entries are Phase 3 commands, views and status items that arrived after these conditions and are not yet wired natively.
 
 ## Test inventory
 
