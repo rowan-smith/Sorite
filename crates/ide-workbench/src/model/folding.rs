@@ -38,6 +38,15 @@ pub struct Folding {
     rev: u64,
     /// Line -> last line it folds (`None`: cannot fold).
     ends: RefCell<HashMap<usize, Option<usize>>>,
+    /// Line -> whether it can fold (the gutter asks for every visible
+    /// line every frame; without the server, answering reads lines).
+    /// Cleared with `ends`, bounded the same way.
+    foldable: RefCell<HashMap<usize, bool>>,
+    /// Line -> its indentation (`None`: blank), for the tab width in
+    /// `indent_tab`: fold markers and indentation guides read the same
+    /// lines every frame. Cleared with `ends`, bounded the same way.
+    indents: RefCell<HashMap<usize, Option<usize>>>,
+    indent_tab: std::cell::Cell<usize>,
     /// The server's ranges by first line (the latest answer, possibly for
     /// an older revision until it answers again).
     server: Option<BTreeMap<usize, usize>>,
@@ -82,6 +91,8 @@ impl Folding {
         if rev != self.rev {
             self.rev = rev;
             self.ends.borrow_mut().clear();
+            self.foldable.borrow_mut().clear();
+            self.indents.borrow_mut().clear();
             self.changed_at = Some(now);
         }
         if let Some(folds) = ide.folds(id)
@@ -98,6 +109,8 @@ impl Folding {
             }
             self.server = Some(map);
             self.ends.borrow_mut().clear();
+            self.foldable.borrow_mut().clear();
+            self.indents.borrow_mut().clear();
         }
         let paused = self
             .changed_at
@@ -218,11 +231,77 @@ impl Folding {
         if let Some(&end) = self.ends.borrow().get(&line) {
             return end.is_some();
         }
-        let last = src.len_lines().saturating_sub(1);
-        match &self.server {
-            Some(map) => map.get(&line).is_some_and(|&e| e.min(last) > line),
-            None => ide_editor_view::structure::indent_folds(src, line, tab),
+        self.follow_tab(tab);
+        if let Some(&can) = self.foldable.borrow().get(&line) {
+            return can;
         }
+        let last = src.len_lines().saturating_sub(1);
+        let can = match &self.server {
+            Some(map) => map.get(&line).is_some_and(|&e| e.min(last) > line),
+            None => self.indent_folds(src, line, tab),
+        };
+        let mut foldable = self.foldable.borrow_mut();
+        if foldable.len() >= CACHE_LINES {
+            foldable.clear();
+        }
+        foldable.insert(line, can);
+        can
+    }
+
+    /// The indentation of `line` in columns, or `None` for a blank line
+    /// ([`ide_editor_view::structure::indent_of`]), remembered until the
+    /// text or the tab width changes.
+    pub fn indent(&self, src: &dyn Source, line: usize, tab: usize) -> Option<usize> {
+        self.follow_tab(tab);
+        if let Some(&i) = self.indents.borrow().get(&line) {
+            return i;
+        }
+        let i = ide_editor_view::structure::indent_of(src, line, tab);
+        let mut indents = self.indents.borrow_mut();
+        if indents.len() >= CACHE_LINES {
+            indents.clear();
+        }
+        indents.insert(line, i);
+        i
+    }
+
+    /// Indentation is counted in columns of this tab width: another width
+    /// forgets what was remembered.
+    fn follow_tab(&self, tab: usize) {
+        if self.indent_tab.get() != tab {
+            self.indent_tab.set(tab);
+            self.indents.borrow_mut().clear();
+            self.foldable.borrow_mut().clear();
+        }
+    }
+
+    /// [`ide_editor_view::structure::indent_folds`] on remembered
+    /// indentation: the next line with text is indented deeper.
+    fn indent_folds(&self, src: &dyn Source, line: usize, tab: usize) -> bool {
+        let Some(base) = self.indent(src, line, tab) else {
+            return false;
+        };
+        let lines = src.len_lines();
+        (line + 1..lines.min(line + 1 + ide_editor_view::structure::MAX_FOLD_SCAN))
+            .find_map(|n| self.indent(src, n, tab))
+            .is_some_and(|indent| indent > base)
+    }
+
+    /// The columns an indentation guide reaches on `line`: its own
+    /// indentation, or for a blank line the smaller of the nearest lines
+    /// with text above and below (within `reach` lines).
+    pub fn guide_columns(&self, src: &dyn Source, line: usize, tab: usize, reach: usize) -> usize {
+        if let Some(cols) = self.indent(src, line, tab) {
+            return cols;
+        }
+        let before = (line.saturating_sub(reach)..line)
+            .rev()
+            .find_map(|l| self.indent(src, l, tab))
+            .unwrap_or(0);
+        let after = (line + 1..src.len_lines().min(line + 1 + reach))
+            .find_map(|l| self.indent(src, l, tab))
+            .unwrap_or(0);
+        before.min(after)
     }
 
     /// The innermost foldable block holding `line`: its header and last
@@ -332,4 +411,37 @@ pub fn map_folds(
             (last > first).then(|| first + 1..last + 1)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ide_editor_view::structure::{indent_folds, indent_of};
+    use ide_editor_view::testing::Lines;
+
+    #[test]
+    fn remembered_indentation_answers_as_the_text_does() {
+        let text = "fn a() {\n\tlet x = 1;\n\n    if x {\n        y();\n\n    }\n}\n\n  tail";
+        let src = Lines::new(text);
+        let folding = Folding::default();
+        for tab in [4, 8, 4, 2] {
+            for line in 0..src.len_lines() {
+                assert_eq!(folding.indent(&src, line, tab), indent_of(&src, line, tab));
+                assert_eq!(
+                    folding.can_fold(&src, line, tab),
+                    indent_folds(&src, line, tab),
+                    "line {line}, tab {tab}"
+                );
+                // Twice: the remembered answer is the same.
+                assert_eq!(
+                    folding.can_fold(&src, line, tab),
+                    indent_folds(&src, line, tab)
+                );
+            }
+        }
+        // A blank line's guide reaches the shallower of its neighbours.
+        assert_eq!(folding.guide_columns(&src, 2, 4, 50), 4);
+        assert_eq!(folding.guide_columns(&src, 5, 4, 50), 4);
+        assert_eq!(folding.guide_columns(&src, 8, 4, 50), 0);
+    }
 }

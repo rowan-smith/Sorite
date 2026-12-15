@@ -10,7 +10,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 **Native state:** *working* means the native application reaches it from the model or the core; *partial* means it is reached but drawn by the egui application's own older view or only part of it is there; *missing* means the native application has no entry point yet. Every registered command is also reached from the command palette, which becomes Search Everywhere's actions (UI-005).
 
-Totals: 214 working, 7 partial, 23 missing.
+Totals: 245 working, 4 partial, 3 missing.
 
 ## Commands
 
@@ -147,6 +147,13 @@ Totals: 214 working, 7 partial, 23 missing.
 
 | Command | Id | Native today | WebView today | State | Unified place | Package |
 |---|---|---|---|---|---|---|
+| Compare Benchmark Runs… | `profiling.compareBenchmarks` | Profiler Benchmarks tab (pick two runs) | palette, main menu | working | Bottom panel: Profiler | Phase 3 031 / NF checkpoint C |
+| Compare Profiles… | `profiling.compareProfiles` | Profiler Compare tab | palette, main menu | working | Bottom panel: Profiler | Phase 3 031 / NF checkpoint C |
+| Export Profile… | `profiling.exportProfile` | Profiler list row (Export) | palette, main menu | working | Bottom panel: Profiler | Phase 3 031 / NF checkpoint C |
+| Import Benchmark Results… | `profiling.importBenchmark` | Profiler Benchmarks tab (Import) | palette, main menu | working | Bottom panel: Profiler | Phase 3 031 / NF checkpoint C |
+| Import Profile… | `profiling.importProfile` | Profiler tab header (Import) | palette, main menu | working | Bottom panel: Profiler | Phase 3 031 / NF checkpoint C |
+| Profile | `profiling.profileSelected` | Profiler tab header (Profile); palette | palette, main menu | working | Bottom panel: Profiler | Phase 3 031 / NF checkpoint C |
+| Stop Profiling | `profiling.stop` | Profiler list row (Stop); palette | palette, main menu | working | Bottom panel: Profiler | Phase 3 031 / NF checkpoint C |
 | Debug | `run.debug` | toolbar, key, palette, application menu | palette, main menu, toolbar | working | Toolbar: Debug with a run configuration | NF-015, native run configurations |
 | Edit Run Configurations… | `run.editConfigurations` | toolbar selector, palette, application menu | palette, main menu, toolbar | working | Run / Debug Configurations dialog (U15) | Native run configurations |
 | Rerun | `run.rerun` | toolbar, key | palette, main menu, toolbar, key | working | Toolbar: Rerun (while something runs) | UI-005, NF-015 |
@@ -158,18 +165,18 @@ Totals: 214 working, 7 partial, 23 missing.
 | Configure Tasks… | `tasks.configure` | palette, application menu | palette, main menu | working | Run and debug configurations dialog | Phase 3 018 |
 | Run Task… | `tasks.runTask` | palette, application menu | palette, main menu | working | Toolbar: run configuration selector and Run | UI-005 |
 | Run Test Task | `tasks.test` | palette, application menu | palette, main menu | working | Toolbar: run configuration selector and Run | UI-005 |
-| Cancel Test Runs | `test.cancel` | none | palette, main menu | missing | Left bar: Tests tool window; editor gutter | Phase 3 026 (native view to follow) |
-| Clear Coverage | `test.clearCoverage` | none | palette, main menu | missing | Left bar: Tests tool window; editor gutter (coverage marks) | Phase 3 027 (native view to follow) |
-| Compare Coverage… | `test.compareCoverage` | none | palette, main menu | missing | Left bar: Tests tool window; editor gutter (coverage marks) | Phase 3 027 (native view to follow) |
-| Debug Test at Cursor | `test.debugAtCursor` | none | palette, main menu, editor menu | missing | Left bar: Tests tool window; editor gutter | Phase 3 026 (native view to follow) |
-| Discover Tests | `test.discover` | none | palette, main menu | missing | Left bar: Tests tool window; editor gutter | Phase 3 026 (native view to follow) |
-| Import Coverage Report… | `test.importCoverage` | none | palette, main menu | missing | Left bar: Tests tool window; editor gutter (coverage marks) | Phase 3 027 (native view to follow) |
-| Pause or Resume Continuous Testing | `test.pauseContinuous` | none | palette, main menu | missing | Left bar: Tests tool window; editor gutter (coverage marks) | Phase 3 027 (native view to follow) |
-| Rerun Failed Tests | `test.rerunFailed` | none | palette, main menu | missing | Left bar: Tests tool window; editor gutter | Phase 3 026 (native view to follow) |
-| Run All Tests | `test.runAll` | none | palette, main menu | missing | Left bar: Tests tool window; editor gutter | Phase 3 026 (native view to follow) |
-| Run Test at Cursor | `test.runAtCursor` | none | palette, main menu, editor menu | missing | Left bar: Tests tool window; editor gutter | Phase 3 026 (native view to follow) |
-| Run All Tests with Coverage | `test.runWithCoverage` | none | palette, main menu | missing | Left bar: Tests tool window; editor gutter (coverage marks) | Phase 3 027 (native view to follow) |
-| Toggle Continuous Testing (Experimental) | `test.toggleContinuous` | none | palette, main menu | missing | Left bar: Tests tool window; editor gutter (coverage marks) | Phase 3 027 (native view to follow) |
+| Cancel Test Runs | `test.cancel` | Tests tool window header; palette | palette, main menu | working | Left bar: Tests tool window; editor gutter | Phase 3 026 / NF checkpoint C |
+| Clear Coverage | `test.clearCoverage` | palette | palette, main menu | partial | Left bar: Tests tool window; editor gutter (coverage marks) | Phase 3 027 / NF checkpoint C |
+| Compare Coverage… | `test.compareCoverage` | none | palette, main menu | missing | Left bar: Tests tool window; editor gutter (coverage marks) | Phase 3 027 (native picker to follow) |
+| Debug Test at Cursor | `test.debugAtCursor` | palette; Tests tool window row (Debug) | palette, main menu, editor menu | partial | Left bar: Tests tool window; editor gutter | Phase 3 026 / NF checkpoint C |
+| Discover Tests | `test.discover` | Tests tool window header; palette | palette, main menu | working | Left bar: Tests tool window; editor gutter | Phase 3 026 / NF checkpoint C |
+| Import Coverage Report… | `test.importCoverage` | none | palette, main menu | missing | Left bar: Tests tool window; editor gutter (coverage marks) | Phase 3 027 (native picker to follow) |
+| Pause or Resume Continuous Testing | `test.pauseContinuous` | palette; state shown in the Tests tool window header | palette, main menu | working | Left bar: Tests tool window; editor gutter (coverage marks) | Phase 3 027 / NF checkpoint C |
+| Rerun Failed Tests | `test.rerunFailed` | Tests tool window header; palette | palette, main menu | working | Left bar: Tests tool window; editor gutter | Phase 3 026 / NF checkpoint C |
+| Run All Tests | `test.runAll` | Tests tool window header; palette | palette, main menu | working | Left bar: Tests tool window; editor gutter | Phase 3 026 / NF checkpoint C |
+| Run Test at Cursor | `test.runAtCursor` | palette; Tests tool window row (Run) | palette, main menu, editor menu | partial | Left bar: Tests tool window; editor gutter | Phase 3 026 / NF checkpoint C |
+| Run All Tests with Coverage | `test.runWithCoverage` | Tests tool window row (Run with Coverage); palette | palette, main menu | working | Left bar: Tests tool window; editor gutter (coverage marks) | Phase 3 027 / NF checkpoint C |
+| Toggle Continuous Testing (Experimental) | `test.toggleContinuous` | Tests tool window header (Continuous testing); palette | palette, main menu | working | Left bar: Tests tool window; editor gutter (coverage marks) | Phase 3 027 / NF checkpoint C |
 
 ### Search
 
@@ -248,18 +255,18 @@ Totals: 214 working, 7 partial, 23 missing.
 
 | Command | Id | Native today | WebView today | State | Unified place | Package |
 |---|---|---|---|---|---|---|
-| Cancel Dependency Resolution | `dependencies.cancel` | none | palette, main menu | missing | Right dock: Dependencies tool window | Phase 3 028 (native view to follow) |
-| Go to Lockfile Entry or Manifest | `dependencies.goToCounterpart` | none | palette, main menu, editor menu | missing | Editor context menu; Dependencies tool window | Phase 3 028 (native view to follow) |
-| Refresh Dependencies | `dependencies.refresh` | none | palette, main menu | missing | Right dock: Dependencies tool window header | Phase 3 028 (native view to follow) |
-| Resolve Dependency Graph | `dependencies.resolve` | none | palette, main menu | missing | Right dock: Dependencies tool window | Phase 3 028 (native view to follow) |
-| Add Package… | `packages.add` | none | palette, main menu | missing | Right dock: Dependencies tool window (package dialogs) | Phase 3 029 (native dialogs to follow) |
-| Audit Packages for Vulnerabilities | `packages.audit` | palette | palette, main menu | partial | Right dock: Dependencies tool window header | Phase 3 029 (native view to follow) |
-| Cancel Package Operations | `packages.cancel` | palette | palette, main menu | partial | Right dock: Dependencies tool window header | Phase 3 029 (native view to follow) |
-| Check for Outdated Packages | `packages.outdated` | palette | palette, main menu | partial | Right dock: Dependencies tool window header | Phase 3 029 (native view to follow) |
-| Remove Package… | `packages.remove` | none | palette, main menu | missing | Right dock: Dependencies tool window (package dialogs) | Phase 3 029 (native dialogs to follow) |
-| Restore Packages | `packages.restore` | palette | palette, main menu | partial | Right dock: Dependencies tool window header | Phase 3 029 (native view to follow) |
-| Search Packages… | `packages.search` | none | palette, main menu | missing | Right dock: Dependencies tool window (package dialogs) | Phase 3 029 (native dialogs to follow) |
-| Update Package… | `packages.update` | none | palette, main menu | missing | Right dock: Dependencies tool window (package dialogs) | Phase 3 029 (native dialogs to follow) |
+| Cancel Dependency Resolution | `dependencies.cancel` | Dependencies tool window header (Cancel); palette | palette, main menu | working | Right dock: Dependencies tool window | Phase 3 028 / NF checkpoint C |
+| Go to Lockfile Entry or Manifest | `dependencies.goToCounterpart` | Dependencies tool window rows open the manifest line; palette | palette, main menu, editor menu | partial | Editor context menu; Dependencies tool window | Phase 3 028 / NF checkpoint C |
+| Refresh Dependencies | `dependencies.refresh` | Dependencies tool window (project picker); palette | palette, main menu | working | Right dock: Dependencies tool window header | Phase 3 028 / NF checkpoint C |
+| Resolve Dependency Graph | `dependencies.resolve` | Dependencies tool window header (Resolve); palette | palette, main menu | working | Right dock: Dependencies tool window | Phase 3 028 / NF checkpoint C |
+| Add Package… | `packages.add` | Dependencies tool window (Add with version) | palette, main menu | working | Right dock: Dependencies tool window (package dialogs) | Phase 3 029 / NF checkpoint C |
+| Audit Packages for Vulnerabilities | `packages.audit` | Dependencies tool window header (Audit); palette | palette, main menu | working | Right dock: Dependencies tool window header | Phase 3 029 / NF checkpoint C |
+| Cancel Package Operations | `packages.cancel` | Dependencies tool window run row (Cancel); palette | palette, main menu | working | Right dock: Dependencies tool window header | Phase 3 029 / NF checkpoint C |
+| Check for Outdated Packages | `packages.outdated` | Dependencies tool window header (Outdated); palette | palette, main menu | working | Right dock: Dependencies tool window header | Phase 3 029 / NF checkpoint C |
+| Remove Package… | `packages.remove` | Dependencies tool window (row Remove) | palette, main menu | working | Right dock: Dependencies tool window (package dialogs) | Phase 3 029 / NF checkpoint C |
+| Restore Packages | `packages.restore` | Dependencies tool window header (Restore); palette | palette, main menu | working | Right dock: Dependencies tool window header | Phase 3 029 / NF checkpoint C |
+| Search Packages… | `packages.search` | Dependencies tool window (search field) | palette, main menu | working | Right dock: Dependencies tool window (package dialogs) | Phase 3 029 / NF checkpoint C |
+| Update Package… | `packages.update` | Dependencies tool window (row Update) | palette, main menu | working | Right dock: Dependencies tool window (package dialogs) | Phase 3 029 / NF checkpoint C |
 | Add Folder to Workspace… | `workspace.addFolder` | palette | page command (palette) | working | Application menu; project selector | UI-005 |
 | Allow Sharing This Folder with AI | `workspace.allowSharing` | palette, application menu | palette, main menu | working | Status bar: trust and sharing item; project tool window: folder menu | UI-004 |
 | Turn Off Sharing This Folder with AI | `workspace.denySharing` | palette, application menu | palette, main menu | working | Status bar: trust and sharing item; project tool window: folder menu | UI-004 |
@@ -277,18 +284,19 @@ Totals: 214 working, 7 partial, 23 missing.
 | Search | `search` | left bar (Search) | working | Left bar: Search tool window | NF-015 | model::search, search_ui.rs (NF-015) |
 | Run and Debug | `debug` | left bar, bottom group (bottom dock); toolbar Debug | working | Left bar, bottom: Debug; Debugger dock | NF-017 | model::debug, debug_ui.rs (NF-017); exception filters, function and data breakpoints, Loaded Sources, Disassembly and Memory tabs (native Debugger additions, Phase 3 019) |
 | Local History | `history` | bar menu; off the bar by default | working | Left bar, registered: Local history | UI-007 |  |
-| Tests | `tests` | none | missing | Left bar: Tests tool window | Phase 3 026 (native view to follow) | core view registered by Phase 3 026 |
+| Tests | `tests` | Left bar: Tests | working | Left bar: Tests tool window | Phase 3 026 / NF checkpoint C | tests_ui.rs on model::tests_view (tree, runs, coverage summary) |
 | Outline | `outline` | right bar (Structure) | working | Right bar, contextual: Structure; breadcrumbs | NF-014 | Filter, fold, follow caret, keyboard tree |
 | Development Environment | `toolchains` | Settings: Languages and Frameworks; Build, execution and deployment | working | Settings: Build, execution and deployment; Development Environment tool window | NF-023 | NF-023 settings pages on model::toolchains; no separate tool window |
 | AI | `ai` | right bar (AI Assistant): Chat and Agent tabs | working | Right bar: AI assistance | NF-020 | model::ai, ai_ui.rs (NF-020) |
 | Markdown Preview | `preview` | palette, application menu | working | Editor workspace: Markdown preview tab | NF-021 | model::markdown_preview, markdown_preview_ui.rs on the isolated preview host (NF-021); Linux X11 only, elsewhere refused with a reason |
-| Dependencies | `dependencies` | none | missing | Right dock: Dependencies tool window | Phase 3 028 (native view to follow) | core view registered by Phase 3 028 |
+| Dependencies | `dependencies` | Right bar: Dependencies | working | Right dock: Dependencies tool window | Phase 3 028-029 / NF checkpoint C | dependencies_ui.rs on model::dependencies_view (graph, package plans, consent, runs) |
 | Resources | `resources` | View menu (hidden by default) | working | Right dock: Resources tool window | Phase 3 030 | resources_ui.rs on model::resource_monitor; samples only while shown |
 | Problems | `problems` | left bar, bottom group (bottom dock) | working | Bottom dock: Problems | NF-015 | model::problems, problems_ui.rs (NF-015) |
 | References | `locations` | bottom dock tab; off the bar by default | working | Bottom dock: usages | NF-019 | model::references, references_ui.rs (NF-019): grouped by file on the shared tree rows |
-| Tasks | `tasks` | left bar, bottom group (Run, bottom dock) | partial | Bottom dock: Run | NF-016 | Run window on model::tasks (NF-016); its problem and test lists still use toolkit labels |
+| Tasks | `tasks` | left bar, bottom group (Run, bottom dock) | working | Bottom dock: Run | NF-016 / NF checkpoint C | Run window on model::tasks; problem and test lists are shared tree rows (result_list) |
 | Terminal | `terminal` | left bar, bottom group (bottom dock) | working | Bottom dock: Terminal | NF-016 | model::terminal, terminal_ui.rs drawn by the editor view (NF-016) |
 | Output | `output` | bottom dock tab, with the view's menu; off the bar by default | working | Bottom dock: Output | UI-007 |  |
+| Profiler | `profiler` | Bottom panel tab | working | Bottom panel: Profiler | Phase 3 031 / NF checkpoint C | profiler_ui.rs on model::profiler (list, hotspots, flame, compare, benchmarks) |
 
 ## Status items
 
@@ -341,8 +349,8 @@ Totals: 214 working, 7 partial, 23 missing.
 | `Review` | Review a change a language server proposed (a code action's edit) before anything is written. | working | Modal dialog: review a change | NF-020 | The proposal laid out by the editor view, per-file and per-edit choices, new files listed (NF-020) |
 | `SearchView` | Find in Files (Ctrl+Shift+F): the core searches the folders in the background with the shared ignore rules and limits, unsaved edits as edited; results stream in and are asked again on `searchChanged`. | working | Left bar: Search tool window | NF-015 | search_ui.rs on model::search (NF-015) |
 | `Splitter` | A resize handle between two areas: drag with the pointer, or focus it and use the arrow keys (16 px a step, Home/End for the limits). | working | Shared tool window splitter | UI-003 | Pointer drag; focused handle takes arrows (16 a step), Shift+arrows (64), Home and End; named after its tool |
-| `TaskEditor` | The task editor: a new command, or changes to a task (its name, extra arguments, folder and environment). | partial | Run and debug configurations dialog | Phase 3 018 | The egui app's own task editor; run configurations have their own native editor (run.editConfigurations) |
-| `TasksPanel` | The Tasks panel: the folder's tasks (from project discovery and the user's own commands), runs with their output, problems and test results, and the toolchain a project uses. | partial | Bottom dock: Run | NF-016 | Run window (tasks_ui.rs, text_view.rs) on model::tasks; problem and test lists use toolkit labels |
+| `TaskEditor` | The task editor: a new command, or changes to a task (its name, extra arguments, folder and environment). | working | Run and debug configurations dialog | Phase 3 018 / NF checkpoint C | tasks_ui::task_editor on components::dialog and the shared fields; run configurations have their own native editor (run.editConfigurations) |
+| `TasksPanel` | The Tasks panel: the folder's tasks (from project discovery and the user's own commands), runs with their output, problems and test results, and the toolchain a project uses. | working | Bottom dock: Run | NF-016 / NF checkpoint C | Run window (tasks_ui.rs, text_view.rs) on model::tasks; problem and test lists are shared tree rows |
 | `TerminalPanel` | The Terminal panel. | working | Bottom dock: Terminal | NF-016 | terminal_ui.rs on model::terminal (NF-016) |
 | `Toolchains` | Development Environment (Phase 3 tasks 013A–013D): what each project needs and what it resolves to, what discovery found, the user's overrides, and the tools Sorite can install. | working | Settings: Build, execution and deployment | NF-023 | NF-023 settings pages (settings_ui.rs on model::toolchains) |
 | `VcsHistory` | Version control history (Phase 3 task 009): a repository's, folder's or file's revisions read a page at a time, with graph lanes when the provider draws them (Git), a filter, the selected revision's details and changed files (opened in the shared diff view), and a file annotated as it was in a revision. | working | Git tool window: History | NF-019 | History tab (NF-019 slice 3) |

@@ -90,9 +90,59 @@ pub fn of_glyph(glyph: Glyph) -> Icon {
         .unwrap_or(Icon::File)
 }
 
+/// Icons resolved at most once per item between changes: the Explorer's
+/// rows and the tabs ask every frame, and classifying a path reads the
+/// file system (a symbolic link) and matches the language and exclusion
+/// patterns. Kept for one core (by address) at its appearance and roots
+/// generations; the host calls [`forget_icons`] when settings, files or
+/// extensions change.
+const MAX_CACHED_ICONS: usize = 4096;
+
+type IconKey = (std::path::PathBuf, bool, bool);
+
+#[derive(Default)]
+struct IconCache {
+    generations: (usize, u64, u64),
+    icons: std::collections::HashMap<IconKey, FileIcon>,
+}
+
+thread_local! {
+    static ICONS: std::cell::RefCell<IconCache> = std::cell::RefCell::new(IconCache::default());
+}
+
+/// Drop every remembered icon: the next row or tab resolves again.
+pub fn forget_icons() {
+    ICONS.with(|c| c.borrow_mut().icons.clear());
+}
+
 /// The icon of the file or folder at `path` (`open` for an expanded
-/// folder).
+/// folder), remembered until something it depends on changes.
 pub fn of_path(ide: &Ide, path: &Path, folder: bool, open: bool) -> FileIcon {
+    let generations = (
+        std::ptr::from_ref(ide) as usize,
+        ide.appearance().generation(),
+        ide.roots_generation(),
+    );
+    ICONS.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.generations != generations {
+            c.generations = generations;
+            c.icons.clear();
+        }
+        let key = (path.to_path_buf(), folder, open);
+        if let Some(icon) = c.icons.get(&key) {
+            return icon.clone();
+        }
+        let icon = resolve(ide, path, folder, open);
+        if c.icons.len() >= MAX_CACHED_ICONS {
+            c.icons.clear();
+        }
+        c.icons.insert(key, icon.clone());
+        icon
+    })
+}
+
+fn resolve(ide: &Ide, path: &Path, folder: bool, open: bool) -> FileIcon {
     let class = ide.classify_path(path, folder);
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
     let parent = path
@@ -204,6 +254,31 @@ mod tests {
         assert_eq!(of(Kind::Note, None), Some((Icon::Info, None)));
         assert_eq!(of(Kind::File, None), None);
         assert_eq!(of(Kind::Document, None), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn remembered_icons_match_the_resolver_and_stay_bounded() {
+        let dir = std::env::temp_dir().join(format!("nf-cached-icons-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ide = Ide::new(IdeOptions::new(ConfigPaths::at(dir.join("config"))));
+        for (p, folder, open) in [
+            ("src/main.rs", false, false),
+            ("README.md", false, false),
+            ("src", true, true),
+            ("data.bin", false, false),
+        ] {
+            let p = Path::new(p);
+            let fresh = resolve(&ide, p, folder, open);
+            assert_eq!(of_path(&ide, p, folder, open), fresh);
+            assert_eq!(of_path(&ide, p, folder, open), fresh, "remembered");
+        }
+        for i in 0..MAX_CACHED_ICONS + 10 {
+            of_path(&ide, Path::new(&format!("f{i}.rs")), false, false);
+        }
+        assert!(ICONS.with(|c| c.borrow().icons.len()) <= MAX_CACHED_ICONS);
+        forget_icons();
+        assert_eq!(ICONS.with(|c| c.borrow().icons.len()), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

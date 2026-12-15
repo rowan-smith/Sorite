@@ -1384,7 +1384,7 @@ None added. The terminal and Run window on Windows and macOS, a real input metho
 
 ### Limitations and unverified behaviour
 
-See the [limitations](./limitations.md#egui-fallback): bold as bright colour, no italic, no background fill past a row's text, bar cursor only, approximate wide-character widths at the cursor, two link forms; the Run window's problem and test lists use toolkit labels.
+See the [limitations](./limitations.md#egui-fallback): bold as bright colour, no italic, no background fill past a row's text, bar cursor only, approximate wide-character widths at the cursor, two link forms.
 
 ## NF-017: Debugger and prediction
 

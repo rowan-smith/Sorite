@@ -1492,6 +1492,17 @@ impl AxiomApp {
         if fx.projects {
             self.explorer.projects_changed();
         }
+        // File icons are cached per path: anything that can change how a
+        // path classifies (files, folders, settings, packs) forgets them.
+        if fx.resync
+            || fx.appearance
+            || fx.projects
+            || fx.extensions
+            || fx.kinds.contains("explorer")
+            || fx.kinds.contains("settings")
+        {
+            ide_workbench::model::file_icons::forget_icons();
+        }
         if fx.run {
             self.run_cache.stale();
         }

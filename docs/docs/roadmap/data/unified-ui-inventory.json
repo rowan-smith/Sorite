@@ -1129,172 +1129,221 @@
    "note": "Favourites first; a configuration that cannot run says why"
   },
   "test.cancel": {
-   "native": "missing",
-   "native_entry": "none",
+   "native": "working",
+   "native_entry": "Tests tool window header; palette",
    "place": "Left bar: Tests tool window; editor gutter",
-   "package": "Phase 3 026 (native view to follow)",
-   "note": "Phase 3 026 core command; the native Tests tool window is not built yet"
+   "package": "Phase 3 026 / NF checkpoint C",
+   "note": "tests_ui.rs on model::tests_view"
   },
   "test.debugAtCursor": {
-   "native": "missing",
-   "native_entry": "none",
+   "native": "partial",
+   "native_entry": "palette; Tests tool window row (Debug)",
    "place": "Left bar: Tests tool window; editor gutter",
-   "package": "Phase 3 026 (native view to follow)",
-   "note": "Phase 3 026 core command; the native Tests tool window is not built yet"
+   "package": "Phase 3 026 / NF checkpoint C",
+   "note": "the row action Debugs the selected test; no editor gutter run marks yet"
   },
   "test.discover": {
-   "native": "missing",
-   "native_entry": "none",
+   "native": "working",
+   "native_entry": "Tests tool window header; palette",
    "place": "Left bar: Tests tool window; editor gutter",
-   "package": "Phase 3 026 (native view to follow)",
-   "note": "Phase 3 026 core command; the native Tests tool window is not built yet"
+   "package": "Phase 3 026 / NF checkpoint C",
+   "note": "tests_ui.rs on model::tests_view"
   },
   "test.rerunFailed": {
-   "native": "missing",
-   "native_entry": "none",
+   "native": "working",
+   "native_entry": "Tests tool window header; palette",
    "place": "Left bar: Tests tool window; editor gutter",
-   "package": "Phase 3 026 (native view to follow)",
-   "note": "Phase 3 026 core command; the native Tests tool window is not built yet"
+   "package": "Phase 3 026 / NF checkpoint C",
+   "note": "tests_ui.rs on model::tests_view"
   },
   "test.runAll": {
-   "native": "missing",
-   "native_entry": "none",
+   "native": "working",
+   "native_entry": "Tests tool window header; palette",
    "place": "Left bar: Tests tool window; editor gutter",
-   "package": "Phase 3 026 (native view to follow)",
-   "note": "Phase 3 026 core command; the native Tests tool window is not built yet"
+   "package": "Phase 3 026 / NF checkpoint C",
+   "note": "tests_ui.rs on model::tests_view"
   },
   "test.runAtCursor": {
-   "native": "missing",
-   "native_entry": "none",
+   "native": "partial",
+   "native_entry": "palette; Tests tool window row (Run)",
    "place": "Left bar: Tests tool window; editor gutter",
-   "package": "Phase 3 026 (native view to follow)",
-   "note": "Phase 3 026 core command; the native Tests tool window is not built yet"
+   "package": "Phase 3 026 / NF checkpoint C",
+   "note": "the row action Runs the selected test; no editor gutter run marks yet"
   },
   "test.runWithCoverage": {
-   "native": "missing",
-   "native_entry": "none",
+   "native": "working",
+   "native_entry": "Tests tool window row (Run with Coverage); palette",
    "place": "Left bar: Tests tool window; editor gutter (coverage marks)",
-   "package": "Phase 3 027 (native view to follow)",
-   "note": "Phase 3 027 core command; the native Tests tool window and coverage marks are not built yet"
+   "package": "Phase 3 027 / NF checkpoint C",
+   "note": "coverage summary per file in the Tests tool window"
   },
   "test.importCoverage": {
    "native": "missing",
    "native_entry": "none",
    "place": "Left bar: Tests tool window; editor gutter (coverage marks)",
-   "package": "Phase 3 027 (native view to follow)",
-   "note": "Phase 3 027 core command; the native Tests tool window and coverage marks are not built yet"
+   "package": "Phase 3 027 (native picker to follow)",
+   "note": "frontend command: the native file pickers for coverage import and compare are not built yet"
   },
   "test.compareCoverage": {
    "native": "missing",
    "native_entry": "none",
    "place": "Left bar: Tests tool window; editor gutter (coverage marks)",
-   "package": "Phase 3 027 (native view to follow)",
-   "note": "Phase 3 027 core command; the native Tests tool window and coverage marks are not built yet"
+   "package": "Phase 3 027 (native picker to follow)",
+   "note": "frontend command: the native file pickers for coverage import and compare are not built yet"
   },
   "test.clearCoverage": {
-   "native": "missing",
-   "native_entry": "none",
+   "native": "partial",
+   "native_entry": "palette",
    "place": "Left bar: Tests tool window; editor gutter (coverage marks)",
-   "package": "Phase 3 027 (native view to follow)",
-   "note": "Phase 3 027 core command; the native Tests tool window and coverage marks are not built yet"
+   "package": "Phase 3 027 / NF checkpoint C",
+   "note": "clears the summary in the Tests tool window; native editor coverage marks are not built yet"
   },
   "test.toggleContinuous": {
-   "native": "missing",
-   "native_entry": "none",
+   "native": "working",
+   "native_entry": "Tests tool window header (Continuous testing); palette",
    "place": "Left bar: Tests tool window; editor gutter (coverage marks)",
-   "package": "Phase 3 027 (native view to follow)",
-   "note": "Phase 3 027 core command; the native Tests tool window and coverage marks are not built yet"
+   "package": "Phase 3 027 / NF checkpoint C",
+   "note": "tests_ui.rs on model::tests_view"
   },
   "test.pauseContinuous": {
-   "native": "missing",
-   "native_entry": "none",
+   "native": "working",
+   "native_entry": "palette; state shown in the Tests tool window header",
    "place": "Left bar: Tests tool window; editor gutter (coverage marks)",
-   "package": "Phase 3 027 (native view to follow)",
-   "note": "Phase 3 027 core command; the native Tests tool window and coverage marks are not built yet"
+   "package": "Phase 3 027 / NF checkpoint C",
+   "note": ""
   },
   "dependencies.refresh": {
-   "native": "missing",
-   "native_entry": "none",
+   "native": "working",
+   "native_entry": "Dependencies tool window (project picker); palette",
    "place": "Right dock: Dependencies tool window header",
-   "package": "Phase 3 028 (native view to follow)",
-   "note": "Phase 3 028 core command; the native Dependencies tool window is not built yet"
+   "package": "Phase 3 028 / NF checkpoint C",
+   "note": "dependencies_ui.rs on model::dependencies_view"
   },
   "dependencies.resolve": {
-   "native": "missing",
-   "native_entry": "none",
+   "native": "working",
+   "native_entry": "Dependencies tool window header (Resolve); palette",
    "place": "Right dock: Dependencies tool window",
-   "package": "Phase 3 028 (native view to follow)",
-   "note": "Phase 3 028 core command; the native Dependencies tool window is not built yet"
+   "package": "Phase 3 028 / NF checkpoint C",
+   "note": ""
   },
   "dependencies.cancel": {
-   "native": "missing",
-   "native_entry": "none",
+   "native": "working",
+   "native_entry": "Dependencies tool window header (Cancel); palette",
    "place": "Right dock: Dependencies tool window",
-   "package": "Phase 3 028 (native view to follow)",
-   "note": "Phase 3 028 core command; the native Dependencies tool window is not built yet"
+   "package": "Phase 3 028 / NF checkpoint C",
+   "note": ""
   },
   "dependencies.goToCounterpart": {
-   "native": "missing",
-   "native_entry": "none",
+   "native": "partial",
+   "native_entry": "Dependencies tool window rows open the manifest line; palette",
    "place": "Editor context menu; Dependencies tool window",
-   "package": "Phase 3 028 (native view to follow)",
-   "note": "Phase 3 028 core command; the native Dependencies tool window is not built yet"
+   "package": "Phase 3 028 / NF checkpoint C",
+   "note": "no editor context-menu entry yet"
   },
   "packages.search": {
-   "native": "missing",
-   "native_entry": "none",
+   "native": "working",
+   "native_entry": "Dependencies tool window (search field)",
    "place": "Right dock: Dependencies tool window (package dialogs)",
-   "package": "Phase 3 029 (native dialogs to follow)",
-   "note": "Phase 3 029 frontend command: the native search, add, update and remove dialogs are not built yet"
+   "package": "Phase 3 029 / NF checkpoint C",
+   "note": "plans run only after review and consent; changes arrive as edit proposals"
   },
   "packages.add": {
-   "native": "missing",
-   "native_entry": "none",
+   "native": "working",
+   "native_entry": "Dependencies tool window (Add with version)",
    "place": "Right dock: Dependencies tool window (package dialogs)",
-   "package": "Phase 3 029 (native dialogs to follow)",
-   "note": "Phase 3 029 frontend command: the native search, add, update and remove dialogs are not built yet"
+   "package": "Phase 3 029 / NF checkpoint C",
+   "note": "plans run only after review and consent; changes arrive as edit proposals"
   },
   "packages.update": {
-   "native": "missing",
-   "native_entry": "none",
+   "native": "working",
+   "native_entry": "Dependencies tool window (row Update)",
    "place": "Right dock: Dependencies tool window (package dialogs)",
-   "package": "Phase 3 029 (native dialogs to follow)",
-   "note": "Phase 3 029 frontend command: the native search, add, update and remove dialogs are not built yet"
+   "package": "Phase 3 029 / NF checkpoint C",
+   "note": "plans run only after review and consent; changes arrive as edit proposals"
   },
   "packages.remove": {
-   "native": "missing",
-   "native_entry": "none",
+   "native": "working",
+   "native_entry": "Dependencies tool window (row Remove)",
    "place": "Right dock: Dependencies tool window (package dialogs)",
-   "package": "Phase 3 029 (native dialogs to follow)",
-   "note": "Phase 3 029 frontend command: the native search, add, update and remove dialogs are not built yet"
+   "package": "Phase 3 029 / NF checkpoint C",
+   "note": "plans run only after review and consent; changes arrive as edit proposals"
   },
   "packages.outdated": {
-   "native": "partial",
-   "native_entry": "palette",
+   "native": "working",
+   "native_entry": "Dependencies tool window header (Outdated); palette",
    "place": "Right dock: Dependencies tool window header",
-   "package": "Phase 3 029 (native view to follow)",
-   "note": "Phase 3 029 core command, reached from Search Everywhere; results arrive as notifications until the native Dependencies tool window exists"
+   "package": "Phase 3 029 / NF checkpoint C",
+   "note": "plan, review and consent before running"
   },
   "packages.audit": {
-   "native": "partial",
-   "native_entry": "palette",
+   "native": "working",
+   "native_entry": "Dependencies tool window header (Audit); palette",
    "place": "Right dock: Dependencies tool window header",
-   "package": "Phase 3 029 (native view to follow)",
-   "note": "Phase 3 029 core command, reached from Search Everywhere; results arrive as notifications until the native Dependencies tool window exists"
+   "package": "Phase 3 029 / NF checkpoint C",
+   "note": "plan, review and consent before running"
   },
   "packages.restore": {
-   "native": "partial",
-   "native_entry": "palette",
+   "native": "working",
+   "native_entry": "Dependencies tool window header (Restore); palette",
    "place": "Right dock: Dependencies tool window header",
-   "package": "Phase 3 029 (native view to follow)",
-   "note": "Phase 3 029 core command, reached from Search Everywhere; results arrive as notifications until the native Dependencies tool window exists"
+   "package": "Phase 3 029 / NF checkpoint C",
+   "note": "plan, review and consent before running"
   },
   "packages.cancel": {
-   "native": "partial",
-   "native_entry": "palette",
+   "native": "working",
+   "native_entry": "Dependencies tool window run row (Cancel); palette",
    "place": "Right dock: Dependencies tool window header",
-   "package": "Phase 3 029 (native view to follow)",
-   "note": "Phase 3 029 core command, reached from Search Everywhere; results arrive as notifications until the native Dependencies tool window exists"
+   "package": "Phase 3 029 / NF checkpoint C",
+   "note": ""
+  },
+  "profiling.profileSelected": {
+   "native": "working",
+   "native_entry": "Profiler tab header (Profile); palette",
+   "place": "Bottom panel: Profiler",
+   "package": "Phase 3 031 / NF checkpoint C",
+   "note": "profiles the selected run configuration"
+  },
+  "profiling.stop": {
+   "native": "working",
+   "native_entry": "Profiler list row (Stop); palette",
+   "place": "Bottom panel: Profiler",
+   "package": "Phase 3 031 / NF checkpoint C",
+   "note": ""
+  },
+  "profiling.importProfile": {
+   "native": "working",
+   "native_entry": "Profiler tab header (Import)",
+   "place": "Bottom panel: Profiler",
+   "package": "Phase 3 031 / NF checkpoint C",
+   "note": "folded or Chrome trace captures; picked with the system file dialog"
+  },
+  "profiling.exportProfile": {
+   "native": "working",
+   "native_entry": "Profiler list row (Export)",
+   "place": "Bottom panel: Profiler",
+   "package": "Phase 3 031 / NF checkpoint C",
+   "note": ""
+  },
+  "profiling.compareProfiles": {
+   "native": "working",
+   "native_entry": "Profiler Compare tab",
+   "place": "Bottom panel: Profiler",
+   "package": "Phase 3 031 / NF checkpoint C",
+   "note": ""
+  },
+  "profiling.importBenchmark": {
+   "native": "working",
+   "native_entry": "Profiler Benchmarks tab (Import)",
+   "place": "Bottom panel: Profiler",
+   "package": "Phase 3 031 / NF checkpoint C",
+   "note": ""
+  },
+  "profiling.compareBenchmarks": {
+   "native": "working",
+   "native_entry": "Profiler Benchmarks tab (pick two runs)",
+   "place": "Bottom panel: Profiler",
+   "package": "Phase 3 031 / NF checkpoint C",
+   "note": ""
   }
  },
  "views": {
@@ -1369,11 +1418,11 @@
    "note": "model::references, references_ui.rs (NF-019): grouped by file on the shared tree rows"
   },
   "tasks": {
-   "native": "partial",
+   "native": "working",
    "native_entry": "left bar, bottom group (Run, bottom dock)",
    "place": "Bottom dock: Run",
-   "package": "NF-016",
-   "note": "Run window on model::tasks (NF-016); its problem and test lists still use toolkit labels"
+   "package": "NF-016 / NF checkpoint C",
+   "note": "Run window on model::tasks; problem and test lists are shared tree rows (result_list)"
   },
   "terminal": {
    "native": "working",
@@ -1390,18 +1439,18 @@
    "note": ""
   },
   "tests": {
-   "native": "missing",
-   "native_entry": "none",
+   "native": "working",
+   "native_entry": "Left bar: Tests",
    "place": "Left bar: Tests tool window",
-   "package": "Phase 3 026 (native view to follow)",
-   "note": "core view registered by Phase 3 026"
+   "package": "Phase 3 026 / NF checkpoint C",
+   "note": "tests_ui.rs on model::tests_view (tree, runs, coverage summary)"
   },
   "dependencies": {
-   "native": "missing",
-   "native_entry": "none",
+   "native": "working",
+   "native_entry": "Right bar: Dependencies",
    "place": "Right dock: Dependencies tool window",
-   "package": "Phase 3 028 (native view to follow)",
-   "note": "core view registered by Phase 3 028"
+   "package": "Phase 3 028-029 / NF checkpoint C",
+   "note": "dependencies_ui.rs on model::dependencies_view (graph, package plans, consent, runs)"
   },
   "resources": {
    "native": "working",
@@ -1409,6 +1458,13 @@
    "place": "Right dock: Resources tool window",
    "package": "Phase 3 030",
    "note": "resources_ui.rs on model::resource_monitor; samples only while shown"
+  },
+  "profiler": {
+   "native": "working",
+   "native_entry": "Bottom panel tab",
+   "place": "Bottom panel: Profiler",
+   "package": "Phase 3 031 / NF checkpoint C",
+   "note": "profiler_ui.rs on model::profiler (list, hotspots, flame, compare, benchmarks)"
   }
  },
  "components": {
@@ -1567,17 +1623,17 @@
    "native_entry": "components::panel_splitter"
   },
   "TaskEditor": {
-   "native": "partial",
+   "native": "working",
    "place": "Run and debug configurations dialog",
-   "package": "Phase 3 018",
-   "note": "The egui app's own task editor; run configurations have their own native editor (run.editConfigurations)",
+   "package": "Phase 3 018 / NF checkpoint C",
+   "note": "tasks_ui::task_editor on components::dialog and the shared fields; run configurations have their own native editor (run.editConfigurations)",
    "native_entry": ""
   },
   "TasksPanel": {
-   "native": "partial",
+   "native": "working",
    "place": "Bottom dock: Run",
-   "package": "NF-016",
-   "note": "Run window (tasks_ui.rs, text_view.rs) on model::tasks; problem and test lists use toolkit labels",
+   "package": "NF-016 / NF checkpoint C",
+   "note": "Run window (tasks_ui.rs, text_view.rs) on model::tasks; problem and test lists are shared tree rows",
    "native_entry": ""
   },
   "TerminalPanel": {

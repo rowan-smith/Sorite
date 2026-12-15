@@ -567,7 +567,9 @@ impl AppSource<'_> {
         }
         found.sort_by_key(|g| g.0);
         found.dedup_by_key(|g| g.0);
-        let indent = guide_columns(&self.core, line, self.tab) as u32;
+        let indent = self
+            .folding
+            .guide_columns(&self.core, line, self.tab, GUIDE_REACH) as u32;
         let unit = match self.extras.guides {
             Some((n, _)) if n > 0 => u32::from(n),
             _ => self.tab.max(1) as u32,
@@ -901,7 +903,10 @@ impl Source for AppSource<'_> {
             } else {
                 usize::from(unit)
             };
-            let levels = guide_columns(&self.core, line, self.tab) / unit.max(1);
+            let levels = self
+                .folding
+                .guide_columns(&self.core, line, self.tab, GUIDE_REACH)
+                / unit.max(1);
             if levels > 0 {
                 out.guides = Some(Guides {
                     levels: levels.min(MAX_GUIDE_LEVELS) as u8,
@@ -1970,21 +1975,6 @@ pub(crate) fn publish_text(
             });
         });
     }
-}
-
-fn guide_columns(src: &dyn Source, line: usize, tab: usize) -> usize {
-    use ide_editor_view::structure::indent_of;
-    if let Some(cols) = indent_of(src, line, tab) {
-        return cols;
-    }
-    let before = (line.saturating_sub(GUIDE_REACH)..line)
-        .rev()
-        .find_map(|l| indent_of(src, l, tab))
-        .unwrap_or(0);
-    let after = (line + 1..src.len_lines().min(line + 1 + GUIDE_REACH))
-        .find_map(|l| indent_of(src, l, tab))
-        .unwrap_or(0);
-    before.min(after)
 }
 
 /// The guide colour: the text colour at a sixth, as the WebView's 16%.
