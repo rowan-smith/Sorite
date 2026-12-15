@@ -264,6 +264,11 @@ pub mod ids {
     pub const RECENT_REVEAL: &str = "recent.reveal";
     /// Forget every unpinned recent project (native).
     pub const RECENT_CLEAR: &str = "recent.clear";
+    /// Export settings without secrets to a new file the frontend picks
+    /// ([`crate::settings_transfer`]).
+    pub const SETTINGS_EXPORT: &str = "settings.export";
+    /// Import settings from a file the frontend picks.
+    pub const SETTINGS_IMPORT: &str = "settings.import";
 }
 
 /// Context menu groups, in the order they are shown; a frontend draws a
@@ -631,7 +636,7 @@ fn builtin_category(id: &str) -> &'static str {
         "profiling" | "http" => "Run",
         "documentation" => "View",
         "tabs" => "View",
-        "project" | "recent" => "File",
+        "project" | "recent" | "settings" => "File",
         _ => "Other",
     }
 }
@@ -1146,6 +1151,8 @@ impl CommandRegistry {
             (ids::RECENT_COPY_PATH, "Copy Path"),
             (ids::RECENT_REVEAL, "Reveal in File Manager"),
             (ids::RECENT_CLEAR, "Clear Recent Projects"),
+            (ids::SETTINGS_EXPORT, "Export Settings…"),
+            (ids::SETTINGS_IMPORT, "Import Settings…"),
             (ids::FOCUS_EDITOR, "Focus Editor"),
             (ids::EXPLAIN_SELECTION, "AI: Explain Selection"),
             (ids::AI_CHAT, "AI: Toggle Chat"),

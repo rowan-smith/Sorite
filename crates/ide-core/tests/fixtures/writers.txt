@@ -44,6 +44,10 @@ recovery.rs disk text
 resources.rs disk
 run_configs.rs disk
 search.rs text
+# settings_transfer.rs writes a settings export (no secrets) to a new file
+# the person picked (035); it never replaces a file and is not an agent
+# or extension operation.
+settings_transfer.rs disk
 transaction.rs text
 trust.rs disk
 vcs_merge.rs text

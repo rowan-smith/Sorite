@@ -143,6 +143,8 @@ recent.remove | Remove from Recent | File | project | None | None | [] | [Recent
 recent.copyPath | Copy Path | File | path | None | None | [] | [RecentProjectContext] | None | [] | frontend | frontend
 recent.reveal | Reveal in File Manager | File | path | None | None | [] | [RecentProjectContext] | None | [] | frontend | frontend
 recent.clear | Clear Recent Projects | File | project | None | None | [] | [Palette, MainMenu, RecentProjectContext] | None | [] | core | core
+settings.export | Export Settings… | File | other | None | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+settings.import | Import Settings… | File | other | None | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
 view.focusEditor | Focus Editor | View | other | None | Some("Ctrl+1") | [] | [Palette, MainMenu] | None | [] | frontend | frontend
 ai.explainSelection | AI: Explain Selection | AI | ai | Some("sparkle") | None | [Editor, Selection] | [Palette, MainMenu, EditorContext] | None | [] | frontend | frontend
 ai.toggleChat | AI: Toggle Chat | AI | ai | Some("sparkle") | Some("Ctrl+Shift+I") | [] | [Palette, MainMenu] | None | [] | frontend | frontend

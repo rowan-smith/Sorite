@@ -103,6 +103,8 @@ pub mod package_ops;
 
 #[path = "settings_catalogue.rs"]
 pub mod settings_catalogue;
+#[path = "settings_transfer.rs"]
+pub mod settings_transfer;
 
 #[path = "resource_monitor.rs"]
 pub mod resource_monitor;
