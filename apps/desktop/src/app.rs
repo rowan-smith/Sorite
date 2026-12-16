@@ -678,7 +678,17 @@ impl AxiomApp {
         }
     }
 
+    /// Compare with Saved: the file on disk against the editor's text, as
+    /// a comparison tab with the core's hunks (the same view and diff as
+    /// version control, NF-028). A file outside the open folders falls
+    /// back to the two texts side by side.
     fn open_compare(&mut self, id: DocumentId) {
+        let path = self.ide.document(id).map(|d| d.path.clone());
+        if let Some(path) = path
+            && self.open_saved_comparison(path)
+        {
+            return;
+        }
         match self.ide.disk_text(id) {
             Ok(disk) => {
                 let mine = self

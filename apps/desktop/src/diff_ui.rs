@@ -6,7 +6,7 @@
 //! views (the text is the person's), scrolled together.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
@@ -178,6 +178,27 @@ impl AxiomApp {
             }
             Err(e) => self.notify(Notice::Warning(format!("Could not compare: {e}"))),
         }
+    }
+
+    /// Compare with Saved: the file on disk against the editor's text with
+    /// the core's hunks; false when the core cannot (a file outside the
+    /// open folders).
+    pub(super) fn open_saved_comparison(&mut self, path: PathBuf) -> bool {
+        let (left, right) = (DiffSide::Disk, DiffSide::Buffer);
+        let Ok(id) = self.ide.vcs_compare(&path, left.clone(), right.clone()) else {
+            return false;
+        };
+        let choice = model::Choice {
+            id: "saved".into(),
+            label: "Saved ↔ editor".into(),
+            left: left.clone(),
+            right: right.clone(),
+        };
+        let page = Page::new(path, vec![choice], 0, false);
+        self.diff_tabs.pages.insert(id, page);
+        self.diff_tabs.asked.insert(id, (left, right));
+        self.shell.open(TabKey::Comparison(id));
+        true
     }
 
     /// Show a comparison the core already opened (from history) in the

@@ -3,10 +3,10 @@
 //! the person is using: it waits and shows when that one closes.
 
 use eframe::egui::{Key, Modifiers};
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 
 use super::super::Dialog;
-use super::kit::{Workspace, frames, press, type_text, wait_until};
+use super::kit::{Workspace, assert_every_control_named, frames, press, type_text, wait_until};
 
 #[test]
 fn a_save_conflict_waits_for_the_open_dialog() {
@@ -35,23 +35,34 @@ fn a_save_conflict_waits_for_the_open_dialog() {
     assert!(h.query_by_label("Reload (discard mine)").is_some());
 }
 
-/// Compare with Saved (palette and tab menu) shows the buffer next to the
-/// file on disk.
+/// Compare with Saved (palette and tab menu) opens a comparison tab with
+/// the core's hunks, file on disk against the editor's text, also outside
+/// any repository (NF-028: both frontends use the core's diff).
 #[test]
-fn compare_with_saved_shows_the_file_on_disk() {
+fn compare_with_saved_shows_the_cores_hunks_against_the_file_on_disk() {
     let ws = Workspace::new().file("src/main.rs", "fn main() {}\n");
     let mut h = ws.open_file("src/main.rs");
     type_text(&mut h, "// mine\n");
     frames(&mut h, 2);
     let ctx = h.ctx.clone();
     h.state_mut().run_command("file.compareWithSaved", &ctx);
+    wait_until(&mut h, "the comparison", |app| {
+        app.shell
+            .active_tab()
+            .and_then(|t| t.comparison())
+            .is_some_and(|id| {
+                matches!(
+                    app.ide.vcs_comparison(id),
+                    Some(ide_core::vcs::diff::ComparisonState::Ready(v))
+                        if v.diff.as_ref().is_some_and(|d| d.hunks.len() == 1)
+                            && matches!(v.left.side, ide_core::vcs::diff::DiffSide::Disk)
+                            && matches!(v.right.side, ide_core::vcs::diff::DiffSide::Buffer)
+                )
+            })
+    });
     frames(&mut h, 3);
-    let Some(Dialog::Compare { disk, mine, .. }) = &h.state().dialog else {
-        panic!("the comparison opens");
-    };
-    assert_eq!(disk, "fn main() {}\n");
-    assert!(mine.contains("// mine"), "{mine:?}");
-    assert_ne!(disk, mine);
+    assert!(h.state().dialog.is_none(), "a tab, not the old dialog");
+    assert_every_control_named(h.root().accesskit_node());
 }
 
 /// A confirmation answers Cancel by default: Enter on a fresh dialog
