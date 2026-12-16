@@ -83,13 +83,14 @@ impl Ide {
     }
 
     /// A snapshot covering `ecosystems`: the discovery service's when it
-    /// covers them all, else a quick one (files only, nothing runs).
+    /// covers them all, else a quick one (files only, nothing runs). An
+    /// ecosystem that was just activated is not covered until the run it
+    /// started arrives: the snapshot in hand is from before it.
     pub(crate) fn snapshot_for(&self, ecosystems: &[String]) -> (Arc<Snapshot>, bool) {
-        if let Some(snapshot) = self.toolchains() {
-            let active = self.toolchains_active();
-            if ecosystems.iter().all(|e| active.contains(e)) {
-                return (snapshot, false);
-            }
+        if let Some(snapshot) = self.toolchains()
+            && ecosystems.iter().all(|e| snapshot.ecosystems.contains(e))
+        {
+            return (snapshot, false);
         }
         (Arc::new(self.quick_discovery(ecosystems)), true)
     }

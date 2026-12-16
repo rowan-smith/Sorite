@@ -3509,6 +3509,9 @@ fn keyboard_hover_is_not_replaced_by_a_resting_pointer() {
 #[path = "acceptance_tests.rs"]
 mod acceptance;
 
+#[path = "acceptance_tools_tests.rs"]
+mod acceptance_tools;
+
 #[path = "editor_tests.rs"]
 mod editor;
 
@@ -3585,6 +3588,7 @@ fn views_reach_files_only_through_the_core() {
         "ui_tests.rs",
         "editor_tests.rs",
         "acceptance_tests.rs",
+        "acceptance_tools_tests.rs",
         "shell_tests.rs",
         "startup_tests.rs",
         "explorer_tests.rs",

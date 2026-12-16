@@ -2890,6 +2890,30 @@ Hardware figures (cold and warm, on Windows, macOS and Linux machines) remain ow
 | 49769656209 | 13c48ad | 22 jobs passed, 4 failed. Linux Rust: the real-window keyboard check started with a fresh configuration, so first launch opened and took its keys. The check scripts now start with first launch done (e7c48bb), and the keyboard check passes locally. Unsafe check: the new SQL comparison harness of Phase 3 lacked the policy lints (fixed there in 8688e1d, merged). macOS Rust: core test `a_flood_from_a_background_caller_is_limited_and_the_person_is_not` timed out: a race between three core tests sharing static flags, fixed on the Phase 3 branch (0ccb8453, merged). Java coverage: Maven Central answered HTTP 429, an external failure, not a pass. Dev builds were skipped because the run failed. |
 | 49784076516 | e7c48bb | Green: every test job passed on Linux, Windows and macOS, including the real-window keyboard and accessibility checks, the preview hosts, the unsafe check and all eleven real-toolchain legs (29 jobs). Dev builds 8 of 8 passed: `sorite-native-experimental-<target>` and `sorite-web-experimental-<target>` for x86_64 Linux, x86_64 Windows, and arm64 and x86_64 macOS. |
 
+### Java, TypeScript and C++ through the native app with real tools (owner decision D3) {#nf-real-tools}
+
+The independent review found that the native app's real-tool acceptance covered Rust, .NET and Python only; Java, JS/TS and C/C++ reached the native UI through fixtures (MV-8). The owner required representative real workflows before NF-029 closes (decision D3, 2026-12-16), on Linux CI, reusing the existing fixtures and the native acceptance harness.
+
+`apps/desktop/src/acceptance_tools_tests.rs` (opt-in, `--ignored`) drives each through the desktop app as a person would, with the real tools: no fake server, task or adapter.
+
+| Step | Java (Maven, jdtls) | TypeScript (npm, typescript-language-server, Vitest, js-debug) | C++ (CMake, GoogleTest, clangd, lldb-dap) |
+| --- | --- | --- | --- |
+| Open and trust the folder; project discovery | `maven_shop` fixture | npm package | CMake `calc` with a static library |
+| Prepare | none | `install` (Run Task) | `cmake:configure:Debug` (Run Task) |
+| Diagnostics | a type error typed in `Main.java` appears in Problems at its line; clicking the row moves the caret there; undone | same, `main.ts` | same, `main.cpp` |
+| Completion | Ctrl+Space, `Prices.withV` completes to `withVat`; one undo step | `withV` to `withVat` | `ops_s` to `ops_sub` |
+| Build and tests | Build and Test commands; `MainTest.addsVat` passed, shown as "Tests (1 passed" | `tsc:build` and the Vitest task picked in Run Task; one test passed | `cmake:build:Debug` and `cmake:test:Debug` picked in Run Task; `Ops.Adds` and `Ops.Subtracts` passed |
+| Debugging | not run: Java debugging is deferred to P4-026 (owner decision D2) | breakpoint by F9 in `tools/cli.js`, F5, stop at the line, the local `count = 1` shown in the variables tree, F5 to the end, "answer 42" in the console | the same with the `calc` executable the build reported: `value = 5`, "calc 5" |
+
+Run locally on 2026-12-16 (Linux VM, Xvfb): all three passed (Java 17 s with JDK 25 and jdtls 1.64.0; TypeScript 8 s; C++ 5 s once clangd had indexed). CI runs them in the `debug-acceptance` real-toolchain leg, which now also installs the Java tools; a missing tool fails the workflow, never skips it.
+
+What the workflows found:
+
+- **Core race (fixed, `ide-core`).** A build started just after a project opened was refused with "No C or C++ compiler was found": opening the project activates the C++ toolchain probes and starts a discovery run, and until that run arrived the older snapshot (Git only) was taken as covering C++. A snapshot now covers only the ecosystems it was discovered for; until then the quick discovery answers. Test `a_newly_activated_ecosystem_is_not_read_from_an_older_snapshot` (fails without the fix).
+- **The Build and Test commands take the first task of their kind** (`run_task_action_for`). In a CMake project that is the ASan build, which is refused until ASan is configured; in an npm package with a `test` script it is the script, whose output is not read as test results. The C++ and TypeScript workflows therefore pick their tasks in Run Task. Reported to Phase 3 (the core owns the choice).
+- **clangd prefixes completion labels with a space** (its header-insertion marker); the workflow matches the trimmed label.
+- **jdtls 1.64.0 on JDK 21** fails to start: the JVM's "Using incubator modules" warning reaches its standard output before the first LSP header. CI and the local run use JDK 25. Reported to Phase 3.
+
 ## Test inventory
 
 The WebView frontend's tests at the NF-001 commit, by group, with the package that ports each one. Counts are generated (see the full list at the end of the [parity list](#parity-list)). Rule 10 of the specification applies: a test is ported, replaced by a native test of the same behaviour, or its removal is justified here.
