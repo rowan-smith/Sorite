@@ -1,0 +1,70 @@
+---
+title: Language analysers
+---
+
+# Language analysers
+
+A language analyser is compiled-in code from a trusted bundled extension. It gives a language diagnostics, an outline, folding, completion and formatting without a language server. It runs inside the IDE process, under limits the core sets ([ADR 0095](../adr/0095-in-process-language-analysers.md)). The first one is SQL (`sorite.sql`).
+
+:::info Trusted, compiled-in code only
+Only bundled extensions can provide an analyser, and their code is reviewed and compiled into Sorite. User extensions cannot, because there is still no executable extension runtime (P4-036).
+:::
+
+## How it works
+
+```mermaid
+flowchart LR
+  Edit[document edit] --> Sub[core analysis subsystem]
+  Sub -->|newest text, settings, budget| W[one worker per analyser]
+  W --> A[analyser, e.g. sorite.sql/analysis]
+  A -->|bounded result| Sub
+  Sub -->|stamp still current| Pub[Problems, outline, folding]
+```
+
+- **Contract.** The analyser implements `Analyser` from `ide_language_api::analysis`: `analyse`, plus optional `complete` and `format`. It gets the text, the document revision, the extension's own settings and a budget. It returns owned data and reads no file, starts no process and calls nothing back.
+- **Binding.** The extension's manifest names it like any other provider role: `providers.analysis = "sorite.sql/analysis"`. The role contract is `sorite.language.analysis`. Its version follows the language provider contract (3.12).
+- **Subsystem.** `crates/ide-core/src/analysis.rs` owns the work (ADR 0054). Nothing runs until a document of the language is open. Each analyser has one worker thread, which stops when its last document closes. One job runs at a time per analyser. Only the newest waiting text is kept per document and kind of call.
+- **Stamps.** A result is applied only if the document revision, the settings and the analyser's activation are all unchanged since the job started. Completion and formatting also need the caret or text they were asked for. Formatting edits are checked (no overlaps, nothing outside the text) and applied as one undo step.
+
+## Limits
+
+The host enforces these on every call (`AnalysisLimits::DEFAULT`):
+
+| Limit | Value |
+| --- | --- |
+| Input | 4 MiB of text; larger documents are not analysed, and the status says so |
+| Output | 1,000 diagnostics, 5,000 outline entries and folds, 500 completions, 10,000 edits |
+| Retained state | the analyser's declared size, at most 256 KiB, held by the host |
+| Time | 2 s per call |
+
+:::warning A deadline does not stop code
+Past the deadline the host discards the result and marks the analyser unhealthy, and no new job is scheduled for it until the call returns. It cannot stop a computation that ignores its budget. After three failures (timeouts or panics) the analyser is off for the session, and a notice names it. Catching a panic is not a sandbox.
+:::
+
+## Precedence
+
+Per language, `[language.<id>] analysis` decides who answers when a language server also runs:
+
+| Value | Diagnostics | Outline, folding, completion, formatting |
+| --- | --- | --- |
+| `auto` (default) | the server's when it offers them, else the analyser's | the server's when it offers them, else the analyser's |
+| `merge` | both, each labelled with its source | as `auto` |
+| `server` | the server's only | the server's only |
+| `analyser` | the analyser's only | the analyser's only |
+
+When a server starts or stops, or the extension is disabled, the analyser's results are removed or computed again within one tick.
+
+## SQL
+
+`sorite.sql/analysis` lives in `extensions/languages/sql/src/analysis/`. The setting `sorite.sql.dialect` chooses `generic`, `postgresql`, `sqlserver`, `sqlite` or `mysql`.
+
+- **Lexer, not parser.** A dialect-aware lexer finds tokens, statement boundaries and lexical errors: unclosed strings, comments and quoted names, and unbalanced parentheses. It knows the dialects' quoting, comments, string prefixes, parameters (`$1`, `?`, `:name`, `@name`), `GO` batches, MySQL `DELIMITER` and `BEGIN ... END` blocks. It never reports a syntax error, so a file without diagnostics is not shown to be valid SQL. Full syntax analysis waits for the parser decision (see the [plan](../roadmap/language-extensions-inspectors.md)).
+- **Outline and folding.** The outline has one entry per statement: the object of `CREATE`, `ALTER`, `DROP`, `INSERT`, `UPDATE`, `DELETE` and `MERGE`, or else the first keyword. Multi-line statements, block comments and runs of line comments fold.
+- **Completion.** Completion offers keywords of the dialect, in the case being typed. It offers nothing inside strings, comments, quoted names or parameters, and nothing after a `.`. Names of tables and columns need a database connection, which belongs to the gated database packages (P4-028, P4-029).
+- **Formatting.** Formatting uses `sqlformat`, one statement at a time. Its output is lexed again, and every token must match the original. A statement that fails the check is left exactly as written; when nothing can be formatted, the reason is shown. Statements over 256 KiB or nested deeper than 32 levels are not formatted, because sqlformat's output grows with the square of the nesting. Files with a lexical error, or with MySQL `DELIMITER`, are refused whole.
+
+:::note What the check catches
+On the dialect samples, sqlformat would have split `@@ROWCOUNT`, `0x1F`, `U&'...'` and `E'...'`, padded `[name]` and a string's contents, and reflowed dollar-quoted function bodies. Each of those statements is left unformatted.
+:::
+
+The measurements behind these choices, including a comparison with sqlparser and Tree-sitter, are in the [plan's ledger](../roadmap/language-extensions-inspectors.md#sql-analyser-evidence).

@@ -15,7 +15,7 @@ There is no route between the two. SQL needs dialect-aware parsing, diagnostics,
 
 ## Decision
 
-1. **A new provider role, `Analysis`** (contract id `sorite.language.analysis`, version 1.0), in `ide-language-api`. Only compiled-in providers of **trusted bundled extensions** may implement it, and they bind it through their manifest like every other role (`providers.analysis = "sorite.sql/analysis"`). User extensions cannot provide it: there is still no executable extension runtime (P4-036).
+1. **A new provider role, `Analysis`** (contract id `sorite.language.analysis`; as built, its version follows the language provider contract, 3.12, like the other role contracts), in `ide-language-api`. Only compiled-in providers of **trusted bundled extensions** may implement it, and they bind it through their manifest like every other role (`providers.analysis = "sorite.sql/analysis"`). User extensions cannot provide it: there is still no executable extension runtime (P4-036).
 2. **The contract is pure and bounded.** An analyser receives one immutable request (language id, document revision, a text snapshot, the resolved settings it declared under ADR 0074, a cancel token and a budget) and returns owned data:
    - `analyse`: diagnostics, outline entries, folding ranges and a small opaque state for later calls, all capped by the host's limits;
    - `complete` (optional): completion items at a position;
