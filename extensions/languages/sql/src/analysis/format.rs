@@ -89,7 +89,37 @@ pub(crate) fn format(
 }
 
 /// Input that only looks formattable.
+/// Deepest nesting (parentheses and `CASE`) formatted. sqlformat indents
+/// every level,
+/// so its output grows with the square of the depth (2,000 levels of a
+/// 4 KB statement give 7.8 MB; 100,000 levels exhaust memory).
+const MAX_DEPTH: usize = 32;
+/// Largest single statement formatted, in bytes.
+const MAX_STATEMENT: usize = 256 * 1024;
+
 fn check_formattable(text: &str, tokens: &[&Token]) -> Result<(), AnalysisError> {
+    if let (Some(a), Some(b)) = (tokens.first(), tokens.last())
+        && b.range.end - a.range.start > MAX_STATEMENT
+    {
+        return Err(refuse("a statement over 256 KiB is not formatted"));
+    }
+    // Parentheses and CASE ... END both indent.
+    let (mut depth, mut cases) = (0usize, 0usize);
+    for t in tokens {
+        let word = |w: &str| t.kind == Kind::Word && text[t.range.clone()].eq_ignore_ascii_case(w);
+        if t.kind == Kind::LParen || word("CASE") {
+            depth += 1;
+            cases += usize::from(word("CASE"));
+            if depth > MAX_DEPTH {
+                return Err(refuse(format!(
+                    "nesting deeper than {MAX_DEPTH} levels is not formatted"
+                )));
+            }
+        } else if t.kind == Kind::RParen || (word("END") && cases > 0) {
+            cases -= usize::from(word("END"));
+            depth = depth.saturating_sub(1);
+        }
+    }
     for pair in tokens.windows(2) {
         // `'a'` newline `'b'` is one string in PostgreSQL and standard
         // SQL; joining the lines would change or break it.

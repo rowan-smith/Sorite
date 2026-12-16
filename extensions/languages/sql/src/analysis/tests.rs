@@ -325,6 +325,22 @@ fn formatting_is_refused_when_it_cannot_be_checked() {
     );
     // Adjacent literals rely on their line break.
     assert!(refused("postgresql", "select 'a'\n'b'").contains("adjacent"));
+    // Deep nesting: sqlformat's output would grow with the square of it.
+    let deep = format!("select {}1{}", "(".repeat(100_000), ")".repeat(100_000));
+    assert!(refused("generic", &deep).contains("nesting deeper"));
+    let cases = format!(
+        "select {}1{}",
+        "case when a then ".repeat(2_000),
+        " end".repeat(2_000)
+    );
+    assert!(refused("generic", &cases).contains("nesting deeper"));
+    // Within the cap it formats.
+    let some = format!(
+        "select {}1{}",
+        "case when a then ".repeat(3),
+        " end".repeat(3)
+    );
+    assert!(format("generic", &some).is_ok());
     // MySQL client delimiters.
     assert!(refused("mysql", "DELIMITER $$\nselect 1$$\nDELIMITER ;\n").contains("DELIMITER"));
 }
