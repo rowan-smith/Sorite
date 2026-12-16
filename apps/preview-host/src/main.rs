@@ -6,10 +6,13 @@
 //! on standard input, and the only things it may say are the channel's
 //! messages on standard output (`ide_preview_channel`).
 //!
-//! * The page's web processes run under WebKit's sandbox (bubblewrap and
-//!   seccomp through the pinned Wry patch). It is checked before anything
-//!   loads; if it cannot be established the host says why and loads
-//!   nothing.
+//! * The page's web processes run under the engine's sandbox: on Linux
+//!   WebKitGTK's (bubblewrap and seccomp through the pinned Wry patch),
+//!   on Windows WebView2's renderer sandbox, on macOS WebKit's WebContent
+//!   sandbox. It is checked before anything loads; if it cannot be
+//!   established the host says why and loads nothing.
+//! * Windows and macOS: the host is always a window of its own beside the
+//!   workbench (ADR 0084); Linux places it inside the workbench on X11.
 //! * The page is served from memory at one address, with a content policy
 //!   that refuses every script, fetch, frame and form. Navigation anywhere
 //!   else and new windows are refused. The data store is not kept.
@@ -20,8 +23,16 @@
 //!   workbench only through `window.sorite.post`. One process per
 //!   extension; the preview's scheme is not registered.
 
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+mod host;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "linux")]
+use linux as platform;
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+mod desktop;
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+use desktop as platform;
 #[cfg(target_os = "linux")]
 #[path = "../../desktop-web/src-tauri/src/sandbox.rs"]
 #[allow(dead_code)]
@@ -50,14 +61,14 @@ fn mode() -> Mode {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 fn main() {
-    linux::run(mode());
+    platform::run(mode());
 }
 
-/// Elsewhere the preview host is not built yet: it greets with a refusal
-/// so the workbench explains it, and ends when its input closes.
-#[cfg(not(target_os = "linux"))]
+/// Elsewhere there is no preview host: it greets with a refusal so the
+/// workbench explains it, and ends when its input closes.
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
 fn main() {
     let _ = mode();
     use ide_preview_channel::{FromHost, Sandbox, VERSION};

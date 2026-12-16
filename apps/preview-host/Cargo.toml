@@ -28,6 +28,13 @@ wry = { path = "../desktop-web/vendor/wry", default-features = false, features =
 gtk = "0.19"
 gdkx11 = "0.19"
 
+[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
+# WebView2 on Windows, WKWebView on macOS, through the same patched Wry;
+# Tao (already the WebView workbench's window library) owns the window
+# and the main loop.
+wry = { path = "../desktop-web/vendor/wry", default-features = false, features = ["os-webview"] }
+tao = { version = "0.38", default-features = false, features = ["rwh_06"] }
+
 [dev-dependencies]
 tempfile = "3"
 

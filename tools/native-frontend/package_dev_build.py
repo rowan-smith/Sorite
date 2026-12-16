@@ -8,7 +8,12 @@ third-party notices (every crate the binary links, from `cargo metadata`)
 and BUILD-INFO.json, and archives them: .zip on Windows, .tar.gz elsewhere.
 Nothing is signed and nothing is published; the name and BUILD-INFO say so.
 
+With --preview-host, the isolated preview host (ADR 0084) goes beside it
+as `axiom-preview-host`, where the workbench looks for it, and its crates
+join the notices.
+
 Usage: package_dev_build.py --binary PATH --target TRIPLE --out DIR
+                            [--preview-host PATH]
                             [--smoke passed|failed|not-run] [--smoke-note TEXT]
 """
 import argparse
@@ -26,6 +31,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 PACKAGE = "axiom-desktop"
+HOST_PACKAGE = "axiom-preview-host"
 
 README = """# Sorite native workbench: experimental development build
 
@@ -40,7 +46,18 @@ its own configuration folder; set `AXIOM_CONFIG_DIR` to choose another.
   first: `xattr -d com.apple.quarantine sorite-native`.
 - Windows: SmartScreen may warn that the publisher is unknown.
 - Linux: needs a desktop with X11 or Wayland and OpenGL (software
-  rendering works).
+  rendering works). The Markdown preview and extension panels also need
+  WebKitGTK 4.1 and bubblewrap (for example `libwebkit2gtk-4.1-0` and
+  `bubblewrap` on Debian and Ubuntu); without them the preview says why.
+- Windows: the Markdown preview and extension panels use the Microsoft
+  Edge WebView2 Runtime (part of Windows 11 and current Windows 10). They
+  open in a window of their own beside the workbench.
+- macOS: the Markdown preview and extension panels open in a window of
+  their own beside the workbench.
+
+`axiom-preview-host` must stay next to `sorite-native`: it is the separate
+process that shows web content, so the workbench never loads a browser
+engine itself.
 
 To measure it: `python3 tools/native-frontend/kit.py run --native PATH --out result.json`
 from a checkout of the same commit (see the native benchmarks page of the
@@ -55,14 +72,15 @@ def run(*cmd: str) -> str:
         return "unknown"
 
 
-def notices(target: str) -> str:
-    """Every crate the binary links on `target`, with its licence."""
+def linked(target: str, manifest: Path, package: str) -> set:
+    """(name, version, licence, source) of every crate `package` links on `target`."""
     meta = json.loads(subprocess.run(
-        ["cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", target],
+        ["cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", target,
+         "--manifest-path", str(manifest)],
         cwd=ROOT, capture_output=True, text=True, check=True).stdout)
     packages = {p["id"]: p for p in meta["packages"]}
     nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
-    start = next(p["id"] for p in meta["packages"] if p["name"] == PACKAGE)
+    start = next(p["id"] for p in meta["packages"] if p["name"] == package)
     seen, stack = set(), [start]
     while stack:
         pid = stack.pop()
@@ -73,10 +91,22 @@ def notices(target: str) -> str:
             # Normal and build dependencies end up in (or produce) the binary.
             if any(k["kind"] in (None, "build") for k in dep["dep_kinds"]):
                 stack.append(dep["pkg"])
-    rows = sorted((packages[p]["name"], packages[p]["version"], packages[p].get("license") or "see crate",
-                   packages[p].get("repository") or "") for p in seen if p != start)
+    return {(packages[p]["name"], packages[p]["version"], packages[p].get("license") or "see crate",
+             packages[p].get("repository") or "") for p in seen if p != start}
+
+
+def notices(target: str, preview_host: bool) -> str:
+    """Every crate the binaries link on `target`, with its licence."""
+    found = linked(target, ROOT / "Cargo.toml", PACKAGE)
+    what = "The native workbench links"
+    if preview_host:
+        host = linked(target, ROOT / "apps" / "preview-host" / "Cargo.toml", HOST_PACKAGE)
+        # The workspace's own crates are not third-party.
+        found |= {row for row in host if not row[0].startswith("ide-")}
+        what = "The native workbench and its preview host link"
+    rows = sorted(found)
     lines = ["# Third-party notices", "",
-             f"The native workbench links these {len(rows)} crates. Their licence texts are in each crate's source.",
+             f"{what} these {len(rows)} crates. Their licence texts are in each crate's source.",
              "", "| Crate | Version | Licence | Source |", "|---|---|---|---|"]
     lines += [f"| {n} | {v} | {lic} | {repo} |" for n, v, lic, repo in rows]
     return "\n".join(lines) + "\n"
@@ -87,6 +117,7 @@ def main() -> int:
     ap.add_argument("--binary", required=True)
     ap.add_argument("--target", required=True)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--preview-host", help="the release axiom-preview-host for the same target")
     ap.add_argument("--smoke", choices=["passed", "failed", "not-run"], default="not-run")
     ap.add_argument("--smoke-note", default="")
     a = ap.parse_args()
@@ -114,6 +145,7 @@ def main() -> int:
         "build_host": f"{platform.system()} {platform.machine()}",
         "rustc": run("rustc", "--version"),
         "renderer": "automatic: glow (OpenGL) on Linux, wgpu (Direct3D 12 or Metal) on Windows and macOS, with fallback",
+        "preview_host": "included (separate process, ADR 0084)" if a.preview_host else "not included",
         "signed": False,
         "smoke_test": {"result": a.smoke, "note": a.smoke_note},
     }
@@ -125,9 +157,12 @@ def main() -> int:
         root.mkdir()
         exe = "sorite-native.exe" if "windows" in a.target else "sorite-native"
         shutil.copy2(a.binary, root / exe)
+        if a.preview_host:
+            host = "axiom-preview-host.exe" if "windows" in a.target else "axiom-preview-host"
+            shutil.copy2(a.preview_host, root / host)
         (root / "README-EXPERIMENTAL.md").write_text(README, encoding="utf-8")
         shutil.copy2(ROOT / "LICENSE", root / "LICENSE")
-        (root / "THIRD_PARTY_NOTICES.md").write_text(notices(a.target), encoding="utf-8")
+        (root / "THIRD_PARTY_NOTICES.md").write_text(notices(a.target, bool(a.preview_host)), encoding="utf-8")
         (root / "BUILD-INFO.json").write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
         if "windows" in a.target:
             archive = out / f"{stem}.zip"

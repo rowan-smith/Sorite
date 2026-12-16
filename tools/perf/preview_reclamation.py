@@ -9,13 +9,19 @@ processes) from /proc at each of the workload's marks:
     open_N      the preview of cycle N shows its page (N = 1, 20, 100)
     after_N     30 s after cycle N's preview was closed
 
-and prints one JSON report: PSS at each mark, the processes present, the
-open time of the first preview and of the later ones, and how far each
+and prints one JSON report: memory at each mark, the processes present,
+the open time of the first preview and of the later ones, and how far each
 `after_N` is above `before` (the task's limit is 15 MiB).
 
-Linux only (/proc). Needs a display (run it under `xvfb-run -a`) and the
-preview host next to the binary (`axiom-preview-host`, built from
-apps/preview-host with the same CARGO_TARGET_DIR) or in AXIOM_PREVIEW_HOST.
+Memory is PSS from /proc on Linux, and USS (memory private to each
+process, from psutil) on Windows and macOS; the report names which. On
+macOS WebKit starts its web processes as system services rather than as
+children of the preview host, so the WebKit processes started after the
+workbench are counted with its tree.
+
+Needs a display (on Linux run it under `xvfb-run -a`) and the preview host
+next to the binary (`axiom-preview-host`, built from apps/preview-host) or
+in AXIOM_PREVIEW_HOST. Windows and macOS need `pip install psutil`.
 
     xvfb-run -a python3 tools/perf/preview_reclamation.py target/perf/release/axiom
 """
@@ -32,6 +38,8 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+
+LINUX = Path("/proc/self/smaps_rollup").exists()
 
 PAGE = 4096
 LIMIT_MIB = 15.0
@@ -53,6 +61,21 @@ def readme() -> str:
 
 
 def tree(root: int) -> list[int]:
+    if not LINUX:
+        import psutil
+        try:
+            top = psutil.Process(root)
+            pids = [root] + [c.pid for c in top.children(recursive=True)]
+        except psutil.Error:
+            return []
+        if sys.platform == "darwin":
+            # WebKit's XPC services (WebContent, Networking, GPU) started
+            # since the workbench: launchd's children, not the host's.
+            since = top.create_time()
+            for p in psutil.process_iter(["name", "create_time"]):
+                if (p.info["name"] or "").startswith("com.apple.WebKit") and (p.info["create_time"] or 0) >= since:
+                    pids.append(p.pid)
+        return pids
     kids: dict[int, list[int]] = {}
     for d in Path("/proc").iterdir():
         if d.name.isdigit():
@@ -70,17 +93,26 @@ def tree(root: int) -> list[int]:
 
 
 def sample(root: int) -> dict:
-    pss = 0
+    total_kib = 0
     names: list[str] = []
     for pid in tree(root):
+        if not LINUX:
+            import psutil
+            try:
+                p = psutil.Process(pid)
+                total_kib += p.memory_full_info().uss // 1024
+                names.append(p.name())
+            except psutil.Error:
+                pass
+            continue
         try:
             for line in Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines():
                 if line.startswith("Pss:"):
-                    pss += int(line.split()[1])
+                    total_kib += int(line.split()[1])
             names.append(Path(f"/proc/{pid}/comm").read_text().strip())
         except (OSError, ValueError, IndexError):
             pass
-    return {"pss_mib": round(pss / 1024, 1), "processes": sorted(names)}
+    return {"mib": round(total_kib / 1024, 1), "processes": sorted(names)}
 
 
 def run(binary: str, tmp: Path, timeout: float) -> dict:
@@ -123,17 +155,18 @@ def run(binary: str, tmp: Path, timeout: float) -> dict:
             continue
         if "progress" in msg:
             marks[msg["progress"]] = sample(proc.pid)
-            print(f"{msg['progress']}: {marks[msg['progress']]['pss_mib']} MiB", file=sys.stderr)
+            print(f"{msg['progress']}: {marks[msg['progress']]['mib']} MiB", file=sys.stderr)
         elif msg.get("metric") == "workload":
             report = msg
     if proc.poll() is None:
         proc.kill()
     proc.wait()
-    out: dict = {"ok": bool(report and report.get("ok")), "workload": report, "marks": marks}
+    out: dict = {"ok": bool(report and report.get("ok")), "platform": sys.platform,
+                 "memory": "PSS" if LINUX else "USS (psutil)", "workload": report, "marks": marks}
     if "before" in marks:
-        base = marks["before"]["pss_mib"]
+        base = marks["before"]["mib"]
         out["above_before_mib"] = {
-            m: round(marks[m]["pss_mib"] - base, 1) for m in MARKS[1:] if m in marks
+            m: round(marks[m]["mib"] - base, 1) for m in MARKS[1:] if m in marks
         }
         out["within_limit"] = all(
             out["above_before_mib"].get(f"after_{n}", float("inf")) <= LIMIT_MIB
@@ -147,9 +180,12 @@ def main() -> int:
     parser.add_argument("binary", help="the native axiom binary")
     parser.add_argument("--timeout", type=float, default=900.0)
     args = parser.parse_args()
-    if not Path("/proc/self/smaps_rollup").exists():
-        print("needs Linux /proc", file=sys.stderr)
-        return 2
+    if not LINUX:
+        try:
+            import psutil  # noqa: F401
+        except ImportError:
+            print("needs psutil off Linux: pip install psutil", file=sys.stderr)
+            return 2
     with tempfile.TemporaryDirectory(prefix="preview-reclamation-") as tmp:
         out = run(args.binary, Path(tmp), args.timeout)
     print(json.dumps(out, indent=1))

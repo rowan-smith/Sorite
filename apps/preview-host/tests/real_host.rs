@@ -1,8 +1,9 @@
-//! The real preview host with WebKitGTK, under a display (Xvfb in CI).
-//! Opt-in (`cargo test -- --ignored`): it needs WebKitGTK, bubblewrap,
-//! xdg-dbus-proxy and a display. Run it as an unprivileged user: it
-//! asserts that the page's web process runs in its own namespaces.
-#![cfg(target_os = "linux")]
+//! The real preview host with its platform's engine, under a display.
+//! Opt-in (`cargo test -- --ignored`). Linux: WebKitGTK, bubblewrap,
+//! xdg-dbus-proxy and a display (Xvfb in CI); run it as an unprivileged
+//! user, as it asserts that the page's web process runs in its own
+//! namespaces. Windows: the WebView2 Runtime. macOS: a logged-in session.
+#![cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
@@ -22,8 +23,9 @@ fn next(rx: &mpsc::Receiver<FromHost>, what: &str) -> FromHost {
         .unwrap_or_else(|_| panic!("no {what}"))
 }
 
-/// Processes whose parent chain reaches `root`.
-fn descendants(root: u32) -> Vec<(u32, String)> {
+/// Every process: id, parent id, name and (where it is read) command line.
+#[cfg(target_os = "linux")]
+fn processes() -> Vec<(u32, u32, String, String)> {
     let mut all = Vec::new();
     for e in std::fs::read_dir("/proc").unwrap().flatten() {
         let Some(pid) = e.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else {
@@ -41,13 +43,62 @@ fn descendants(root: u32) -> Vec<(u32, String)> {
             .nth(1)
             .and_then(|s| s.parse().ok())
             .unwrap_or(0);
-        all.push((pid, ppid, comm));
+        all.push((pid, ppid, comm, String::new()));
     }
+    all
+}
+
+#[cfg(target_os = "windows")]
+fn processes() -> Vec<(u32, u32, String, String)> {
+    let out = Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-Command",
+            "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId)`t$($_.ParentProcessId)`t$($_.Name)`t$($_.CommandLine)\" }",
+        ])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| {
+            let mut f = l.trim_end_matches('\r').splitn(4, '\t');
+            Some((
+                f.next()?.parse().ok()?,
+                f.next()?.parse().ok()?,
+                f.next()?.to_owned(),
+                f.next().unwrap_or("").to_owned(),
+            ))
+        })
+        .collect()
+}
+
+#[cfg(target_os = "macos")]
+fn processes() -> Vec<(u32, u32, String, String)> {
+    let out = Command::new("ps")
+        .args(["-axww", "-o", "pid=,ppid=,comm="])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| {
+            let mut f = l.split_whitespace();
+            let pid = f.next()?.parse().ok()?;
+            let ppid = f.next()?.parse().ok()?;
+            let comm = f.collect::<Vec<_>>().join(" ");
+            Some((pid, ppid, comm, String::new()))
+        })
+        .collect()
+}
+
+/// Processes whose parent chain reaches `root`: name and command line.
+#[cfg(not(target_os = "macos"))]
+fn descendants(root: u32) -> Vec<(u32, String, String)> {
+    let all = processes();
     let mut inside = vec![root];
     let mut grew = true;
     while grew {
         grew = false;
-        for (pid, ppid, _) in &all {
+        for (pid, ppid, _, _) in &all {
             if inside.contains(ppid) && !inside.contains(pid) {
                 inside.push(*pid);
                 grew = true;
@@ -55,14 +106,136 @@ fn descendants(root: u32) -> Vec<(u32, String)> {
         }
     }
     all.into_iter()
-        .filter(|(p, _, _)| *p != root && inside.contains(p))
-        .map(|(p, _, c)| (p, c))
+        .filter(|(p, _, _, _)| *p != root && inside.contains(p))
+        .map(|(p, _, c, l)| (p, c, l))
         .collect()
 }
 
+/// Whether process `pid` still runs.
+fn alive(pid: u32) -> bool {
+    processes().iter().any(|(p, _, _, _)| *p == pid)
+}
+
+/// The host's web processes, checked for their platform's containment.
+/// `before` lists the processes that ran before the host started (macOS
+/// starts WebKit's processes as services, not as the host's children).
+#[cfg(target_os = "linux")]
+fn contained_web_processes(child: u32, _before: &[u32]) -> Vec<(u32, String)> {
+    // The web process runs in its own PID, network and mount namespaces
+    // (and user namespace when not root), under seccomp with no new
+    // privileges: the same check as the WebView build's sandbox_check.py.
+    let web: Vec<_> = descendants(child)
+        .into_iter()
+        .filter(|(_, c, _)| c.starts_with("WebKitWebProces"))
+        .map(|(p, c, _)| (p, c))
+        .collect();
+    assert!(!web.is_empty(), "a web process: {:?}", descendants(child));
+    let root = std::fs::read_to_string("/proc/self/status")
+        .unwrap()
+        .lines()
+        .any(|l| l.starts_with("Uid:") && l.split_whitespace().nth(2) == Some("0"));
+    let mut need = vec!["pid", "net", "mnt"];
+    if !root {
+        need.push("user");
+    }
+    for (pid, comm) in &web {
+        for ns in &need {
+            let ours = std::fs::read_link(format!("/proc/self/ns/{ns}")).unwrap();
+            let theirs = std::fs::read_link(format!("/proc/{pid}/ns/{ns}")).unwrap();
+            assert_ne!(theirs, ours, "{comm} ({pid}) shares the {ns} namespace");
+        }
+        let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
+        let field = |name: &str| {
+            status
+                .lines()
+                .find_map(|l| l.strip_prefix(name))
+                .map(str::trim)
+                .unwrap_or("")
+                .to_owned()
+        };
+        assert_eq!(
+            field("Seccomp:"),
+            "2",
+            "{comm} ({pid}) runs without a seccomp filter"
+        );
+        assert_eq!(
+            field("NoNewPrivs:"),
+            "1",
+            "{comm} ({pid}) may gain privileges"
+        );
+    }
+    web
+}
+
+#[cfg(target_os = "windows")]
+fn contained_web_processes(child: u32, _before: &[u32]) -> Vec<(u32, String)> {
+    // The host's own WebView2 browser process (its own data folder, so no
+    // other host's), and renderers that run under the sandbox: no switch
+    // turns it off.
+    let web: Vec<_> = descendants(child)
+        .into_iter()
+        .filter(|(_, c, _)| c.eq_ignore_ascii_case("msedgewebview2.exe"))
+        .collect();
+    let browser: Vec<_> = web
+        .iter()
+        .filter(|(_, _, l)| !l.contains("--type="))
+        .collect();
+    assert_eq!(browser.len(), 1, "one browser process: {web:?}");
+    assert!(
+        browser[0].2.contains("sorite-webview"),
+        "the host's own data folder: {}",
+        browser[0].2
+    );
+    let renderers = web
+        .iter()
+        .filter(|(_, _, l)| l.contains("--type=renderer"))
+        .count();
+    assert!(renderers > 0, "a renderer: {web:?}");
+    for (pid, _, line) in &web {
+        for refused in [
+            "--no-sandbox",
+            "--disable-gpu-sandbox",
+            "--remote-debugging",
+        ] {
+            assert!(!line.contains(refused), "{pid} runs with {refused}: {line}");
+        }
+    }
+    eprintln!("{} WebView2 processes, {renderers} renderers", web.len());
+    web.into_iter().map(|(p, c, _)| (p, c)).collect()
+}
+
+#[cfg(target_os = "macos")]
+fn contained_web_processes(_child: u32, before: &[u32]) -> Vec<(u32, String)> {
+    // WebKit starts its WebContent process as an XPC service, which
+    // WebKit itself always sandboxes; the test checks that one was
+    // started for the host and (later) that it ends with it.
+    let web: Vec<_> = processes()
+        .into_iter()
+        .filter(|(p, _, c, _)| c.contains("com.apple.WebKit.WebContent") && !before.contains(p))
+        .map(|(p, _, c, _)| (p, c))
+        .collect();
+    assert!(!web.is_empty(), "a WebContent process");
+    web
+}
+
+/// Wait up to `limit` for `pids` to end.
+fn ended(pids: &[(u32, String)], limit: Duration) {
+    let start = Instant::now();
+    loop {
+        let left: Vec<_> = pids.iter().filter(|(p, _)| alive(*p)).collect();
+        if left.is_empty() {
+            eprintln!("web processes gone {:?} after the host", start.elapsed());
+            return;
+        }
+        assert!(start.elapsed() < limit, "{left:?} outlived the host");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 #[test]
-#[ignore = "needs WebKitGTK, bubblewrap and a display"]
+#[ignore = "needs the platform's engine (WebKitGTK and bubblewrap on Linux) and a display"]
 fn the_real_host_sandboxes_the_page_serves_only_it_and_ends_with_its_input() {
+    let before: Vec<u32> = processes().into_iter().map(|(p, _, _, _)| p).collect();
     let mut child = Command::new(env!("CARGO_BIN_EXE_axiom-preview-host"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -145,52 +318,7 @@ fn the_real_host_sandboxes_the_page_serves_only_it_and_ends_with_its_input() {
     );
     assert_eq!(next(&rx, "second ready"), FromHost::Ready { generation: 2 });
 
-    // The web process runs in its own PID, network and mount namespaces
-    // (and user namespace when not root), under seccomp with no new
-    // privileges: the same check as the WebView build's sandbox_check.py.
-    let web: Vec<_> = descendants(child.id())
-        .into_iter()
-        .filter(|(_, c)| c.starts_with("WebKitWebProces"))
-        .collect();
-    assert!(
-        !web.is_empty(),
-        "a web process: {:?}",
-        descendants(child.id())
-    );
-    let root = std::fs::read_to_string("/proc/self/status")
-        .unwrap()
-        .lines()
-        .any(|l| l.starts_with("Uid:") && l.split_whitespace().nth(2) == Some("0"));
-    let mut need = vec!["pid", "net", "mnt"];
-    if !root {
-        need.push("user");
-    }
-    for (pid, comm) in &web {
-        for ns in &need {
-            let ours = std::fs::read_link(format!("/proc/self/ns/{ns}")).unwrap();
-            let theirs = std::fs::read_link(format!("/proc/{pid}/ns/{ns}")).unwrap();
-            assert_ne!(theirs, ours, "{comm} ({pid}) shares the {ns} namespace");
-        }
-        let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
-        let field = |name: &str| {
-            status
-                .lines()
-                .find_map(|l| l.strip_prefix(name))
-                .map(str::trim)
-                .unwrap_or("")
-                .to_owned()
-        };
-        assert_eq!(
-            field("Seccomp:"),
-            "2",
-            "{comm} ({pid}) runs without a seccomp filter"
-        );
-        assert_eq!(
-            field("NoNewPrivs:"),
-            "1",
-            "{comm} ({pid}) may gain privileges"
-        );
-    }
+    let web = contained_web_processes(child.id(), &before);
 
     // Closing its input ends it, quickly, with its web processes.
     drop(stdin);
@@ -207,13 +335,7 @@ fn the_real_host_sandboxes_the_page_serves_only_it_and_ends_with_its_input() {
     };
     assert!(status.success(), "{status}");
     eprintln!("ended in {:?}", asked.elapsed());
-    std::thread::sleep(Duration::from_secs(3));
-    for (pid, comm) in web {
-        assert!(
-            std::fs::metadata(format!("/proc/{pid}")).is_err(),
-            "{comm} ({pid}) outlived the host"
-        );
-    }
+    ended(&web, Duration::from_secs(10));
 }
 
 /// A panel host for `extension`, its input, its messages, and the child.
@@ -268,6 +390,9 @@ var tries = [
   attempt("fetch-preview", function () { return fetch("sorite-preview://page/index.html"); }),
   attempt("fetch-self", function () { return fetch(location.href); }),
   attempt("fetch-other", function () { return fetch("sorite-panel://acme.one/index.html"); }),
+  // How WebView2 spells the same addresses.
+  attempt("fetch-preview-http", function () { return fetch("http://sorite-preview.page/index.html"); }),
+  attempt("fetch-other-http", function () { return fetch("http://sorite-panel.acme.one/index.html"); }),
   new Promise(function (res) {
     try { var x = new XMLHttpRequest(); x.open("GET", base + "/xhr");
       x.onload = function () { r.xhr = "reached"; res(); };
@@ -314,7 +439,7 @@ Promise.all(tries).then(function () {
 </script></body></html>"#;
 
 #[test]
-#[ignore = "needs WebKitGTK, bubblewrap and a display"]
+#[ignore = "needs the platform's engine (WebKitGTK and bubblewrap on Linux) and a display"]
 fn an_extension_panel_reaches_nothing_but_its_channel_and_keeps_its_data_to_itself() {
     use std::net::TcpListener;
     use std::sync::Arc;
@@ -397,6 +522,8 @@ fn an_extension_panel_reaches_nothing_but_its_channel_and_keeps_its_data_to_itse
             "fetch-preview",
             "fetch-self",
             "fetch-other",
+            "fetch-preview-http",
+            "fetch-other-http",
             "xhr",
             "ws",
             "worker",

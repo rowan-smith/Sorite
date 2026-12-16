@@ -909,17 +909,27 @@ jobs:
     # The isolated preview host (NF-021, ADR 0044 section 5): its own Cargo
     # package outside the workspace, so the workbench never links a
     # browser engine. Built on the WebView candidate's patched Wry.
-    name: Preview host (Linux)
+    name: Preview host (${{ matrix.name }})
     needs: plan
     if: needs.plan.outputs.preview_host == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux, os: ubuntu-24.04 }
+          # ADR 0084: WebView2 and WKWebView hosts, each a window of its own.
+          - { name: Windows, os: windows-latest }
+          - { name: macOS, os: macos-latest }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     defaults:
       run:
+        shell: bash
         working-directory: apps/preview-host
     steps:
       - uses: actions/checkout@v4
       - name: WebKitGTK, sandbox helpers and Xvfb
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev xvfb bubblewrap xdg-dbus-proxy
@@ -928,12 +938,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: apps/preview-host
+          key: preview-host-${{ runner.os }}
       - name: Format, lint and tests (sandbox preflight included)
         run: |
           cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked
       - name: The real host under Xvfb, as the unprivileged runner user
+        if: runner.os == 'Linux'
         # Asserts the page's web process runs in its own PID, network,
         # mount and user namespaces under seccomp, that the page's own
         # script never runs, and that the host ends with its web
@@ -950,6 +962,35 @@ jobs:
             sudo apparmor_parser -r /etc/apparmor.d/axiom-preview-host
           fi
           xvfb-run -a -s "-screen 0 1280x900x24" cargo test --locked -- --ignored --nocapture
+      - name: The real host on the runner's desktop
+        if: runner.os != 'Linux'
+        # Windows: one WebView2 browser process per host in its own data
+        # folder, renderers without any switch that turns the sandbox off,
+        # all ended with the host. macOS: a WebContent process started for
+        # the host and ended with it. Both: no page script, the hostile
+        # panel page reaches nothing, nothing kept between hosts.
+        run: cargo test --locked -- --ignored --nocapture
+      - name: Reclamation and open time in the native workbench (engineering evidence, not hardware)
+        if: runner.os != 'Linux'
+        # The workbench opens and closes a Markdown preview 100 times;
+        # the tool samples the process tree before, while open and 30 s
+        # after cycles 1, 20 and 100. A hosted runner is a virtual
+        # machine: the numbers are recorded as engineering evidence only.
+        working-directory: .
+        run: |
+          py="$(command -v python3 || command -v python)"
+          "$py" -m pip install --quiet psutil
+          cargo build --release --locked -p axiom-desktop
+          cargo build --release --locked --manifest-path apps/preview-host/Cargo.toml
+          exe="${{ runner.os == 'Windows' && '.exe' || '' }}"
+          AXIOM_PREVIEW_HOST="$PWD/apps/preview-host/target/release/axiom-preview-host$exe" \
+            "$py" tools/perf/preview_reclamation.py "target/release/axiom$exe" | tee "$RUNNER_TEMP/preview-reclamation.json"
+      - uses: actions/upload-artifact@v4
+        if: runner.os != 'Linux' && always()
+        with:
+          name: preview-reclamation-${{ runner.os }}
+          path: ${{ runner.temp }}/preview-reclamation.json
+          if-no-files-found: ignore
 
   web-candidate:
     # Phase 2.5 WebView candidate (ADR 0027): separate Cargo workspace and
@@ -1234,9 +1275,11 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb libxkbcommon-x11-0 libgl1 libegl1 libgl1-mesa-dri
-      - name: Release build
-        run: cargo build --release --locked -p axiom-desktop --target ${{ matrix.target }}
+          sudo apt-get install -y --no-install-recommends xvfb libxkbcommon-x11-0 libgl1 libegl1 libgl1-mesa-dri libwebkit2gtk-4.1-dev
+      - name: Release build (the workbench and its preview host, ADR 0084)
+        run: |
+          cargo build --release --locked -p axiom-desktop --target ${{ matrix.target }}
+          cargo build --release --locked --manifest-path apps/preview-host/Cargo.toml --target ${{ matrix.target }}
       - name: Smoke test (first frame presented)
         id: smoke
         env:
@@ -1261,7 +1304,9 @@ jobs:
       - name: Package (README, licence, third-party notices, build info)
         run: |
           py="$(command -v python3 || command -v python)"
+          host="apps/preview-host/target/${{ matrix.target }}/release/axiom-preview-host${{ contains(matrix.target, 'windows') && '.exe' || '' }}"
           "$py" tools/native-frontend/package_dev_build.py --binary "$BIN" --target ${{ matrix.target }} \
+            --preview-host "$host" \
             --out "$RUNNER_TEMP/dev-build" --smoke "${{ steps.smoke.outputs.result }}" \
             --smoke-note "${{ steps.smoke.outputs.note }}"
       - uses: actions/upload-artifact@v4
