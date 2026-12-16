@@ -228,7 +228,7 @@ The owner accepted the lexer and checked-sqlformat approach as the default SQL i
 
 ### SQL analyser evidence
 
-The owner chose option 3 on 2026-12-16: a lightweight dialect-aware lexer plus sqlformat as the first slice, with the lexer limited to lexical diagnostics, statement boundaries, outline, folding and keyword completion, and a comparison with sqlparser 0.64 before the checkpoint. The figures come from a scratch harness in this container (4 cores, release builds, `strip = true`). It is not part of the repository, and the figures are one machine's, not benchmarks.
+The owner chose option 3 on 2026-12-16: a lightweight dialect-aware lexer plus sqlformat as the first slice, with the lexer limited to lexical diagnostics, statement boundaries, outline, folding and keyword completion, and a comparison with sqlparser 0.64 before the checkpoint. The figures come from the harness in `tools/perf/sql-analysis/` (run `./run.sh`), in a 4-core cloud container, from release builds with `strip = true`. They are one machine's figures, not benchmarks. The harness is its own Cargo workspace, excluded from the product's, so its parser dependencies never reach a product build. A re-run after the verification changes gave the same picture. sqlparser on the 500,000-statement input varied most between runs (median 6.0 s and 7.3 s), and its idle RSS read 2,696 and 3,008 KiB.
 
 :::warning The lexer is not a syntax checker
 It reports none of the eight syntax errors in the comparison set (`SELEC 1`, `SELECT FROM WHERE`, `SELECT a b c FROM t`, ...). That is by design. Full syntax analysis stays an outstanding requirement until the parser decision.

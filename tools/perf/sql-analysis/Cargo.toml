@@ -1,0 +1,29 @@
+# Comparison harness for the SQL analyser (advisory). Its own workspace,
+# excluded from the product's: sqlparser and tree-sitter-sequel are
+# experiment-only dependencies and never reach a product build.
+[package]
+name = "sql-analysis-harness"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "AGPL-3.0-or-later"
+
+[profile.release]
+strip = true
+
+[features]
+lexer = []
+fmt = ["dep:sqlformat"]
+parser = ["dep:sqlparser"]
+full = ["dep:ide-lang-sql", "dep:ide-language-api"]
+treesitter = ["dep:tree-sitter", "dep:tree-sitter-sequel"]
+
+[dependencies]
+sqlformat = { version = "0.5.1", default-features = false, optional = true }
+sqlparser = { version = "0.64.0", default-features = false, features = ["std"], optional = true }
+tree-sitter = { version = "0.27.2", optional = true }
+tree-sitter-sequel = { version = "0.3.13", optional = true }
+ide-lang-sql = { path = "../../../extensions/languages/sql", optional = true }
+ide-language-api = { path = "../../../crates/ide-language-api", optional = true }
+
+[workspace]
