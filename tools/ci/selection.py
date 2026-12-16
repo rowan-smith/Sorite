@@ -39,6 +39,9 @@ ZERO_SHA = "0" * 40
 # anything below it also re-validates the candidate.
 WEB_PREFIX = "apps/desktop-web/"
 WEB_CORE_DEPENDENCY = "ide-core"
+# Test data generated from Rust rules outside the candidate that its page
+# tests read (NF-028: indentation, folding and sticky-scroll vectors).
+WEB_SHARED_DATA = ("crates/ide-workbench/tests/data/",)
 # The isolated preview host (NF-021): its own Cargo package outside the
 # workspace (it links the browser engine the workbench must not), built
 # on the patched Wry of the WebView candidate and the preview channel.
@@ -165,6 +168,8 @@ def classify(paths: list[str], packages: dict) -> dict:
             continue
         if path.startswith(PREVIEW_HOST_PREFIXES):
             preview_host = True
+        if path.startswith(WEB_SHARED_DATA):
+            web = True
         if path.startswith(WEB_PREFIX):
             web = True
             continue

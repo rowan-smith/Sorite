@@ -134,6 +134,11 @@ class Impact(unittest.TestCase):
         self.assertTrue(p["preview_host"] and p["web"], "the patched Wry is shared")
         self.assertFalse(plan("push", ["crates/ide-text/src/lib.rs"], ref="refs/heads/x")["preview_host"])
 
+    def test_shared_structure_vectors_select_the_candidate_and_their_crate(self):
+        p = plan("push", ["crates/ide-workbench/tests/data/structure-vectors.json"], ref="refs/heads/x")
+        self.assertTrue(p["web"])
+        self.assertIn("ide-workbench", p["packages"])
+
     def test_core_change_revalidates_web_candidate(self):
         self.assertTrue(plan("push", ["crates/ide-text/src/lib.rs"], ref="refs/heads/x")["web"])
         self.assertTrue(plan("push", ["crates/ide-ai/src/lib.rs"], ref="refs/heads/x")["web"],
