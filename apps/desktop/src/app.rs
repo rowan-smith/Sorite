@@ -283,6 +283,8 @@ pub struct AxiomApp {
     run: ide_workbench::model::run::RunControls,
     /// The run configuration selection and status, read on change.
     run_cache: run_configs_ui::RunCache,
+    /// Startup stages and the splash (Phase 3 038).
+    startup: startup_ui::Startup,
     /// The Extensions tool window (EM-005).
     extensions: ide_workbench::model::extensions::Pane,
     vcs: ide_workbench::model::vcs::VcsPane,
@@ -350,6 +352,12 @@ impl AxiomApp {
             .clone()
             .map_or_else(ConfigPaths::discover, ConfigPaths::at);
         let config_layouts = config.workbench_state();
+        // Deciding reads one key of settings.toml; nothing else starts.
+        let mut startup = ide_core::startup::StartupTracker::new(
+            process_start,
+            ide_core::startup::splash_decision(args.splash, &config),
+        );
+        startup.begin(ide_core::startup::StartupStage::Session, None);
         let mut options = IdeOptions::new(config);
         options.profile = args.profile.clone();
         options.waker = Box::new(move || ctx.request_repaint());
@@ -365,6 +373,7 @@ impl AxiomApp {
         let layouts = Layouts::load(&config_layouts, None);
         let explorer = explorer_for(&layouts.layout.options);
         let mut ide = Ide::new(options);
+        startup.finish(ide_core::startup::StartupStage::Session, Instant::now());
         for err in ide_workbench::model::shell::register_commands(&mut ide) {
             log::error!("shell command not registered: {err}");
         }
@@ -412,6 +421,7 @@ impl AxiomApp {
             keymap: Default::default(),
             run: Default::default(),
             run_cache: Default::default(),
+            startup: startup_ui::Startup::new(startup),
             extensions: Default::default(),
             vcs: Default::default(),
             artifact_tabs: Default::default(),
@@ -467,7 +477,7 @@ impl AxiomApp {
             )));
         }
         match args.path {
-            Some(path) => app.open_path(&path),
+            Some(path) => app.startup_project(&path, |app| app.open_path(&path)),
             // `startup.mode`: the welcome page, the last project, or the
             // last project with its editor tabs (Phase 3 035).
             None => match app.ide.startup_plan(None) {
@@ -482,10 +492,8 @@ impl AxiomApp {
                     tabs,
                     active,
                 } => {
-                    app.open_recent(&path, kind);
-                    for tab in tabs.iter().chain(active.iter()) {
-                        app.open_file(tab);
-                    }
+                    app.startup_project(&path, |app| app.open_recent(&path, kind));
+                    app.startup_tabs(tabs.into_iter().chain(active).collect());
                 }
             },
         }
@@ -3716,15 +3724,34 @@ impl AxiomApp {
             if self.perf.frames == 1 {
                 self.perf.first_ui_done = Some(self.perf.process_start.elapsed());
                 ctx.request_repaint();
+            } else if !self.startup.tracker.is_interactive() {
+                // Reopened tabs are still being read: usable comes later.
+                ctx.request_repaint_after(Duration::from_millis(5));
             } else {
-                // The previous frame has been presented.
+                // The previous frame has been presented; the core's
+                // tracker keeps the first visible frame and usable apart
+                // (Phase 3 038).
                 let presented = self.perf.process_start.elapsed();
                 let memory = process_tree_memory(std::process::id());
+                let report = self.startup.tracker.report();
+                let ms = |d: Option<Duration>| match d {
+                    Some(d) => format!("{:.1}", d.as_secs_f64() * 1000.0), // not a size: seconds to ms
+                    None => "null".to_owned(),
+                };
+                let stages = report
+                    .stages
+                    .iter()
+                    .map(|(stage, at)| format!("\"{stage:?}\":{}", ms(Some(*at))))
+                    .collect::<Vec<_>>()
+                    .join(",");
                 println!(
-                    "{{\"metric\":\"startup\",\"renderer\":{:?},\"first_ui_built_ms\":{:.1},\"first_frame_presented_ms\":{:.1},\"rss_kib\":{},\"pss_kib\":{}}}",
+                    "{{\"metric\":\"startup\",\"renderer\":{:?},\"first_ui_built_ms\":{:.1},\"first_frame_presented_ms\":{:.1},\"first_visible_frame_ms\":{},\"usable_ms\":{},\"splash_shown\":{},\"stages_ms\":{{{stages}}},\"rss_kib\":{},\"pss_kib\":{}}}",
                     self.perf.renderer,
                     self.perf.first_ui_done.unwrap_or_default().as_secs_f64() * 1000.0, // not a size: seconds to ms
                     presented.as_secs_f64() * 1000.0, // not a size: seconds to ms
+                    ms(report.first_visible_frame),
+                    ms(report.usable),
+                    report.splash_shown,
                     memory.as_ref().map_or(0, ProcessTreeMemory::total_rss_kib),
                     memory
                         .as_ref()
@@ -3808,6 +3835,7 @@ impl eframe::App for AxiomApp {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.perf_before_frame();
+        self.startup_frame(&ctx);
         if std::env::var_os("AXIOM_DEBUG_REPAINT").is_some() {
             eprintln!(
                 "frame {} at {:.0} ms causes {:?}",
@@ -3861,6 +3889,7 @@ impl eframe::App for AxiomApp {
         self.previews_after_frame();
         self.follow_notifications(&ctx);
         self.transient_notifications(&ctx);
+        self.splash(&ctx);
         self.perf_hooks(&ctx, frame);
 
         // Syntax and file work run in the background; their waker repaints.
@@ -3954,6 +3983,8 @@ mod profiler_ui;
 mod resources_ui;
 #[path = "settings_ui.rs"]
 mod settings_ui;
+#[path = "startup_ui.rs"]
+mod startup_ui;
 #[path = "tests_ui.rs"]
 mod tests_ui;
 #[path = "welcome_ui.rs"]

@@ -40,6 +40,8 @@ pub struct Args {
     pub profile: Option<String>,
     /// Print startup timing as JSON after the first frame and exit.
     pub perf_startup: bool,
+    /// `--splash` / `--no-splash`: wins over `startup.splash` (038).
+    pub splash: Option<bool>,
     /// Print process-tree memory after N idle seconds and exit.
     pub perf_idle_memory: Option<u64>,
     /// Type N characters (one per frame) into the opened file, print frame
@@ -83,7 +85,8 @@ Open PATH (a folder, or a file whose folder becomes the workspace).
 
 Options:
   --profile <ID>            Use an application profile (generic, rust, or a user profile)
-  --perf-startup            Print startup timing as JSON after the first frame, then exit
+  --perf-startup            Print startup timing as JSON once usable, then exit
+  --splash, --no-splash     Show or hide the splash for this start (wins over startup.splash)
   --perf-idle-memory <SECS> Print process-tree memory after SECS idle seconds, then exit
   --perf-typing <N>         Type N characters into the opened FILE, print frame timings, exit (no save)
   --perf-workload <NAME>    Run one benchmark workload in FOLDER (apps/desktop-web/scripts/workloads.py), exit
@@ -148,6 +151,8 @@ fn parse_args() -> Result<Args, String> {
             #[cfg(debug_assertions)]
             Some("--gallery") => args.gallery = true,
             Some("--perf-startup") => args.perf_startup = true,
+            Some("--splash") => args.splash = Some(true),
+            Some("--no-splash") => args.splash = Some(false),
             Some("--perf-idle-memory") => {
                 let value = iter.next().ok_or("--perf-idle-memory needs a value")?;
                 let seconds = value

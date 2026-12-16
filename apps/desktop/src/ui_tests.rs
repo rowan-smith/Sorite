@@ -3478,6 +3478,9 @@ mod explorer;
 #[path = "shell_tests.rs"]
 mod shell;
 
+#[path = "startup_tests.rs"]
+mod startup;
+
 #[path = "components_tests.rs"]
 mod components;
 
