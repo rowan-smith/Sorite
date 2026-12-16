@@ -124,12 +124,26 @@ NF-029 asks that every queue, cache, job and buffer has a stated bound and overl
 
 Two kinds of entry still need wording before the final trace:
 
-- Per-tab state is bounded only by the number of open tabs. Tabs have no limit today.
+- Per-tab state is bounded only by the number of open tabs. Tabs have no limit today. Measured cost, `open50` and `open100` workloads (150-line Rust files), release build at 9a3e7aa, three runs each: PSS rises from 119 MiB to 148 MiB with 50 tabs and to 167 MiB with 100 tabs, about 0.5 MiB a tab. Opening stays at a median of 16 to 17 ms a file (p95 under 20 ms) at the 100th tab. These are VM figures (4 vCPU Xeon 2.30 GHz, 16 GiB, Xvfb 1280x800, glow software rendering), not hardware figures. **Proposal:** no fixed tab limit, because every tab is one the user opened. Hand the memory-budgeted lifecycle of per-tab state to Phase 4H P4H-007 (adaptive editor view lifecycle), which already owns that question. This needs the owner's acceptance.
 - The software presenter's test rasteriser keeps every texture. It is test-only and not in the product.
+
+## Hand-over notes (draft)
+
+These notes say what the native workbench gives each later package to start from, so that no evidence is gathered twice. They are drafts until NF-029 closes.
+
+**Phase 4H P4H-003, hardware benchmarks.** Start from the owner-run kit, not new scripts. `tools/native-frontend/kit.py` writes FORMAT 2 result files: every timed figure says whether it is `internal` (a clock in the app) or `external` (`xready`, `xlatency`, X11 only). It records the display, scale, refresh rate, renderer, build digest and machine kind with each figure. `kit.py check` refuses a file without them. `slow_start.py` (M4) covers a slow session start. All figures so far are VM or CI runner figures. None of them is hardware evidence.
+
+**P4H-004, start-up and readiness.** The core's `StartupTracker` already splits the start into stages (session, project, first frame, tabs, interactive) and `--perf-startup` prints them. Keep the 250 ms splash rule and add no artificial delay (owner decision, Phase 3 038). Record cold and warm starts apart, with their exact conditions. Preview processes start on demand and are never kept warm (owner decision on ADR 0084). Semantic readiness is not measured yet. The reopened-tab queue (startup waits on the core's read budget, never refused as busy) is where a large session's start-up cost sits.
+
+**P4H-016, rendering reassessment.** ADR 0045 picked the defaults on VM evidence: glow on Linux, wgpu on Windows and macOS, a software fallback, and the mesh presenter. The kit's M2 and M3 runs give one file per renderer for each machine. Software rendering at 4K and caret blink cost on hardware are open entries in the register above.
+
+**Phase 5 P5-002, design tokens.** Views use tokens only. The lint `views_use_tokens_only` refuses a numeric size in view code unless it says why it is not a size. Colours, spacing and sizes come from `style::tokens`, filled from the core's appearance contract. A new token set is therefore a change of the token tables and themes, not of the views.
+
+**P5-003, visual regression.** The native suite renders through egui_kittest. `components_tests.rs` already keeps scene snapshots of the component gallery in both themes at 100 and 200 per cent. The screenshots in `/unified-ui/` were taken on Xvfb with software rendering. They show layout, not colour accuracy or sharpness on a real display. A visual regression suite can start from the gallery's snapshot harness.
 
 ## What NF-029 still has to do
 
-- Give per-tab state a stated limit or the owner's acceptance.
+- Get the owner's answer on the per-tab proposal above.
 - Take in the owner-run kit results, fix what they find and update each row above; never clear a pending row with VM or CI evidence.
 - Final measurements by scope on hardware, and a proposal for steady-state budgets.
 - Hand-over notes for Phase 4H (benchmarks, P4H-004 preview start-up, P4H-016 rendering) and Phase 5 (tokens, visual regression).
