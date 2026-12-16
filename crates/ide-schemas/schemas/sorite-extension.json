@@ -152,7 +152,8 @@
                   "ai_context": {"$ref": "#/definitions/providerId"},
                   "tests": {"$ref": "#/definitions/providerId"},
                   "dependencies": {"$ref": "#/definitions/providerId"},
-                  "profiling": {"$ref": "#/definitions/providerId"}
+                  "profiling": {"$ref": "#/definitions/providerId"},
+                  "analysis": {"$ref": "#/definitions/providerId"}
                 }
               }
             }
