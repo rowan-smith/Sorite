@@ -128,6 +128,28 @@ fn sandbox_state() -> Sandbox {
     }
 }
 
+/// WebView2's switches. Besides Wry's defaults: every request that
+/// leaves the browser goes to a proxy that is never there (loopback
+/// included), and WebRTC may use no UDP outside it. The page's own
+/// scheme is answered inside the browser before any proxy. A navigation
+/// the host refuses can otherwise still reach the network first (seen on
+/// a hosted runner: the refused `location.href` was requested).
+#[cfg(target_os = "windows")]
+pub(crate) const BROWSER_ARGUMENTS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+     --proxy-server=http://127.0.0.1:9 --proxy-bypass-list=<-loopback> \
+     --force-webrtc-ip-handling-policy=disable_non_proxied_udp --no-pings";
+
+#[cfg(target_os = "windows")]
+fn engine_builder(builder: wry::WebViewBuilder<'_>) -> wry::WebViewBuilder<'_> {
+    use wry::WebViewBuilderExtWindows;
+    builder.with_additional_browser_args(BROWSER_ARGUMENTS)
+}
+
+#[cfg(target_os = "macos")]
+fn engine_builder(builder: wry::WebViewBuilder<'_>) -> wry::WebViewBuilder<'_> {
+    builder
+}
+
 /// Where this host's engine keeps the files it needs while it runs. On
 /// Windows each host has its own folder, so each has its own WebView2
 /// browser process and no two hosts share one; it is removed when the
@@ -171,7 +193,7 @@ pub(crate) fn run(mode: Mode) {
     let mut context = wry::WebContext::new(folder.clone());
     let served: Served = Arc::new(Mutex::new(String::new()));
     let view = match host::builder(
-        wry::WebViewBuilder::new_with_web_context(&mut context),
+        engine_builder(wry::WebViewBuilder::new_with_web_context(&mut context)),
         &mode,
         &served,
     )

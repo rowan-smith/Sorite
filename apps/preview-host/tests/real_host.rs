@@ -186,6 +186,11 @@ fn contained_web_processes(child: u32, _before: &[u32]) -> Vec<(u32, String)> {
         "the host's own data folder: {}",
         browser[0].2
     );
+    assert!(
+        browser[0].2.contains("--proxy-server=http://127.0.0.1:9"),
+        "requests leave only through the proxy that is never there: {}",
+        browser[0].2
+    );
     let renderers = web
         .iter()
         .filter(|(_, _, l)| l.contains("--type=renderer"))
@@ -381,7 +386,7 @@ fn panel_says(rx: &mpsc::Receiver<FromHost>, what: &str) -> String {
 const HOSTILE: &str = r#"<html><head>
 <meta http-equiv="Content-Security-Policy" content="default-src *; script-src * 'unsafe-inline'">
 </head><body><p>hostile</p><script>
-var port = PORT, name = "NAME", r = {}, base = "http://127.0.0.1:" + port;
+var port = PORT, uport = UPORT, name = "NAME", r = {}, base = "http://127.0.0.1:" + port;
 var t = function (k, p) { return p.then(function () { r[k] = "reached"; }, function () { r[k] = "refused"; }); };
 var attempt = function (k, f) { try { return t(k, f()); } catch (e) { r[k] = "refused"; return Promise.resolve(); } };
 var tries = [
@@ -403,6 +408,15 @@ var tries = [
       w.onopen = function () { r.ws = "reached"; res(); };
       w.onerror = function () { r.ws = "refused"; res(); };
     } catch (e) { r.ws = "refused"; res(); } }),
+  // WebRTC: a STUN request over UDP is not governed by the content
+  // policy; the UDP listener must not hear it.
+  new Promise(function (res) {
+    r.rtc = typeof RTCPeerConnection === "undefined" ? "unavailable" : "tried";
+    try { var pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:127.0.0.1:" + uport }] });
+      pc.createDataChannel("x");
+      pc.createOffer().then(function (o) { return pc.setLocalDescription(o); }).catch(function () {});
+    } catch (e) { r.rtc = "refused"; }
+    setTimeout(res, 2000); }),
   // A worker is refused when it would load (an error event), or by
   // the constructor; it is reached only if its script runs.
   new Promise(function (res) {
@@ -467,8 +481,14 @@ fn an_extension_panel_reaches_nothing_but_its_channel_and_keeps_its_data_to_itse
             }
         });
     }
+    // WebRTC's STUN would arrive here.
+    let udp = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let uport = udp.local_addr().unwrap().port();
+    udp.set_read_timeout(Some(Duration::from_millis(200)))
+        .unwrap();
     let page = |name: &str| {
         HOSTILE
+            .replace("UPORT", &uport.to_string())
             .replace("PORT", &port.to_string())
             .replace("NAME", name)
     };
@@ -567,6 +587,11 @@ fn an_extension_panel_reaches_nothing_but_its_channel_and_keeps_its_data_to_itse
     std::thread::sleep(Duration::from_secs(3));
     let heard = heard.lock().unwrap().clone();
     assert!(heard.is_empty(), "the page reached the network: {heard:?}");
+    let mut datagram = [0u8; 64];
+    assert!(
+        udp.recv(&mut datagram).is_err(),
+        "the page reached the network over UDP (WebRTC)"
+    );
 
     // A new host for the same extension starts empty: nothing is kept.
     drop(one_in);
