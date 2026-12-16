@@ -432,3 +432,45 @@ fn a_file_over_the_input_limit_is_not_analysed() {
     assert!(messages(&f.ide, id).is_empty());
     assert!(!f.ide.analysis_status(id).unwrap().current);
 }
+
+/// The bundled SQL analyser (`sorite.sql`) through the core: lexical
+/// errors with source `sql`, one outline entry per statement, and the
+/// dialect setting re-analysing the document.
+#[test]
+fn the_bundled_sql_analyser_follows_the_dialect_setting() {
+    use ide_core::extensions::{SettingData, SettingLayer};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("w");
+    fs::create_dir_all(&root).unwrap();
+    let root = ide_core::workspace::canonicalize(&root).unwrap();
+    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(dir.path().join("config"))));
+    ide.open_workspace(&root).unwrap();
+    let path = root.join("q.sql");
+    // A backslash escape: valid MySQL, an unterminated string elsewhere.
+    fs::write(&path, "CREATE TABLE app.t (a int);\nSELECT 'it\\'s';\n").unwrap();
+    let id = ide.open_file(&path).unwrap();
+    settle(&mut ide);
+    assert_eq!(messages(&ide, id), ["sql|This string is never closed"]);
+    ide.request_outline(id).unwrap();
+    let names: Vec<String> = ide
+        .outline(id)
+        .unwrap()
+        .entries
+        .iter()
+        .map(|e| e.name.clone())
+        .collect();
+    assert_eq!(names, ["app.t", "SELECT"]);
+
+    ide.set_extension_setting(
+        "sorite.sql",
+        "dialect",
+        SettingLayer::User,
+        SettingData::Text("mysql".into()),
+    )
+    .unwrap();
+    for _ in 0..3 {
+        ide.poll(Instant::now());
+        settle(&mut ide);
+    }
+    assert!(messages(&ide, id).is_empty(), "{:?}", messages(&ide, id));
+}

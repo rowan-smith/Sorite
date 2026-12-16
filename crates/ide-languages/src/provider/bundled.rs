@@ -21,7 +21,8 @@ use ide_language_api::support::builtin_id;
         feature = "python",
         feature = "java",
         feature = "javascript",
-        feature = "cpp"
+        feature = "cpp",
+        feature = "sql"
     )),
     allow(unused_mut)
 )]
@@ -42,6 +43,8 @@ pub fn bundled_providers() -> Vec<Arc<dyn LanguageProvider>> {
     providers.extend(ide_lang_javascript::providers());
     #[cfg(feature = "cpp")]
     providers.extend(ide_lang_cpp::providers());
+    #[cfg(feature = "sql")]
+    providers.extend(ide_lang_sql::providers());
     providers
 }
 
