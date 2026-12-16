@@ -453,25 +453,26 @@ fn dependants_wait_for_disabled_languages_and_settings_follow_activation() {
     )];
     let mut ide = ide_with(&f, extra, Vec::new());
     assert!(ide.extensions().get("test.addon").unwrap().is_active());
-    let settings: Vec<_> = ide
-        .contributed_settings()
-        .iter()
-        .map(|s| s.qualified_id(&s.item.id))
-        .collect();
-    assert_eq!(settings, ["test.addon/depth"]);
+    // Only the add-on's settings: bundled modules contribute their own
+    // (sorite.sql/dialect).
+    let addon = |ide: &ide_core::Ide| -> Vec<String> {
+        ide.contributed_settings()
+            .iter()
+            .map(|s| s.qualified_id(&s.item.id))
+            .filter(|id| id.starts_with("test.addon/"))
+            .collect()
+    };
+    assert_eq!(addon(&ide), ["test.addon/depth"]);
 
     ide.set_extension_enabled("sorite.rust", false).unwrap();
     assert!(matches!(
         ide.extensions().get("test.addon").unwrap().state,
         ExtensionState::MissingDependency(_)
     ));
-    assert!(
-        ide.contributed_settings().is_empty(),
-        "unregistered with its extension"
-    );
+    assert!(addon(&ide).is_empty(), "unregistered with its extension");
     ide.set_extension_enabled("sorite.rust", true).unwrap();
     assert!(ide.extensions().get("test.addon").unwrap().is_active());
-    assert_eq!(ide.contributed_settings().len(), 1);
+    assert_eq!(addon(&ide), ["test.addon/depth"]);
 }
 
 #[test]

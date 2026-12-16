@@ -11,7 +11,7 @@ use ide_core::config::ConfigPaths;
 use ide_core::documents::{DocumentId, OpenError, SaveError};
 use ide_core::fileops::FileOpError;
 use ide_core::targets::TargetState;
-use ide_core::testing::TestTarget;
+use ide_core::testing::{ReplyKind, TestTarget};
 use ide_core::text::EditCommand;
 use ide_core::{Ide, IdeEvent, IdeOptions};
 
@@ -248,7 +248,9 @@ fn a_lost_reply_is_reported_and_not_replayed() {
     let mut f = fixture();
     let doc = f.doc;
     f.type_text("x");
-    f.remote.drop_replies(1);
+    // Aimed at the save: a listing still in flight on a slow runner took
+    // an unaimed fault (Windows CI 49744105375).
+    f.remote.drop_replies_of(ReplyKind::Save, 1);
     f.ide.save_async(doc).unwrap();
     let events = f.until(|e| save_failed(e, doc).is_some());
     assert!(matches!(
@@ -271,7 +273,8 @@ fn a_failed_reply_is_reported_and_nothing_opens() {
     // A fixture of its own: a lost save still wrote the file, and the file
     // watcher's follow-up (late on macOS) would take the injected fault.
     let mut f = fixture();
-    f.remote.fail_replies(
+    f.remote.fail_replies_of(
+        ReplyKind::Open,
         1,
         ContractError::Unavailable {
             reason: "the host is busy".into(),

@@ -574,7 +574,7 @@ fn scan(dir: &Path, limits: Limits) -> Index {
     index
 }
 
-fn read_entry(file: &Path, limit: u64) -> Result<String, String> {
+pub(crate) fn read_entry(file: &Path, limit: u64) -> Result<String, String> {
     let (bytes, _) = crate::fsio::read_bounded(file, limit as usize + 1024)
         .map_err(|_| "the copy could not be read".to_owned())?;
     let rest = bytes.strip_prefix(MAGIC).ok_or("the copy is damaged")?;
@@ -912,6 +912,29 @@ impl Ide {
             && !name.contains(['/', '\\'])
             && !name.starts_with('.');
         valid.then(|| self.history_dir().join("files").join(key).join(name))
+    }
+
+    /// The stored file, label and size limit of copy `id`, only if it is a
+    /// copy of `path` (for comparisons; the caller reads it off the owner
+    /// thread with [`read_entry`]).
+    pub(crate) fn history_copy_of(
+        &self,
+        path: &Path,
+        id: &str,
+    ) -> Result<(PathBuf, String, u64), String> {
+        let entries = self
+            .entries_of(path)
+            .ok_or("local history is still being read")?;
+        let entry = entries
+            .iter()
+            .find(|e| e.id == id)
+            .ok_or("no such local history copy of this file")?;
+        let file = self.entry_file(id).ok_or("no such local history copy")?;
+        Ok((
+            file,
+            entry.label.clone(),
+            self.history_settings().limits().file_bytes,
+        ))
     }
 
     /// Read a copy's text in the background; [`Ide::history_text`] has it

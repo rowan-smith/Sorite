@@ -1014,6 +1014,26 @@ pub struct LanguageSettings {
     pub tab_size: Option<u32>,
     pub insert_spaces: Option<bool>,
     pub format_on_save: Option<bool>,
+    /// Who serves this language when both an in-process analyser and a
+    /// language server could (ADR 0095).
+    pub analysis: Option<AnalysisPreference>,
+}
+
+/// Precedence between an in-process analyser and a language server, per
+/// language (`[language.sql] analysis = "merge"`, ADR 0095 amendment 7).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AnalysisPreference {
+    /// Per capability, a running server that offers it wins; the analyser
+    /// serves the rest.
+    #[default]
+    Auto,
+    /// As `auto`, but diagnostics come from both, each naming its source.
+    Merge,
+    /// Only the server; the analyser is not used for this language.
+    Server,
+    /// The analyser serves every capability it has, even with a server.
+    Analyser,
 }
 
 /// Indentation and formatting for one language, after overrides.

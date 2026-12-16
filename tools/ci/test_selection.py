@@ -166,8 +166,8 @@ class Impact(unittest.TestCase):
         # The language provider contract sits under the language registry.
         self.assertEqual(sorted(ci.dependants(WS, {"ide-language-api"})),
                          ["axiom-desktop", "axiom-perf", "ide-core", "ide-lang-cpp", "ide-lang-dotnet",
-                          "ide-lang-java", "ide-lang-javascript", "ide-lang-python", "ide-lang-rust", "ide-language-api",
-                          "ide-languages", "ide-schemas", "ide-workbench"])
+                          "ide-lang-java", "ide-lang-javascript", "ide-lang-python", "ide-lang-rust", "ide-lang-sql",
+                          "ide-language-api", "ide-languages", "ide-schemas", "ide-workbench"])
         # The artifact contract sits under the .NET, Java, JavaScript, Python and
         # SQL modules (their inspectors and listings), the native inspector, the
         # registry and the core.

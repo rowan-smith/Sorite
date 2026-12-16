@@ -10,15 +10,16 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use crate::Ide;
+pub use crate::targets::ReplyKind;
 use crate::targets::{ContractError, ExecutionTarget, Link};
 use crate::workspace::RootId;
 
 #[derive(Default)]
 struct Faults {
     latency: Duration,
-    /// Next replies to fail: `None` is a lost reply (reported
-    /// `Interrupted`), `Some` a failure with that error.
-    next: std::collections::VecDeque<ContractError>,
+    /// Next replies to fail, oldest first: the kind they apply to (`None`
+    /// for any reply) and the error (`Interrupted` for a lost reply).
+    next: std::collections::VecDeque<(Option<ReplyKind>, ContractError)>,
 }
 
 #[derive(Default)]
@@ -37,8 +38,13 @@ impl Link for TestLink {
         self.lock().latency
     }
 
-    fn fault(&self) -> Option<ContractError> {
-        self.lock().next.pop_front()
+    fn fault(&self, kind: ReplyKind) -> Option<ContractError> {
+        let mut faults = self.lock();
+        let at = faults
+            .next
+            .iter()
+            .position(|(k, _)| k.is_none_or(|k| k == kind))?;
+        faults.next.remove(at).map(|(_, e)| e)
     }
 }
 
@@ -89,7 +95,21 @@ impl TestTarget {
     /// Fail the next `n` replies with `error`.
     pub fn fail_replies(&self, n: usize, error: ContractError) {
         let mut faults = self.link.lock();
-        faults.next.extend(std::iter::repeat_n(error, n));
+        faults.next.extend(std::iter::repeat_n((None, error), n));
+    }
+
+    /// Lose the next `n` replies of `kind` only, so a listing or file
+    /// watcher follow-up still in flight cannot take the fault.
+    pub fn drop_replies_of(&self, kind: ReplyKind, n: usize) {
+        self.fail_replies_of(kind, n, ContractError::Interrupted);
+    }
+
+    /// Fail the next `n` replies of `kind` only with `error`.
+    pub fn fail_replies_of(&self, kind: ReplyKind, n: usize, error: ContractError) {
+        let mut faults = self.link.lock();
+        faults
+            .next
+            .extend(std::iter::repeat_n((Some(kind), error), n));
     }
 
     pub fn disconnect(&self, ide: &mut Ide) {

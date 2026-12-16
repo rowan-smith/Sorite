@@ -132,3 +132,6 @@ credentials
 # Subsystem: hosted Git services (pull and merge requests) above the VCS
 # providers (Phase 3 037)
 hosting
+# Subsystem: in-process language analysers, their workers, stamps and
+# per-document results (ADR 0095).
+analysis

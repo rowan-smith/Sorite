@@ -277,3 +277,58 @@ fn renamed_files_keep_history_and_deleted_ones_can_be_recovered() {
     f.ide.clear_history(Some(&root));
     assert!(f.history(&b).is_empty());
 }
+
+/// A copy is a side of the ordinary comparison (NF-028 audit): compared
+/// with the editor or the disk without a repository, labelled as a copy,
+/// with no actions; another file's copy is refused.
+#[test]
+fn a_copy_is_compared_with_the_editor_and_the_disk() {
+    use ide_core::vcs::diff::{ComparisonState, DiffSide};
+    let mut f = fixture("");
+    f.enable();
+    let a = f.root.join("src/a.txt");
+    let doc = f.ide.open_file(&a).unwrap();
+    let opened = f.history(&a)[0].0.clone();
+    f.ide.edit(doc, EditCommand::Insert("zero\n".into()));
+    let compared = |f: &mut Fixture, left: DiffSide, right: DiffSide| {
+        let id = f.ide.vcs_compare(&a, left, right).unwrap();
+        let mut out = None;
+        f.settle(|ide| match ide.vcs_comparison(id) {
+            Some(ComparisonState::Loading) | None => false,
+            Some(other) => {
+                out = Some(other.clone());
+                true
+            }
+        });
+        out.unwrap()
+    };
+    let ComparisonState::Ready(view) = compared(
+        &mut f,
+        DiffSide::LocalCopy(opened.clone()),
+        DiffSide::Buffer,
+    ) else {
+        panic!("not compared");
+    };
+    assert_eq!(view.left.label, "Copy from Opened");
+    assert_eq!(view.right.label, "Editor (unsaved)");
+    assert_eq!(view.diff.as_ref().unwrap().hunks.len(), 1);
+    assert!(view.actions.is_empty());
+    let ComparisonState::Ready(view) =
+        compared(&mut f, DiffSide::Disk, DiffSide::LocalCopy(opened.clone()))
+    else {
+        panic!("not compared");
+    };
+    assert_eq!(view.right.label, "Copy from Opened");
+    assert!(view.diff.as_ref().unwrap().hunks.is_empty(), "same as disk");
+
+    // A copy of another file is not a side of this one.
+    let b = f.root.join("src/b.txt");
+    fs::write(&b, "bee\n").unwrap();
+    f.ide.open_file(&b).unwrap();
+    let other = f.history(&b)[0].0.clone();
+    let refused = compared(&mut f, DiffSide::LocalCopy(other), DiffSide::Disk);
+    assert!(
+        matches!(&refused, ComparisonState::Failed(e) if e.contains("no such local history copy")),
+        "{refused:?}"
+    );
+}

@@ -253,6 +253,7 @@ const SUBSYSTEMS: &[(&str, &[&str])] = &[
     ("tasks", &["tasks.rs"]),
     ("terminals", &["terminals.rs"]),
     ("artifacts", &["artifacts.rs", "artifact_listings.rs"]),
+    ("analysis", &["analysis.rs"]),
     (
         "vcs",
         &[

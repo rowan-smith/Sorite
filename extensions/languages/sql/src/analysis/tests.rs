@@ -1,0 +1,445 @@
+use std::time::{Duration, Instant};
+
+use ide_language_api::LanguageId;
+use ide_language_api::analysis::{
+    AnalysisBudget, AnalysisError, AnalysisLimits, AnalysisRequest, AnalysisResult, FoldKind,
+    FormatOptions, TextEdit,
+};
+use ide_language_api::provider::CancelToken;
+
+use super::lexer::{Dialect, Kind, LexLimits, lex};
+use super::{Analyser, SqlAnalyser};
+
+const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/dialects");
+
+fn fixture(name: &str) -> String {
+    std::fs::read_to_string(format!("{FIXTURES}/{name}.sql")).unwrap()
+}
+
+struct Call {
+    language: LanguageId,
+    settings: Vec<(String, String)>,
+    budget: AnalysisBudget,
+    limits: AnalysisLimits,
+}
+
+fn call(dialect: &str) -> Call {
+    Call {
+        language: LanguageId::new("sql"),
+        settings: vec![("dialect".into(), dialect.into())],
+        budget: AnalysisBudget::new(CancelToken::new(), Instant::now() + Duration::from_secs(30)),
+        limits: AnalysisLimits::DEFAULT,
+    }
+}
+
+impl Call {
+    fn request<'a>(&'a self, text: &'a str) -> AnalysisRequest<'a> {
+        AnalysisRequest {
+            language: &self.language,
+            revision: 1,
+            text,
+            settings: &self.settings,
+            state: None,
+            budget: &self.budget,
+            limits: &self.limits,
+        }
+    }
+}
+
+fn analyse(dialect: &str, text: &str) -> AnalysisResult {
+    let c = call(dialect);
+    SqlAnalyser.analyse(&c.request(text)).unwrap()
+}
+
+fn codes(dialect: &str, text: &str) -> Vec<String> {
+    analyse(dialect, text)
+        .diagnostics
+        .into_iter()
+        .map(|d| d.code.unwrap())
+        .collect()
+}
+
+fn names(result: &AnalysisResult) -> Vec<String> {
+    result.outline.iter().map(|o| o.name.clone()).collect()
+}
+
+fn apply(text: &str, edits: &[TextEdit]) -> String {
+    let mut out = text.to_owned();
+    for e in edits.iter().rev() {
+        out.replace_range(e.range.clone(), &e.text);
+    }
+    out
+}
+
+fn format(dialect: &str, text: &str) -> Result<String, AnalysisError> {
+    let c = call(dialect);
+    let options = FormatOptions {
+        tab_size: 4,
+        insert_spaces: true,
+    };
+    SqlAnalyser
+        .format(&c.request(text), None, options)
+        .map(|edits| apply(text, &edits))
+}
+
+#[test]
+fn valid_samples_of_each_dialect_have_no_diagnostics() {
+    for (file, dialect) in [
+        ("postgresql", "postgresql"),
+        ("sqlserver", "sqlserver"),
+        ("sqlite", "sqlite"),
+        ("mysql", "mysql"),
+    ] {
+        let text = fixture(file);
+        let result = analyse(dialect, &text);
+        assert!(
+            result.diagnostics.is_empty(),
+            "{file}: {:?}",
+            result
+                .diagnostics
+                .iter()
+                .map(|d| (&text[d.range.clone()], &d.message))
+                .collect::<Vec<_>>()
+        );
+        assert!(!result.truncated);
+    }
+}
+
+#[test]
+fn statement_boundaries_follow_the_dialect() {
+    let pg = analyse("postgresql", &fixture("postgresql"));
+    assert_eq!(
+        names(&pg),
+        [
+            "app",
+            "app.users",
+            "users_email",
+            "app.touch",
+            "DO",
+            "SELECT",
+            "SELECT",
+            "app.users",
+            "WITH",
+            "BEGIN",
+            "app.users",
+            "COMMIT",
+            "SELECT",
+            "SELECT"
+        ]
+    );
+    let mssql = analyse("sqlserver", &fixture("sqlserver"));
+    assert_eq!(
+        names(&mssql),
+        [
+            "SET",
+            "dbo.[Order Lines]",
+            "dbo.AddLine",
+            "DECLARE",
+            "SELECT",
+            "dbo.[Order Lines]"
+        ]
+    );
+    let add = &mssql.outline[2];
+    assert_eq!(add.detail.as_deref(), Some("CREATE PROCEDURE"));
+    assert_eq!(add.kind, 12);
+    let sqlite = analyse("sqlite", &fixture("sqlite"));
+    assert_eq!(
+        names(&sqlite),
+        [
+            "PRAGMA",
+            "notes",
+            "notes_touch",
+            "BEGIN",
+            "notes",
+            "COMMIT",
+            "SELECT",
+            "SELECT",
+            "EXPLAIN"
+        ]
+    );
+    let mysql = analyse("mysql", &fixture("mysql"));
+    assert_eq!(
+        names(&mysql),
+        [
+            "`orders`",
+            "SELECT",
+            "add_order",
+            "CALL",
+            "SELECT",
+            "orders"
+        ]
+    );
+}
+
+#[test]
+fn lexical_errors_are_reported_where_they_start() {
+    assert_eq!(codes("generic", "SELECT 'abc"), ["unterminated-string"]);
+    assert_eq!(
+        codes("generic", "SELECT 1 /* open"),
+        ["unterminated-comment"]
+    );
+    assert_eq!(
+        codes("postgresql", "SELECT \"name"),
+        ["unterminated-identifier"]
+    );
+    assert_eq!(
+        codes("sqlserver", "SELECT [name"),
+        ["unterminated-identifier"]
+    );
+    assert_eq!(
+        codes("postgresql", "SELECT $x$ body"),
+        ["unterminated-string"]
+    );
+    assert_eq!(
+        codes("generic", "SELECT (1 + 2;\nSELECT 3;"),
+        ["unclosed-paren"]
+    );
+    assert_eq!(codes("generic", "SELECT 1);"), ["unmatched-paren"]);
+    // The error after an unclosed `(` does not hide the next statement.
+    let r = analyse("generic", "SELECT (1;\nINSERT INTO t VALUES (2);");
+    assert_eq!(names(&r), ["SELECT", "t"]);
+    // Dialect matters: nested comments close in PostgreSQL, not in MySQL.
+    assert!(codes("postgresql", "/* a /* b */ c */ SELECT 1").is_empty());
+    assert!(codes("mysql", "/* a /* b */ SELECT 1").is_empty());
+    assert_eq!(
+        codes("postgresql", "/* a /* b */ SELECT 1"),
+        ["unterminated-comment"]
+    );
+    // Backslash escapes only in MySQL.
+    assert!(codes("mysql", r"SELECT 'it\'s'").is_empty());
+    assert_eq!(
+        codes("postgresql", r"SELECT 'it\'s'"),
+        ["unterminated-string"]
+    );
+    // Messages never claim a syntax check.
+    for d in analyse("generic", "SELECT 'x").diagnostics {
+        assert!(!d.message.to_lowercase().contains("syntax"));
+    }
+}
+
+#[test]
+fn incomplete_statements_are_not_errors() {
+    // The lexer knows no grammar: half-typed SQL is not reported.
+    for text in [
+        "SELECT",
+        "SELECT * FROM",
+        "INSERT INTO t (a, b) VALUES",
+        "CREATE TABLE",
+    ] {
+        assert!(codes("generic", text).is_empty(), "{text}");
+    }
+}
+
+#[test]
+fn folds_cover_statements_and_comment_runs() {
+    let text = "-- a\n-- b\nSELECT 1,\n  2;\n/* one\n two */\nSELECT 3;\n-- single\nSELECT 4;";
+    let r = analyse("generic", text);
+    let folds: Vec<_> = r
+        .folds
+        .iter()
+        .map(|f| (&text[f.range.clone()], f.kind))
+        .collect();
+    assert_eq!(
+        folds,
+        [
+            ("-- a\n-- b", Some(FoldKind::Comment)),
+            ("SELECT 1,\n  2", Some(FoldKind::Region)),
+            ("/* one\n two */", Some(FoldKind::Comment)),
+        ]
+    );
+}
+
+#[test]
+fn completion_offers_keywords_outside_literals_in_the_typed_case() {
+    let c = call("postgresql");
+    let complete = |text: &str| {
+        SqlAnalyser
+            .complete(&c.request(text), text.len())
+            .unwrap()
+            .into_iter()
+            .map(|i| i.insert)
+            .collect::<Vec<_>>()
+    };
+    assert!(complete("sel").contains(&"select".to_owned()));
+    assert!(complete("SEL").contains(&"SELECT".to_owned()));
+    assert!(complete("SELECT * FROM t WHERE x IL").contains(&"ILIKE".to_owned()));
+    // ILIKE is not offered for SQL Server.
+    let mssql = call("sqlserver");
+    let items = SqlAnalyser.complete(&mssql.request("IL"), 2).unwrap();
+    assert!(items.iter().all(|i| i.insert != "ILIKE"));
+    for text in [
+        "SELECT 'sel",
+        "-- sel",
+        "SELECT \"sel",
+        "SELECT t.sel",
+        "SELECT @sel",
+        "/* sel",
+    ] {
+        assert!(complete(text).is_empty(), "{text}");
+    }
+    // After a closed string or comment, words are offered again.
+    assert!(!complete("SELECT 'a' AS x FR").is_empty());
+    assert!(!complete("/* c */ SEL").is_empty());
+}
+
+#[test]
+fn formatting_changes_only_whitespace() {
+    let text = "select a, b from t where x = $1 and y = 'it''s';\n-- next\ninsert into t (a) values (1);\n";
+    let out = format("postgresql", text).unwrap();
+    assert_ne!(out, text);
+    let tokens = |s: &str| {
+        let l = lex(s, Dialect::PostgreSql, LexLimits::DEFAULT, || true).unwrap();
+        l.tokens
+            .iter()
+            .map(|t| (t.kind, s[t.range.clone()].to_owned()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(tokens(text), tokens(&out));
+    assert!(out.contains("'it''s'") && out.contains("$1") && out.contains("-- next"));
+    // Formatting is stable.
+    assert_eq!(format("postgresql", &out).unwrap(), out);
+}
+
+#[test]
+fn formatting_keeps_go_batches_and_brackets() {
+    let text = "select top 10 [Order Id], @p from dbo.[t] where n = N'x'\nGO\nselect 2\nGO 3\n";
+    let out = format("sqlserver", text).unwrap();
+    assert!(out.contains("\nGO\n") && out.contains("\nGO 3"), "{out}");
+    assert!(out.contains("[Order Id]") && out.contains("N'x'") && out.contains("@p"));
+}
+
+#[test]
+fn formatting_is_refused_when_it_cannot_be_checked() {
+    let refused = |dialect: &str, text: &str| match format(dialect, text) {
+        Err(AnalysisError::Failed(why)) => why,
+        other => panic!("{text}: {other:?}"),
+    };
+    // A lexical error.
+    assert!(refused("generic", "select 'open").contains("fix the error"));
+    // sqlformat would split the E'' prefix from its string.
+    refused("postgresql", r"select e'a\'b' from t");
+    // sqlformat would reformat the body of a dollar-quoted function.
+    refused(
+        "postgresql",
+        "CREATE FUNCTION f() RETURNS int AS $$ SELECT 1 $$ LANGUAGE sql;",
+    );
+    // Adjacent literals rely on their line break.
+    assert!(refused("postgresql", "select 'a'\n'b'").contains("adjacent"));
+    // MySQL client delimiters.
+    assert!(refused("mysql", "DELIMITER $$\nselect 1$$\nDELIMITER ;\n").contains("DELIMITER"));
+}
+
+#[test]
+fn range_formatting_touches_only_the_statements_in_range() {
+    let text = "select   1;\nselect a,b from t;\nselect   3;";
+    let c = call("generic");
+    let start = text.find("select a").unwrap();
+    let edits = SqlAnalyser
+        .format(
+            &c.request(text),
+            Some(start..start + 3),
+            FormatOptions {
+                tab_size: 2,
+                insert_spaces: true,
+            },
+        )
+        .unwrap();
+    let out = apply(text, &edits);
+    assert!(
+        out.starts_with("select   1;\n") && out.ends_with("\nselect   3;"),
+        "{out}"
+    );
+    assert_ne!(out, text);
+}
+
+#[test]
+fn already_formatted_text_gives_no_edits() {
+    let c = call("generic");
+    let edits = SqlAnalyser
+        .format(
+            &c.request("SELECT\n  1;"),
+            None,
+            FormatOptions {
+                tab_size: 2,
+                insert_spaces: true,
+            },
+        )
+        .unwrap();
+    assert!(edits.is_empty());
+}
+
+#[test]
+fn pathological_input_is_bounded() {
+    // Deep nesting: counted, not recursed.
+    let deep = format!("SELECT {}1{}", "(".repeat(100_000), ")".repeat(100_000));
+    assert!(analyse("generic", &deep).diagnostics.is_empty());
+    let unbalanced = format!("SELECT {}1{}", "(".repeat(100_000), ")".repeat(99_999));
+    assert_eq!(codes("generic", &unbalanced), ["unclosed-paren"]);
+    let comments = "/*".repeat(50_000);
+    assert_eq!(codes("postgresql", &comments), ["unterminated-comment"]);
+    // Many unclosed parentheses: errors capped.
+    let many = "(".repeat(10_000);
+    assert!(analyse("generic", &many).diagnostics.len() <= 200);
+    // One very long line and many statements.
+    let long = format!("SELECT '{}';", "x".repeat(2_000_000));
+    assert!(analyse("generic", &long).diagnostics.is_empty());
+    let statements = "SELECT 1;\n".repeat(50_000);
+    let r = analyse("generic", &statements);
+    assert_eq!(r.outline.len(), 50_000);
+}
+
+#[test]
+fn a_cancelled_call_stops() {
+    let c = call("generic");
+    let token = CancelToken::new();
+    token.cancel();
+    let cancelled = Call {
+        budget: AnalysisBudget::new(token, Instant::now() + Duration::from_secs(30)),
+        ..c
+    };
+    let text = "SELECT 1;\n".repeat(10_000);
+    assert_eq!(
+        SqlAnalyser.analyse(&cancelled.request(&text)).unwrap_err(),
+        AnalysisError::Cancelled
+    );
+}
+
+#[test]
+fn tokens_cover_dialect_specific_forms() {
+    let kinds = |d: Dialect, s: &str| {
+        lex(s, d, LexLimits::DEFAULT, || true)
+            .unwrap()
+            .tokens
+            .iter()
+            .map(|t| (t.kind, s[t.range.clone()].to_owned()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        kinds(Dialect::PostgreSql, "$1 $tag$x$tag$ x::int"),
+        [
+            (Kind::Param, "$1".into()),
+            (Kind::String, "$tag$x$tag$".into()),
+            (Kind::Word, "x".into()),
+            (Kind::Op, "::".into()),
+            (Kind::Word, "int".into()),
+        ]
+    );
+    assert_eq!(
+        kinds(Dialect::MySql, "1--1 -- c"),
+        [
+            (Kind::Number, "1".into()),
+            (Kind::Op, "--".into()),
+            (Kind::Number, "1".into()),
+            (Kind::LineComment, "-- c".into()),
+        ]
+    );
+    assert_eq!(
+        kinds(Dialect::SqlServer, "GO\n@a @@b [x]]y]"),
+        [
+            (Kind::Command, "GO".into()),
+            (Kind::Param, "@a".into()),
+            (Kind::Param, "@@b".into()),
+            (Kind::QuotedIdent, "[x]]y]".into()),
+        ]
+    );
+}

@@ -42,6 +42,10 @@ pub enum DiffSide {
     Disk,
     /// A provider revision (`:index`, `HEAD`, a commit).
     Revision(String),
+    /// A local history copy of the file, by the id
+    /// [`crate::history::HistoryEntry::id`] gives. Needs no repository and
+    /// offers no actions.
+    LocalCopy(String),
 }
 
 impl DiffSide {
@@ -711,6 +715,12 @@ impl Ide {
             .document_for_path(&path)
             .map(|d| (d.text.text(), d.text.revision().0, d.is_dirty()));
         let old_path = entry.old_path.clone().or_else(|| self.old_path_of(&path));
+        // Local history copies are looked up here, read on the pool.
+        let copy_of = |side: &DiffSide| match side {
+            DiffSide::LocalCopy(copy) => Some(self.history_copy_of(&path, copy)),
+            _ => None,
+        };
+        let copies = [copy_of(&left), copy_of(&right)];
         let entry = self.vcs.diffs.comparisons.get_mut(&id).expect("exists");
         entry.started = true;
         entry.request += 1;
@@ -727,6 +737,12 @@ impl Ide {
             self.vcs.diffs.changed_comparisons.insert(id);
             return;
         }
+        if let Some(Err(e)) = copies.iter().flatten().find(|c| c.is_err()) {
+            entry.state = ComparisonState::Failed(e.clone());
+            self.vcs.diffs.changed_comparisons.insert(id);
+            return;
+        }
+        let copies: Vec<(PathBuf, String, u64)> = copies.into_iter().flatten().flatten().collect();
         if (left == DiffSide::Buffer || right == DiffSide::Buffer) && buffer.is_none() {
             entry.state = ComparisonState::Failed("the file is not open in an editor".into());
             self.vcs.diffs.changed_comparisons.insert(id);
@@ -764,6 +780,27 @@ impl Ide {
                         (snapshot, label.to_owned())
                     }
                     DiffSide::Disk => (diff::read_working(&path)?, "On disk".to_owned()),
+                    DiffSide::LocalCopy(copy) => {
+                        let at =
+                            usize::from(matches!(left, DiffSide::LocalCopy(_)) && side == &right);
+                        let (file, label, limit) = &copies[at];
+                        let text =
+                            crate::history::read_entry(file, *limit).map_err(VcsError::Failed)?;
+                        let content = if text.len() > diff::MAX_CONTENT_BYTES {
+                            Content::TooLarge {
+                                size: text.len() as u64,
+                            }
+                        } else {
+                            Content::Text(text)
+                        };
+                        (
+                            Snapshot {
+                                content,
+                                token: format!("history:{copy}"),
+                            },
+                            format!("Copy from {label}"),
+                        )
+                    }
                     DiffSide::Revision(rev) if rev == ide_vcs::history::EMPTY_REVISION => (
                         Snapshot::missing(),
                         "Nothing (before the first revision)".to_owned(),
