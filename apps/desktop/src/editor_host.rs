@@ -98,6 +98,9 @@ pub struct Host {
     /// Bumped by the app when the core's coverage results change: editors
     /// read their coverage marks again (not every frame).
     pub coverage_generation: u64,
+    /// Bumped by the app when the core's test tree or results change:
+    /// editors read their run marks again.
+    pub tests_generation: u64,
 }
 
 impl Default for Host {
@@ -123,6 +126,7 @@ impl Host {
             primary: crate::clipboard::Primary::default(),
             primary_offered: None,
             coverage_generation: 0,
+            tests_generation: 0,
         }
     }
 
@@ -250,6 +254,9 @@ pub struct ViewState {
     /// Coverage marks (Phase 3 027): the coverage generation and document
     /// revision they were read for, and each covered line's state.
     coverage: Option<(u64, u64, CoverageLines)>,
+    /// Run marks of the tests declared here: the tests generation and
+    /// document revision they were read at.
+    tests: Option<(u64, u64, TestLines)>,
     /// Language results drawn in the text: semantic colours, inlay hints,
     /// occurrences, code lenses; and the outline.
     semantic: Semantic,
@@ -282,6 +289,15 @@ impl ViewState {
     #[cfg(test)]
     pub fn change_marks(&self) -> &[ChangeMark] {
         self.changes.marks()
+    }
+
+    /// The test run marks this view shows, by line (empty before read).
+    #[cfg(test)]
+    pub fn run_marks(&self) -> Vec<(usize, RunMark)> {
+        self.tests
+            .as_ref()
+            .map(|(_, _, marks)| marks.to_vec())
+            .unwrap_or_default()
     }
 
     /// The change on `line` with the base's lines (the inline preview).
@@ -384,6 +400,9 @@ pub struct EditorOutput {
     /// A change mark was clicked: its line and where (its preview opens
     /// there, NF-019).
     pub change_click: Option<(usize, Pos2)>,
+    /// A test's run mark was clicked: its line and where (its Run and
+    /// Debug menu opens there).
+    pub test_click: Option<(usize, Pos2)>,
 }
 
 /// An inline AI suggestion to draw at `offset` (the caret). It is not part
@@ -443,6 +462,10 @@ struct Extras {
     /// partly covered and uncovered lines.
     coverage: CoverageLines,
     coverage_colors: [Rgba; 3],
+    /// Run marks of tests by line (sorted), their column and colours of
+    /// not run, passed and failed.
+    tests: TestLines,
+    test_colors: [Rgba; 3],
     /// Core decorations by block of lines, for this frame only.
     blocks: RefCell<HashMap<usize, Rc<Vec<Decoration>>>>,
     /// The decorations of a line in its byte offsets, sorted by start, for
@@ -457,14 +480,32 @@ struct Extras {
 /// Coverage marks of a document: line and state, sorted by line.
 type CoverageLines = Rc<Vec<(usize, ide_core::coverage::LineState)>>;
 
-/// The gutter column of coverage marks, after the fold markers; reserved
-/// only while the document has coverage.
-const COVERAGE_COLUMN: u8 = FOLD_COLUMN + 1;
+/// Run marks of a document: line and the mark's state, sorted by line.
+type TestLines = Rc<Vec<(usize, RunMark)>>;
+
+/// What a test's run mark shows (a shape each, not only a colour).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunMark {
+    /// Not run, stale or skipped: run it.
+    Run,
+    Passed,
+    Failed,
+    Running,
+}
+
+/// The gutter column of test run marks, after the fold markers; reserved
+/// only while the document declares tests.
+const TEST_COLUMN: u8 = FOLD_COLUMN + 1;
 
 /// Byte range in a line, the decoration's kind.
 type LineDecos = Vec<(Range<usize>, DecorationKind)>;
 
 impl Extras {
+    /// The coverage column: after the run marks when there are any.
+    fn coverage_column(&self) -> u8 {
+        TEST_COLUMN + u8::from(!self.tests.is_empty())
+    }
+
     fn read(ide: &Ide, id: DocumentId) -> Self {
         let theme = ide_workbench::model::tokens::editor_theme(ide.theme());
         let mut out = Self {
@@ -478,6 +519,8 @@ impl Extras {
             change_colors: [[0; 4]; 3],
             coverage: Rc::default(),
             coverage_colors: [[0; 4]; 3],
+            tests: Rc::default(),
+            test_colors: [[0; 4]; 3],
             blocks: RefCell::default(),
             lines: RefCell::default(),
             roles: RefCell::default(),
@@ -962,7 +1005,22 @@ impl Source for AppSource<'_> {
             out.gutter.push(Mark {
                 shape: MarkShape::Glyph(glyph),
                 color,
-                column: COVERAGE_COLUMN,
+                column: e.coverage_column(),
+            });
+        }
+        // Tests declared on this line: a run mark, its result by shape
+        // (`▶` run, `✓` passed, `✗` failed, `●` running).
+        if let Ok(i) = e.tests.binary_search_by_key(&line, |(l, _)| *l) {
+            let (glyph, color) = match e.tests[i].1 {
+                RunMark::Run => ('▶', e.test_colors[0]),
+                RunMark::Passed => ('✓', e.test_colors[1]),
+                RunMark::Failed => ('✗', e.test_colors[2]),
+                RunMark::Running => ('●', e.test_colors[0]),
+            };
+            out.gutter.push(Mark {
+                shape: MarkShape::Glyph(glyph),
+                color,
+                column: TEST_COLUMN,
             });
         }
         // Fold markers: open blocks that can fold, and folded ones.
@@ -975,6 +1033,55 @@ impl Source for AppSource<'_> {
             });
         }
     }
+}
+
+/// The run marks of `id`, read again only when the core's tests
+/// (`generation`) or the document changed. Several tests on one line show
+/// the worst result.
+fn test_lines(ide: &Ide, id: DocumentId, state: &mut ViewState, generation: u64) -> TestLines {
+    let revision = ide.document(id).map_or(0, |d| d.revision().0);
+    if let Some((g, r, lines)) = &state.tests
+        && *g == generation
+        && *r == revision
+    {
+        return lines.clone();
+    }
+    let lines: TestLines = Rc::new(run_marks(&ide.test_marks(id)));
+    state.tests = Some((generation, revision, lines.clone()));
+    lines
+}
+
+/// One mark per line from the core's test marks (sorted by line).
+pub fn run_marks(marks: &[ide_core::test_explorer::TestMark]) -> Vec<(usize, RunMark)> {
+    use ide_core::test_explorer::TestStatus;
+    let rank = |m: RunMark| match m {
+        RunMark::Run => 0,
+        RunMark::Passed => 1,
+        RunMark::Running => 2,
+        RunMark::Failed => 3,
+    };
+    let mut out: Vec<(usize, RunMark)> = Vec::new();
+    for m in marks {
+        let mark = if m.running {
+            RunMark::Running
+        } else if m.stale {
+            RunMark::Run
+        } else {
+            match m.status {
+                TestStatus::Passed => RunMark::Passed,
+                TestStatus::Failed | TestStatus::Errored => RunMark::Failed,
+                TestStatus::Unknown | TestStatus::Skipped => RunMark::Run,
+            }
+        };
+        let line = m.line as usize;
+        match out.iter_mut().find(|(l, _)| *l == line) {
+            Some((_, have)) if rank(mark) > rank(*have) => *have = mark,
+            Some(_) => {}
+            None => out.push((line, mark)),
+        }
+    }
+    out.sort_by_key(|(l, _)| *l);
+    out
 }
 
 /// The coverage marks of `id`, read again only when the core's coverage
@@ -1044,6 +1151,7 @@ pub fn show(
         .map(|(_, m)| m.clone());
     extras.changes = state.changes.marks().to_vec();
     extras.coverage = coverage_lines(ide, id, state, host.coverage_generation);
+    extras.tests = test_lines(ide, id, state, host.tests_generation);
     extras.change_colors = [
         crate::style::tokens(&ctx)
             .palette
@@ -1055,6 +1163,11 @@ pub fn show(
     extras.coverage_colors = [
         extras.change_colors[0],
         rgba(extras.theme.warning),
+        rgba(extras.theme.error),
+    ];
+    extras.test_colors = [
+        rgba(extras.theme.gutter_foreground),
+        extras.change_colors[0],
         rgba(extras.theme.error),
     ];
     {
@@ -1121,8 +1234,9 @@ pub fn show(
 
     let mut view = std::mem::take(&mut state.panes[pane].view);
     view.set_size(size.x, size.y);
+    let test_column = u8::from(!extras.tests.is_empty());
     let coverage_column = u8::from(!extras.coverage.is_empty());
-    view.set_mark_columns(FOLD_COLUMN + 1 + coverage_column);
+    view.set_mark_columns(FOLD_COLUMN + 1 + test_column + coverage_column);
     view.set_sticky(host.sticky);
     if main {
         let now = Instant::now();
@@ -1477,6 +1591,15 @@ pub fn show(
         if column == Some(ide_editor_view::EDGE_COLUMN) && state.changes.at(line).is_some() {
             // A change mark: its preview (NF-019); never a breakpoint.
             output.change_click = pointer.map(|p| (line, p));
+        } else if column == Some(TEST_COLUMN)
+            && state
+                .tests
+                .as_ref()
+                .is_some_and(|(_, _, marks)| marks.binary_search_by_key(&line, |(l, _)| *l).is_ok())
+        {
+            // A run mark: its Run and Debug menu, through the core's
+            // at-cursor commands (the caret moves to the test's line).
+            output.test_click = pointer.map(|p| (line, p));
         } else if column == Some(FOLD_COLUMN) {
             // The fold column folds or unfolds the block.
             state.folding.toggle(&mut view, &src!(), tab, line);

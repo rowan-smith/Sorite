@@ -1178,11 +1178,11 @@
    "note": "tests_ui.rs on model::tests_view"
   },
   "test.debugAtCursor": {
-   "native": "partial",
-   "native_entry": "palette, editor context menu, Tests tool window row",
+   "native": "working",
+   "native_entry": "palette, editor context menu, editor gutter run mark (Debug Test), Tests tool window row",
    "place": "Left bar: Tests tool window; editor gutter",
    "package": "Phase 3 026 / NF-027",
-   "note": "the editor context menu runs the test at the caret; no gutter run marks yet (code lenses show where providers offer them)"
+   "note": "gutter run marks come from the core test registry (Ide::test_marks): ▶ not run, ✓ passed, ✗ failed, ● running; the mark menu moves the caret to the test and runs this command"
   },
   "test.discover": {
    "native": "working",
@@ -1206,11 +1206,11 @@
    "note": "tests_ui.rs on model::tests_view"
   },
   "test.runAtCursor": {
-   "native": "partial",
-   "native_entry": "palette, editor context menu, Tests tool window row",
+   "native": "working",
+   "native_entry": "palette, editor context menu, editor gutter run mark (Run Test), Tests tool window row",
    "place": "Left bar: Tests tool window; editor gutter",
    "package": "Phase 3 026 / NF-027",
-   "note": "the editor context menu runs the test at the caret; no gutter run marks yet (code lenses show where providers offer them)"
+   "note": "gutter run marks come from the core test registry (Ide::test_marks): ▶ not run, ✓ passed, ✗ failed, ● running; the mark menu moves the caret to the test and runs this command"
   },
   "test.runWithCoverage": {
    "native": "working",

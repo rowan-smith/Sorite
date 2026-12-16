@@ -309,6 +309,8 @@ pub struct AxiomApp {
     pub(crate) references: ide_workbench::model::references::References,
     /// The open preview of a change mark (NF-019).
     pub(crate) change_preview: Option<ChangePopup>,
+    /// A test run mark's menu (Run, Debug): where it was opened.
+    pub(crate) test_menu: Option<(ChangePopup, u64)>,
     applied_theme: String,
     was_focused: bool,
     allow_close: bool,
@@ -422,6 +424,7 @@ impl AxiomApp {
             problems: Default::default(),
             references: Default::default(),
             change_preview: None,
+            test_menu: None,
             applied_theme: String::new(),
             was_focused: true,
             allow_close: false,
@@ -1539,6 +1542,10 @@ impl AxiomApp {
             // Editors read their coverage marks again.
             self.editor.coverage_generation += 1;
         }
+        if fx.kinds.contains("tests") {
+            // Editors read their run marks again.
+            self.editor.tests_generation += 1;
+        }
         if fx.kinds.contains("tests") || fx.kinds.contains("coverage") {
             self.tests.stale();
             ctx.request_repaint();
@@ -2400,6 +2407,10 @@ impl AxiomApp {
             if let Some((line, at)) = out.change_click {
                 self.change_preview = Some(ChangePopup { doc, line, at });
             }
+            if let Some((line, at)) = out.test_click {
+                let pass = ui.ctx().cumulative_pass_nr();
+                self.test_menu = Some((ChangePopup { doc, line, at }, pass));
+            }
             output.typed |= out.typed;
             output.ghost_accept |= out.ghost_accept;
             output.ghost_dismiss |= out.ghost_dismiss;
@@ -2437,6 +2448,7 @@ impl AxiomApp {
         }
         ui.advance_cursor_after_rect(area);
         self.change_popup(&ui.ctx().clone());
+        self.test_mark_menu(&ui.ctx().clone());
         self.apply_menu_pick(picked, &ui.ctx().clone());
         self.inline_after_editor(&output, &ui.ctx().clone());
         if let Some(notice) = output.notice.clone() {

@@ -28,6 +28,52 @@ enum Act {
 }
 
 impl AxiomApp {
+    /// A test run mark's menu: Run and Debug through the core's
+    /// at-cursor commands, after the caret moves to the test's line.
+    pub(super) fn test_mark_menu(&mut self, ctx: &egui::Context) {
+        let Some((menu, opened)) = self.test_menu else {
+            return;
+        };
+        if self.active() != Some(menu.doc) {
+            self.test_menu = None;
+            return;
+        }
+        let t = style::tokens(ctx);
+        let mut picked: Option<&'static str> = None;
+        let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        let area = egui::Area::new(egui::Id::unique("sorite-test-mark-menu"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(menu.at + egui::vec2(t.spacing.s, t.spacing.s))
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    if ui.button("Run Test").clicked() {
+                        picked = Some(ide_core::commands::ids::TEST_RUN_AT_CURSOR);
+                    }
+                    if ui.button("Debug Test").clicked() {
+                        picked = Some(ide_core::commands::ids::TEST_DEBUG_AT_CURSOR);
+                    }
+                });
+            });
+        // A press elsewhere, after the frame that opened it, closes it as
+        // a context menu would.
+        if ctx.cumulative_pass_nr() > opened
+            && picked.is_none()
+            && ctx.input(|i| i.pointer.any_pressed() || i.pointer.any_click())
+            && ctx
+                .input(|i| i.pointer.interact_pos())
+                .is_some_and(|p| !area.response.rect.contains(p))
+        {
+            close = true;
+        }
+        if let Some(id) = picked {
+            self.test_menu = None;
+            self.ide.go_to_line(menu.doc, menu.line + 1, None);
+            self.run_command(id, ctx);
+        } else if close {
+            self.test_menu = None;
+        }
+    }
+
     /// Read the core's tests when the window shows and they changed.
     pub(super) fn follow_tests(&mut self) {
         let shown = self.shell_view_shown("tests");

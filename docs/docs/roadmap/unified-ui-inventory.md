@@ -10,7 +10,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 **Native state:** *working* means the native application reaches it from the model or the core; *partial* means it is reached but drawn by the egui application's own older view or only part of it is there; *missing* means the native application has no entry point yet. Every registered command is also reached from the command palette, which becomes Search Everywhere's actions (UI-005).
 
-Totals: 308 working, 2 partial, 0 missing.
+Totals: 310 working, 0 partial, 0 missing.
 
 ## Commands
 
@@ -204,13 +204,13 @@ Totals: 308 working, 2 partial, 0 missing.
 | Cancel Test Runs | `test.cancel` | Tests tool window header; palette | palette, main menu | working | Left bar: Tests tool window; editor gutter | Phase 3 026 / NF checkpoint C |
 | Clear Coverage | `test.clearCoverage` | palette | palette, main menu | working | Left bar: Tests tool window; editor gutter (coverage marks) | Phase 3 027 / NF-027 |
 | Compare Coverage… | `test.compareCoverage` | palette | palette, main menu | working | Left bar: Tests tool window; editor gutter (coverage marks) | Phase 3 027 / NF-027 |
-| Debug Test at Cursor | `test.debugAtCursor` | palette, editor context menu, Tests tool window row | palette, main menu, editor menu | partial | Left bar: Tests tool window; editor gutter | Phase 3 026 / NF-027 |
+| Debug Test at Cursor | `test.debugAtCursor` | palette, editor context menu, editor gutter run mark (Debug Test), Tests tool window row | palette, main menu, editor menu | working | Left bar: Tests tool window; editor gutter | Phase 3 026 / NF-027 |
 | Discover Tests | `test.discover` | Tests tool window header; palette | palette, main menu | working | Left bar: Tests tool window; editor gutter | Phase 3 026 / NF checkpoint C |
 | Import Coverage Report… | `test.importCoverage` | palette | palette, main menu | working | Left bar: Tests tool window; editor gutter (coverage marks) | Phase 3 027 / NF-027 |
 | Pause or Resume Continuous Testing | `test.pauseContinuous` | palette; state shown in the Tests tool window header | palette, main menu | working | Left bar: Tests tool window; editor gutter (coverage marks) | Phase 3 027 / NF checkpoint C |
 | Rerun Failed Tests | `test.rerunFailed` | Tests tool window header; palette | palette, main menu | working | Left bar: Tests tool window; editor gutter | Phase 3 026 / NF checkpoint C |
 | Run All Tests | `test.runAll` | Tests tool window header; palette | palette, main menu | working | Left bar: Tests tool window; editor gutter | Phase 3 026 / NF checkpoint C |
-| Run Test at Cursor | `test.runAtCursor` | palette, editor context menu, Tests tool window row | palette, main menu, editor menu | partial | Left bar: Tests tool window; editor gutter | Phase 3 026 / NF-027 |
+| Run Test at Cursor | `test.runAtCursor` | palette, editor context menu, editor gutter run mark (Run Test), Tests tool window row | palette, main menu, editor menu | working | Left bar: Tests tool window; editor gutter | Phase 3 026 / NF-027 |
 | Run All Tests with Coverage | `test.runWithCoverage` | Tests tool window row (Run with Coverage); palette | palette, main menu | working | Left bar: Tests tool window; editor gutter (coverage marks) | Phase 3 027 / NF checkpoint C |
 | Toggle Continuous Testing (Experimental) | `test.toggleContinuous` | Tests tool window header (Continuous testing); palette | palette, main menu | working | Left bar: Tests tool window; editor gutter (coverage marks) | Phase 3 027 / NF checkpoint C |
 
