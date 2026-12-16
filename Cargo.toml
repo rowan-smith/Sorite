@@ -16,6 +16,7 @@ members = [
     "extensions/languages/cpp",
     "extensions/languages/java",
     "extensions/languages/javascript",
+    "extensions/languages/sql",
     "crates/ide-languages",
     "crates/ide-extensions",
     "crates/ide-ai",
@@ -51,6 +52,7 @@ default-members = [
     "extensions/languages/cpp",
     "extensions/languages/java",
     "extensions/languages/javascript",
+    "extensions/languages/sql",
     "crates/ide-languages",
     "crates/ide-extensions",
     "crates/ide-ai",
@@ -91,6 +93,7 @@ ide-lang-python = { path = "extensions/languages/python" }
 ide-lang-cpp = { path = "extensions/languages/cpp" }
 ide-lang-java = { path = "extensions/languages/java" }
 ide-lang-javascript = { path = "extensions/languages/javascript" }
+ide-lang-sql = { path = "extensions/languages/sql" }
 ide-text = { path = "crates/ide-text" }
 ide-process = { path = "crates/ide-process" }
 ide-credentials = { path = "crates/ide-credentials" }

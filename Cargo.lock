@@ -2229,6 +2229,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ide-lang-sql"
+version = "0.1.0"
+dependencies = [
+ "ide-artifacts",
+ "ide-contracts",
+ "roxmltree",
+ "serde_json",
+]
+
+[[package]]
 name = "ide-language-api"
 version = "0.1.0"
 dependencies = [
@@ -2252,6 +2262,7 @@ dependencies = [
  "ide-lang-javascript",
  "ide-lang-python",
  "ide-lang-rust",
+ "ide-lang-sql",
  "ide-language-api",
  "ide-process",
  "ide-text",

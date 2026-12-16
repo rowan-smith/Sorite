@@ -1050,3 +1050,49 @@ fn project_schema_associations_rank_below_the_users_and_follow_edits() {
         codes(ide, app).iter().any(|c| c == "schema")
     });
 }
+
+/// OpenAPI documents (language extensions and inspectors plan, B-1): the
+/// bundled selector checks a document against the OpenAPI Initiative's 3.0
+/// schema only when its own `openapi` field says 3.0.x.
+#[test]
+fn openapi_documents_are_checked_by_their_declared_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("ws");
+    fs::create_dir_all(root.join("v31")).unwrap();
+    let valid = "openapi: 3.0.3\ninfo:\n  title: Shop\n  version: '1.0'\npaths:\n  /orders/{id}:\n    get:\n      parameters:\n        - name: id\n          in: path\n          required: true\n          schema:\n            type: integer\n      responses:\n        '200':\n          description: The order\n";
+    fs::write(root.join("openapi.yaml"), valid).unwrap();
+    // Missing `info`, and an operation key OpenAPI does not define.
+    fs::write(
+        root.join("broken.openapi.yaml"),
+        "openapi: 3.0.0\npaths:\n  /orders:\n    fetch:\n      responses: {}\n",
+    )
+    .unwrap();
+    // 3.1 is not checked by the 3.0 rules (no false problems).
+    fs::write(
+        root.join("v31/openapi.json"),
+        r#"{"openapi": "3.1.0", "info": {"title": "Shop", "version": "1"}, "webhooks": {}}"#,
+    )
+    .unwrap();
+    let mut ide = new_ide(&dir.path().join("config"), "");
+    ide.open_workspace(&root).unwrap();
+    let ok = ide.open_file(&root.join("openapi.yaml")).unwrap();
+    let broken = ide.open_file(&root.join("broken.openapi.yaml")).unwrap();
+    let v31 = ide.open_file(&root.join("v31/openapi.json")).unwrap();
+    settle(&mut ide);
+    assert!(codes(&ide, ok).is_empty(), "{:?}", problems(&ide, ok));
+    let status = ide.schema_status(ok).unwrap();
+    assert_eq!(status.name, "OpenAPI document");
+    let broken_problems = problems(&ide, broken);
+    assert!(
+        broken_problems.len() >= 2
+            && broken_problems
+                .iter()
+                .all(|(_, c)| c.as_deref() == Some("schema")),
+        "{broken_problems:?}"
+    );
+    assert!(
+        broken_problems.iter().any(|(m, _)| m.contains("info")),
+        "{broken_problems:?}"
+    );
+    assert!(codes(&ide, v31).is_empty(), "{:?}", problems(&ide, v31));
+}

@@ -147,6 +147,19 @@ pub static BUNDLED: &[Bundled] = &[
         urls: ["https://sorite.dev/schemas/settings.json"],
         files: [],
         source: "Sorite", license: "Sorite's licence", sha256: ""),
+    // OpenAPI: the upstream 3.0 schema is reached only through Sorite's
+    // selector, which checks a document against it only when its own
+    // `openapi` field says 3.0.x, so 3.1 documents are never flagged by the
+    // 3.0 rules (3.1's schema needs `$dynamicRef`, not supported yet).
+    schema!("openapi-3.0", "OpenAPI 3.0", "openapi-3.0.json",
+        urls: ["https://spec.openapis.org/oas/3.0/schema/2024-10-18"],
+        files: [],
+        source: "https://spec.openapis.org/oas/3.0/schema/2024-10-18", license: "Apache-2.0 (OpenAPI Initiative, OAI/OpenAPI-Specification)",
+        sha256: "2385f5bbb8c37878daae73baeabe7f34b2f022a4a8c049329ee61f71796f039c"),
+    schema!("openapi", "OpenAPI document", "sorite-openapi.json",
+        urls: ["https://sorite.dev/schemas/openapi.json"],
+        files: ["openapi.json", "openapi.yaml", "openapi.yml", "*.openapi.json", "*.openapi.yaml", "*.openapi.yml"],
+        source: "Sorite", license: "Sorite's licence", sha256: ""),
     schema!("sorite-extension", "Sorite extension manifest", "sorite-extension.json",
         urls: ["https://sorite.dev/schemas/extension.json"],
         files: ["extension.toml"],
