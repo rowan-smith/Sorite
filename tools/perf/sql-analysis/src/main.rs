@@ -140,8 +140,11 @@ fn run(mode: &str, dialect: &str, text: &str) -> String {
             let limits = AnalysisLimits::DEFAULT;
             let req = AnalysisRequest { language: &lang, revision: 1, text, settings: &settings, state: None, budget: &budget, limits: &limits };
             match ide_lang_sql::analysis::SqlAnalyser.format(&req, None, FormatOptions { tab_size: 4, insert_spaces: true }) {
-                Ok(e) => format!("edits={} replaced_bytes={}", e.len(), e.iter().map(|e| e.range.len()).sum::<usize>()),
-                Err(e) => format!("refused: {e}"),
+                Ok(FormatOutcome::Complete { edits: e }) => format!("complete edits={} replaced_bytes={}", e.len(), e.iter().map(|e| e.range.len()).sum::<usize>()),
+                Ok(FormatOutcome::Partial { edits: e, skipped }) => format!("partial edits={} replaced_bytes={} skipped={}", e.len(), e.iter().map(|e| e.range.len()).sum::<usize>(), skipped.total),
+                Ok(FormatOutcome::Unchanged) => "unchanged".to_owned(),
+                Ok(FormatOutcome::Refused { reason, skipped }) => format!("refused: {reason} skipped={}", skipped.total),
+                Err(e) => format!("error: {e}"),
             }
         }
         #[cfg(all(feature = "fmt", feature = "lexer"))]

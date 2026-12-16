@@ -46,7 +46,12 @@ use crate::task::{TaskAction, TaskPlan};
 /// `perf script` captures ([`crate::profiling::CaptureFormat::PerfScript`]);
 /// 3.11 added [`crate::task::OutputParser::merged_output`]; 3.12 added
 /// in-process analysers ([`ProviderRole::Analysis`],
-/// [`LanguageProvider::analyser`], [`crate::analysis`], ADR 0095).
+/// [`LanguageProvider::analyser`], [`crate::analysis`], ADR 0095); 3.13
+/// made analyser formatting return [`crate::analysis::FormatOutcome`]
+/// (complete, partial, unchanged or refused, with bounded skipped
+/// regions). Only compiled-in bundled providers implement the analysis
+/// role, so the changed signature has no implementer outside this
+/// repository.
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -55,7 +60,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 12);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 13);
 
 /// Stable, qualified provider name: `publisher.extension/local-name`, e.g.
 /// `sorite.rust/project`.
