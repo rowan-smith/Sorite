@@ -51,6 +51,7 @@ pub mod targets;
 pub mod testing;
 pub mod theme;
 pub mod tickets;
+mod tool_runs;
 pub mod trust;
 pub mod workspace;
 mod workspace_fs;

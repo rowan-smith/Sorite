@@ -319,7 +319,7 @@ fn read_capture_bytes(path: &Path) -> Result<Vec<u8>, String> {
 /// Run the provider's conversion on `capture`: supervised, in the
 /// capture's folder, with output bounded like a capture.
 fn convert(c: &Conversion, capture: &Path) -> Result<Vec<u8>, String> {
-    use crate::dependencies::{ToolError, ToolRun, run_tool};
+    use crate::tool_runs::{ToolError, ToolRun, run_tool};
     let capture = capture.to_string_lossy();
     let mut invocation = c.invocation.clone();
     for arg in &mut invocation.args {

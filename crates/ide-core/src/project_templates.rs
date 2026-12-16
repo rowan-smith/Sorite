@@ -298,7 +298,7 @@ impl Ide {
         free(&destination)?;
         let environment = self.task_environment(None);
         let path_var = std::env::join_paths(&environment.path).ok();
-        let program = crate::tasks::on_service_path(&plan.program, path_var.as_deref())
+        let program = crate::tool_runs::on_service_path(&plan.program, path_var.as_deref())
             .ok_or_else(|| format!("`{}` was not found on the PATH", plan.program))?;
         let working_folder = parent.join(format!(".{name}.sorite-new-{}", std::process::id()));
         Ok(GeneratorPreview {
@@ -492,7 +492,7 @@ impl Job {
             env: p.env.iter().cloned().collect(),
         };
         let parent = p.destination.parent().unwrap_or(Path::new("/"));
-        let run = crate::dependencies::ToolRun {
+        let run = crate::tool_runs::ToolRun {
             invocation: &invocation,
             root: parent,
             cwd_base: &p.working_folder,
@@ -510,18 +510,18 @@ impl Job {
             state: GeneratorState::Failed(reason),
             output: String::new(),
         };
-        let report = match crate::dependencies::run_tool(&run) {
+        let report = match crate::tool_runs::run_tool(&run) {
             Ok(report) => report,
-            Err(crate::dependencies::ToolError::Cancelled) => {
+            Err(crate::tool_runs::ToolError::Cancelled) => {
                 return Finished {
                     state: GeneratorState::Cancelled,
                     output: String::new(),
                 };
             }
             Err(
-                crate::dependencies::ToolError::Refused(e)
-                | crate::dependencies::ToolError::Missing(e)
-                | crate::dependencies::ToolError::Failed(e),
+                crate::tool_runs::ToolError::Refused(e)
+                | crate::tool_runs::ToolError::Missing(e)
+                | crate::tool_runs::ToolError::Failed(e),
             ) => return failed(e),
         };
         let output = {

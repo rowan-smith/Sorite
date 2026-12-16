@@ -34,8 +34,8 @@ use ide_languages::dependencies::{DependencyGraph, DependencySource, Facts, File
 use ide_languages::packages::{PackageAnswer, PackageOutput, PackagePlan, PackageRequest, Preview};
 use ide_languages::provider::{CancelToken, LanguageProvider, ProjectDescriptor};
 
-use crate::dependencies::{ToolError, ToolRun, run_tool};
 use crate::session::Ide;
+use crate::tool_runs::{ToolError, ToolRun, run_tool};
 use crate::transaction::{ChangeTarget, EditProposal, FileChange, ProposalSource, TextChange};
 
 /// How long one command of an operation may run.

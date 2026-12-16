@@ -33,6 +33,7 @@ use ide_process::{ErrorMode, ExitReason, Input, OutputMode, Owner, ProcessSpec, 
 use super::{Ide, IdeEvent, Notice, ProjectsState};
 use crate::subsystem::{Cx, Subsystem};
 use crate::text::Utf16Position;
+use crate::tool_runs::on_service_path;
 use crate::trust::Permission;
 
 /// Bounds of task execution. Tests inject small values.
@@ -2357,14 +2358,4 @@ mod masking_tests {
         assert_eq!(used, 10);
         assert_eq!(secret_overlap(&secrets), 5);
     }
-}
-
-/// `program` on `path`, the PATH the toolchain service built for a task or
-/// a provider's command ([`crate::Ide::task_environment`]). Every lookup of a
-/// provider-named command goes through here.
-pub(crate) fn on_service_path(
-    program: &str,
-    path: Option<&std::ffi::OsStr>,
-) -> Option<std::path::PathBuf> {
-    ide_toolchains::find_on_path(program, path)
 }

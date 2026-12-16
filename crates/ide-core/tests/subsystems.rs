@@ -2,7 +2,8 @@
 //! a bounded pool, starts nothing before first use, is cancelled at
 //! shutdown, and a result that finishes after the workspace changed is
 //! dropped. Structure rules: `Ide` gains no field outside an allow-list,
-//! and a subsystem module never imports another subsystem module.
+//! and a subsystem module never imports another subsystem module (every
+//! subsystem is checked; shared vocabulary only as listed with a reason).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -248,12 +249,33 @@ fn ide_gains_no_field_outside_the_allow_list() {
     assert!(gone.is_empty(), "remove {gone:?} from the allow-list");
 }
 
-/// Subsystem modules and the module names that belong to each.
+/// Every subsystem (a type with `impl Subsystem`, ADR 0054) and the source
+/// files that belong to it. [`every_subsystem_is_checked`] fails when a new
+/// `impl Subsystem` lives in a file missing here, so no subsystem escapes the
+/// isolation check.
 const SUBSYSTEMS: &[(&str, &[&str])] = &[
+    ("analysis", &["analysis.rs", "analysis/embedded.rs"]),
+    ("appearance", &["appearance.rs"]),
+    ("artifacts", &["artifacts.rs", "artifact_listings.rs"]),
+    ("breakpoints", &["breakpoints.rs"]),
+    ("capabilities", &["capabilities.rs"]),
+    ("coverage", &["coverage.rs"]),
+    ("credentials", &["credentials.rs"]),
+    ("decorations", &["decorations.rs"]),
+    ("dependencies", &["dependencies.rs"]),
+    ("documentation", &["documentation.rs"]),
+    ("hosting", &["hosting.rs"]),
+    ("http", &["http_client.rs"]),
+    ("output", &["output.rs"]),
+    ("profiling", &["profiling.rs"]),
+    ("project_templates", &["project_templates.rs"]),
+    ("proposals", &["proposals.rs"]),
+    ("recent_projects", &["recent_projects.rs"]),
+    ("resource_monitor", &["resource_monitor.rs"]),
+    ("run_configs", &["run_configs.rs"]),
     ("tasks", &["tasks.rs"]),
     ("terminals", &["terminals.rs"]),
-    ("artifacts", &["artifacts.rs", "artifact_listings.rs"]),
-    ("analysis", &["analysis.rs"]),
+    ("test_explorer", &["test_explorer.rs"]),
     (
         "vcs",
         &[
@@ -266,27 +288,247 @@ const SUBSYSTEMS: &[(&str, &[&str])] = &[
     ),
 ];
 
-/// Subsystems do not call each other: cooperation goes through the
-/// composition root (a value, an invalidation or a proposal).
-#[test]
-fn no_subsystem_imports_another() {
-    for (name, files) in SUBSYSTEMS {
-        for file in *files {
-            let text = source(file);
-            for (other, _) in SUBSYSTEMS.iter().filter(|(o, _)| o != name) {
-                for pattern in [
-                    format!("crate::session::{other}::"),
-                    format!("super::{other}::"),
-                    format!("crate::{other}::"),
-                    format!("self.{other}."),
-                    format!("use super::{other}"),
-                ] {
-                    assert!(
-                        !text.contains(&pattern),
-                        "{file} (subsystem {name}) reaches subsystem {other} through `{pattern}`"
-                    );
+/// Items one subsystem may name from another, each with its reason
+/// (independent review RC-4). These are shared vocabulary: identifiers,
+/// states and request values that the composition root hands from one
+/// subsystem to the other. None of them reaches the other subsystem's state.
+/// Moving them to a neutral module is in P4-040's findings register
+/// (`next-impl/phase-4/040`); a new entry needs a reason of the same kind.
+const ALLOWED: &[(&str, &str, &[&str], &str)] = &[
+    (
+        "coverage",
+        "tasks",
+        &["RunId", "RunState"],
+        "a coverage run is keyed by the task run the root started and reads its finished state",
+    ),
+    (
+        "coverage",
+        "test_explorer",
+        &["TestRunId", "TestRunKind"],
+        "coverage results name the test run the root handed over",
+    ),
+    (
+        "dependencies",
+        "artifacts",
+        &["ArtifactId"],
+        "a dependency node can point at an artifact by its id",
+    ),
+    (
+        "profiling",
+        "tasks",
+        &[
+            "EnvOverride",
+            "RunId",
+            "RunState",
+            "TaskCommand",
+            "TaskConfig",
+            "TaskId",
+        ],
+        "a profile run is a task request value the root submits, then keyed by its run id",
+    ),
+    (
+        "resource_monitor",
+        "tasks",
+        &["RunId"],
+        "attribution names the task run that owns a process",
+    ),
+    (
+        "resource_monitor",
+        "terminals",
+        &["TerminalId"],
+        "attribution names the terminal that owns a process",
+    ),
+    (
+        "test_explorer",
+        "tasks",
+        &["FinishedTests", "RunId", "RunState"],
+        "a test run is a task run the root started; its results come back as values",
+    ),
+];
+
+/// `text` without comment lines and without `impl Ide` blocks: those
+/// blocks are the composition root, which may use every subsystem.
+fn subsystem_code(text: &str) -> String {
+    let mut text: String = text
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    for head in ["\nimpl Ide {", "\nimpl crate::Ide {"] {
+        while let Some(start) = text.find(head) {
+            let open = start + head.len() - 1;
+            let mut depth = 0usize;
+            let mut end = open;
+            for (i, c) in text[open..].char_indices() {
+                match c {
+                    '{' => depth += 1,
+                    '}' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            end = open + i + 1;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            text.replace_range(start..end, "");
+        }
+    }
+    text
+}
+
+fn ident(s: &str) -> &str {
+    let end = s
+        .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .unwrap_or(s.len());
+    &s[..end]
+}
+
+/// Each `crate::module::item` and `super::module::item` path in `text`,
+/// with `{a, b}` groups expanded one level: `(module, item)`.
+fn module_paths(text: &str) -> Vec<(String, String)> {
+    fn group(s: &str) -> Vec<&str> {
+        let mut items = Vec::new();
+        let (mut depth, mut from) = (0usize, 0usize);
+        for (i, c) in s.char_indices() {
+            match c {
+                '{' => depth += 1,
+                '}' if depth == 0 => {
+                    items.push(&s[from..i]);
+                    return items;
+                }
+                '}' => depth -= 1,
+                ',' if depth == 0 => {
+                    items.push(&s[from..i]);
+                    from = i + 1;
+                }
+                _ => {}
+            }
+        }
+        items
+    }
+    let mut out = Vec::new();
+    for root in ["crate::", "super::"] {
+        for (at, _) in text.match_indices(root) {
+            let rest = &text[at + root.len()..];
+            let entries: Vec<&str> = match rest.strip_prefix('{') {
+                Some(inner) => group(inner).into_iter().map(str::trim).collect(),
+                None => vec![rest],
+            };
+            for entry in entries {
+                let module = ident(entry);
+                let after = &entry[module.len()..];
+                let items: Vec<String> = match after.strip_prefix("::") {
+                    Some(tail) => match tail.strip_prefix('{') {
+                        Some(inner) => group(inner)
+                            .into_iter()
+                            .map(|i| ident(i.trim()).to_owned())
+                            .collect(),
+                        None => vec![ident(tail).to_owned()],
+                    },
+                    None => vec!["(the module itself)".to_owned()],
+                };
+                for item in items {
+                    out.push((module.to_owned(), item));
                 }
             }
         }
     }
+    out
+}
+
+fn subsystem_of(module: &str) -> Option<&'static str> {
+    SUBSYSTEMS.iter().find_map(|(name, files)| {
+        files
+            .iter()
+            .any(|f| f.trim_end_matches(".rs") == module)
+            .then_some(*name)
+    })
+}
+
+/// Subsystems do not call each other: cooperation goes through the
+/// composition root (a value, an invalidation or a proposal). Shared
+/// vocabulary is allowed only as listed in [`ALLOWED`], and an allowance that
+/// is no longer used must be removed.
+#[test]
+fn no_subsystem_imports_another() {
+    let mut found = Vec::new();
+    for (name, files) in SUBSYSTEMS {
+        for file in *files {
+            for (module, item) in module_paths(&subsystem_code(&source(file))) {
+                let Some(other) = subsystem_of(&module) else {
+                    continue;
+                };
+                if other == *name {
+                    continue;
+                }
+                let allowed = ALLOWED.iter().any(|(from, to, items, _)| {
+                    from == name && *to == other && items.contains(&item.as_str())
+                });
+                assert!(
+                    allowed,
+                    "{file} (subsystem {name}) reaches subsystem {other} through `{module}::{item}`. \
+                     Pass a value through the composition root, move a shared type to a neutral \
+                     module, or list it in ALLOWED with a reason (ADR 0054)"
+                );
+                found.push((*name, other, item));
+            }
+        }
+    }
+    for (from, to, items, reason) in ALLOWED {
+        assert!(!reason.is_empty());
+        for item in *items {
+            assert!(
+                found
+                    .iter()
+                    .any(|(f, t, i)| f == from && t == to && i == item),
+                "ALLOWED lists {from} -> {to}::{item}, which is no longer used: remove it"
+            );
+        }
+    }
+}
+
+/// Every type that implements `Subsystem` lives in a file listed in
+/// [`SUBSYSTEMS`], so a new subsystem cannot skip the isolation check.
+#[test]
+fn every_subsystem_is_checked() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut stack = vec![src.clone()];
+    let mut unlisted = Vec::new();
+    while let Some(dir) = stack.pop() {
+        for entry in fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            if path.extension().is_none_or(|e| e != "rs") {
+                continue;
+            }
+            let text = fs::read_to_string(&path).unwrap();
+            let implements = text.lines().any(|l| {
+                let l = l.trim_start();
+                l.starts_with("impl Subsystem for ")
+                    || l.starts_with("impl crate::subsystem::Subsystem for ")
+            });
+            let relative = path
+                .strip_prefix(&src)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            if implements
+                && !SUBSYSTEMS
+                    .iter()
+                    .any(|(_, files)| files.contains(&relative.as_str()))
+            {
+                unlisted.push(relative);
+            }
+        }
+    }
+    assert!(
+        unlisted.is_empty(),
+        "{unlisted:?} implement Subsystem but are not in SUBSYSTEMS: add them so the isolation \
+         check covers them (ADR 0054)"
+    );
 }
