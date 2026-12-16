@@ -53,6 +53,8 @@ use sorite_session_host::workbench::{WireLayout, WorkbenchInfo};
 /// Command-line options.
 #[derive(Debug, Default, Clone)]
 pub struct Args {
+    /// `--version`: print the build identity and exit (038).
+    pub version: bool,
     pub path: Option<PathBuf>,
     pub config: Option<PathBuf>,
     pub perf_startup: bool,
@@ -114,10 +116,12 @@ impl Default for EngineReport {
 pub const USAGE: &str = "\
 Usage: sorite-web [OPTIONS] [FOLDER]
 
-Phase 2.5 feasibility candidate (Tauri + React + CodeMirror).
+Sorite WebView workbench (Tauri 2 + Wry).
 
 Options:
-  --config <DIR>            Configuration directory (default: as the egui app)
+  --config <DIR>            Configuration directory (default: SORITE_CONFIG_DIR, else the
+                            platform's config folder + sorite, shared with the native app)
+  -V, --version             Print the version, channel and commit, then exit
   --perf-startup            Print startup timing as JSON once the editor is painted, then exit
   --perf-idle-memory <SECS> Print process-tree memory after SECS seconds, then exit
   --perf-typing <N>         Type N characters into the opened FILE, print timings, exit (no save)
@@ -182,12 +186,27 @@ pub fn parse_args(args: impl Iterator<Item = String>) -> Result<Args, String> {
                     return Err("--diag switch too long".into());
                 }
             }
+            "-V" | "--version" => out.version = true,
             "-h" | "--help" => return Err(USAGE.into()),
             s if s.starts_with('-') => return Err(format!("unknown option {s}\n\n{USAGE}")),
             s => out.path = Some(s.into()),
         }
     }
     Ok(out)
+}
+
+/// What `--version` prints: `Sorite 0.1.0 · Development build · <commit>
+/// (WebView workbench, <os> <arch>, unsigned)`.
+pub fn version_line() -> String {
+    let info = ide_core::startup::build_info();
+    format!(
+        "{} {} (WebView workbench, {} {}, {})",
+        info.product,
+        info.summary(),
+        info.os,
+        info.arch,
+        if info.signed { "signed" } else { "unsigned" }
+    )
 }
 
 /// Managed state shared by the handlers.
@@ -3772,6 +3791,19 @@ mod args_tests {
                 .chain(args.iter().copied())
                 .map(String::from),
         )
+    }
+
+    #[test]
+    fn version_is_printed_without_starting_anything() {
+        assert!(parse(&["--version"]).unwrap().version);
+        assert!(parse(&["-V"]).unwrap().version);
+        let line = version_line();
+        assert!(line.starts_with("Sorite "), "{line}");
+        assert!(
+            line.contains(ide_core::startup::build_info().version),
+            "{line}"
+        );
+        assert!(line.ends_with("unsigned)"), "{line}");
     }
 
     #[test]

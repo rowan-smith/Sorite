@@ -998,6 +998,12 @@ jobs:
         env:
           SORITE_COMMIT: ${{ github.sha }}
         run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Version check (no window, no session)
+        if: matrix.target != 'x86_64-apple-darwin'
+        run: |
+          line="$("$BIN" --version)"
+          echo "$line"
+          case "$line" in "Sorite "*"${GITHUB_SHA:0:9}"*unsigned\)) ;; *) echo "unexpected --version output"; exit 1 ;; esac
       - name: Smoke test (bridge self-test in the real WebView)
         id: smoke
         env:
