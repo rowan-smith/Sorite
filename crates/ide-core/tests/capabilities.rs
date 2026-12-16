@@ -86,6 +86,17 @@ fn wait(ide: &mut Ide, ticket: CallTicket) -> Result<ToolOutput, ide_core::ai::t
 
 static RELEASE: AtomicBool = AtomicBool::new(false);
 static CANCELLED: AtomicBool = AtomicBool::new(false);
+/// Tests that drive RELEASE and CANCELLED run one at a time: test threads
+/// share them, and one test resetting RELEASE while another waits for its
+/// late results left that one waiting until it timed out (macOS CI
+/// 49769656209).
+static SLOW_TOOLS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn slow_tools() -> std::sync::MutexGuard<'static, ()> {
+    SLOW_TOOLS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 fn start_slow(
     s: &mut ToolSession<'_>,
@@ -378,6 +389,7 @@ fn queries_answer_through_the_registry() {
 /// the person is not.
 #[test]
 fn a_flood_from_a_background_caller_is_limited_and_the_person_is_not() {
+    let _serial = slow_tools();
     let mut f = fixture(true, true);
     f.ide.set_capability_caller_limits(CallerLimits {
         max_in_flight: 4,
@@ -442,6 +454,7 @@ fn a_flood_from_a_background_caller_is_limited_and_the_person_is_not() {
 /// I-9: a result computed for an older revision is dropped as stale.
 #[test]
 fn a_late_result_for_an_older_revision_is_stale() {
+    let _serial = slow_tools();
     let mut f = fixture(true, true);
     f.ide
         .register_capability(synthetic(
@@ -471,6 +484,7 @@ fn a_late_result_for_an_older_revision_is_stale() {
 
 #[test]
 fn cancelling_or_passing_the_deadline_ends_a_call_mid_way() {
+    let _serial = slow_tools();
     let mut f = fixture(true, true);
     f.ide
         .register_capability(synthetic(

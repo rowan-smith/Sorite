@@ -37,7 +37,7 @@ Phase 3 038 asks for Sorite branding, a splash, first launch, development packag
 |---|---|
 | First version number | `0.1.0-alpha.1` (workspace is `0.1.0` today) |
 | Channels | `dev` (CI artifacts) now; `preview` for owner-approved preview archives |
-| Native binary name | `sorite` instead of `axiom` (native frontend thread, with a release note) |
+| Native binary name | Owner, 2026-12-16: keep the internal `axiom` executable during NF-027 (archives already ship it as `sorite-native`); branding clean-up before the first public release (backlog P2-6, phase-5-final 001 amendment) |
 | Installers, signing, notarisation, publishing, tags | Not done; each needs an explicit owner decision (ADR 0029) |
 | Bundling third-party tools | None bundled; any tool needs per-tool owner approval |
 | Update notifications, crash reporting | P2: explicit opt-in only, no telemetry or auto-update by default |
