@@ -1,0 +1,216 @@
+---
+title: Independent acceptance review of Phase 3, 3A, Unified UI and the native frontend
+sidebar_label: Independent acceptance review
+---
+
+# Independent acceptance review: Phase 3, Phase 3A, Unified UI and the native frontend
+
+:::danger[Recommendation: do not grant final acceptance yet]
+
+No critical defect was found in product code. But two things block a final acceptance decision. First, the Phase 3 039 mixed-workspace acceptance test has **never passed in CI**. Second, **no single revision** carries both the Phase 3 and the native frontend work with green extended CI. Mandatory physical verification is also still open. Phase 3A and the Unified UI queue can stay accepted as already decided by the owner, with the corrections below. 039, NF-027, NF-028 and NF-029 stay open.
+
+:::
+
+This review was asked for by the owner on 2026-12-16 (decision 3 on the 039 report, then the full brief). It was done in a separate thread from the implementation queues. The workers' acceptance pages were treated as claims to check, not as conclusions. The review changed no product code. It merged, tagged and published nothing, and it switched no frontend.
+
+## Scope and method
+
+| Item | Value |
+|---|---|
+| Phase 3 and 3A revision | `claude/project-thread-yyz7ay` at `aba9bf18` |
+| Native frontend and Unified UI revision | `claude/project-thread-i1tcbp` at `d02663d6` |
+| Requirements read | [Phase 3](./phase-3.md), [Phase 3A](./phase-3a.md), the [native frontend migration](https://github.com/rowan-smith/Sorite/blob/claude/project-thread-i1tcbp/docs/docs/roadmap/native-frontend-migration.md), [Unified UI](https://github.com/rowan-smith/Sorite/blob/claude/project-thread-i1tcbp/docs/docs/roadmap/unified-ui.md), the accepted ADRs they cite |
+| Claims checked | [Phase 3 acceptance trace](./phase-3-acceptance.md), [native frontend acceptance trace](https://github.com/rowan-smith/Sorite/blob/claude/project-thread-i1tcbp/docs/docs/roadmap/native-frontend-acceptance.md), the four validation ledgers, the [language matrix](./language-compatibility.md) data files |
+| CI evidence read | Runs 49798933166 (failed), 49787961323 (green 039 extended), 49784076516 (green native extended): job lists and the logs of the jobs named below |
+| Re-run here | The 039 mixed-workspace test (see [below](#mixed-local)); sampled core suites (see [re-runs](#reruns)). Linux x86_64 cloud container, 4 vCPU, no .NET SDK, no clangd, no rust-analyzer component |
+
+**Limits of this review.** It sampled code and evidence. It did not re-execute every package's suites. Where a row below says "ledger evidence, not re-run", the review read the evidence and found nothing against it, but did not reproduce it. No result here comes from a physical machine.
+
+## Findings register {#findings}
+
+Classes, as the owner asked: **Critical blocker** (an acceptance decision cannot be made correctly until fixed), **Required correction**, **Missing verification**, **Approved deferral** (checked that it is recorded), **Advisory**.
+
+### Critical blockers
+
+| Id | Finding | Evidence | Required action |
+|---|---|---|---|
+| CB-1 | **The 039 mixed-workspace acceptance test has never passed in CI.** It was added in `3eaca9a6`, after the green run 49787961323 on `2bbe6e47`; that commit's workflow has no `acceptance_real` step. Its only CI run, 49798933166 on `acbbc662`, failed at `acceptance_real.rs:738`: `fatal: empty ident name ... not allowed`. The acceptance trace says the test "runs in CI", which is true only of the workflow file. | `git show 2bbe6e47:.github/workflows/ci.yml` has no `acceptance_real`; job 153425848649 log | Fix the fixture (RC-1), require the tools (RC-2), and get a green run on the reconciled revision (CB-2) |
+| CB-2 | **No integrated acceptance revision.** `yyz7ay` and `i1tcbp` are 21 and 359 commits apart (merge base `0ccb8453`). The green Phase 3 run is on `2bbe6e47` and the green native run on `e7c48bb7`. Neither has the other's latest work. The native archive built from `yyz7ay` predates the native 038 work and prints the old `axiom 0.1.0` line. `yyz7ay` also carries owner-approved Phase 4 P4-023 work (ADR 0095/0096 slices) on top of the 039 checkpoint, so its head is not a Phase 3-only revision. | `git rev-list --left-right --count`; acceptance trace, [development archives](./phase-3-acceptance.md#archives) | Name one reconciled revision with both queues' work. Run extended CI with dev builds on it. Re-point the 039 and NF-029 traces to it. Say which post-039 commits it includes. |
+
+### Required corrections
+
+| Id | Finding | Evidence | Required action |
+|---|---|---|---|
+| RC-1 | **Fixture defect confirmed: Git identity.** The test's own `git()` helper passes `-c user.name=t -c user.email=...`. The commit made through the IDE (`git.commit` on the nested repository) gets no identity, so it uses the machine's. On the runner the name is empty, so git refuses. Production Git code sets no identity (`grep` for `user.name`/`GIT_AUTHOR` in `extensions/version-control/git` and `ide-vcs` finds nothing), which is correct. Locally the test passes because the account has a name. | CI log above; local run with `GIT_CONFIG_GLOBAL=/dev/null` passed (account name `root`) | Write a synthetic identity into each fixture repository's own config (`git config user.name/user.email` in `mono`, `native` and the worktree) before the IDE commits. Leave the assertions and production identity handling unchanged, as the owner asked. |
+| RC-2 | **Real-tool suites can pass with legs silently skipped.** CI runs `acceptance_real` without `ACCEPTANCE_REAL_REQUIRED=1`. Locally it reported `ok` with the .NET leg and the rust-analyzer leg skipped. The skip summary is printed only when the test succeeds, so a failing run loses the record of what ran. `tests_real` (026) skips .NET, pytest, Maven, Node and CMake with an `eprintln!` and has no required switch at all. | `ci.yml` step "One mixed multi-root workspace end to end"; `tests_real.rs:381-1017`; [local run](#mixed-local) | Set `ACCEPTANCE_REAL_REQUIRED=1` in CI. Add a required switch to `tests_real` and set it. Print the summary on failure too (for example from a drop guard). |
+| RC-3 | **Overstated evidence in the traces.** (a) 019 says "Real sessions in six ecosystems". Java only checks that java-debug 0.53.1 is refused. Its claim that Java "debugs fully with a newer plugin" was never exercised: Maven Central's newest release is still 0.53.1 (November 2024). (b) The mixed test is described as running in CI (CB-1). (c) The test comment says four repositories; the trace and the local run say five. (d) The native trace says every control is named, with "AT-SPI, UIA and AX tree checks in CI". The platform-tree script checks only the editor's text node. "Every control named" is an in-process AccessKit assertion (`assert_every_control_named`). (e) The secrets row says the OS store is "Verified on CI runners". `system_store` is required on Windows and macOS, but on Linux it reports "environment unavailable": the Secret Service path has never run. | `java_real.rs:769-806`; `maven-metadata.xml` (latest 0.53.1); `a11y_tree_check.py` docstring; `system_store.rs:13-37` | Correct the wording in the 039 trace, the 019 ledger row, the language matrix's Java debugging cell and the native trace. Record each item under [missing verification](#missing). |
+| RC-4 | **Subsystem isolation (ADR 0054) is enforced for 5 of 23 subsystems.** `no_subsystem_imports_another` lists tasks, terminals, artifacts, analysis and vcs. The 18 subsystems added since PF-006 are not checked, and several name each other's modules: hosting uses `crate::vcs::ops` and `crate::credentials`, `test_explorer` uses `crate::tasks` and `crate::debug`, coverage uses `test_explorer`, profiling uses dependencies, and credentials and `run_configs` use each other. Some of this may be shared types rather than reaching another subsystem's state. That has not been decided anywhere. | `crates/ide-core/tests/subsystems.rs:252-290`; `ide-fields.txt` grew from 75 (PF-016) to 92 entries | Add every subsystem to the check. Where a type is shared on purpose, move it to a neutral module or list the allowance with a reason. Put the result in P4-040's scope. |
+
+### Missing verification {#missing}
+
+All of these are mandatory under the Phase 3 039 text, the native migration specification or an owner decision, unless the owner disposes of them.
+
+| Id | What is not verified | State | Proposed route |
+|---|---|---|---|
+| MV-1 | **Six ecosystems in one workspace** (see [reconciliation](#six)). In the mixed test, JS/TS is discovered only: no tests, no language service. C#, Java and C++ language services are not started. Gradle is absent. Debugging, prediction, artifacts, dependencies, package operations, profiling, coverage and AI are not exercised in that workspace. | Covered per ecosystem by separate real suites on Linux CI | Either extend the mixed test with the missing legs, or have the owner accept the separate suites explicitly as the 039 evidence for those cells |
+| MV-2 | **Java debugging and stepped Java prediction.** There has been no real Java debug session in Phase 3. The refusal of 0.53.1 is correct under the 019 amendment, and no upstream release has the token handshake yet. | P4-026 lists confirming a newer release | Owner decision: record this as an explicit deferral of the 039 cell. Upstream may not move, so also name a fallback, for example a pinned source build with loopback binding, or a host-side guard |
+| MV-3 | **Real tools on macOS and Windows.** Every real-tool suite runs on Linux only. macOS and Windows run fixture suites. | Recorded in the trace | Owner-run kit or added CI legs |
+| MV-4 | **Physical machines and assistive technology.** Owner-run kit: 28 checks, none run. PV-1 to PV-15 and UV-1 to UV-6 are open. Also open: the Windows console P0 fix on a physical machine, keychain, DPAPI and Secret Service unlock flows, a real Wayland session, and hardware performance (PV-2, PV-7). | Open, correctly labelled as pending | Owner-run kit, as decided on 2026-12-16 |
+| MV-5 | **`x86_64-apple-darwin` builds have never run.** They are built on an arm64 runner and the version check is skipped there. | Recorded in the archives table | Run on an Intel Mac or under Rosetta in CI |
+| MV-6 | **Independent binary reproducibility.** Only archive reproducibility is verified. | Recorded | Two independent builds of the reconciled revision, compared |
+| MV-7 | **039 advisory metrics not measured.** Not measured: cold start with the page cache dropped, six-language activation, watcher, search and Git costs, cache cleanup, and profiler and monitor overhead beyond 030. The native workbench has no 2.5H-comparable baseline. | Listed as not measured | P4H-001/004/007/012, as the owner decided for attribution |
+| MV-8 | **Native UI with the real tools of Java, JS/TS and C/C++.** `acceptance_tests.rs` drives Rust, .NET, Python and a mixed Rust/Python/.NET workspace through the native app. The other three ecosystems reach the native UI through fixtures only. | Not listed in the native trace | Add native acceptance legs, or record it as a known gap for NF-029 |
+| MV-9 | **Linux Secret Service backend.** It has never run (RC-3e). | Not listed | A CI leg with `gnome-keyring` under `dbus-run-session`, or the kit |
+
+### Approved deferrals (checked as recorded)
+
+Each was found in a ledger or ADR with the owner's decision. None was found waived without a decision.
+
+| Deferral | Recorded in |
+|---|---|
+| Linux perf on the development VM accepted as functional verification only; hardware counters and physical performance not waived | Owner decision 2026-12-16 (039 report, decision 1); to record in the ledger |
+| P2-8 macOS IPC fuzz timeout moved to P4H-014, status unresolved, timeout and assertions unchanged | Same decision, item 2 |
+| Startup, resident-memory and binary-size attribution to P4H-001, P4H-004, P4H-007, P4H-012 | Same decision, Performance |
+| Hot reload; Java and Node attach; browser debugging to P4-026 | [019 decisions](./phase-3-validation.md), ADR 0066 |
+| Allocation, GC, threads and native memory profiling to P4-025; minimap and custom toolbar to P4-023 | [037 deferrals](./phase-3-validation.md#037-deferrals) |
+| OAuth, review submission and the D3 and D4 hosted Git follow-ups to Phase 4 | ADR 0094 |
+| Production AI adapters need an approved out-of-process host | ADRs 0092 and 0093 |
+| Extension web panels refused on Windows and macOS until containment passes hostile tests (PV-13 open) | ADR 0084 owner decision |
+| No fixed tab limit; per-tab lifecycle to P4H-007 | Native trace, owner decision 2026-12-16 |
+| S-4 and S-5 accepted residual risks | NF-026 |
+| Remaining subsystem migrations and per-document invalidation reporters to P4-040 | Phase 3A R-02, R-13 |
+| Recoverable deletion and full rollback before destructive extension proposals | Stage B decision 3; backlog |
+| Installers, signing, notarisation and update notifications to Phase 4H; branding cleanup P2-6 | ADR 0097, 038 decision |
+| WebView stays the production default until a separate approval | ADR 0029 amendments, ADR 0044 |
+
+### Advisory improvements
+
+| Id | Note |
+|---|---|
+| AD-1 | **Performance measurement validity.** The 2.5H against 039 comparison has 3 to 5 runs per workload. The builds ran one after the other, not interleaved, on one VM, and the baseline's first empty-folder run was cold (7,051 ms; the median absorbs it). Even so, the regression direction holds: per-run ranges do not overlap for 4 of the 5 startup workloads. Use at least 10 interleaved runs on hardware for P4H. Both builds miss the 2.5H objectives (idle PSS under 150 MiB, typing p95 under 25 ms), before and after. |
+| AD-2 | The stripped binary grew 85% (33.5 MB to 61.9 MB). Keep executable footprint apart from resident memory in P4H-012, as the owner asked. |
+| AD-3 | A commit through the IDE on a machine with no Git identity shows git's raw error. A clear message before the commit would help. This needs no change to how identity is resolved. |
+| AD-4 | The Unified UI inventory's "working" states are kept by hand in `unified-ui-inventory.json`. The test checks that every registered entry is listed, not that it works. Shell tests cover many commands, but no test runs every registered frontend command in the native app and checks that none answers "not available here". |
+| AD-5 | A dev build whose smoke test fails is still packaged and marked failed in `BUILD-INFO.json`. That is honest. Have `verify-dir` print the smoke result, so nobody misses it. |
+| AD-6 | Build native archives only from the reconciled revision (CB-2). Two different `sorite-native` archives with the same 0.1.0 version can confuse. |
+
+## Six-ecosystem acceptance {#six}
+
+The 039 requirement asks, per ecosystem (Rust, .NET, Python, Java with Maven and Gradle, JS/TS, C/C++): real discovery, a lazy service, editing with completion, diagnostics and navigation, advanced features, build, run and test, the test explorer and coverage, debugging and prediction, artifacts, dependencies and a controlled package operation, real profiling, authorised AI and AI off, and cleanup. Key: **M** in the mixed test, **S** in a separate real suite on Linux CI, **F** fixture or fake only, **—** no evidence.
+
+| Capability | Rust | .NET | Python | Java | JS/TS | C/C++ |
+|---|---|---|---|---|---|---|
+| Discovery, no eager service | M | M | M | M (Maven only; Gradle S) | M | M |
+| Language service, diagnostics | M (skipped if missing) | S | M | S | S | S |
+| Tests through the explorer | M | M (skipped if missing) | M | M (Maven) | S | M |
+| Coverage | S | S | S | S | S | S |
+| Debugging | S | S | S | **—** (refusal only) | S | S |
+| Prediction against a run | S | S | S | S (JVM run, not stepped) | S | S |
+| Artifacts | S | S | S | S | S | S |
+| Dependencies, package operation | S | S | S | S (audits only where configured) | S | S (vcpkg only) |
+| Profiling | S (perf on the dev VM) | S | S | S | S | S (perf on the dev VM) |
+| AI on and off | F (mock and loopback HTTP) | F | F | F | F | F |
+| Cleanup, no process left | M | M | M | M | M | M |
+
+**Reading.** The original six-ecosystem requirement is met per ecosystem by separate real suites on Linux, except Java debugging (MV-2). It is not met as one integrated workspace: the mixed test is a five-ecosystem test-run check, and a two-server diagnostics check. Those legs pass locally and have not yet passed in CI (CB-1). The owner should decide whether the separate suites count for the cells marked S (MV-1). No real AI provider is used anywhere, by design (ADR 0092).
+
+## Requirements-to-evidence trace
+
+### Phase 3 packages
+
+"Independent status" is this review's view. "Ledger" means the ledger evidence was read and found consistent, but not re-run.
+
+| Package | Independent status | Notes |
+|---|---|---|
+| 001 Handoff review | Ledger | — |
+| 002 Multi-root and trust | Ledger; mixed test confirms untrusted root refused | Sampled suites re-run ([re-runs](#reruns)) |
+| 003 Watching, exclusions, search | Ledger | Watcher overflow not in the mixed test |
+| 004 History and transactions | Ledger; mixed test confirms copy on save and undo | — |
+| 005 Contracts | Ledger | — |
+| 006–010 VCS | Ledger; mixed test: five repositories, nested commit (local) | CB-1, RC-1 |
+| 011 Shell and docking | Ledger (WebView) | Native shell under NF |
+| 012 Advanced semantics | Verified with exception | Fake server only for outline, tokens, hints and lenses |
+| 013, 013A–013E | Ledger | — |
+| 014 Java | Verified with exception | MV-2 |
+| 015 JS/TS | Verified (separate suite) | Not in the mixed test beyond discovery |
+| 016 C/C++ | Verified with exception | MSVC and Xcode unit-tested only |
+| 017 Rust, .NET, Python | Verified | Mixed test skips silently when tools are missing (RC-2) |
+| 018 Run profiles | Ledger | — |
+| 019 Debugger | **Five ecosystems, not six** | RC-3a, MV-2; JS debug confirmed passing in 49787961323 |
+| 020 Prediction | Verified with exception | Java compared with a JVM run, not stepped |
+| 021–025 Artifacts | Ledger | — |
+| 026 Test explorer | Verified with exception | `tests_real` can skip silently (RC-2) |
+| 027–029 Coverage, dependencies, packages | Ledger; required switches set in CI | — |
+| 030 Resource monitor | Ledger; mixed test attributes services (local) | — |
+| 031–033 Profiling | Verified with exception | perf on the VM, accepted as functional only |
+| 034, 035 | Ledger | — |
+| 036 AI and credentials | Verified with corrections | AI approvals checked ([below](#checked)); RC-3e, MV-9 |
+| 037 Hosted Git | Ledger | — |
+| 038 Distribution | Verified with exception | MV-5, MV-6, CB-2 |
+| 039 Final acceptance | **Not accepted** | CB-1, CB-2, MV-1 to MV-7 |
+
+### Phase 3A Platform Foundations
+
+| Area | Independent status | Notes |
+|---|---|---|
+| PF-002 `ide-contracts` minimal leaf | Verified | No workspace dependency |
+| Crate boundaries (ADR 0042, 0050) | Verified | Language crates depend only on `ide-language-api`, `ide-toolchains`, `ide-artifacts`; `ide-vcs-git` only on contracts, process, toolchains and `ide-vcs`; nothing but `ide-core` and the apps depends on `ide-core` |
+| PF-005 access and caller identity | Verified for the AI path | Privileged tools need a user-approved plan, turned into a one-use confirmation |
+| PF-006 subsystems (ADR 0054) | **Required correction** | RC-4 |
+| PF-004, PF-007 to PF-015 | Ledger | Accepted by the owner at PF-016; remaining items are recorded deferrals |
+| R-15 SDK licensing questions | Open (owner or counsel) | Unchanged |
+
+### Unified UI (UI-001 to UI-008)
+
+Accepted by the owner at UI-008. This review found no contrary evidence. The inventory totals (316 working, 0 partial, 0 missing) are declared, not measured (AD-4). UV-1 to UV-6 remain open (MV-4). The screenshots come from Xvfb with software rendering. They show layout, not colour accuracy or sharpness.
+
+### Native frontend (NF-001 to NF-029)
+
+| Area | Independent status | Notes |
+|---|---|---|
+| ADR 0044 §1–§8 | Consistent with code at the sampled points | `ide-workbench` and `ide-editor-view` declare no egui or winit dependency (`Cargo.toml` checked) |
+| Accessibility | Platform tree verified for the editor text on Linux, Windows and macOS CI | macOS AX passed in 49784076516. Wording correction RC-3d. Screen readers PV-5 open |
+| Correctness table | Ledger | Bidi seeds fixed in NF-027 (ledger) |
+| Real-tool workflows in the native app | Partial | MV-8 |
+| Security (NF-025), preview host | Ledger; refusal on Windows and macOS is an approved limitation | PV-13, PV-15 open |
+| NF-027 production verification | **Open** | Kit not run |
+| NF-028, NF-029 | Open | Draft trace exists and is honest about its pending rows |
+
+## What this review checked directly {#checked}
+
+- **AI approvals.** A task runs only through `agent_approve_task`. Only the native `agent_ui` and the WebView session host call it, and it is not a registered command, so an agent or extension cannot invoke it. Privileged tool classes without an approved plan are refused (`ai_tools.rs` `check_tool`). Agent callers need `sharing_allowed`.
+- **Credentials.** Real OS backends through `keyring-core` store crates. The `system_store` test is required on Windows and macOS.
+- **Packaging.** `devarchive.py` writes sorted entries with `SOURCE_DATE_EPOCH` times and zero owners. The WebView notices include the bundled npm packages, not only crates.
+- **CI logs.** Run 49787961323: `node_debug_…`, `js_debug_predictions_match_the_run` and `java_debug_…` passed. The Java test passed through its refusal branch, because CI pins 0.53.1. Run 49784076516: the macOS AX tree check printed `ok`.
+- **Performance data.** `phase-3-039-ab.json` was recomputed per run ([AD-1](#findings)).
+
+### The mixed-workspace test, run here {#mixed-local}
+
+Command: `acceptance_real --ignored --nocapture` with `GIT_CONFIG_GLOBAL=/dev/null`, on revision `aba9bf18`. Result: **passed in 24 s**, with two legs skipped:
+
+| Leg | Result |
+|---|---|
+| Discovery | 13 projects: cpp, csharp, java, typescript, python, rust |
+| Trust | scratch refused |
+| Tests | cargo, pytest, Maven and CTest each 2 passed and 1 failed, as written; **VSTest skipped (no dotnet)** |
+| Diagnostics | Pyright after 0.7 s; **rust-analyzer skipped (component not installed)** |
+| Supporting files, Git (5 repositories, nested commit), history, resource monitor, shutdown | Passed |
+
+This shows both RC-1 (identity comes from the machine) and RC-2 (a run passes with legs skipped).
+
+### Sampled core suites {#reruns}
+
+`cargo test --locked -p ide-core` with `--test access --test ai_tools --test history --test multi_root --test nested_trust --test subsystems --test transactions`, on `aba9bf18`, Linux x86_64 container: **all passed** (access 11, ai_tools 6, history 5, multi_root 6, nested_trust 5, subsystems 4, transactions 12). Nothing else was re-run.
+
+## Recommendation
+
+1. **Do not declare Phase 3, NF-027 or the native migration finally accepted.** Keep 039 open, as the owner already decided.
+2. **Fix CB-1 and CB-2 first.** Fix the fixture identity (RC-1) and make the real suites strict (RC-2). Reconcile the two branches into one revision. Run extended CI with dev builds on it, and re-point both traces to it.
+3. **Correct the traces** (RC-3) and **extend the subsystem isolation check** (RC-4). Neither needs product behaviour to change.
+4. **Owner decisions needed:**
+   - whether the separate per-ecosystem suites satisfy the 039 six-ecosystem cells (MV-1);
+   - how to dispose of Java debugging while upstream stays at 0.53.1 (MV-2);
+   - whether MV-8 (native UI with the real Java, JS/TS and C/C++ tools) blocks NF-029.
+5. **Then run the owner-run kit** (MV-4). After that, a short follow-up review of the reconciled revision can close this register.
+
+Phase 3A and the Unified UI queue need no new owner decision beyond RC-4 and the open UV and PV rows.
