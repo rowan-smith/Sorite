@@ -83,8 +83,9 @@ impl AxiomApp {
             });
             ui.add_space(sp.m);
             if let Some(m) = &f.info.migrated {
+                let files = if m.files == 1 { "file" } else { "files" };
                 ui.label(format!(
-                    "Your settings were copied from {} ({} files). The old folder was left as it was.",
+                    "Your settings were copied from {} ({} {files}). The old folder was left as it was.",
                     m.from.display(),
                     m.files
                 ));
