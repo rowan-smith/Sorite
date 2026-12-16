@@ -55,7 +55,7 @@ Record each result as you finish the check. A failure needs a note that says wha
 python3 tools/native-frontend/owner_results.py mark results-windows.json S5 pass
 python3 tools/native-frontend/owner_results.py mark results-windows.json S7 fail \
   --note "NVDA read nothing when the line-ending picker opened; focus moved to its first item"
-python3 tools/native-frontend/owner_results.py mark results-windows.json W10 skip --note "hosts not built on Windows yet"
+python3 tools/native-frontend/owner_results.py mark results-windows.json W10 fail --note "the preview window opened behind the workbench and stayed there"
 ```
 
 ## 3. The sessions
@@ -111,7 +111,7 @@ Follow the [input-method protocol](./input-method-protocol.md). Name every input
 
 - Run W2–W10 at 100, 150 and 200 % (W1), with one change of display while the app is open.
 - W4 to W9 cover the Phase 3 features wired into the native workbench during NF-027: context menus, Welcome and recent projects, New Project and Clone, status-bar pickers, coverage, and settings export and import.
-- On Windows and macOS, mark W10 `skip`: the preview and panel hosts are not built there yet (PV-12, PV-13).
+- W10 on Windows and macOS: the Markdown preview opens in its own window beside the workbench (dev builds ship `axiom-preview-host` next to `axiom`). An extension web panel must show its refusal ("not available on … yet", naming WebRTC) and load nothing; that is a pass for the panel half (PV-12, PV-13).
 
 ## 4. Return the results
 

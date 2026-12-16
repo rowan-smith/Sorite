@@ -13,8 +13,11 @@ and prints one JSON report: memory at each mark, the processes present,
 the open time of the first preview and of the later ones, and how far each
 `after_N` is above `before` (the task's limit is 15 MiB).
 
-Memory is PSS from /proc on Linux, and USS (memory private to each
-process, from psutil) on Windows and macOS; the report names which. On
+Memory is PSS from /proc on Linux, USS (memory private to each process,
+from psutil) on Windows, and RSS on macOS, where USS needs root (psutil
+is refused the task port of another process); the report names which.
+A mark where no process could be read, or where a process was refused,
+makes the report `ok: false`: a silent zero is never a measurement. On
 macOS WebKit starts its web processes as system services rather than as
 children of the preview host, so the WebKit processes started after the
 workbench are counted with its tree.
@@ -40,6 +43,8 @@ import time
 from pathlib import Path
 
 LINUX = Path("/proc/self/smaps_rollup").exists()
+MAC = sys.platform == "darwin"
+METRIC = "PSS" if LINUX else "RSS (psutil)" if MAC else "USS (psutil)"
 
 PAGE = 4096
 LIMIT_MIB = 15.0
@@ -95,15 +100,21 @@ def tree(root: int) -> list[int]:
 def sample(root: int) -> dict:
     total_kib = 0
     names: list[str] = []
+    refused: list[int] = []
     for pid in tree(root):
         if not LINUX:
             import psutil
             try:
                 p = psutil.Process(pid)
-                total_kib += p.memory_full_info().uss // 1024
+                if MAC:
+                    total_kib += p.memory_info().rss // 1024
+                else:
+                    total_kib += p.memory_full_info().uss // 1024
                 names.append(p.name())
+            except psutil.NoSuchProcess:
+                pass  # ended between listing and reading
             except psutil.Error:
-                pass
+                refused.append(pid)
             continue
         try:
             for line in Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines():
@@ -112,7 +123,10 @@ def sample(root: int) -> dict:
             names.append(Path(f"/proc/{pid}/comm").read_text().strip())
         except (OSError, ValueError, IndexError):
             pass
-    return {"mib": round(total_kib / 1024, 1), "processes": sorted(names)}
+    out = {"mib": round(total_kib / 1024, 1), "processes": sorted(names)}
+    if refused:
+        out["refused"] = refused
+    return out
 
 
 def run(binary: str, tmp: Path, timeout: float) -> dict:
@@ -161,8 +175,11 @@ def run(binary: str, tmp: Path, timeout: float) -> dict:
     if proc.poll() is None:
         proc.kill()
     proc.wait()
-    out: dict = {"ok": bool(report and report.get("ok")), "platform": sys.platform,
-                 "memory": "PSS" if LINUX else "USS (psutil)", "workload": report, "marks": marks}
+    unread = sorted(m for m, v in marks.items() if not v["processes"] or v.get("refused"))
+    out: dict = {"ok": bool(report and report.get("ok")) and bool(marks) and not unread,
+                 "platform": sys.platform, "memory": METRIC, "workload": report, "marks": marks}
+    if unread:
+        out["unreadable_marks"] = unread
     if "before" in marks:
         base = marks["before"]["mib"]
         out["above_before_mib"] = {

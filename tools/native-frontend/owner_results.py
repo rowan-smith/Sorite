@@ -107,7 +107,9 @@ CHECKS = [
      "The setting returns; the notice lists applied, unchanged and skipped settings; no secret is in the file."),
     ("W10", "W", "Preview and panel hosts",
      "Open a Markdown preview and an extension web panel (PV-12, PV-13).",
-     "Linux: as the ledger's scripts. Windows and macOS: hosts are not built yet; mark skip."),
+     "The preview shows the page, follows the caret, and returns memory when closed. "
+     "Linux: the panel works as the ledger's scripts. Windows and macOS: the preview "
+     "opens in its own window; a panel shows its refusal naming WebRTC and loads nothing."),
 ]
 
 

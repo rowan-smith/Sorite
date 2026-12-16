@@ -80,6 +80,7 @@ The Markdown preview `Open Markdown Preview` opens it beside the document. The p
 |---|---|---|
 | Linux, X11 | Isolated host, window embedded by reparenting | Built and tested |
 | Linux, Wayland | Isolated host, its own window beside the workbench | Built, not exercised |
-| Windows, macOS | None yet: the host refuses with a reason | Unavailable until built and measured |
+| Windows | Isolated host (WebView2 through Tao and Wry), its own window; per-host data folder, dead proxy, GUI-subsystem program | Built; tested and measured on CI runners. Extension panels refused (WebRTC) |
+| macOS | Isolated host (WKWebView through Tao and Wry), its own window; non-persistent data store | Built; tested on CI runners. Extension panels refused (WebRTC) |
 
 Measurements and the reasons are in [ADR 0084](../adr/0084-preview-host-arrangement-per-platform.md) and the [NF-021 ledger](../roadmap/native-frontend-validation.md#nf-021-preview-host).
