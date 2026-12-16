@@ -995,7 +995,7 @@ jobs:
   web-dev-builds:
     # Experimental, unsigned builds of the WebView workbench for testing on
     # real hardware. Built in a manual run with dev_builds ticked (at each
-    # checkpoint), or after a push whose head commit message contains
+    # checkpoint), or after a push whose head commit message ends with
     # [dev-build] and that affected either desktop frontend, once its CI
     # result passes. Not after every push: eight archives per push took the
     # macOS runners and the cache space the test jobs need
@@ -1006,7 +1006,7 @@ jobs:
     needs: [plan, result]
     if: >-
       always() && needs.result.result == 'success' &&
-      ((github.event_name == 'push' && contains(github.event.head_commit.message, '[dev-build]') &&
+      ((github.event_name == 'push' && endsWith(github.event.head_commit.message, '[dev-build]') &&
         (needs.plan.outputs.web == 'true' || contains(format(' {0} ', needs.plan.outputs.packages), ' axiom-desktop '))) ||
        (github.event_name == 'workflow_dispatch' && inputs.dev_builds))
     strategy:
@@ -1125,7 +1125,7 @@ jobs:
     needs: [plan, result]
     if: >-
       always() && needs.result.result == 'success' &&
-      ((github.event_name == 'push' && contains(github.event.head_commit.message, '[dev-build]') &&
+      ((github.event_name == 'push' && endsWith(github.event.head_commit.message, '[dev-build]') &&
         (needs.plan.outputs.web == 'true' || contains(format(' {0} ', needs.plan.outputs.packages), ' axiom-desktop '))) ||
        (github.event_name == 'workflow_dispatch' && inputs.dev_builds))
     strategy:

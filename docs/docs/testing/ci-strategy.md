@@ -113,7 +113,7 @@ The **Real tools (macOS / Windows, manual)** jobs run only in a manual run of `c
 
 ### WebView development builds (manual)
 
-The **WebView dev build** and **Native dev build** jobs run after **CI result** passes, in a manual run of `ci.yml` with `dev_builds` ticked (at each checkpoint), or after a push whose head commit message contains `[dev-build]` and that touched either desktop frontend. They build unsigned, experimental release archives of the WebView workbench for Linux x64, Windows x64 and macOS arm64 and x64, with a smoke test where the runner can run them. They are not part of **CI result**, use no secrets and publish nothing outside the run's artifacts. See [WebView development builds](../development/web-dev-builds.md).
+The **WebView dev build** and **Native dev build** jobs run after **CI result** passes, in a manual run of `ci.yml` with `dev_builds` ticked (at each checkpoint), or after a push whose head commit message ends with `[dev-build]` and that touched either desktop frontend. The branch's next push run waits until those builds finish. They build unsigned, experimental release archives of the WebView workbench for Linux x64, Windows x64 and macOS arm64 and x64, with a smoke test where the runner can run them. They are not part of **CI result**, use no secrets and publish nothing outside the run's artifacts. See [WebView development builds](../development/web-dev-builds.md).
 
 ### Hosted AI providers
 
@@ -187,7 +187,7 @@ No test, assertion or tier changed. The real-toolchain, other-platform and perfo
 - **Run the affected tests locally first.** `python3 tools/ci/selection.py plan --event push --ref refs/heads/<branch> --base origin/<branch> --head HEAD` prints what CI will select; `python3 tools/ci/selection.py test --tier fast --packages "<packages>"` runs the same commands as **Rust (Linux)**. Run a failing real-toolchain test locally with `cargo test -p <package> --test <name> -- --ignored` when the tool is installed.
 - **Push in batches.** Commit as often as you like. Push when a task or a coherent slice is done and passes locally, or at least every 30 minutes so the work is safe. Not after every commit.
 - **Extended runs at checkpoints.** Start a manual `extended` run for a checkpoint, for a change to code that drives real tools, or to confirm a fix to a failing extended job. Otherwise rely on the push run's fast tier and local runs. To check a single real-toolchain area, run it locally instead of a whole extended run.
-- **Dev builds at checkpoints.** Tick `dev_builds` on the checkpoint's manual run, or put `[dev-build]` in the message of the commit you push.
+- **Dev builds at checkpoints.** Tick `dev_builds` on the checkpoint's manual run, or end the message of the commit you push with `[dev-build]`.
 
 ### Limits
 
