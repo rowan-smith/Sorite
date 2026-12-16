@@ -1598,6 +1598,15 @@ export function App({ transport }: { transport: Transport }) {
     const tab = tabs.find((t) => t.doc === doc);
     try {
       await handles.get(doc)?.sync.settled();
+      // The core computes the changes (NF-028: no second diff in the page);
+      // a file it can't compare is shown as the two texts side by side.
+      if (tab?.path) {
+        const started = await host.vcsCompare(tab.path, { kind: "disk" }, { kind: "buffer" }).catch(() => null);
+        if (started !== null) {
+          await showComparison(started, `${tab.path}: saved ↔ editor`);
+          return;
+        }
+      }
       const reply = await host.compareWithDisk(doc);
       setDiff({ title: `${tab?.path ?? "Document"}: compare with saved`, disk: reply.disk, buffer: reply.buffer });
     } catch (err) {

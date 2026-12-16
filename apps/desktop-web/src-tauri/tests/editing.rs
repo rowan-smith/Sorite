@@ -3,10 +3,12 @@
 //! comparison of a buffer with its file.
 
 use std::fs;
+use std::time::{Duration, Instant};
 
 use sorite_web::editing::{ReplaceReply, WireQuery};
 use sorite_web::owner::{OwnerHandle, OwnerOptions};
 use sorite_web::protocol::BridgeError;
+use sorite_web::vcs_diff::{WireComparison, WireDiffSide};
 
 fn query(pattern: &str, regex: bool) -> WireQuery {
     WireQuery {
@@ -157,6 +159,33 @@ fn compare_with_disk_returns_the_file_and_the_buffer() {
     assert_eq!(reply.disk, "one\ntwo\nthree\n");
     assert_eq!(reply.buffer, "ONE\ntwo\n");
     assert_ne!(reply.revision, opened.state.revision);
+    // Outside any repository the core compares the two itself (NF-028:
+    // the page shows the core's hunks rather than diffing on its own).
+    let id = owner
+        .call_blocking(&g, |o| {
+            o.vcs_compare("a.txt", &WireDiffSide::Disk, &WireDiffSide::Buffer)
+        })
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let ready = loop {
+        let i = id.clone();
+        match owner
+            .call_blocking(&g, move |o| o.vcs_comparison(&i))
+            .unwrap()
+        {
+            WireComparison::Loading if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(20))
+            }
+            WireComparison::Ready(ready) => break *ready,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(ready.left.side, WireDiffSide::Disk);
+    assert_eq!(ready.right.side, WireDiffSide::Buffer);
+    assert!(ready.actions.is_empty(), "no repository, nothing to apply");
+    let hunks = ready.hunks.expect("hunks");
+    assert_eq!(hunks.len(), 2, "{hunks:?}");
+
     // A file that is gone is refused with the reader's reason.
     fs::remove_file(ws.join("a.txt")).unwrap();
     let d = doc.clone();
