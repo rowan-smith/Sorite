@@ -75,8 +75,14 @@ python3 tools/native-frontend/kit.py check <machine>-auto.json
 ```
 
 - Start-up, typing and idle memory run on every OS.
-- The workloads matrix and the external `xready` and `xlatency` tools need Linux with X11. Build those tools with `cargo build --release` in `experiments/native-frontend` and pass `--tools <dir>`.
-- On other systems the kit writes these figures as `{"unavailable": reason}`. That is expected.
+- The external `xready` and `xlatency` tools need Linux with X11. Build them with `cargo build --release` in `experiments/native-frontend` and pass `--tools <dir>`.
+- **Timing, internal or external.** Every timed figure in the result file says `"timing": "internal"` (measured by a clock inside the app) or `"external"` (measured from outside the process). Only `xready` and `xlatency` are external, and only on X11. On Windows, macOS and Wayland the app's own start-up and input timing is accepted for initial verification (owner decision, PV-7). It is **not** key-to-pixels latency, and the two are never compared. Where external measurement is impossible, the file says so with the reason.
+- **The workload matrix outside X11.** On Windows, macOS and Wayland the kit runs the native app's workloads itself: each workload runs through `--perf-workload`, and the app reports its own step timings. For memory, install psutil first (`python3 -m pip install psutil`). The kit then records the process tree's USS, or RSS where USS can't be read, and names which one it is. Without psutil, memory is recorded as unavailable. Three workloads need extra handling:
+  - `ai`: when the kit prints "press Send in the AI preview now", press Send. Note any delay in the result note, because it adds to the workload's time.
+  - `windows`: the kit starts two instances itself, and records the memory of each tree along with each app's own report.
+  - `language`: pass `--fake-lsp <ide-fake-lsp>`, built with `cargo build --release -p ide-core --bin ide-fake-lsp`. Without it, the kit records the workload as skipped, with the reason.
+  - The WebView app's workloads also need the X11 driver, so outside X11 its start-up, typing and memory figures are the comparison.
+- Pass `--portable` on X11 to run that same procedure there. This lets you compare it with the driver's figures on one machine.
 
 The figures are advisory (NF-027 condition 6). Mark M1–M3 as `pass` when `check` accepts the file, and attach the JSON.
 

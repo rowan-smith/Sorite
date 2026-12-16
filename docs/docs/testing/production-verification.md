@@ -20,7 +20,7 @@ Nothing below has been run yet. The project has no physical machine, no GPU, and
 | Screen readers | PV-3, PV-5 | A tester with NVDA and Narrator (Windows), VoiceOver (macOS) and Orca (Linux) | Missing: tester and machines |
 | Input methods | PV-3, PV-6 | A tester with Japanese, Pinyin and Korean input, emoji pickers, dead keys and AltGr on each system, IBus and Fcitx on Linux | Missing: tester and machines |
 | Real windows on Windows and macOS | PV-1, PV-8 to PV-14 | The machines above at 100, 150 and 200 % | Missing: machines |
-| Start-up and key-to-pixels from outside the process off X11 | PV-7 | A tool for Windows, macOS and Wayland, or the owner's acceptance of the application's own figures there | Missing: tool or decision |
+| Start-up and key-to-pixels from outside the process off X11 | PV-7 | The application's own start-up and input timing on Windows, macOS and Wayland, labelled internal and never compared with external key-to-pixels; an external tool stays a Phase 4H follow-up | Decided (owner, 2026-12-16): internal timing accepted for initial verification; the kit labels every timed figure |
 | Preview and panel hosts on Windows and macOS | PV-12, PV-13 | The hosts (ADR 0084) and then a Mac for the sandbox check | Missing: implementation and a Mac |
 | Long fuzz campaigns on Windows and macOS | PV-15 | CI time only | Can run in CI |
 

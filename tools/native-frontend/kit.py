@@ -21,13 +21,18 @@ compared with each other):
   memory      --perf-idle-memory 12: process tree after 12 s idle, and the
               native app's split by budget scope (Linux: /proc)
   workloads   apps/desktop-web/scripts/workloads.py, the WebView workbench's
-              matrix, on both apps (Linux, X11: /proc and xdotool)
+              matrix, on both apps (Linux, X11: /proc and xdotool); on
+              Windows, macOS and Wayland (or with --portable) the native
+              app runs each workload itself and reports its own timing,
+              with memory from psutil when installed
   external    xready and xlatency from outside the process: spawn to a
               stable editor picture, key press to changed pixels (X11 only;
               build them with `cargo build --release` in
               experiments/native-frontend, then pass --tools)
 
-Every condition in CONDITIONS is written; one that cannot be read here is
+Every timed result says `"timing": "internal"` (a clock inside the app)
+or `"external"` (outside the process); the two are never compared. Every
+condition in CONDITIONS is written; one that cannot be read here is
 written as {"unavailable": reason}, never left out. `check` rejects a file
 with a missing condition, and `run` checks what it wrote.
 """
@@ -46,7 +51,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = ROOT / "apps/desktop-web/scripts"
 
-FORMAT = 1
+FORMAT = 2
+# Metrics that time something: each says whether the clock was inside the
+# app ("internal") or outside the process ("external"), never compared
+# with each other (PV-7, owner decision 2026-12-16). Format 2 added it.
+TIMED = {"startup", "typing", "workload", "xready", "xlatency", "external"}
 CONDITIONS = [
     "os", "os_version", "cpu", "logical_cpus", "memory_gib", "machine",
     "display_resolution", "display_scale", "refresh_rate_hz", "display_server",
@@ -250,8 +259,17 @@ def problems(doc) -> list[str]:
             out.append(f"condition {key}: missing, or neither one value nor one stated reason")
         elif "unavailable" in entry and not str(entry["unavailable"]).strip():
             out.append(f"condition {key}: unavailable without a reason")
-    if not isinstance(doc.get("results"), list):
+    results = doc.get("results")
+    if not isinstance(results, list):
         out.append("no results list")
+        return out
+    for i, r in enumerate(results):
+        if not isinstance(r, dict) or r.get("metric") not in TIMED or "skipped" in r:
+            continue
+        if r.get("timing") not in ("internal", "external"):
+            out.append(f"result {i} ({r.get('metric')}): timing is neither internal nor external")
+        elif not str(r.get("boundary") or r.get("unavailable") or "").strip():
+            out.append(f"result {i} ({r.get('metric')}): no boundary or reason")
     return out
 
 
@@ -325,7 +343,7 @@ def self_reported(kind: str, binary: str, tmp: Path, runs: int) -> list[dict]:
                              ("typing", ["--perf-typing", "200", str(big)])]:
             argv, env = app_argv(kind, binary, cfg(), *args)
             for r in json_lines(argv, env):
-                r.update({"app": kind, "run": run, "boundary": "inside the app"})
+                r.update({"app": kind, "run": run, "timing": "internal", "boundary": "inside the app"})
                 rows.append(r)
     argv, env = app_argv(kind, binary, cfg(), "--perf-idle-memory", "12", str(small))
     for r in json_lines(argv, env, timeout=120):
@@ -334,11 +352,29 @@ def self_reported(kind: str, binary: str, tmp: Path, runs: int) -> list[dict]:
     return rows
 
 
-def workloads(apps: dict, names: list[str], runs: int, fake_lsp: str | None, tmp: Path) -> list[dict]:
-    if platform.system() != "Linux" or not shutil.which("xdotool"):
-        return [{"metric": "workload", "skipped": "the workload matrix needs Linux (/proc) and xdotool"}]
+def driver():
+    """The WebView workbench's workload driver (frozen; used unchanged
+    except for one probe). Its `toolchain_settings` looks for the string
+    "managedToolchains" in the binary to tell builds before 013C, which
+    refused a `[toolchains]` table; current builds no longer contain that
+    string, so the probe said no and the language workload silently ran
+    against rustup's real rust-analyzer instead of the fake server, and
+    timed out (NF-027). Both apps measured here are later builds."""
     sys.path.insert(0, str(SCRIPTS))
-    import workloads as wl  # the WebView workbench's driver, unchanged
+    import workloads as wl
+
+    wl.toolchain_settings = lambda binary: True
+    return wl
+
+
+def x11() -> bool:
+    return platform.system() == "Linux" and bool(os.environ.get("DISPLAY")) and not os.environ.get("WAYLAND_DISPLAY")
+
+
+def workloads(apps: dict, names: list[str], runs: int, fake_lsp: str | None, tmp: Path) -> list[dict]:
+    if not x11() or not shutil.which("xdotool"):
+        return portable_workloads(apps, names, runs, tmp, fake_lsp)
+    wl = driver()
 
     folder = tmp / "wl" / "ws"
     folder.parent.mkdir()
@@ -357,9 +393,149 @@ def workloads(apps: dict, names: list[str], runs: int, fake_lsp: str | None, tmp
                 else:
                     r = wl.run_one(frontend, binary, name, folder, provider, fake_lsp, tmp)
                 r.pop("marks", None)
-                r.update({"app": kind, "run": run, "boundary": "steps inside the app; memory and CPU from /proc"})
+                r.update({"app": kind, "run": run, "timing": "internal",
+                          "boundary": "steps inside the app; memory and CPU from /proc"})
                 rows.append(r)
                 print(json.dumps({k: r.get(k) for k in ("app", "name", "run", "ok")}), flush=True)
+    return rows
+
+
+def portable_windows(binary: str, folder: Path, provider, wl, tmp: Path) -> dict:
+    """Two instances on two folders, as the X11 driver's `windows`: each
+    idles 15 s and prints its own memory; psutil samples both trees."""
+    procs, own = [], []
+    for i, ws in enumerate([folder, folder.parent / "ws2"]):
+        cfg = tmp / f"cfg-portable-win{i}-{time.monotonic_ns()}"
+        wl.make_config(cfg, ws, provider, False)
+        env = dict(os.environ, AXIOM_CONFIG_DIR=str(cfg))
+        target = ws / ("main.rs" if i == 0 else "f00.rs")
+        procs.append(subprocess.Popen([binary, "--perf-idle-memory", "15", str(target)], stdout=subprocess.PIPE,
+                                      stderr=subprocess.DEVNULL, text=True, env=env))
+        time.sleep(5)
+    time.sleep(3)
+    both = [tree_memory(p.pid) for p in procs]
+    for p in procs:
+        try:
+            out, _ = p.communicate(timeout=60)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            out, _ = p.communicate()
+        own += [json.loads(line) for line in out.splitlines() if line.startswith("{")]
+    return {"metric": "workload", "name": "windows", "ok": True, "first_memory": both[0],
+            "second_memory": both[1], "app_reported": own}
+
+
+def tree_memory(pid: int) -> dict:
+    """The process tree's memory with psutil when it is installed, named
+    by what each platform reports: USS where psutil can read it, otherwise
+    RSS. Never PSS (only Linux has it); unavailable without psutil."""
+    try:
+        import psutil  # optional: pip install psutil
+    except ImportError:
+        return {"unavailable": "psutil is not installed (pip install psutil); the app's own figures still apply"}
+    try:
+        root = psutil.Process(pid)
+        procs = [root, *root.children(recursive=True)]
+        total, kind = 0, "uss"
+        for p in procs:
+            try:
+                info = p.memory_full_info()
+                total += getattr(info, "uss", 0) or info.rss
+                if not getattr(info, "uss", 0):
+                    kind = "rss"
+            except (psutil.AccessDenied, psutil.NoSuchProcess):
+                info = p.memory_info()
+                total += info.rss
+                kind = "rss"
+        return {"value": round(total / 2**20, 1), "measure": f"{kind} MiB, process tree (psutil)"}
+    except Exception as e:  # noqa: BLE001  a sample that fails is recorded, not fatal
+        return {"unavailable": f"psutil could not read the tree: {e}"}
+
+
+def portable_workloads(apps: dict, names: list[str], runs: int, tmp: Path,
+                       fake_lsp: str | None = None) -> list[dict]:
+    """The workload matrix where the X11 driver cannot run (Windows, macOS,
+    Wayland): the native app runs each workload itself (`--perf-workload`)
+    and reports its own step timings, which are internal timing. Memory is
+    sampled with psutil when installed and labelled with its measure. The
+    AI workload waits for a person to press Send in the preview, as the
+    kit prints. The WebView app is driven only by the X11 driver."""
+    wl = driver()  # folder, provider and configuration only
+
+    folder = tmp / "wl" / "ws"
+    folder.parent.mkdir()
+    wl.make_folder(folder)
+    provider = wl.Provider(2000)
+    rows: list[dict] = []
+    binary = apps["native"]
+    for kind in apps:
+        if kind != "native":
+            rows.append({"metric": "workload", "app": kind, "skipped": "the WebView app's workloads need the X11 driver"})
+    # The language workload's server: a copy of ide-fake-lsp named as the
+    # server (no shell wrapper, so it works on Windows too).
+    server = None
+    if fake_lsp:
+        bin_dir = tmp / "bin"
+        bin_dir.mkdir(exist_ok=True)
+        server = bin_dir / ("rust-analyzer.exe" if platform.system() == "Windows" else "rust-analyzer")
+        shutil.copy2(fake_lsp, server)
+    for name in names:
+        if name in WEB_ONLY:
+            continue
+        if name == "language" and server is None:
+            rows.append({"metric": "workload", "app": "native", "name": name,
+                         "skipped": "pass --fake-lsp (ide-fake-lsp) for the language workload"})
+            continue
+        for run in range(runs):
+            if name == "windows":
+                r = portable_windows(binary, folder, provider, wl, tmp)
+                r.update({"app": "native", "run": run, "timing": "internal",
+                          "boundary": "two instances idle 15 s; memory from psutil and as each app reports it"})
+                rows.append(r)
+                continue
+            cfg = tmp / f"cfg-portable-{name}-{time.monotonic_ns()}"
+            uses_server = name == "language" and wl.toolchain_settings(binary)
+            wl.make_config(cfg, folder, provider, name in wl.TRUSTED, server if uses_server else None)
+            env = dict(os.environ, AXIOM_CONFIG_DIR=str(cfg))
+            if server is not None:
+                env["PATH"] = f"{server.parent}{os.pathsep}{env.get('PATH', '')}"
+            proc = subprocess.Popen([binary, "--perf-workload", name, str(folder)], stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL, text=True, env=env)
+            report, peak = None, None
+            missing = {"unavailable": "the app reported no progress marks to sample at"}
+            deadline = time.time() + 400
+            assert proc.stdout
+            for line in proc.stdout:
+                if time.time() > deadline:
+                    break
+                line = line.strip()
+                if not line.startswith("{"):
+                    continue
+                try:
+                    msg = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if "progress" in msg:
+                    m = tree_memory(proc.pid)
+                    if "value" not in m:
+                        missing = m
+                    elif peak is None or m["value"] > peak["value"]:
+                        peak = m
+                    if msg["progress"] == "approve":
+                        print("AI workload: press Send in the AI preview now.", flush=True)
+                elif msg.get("metric") == "workload":
+                    report = msg
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait()
+            shutil.rmtree(cfg, ignore_errors=True)
+            r = report or {"metric": "workload", "name": name, "ok": False, "error": f"no report (exit {proc.returncode})"}
+            r.pop("marks", None)
+            r.update({"app": "native", "run": run, "timing": "internal",
+                      "boundary": "steps inside the app (--perf-workload); no external driver on this platform",
+                      "memory_peak": peak or missing})
+            rows.append(r)
+            print(json.dumps({k: r.get(k) for k in ("app", "name", "run", "ok")}), flush=True)
     return rows
 
 
@@ -369,9 +545,10 @@ def external(apps: dict, tools: str | None, tmp: Path) -> list[dict]:
     changed row (window focused with xdotool; a 1280-wide screen)."""
     if not tools:
         return [{"metric": "external", "skipped": "no --tools given (xready, xlatency)"}]
-    if platform.system() != "Linux" or not os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
-        return [{"metric": "external", "skipped": "external measurement exists for X11 only; on Wayland, Windows "
-                 "and macOS the closest boundary is the app's own startup and typing figures"}]
+    if not x11():
+        return [{"metric": "external", "timing": "external", "unavailable": "external measurement exists for X11 "
+                 "only; on Wayland, Windows and macOS the app's own startup and typing figures (timing: internal) "
+                 "are accepted for initial verification (owner, PV-7); they are not key-to-pixels latency"}]
     rows = []
     small, big = samples(tmp)
     for kind, binary in apps.items():
@@ -381,7 +558,7 @@ def external(apps: dict, tools: str | None, tmp: Path) -> list[dict]:
         ready = Path(tools) / "xready"
         if ready.exists():
             for r in json_lines([str(ready), "400", "100", "600", "300", "20000", "--", *argv], env, timeout=60):
-                r.update({"metric": "xready", "app": kind, "boundary": "outside the process (X11)"})
+                r.update({"metric": "xready", "app": kind, "timing": "external", "boundary": "outside the process (X11)"})
                 rows.append(r)
         latency = Path(tools) / "xlatency"
         if latency.exists() and shutil.which("xdotool"):
@@ -405,7 +582,8 @@ def external(apps: dict, tools: str | None, tmp: Path) -> list[dict]:
                     for line in out.splitlines():
                         if line.startswith("{"):
                             r = json.loads(line.replace("NaN", "null"))
-                            r.update({"metric": "xlatency", "app": kind, "boundary": "outside the process (X11)"})
+                            r.update({"metric": "xlatency", "app": kind, "timing": "external",
+                                      "boundary": "outside the process (X11)"})
                             rows.append(r)
                 else:
                     rows.append({"metric": "xlatency", "app": kind, "skipped": "window not found"})
@@ -430,7 +608,9 @@ def run(a) -> int:
             if "self" in a.only:
                 results += self_reported(kind, binary, tmp, a.runs)
         if "workloads" in a.only:
-            results += workloads(apps, a.workloads.split(","), a.runs, a.fake_lsp, tmp)
+            names = a.workloads.split(",")
+            results += (portable_workloads(apps, names, a.runs, tmp, a.fake_lsp) if a.portable
+                        else workloads(apps, names, a.runs, a.fake_lsp, tmp))
         if "external" in a.only:
             results += external(apps, a.tools, tmp)
     finally:
@@ -461,6 +641,13 @@ def selftest() -> int:
     both["conditions"]["renderer"] = {"value": "glow", "unavailable": "x"}
     assert any("renderer" in p for p in problems(both))
     assert problems({"format": FORMAT, "results": []}) == ["no conditions"]
+    timed = json.loads(json.dumps(good))
+    timed["results"] = [{"metric": "startup", "boundary": "inside the app"}]
+    assert any("internal nor external" in p for p in problems(timed))
+    timed["results"][0]["timing"] = "internal"
+    assert problems(timed) == [], problems(timed)
+    timed["results"].append({"metric": "workload", "skipped": "no driver"})
+    assert problems(timed) == [], problems(timed)
     print("kit selftest: ok")
     return 0
 
@@ -477,6 +664,8 @@ def main() -> int:
     r.add_argument("--only", default="self,workloads,external")
     r.add_argument("--runs", type=int, default=3)
     r.add_argument("--machine", choices=["physical", "virtual", "ci-runner"])
+    r.add_argument("--portable", action="store_true",
+                   help="run the workloads the way the kit does off X11 (the app's own timing), even on X11")
     r.add_argument("--out", required=True)
     c = sub.add_parser("check")
     c.add_argument("file")
