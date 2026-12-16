@@ -1,6 +1,6 @@
 # 0084: Preview host arrangement per platform
 
-- Status: Proposed (2026-12-14), implemented in NF-021, for the owner's review at checkpoint C (NF-026). **Amended 2026-12-16** after the NF-027 checkpoint review: Windows and macOS arrangements chosen on measured evidence ([below](#amendment-2026-12-16-windows-and-macos)).
+- Status: Proposed (2026-12-14), implemented in NF-021, for the owner's review at checkpoint C (NF-026). **Amended 2026-12-16** after the NF-027 checkpoint review: Windows and macOS arrangements chosen on measured evidence ([below](#amendment-2026-12-16-windows-and-macos)). **Accepted by the owner on 2026-12-16** with the amendment ([owner decision](#owner-decision-2026-12-16)).
 - Date: 2026-12-14
 - Builds on [0044 §5](./0044-native-workbench-and-editor.md#5-webviews-on-demand) (WebViews on demand) and [0028](./0028-rendering-runtime-independence.md) (the pinned Wry sandbox patch); design: [Preview host](../architecture/preview-host.md)
 
@@ -67,3 +67,12 @@ All of it comes from GitHub-hosted CI runners (virtual machines). It is engineer
 Memory is USS of the workbench, the preview host and every engine process it started; on macOS the WebKit processes started after the workbench are counted with its tree because launchd, not the host, is their parent. In the first Windows run the open tree also held `conhost.exe` (the host was a console program); as a GUI-subsystem program it starts none, and the second run's tree has no console host (8 processes: workbench, host, 6 WebView2). The first macOS run read no memory at all: psutil is refused USS for another process on macOS without root, and the script then reported zeros as a pass. The script now uses RSS on macOS and reports `ok: false` for any mark it could not read; the second run read every mark. RSS counts shared pages in each process, so macOS figures are not comparable with the USS and PSS of the other systems; the difference from `before` is what shows reclamation.
 
 On both systems the memory comes back within the 15 MiB limit the Linux task set (at most 1.8 MiB above the start after 100 cycles), at the cost of about 1.1 to 1.5 s per open on these runners. That is the trade ADR 0044 rule 5 accepts (never warm). Open time on hardware is a pending row.
+
+## Owner decision, 2026-12-16
+
+The owner accepted the completed work, the automated validation and this amended record:
+
+- The isolated, on-demand preview host is accepted on Linux, Windows and macOS, with separate windows where required.
+- Refusing third-party extension panels on Windows and macOS is accepted as a **deliberate security limitation**. They stay disabled until a properly reviewed containment mechanism passes the hostile-content tests. That work is scheduled with the Phase 4 executable extension runtime (P4-036, `next-impl/phase-4/036-executable-extension-runtime-evaluation.md`, amended). PV-13 stays an outstanding requirement and is not marked verified.
+- **The dead proxy is not a general-purpose security boundary.** It closes the one observed leak (a refused navigation requested before the refusal) for a page that runs no script; nothing else may rely on it.
+- Preview start-up optimisation is a Phase 4H follow-up (P4H-004). No permanently warm preview processes.

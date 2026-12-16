@@ -77,3 +77,7 @@ startup_breakdown.py; src-tauri setup; frontend bundle and lazy modules; store o
 - Run the checks the queue README lists for every affected crate and for the WebView workbench when it is touched, plus the docs build. Report exact commands, tool versions, operating systems and real outcomes; disclose anything not run.
 - Append a section for P4H-004 to the ledger /docs/docs/roadmap/phase-4h-validation.md: changed files, decisions, requirement-to-evidence trace, measurements with environment, limitations and unverified behaviour.
 - Update the language compatibility matrices and known limitations where this package changes them. Commit as `phase4h(004): …` and delete this file in the same commit. A blocked package keeps its file with a blocker note; stop dependent work.
+
+## Amendment 2026-12-16: preview start-up (owner, NF-027 checkpoint)
+
+Opening a Markdown preview in the native workbench starts an isolated host each time (about 1.1 to 1.5 s per open on CI runners for Windows and macOS, about 300 ms on a Linux VM; ADR 0084). Optimising that open is a follow-up of this package. **No permanently warm preview processes** (ADR 0044 rule 5): any gain must come from a faster cold start of the host and its engine, not from keeping one running.
