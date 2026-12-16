@@ -301,12 +301,15 @@ impl ChangeRequests {
     pub fn reread(&mut self, ide: &mut Ide) {
         let selected = self.selected;
         let listed = !self.list.ids.is_empty();
+        // A comment being written to the same request survives the re-read.
+        let draft = std::mem::take(&mut self.draft);
         self.forget(ide);
         if listed {
             self.refresh(ide);
         }
         if let Some(n) = selected {
             self.select(ide, n);
+            self.draft = draft;
         }
     }
 
