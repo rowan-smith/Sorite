@@ -2882,6 +2882,14 @@ Conditions: release build of 3edb2f2 plus these changes; 4 vCPU Intel Xeon at 2.
 
 Hardware figures (cold and warm, on Windows, macOS and Linux machines) remain owner-run kit work and are not claimed here.
 
+**Extended CI.** The owner's acceptance waits on a green extended run. The runs so far:
+
+| Run | Commit | Result |
+| --- | --- | --- |
+| 49762716854 | 744cef6 | Linux Rust failed on formatting of `startup_tests.rs` (fixed in 872397f). macOS Rust: `the_resources_window_samples_only_while_shown` expected a summed total, but macOS reads physical footprint and RSS, which don't sum (fixed in 13c48ad). The core and schema tests that also failed were fixed on the Phase 3 branch. |
+| 49769656209 | 13c48ad | 22 jobs passed, 4 failed. Linux Rust: the real-window keyboard check started with a fresh configuration, so first launch opened and took its keys. The check scripts now start with first launch done (e7c48bb), and the keyboard check passes locally. Unsafe check: the new SQL comparison harness of Phase 3 lacked the policy lints (fixed there in 8688e1d, merged). macOS Rust: core test `a_flood_from_a_background_caller_is_limited_and_the_person_is_not` timed out (passed to Phase 3). Java coverage: Maven Central answered HTTP 429, an external failure, not a pass. Dev builds were skipped because the run failed. |
+| 49784076516 | e7c48bb | Running |
+
 ## Test inventory
 
 The WebView frontend's tests at the NF-001 commit, by group, with the package that ports each one. Counts are generated (see the full list at the end of the [parity list](#parity-list)). Rule 10 of the specification applies: a test is ported, replaced by a native test of the same behaviour, or its removal is justified here.
