@@ -35,6 +35,8 @@ Indentation guides take the colour of their level. Guides follow the visual colu
 
 With Rainbow Indents off, the ordinary single-colour guides return if `[editor] indent_guides` is on.
 
+The WebView workbench draws Rainbow Brackets from the same core provider as the native workbench, but not yet Rainbow Indents' coloured guides: it keeps its ordinary guides.
+
 ## Colours
 
 The default colours come from the theme's `editor.bracketNesting.1` to `.6` and `editor.indentNesting.1` to `.6` roles. Changing one in the extension's settings stores an appearance override (`[appearance.overrides.colours]`); **Reset** removes the overrides and the theme's colours return. See [Theming](../architecture/theming.md#computed-decorations-and-nesting-roles).

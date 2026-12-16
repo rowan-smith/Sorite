@@ -17,7 +17,17 @@ import type { DecorationsReply, DiagnosticsReply, DocumentTransport, OpenedDocum
 import { type ConvenienceOptions, conveniences } from "./conveniences";
 import { blinkIdleMs, blinkTimeout } from "./blink";
 import { diagnosticsField, diagnosticsTooltip, setDiagnostics } from "./diagnostics";
-import { breakpointGutter, ghostField, providerDecorations, providerField, setBreakpoints, setProviderDecorations } from "./decorations";
+import {
+  breakpointGutter,
+  foregroundDecorations,
+  foregroundField,
+  ghostField,
+  providerDecorations,
+  providerField,
+  setBreakpoints,
+  setForegroundDecorations,
+  setProviderDecorations,
+} from "./decorations";
 import { type DebugMarks, debugField, setDebugMarks } from "./debugView";
 import { annotationGutter, setAnnotations } from "./annotations";
 import { changeGutter, setChanges } from "./changes";
@@ -27,7 +37,7 @@ import type { WireAnnotation, WireDocumentChanges } from "../bridge/protocol";
 import { bindInline, type InlineSource } from "./inline";
 import { confirmedMapper, matchesField } from "./find";
 import { indentFolding } from "./folding";
-import { indentGuides, rainbow } from "./guides";
+import { indentGuides } from "./guides";
 import { mergeSpans, spanDecorations, spansField } from "./highlight";
 import type { SyncRegistry } from "./registry";
 import { stickyDefault, stickyScroll } from "./sticky";
@@ -107,7 +117,6 @@ interface Props {
 
 export interface DisplayOptions {
   indentGuides: boolean;
-  rainbowBrackets: boolean;
 }
 
 const PLAIN: ConvenienceOptions = { autoIndent: false, autoClose: false };
@@ -224,7 +233,11 @@ export function Editor({
         void fetchDecorations?.(opened.doc, fromLine, toLine).then((reply) => {
           if (disposed || reply.revision !== sync.confirmedRevision) return;
           const set = providerDecorations(target.state, reply.items, sync.confirmedLen);
-          if (set) target.dispatch({ effects: setProviderDecorations.of(set) });
+          const colours = foregroundDecorations(target.state, reply.foreground, sync.confirmedLen);
+          const effects = [];
+          if (set) effects.push(setProviderDecorations.of(set));
+          if (colours) effects.push(setForegroundDecorations.of(colours));
+          if (effects.length) target.dispatch({ effects });
         }, () => undefined);
       }, 30);
     };
@@ -307,7 +320,7 @@ export function Editor({
     const unsubscribeAnnotations = vcsAnnotations?.events.on(opened.doc, loadAnnotations);
     const ghost = inline && !readOnly ? bindInline(opened.doc, inline.source, sync, viewOrNull) : null;
     const unsubscribeInline = ghost && inline ? inline.events.on(opened.doc, ghost.refresh) : null;
-    const shown = display?.() ?? { indentGuides: true, rainbowBrackets: false };
+    const shown = display?.() ?? { indentGuides: true };
     semantic = semantics && !readOnly ? bindSemantics(semantics.source, sync, viewOrNull, semantics.unavailable) : null;
     const unsubscribeSemantic = semantic && semantics ? semantics.events.on(opened.doc, semantic.refresh) : null;
     const coreKeys = Prec.highest(
@@ -349,9 +362,9 @@ export function Editor({
           diag.includes("no-active-line") ? [] : highlightActiveLine(),
           spansField,
           providerField,
+          foregroundField,
           ghostField,
           shown.indentGuides ? indentGuides : [],
-          shown.rainbowBrackets ? rainbow : [],
           matchesField,
           debugField,
           diagnosticsField,

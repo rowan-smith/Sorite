@@ -442,6 +442,7 @@ mod tests {
             sorite_session_host::appearance::Appearance,
             sorite_session_host::appearance::WireDecorationStyle,
             sorite_session_host::appearance::WireDecoration,
+            sorite_session_host::appearance::WireForeground,
             sorite_session_host::appearance::DecorationsReply,
             sorite_session_host::extensions::ExtensionsReply,
             sorite_session_host::extensions::WireExtension,

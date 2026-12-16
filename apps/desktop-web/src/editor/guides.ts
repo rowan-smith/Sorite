@@ -1,13 +1,12 @@
-// Indentation guides and rainbow brackets: drawn for the visible lines
-// only, from the editor's text (no request to the core). Brackets inside
-// strings and comments (the core's syntax spans) are skipped. Nesting is
-// counted from at most RAINBOW_LOOKBACK characters before the viewport, so
-// a very long block can start its colours at the wrong depth; that only
-// changes a colour.
-import { type EditorState, Prec, type Range, RangeSetBuilder } from "@codemirror/state";
+// Indentation guides: drawn for the visible lines only, from the editor's
+// text (no request to the core, so scrolling never waits). The rules are
+// the native editor view's (`ide-editor-view` structure.rs); shared test
+// vectors keep the two in step. Rainbow Brackets are no longer computed
+// here: the core's decoration provider colours them (ADR 0073) and the
+// page draws its answer (`decorations.ts`, NF-028).
+import { RangeSetBuilder } from "@codemirror/state";
 import { Decoration, type DecorationSet, type EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import { getIndentUnit } from "@codemirror/language";
-import { mergeSpans, setSpans, spansField } from "./highlight";
 
 /** Columns of leading whitespace (tabs to `tabSize`), or null for a blank line. */
 export function indentColumns(text: string, tabSize: number): number | null {
@@ -99,108 +98,3 @@ export const indentGuides = ViewPlugin.fromClass(
   },
   { decorations: (p) => p.decorations },
 );
-
-// ---- rainbow brackets ---------------------------------------------------
-
-export const RAINBOW_COLOURS = 6;
-export const RAINBOW_LOOKBACK = 20_000;
-const OPEN = "([{";
-const CLOSE = ")]}";
-
-/** Bracket positions in `[from, to)` with their depth, counting from
- * `scanFrom`; `skip` holds sorted, non-overlapping string/comment ranges. */
-export function rainbowBrackets(
-  text: string,
-  scanFrom: number,
-  from: number,
-  to: number,
-  skip: readonly (readonly [number, number])[],
-): [number, number][] {
-  const out: [number, number][] = [];
-  let depth = 0;
-  let s = 0;
-  for (let i = scanFrom; i < Math.min(to, text.length); i++) {
-    while (s < skip.length && (skip[s]?.[1] ?? 0) <= i) s++;
-    const range = skip[s];
-    if (range && range[0] <= i) {
-      i = range[1] - 1;
-      continue;
-    }
-    const ch = text[i] ?? "";
-    if (OPEN.includes(ch)) {
-      if (i >= from) out.push([i, depth % RAINBOW_COLOURS]);
-      depth++;
-    } else if (CLOSE.includes(ch)) {
-      depth = Math.max(0, depth - 1);
-      if (i >= from) out.push([i, depth % RAINBOW_COLOURS]);
-    }
-  }
-  return out;
-}
-
-/** Drawn ranges merged where the gap between them is at most
- * RAINBOW_LOOKBACK (H04). */
-export function rainbowWindows(ranges: readonly { from: number; to: number }[]): { from: number; to: number }[] {
-  const out: { from: number; to: number }[] = [];
-  for (const r of ranges) {
-    const last = out[out.length - 1];
-    if (last && r.from - last.to <= RAINBOW_LOOKBACK) last.to = Math.max(last.to, r.to);
-    else out.push({ from: r.from, to: r.to });
-  }
-  return out;
-}
-
-const rainbowMarks = Array.from({ length: RAINBOW_COLOURS }, (_, i) => Decoration.mark({ class: `cm-rainbow-${i}` }));
-
-/** String and comment ranges from the core's syntax spans. */
-function quietRanges(state: EditorState, from: number, to: number): [number, number][] {
-  const out: [number, number][] = [];
-  const spans = state.field(spansField, false);
-  if (!spans) return out;
-  spans.between(from, to, (a, b, deco) => {
-    const cls = (deco.spec as { class?: string }).class ?? "";
-    if (cls === "tok-string" || cls === "tok-comment") {
-      const last = out[out.length - 1];
-      if (last && a <= last[1]) last[1] = Math.max(last[1], b);
-      else out.push([a, b]);
-    }
-  });
-  return out;
-}
-
-function rainbowDecorations(view: EditorView): DecorationSet {
-  const { state } = view;
-  const ranges: Range<Decoration>[] = [];
-  // Only what is drawn: on a very long line CodeMirror draws a window
-  // around the caret and leaves gaps, so scanning the whole viewport would
-  // read the whole line on every keystroke (H04). Drawn ranges closer than
-  // RAINBOW_LOOKBACK (split by folds, say) are scanned together, so
-  // nesting carries across them as before; each window counts from at most
-  // RAINBOW_LOOKBACK characters before it.
-  for (const { from, to } of rainbowWindows(view.visibleRanges)) {
-    const scanFrom = Math.max(0, from - RAINBOW_LOOKBACK);
-    const text = state.sliceDoc(scanFrom, to);
-    const skip = quietRanges(state, scanFrom, to).map(([a, b]) => [a - scanFrom, b - scanFrom] as const);
-    for (const [at, depth] of rainbowBrackets(text, 0, from - scanFrom, to - scanFrom, skip)) {
-      const mark = rainbowMarks[depth];
-      if (mark) ranges.push(mark.range(scanFrom + at, scanFrom + at + 1));
-    }
-  }
-  return Decoration.set(ranges, true);
-}
-
-// Highest precedence: drawn innermost, so the bracket colour wins over the
-// syntax colour (punctuation) around it.
-export const rainbow = Prec.highest(ViewPlugin.fromClass(
-  class {
-    decorations: DecorationSet;
-    constructor(view: EditorView) {
-      this.decorations = rainbowDecorations(view);
-    }
-    update(u: ViewUpdate) {
-      const spans = u.transactions.some((tr) => tr.effects.some((e) => e.is(setSpans) || e.is(mergeSpans)));
-      if (u.docChanged || u.viewportChanged || spans) this.decorations = rainbowDecorations(u.view);
-    }
-  },
-  { decorations: (p) => p.decorations },
-));

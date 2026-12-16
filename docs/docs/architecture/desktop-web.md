@@ -151,7 +151,7 @@ Editor tabs can be **pinned** (kept first, skipped by *Close Others*), **dragged
 - **Split view** shares one replica: the second view mirrors the first, which alone syncs with the core. **Compare with Saved** shows the file and the buffer with `@codemirror/merge`, loaded on demand.
 - **Folding** (by indentation) and **bracket matching** are presentation only. Multi-cursor ranges are selections of record in the core.
 - **Inline AI suggestions** are the core's, requested after a typing pause where the folder opted in. The editor draws one as ghost text only while it matches the replica's revision and caret; Tab inserts it through the core as one undoable change.
-- **Appearance.** The core's theme reaches the page as colours (`appearance`), written as CSS variables; a switch (`set_theme`, `appearanceChanged`) repaints without reopening anything. The core's decoration providers (`document_decorations`) and breakpoints are drawn like spans, by revision; indentation guides and rainbow brackets are drawn locally for visible lines.
+- **Appearance.** The core's theme reaches the page as colours (`appearance`), written as CSS variables; a switch (`set_theme`, `appearanceChanged`) repaints without reopening anything. The core's decoration providers (`document_decorations`) and breakpoints are drawn like spans, by revision; indentation guides are drawn locally for visible lines; Rainbow Brackets arrive from the core as text colours (`foreground`, ADR 0073) and the page computes no nesting.
 
 ## Transports
 

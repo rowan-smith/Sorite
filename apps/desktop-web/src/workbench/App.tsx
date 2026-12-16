@@ -307,7 +307,7 @@ export function App({ transport }: { transport: Transport }) {
   }, []);
   const displaySettings = useCallback(() => {
     const e = editorSettings.current;
-    return { indentGuides: e?.indentGuides ?? true, rainbowBrackets: e?.rainbowBrackets ?? false };
+    return { indentGuides: e?.indentGuides ?? true };
   }, []);
   // The core's theme (CSS variables on the root) and the theme picker.
   const [appearance, setAppearance] = useState<Appearance | null>(null);

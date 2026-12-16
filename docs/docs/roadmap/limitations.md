@@ -36,6 +36,7 @@ The egui app now edits through the native editor view (NF-003), so it has severa
 - Find in Files replaces only matches within the first 400 characters of a line (the core keeps that much of each line); later matches on a long line are listed but left alone. The WebView has the same limit.
 - Search results are marked out of date when an open file is edited after the search, but not when a file changes on disk; search again to refresh them.
 - Problems does not list the development environment's missing or incompatible tools as the WebView does; the Settings dialog's Build page shows each project's missing tools.
+- The WebView workbench draws Rainbow Brackets from the core's provider (since NF-028) but not Rainbow Indents' coloured guides; it keeps its ordinary indentation guides.
 - Rainbow brackets (off by default) pass over lines longer than 4,096 characters, which are neither coloured nor counted. Strings and comments that start more than 64 lines above the screen are counted as code when the colours are worked out, so a bracket inside one can shift the colours below it.
 - The References window shows a reference's line text only where the core has it; rust-analyzer gives none for files that are not open, so those rows show only the line number.
 - Inline AI suggestions: the first line is drawn in the text, further lines in a box below it.
