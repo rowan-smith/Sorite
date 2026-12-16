@@ -225,9 +225,10 @@ fn lexical_errors_are_reported_where_they_start() {
         codes("postgresql", r"SELECT 'it\'s'"),
         ["unterminated-string"]
     );
-    // Messages never claim a syntax check.
+    // Messages never claim a syntax check, and say they are lexical.
     for d in analyse("generic", "SELECT 'x").diagnostics {
         assert!(!d.message.to_lowercase().contains("syntax"));
+        assert!(d.message.starts_with("Lexical: "), "{}", d.message);
     }
 }
 

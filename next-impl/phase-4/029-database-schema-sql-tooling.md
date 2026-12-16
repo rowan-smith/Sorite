@@ -112,3 +112,7 @@ Source: [Language extensions and engineering inspectors, section 6a](../../docs/
 ## Amendment (2026-12-16): genuine SQL Server plan fixtures
 
 The offline plan inspector's SQL Server fixtures are now genuine SQL Server 2022 showplans, captured from a temporary, network-less Developer Edition container on synthetic data (`extensions/languages/sql/tests/fixtures/mssql2022/README.md`). That container was for fixtures only. It is not a database client, and live plans from a connection remain in this package, behind its approval.
+
+## Amendment (2026-12-16): embedded SQL (ADR 0096)
+
+Database-aware intelligence (table and column names, schema diagnostics) applies to SQL in annotated strings as well as `.sql` files. It goes through the same analyser and region path, and stays gated with this package. Diagnostics stay explicitly lexical until full syntax analysis exists.

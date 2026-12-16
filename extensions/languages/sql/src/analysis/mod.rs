@@ -132,7 +132,8 @@ impl Analyser for SqlAnalyser {
             .map(|e| AnalysisDiagnostic {
                 range: e.range.clone(),
                 severity: DiagnosticSeverity::Error,
-                message: e.message.clone(),
+                // Lexical only: never a claim that the SQL is valid.
+                message: format!("Lexical: {}", e.message),
                 code: Some(e.code.into()),
             })
             .collect();

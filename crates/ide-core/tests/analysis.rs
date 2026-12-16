@@ -674,7 +674,7 @@ fn the_bundled_sql_analyser_follows_the_dialect_setting() {
     fs::write(&path, "CREATE TABLE app.t (a int);\nSELECT 'it\\'s';\n").unwrap();
     let id = ide.open_file(&path).unwrap();
     settle(&mut ide);
-    assert_eq!(messages(&ide, id), ["sql|This string is never closed"]);
+    assert_eq!(messages(&ide, id), ["sql|Lexical: This string is never closed"]);
     ide.request_outline(id).unwrap();
     let names: Vec<String> = ide
         .outline(id)
@@ -855,7 +855,14 @@ fn embedded_regexes_are_checked_only_by_their_own_engine() {
     let found = embedded(&ide, rust);
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].starts_with("Rust regex:"), "{found:?}");
-    assert!(embedded(&ide, python).is_empty());
+    // The Python pattern is not checked, and says so (a hint), so it does
+    // not look like a pattern that passed.
+    let python_found = embedded(&ide, python);
+    assert_eq!(python_found.len(), 1, "{python_found:?}");
+    assert!(
+        python_found[0].starts_with("Not checked: the python (assumed) regex engine"),
+        "{python_found:?}"
+    );
     assert_eq!(
         ide.embedded_status(python)
             .unwrap()
