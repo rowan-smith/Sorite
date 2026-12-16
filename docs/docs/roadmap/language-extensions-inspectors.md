@@ -278,8 +278,14 @@ Before ADR 0096, the owner approved a small provider-neutral amendment to format
   - The bounds are those of Markdown's injections: regions in the visible window only, at most 512, 64 KiB each, cached by content.
   - SQL and regex have no grammar, so their literals look as before. Lexical highlighting for SQL stays in P4-035 (decision D-2).
   - Tests: `crates/ide-languages/tests/embedded_regions.rs`, `annotated_regions_are_highlighted_in_their_own_language` and `placeholders_keep_the_literal_colour`.
+- **Slice 2g: completion inside regions.** With the caret inside an annotated literal, completion asks the region's analyser (SQL keywords today) instead of the host's.
+  - The word being completed is taken in the decoded text, so an escape such as `\n` just before it is not part of it.
+  - Each item's insertion is written into the literal through the host codec and validated like any region edit, by decoding the rebuilt literal. Items the literal cannot hold are left out. At most 200 items are checked.
+  - The answer is used only for the same host revision, region and caret, under the analyser's current stamp. A caret inside an escape or an interpolation, or a region whose analyser offers no completion (regex), falls back to the host's own completion.
+  - Edit validation now decodes only the literal, not the whole file, so its cost follows the literal's size. Codecs are documented as reading nothing outside the literal.
+  - Test: `crates/ide-core/tests/analysis.rs`, `completion_inside_an_annotated_literal_comes_from_its_language`.
 - **Next** (not started):
-  - outline and completion inside regions;
+  - outline inside regions;
   - Python concatenated literals;
   - measurements of typing latency and memory with regions.
 

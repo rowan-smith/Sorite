@@ -1050,7 +1050,7 @@ impl Ide {
             self.start_structured_completion(id, typed, after_quote, items);
             return Ok(());
         }
-        if self.request_analysis_completion(id) {
+        if self.request_embedded_completion(id) || self.request_analysis_completion(id) {
             return Ok(());
         }
         self.semantic_target(id, SemanticOp::Completion)?;

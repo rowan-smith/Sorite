@@ -16,7 +16,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-use ide_languages::analysis::{AnalysisResult, DiagnosticSeverity};
+use ide_languages::analysis::{AnalysisResult, CompletionItem, DiagnosticSeverity};
 use ide_languages::embedded::EmbeddedRegion;
 use ide_languages::provider::{ProviderId, ProviderRole};
 use ide_languages::{LanguageId, LiteralsSpec, RegionSet};
@@ -28,12 +28,17 @@ use crate::Ide;
 use crate::config::AnalysisPreference;
 use crate::documents::{DiagnosticsFreshness, DocumentDiagnostic, DocumentId, Severity};
 use ide_languages::analysis::{FormatOptions, FormatOutcome};
-use ide_languages::embedded::{HostLiteral, default_placeholder, edits_to_host};
+use ide_languages::embedded::{
+    Affinity, HostLiteral, default_placeholder, edit_to_host, edits_to_host,
+};
 
 /// Regions analysed per host document; the rest are only listed.
 pub const MAX_ANALYSED_REGIONS: usize = 64;
 /// Regions analysed across all open documents.
 pub const MAX_ANALYSED_REGIONS_TOTAL: usize = 256;
+/// Completion items of one region answer that are checked against the
+/// literal and offered (each check decodes the literal once).
+pub const MAX_REGION_COMPLETIONS: usize = 200;
 
 /// A finished analysis of one region.
 #[derive(Debug)]
@@ -486,6 +491,142 @@ impl Ide {
             .iter()
             .position(|r| r.host.start <= byte && byte <= r.host.end)?;
         Some((u32::try_from(index).ok()?, set.regions[index].clone()))
+    }
+
+    /// Ask the analyser of the embedded region at the caret for completion
+    /// (ADR 0096): inside an annotated literal its own language answers.
+    /// `false` when the caret is in no region, sits inside an escape or an
+    /// interpolation, or the region's analyser offers no completion; the
+    /// host's own completion is used then.
+    pub(crate) fn request_embedded_completion(&mut self, id: DocumentId) -> bool {
+        let Some(doc) = self.documents.get(&id) else {
+            return false;
+        };
+        let caret = doc.selection.head;
+        let byte = doc.text.char_to_byte(caret);
+        let Some((index, region)) = self.region_at(id, caret) else {
+            return false;
+        };
+        let Some(offset) = region.map.to_virtual(byte, Affinity::End).exact() else {
+            return false;
+        };
+        let Some(provider) = self.region_analyser(&region.target.language) else {
+            return false;
+        };
+        let providers = &self.providers;
+        if !self.analysis.activate(
+            &provider,
+            || providers.get(&provider).and_then(|p| p.analyser()),
+            &self.waker,
+        ) || !self.analysis.info(&provider).is_some_and(|i| i.completion)
+        {
+            return false;
+        }
+        let job = Job {
+            doc: id,
+            revision: region.provenance.host_revision,
+            language: region.target.language.clone(),
+            text: Arc::from(region.text.as_str()),
+            settings: self.region_settings(id, &provider, &region),
+            call: Call::Complete {
+                offset,
+                region: Some(index),
+            },
+        };
+        if let Some(host) = self.analysis.embedded.hosts.get_mut(&id)
+            && !host.analysers.contains(&provider)
+        {
+            host.analysers.push(provider.clone());
+        }
+        if let Err(why) = self.analysis.post(&provider, job) {
+            self.notices.push(crate::session::Notice::Info(why));
+        }
+        self.analysis.step(std::time::Instant::now());
+        true
+    }
+
+    /// Use a region's completion answer: dropped unless the host text, the
+    /// region, the caret and the analyser's stamp still hold. Each item's
+    /// insertion is written into the literal through the host codec and
+    /// validated like any region edit; items the literal cannot hold are
+    /// left out.
+    pub(super) fn embedded_completion_answer(
+        &mut self,
+        id: DocumentId,
+        index: u32,
+        stamp: Stamp,
+        offset: usize,
+        items: Vec<CompletionItem>,
+    ) {
+        let Some(doc) = self.documents.get(&id) else {
+            return;
+        };
+        let revision = doc.revision().0;
+        if stamp.revision != revision || items.is_empty() {
+            return;
+        }
+        let Some(region) = self
+            .analysis
+            .embedded
+            .hosts
+            .get(&id)
+            .and_then(|h| h.set.clone())
+            .filter(|s| s.revision == revision)
+            .and_then(|s| s.regions.get(index as usize).cloned())
+        else {
+            return;
+        };
+        let caret = doc.selection.head;
+        let caret_byte = doc.text.char_to_byte(caret);
+        if region.map.to_virtual(caret_byte, Affinity::End).exact() != Some(offset)
+            || !region.text.is_char_boundary(offset)
+        {
+            return;
+        }
+        let Some(provider) = self.region_analyser(&region.target.language) else {
+            return;
+        };
+        let settings = settings_hash(&self.region_settings(id, &provider, &region));
+        if self.analysis.stamp(&provider, revision, settings) != Some(stamp) {
+            return;
+        }
+        let Some((_, codec)) = self.literals_binding(id) else {
+            return;
+        };
+        // The word before the offset, in the region's own text.
+        let word = region.text[..offset]
+            .char_indices()
+            .rev()
+            .take_while(|(_, c)| c.is_alphanumeric() || *c == '_')
+            .last()
+            .map_or(offset, |(i, _)| i);
+        let whole = doc.text.rope().to_string();
+        let literal = HostLiteral {
+            text: &whole,
+            revision,
+            literal: &region.literal,
+            codec: &*codec,
+            placeholder: &default_placeholder,
+        };
+        let mut anchor = None;
+        let mut kept = Vec::new();
+        for mut item in items.into_iter().take(MAX_REGION_COMPLETIONS) {
+            let Ok((range, encoded)) = edit_to_host(&literal, &region, word..offset, &item.insert)
+            else {
+                continue;
+            };
+            if range.end != caret_byte || anchor.is_some_and(|a| a != range.start) {
+                continue;
+            }
+            anchor = Some(range.start);
+            item.insert = encoded;
+            kept.push(super::structured_completion(item));
+        }
+        let Some(anchor) = anchor else {
+            return;
+        };
+        let typed = caret - doc.text.byte_to_char(anchor);
+        self.start_structured_completion(id, typed, false, kept);
     }
 
     /// Format the embedded region at char offset `at` of `id` with its

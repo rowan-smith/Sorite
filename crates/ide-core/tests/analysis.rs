@@ -866,3 +866,67 @@ fn embedded_regexes_are_checked_only_by_their_own_engine() {
         1
     );
 }
+
+/// Completion inside an annotated literal comes from the region's own
+/// analyser: the word is taken in the decoded text (so `\n` before it is
+/// not part of it), and the accepted item is written through the codec.
+#[test]
+fn completion_inside_an_annotated_literal_comes_from_its_language() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("w");
+    fs::create_dir_all(&root).unwrap();
+    let root = ide_core::workspace::canonicalize(&root).unwrap();
+    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(dir.path().join("config"))));
+    ide.open_workspace(&root).unwrap();
+    let path = root.join("lib.rs");
+    let source = "fn f() {\n    // language=sql\n    let q = \"SELECT *\\nFR\";\n}\n";
+    fs::write(&path, source).unwrap();
+    let id = ide.open_file(&path).unwrap();
+    for _ in 0..4 {
+        assert!(ide.wait_for_syntax(Duration::from_secs(10)));
+        ide.poll(Instant::now());
+        settle(&mut ide);
+    }
+    let caret = source.find("FR\"").unwrap() + 2;
+    let mut selection = ide.document(id).unwrap().selection;
+    selection.anchor = caret;
+    selection.head = caret;
+    ide.set_selection(id, selection);
+    ide.request_completion(
+        id,
+        ide_core::languages::lsp::semantic::CompletionTrigger::Invoked,
+    )
+    .unwrap();
+    settle(&mut ide);
+    let view = ide.completion().expect("a completion popup");
+    let labels: Vec<&str> = view.entries.iter().map(|e| e.label.as_str()).collect();
+    assert!(labels.contains(&"FROM"), "{labels:?}");
+    assert_eq!(view.anchor, caret - 2, "the word is FR, not nFR");
+    let from = labels.iter().position(|l| *l == "FROM").unwrap();
+    while ide.completion().unwrap().selected != from {
+        ide.completion_select(1);
+    }
+    ide.completion_accept().unwrap();
+    assert_eq!(
+        ide.document(id).unwrap().text.text(),
+        source.replace("\\nFR\"", "\\nFROM\""),
+    );
+
+    // Outside the literal the region does not answer.
+    let outside = source.find("let q").unwrap() + 2;
+    let mut selection = ide.document(id).unwrap().selection;
+    selection.anchor = outside;
+    selection.head = outside;
+    ide.set_selection(id, selection);
+    ide.completion_close();
+    ide.request_completion(
+        id,
+        ide_core::languages::lsp::semantic::CompletionTrigger::Invoked,
+    )
+    .ok();
+    settle(&mut ide);
+    assert!(
+        ide.completion()
+            .is_none_or(|v| !v.entries.iter().any(|e| e.label == "FROM"))
+    );
+}
