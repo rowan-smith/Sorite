@@ -52,6 +52,10 @@ use ide_languages::provider::{CancelToken, ProviderId};
 use crate::documents::DocumentId;
 use crate::subsystem::{Cx, Subsystem};
 
+#[path = "analysis/embedded.rs"]
+mod embedded;
+pub use embedded::EmbeddedStatus;
+
 /// How long a call may run before its result is discarded.
 pub const DEADLINE: Duration = Duration::from_secs(2);
 
@@ -80,12 +84,24 @@ pub enum Call {
         range: Option<Range<usize>>,
         options: FormatOptions,
     },
+    /// Analyse embedded region `index` of the host document (ADR 0096):
+    /// the job's text and language are the region's.
+    AnalyseRegion {
+        index: u32,
+    },
+    /// Format embedded region `index` (all of its text).
+    FormatRegion {
+        index: u32,
+        options: FormatOptions,
+    },
 }
 
 impl Call {
     fn kind(&self) -> CallKind {
         match self {
             Call::Analyse => CallKind::Analyse,
+            Call::AnalyseRegion { index } => CallKind::Region(*index),
+            Call::FormatRegion { index, .. } => CallKind::RegionFormat(*index),
             Call::Complete { .. } => CallKind::Complete,
             Call::Format { .. } => CallKind::Format,
         }
@@ -97,6 +113,19 @@ pub enum CallKind {
     Analyse,
     Complete,
     Format,
+    Region(u32),
+    RegionFormat(u32),
+}
+
+impl CallKind {
+    /// A formatting call, and the region it formats (if any).
+    fn formats(self) -> Option<Option<u32>> {
+        match self {
+            CallKind::Format => Some(None),
+            CallKind::RegionFormat(index) => Some(Some(index)),
+            _ => None,
+        }
+    }
 }
 
 /// A job as the root posts it.
@@ -123,6 +152,8 @@ pub enum Answer {
     Format {
         doc: DocumentId,
         stamp: Stamp,
+        /// The embedded region formatted, or `None` for the document.
+        region: Option<u32>,
         outcome: Result<FormatOutcome, FormatFailure>,
     },
 }
@@ -274,12 +305,17 @@ fn run(analyser: &dyn Analyser, work: Work, limits: &AnalysisLimits) -> Done {
             limits,
         };
         match &job.call {
-            Call::Analyse => analyser.analyse(&request).map(Output::Analysis),
+            Call::Analyse | Call::AnalyseRegion { .. } => {
+                analyser.analyse(&request).map(Output::Analysis)
+            }
             Call::Complete { offset } => analyser
                 .complete(&request, *offset)
                 .map(Output::Completions),
             Call::Format { range, options } => analyser
                 .format(&request, range.clone(), *options)
+                .map(Output::Format),
+            Call::FormatRegion { options, .. } => analyser
+                .format(&request, None, *options)
                 .map(Output::Format),
         }
     }));
@@ -314,8 +350,6 @@ pub struct DocState {
     pub published: Serving,
     /// The last formatting call's outcome that was used.
     pub format_report: Option<FormatReport>,
-    /// The notification that reports it, if one is live.
-    format_notice: Option<crate::notifications::NotificationId>,
 }
 
 /// How the last formatting call for a document ended, for frontends
@@ -374,6 +408,10 @@ pub(crate) struct AnalysisState {
     pub(crate) docs: HashMap<DocumentId, DocState>,
     answers: Vec<Answer>,
     notices: Vec<String>,
+    /// Embedded regions of host documents (ADR 0096).
+    pub(crate) embedded: embedded::EmbeddedState,
+    /// The live notification reporting each document's last formatting.
+    format_notices: HashMap<DocumentId, crate::notifications::NotificationId>,
 }
 
 impl std::fmt::Debug for AnalysisState {
@@ -408,6 +446,8 @@ impl AnalysisState {
             docs: HashMap::new(),
             answers: Vec::new(),
             notices: Vec::new(),
+            embedded: embedded::EmbeddedState::default(),
+            format_notices: HashMap::new(),
         }
     }
 
@@ -479,7 +519,6 @@ impl AnalysisState {
                 fresh: false,
                 published: Serving::default(),
                 format_report: None,
-                format_notice: None,
             },
         );
     }
@@ -496,7 +535,8 @@ impl AnalysisState {
     /// Stop analysers no tracked document uses (deactivation: their
     /// workers end, their activation generation is retired).
     pub(crate) fn stop_unused(&mut self) {
-        let used: Vec<ProviderId> = self.docs.values().map(|d| d.provider.clone()).collect();
+        let mut used: Vec<ProviderId> = self.docs.values().map(|d| d.provider.clone()).collect();
+        used.extend(self.embedded.providers_in_use());
         // Switched-off analysers stay listed so they are not started
         // again this session.
         self.slots.retain(|id, slot| slot.off || used.contains(id));
@@ -611,10 +651,13 @@ impl AnalysisState {
             while let Ok(done) = slot.done.try_recv() {
                 let overran = slot.running.take().is_some_and(|r| r.overran);
                 let current = !overran && done.stamp.activation == slot.activation;
-                let format = matches!(done.call, Call::Format { .. });
+                let formats = done.call.kind().formats();
+                let format = formats.is_some();
+                let region = formats.flatten();
                 let failed = |why: String| Answer::Format {
                     doc: done.doc,
                     stamp: done.stamp,
+                    region,
                     outcome: Err(FormatFailure::Failed(why)),
                 };
                 match done.outcome {
@@ -638,11 +681,13 @@ impl AnalysisState {
                                 AnalysisError::Cancelled => Answer::Format {
                                     doc: done.doc,
                                     stamp: done.stamp,
+                                    region,
                                     outcome: Err(FormatFailure::Cancelled),
                                 },
                                 AnalysisError::TimedOut => Answer::Format {
                                     doc: done.doc,
                                     stamp: done.stamp,
+                                    region,
                                     outcome: Err(FormatFailure::TimedOut),
                                 },
                                 other => failed(other.to_string()),
@@ -650,6 +695,24 @@ impl AnalysisState {
                         }
                     }
                     Ok(_) if !current => {}
+                    Ok(Output::Analysis(mut result))
+                        if matches!(done.call, Call::AnalyseRegion { .. }) =>
+                    {
+                        let Call::AnalyseRegion { index } = done.call else {
+                            continue;
+                        };
+                        // Regions keep no state between calls.
+                        result.bound(&done.text, &limits, 0);
+                        result.state = None;
+                        self.embedded.answers.push(embedded::RegionAnswer {
+                            doc: done.doc,
+                            index,
+                            provider: provider.clone(),
+                            stamp: done.stamp,
+                            text: Arc::clone(&done.text),
+                            result: Arc::new(result),
+                        });
+                    }
                     Ok(Output::Analysis(mut result)) => {
                         let Some(doc) = self.docs.get_mut(&done.doc) else {
                             continue;
@@ -689,6 +752,7 @@ impl AnalysisState {
                         self.answers.push(Answer::Format {
                             doc: done.doc,
                             stamp: done.stamp,
+                            region,
                             outcome,
                         });
                     }
@@ -702,10 +766,11 @@ impl AnalysisState {
             {
                 running.overran = true;
                 running.cancel.cancel();
-                if running.kind == CallKind::Format {
+                if let Some(region) = running.kind.formats() {
                     self.answers.push(Answer::Format {
                         doc: running.doc,
                         stamp: running.stamp,
+                        region,
                         outcome: Err(FormatFailure::TimedOut),
                     });
                 }
@@ -1013,6 +1078,7 @@ impl Ide {
                 }
             }
         }
+        self.embedded_tick();
         // A formatting call whose text or settings moved on is cancelled:
         // its answer would be dropped anyway.
         for (provider, id, stamp) in self.analysis.running(CallKind::Format) {
@@ -1031,6 +1097,7 @@ impl Ide {
             }
         }
         self.analysis_answers();
+        self.embedded_answers();
         for notice in self.analysis.take_notices() {
             self.notices.push(super::Notice::Warning(notice));
         }
@@ -1185,6 +1252,7 @@ impl Ide {
         diagnostics: &mut Vec<DocumentDiagnostic>,
     ) {
         diagnostics.extend(self.analysis_diagnostics(id));
+        diagnostics.extend(self.embedded_diagnostics(id));
     }
 
     /// Serve an outline request from the analyser. `false` when it does
@@ -1422,8 +1490,15 @@ impl Ide {
                 Answer::Format {
                     doc: id,
                     stamp,
+                    region: None,
                     outcome,
                 } => self.analysis_format_answer(id, stamp, outcome),
+                Answer::Format {
+                    doc: id,
+                    stamp,
+                    region: Some(index),
+                    outcome,
+                } => self.embedded_format_answer(id, index, stamp, outcome),
             }
         }
     }
@@ -1519,14 +1594,9 @@ impl Ide {
     /// outcome replaces the previous entry, and a complete format removes
     /// it. Skipped regions are counted, not notified one by one; the
     /// notification opens the first.
-    fn analysis_format_notify(&mut self, id: DocumentId, report: &FormatReport) {
+    pub(super) fn analysis_format_notify(&mut self, id: DocumentId, report: &FormatReport) {
         use crate::notifications as n;
-        if let Some(old) = self
-            .analysis
-            .docs
-            .get_mut(&id)
-            .and_then(|d| d.format_notice.take())
-        {
+        if let Some(old) = self.analysis.format_notices.remove(&id) {
             self.dismiss_notification(old);
         }
         let reason = report.reason.as_deref().unwrap_or("");
@@ -1599,9 +1669,7 @@ impl Ide {
             },
         });
         let notice = self.notify(spec);
-        if let Some(state) = self.analysis.docs.get_mut(&id) {
-            state.format_notice = Some(notice);
-        }
+        self.analysis.format_notices.insert(id, notice);
     }
 
     /// The outcome of the last formatting call by an analyser for `id`

@@ -253,7 +253,32 @@ Before ADR 0096, the owner approved a small provider-neutral amendment to format
 - **Slice 2b: regions from annotations.** A new provider role, `literals` (contract `sorite.language.literals`; provider contract 3.14), is served by `sorite.rust/literals` and `sorite.python/literals`.
   - `SyntaxTree::annotated_regions` finds `language=<id>` comments (optionally `dialect=<d>`) on the line before a literal, or a block comment just before it. It decodes the literal with the host codec and records the provenance. `language=none` leaves a literal alone, and an undecodable literal is skipped. The work is bounded: nodes visited, region size and count, and decoded bytes.
   - With no annotation, nothing is decoded; content alone never makes a region. Tests: `crates/ide-languages/tests/embedded_regions.rs`.
-- **Next** (not started): virtual documents in the core served by analysers (SQL), with diagnostics mapped into the host; applying mapped edits; aggregate workspace budgets and inherited privacy. Semantic recognition waits for the P4-002 fact model. Concatenated Python literals are not yet one region. There are no language servers on virtual documents.
+- **Slice 2c: virtual documents served by analysers.**
+  - When a document's language has a `literals` provider, the core gives its codec to the syntax worker. After each parse, the worker reports the annotated regions with the highlights.
+  - Each region whose language has an analyser (SQL today) runs as a region job on that analyser's worker, with the same deadlines, limits and failure counting as a real document. The annotation's dialect becomes the analyser's `dialect` setting.
+  - A result is used only for the host revision and region text it was computed from, under a current stamp. Its diagnostics are mapped through the source map onto the host, with source `sql (embedded)`. One that ends inside a placeholder is dropped.
+  - Limits: 64 analysed regions per document and 256 across open documents. The rest are counted as not analysed.
+  - A virtual document has no id and never goes to a language server, an AI provider or a share, so it inherits its host's restrictions.
+  - Test: `crates/ide-core/tests/analysis.rs`, `an_annotated_rust_string_is_checked_by_the_sql_analyser`. It covers the dialect from the annotation, mapping through an escape, an unannotated literal left alone, and an edit that clears the diagnostic.
+- **Slice 2d: formatting inside a region.** `Ide::format_embedded_region(id, at)` runs the region analyser's formatter on the decoded text.
+  - `edits_to_host` maps the edits into the literal. It encodes them with the host codec and validates them together by decoding the rebuilt literal, so the edits are applied all or nothing, as one undo step ("Format Embedded Code").
+  - The outcome is reported like document formatting: one notification per document, and `Ide::embedded_format_report`. A stale answer is dropped.
+  - Regions record the whole literal (`EmbeddedRegion::literal`). An edit that would touch a placeholder refuses the whole outcome.
+  - Test: `an_embedded_region_is_formatted_through_its_literal`. It covers a complete format with escaped quotes, one undo step, a refused region with a lexical error, and a request away from any region.
+  - Not yet a command. A palette entry and native UI need the NF queue.
+- **Slice 2e: regular expressions (D-6, first phase).** A new bundled extension, `sorite.regex` (crate `ide-lang-regex`), contributes the language `regex` and an analyser.
+  - It checks only the Rust `regex` engine, with `regex-syntax` (already in the product graph through `regex`, so no size is added). The engine comes from the annotation's `dialect=rust`, or from a Rust host when there is no dialect. The core now passes the host's language to region analysers as the `host_language` setting.
+  - Other engines are not checked and get no diagnostics: approximating them would present guesses as facts. Nothing is matched or run.
+  - A language with no extensions or file names is now accepted only when it names an analysis provider (it can only be embedded). Test: `crates/ide-extensions/tests/metadata.rs`, `a_language_without_files_needs_an_analyser_for_embedded_use`.
+  - Test: `crates/ide-core/tests/analysis.rs`, `embedded_regexes_are_checked_only_by_their_own_engine`: an unclosed group in a Rust raw string is reported as "Rust regex: ..."; a Python pattern with the same mistake is found as a region but not checked.
+  - Still to come in D-6: dialect-specific static analysis for other engines, and authoritative matching through runtimes or verified ports (P4-023, AW-002).
+- **Next** (not started):
+  - outline and completion inside regions;
+  - highlighting inside regions;
+  - Python concatenated literals;
+  - measurements of typing latency and memory with regions.
+
+  Semantic recognition waits for the P4-002 fact model. There are no language servers on virtual documents.
 
 ### SQL analyser evidence
 

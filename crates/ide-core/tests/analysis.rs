@@ -698,3 +698,171 @@ fn the_bundled_sql_analyser_follows_the_dialect_setting() {
     }
     assert!(messages(&ide, id).is_empty(), "{:?}", messages(&ide, id));
 }
+
+/// Embedded SQL in a Rust string (ADR 0096): the annotation names the
+/// region and its dialect, the bundled SQL analyser checks the decoded
+/// text, and its diagnostic lands on the right host characters. Fixing
+/// the text, or removing the annotation, removes the diagnostic.
+#[test]
+fn an_annotated_rust_string_is_checked_by_the_sql_analyser() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("w");
+    fs::create_dir_all(&root).unwrap();
+    let root = ide_core::workspace::canonicalize(&root).unwrap();
+    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(dir.path().join("config"))));
+    ide.open_workspace(&root).unwrap();
+    let path = root.join("lib.rs");
+    // `\\'` is a backslash and a quote: in PostgreSQL the backslash is
+    // plain, so the quote after `s` opens a string that never closes.
+    let source = "fn f() {\n    // language=sql dialect=postgresql\n    let q = \"SELECT 'it\\\\'s' FROM t\";\n    let r = \"SELECT 'not checked\";\n}\n";
+    fs::write(&path, source).unwrap();
+    let id = ide.open_file(&path).unwrap();
+    let settle_all = |ide: &mut Ide| {
+        for _ in 0..4 {
+            assert!(ide.wait_for_syntax(Duration::from_secs(10)));
+            ide.poll(Instant::now());
+            settle(ide);
+        }
+    };
+    settle_all(&mut ide);
+    let status = ide.embedded_status(id).expect("a host");
+    assert_eq!(status.literals, "sorite.rust/literals");
+    let regions = status.regions.expect("regions");
+    assert_eq!(regions.regions.len(), 1, "only the annotated literal");
+    assert_eq!(regions.regions[0].text, "SELECT 'it\\'s' FROM t");
+    assert_eq!(status.analysed, 1);
+    let embedded: Vec<_> = ide
+        .document(id)
+        .unwrap()
+        .diagnostics
+        .iter()
+        .filter(|d| d.source.as_deref() == Some("sql (embedded)"))
+        .cloned()
+        .collect();
+    assert_eq!(embedded.len(), 1, "{embedded:?}");
+    assert!(embedded[0].message.contains("never closed"), "{embedded:?}");
+    let quote = source.find("s' FROM").unwrap() + 1;
+    assert_eq!(embedded[0].range.start, quote, "mapped through the escape");
+
+    // MySQL reads the backslash as an escape: nothing to report.
+    let mysql = source.replace("dialect=postgresql", "dialect=mysql");
+    let mut all = ide.document(id).unwrap().selection;
+    all.anchor = 0;
+    all.head = ide.document(id).unwrap().text.len_chars();
+    ide.set_selection(id, all);
+    ide.edit(id, EditCommand::Insert(mysql));
+    settle_all(&mut ide);
+    assert!(
+        !ide.document(id)
+            .unwrap()
+            .diagnostics
+            .iter()
+            .any(|d| d.source.as_deref() == Some("sql (embedded)")),
+        "{:?}",
+        ide.document(id).unwrap().diagnostics
+    );
+}
+
+/// Formatting an embedded region (ADR 0096 decision 4): the analyser's
+/// edits are encoded for the host literal, validated by decoding the
+/// rebuilt literal, and applied as one undo step; a refusal changes
+/// nothing and is reported.
+#[test]
+fn an_embedded_region_is_formatted_through_its_literal() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("w");
+    fs::create_dir_all(&root).unwrap();
+    let root = ide_core::workspace::canonicalize(&root).unwrap();
+    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(dir.path().join("config"))));
+    ide.open_workspace(&root).unwrap();
+    let path = root.join("lib.rs");
+    let source = "fn f() {\n    // language=sql\n    let q = \"select a,b from \\\"t\\\" where x=1\";\n    // language=sql\n    let bad = \"select 'open\";\n}\n";
+    fs::write(&path, source).unwrap();
+    let id = ide.open_file(&path).unwrap();
+    let settle_all = |ide: &mut Ide| {
+        for _ in 0..4 {
+            assert!(ide.wait_for_syntax(Duration::from_secs(10)));
+            ide.poll(Instant::now());
+            settle(ide);
+        }
+    };
+    settle_all(&mut ide);
+    let at = source.find("select a").unwrap() + 3;
+    ide.format_embedded_region(id, at).unwrap();
+    settle_all(&mut ide);
+    let report = ide.embedded_format_report(id).cloned().expect("a report");
+    assert_eq!(report.kind, FormatReportKind::Complete, "{report:?}");
+    let text = ide.document(id).unwrap().text.text();
+    assert_ne!(text, source);
+    // Still one Rust string, quotes still escaped, and the region decodes
+    // to formatted SQL with the same tokens.
+    let status = ide.embedded_status(id).unwrap();
+    let regions = status.regions.unwrap();
+    let sql = &regions.regions[0].text;
+    assert!(sql.contains("\"t\"") && sql.contains('\n'), "{sql:?}");
+    assert!(text.contains("\\\"t\\\""), "{text}");
+    ide.undo(id);
+    assert_eq!(
+        ide.document(id).unwrap().text.text(),
+        source,
+        "one undo step"
+    );
+
+    // A region with a lexical error is refused whole.
+    settle_all(&mut ide);
+    let at = source.find("select 'open").unwrap() + 2;
+    ide.format_embedded_region(id, at).unwrap();
+    settle_all(&mut ide);
+    let report = ide.embedded_format_report(id).cloned().unwrap();
+    assert_eq!(report.kind, FormatReportKind::Refused, "{report:?}");
+    assert_eq!(ide.document(id).unwrap().text.text(), source);
+    // Nowhere near a region.
+    assert!(ide.format_embedded_region(id, 0).is_err());
+}
+
+/// A regex in a Rust string is checked by the Rust engine's own parser
+/// (decision D-6); one in Python is not checked, since no Python-engine
+/// validator exists yet.
+#[test]
+fn embedded_regexes_are_checked_only_by_their_own_engine() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("w");
+    fs::create_dir_all(&root).unwrap();
+    let root = ide_core::workspace::canonicalize(&root).unwrap();
+    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(dir.path().join("config"))));
+    ide.open_workspace(&root).unwrap();
+    let rust = root.join("lib.rs");
+    let rust_source = "fn f() {\n    // language=regex\n    let re = r\"^\\d+(a\";\n}\n";
+    fs::write(&rust, rust_source).unwrap();
+    let python = root.join("m.py");
+    fs::write(&python, "# language=regex\nPATTERN = r'(?<=x)(a'\n").unwrap();
+    let rust = ide.open_file(&rust).unwrap();
+    let python = ide.open_file(&python).unwrap();
+    for _ in 0..4 {
+        assert!(ide.wait_for_syntax(Duration::from_secs(10)));
+        ide.poll(Instant::now());
+        settle(&mut ide);
+    }
+    let embedded = |ide: &Ide, id| -> Vec<String> {
+        ide.document(id)
+            .unwrap()
+            .diagnostics
+            .iter()
+            .filter(|d| d.source.as_deref() == Some("regex (embedded)"))
+            .map(|d| d.message.clone())
+            .collect()
+    };
+    let found = embedded(&ide, rust);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].starts_with("Rust regex:"), "{found:?}");
+    assert!(embedded(&ide, python).is_empty());
+    assert_eq!(
+        ide.embedded_status(python)
+            .unwrap()
+            .regions
+            .unwrap()
+            .regions
+            .len(),
+        1
+    );
+}

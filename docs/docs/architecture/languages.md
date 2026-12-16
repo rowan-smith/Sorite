@@ -13,7 +13,7 @@ The `LanguageRegistry` maps exact file names and extensions to a `LanguageDefini
 | Field | Meaning |
 |---|---|
 | `id`, `name` | e.g. `rust`, "Rust" |
-| `extensions`, `file_names` | e.g. `rs`; `Cargo.lock` |
+| `extensions`, `file_names` | e.g. `rs`; `Cargo.lock`. A language may have neither only when it names an analysis provider: it is then reached only as embedded code, such as `regex` |
 | `grammar` | Built-in Tree-sitter grammar, if any |
 | `server` | Language server command, if any (from the semantic provider) |
 | `providers` | Provider ids by role, from the contributing manifest |
@@ -212,7 +212,7 @@ enum ProviderKind { Syntax, Semantic }
 
 ## SQL and in-process analysers
 
-SQL has no language server. Its diagnostics, outline, folding, keyword completion and formatting come from an in-process analyser in the bundled `sorite.sql` extension, under limits the core enforces. See [language analysers](./language-analysers.md).
+SQL has no language server. Its diagnostics, outline, folding, keyword completion and formatting come from an in-process analyser in the bundled `sorite.sql` extension, under limits the core enforces. The bundled `sorite.regex` extension checks regular expressions inside annotated strings of other languages, for the Rust engine only. See [language analysers](./language-analysers.md).
 
 ## Crate layout
 

@@ -24,6 +24,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use ide_language_api::embedded::{
+    Dropped, EmbeddedLimits, EmbeddedRegion, LiteralCodec, Provenance, RegionSource,
+};
 use ide_text::Rope;
 
 use crate::syntax::{GrammarId, HighlightSpan, MAX_SYNTAX_BYTES, SyntaxEdit, SyntaxTree};
@@ -62,6 +65,23 @@ pub struct Highlights {
     pub truncated: bool,
 }
 
+/// How a document's string literals are read for embedded regions
+/// (ADR 0096): the host language's codec and who contributed it.
+#[derive(Debug, Clone)]
+pub struct LiteralsSpec {
+    pub codec: Arc<dyn LiteralCodec>,
+    pub contributor: String,
+    pub activation: u64,
+}
+
+/// A document's annotated embedded regions at one revision.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RegionSet {
+    pub revision: u64,
+    pub regions: Vec<EmbeddedRegion>,
+    pub dropped: Dropped,
+}
+
 /// Latest state the worker reports for a document.
 #[derive(Debug, Clone)]
 pub enum SyntaxUpdate {
@@ -69,6 +89,9 @@ pub enum SyntaxUpdate {
         highlights: Highlights,
         has_tree: bool,
         parse_time: Option<Duration>,
+        /// Embedded regions at `highlights.revision`, for a document
+        /// with a [`LiteralsSpec`] (`None` otherwise).
+        regions: Option<Arc<RegionSet>>,
     },
     /// The grammar could not be loaded; the document renders plain.
     Failed(String),
@@ -88,6 +111,7 @@ struct Mailbox {
     closed: bool,
     /// Latest revision posted, read by an in-flight parse to abandon it.
     latest: Arc<AtomicU64>,
+    literals: Option<LiteralsSpec>,
 }
 
 #[derive(Default)]
@@ -173,6 +197,7 @@ impl SyntaxService {
                 dirty: true,
                 closed: false,
                 latest: Arc::new(AtomicU64::new(revision)),
+                literals: None,
             },
         );
         drop(state);
@@ -226,6 +251,20 @@ impl SyntaxService {
             return;
         }
         mailbox.window = window;
+        mailbox.dirty = true;
+        drop(state);
+        self.shared.work.notify_one();
+    }
+
+    /// Read the document's string literals with `spec` for embedded
+    /// regions (or stop, with `None`). Regions are found on the worker
+    /// after each parse and reported with the highlights.
+    pub fn set_literals(&self, doc: SyntaxDoc, spec: Option<LiteralsSpec>) {
+        let mut state = lock(&self.shared);
+        let Some(mailbox) = state.docs.get_mut(&doc) else {
+            return;
+        };
+        mailbox.literals = spec;
         mailbox.dirty = true;
         drop(state);
         self.shared.work.notify_one();
@@ -303,12 +342,16 @@ struct Job {
     window: Range<usize>,
     closed: bool,
     latest: Arc<AtomicU64>,
+    literals: Option<LiteralsSpec>,
 }
 
 struct WorkerDoc {
     tree: SyntaxTree,
     /// Revision the (edited) tree corresponds to.
     revision: u64,
+    /// Regions found for a revision, and the contributor and activation
+    /// they were found with.
+    regions: Option<(Arc<RegionSet>, String, u64)>,
 }
 
 fn take_job(state: &mut State) -> Option<Job> {
@@ -333,6 +376,7 @@ fn take_job(state: &mut State) -> Option<Job> {
         window: mailbox.window.clone(),
         closed: mailbox.closed,
         latest: Arc::clone(&mailbox.latest),
+        literals: mailbox.literals.clone(),
     };
     mailbox.edits_from = mailbox.revision;
     if job.closed {
@@ -401,6 +445,7 @@ fn run_job(
             Ok(tree) => v.insert(WorkerDoc {
                 tree,
                 revision: job.revision,
+                regions: None,
             }),
             Err(err) => return Some(SyntaxUpdate::Failed(err.to_string())),
         },
@@ -435,6 +480,43 @@ fn run_job(
     let mut spans = entry.tree.highlights(&job.snapshot, window.clone());
     let truncated = spans.len() > shared.limits.max_spans;
     spans.truncate(shared.limits.max_spans);
+    let regions = job.literals.as_ref().map(|spec| {
+        let fresh = entry
+            .regions
+            .as_ref()
+            .is_some_and(|(set, who, generation)| {
+                set.revision == job.revision
+                    && *who == spec.contributor
+                    && *generation == spec.activation
+            });
+        if !fresh {
+            let provenance = Provenance {
+                source: RegionSource::Annotation,
+                contributor: spec.contributor.clone(),
+                activation: spec.activation,
+                host_revision: job.revision,
+            };
+            let (regions, dropped) = entry.tree.annotated_regions(
+                &job.snapshot,
+                &*spec.codec,
+                &provenance,
+                &EmbeddedLimits::DEFAULT,
+            );
+            entry.regions = Some((
+                Arc::new(RegionSet {
+                    revision: job.revision,
+                    regions,
+                    dropped,
+                }),
+                spec.contributor.clone(),
+                spec.activation,
+            ));
+        }
+        Arc::clone(&entry.regions.as_ref().expect("set above").0)
+    });
+    if job.literals.is_none() {
+        entry.regions = None;
+    }
     Some(SyntaxUpdate::Highlights {
         highlights: Highlights {
             revision: job.revision,
@@ -444,6 +526,7 @@ fn run_job(
         },
         has_tree: entry.tree.has_tree(),
         parse_time: entry.tree.last_parse_duration(),
+        regions,
     })
 }
 

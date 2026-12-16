@@ -180,6 +180,7 @@ pub const BUNDLED_EXTENSIONS: &[&str] = &[
     include_str!("../../../extensions/languages/javascript/extension.toml"),
     include_str!("../../../extensions/languages/cpp/extension.toml"),
     include_str!("../../../extensions/languages/sql/extension.toml"),
+    include_str!("../../../extensions/languages/regex/extension.toml"),
     include_str!("../../../extensions/editor/rainbow/brackets/extension.toml"),
     include_str!("../../../extensions/editor/rainbow/indents/extension.toml"),
 ];
@@ -1486,6 +1487,7 @@ impl Ide {
     fn start_syntax(&mut self, id: DocumentId, grammar: Option<GrammarId>) {
         self.start_structured(id);
         self.syntax.close(id.0);
+        self.analysis.embedded.forget(id);
         let Some(doc) = self.documents.get_mut(&id) else {
             return;
         };
@@ -2999,6 +3001,7 @@ impl Ide {
     /// drawn); a newer one is impossible because revisions only grow.
     fn apply_syntax_updates(&mut self) -> bool {
         let mut changed = false;
+        let mut embedded = Vec::new();
         for (key, update) in self.syntax.take_updates() {
             let Some(doc) = self.documents.get_mut(&DocumentId(key)) else {
                 continue; // closed since
@@ -3011,7 +3014,11 @@ impl Ide {
                     highlights,
                     has_tree,
                     parse_time,
+                    regions,
                 } => {
+                    if let Some(set) = regions {
+                        embedded.push((DocumentId(key), set));
+                    }
                     if syntax
                         .highlights
                         .as_ref()
@@ -3034,6 +3041,9 @@ impl Ide {
                 }
             }
             changed = true;
+        }
+        for (id, set) in embedded {
+            self.embedded_regions_arrived(id, set);
         }
         changed
     }
