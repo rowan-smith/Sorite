@@ -44,6 +44,10 @@ pub fn providers() -> Vec<Arc<dyn LanguageProvider>> {
             ServerProvider::new("sorite.rust/rust-analyzer", rust_analyzer())
                 .with_lens_commands(&["rust-analyzer.showReferences"]),
         ),
+        Arc::new(ide_language_api::embedded::LiteralsProvider::new(
+            "sorite.rust/literals",
+            Arc::new(literals::RustLiterals),
+        )),
     ]
 }
 

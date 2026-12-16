@@ -45,6 +45,10 @@ fn shape(lit: &str) -> Result<Shape, String> {
 }
 
 impl LiteralCodec for PythonLiterals {
+    fn literal_kinds(&self) -> &'static [&'static str] {
+        &["string"]
+    }
+
     fn decode(
         &self,
         host: &str,

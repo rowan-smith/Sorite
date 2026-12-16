@@ -447,6 +447,10 @@ pub type PlaceholderSpelling<'a> = &'a dyn Fn(usize) -> String;
 /// with a source map, and encoding text for an edit. Owned by the host
 /// language's extension; pure, bounded by the literal's size.
 pub trait LiteralCodec: Send + Sync + std::fmt::Debug {
+    /// The host grammar's node kinds of the string literals this codec
+    /// reads (Tree-sitter names, such as `string_literal`).
+    fn literal_kinds(&self) -> &'static [&'static str];
+
     /// Decode the literal at `host[literal]` (delimiters and prefixes
     /// included). The map's host side is in `host` offsets. `Err` for a
     /// literal kind this codec does not support, which is then not a
@@ -462,6 +466,83 @@ pub trait LiteralCodec: Send + Sync + std::fmt::Debug {
     /// literal at `host[literal]`. `Err` when the literal's kind cannot
     /// hold it (a raw string that would be closed early).
     fn encode(&self, host: &str, literal: Range<usize>, text: &str) -> Result<String, String>;
+}
+
+/// The placeholder spelling used for host interpolation holes: an
+/// identifier-like word that no target language reads as a parameter.
+pub fn default_placeholder(n: usize) -> String {
+    format!("__hole{n}__")
+}
+
+/// An explicit annotation (`language=sql`, optionally `dialect=postgresql`)
+/// in a comment's text, comment markers included. `Some(None)` for
+/// `language=none`, which turns detection off for the literal.
+pub fn parse_annotation(comment: &str) -> Option<Option<Target>> {
+    let mut body = comment.trim();
+    for open in ["///", "//!", "//", "/**", "/*", "#", "--"] {
+        if let Some(rest) = body.strip_prefix(open) {
+            body = rest;
+            break;
+        }
+    }
+    let body = body.trim_end().trim_end_matches("*/").trim();
+    let mut words = body.split_whitespace();
+    let language = words.next()?.strip_prefix("language=")?;
+    if language.is_empty()
+        || language.len() > 64
+        || !language
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
+    {
+        return None;
+    }
+    let mut dialect = None;
+    for word in words {
+        match word.strip_prefix("dialect=") {
+            Some(d) if !d.is_empty() && d.len() <= 64 => dialect = Some(d.to_ascii_lowercase()),
+            _ => return None,
+        }
+    }
+    let language = language.to_ascii_lowercase();
+    if language == "none" {
+        return Some(None);
+    }
+    Some(Some(Target {
+        language: LanguageId::new(&language),
+        dialect,
+    }))
+}
+
+/// A provider with the [`crate::provider::ProviderRole::Literals`] role
+/// and nothing else, serving one codec.
+#[derive(Debug)]
+pub struct LiteralsProvider {
+    id: crate::provider::ProviderId,
+    codec: std::sync::Arc<dyn LiteralCodec>,
+}
+
+impl LiteralsProvider {
+    /// `id` must be a valid provider id (bundled ids are).
+    pub fn new(id: &str, codec: std::sync::Arc<dyn LiteralCodec>) -> Self {
+        Self {
+            id: crate::provider::ProviderId::parse(id).expect("bundled provider ids are valid"),
+            codec,
+        }
+    }
+}
+
+impl crate::provider::LanguageProvider for LiteralsProvider {
+    fn id(&self) -> &crate::provider::ProviderId {
+        &self.id
+    }
+
+    fn roles(&self) -> &[crate::provider::ProviderRole] {
+        &[crate::provider::ProviderRole::Literals]
+    }
+
+    fn literal_codec(&self) -> Option<std::sync::Arc<dyn LiteralCodec>> {
+        Some(std::sync::Arc::clone(&self.codec))
+    }
 }
 
 /// Why an edit to a region's text was not written back.
@@ -689,6 +770,31 @@ mod tests {
                 host_revision: 1,
             },
             depth,
+        }
+    }
+
+    #[test]
+    fn annotations_are_explicit_and_strict() {
+        let sql = |d: Option<&str>| {
+            Some(Some(Target {
+                language: LanguageId::new("sql"),
+                dialect: d.map(str::to_owned),
+            }))
+        };
+        assert_eq!(parse_annotation("// language=sql"), sql(None));
+        assert_eq!(
+            parse_annotation("# language=SQL dialect=PostgreSQL"),
+            sql(Some("postgresql"))
+        );
+        assert_eq!(parse_annotation("/* language=sql */"), sql(None));
+        assert_eq!(parse_annotation("-- language=none"), Some(None));
+        for no in [
+            "// SELECT * FROM t",
+            "// language=",
+            "// language=sql please",
+            "// the language=sql",
+        ] {
+            assert_eq!(parse_annotation(no), None, "{no}");
         }
     }
 

@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use ide_language_api::embedded::{
-    self, EmbeddedLimits, EmbeddedRegion, Provenance, RegionSource, SourceMap, Target,
+    self, EmbeddedLimits, EmbeddedRegion, LiteralCodec, Provenance, RegionSource, SourceMap, Target,
 };
 use ide_text::{AppliedChange, ByteTextPosition, Rope};
 use tree_sitter::{
@@ -793,6 +793,91 @@ impl SyntaxTree {
         embedded::select(regions, &HIGHLIGHT_REGION_LIMITS).0
     }
 
+    /// Regions named by explicit annotations (ADR 0096): a comment holding
+    /// `language=<id>` (and optionally `dialect=<d>`) on the line before a
+    /// string literal, or before it on the same line. The literal is
+    /// decoded by `codec`; one it cannot decode is not a region, and
+    /// `language=none` leaves its literal alone. Bounded by `limits`.
+    pub fn annotated_regions(
+        &self,
+        rope: &Rope,
+        codec: &dyn LiteralCodec,
+        provenance: &Provenance,
+        limits: &EmbeddedLimits,
+    ) -> (Vec<EmbeddedRegion>, embedded::Dropped) {
+        let Some(tree) = &self.tree else {
+            return Default::default();
+        };
+        let kinds = codec.literal_kinds();
+        let mut comments = Vec::new();
+        let mut literals = Vec::new();
+        let mut stack = vec![tree.root_node()];
+        let mut visited = 0usize;
+        while let Some(node) = stack.pop() {
+            visited += 1;
+            if visited > MAX_ANNOTATION_NODES {
+                break;
+            }
+            if kinds.contains(&node.kind()) {
+                literals.push((node.start_position().row, node.byte_range()));
+                continue;
+            }
+            if node.kind().contains("comment") {
+                let range = node.byte_range();
+                if range.len() <= 512 {
+                    let text: String = rope.byte_slice(range.clone()).chunks().collect();
+                    if let Some(target) = embedded::parse_annotation(&text) {
+                        comments.push((node.end_position().row, range.end, target));
+                    }
+                }
+                continue;
+            }
+            let mut cursor = node.walk();
+            stack.extend(node.children(&mut cursor));
+        }
+        if comments.is_empty() {
+            return Default::default();
+        }
+        literals.sort_by_key(|(_, r)| r.start);
+        let host: String = rope.chunks().collect();
+        let mut regions = Vec::new();
+        let mut dropped = embedded::Dropped::default();
+        for (row, end, target) in comments {
+            let Some((_, literal)) = literals
+                .iter()
+                .find(|(r, l)| l.start >= end && (*r == row || *r == row + 1))
+            else {
+                continue;
+            };
+            let Some(target) = target else {
+                continue;
+            };
+            if literal.len() > limits.max_region_bytes {
+                dropped.over_limit += 1;
+                continue;
+            }
+            let Ok(decoded) = codec.decode(&host, literal.clone(), &embedded::default_placeholder)
+            else {
+                continue;
+            };
+            regions.push(EmbeddedRegion {
+                host: decoded.map.host(),
+                target,
+                text: decoded.text,
+                map: decoded.map,
+                provenance: Provenance {
+                    source: RegionSource::Annotation,
+                    ..provenance.clone()
+                },
+                depth: 0,
+            });
+        }
+        let (kept, more) = embedded::select(regions, limits);
+        dropped.overlapping += more.overlapping;
+        dropped.over_limit += more.over_limit;
+        (kept, dropped)
+    }
+
     /// Highlight what Markdown embeds, for the visible range only: regions
     /// in their own language through their source maps, and inline runs
     /// (emphasis, code spans, links). Each snippet is parsed on its own,
@@ -863,6 +948,8 @@ impl SyntaxTree {
 pub const MAX_INJECTION_BYTES: usize = 64 * 1024;
 /// Most snippets highlighted for one visible range.
 const MAX_INJECTIONS: usize = 512;
+/// Syntax nodes visited when looking for annotations in one document.
+const MAX_ANNOTATION_NODES: usize = 1_000_000;
 /// The contributor named in the provenance of Markdown's regions.
 pub const MARKDOWN_CONTRIBUTOR: &str = "builtin:markdown";
 /// Region bounds for one visible range (the snippet bounds above).

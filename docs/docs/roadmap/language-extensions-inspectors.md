@@ -250,7 +250,10 @@ Before ADR 0096, the owner approved a small provider-neutral amendment to format
   - `edit_to_host` maps an edit back only at the region's revision. It refuses edits into a placeholder or hidden run, encodes the text with the codec, then decodes the rebuilt literal and checks it before anything is applied: the same delimiters, the expected text, and the same holes.
   - Rust (`extensions/languages/rust/src/literals.rs`) handles escaped strings and raw strings; byte and C strings are refused.
   - Python (`extensions/languages/python/src/literals.rs`) handles plain, raw, triple-quoted and f-strings. Each replacement field becomes an opaque placeholder and is never evaluated. Target parameters such as `$1` stay as written. Unknown escapes keep their backslash; named escapes are refused.
-- **Next** (not started): finding SQL and regex regions from annotations, virtual documents served by analysers with diagnostics mapped to the host, applying mapped edits through the core, aggregate budgets, and inherited privacy. Semantic recognition waits for the P4-002 fact model. There are no language servers on virtual documents.
+- **Slice 2b: regions from annotations.** A new provider role, `literals` (contract `sorite.language.literals`; provider contract 3.14), is served by `sorite.rust/literals` and `sorite.python/literals`.
+  - `SyntaxTree::annotated_regions` finds `language=<id>` comments (optionally `dialect=<d>`) on the line before a literal, or a block comment just before it. It decodes the literal with the host codec and records the provenance. `language=none` leaves a literal alone, and an undecodable literal is skipped. The work is bounded: nodes visited, region size and count, and decoded bytes.
+  - With no annotation, nothing is decoded; content alone never makes a region. Tests: `crates/ide-languages/tests/embedded_regions.rs`.
+- **Next** (not started): virtual documents in the core served by analysers (SQL), with diagnostics mapped into the host; applying mapped edits; aggregate workspace budgets and inherited privacy. Semantic recognition waits for the P4-002 fact model. Concatenated Python literals are not yet one region. There are no language servers on virtual documents.
 
 ### SQL analyser evidence
 

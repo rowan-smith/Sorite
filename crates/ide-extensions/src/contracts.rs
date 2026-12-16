@@ -51,6 +51,7 @@ pub const LANGUAGE_ROLE_CONTRACTS: &[(&str, &str)] = &[
     ("dependencies", "sorite.language.dependencies"),
     ("profiling", "sorite.language.profiling"),
     ("analysis", "sorite.language.analysis"),
+    ("literals", "sorite.language.literals"),
 ];
 
 /// Version of the language role contracts (equal to the language provider
@@ -152,6 +153,14 @@ pub const CONTRACTS: &[ContractSpec] = &[
             "completion",
             "formatting",
         ],
+        status: ContractStatus::Implemented,
+    },
+    ContractSpec {
+        id: "sorite.language.literals",
+        version: LANGUAGE_CONTRACT_VERSION,
+        title: "String literals for embedded languages",
+        owner: "ide-language-api embedded (LiteralCodec: decode, encode)",
+        consumers: &["embedded regions (ADR 0096)"],
         status: ContractStatus::Implemented,
     },
     ContractSpec {

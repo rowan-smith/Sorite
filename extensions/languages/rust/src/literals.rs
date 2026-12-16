@@ -43,6 +43,10 @@ fn parts(lit: &str) -> Result<(Range<usize>, Option<usize>), String> {
 }
 
 impl LiteralCodec for RustLiterals {
+    fn literal_kinds(&self) -> &'static [&'static str] {
+        &["string_literal", "raw_string_literal"]
+    }
+
     fn decode(
         &self,
         host: &str,

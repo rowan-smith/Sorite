@@ -361,11 +361,13 @@ fn format_4_bundled_manifests_load_like_their_format_5_successors() {
             });
         }
         // Phase 3 026 added the tests role to the bundled languages, 028
-        // the dependencies role, 031 the profiling role.
+        // the dependencies role, 031 the profiling role, ADR 0096 the
+        // literals role.
         for language in &mut contributes.languages {
             language.providers.tests = None;
             language.providers.dependencies = None;
             language.providers.profiling = None;
+            language.providers.literals = None;
         }
         assert_eq!(old.contributes, contributes, "{name}");
         assert_eq!(old.metadata, Default::default());
