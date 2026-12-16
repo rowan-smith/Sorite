@@ -342,7 +342,10 @@ fn the_real_host_sandboxes_the_page_serves_only_it_and_ends_with_its_input() {
     };
     assert!(status.success(), "{status}");
     eprintln!("ended in {:?}", asked.elapsed());
-    ended(&web, Duration::from_secs(10));
+    // macOS: WebKit's WebContent processes are XPC services that launchd
+    // ends after their connection closes; CI saw about 10 s.
+    let limit = if cfg!(target_os = "macos") { 30 } else { 10 };
+    ended(&web, Duration::from_secs(limit));
 }
 
 /// A panel host for `extension`, its input, its messages, and the child.
@@ -527,7 +530,7 @@ fn an_extension_panel_reaches_nothing_but_its_channel_and_keeps_its_data_to_itse
     // The page's report, after its flood; the page is ready on the way
     // (its script runs before the load has finished).
     let report = |rx: &mpsc::Receiver<FromHost>| -> serde_json::Value {
-        let (mut floods, mut ready) = (0, false);
+        let (mut floods, mut ready, mut first_flood) = (0, false, None::<Instant>);
         loop {
             let data = match next(rx, "the page's report") {
                 FromHost::Ready { generation: 1 } => {
@@ -540,14 +543,26 @@ fn an_extension_panel_reaches_nothing_but_its_channel_and_keeps_its_data_to_itse
             assert!(data.len() <= Limits::MAX_FROM_PANEL, "an oversized message");
             if data == "flood" {
                 floods += 1;
+                first_flood.get_or_insert_with(Instant::now);
                 continue;
             }
             assert!(ready, "the panel said it was shown");
+            // The bucket lets BURST through at once and refills at
+            // MESSAGES_PER_SECOND while the flood is being delivered, so
+            // the bound grows with the time the flood took to arrive (a
+            // slow runner takes longer), plus a small margin for the
+            // time before the first flood reached this side.
+            let spread = first_flood.map_or(0.0, |t| t.elapsed().as_secs_f64());
+            let allowed = Limits::BURST as usize
+                + (Limits::MESSAGES_PER_SECOND as f64 * spread).ceil() as usize
+                + 10;
             assert!(
-                floods <= Limits::BURST as usize + 10,
-                "{floods} of 2000 flood messages passed the rate limit"
+                floods <= allowed,
+                "{floods} of 2000 flood messages passed the rate limit (allowed {allowed} over {spread:.3} s)"
             );
-            eprintln!("{floods} of 2000 flood messages passed");
+            eprintln!(
+                "{floods} of 2000 flood messages passed (allowed {allowed} over {spread:.3} s)"
+            );
             return serde_json::from_str(&data).unwrap_or_else(|_| panic!("{data}"));
         }
     };
