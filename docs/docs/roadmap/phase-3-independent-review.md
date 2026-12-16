@@ -13,6 +13,20 @@ No critical defect was found in product code. But two things block a final accep
 
 This review was asked for by the owner on 2026-12-16 (decision 3 on the 039 report, then the full brief). It was done in a separate thread from the implementation queues. The workers' acceptance pages were treated as claims to check, not as conclusions. The review changed no product code. It merged, tagged and published nothing, and it switched no frontend.
 
+## Owner decision (2026-12-16) {#owner-decision}
+
+The owner accepted this report and its findings on 2026-12-16 (16:56Z). Phase 3 and the native frontend are **not** finally accepted. Phase 3A and Unified UI stay accepted, with the corrections below.
+
+| Decision | What it says |
+|---|---|
+| D1, six ecosystems (MV-1) | Separate real per-ecosystem suites are valid 039 evidence for language-specific functionality, alongside the mixed-workspace test. Mandatory real-tool suites must fail when a required tool is missing: no silent skips. The mixed test stays as evidence of shared ownership, trust, service isolation, representative language functionality, resource attribution and cleanup. Representative JS/TS test execution in the mixed workspace goes to P4-040. |
+| D2, Java debugging (MV-2) | Real Java debugging and stepped Java prediction are an **approved deferral to P4-026**. Matrices, ledgers and acceptance claims are corrected to say so. P4-026 investigates newer upstream adapters, reviewed pinned source builds or alternative adapters with verified containment. Network isolation, adapter authentication and debugger security are not weakened. |
+| D3, native real-tool workflows (MV-8) | Representative real Java, JS/TS and C/C++ workflows in the native frontend are required before NF-029 closes: project opening, diagnostics, completion, build and tests, and debugging where supported. They reuse the existing fixtures and native acceptance harness. Linux CI is enough for these; physical platforms stay separate. Java debugging keeps its exception. |
+| Corrections | Resolve CB-1, CB-2 and RC-1 to RC-4. The core reports CB-1 and RC-1 fixed with strict mixed-workspace checking and green extended run 49815167811; the follow-up review verifies that evidence. Add strict tool enforcement to `tests_real` and audit the other mandatory real suites. Correct the claims on Java debugging, platform accessibility trees, Linux Secret Service and UI inventory coverage. Extend ADR 0054 isolation checks to every subsystem, with explicit justified allowances, so that no new subsystem escapes the check; small fixes now, larger restructuring in P4-040 with a findings register. |
+| Integration (CB-2) | Reconcile the core and native branches into one acceptance revision on `yyz7ay`, keeping all accepted work (including the ADR 0095 and 0096 slices and the native embedded formatting). Review conflicts and dependency changes explicitly. No merge into `main`. Run full extended CI and all eight dev builds on that revision, and point both acceptance traces at it. |
+| Outstanding verification | The owner-run kit and every hardware, accessibility, input-method, real-window and cross-platform check stay mandatory. Added: Linux Secret Service with a real service in an isolated session (MV-9); real-tool workflows on macOS and Windows (MV-3); Intel macOS execution on compatible hardware or Rosetta, with the distinction recorded (MV-5). Approved deferrals and performance investigations are kept. |
+| Close-out | This reviewer does a focused follow-up review of the reconciled revision and the corrective work. 039, NF-027, NF-028 and NF-029 stay open until their requirements are met. No Phase 4, frontend switch, merge into `main`, tag or publication without separate approval. |
+
 ## Scope and method
 
 | Item | Value |
