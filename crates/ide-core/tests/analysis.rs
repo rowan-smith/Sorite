@@ -930,3 +930,36 @@ fn completion_inside_an_annotated_literal_comes_from_its_language() {
             .is_none_or(|v| !v.entries.iter().any(|e| e.label == "FROM"))
     );
 }
+
+/// A Python implicit concatenation is one SQL region: a diagnostic in
+/// its second part lands on that part's characters.
+#[test]
+fn a_python_concatenation_is_checked_as_one_statement() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("w");
+    fs::create_dir_all(&root).unwrap();
+    let root = ide_core::workspace::canonicalize(&root).unwrap();
+    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(dir.path().join("config"))));
+    ide.open_workspace(&root).unwrap();
+    let path = root.join("q.py");
+    let source = "# language=sql\nQ = (\"SELECT id \"\n     \"FROM t WHERE n = 'open\")\n";
+    fs::write(&path, source).unwrap();
+    let id = ide.open_file(&path).unwrap();
+    for _ in 0..4 {
+        assert!(ide.wait_for_syntax(Duration::from_secs(10)));
+        ide.poll(Instant::now());
+        settle(&mut ide);
+    }
+    let regions = ide.embedded_status(id).unwrap().regions.unwrap();
+    assert_eq!(regions.regions[0].text, "SELECT id FROM t WHERE n = 'open");
+    let found: Vec<_> = ide
+        .document(id)
+        .unwrap()
+        .diagnostics
+        .iter()
+        .filter(|d| d.source.as_deref() == Some("sql (embedded)"))
+        .cloned()
+        .collect();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].range.start, source.find("'open").unwrap());
+}

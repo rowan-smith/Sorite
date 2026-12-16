@@ -268,14 +268,14 @@ impl SourceMap {
         (start <= end).then_some(start..end)
     }
 
-    /// Whether `virt` overlaps a placeholder's inside, or touches a
-    /// hidden run (an edit there could not be written back).
+    /// Whether `virt` overlaps a placeholder's inside, or spans a hidden
+    /// run (an edit there could not be written back). A range that only
+    /// ends at a hidden run stays on its own side of it
+    /// ([`Self::range_to_host`]), so it does not count.
     pub fn crosses_opaque(&self, virt: Range<usize>) -> bool {
         self.segments.iter().any(|s| match s.kind {
             SegmentKind::Placeholder => virt.start < s.virt.end && s.virt.start < virt.end,
-            SegmentKind::Hidden => {
-                virt.start <= s.virt.start && s.virt.start <= virt.end && !virt.is_empty()
-            }
+            SegmentKind::Hidden => virt.start < s.virt.start && s.virt.start < virt.end,
             _ => false,
         })
     }
@@ -771,6 +771,10 @@ mod tests {
         assert!(map.crosses_opaque(4..5));
         assert!(map.crosses_opaque(5..7), "an edit over the hidden run");
         assert!(!map.crosses_opaque(0..3));
+        // Ranges that only end at the hidden run stay on their side.
+        assert!(!map.crosses_opaque(5..6));
+        assert!(!map.crosses_opaque(6..7));
+        assert!(!map.crosses_opaque(6..6));
     }
 
     #[test]

@@ -284,6 +284,12 @@ Before ADR 0096, the owner approved a small provider-neutral amendment to format
   - The answer is used only for the same host revision, region and caret, under the analyser's current stamp. A caret inside an escape or an interpolation, or a region whose analyser offers no completion (regex), falls back to the host's own completion.
   - Edit validation now decodes only the literal, not the whole file, so its cost follows the literal's size. Codecs are documented as reading nothing outside the literal.
   - Test: `crates/ide-core/tests/analysis.rs`, `completion_inside_an_annotated_literal_comes_from_its_language`.
+- **Slice 2h: Python implicit concatenation.** An annotation before `("SELECT id " "FROM t")` (adjacent strings, possibly across lines in brackets, with comments or line continuations between them) now names one region: the parts' texts joined, f-string fields still placeholders.
+  - What lies between two parts (the closing quote, blanks, comments, the next prefix and opening quote) is a hidden run in the source map, so nothing maps into it and no edit lands there.
+  - An insertion must be spelled the same way in every part, or it is refused. A part with a quote inside an f-string field is refused rather than guessed at. At most 256 parts are decoded.
+  - Hidden runs: an edit that only ends at one now stays on its own side and is allowed; an edit that spans one is still refused (`SourceMap::crosses_opaque`).
+  - Tests: `ide-lang-python` unit tests `concatenated_strings_are_one_region_with_hidden_joins` and `edits_into_concatenations_need_one_spelling`; `crates/ide-languages/tests/embedded_regions.rs` `python_concatenations_are_one_region`; `crates/ide-core/tests/analysis.rs` `a_python_concatenation_is_checked_as_one_statement`.
+  - Concatenation with `+` or across variables is not followed. That needs the semantic fact model (P4-002).
 - **Next** (not started):
   - outline inside regions;
   - Python concatenated literals;

@@ -220,3 +220,23 @@ fn placeholders_keep_the_literal_colour() {
         classes_at(&plain, python, "X =", "value")
     );
 }
+
+/// Implicit concatenation in Python is one region; the joins are hidden.
+#[test]
+fn python_concatenations_are_one_region() {
+    let python = "# language=sql\nQ = (\"SELECT id \"  # columns\n     f'FROM {t}')\n";
+    let (found, _) = regions(
+        GrammarId::Python,
+        python,
+        &ide_lang_python::literals::PythonLiterals,
+        &EmbeddedLimits::DEFAULT,
+    );
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].text, "SELECT id FROM __hole0__");
+    let from = python.find("FROM").unwrap();
+    assert_eq!(
+        found[0].map.to_virtual(from, Affinity::Start),
+        Mapped::Exact(10)
+    );
+    assert_eq!(&python[found[0].literal.clone()].chars().next(), &Some('"'));
+}
