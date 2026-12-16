@@ -310,7 +310,7 @@ Before ADR 0096, the owner approved a small provider-neutral amendment to format
 
 ### ADR 0096 acceptance (2026-12-16) {#adr-0096-acceptance}
 
-The owner accepted the contract, the Markdown migration and the SQL and regex slices (1 and 2a to 2h above), subject to the final reconciled extended CI evidence.
+The owner accepted the contract, the Markdown migration and the SQL and regex slices (1 and 2a to 2h above), subject to the final reconciled extended CI evidence. **Reconciled extended CI: run 49815167811 on a2573ab5 (contains this work up to 8eafc6a2), all 24 jobs green on Linux, Windows and macOS, including the documentation build.**
 
 - **Implementation amendments approved:**
   - A language without file types may be registered when it provides an analyser for embedded use.
