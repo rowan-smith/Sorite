@@ -138,6 +138,8 @@ saphyr-parser = "0.4.1"
 toml_edit = { version = "0.25.21", default-features = false, features = ["parse"] }
 pulldown-cmark = { version = "0.13.6", default-features = false }
 roxmltree = "0.21.2"
+# SQL formatting (sorite.sql); whitespace only, output re-lexed and checked.
+sqlformat = { version = "0.5.1", default-features = false }
 lsp-types = "0.97.0"
 lsp-server = "0.10.0"
 serde = { version = "1.0", features = ["derive"] }
