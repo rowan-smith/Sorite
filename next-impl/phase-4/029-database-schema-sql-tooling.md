@@ -101,3 +101,10 @@ Source: [Language extensions and engineering inspectors](../../docs/docs/roadmap
 - Reuse the offline plan model (PostgreSQL JSON, SQL Server showplan XML) for live plans; add MySQL and SQLite formats with fixtures.
 - Standalone SQL analysis (dialect-aware parsing, diagnostics, completion, formatting, symbols, folding) depends on owner decision D-1, not on this package; SQL highlighting on D-2 (grammar size).
 - No separate database connectivity layer is built by the SQL extension; external SQL language servers that connect on their own stay refused (D-3).
+
+## Amendment (2026-12-16): owner decisions on language extensions and inspectors
+
+Source: [Language extensions and engineering inspectors, section 6a](../../docs/docs/roadmap/language-extensions-inspectors.md#6a-owner-decisions-2026-12-16).
+
+- **D-3 approved:** SQL language servers that open database connections on their own are refused. A server whose offline-only operation Sorite can enforce may be reconsidered. Connection-bound features stay here, gated with P4-028.
+- **Plan inspector acceptance:** missing-index suggestions from saved plans are advisory and never executed. Live plans reuse the offline model. Getting an actual plan runs the statement under this package's confirmation rules.

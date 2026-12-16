@@ -340,7 +340,7 @@ fn warning_texts(warnings: Node<'_, '_>) -> Vec<String> {
     out
 }
 
-/// "missing index suggested by SQL Server (impact 85%): [db].[dbo].[T] equality (A) include (B)".
+/// "missing index suggested by SQL Server (advisory; …): [db].[dbo].[T] equality (A) include (B)".
 fn missing_indexes(missing: Node<'_, '_>) -> Vec<String> {
     let mut out = Vec::new();
     for group in missing
@@ -358,8 +358,9 @@ fn missing_indexes(missing: Node<'_, '_>) -> Vec<String> {
                 .filter_map(|a| index.attribute(*a))
                 .collect::<Vec<_>>()
                 .join(".");
-            let mut text =
-                format!("missing index suggested by SQL Server (impact {impact}%): {table}");
+            let mut text = format!(
+                "missing index suggested by SQL Server (advisory; SQL Server estimates {impact}% impact; Sorite never creates it): {table}"
+            );
             for columns in index
                 .children()
                 .filter(|n| n.is_element() && n.tag_name().name() == "ColumnGroup")

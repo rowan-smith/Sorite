@@ -82,3 +82,9 @@ Cargo profiles; src-tauri bundling; frontend build output; dev-build workflow.
 Source: [Language extensions and engineering inspectors](../../docs/docs/roadmap/language-extensions-inspectors.md).
 
 - Owner decision D-2: `tree-sitter-sequel` 0.3.13 adds about 15.3 MB to a stripped release binary (measured in isolation, 2026-12-16). Measure its effect in the product binary if accepted, and evaluate optional grammars or a smaller SQL grammar.
+
+## Amendment (2026-12-16): owner decisions on language extensions and inspectors
+
+Source: [Language extensions and engineering inspectors, section 6a](../../docs/docs/roadmap/language-extensions-inspectors.md#6a-owner-decisions-2026-12-16).
+
+- **D-2 measurements:** for each SQL highlighting option (static grammar, separately packaged lazy grammar, lexical highlighter, smaller grammar), measure separately: installed footprint, executable size, cold and warm start, resident memory before and after first SQL file, first-activation latency, and typing latency in a large `.sql` file.

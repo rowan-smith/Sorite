@@ -97,3 +97,10 @@ Source: [Language extensions and engineering inspectors](../../docs/docs/roadmap
 - **Embedded languages** (owner decision D-4, proposed ADR): an injection contract in the syntax layer generalising today's Markdown-only fences, with identification by explicit annotation, recognised APIs from the semantic provider and language contributions; correct range mapping through escapes, interpolation and revisions. Embedded SQL and regular expressions first; then JSON, XML, HTML/CSS, GraphQL, XPath, shell, PromQL, Cypher, KQL as grammars allow. Completion, diagnostics and formatting inside host strings need the in-process analyser contract (D-1).
 - **OpenAPI 3.1** validation needs `$dynamicRef` support in the schema engine (3.0 is delivered).
 - **Syntax tree viewer** (Compiler Inspector) once AW-002 tab types exist.
+
+## Amendment (2026-12-16): owner decisions on language extensions and inspectors
+
+Source: [Language extensions and engineering inspectors, section 6a](../../docs/docs/roadmap/language-extensions-inspectors.md#6a-owner-decisions-2026-12-16).
+
+- **D-4:** the embedded-language contract is [ADR 0096](../../docs/docs/adr/0096-embedded-languages.md) (proposed; review before implementation). SQL and regex are the first vertical slices, reusing existing language providers.
+- **D-6 (regex):** phase 1 is Rust `regex` matching plus dialect-specific static analysis (structure, captures, backtracking-risk heuristics labelled as such). Phase 2 investigates authoritative matching through each language's runtime or verified compatible implementations. Matching is bounded (time, input, cancellation), isolated and names its engine. Approximate results are never shown as authoritative.
