@@ -72,6 +72,7 @@ jobs:
       dependencies: ${{ steps.plan.outputs.dependencies }}
       docs: ${{ steps.plan.outputs.docs }}
       web: ${{ steps.plan.outputs.web }}
+      preview_host: ${{ steps.plan.outputs.preview_host }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -155,6 +156,14 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v4
+      # The extended tier filled the runner's disk on 2026-12-15 (extended
+      # 49624011019: "No space left on device", runner lost): drop SDKs
+      # this job never uses, as the real-toolchain legs do.
+      - name: Free and report disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift
+          df -h /
       - name: Install the toolchain pinned in rust-toolchain.toml
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
@@ -175,6 +184,11 @@ jobs:
             cargo clippy --locked -p ide-languages --no-default-features --features "$f" --all-targets -- -D warnings
           done
           cargo test --locked -p ide-languages --no-default-features --lib
+      - name: Fonts for the editor view's text tests (Hebrew, CJK, emoji)
+        if: contains(format(' {0} ', env.PACKAGES), ' ide-editor-view ')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-dejavu-core fonts-freefont-ttf fonts-wqy-zenhei fonts-noto-color-emoji fonts-jetbrains-mono
       - name: Test (${{ needs.plan.outputs.tier }} tier)
         run: python3 tools/ci/selection.py test --tier "$TIER" --packages "$PACKAGES"
       - name: Install runtime libraries for a headless launch
@@ -186,8 +200,42 @@ jobs:
         if: needs.plan.outputs.desktop_smoke == 'true'
         run: |
           cargo build -p axiom-desktop --locked
-          AXIOM_CONFIG_DIR="$RUNNER_TEMP/axiom-config" timeout 120 \
-            xvfb-run -a -s "-screen 0 1280x800x24" target/debug/axiom --perf-startup README.md
+          # Software rendering (Mesa llvmpipe): the automatic choice (glow),
+          # then wgpu asked for (it may fall back to glow; the log says).
+          export RUST_LOG=axiom=info AXIOM_CONFIG_DIR="$RUNNER_TEMP/axiom-config"
+          timeout 120 xvfb-run -a -s "-screen 0 1280x800x24" target/debug/axiom --perf-startup README.md
+          timeout 120 xvfb-run -a -s "-screen 0 1280x800x24" target/debug/axiom --renderer wgpu --perf-startup README.md
+      - name: Accessibility tree the screen readers read (AT-SPI, NF-005)
+        if: needs.plan.outputs.desktop_smoke == 'true'
+        run: |
+          sudo apt-get install -y --no-install-recommends at-spi2-core gir1.2-atspi-2.0 python3-gi dbus-x11
+          dbus-run-session -- xvfb-run -a -s "-screen 0 1280x800x24" /usr/bin/python3 tools/native-frontend/a11y_tree_check.py target/debug/axiom
+      - name: Keyboard, input method and clipboard in a real window (X11, NF-006)
+        if: needs.plan.outputs.desktop_smoke == 'true'
+        run: |
+          sudo apt-get install -y --no-install-recommends xdotool x11-xkb-utils xclip
+          xvfb-run -a -s "-screen 0 1280x800x24" python3 tools/native-frontend/keyboard_check.py target/debug/axiom
+      - name: Measurement kit self-test (NF-009)
+        if: needs.plan.outputs.desktop_smoke == 'true'
+        run: python3 tools/native-frontend/kit.py selftest
+      - name: Owner-run results tool self-test (NF-027)
+        if: needs.plan.outputs.desktop_smoke == 'true'
+        run: python3 tools/native-frontend/owner_results.py selftest
+      - name: Measurement kit end to end on the runner (extended tier, advisory, NF-009)
+        # Figures from a CI runner: never a hardware result, never a gate.
+        # The step fails only if the kit cannot run or writes a result
+        # file without its conditions.
+        if: needs.plan.outputs.desktop_smoke == 'true' && needs.plan.outputs.tier == 'extended'
+        run: |
+          xvfb-run -a -s "-screen 0 1280x800x24" python3 tools/native-frontend/kit.py run \
+            --native target/debug/axiom --only self,workloads --workloads open50,split,multiselect,idle \
+            --runs 1 --out "$RUNNER_TEMP/kit-linux.json"
+      - uses: actions/upload-artifact@v4
+        if: needs.plan.outputs.desktop_smoke == 'true' && needs.plan.outputs.tier == 'extended'
+        with:
+          name: native-kit-linux
+          path: ${{ runner.temp }}/kit-linux.json
+          retention-days: 14
 
   other-platforms:
     name: Rust (${{ matrix.os }})
@@ -234,6 +282,50 @@ jobs:
       - name: Test
         if: needs.plan.outputs.other_os_tests == 'true'
         run: cargo test --workspace --locked --no-fail-fast
+      - name: Launch the desktop app and draw a first frame (NF-004)
+        # The runner's own display, the automatic renderer (wgpu: Direct3D
+        # 12 or Metal). The log line says what was chosen and why.
+        # Only after "Build workspace and tests" built the app.
+        if: ${{ !cancelled() && needs.plan.outputs.other_os == 'true' }}
+        shell: bash
+        env:
+          RUST_LOG: axiom=info
+        run: |
+          # No `timeout` on macOS: perl's alarm bounds the run instead.
+          AXIOM_CONFIG_DIR="$RUNNER_TEMP/axiom-config" perl -e 'alarm shift; exec @ARGV' 120 \
+            target/debug/axiom --perf-startup README.md
+      - name: Accessibility tree the screen readers read (UI Automation / AX, NF-005)
+        # Only after "Build workspace and tests" built the app.
+        if: ${{ !cancelled() && needs.plan.outputs.other_os == 'true' }}
+        shell: bash
+        run: |
+          py="$(command -v python3 || command -v python)"
+          if [ "$RUNNER_OS" = macOS ]; then
+            "$py" -m pip install --quiet --break-system-packages pyobjc-framework-ApplicationServices || "$py" -m pip install --quiet pyobjc-framework-ApplicationServices
+          fi
+          status=0
+          "$py" tools/native-frontend/a11y_tree_check.py target/debug/axiom || status=$?
+          if [ "$status" = 3 ]; then
+            # The AX API needs a permission this runner may not grant; the
+            # ledger keeps a pending verification row until it is checked.
+            echo "::warning::macOS accessibility tree not verified: no accessibility permission on this runner"
+            exit 0
+          fi
+          exit "$status"
+      - name: Measurement kit end to end on the runner (extended tier, advisory, NF-009)
+        if: ${{ !cancelled() && needs.plan.outputs.other_os_tests == 'true' }}
+        shell: bash
+        run: |
+          py="$(command -v python3 || command -v python)"
+          exe=target/debug/axiom; [ "$RUNNER_OS" = Windows ] && exe=target/debug/axiom.exe
+          "$py" tools/native-frontend/kit.py run --native "$exe" --only self --runs 1 --out "$RUNNER_TEMP/kit-${{ matrix.os }}.json"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && needs.plan.outputs.other_os_tests == 'true' }}
+        with:
+          name: native-kit-${{ matrix.os }}
+          path: ${{ runner.temp }}/kit-${{ matrix.os }}.json
+          retention-days: 14
+          if-no-files-found: ignore
       # Advisory figures for the validation ledger (Phase 3 030): what one
       # process-metrics sample costs here. Never a gate.
       - name: Process metric costs (advisory, printed)
@@ -471,6 +563,16 @@ jobs:
           shared-key: real-${{ matrix.slice == 'fuzz' && 'fuzz' || 'toolchains' }}
           save-if: ${{ matrix.slice == 'core' || matrix.slice == 'fuzz' }}
           cache-on-failure: true
+      - name: Native editor view fuzzing (5 minutes, NF-002)
+        if: ${{ !cancelled() && matrix.slice == 'fuzz' }}
+        env:
+          SORITE_FUZZ_SECONDS: '300'
+        run: cargo test --locked --release -p ide-editor-view --test text_correctness arbitrary_text_never_panics
+      - name: Native label fuzzing (2 minutes, NF-025)
+        if: ${{ !cancelled() && matrix.slice == 'fuzz' }}
+        env:
+          SORITE_FUZZ_SECONDS: '120'
+        run: cargo test --locked --release -p ide-editor-view --test labels arbitrary_labels_are_bounded_and_never_panic
       - name: Opt-in tests that need real language servers
         if: ${{ !cancelled() && matrix.slice == 'core' }}
         run: cargo test --locked -p ide-core --test session -- --ignored
@@ -481,6 +583,13 @@ jobs:
           # A new seed each run; a failure prints it for replay.
           MANIFEST_FUZZ_SEED: ${{ github.run_id }}
         run: cargo test --locked --release -p ide-extensions --test manifest_fuzz -- --ignored --nocapture
+      - name: Preview channel fuzzing (long campaign, NF-025)
+        if: ${{ !cancelled() && matrix.slice == 'fuzz' }}
+        env:
+          CHANNEL_FUZZ_ITERATIONS: "1000000"
+          # A new seed each run; a failure prints it for replay.
+          CHANNEL_FUZZ_SEED: ${{ github.run_id }}
+        run: cargo test --locked --release -p ide-preview-channel --test channel_fuzz -- --ignored --nocapture
       - name: Rust vertical slice against real Cargo and rust-analyzer
         # Each slice reports even when an earlier one failed.
         if: ${{ !cancelled() && matrix.slice == 'core' }}
@@ -809,8 +918,8 @@ jobs:
         run: cargo test --locked -p ide-core --test debug_real -- --ignored netcoredbg
       - name: Launch the desktop app and draw a first frame
         # A native window on the runner's own display (no Xvfb). Windows
-        # runners have no OpenGL 2 driver, so a failure there is expected
-        # and recorded rather than hidden.
+        # runners have no OpenGL 2 driver; the automatic renderer there is
+        # wgpu (NF-004, ADR 0045), with glow as the fallback.
         if: ${{ !cancelled() }}
         shell: bash
         run: |
@@ -834,9 +943,11 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-deny
-      - name: WebView app (licences, advisories, bans, sources)
+      # NF-025: the native preview host is its own workspace (WebKitGTK,
+      # wry) and gets the same policy.
+      - name: WebView app and preview host (licences, advisories, bans, sources)
         run: |
-          for m in apps/desktop-web/src-tauri apps/desktop-web/session-host; do
+          for m in apps/desktop-web/src-tauri apps/desktop-web/session-host apps/preview-host; do
             cargo deny --manifest-path "$m/Cargo.toml" --config deny.toml check
           done
       - uses: actions/setup-node@v4
@@ -874,6 +985,99 @@ jobs:
           cache-dependency-path: docs/package-lock.json
       - run: npm ci
       - run: npm run build
+
+  preview-host:
+    # The isolated preview host (NF-021, ADR 0044 section 5): its own Cargo
+    # package outside the workspace, so the workbench never links a
+    # browser engine. Built on the WebView candidate's patched Wry.
+    name: Preview host (${{ matrix.name }})
+    needs: plan
+    if: needs.plan.outputs.preview_host == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux, os: ubuntu-24.04 }
+          # ADR 0084: WebView2 and WKWebView hosts, each a window of its own.
+          - { name: Windows, os: windows-latest }
+          - { name: macOS, os: macos-latest }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      # Line tables only: smaller test binaries and cache (ci-strategy.md#ci-time).
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    defaults:
+      run:
+        shell: bash
+        working-directory: apps/preview-host
+    steps:
+      - uses: actions/checkout@v4
+      - name: WebKitGTK, sandbox helpers and Xvfb
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev xvfb bubblewrap xdg-dbus-proxy
+      - name: Install the toolchain pinned in rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/preview-host
+          key: preview-host-${{ runner.os }}
+      - name: Format, lint and tests (sandbox preflight included)
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+      - name: The real host under Xvfb, as the unprivileged runner user
+        if: runner.os == 'Linux'
+        # Asserts the page's web process runs in its own PID, network,
+        # mount and user namespaces under seccomp, that the page's own
+        # script never runs, and that the host ends with its web
+        # processes when its input closes.
+        run: |
+          id
+          cargo build --locked
+          BIN="$PWD/target/debug/axiom-preview-host"
+          # Ubuntu 24.04 confines unprivileged user namespaces with
+          # AppArmor: the same profile the WebView job gives its binary.
+          if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ]; then
+            printf 'abi <abi/4.0>,\ninclude <tunables/global>\n\nprofile axiom-preview-host %s flags=(unconfined) {\n  userns,\n}\n' \
+              "$BIN" | sudo tee /etc/apparmor.d/axiom-preview-host
+            sudo apparmor_parser -r /etc/apparmor.d/axiom-preview-host
+          fi
+          xvfb-run -a -s "-screen 0 1280x900x24" cargo test --locked -- --ignored --nocapture
+      - name: The real host on the runner's desktop
+        if: runner.os != 'Linux'
+        # Windows: one WebView2 browser process per host in its own data
+        # folder, renderers without any switch that turns the sandbox off,
+        # all ended with the host. macOS: a WebContent process started for
+        # the host and ended with it. Both: no page script, the hostile
+        # panel page reaches nothing, nothing kept between hosts.
+        run: cargo test --locked -- --ignored --nocapture
+      - name: Reclamation and open time in the native workbench (engineering evidence, not hardware)
+        if: runner.os != 'Linux'
+        # The workbench opens and closes a Markdown preview 100 times;
+        # the tool samples the process tree before, while open and 30 s
+        # after cycles 1, 20 and 100. A hosted runner is a virtual
+        # machine: the numbers are recorded as engineering evidence only.
+        working-directory: .
+        run: |
+          py="$(command -v python3 || command -v python)"
+          "$py" -m venv "$RUNNER_TEMP/venv"
+          if [ "$RUNNER_OS" = Windows ]; then py="$RUNNER_TEMP/venv/Scripts/python.exe"; else py="$RUNNER_TEMP/venv/bin/python"; fi
+          "$py" -m pip install --quiet psutil
+          cargo build --release --locked -p axiom-desktop
+          cargo build --release --locked --manifest-path apps/preview-host/Cargo.toml
+          exe="${{ runner.os == 'Windows' && '.exe' || '' }}"
+          AXIOM_PREVIEW_HOST="$PWD/apps/preview-host/target/release/axiom-preview-host$exe" \
+            "$py" tools/perf/preview_reclamation.py "target/release/axiom$exe" | tee "$RUNNER_TEMP/preview-reclamation.json"
+      - uses: actions/upload-artifact@v4
+        if: runner.os != 'Linux' && always()
+        with:
+          name: preview-reclamation-${{ runner.os }}
+          path: ${{ runner.temp }}/preview-reclamation.json
+          if-no-files-found: ignore
 
   web-candidate:
     # Phase 2.5 WebView candidate (ADR 0027): separate Cargo workspace and
@@ -1190,11 +1394,13 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb libxkbcommon-x11-0 libgl1 libegl1 libgl1-mesa-dri
-      - name: Release build
+          sudo apt-get install -y --no-install-recommends xvfb libxkbcommon-x11-0 libgl1 libegl1 libgl1-mesa-dri libwebkit2gtk-4.1-dev
+      - name: Release build (the workbench and its preview host, ADR 0084)
         env:
           SORITE_COMMIT: ${{ github.sha }}
-        run: cargo build --release --locked -p axiom-desktop --target ${{ matrix.target }}
+        run: |
+          cargo build --release --locked -p axiom-desktop --target ${{ matrix.target }}
+          cargo build --release --locked --manifest-path apps/preview-host/Cargo.toml --target ${{ matrix.target }}
       - name: Smoke test (first frame presented)
         id: smoke
         env:
@@ -1219,7 +1425,9 @@ jobs:
       - name: Package (README, licence, third-party notices, build info)
         run: |
           py="$(command -v python3 || command -v python)"
+          host="apps/preview-host/target/${{ matrix.target }}/release/axiom-preview-host${{ contains(matrix.target, 'windows') && '.exe' || '' }}"
           "$py" tools/native-frontend/package_dev_build.py --binary "$BIN" --target ${{ matrix.target }} \
+            --preview-host "$host" \
             --out "$RUNNER_TEMP/dev-build" --smoke "${{ steps.smoke.outputs.result }}" \
             --smoke-note "${{ steps.smoke.outputs.note }}"
       - name: Verify the archive (SHA-256, licence, notices, honest build info)
@@ -1238,7 +1446,7 @@ jobs:
 
   result:
     name: CI result
-    needs: [plan, unsafe-boundary, rust-linux, other-platforms, real-toolchains, dotnet-sdks, dependencies, docs, web-candidate, web-other-platforms]
+    needs: [plan, unsafe-boundary, rust-linux, other-platforms, real-toolchains, dotnet-sdks, dependencies, docs, web-candidate, web-other-platforms, preview-host]
     if: always()
     runs-on: ubuntu-slim
     timeout-minutes: 5

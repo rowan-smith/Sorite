@@ -5,13 +5,14 @@ import type { Appearance, WireDecoration } from "../src/bridge/generated/contrac
 import {
   breakpointMarkers,
   breakpointsField,
+  foregroundDecorations,
   ghostField,
   MAX_GHOST,
   providerDecorations,
   setBreakpoints,
   setGhost,
 } from "../src/editor/decorations";
-import { guideLevels, indentColumns, RAINBOW_LOOKBACK, rainbowBrackets, rainbowWindows } from "../src/editor/guides";
+import { guideLevels, indentColumns } from "../src/editor/guides";
 import { applyAppearance, themeVariables, toggledTheme } from "../src/workbench/theme";
 
 function appearance(over: Partial<Appearance["editor"]> = {}, dark = true): Appearance {
@@ -114,6 +115,41 @@ describe("provider decorations", () => {
   });
 });
 
+describe("text colours from the core (Rainbow Brackets, NF-028)", () => {
+  const colours = (state: EditorState, set: ReturnType<typeof foregroundDecorations>) => {
+    const out: [number, number, string][] = [];
+    set?.between(0, state.doc.length, (a, b, d) =>
+      void out.push([a, b, (d.spec as { attributes: { style: string } }).attributes.style]),
+    );
+    return out;
+  };
+
+  it("draw the core's colours mapped through unconfirmed edits", () => {
+    let state = EditorState.create({ doc: "f(a[b])", extensions: [collab()] });
+    state = state.update({ changes: { from: 0, insert: "x" } }).state;
+    const got = colours(state, foregroundDecorations(state, [
+      { from: 1, to: 2, colour: "#e5c07bff" },
+      { from: 3, to: 4, colour: "#c678ddff" },
+    ], 7));
+    expect(got).toEqual([[2, 3, "color: #e5c07bff"], [4, 5, "color: #c678ddff"]]);
+    expect(state.sliceDoc(2, 3)).toBe("(");
+  });
+
+  it("ignore anything that is not a host-formatted colour", () => {
+    const state = EditorState.create({ doc: "()", extensions: [collab()] });
+    const got = colours(state, foregroundDecorations(state, [
+      { from: 0, to: 1, colour: "red; background: url(x)" },
+      { from: 1, to: 2, colour: "#00000" },
+    ], 2));
+    expect(got).toEqual([]);
+  });
+
+  it("are refused for other text", () => {
+    const state = EditorState.create({ doc: "()", extensions: [collab()] });
+    expect(foregroundDecorations(state, [{ from: 0, to: 1, colour: "#000000ff" }], 9)).toBeNull();
+  });
+});
+
 describe("breakpoints", () => {
   it("are drawn by line number, inside the document only", () => {
     let state = EditorState.create({ doc: "a\nb\nc", extensions: [breakpointsField] });
@@ -152,39 +188,3 @@ describe("indentation guides", () => {
   });
 });
 
-describe("rainbow brackets", () => {
-  it("colour by depth and skip strings and comments", () => {
-    const text = 'f(a[")"], {b});';
-    const quote = text.indexOf('"');
-    const got = rainbowBrackets(text, 0, 0, text.length, [[quote, quote + 3]]);
-    expect(got).toEqual([
-      [1, 0],
-      [3, 1],
-      [7, 1],
-      [10, 1],
-      [12, 1],
-      [13, 0],
-    ]);
-  });
-
-  it("count depth from before the visible range", () => {
-    const text = "((x))";
-    expect(rainbowBrackets(text, 0, 2, 5, [])).toEqual([
-      [3, 1],
-      [4, 0],
-    ]);
-  });
-});
-
-describe("rainbow windows (H04)", () => {
-  it("merges drawn ranges split by a short gap, like folds", () => {
-    expect(rainbowWindows([{ from: 0, to: 100 }, { from: 500, to: 900 }])).toEqual([{ from: 0, to: 900 }]);
-  });
-  it("keeps far-apart ranges (a long line's gaps) separate", () => {
-    const far = 100 + RAINBOW_LOOKBACK + 1;
-    expect(rainbowWindows([{ from: 0, to: 100 }, { from: far, to: far + 50 }])).toEqual([
-      { from: 0, to: 100 },
-      { from: far, to: far + 50 },
-    ]);
-  });
-});

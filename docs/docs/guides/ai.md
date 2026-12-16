@@ -26,9 +26,22 @@ For hosted providers, several models and a route per purpose (chat, inline, edit
 | Explain, fix, generate tests, review changes | **AI** menu or palette, with the caret or a selection | The definition around the caret, or the selection, plus what the command needs |
 | Edit proposals | **AI: Edit Selection…** | The selection and its file; the answer becomes a [review](../architecture/ai.md#edit-proposals) you accept file by file |
 | Inline suggestions | **Alt+\\** after **AI: Allow Inline Suggestions in This Folder…** | A few lines around the caret |
-| Agent | **AI: Toggle Agent** in the palette | Nothing until you approve its plan; then only what its tools read |
+| Agent | The **Agent** tab of the AI window, or **AI: Toggle Agent** | Nothing until you approve its plan; then only what its tools read |
 
 Before anything is sent, a preview shows the destination, model, every piece of context and the exact request. **Send** sends it; **Cancel** sends nothing.
+
+## The AI window
+
+In the native workbench, AI lives in a tool window on the right bar (the sparkle icon, or **Ctrl+Shift+I**). It has two tabs, **Chat** and **Agent**, and every control in it can be reached with **Tab** and has a name a screen reader can say.
+
+- **Chat** shows the conversation, then the context you attach (Selection, Current File, Problems, or a file you name), then your message. **Ctrl+Enter** in the message opens the preview; **Preview and Send…** does the same. While an answer streams, **Cancel** stops it; after a failure, **Retry** sends the same request again.
+- Files an answer names are listed under it as links only when the file exists in the folder and is not ignored or secret. **Ctrl+click** or **Enter** opens one at its line.
+- **Ask** answers in the chat; **Propose edits** turns the answer into a proposal for review.
+- The status line says what is happening (waiting for the provider, streaming, failed and why), so a slow or lost provider never leaves you guessing, and typing in the editor carries on.
+
+Every approval is a fixed dialog of Sorite's own, never text from the provider: the request preview, the agent's plan, a task the agent wants to run, inline suggestions for a folder and sharing the debugger's state. **Escape** or **Cancel** always declines, and focus starts on **Cancel**. If what was asked changes while the dialog is open (for example the agent replaces its plan), approving is refused and you are asked to look again.
+
+A proposal opens in a review dialog: each file and each edit has its own checkbox on the left, and the proposed text is on the right, with added and removed lines marked. **Apply selected** applies only what is checked, as one step you can undo.
 
 ## The agent
 
@@ -39,6 +52,8 @@ The agent works towards an objective you type, in steps you can see:
 3. Changes come back as one proposal that opens in the normal review. Nothing is saved for you.
 4. Running a build, check or test task needs a second approval that shows the exact command.
 5. It stops at its limits (steps, tool calls, tokens, time, files, cost) or when you press **Stop**.
+
+In the AI window, the Agent tab shows the objective, where requests go, the agent's state and each step. When it waits for you it offers **Approve Plan…**, **Run Task…** (or **Decline**) or **Review Proposal**; **Stop** is there whenever it is working, and **Revoke agent permission** takes back the folder's grant.
 
 ## Permissions and turning it off
 

@@ -39,6 +39,14 @@ ZERO_SHA = "0" * 40
 # anything below it also re-validates the candidate.
 WEB_PREFIX = "apps/desktop-web/"
 WEB_CORE_DEPENDENCY = "ide-core"
+# Test data generated from Rust rules outside the candidate that its page
+# tests read (NF-028: indentation, folding and sticky-scroll vectors).
+WEB_SHARED_DATA = ("crates/ide-workbench/tests/data/",)
+# The isolated preview host (NF-021): its own Cargo package outside the
+# workspace (it links the browser engine the workbench must not), built
+# on the patched Wry of the WebView candidate and the preview channel.
+PREVIEW_HOST_PREFIXES = ("apps/preview-host/", "apps/desktop-web/vendor/wry/")
+PREVIEW_CHANNEL = "ide-preview-channel"
 
 TIERS = ("none", "fast", "main", "deep", "extended")
 
@@ -255,12 +263,19 @@ def classify(paths: list[str], packages: dict, read=None) -> dict:
     docs = False
     dependencies = False
     web = False
+    preview_host = False
     for path in paths:
         if path.startswith(("docs/", "tools/docs/")):
             docs = True
             continue
+        if path.startswith(PREVIEW_HOST_PREFIXES):
+            preview_host = True
+        if path.startswith(WEB_SHARED_DATA):
+            web = True
         if path.startswith(WEB_PREFIX):
             web = True
+            continue
+        if path.startswith(PREVIEW_HOST_PREFIXES):
             continue
         if path in INERT_FILES or path.startswith(INERT_PREFIXES):
             continue
@@ -284,11 +299,13 @@ def classify(paths: list[str], packages: dict, read=None) -> dict:
             everything = True
     affected = set(packages) if everything else dependants(packages, changed)
     web = web or everything or WEB_CORE_DEPENDENCY in affected
+    preview_host = preview_host or everything or PREVIEW_CHANNEL in affected
     return {
         "packages": affected,
         "docs": docs or everything,
         "dependencies": dependencies or everything,
         "web": web,
+        "preview_host": preview_host,
     }
 
 
@@ -329,7 +346,8 @@ def plan(
 
     whole = tier == "extended" or (event == "workflow_dispatch") or changed is None
     if whole:
-        scope = {"packages": set(packages), "docs": True, "dependencies": True, "web": True}
+        scope = {"packages": set(packages), "docs": True, "dependencies": True, "web": True,
+                 "preview_host": True}
         if changed is None and not reason.endswith("run"):
             reason += "; changed files unknown, testing everything"
     else:
@@ -358,6 +376,7 @@ def plan(
         # Pull requests and main build documentation in the docs workflows.
         "docs": tier in ("fast", "extended") and scope["docs"],
         "web": tier != "none" and scope["web"],
+        "preview_host": tier != "none" and scope["preview_host"],
     }
     result["required_jobs"] = required_jobs(result)
     return result
@@ -394,6 +413,8 @@ def required_jobs(flags: dict) -> list[str]:
         jobs.append("WebView candidate (Linux)")
         if flags["other_os"]:
             jobs += [f"WebView candidate ({os})" for os in OTHER_OS]
+    if flags.get("preview_host"):
+        jobs.append("Preview host (Linux)")
     return jobs
 
 

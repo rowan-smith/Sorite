@@ -4,7 +4,7 @@ title: Native frontend migration specification
 
 # Native frontend migration specification
 
-Status: **approved with amendments by the owner on 2026-12-10**, together with [ADR 0044](../adr/0044-native-workbench-and-editor.md). The amendments are included below and listed under [Owner decisions](#owner-decisions-2026-12-10). The implementation queue is prepared in `next-impl/native-frontend/`. **Migration has not started and starts only on the owner's instruction.** The WebView workbench remains the production default.
+Status: **approved with amendments by the owner on 2026-12-10**, together with [ADR 0044](../adr/0044-native-workbench-and-editor.md). The amendments are included below and listed under [Owner decisions](#owner-decisions-2026-12-10). The implementation queue is in `next-impl/native-frontend/`. **Checkpoint A (NF-010) was approved by the owner on 2026-12-11** ([decisions](./native-frontend-validation.md#owner-decision-2026-12-11)). **NF-011 to NF-017 are done, and checkpoint B (NF-018) was approved by the owner on 2026-12-11** ([checkpoint B](./native-frontend-validation.md#nf-018-checkpoint-b-daily-editing)). **NF-019 to NF-025 are done, and checkpoint C (NF-026, parity) was presented to the owner on 2026-12-15** ([checkpoint C](./native-frontend-validation.md#nf-026-checkpoint-c)). The WebView workbench remains the production default.
 
 This page says how the product would move from the WebView workbench to a native workbench and editor with WebViews on demand: what must exist at the end, in which order it is built, how it is checked, and how the rest of the roadmap changes. The architecture itself is in the ADR and is not repeated here.
 
@@ -35,7 +35,7 @@ At Gate 2 the owner decided that the [feasibility evidence](./frontend-feasibili
 1. The shared core and the authoritative document are kept. No package moves durable state into the frontend.
 2. Reuse before writing: the egui application, the experiment's view and model crates, the WebView frontend's pure models and tests, the pinned Wry and its sandbox settings.
 3. No general-purpose toolkit. A package may add a widget the workbench needs; it may not add layout engines, styling systems or widget sets for their own sake. Anything that looks like one stops and goes to the owner.
-4. The WebView workbench stays the production default, buildable, tested and available until the owner explicitly approves the native default switch. After the 013E freeze it receives fixes, not new views.
+4. The WebView workbench stays the production default, buildable, tested and available until the owner explicitly approves the native default switch, and maintained, buildable, tested and available after it ([2026-12-15 amendment](#amendment-2026-12-15-both-frontends-are-kept)). The 013E parity freeze meant new views are built natively, not that the WebView is frozen towards removal; features reach it through the core.
 5. Nothing is claimed without evidence. Virtual-machine figures are labelled as such and never stand in for hardware.
 6. Views reach workspace services only through the core's interfaces and events, so that a remote workspace stays possible (ADR 0044, section 7).
 7. Checkpoints stop for the owner. The fallback at every checkpoint is to stay on the WebView workbench.
@@ -129,7 +129,7 @@ Three lines of work touch the same code: this migration (NF), the Phase 3 queue,
 | `ide-core` and the crates below it (documents, events, contracts, services, layout state) | Phase 3 queue, within the architecture decided by the foundational review | NF packages do not change shared crates on their own. A needed change is written as a request in the NF ledger, agreed with the Phase 3 owner, and lands as a Phase 3 corrective commit or inside the NF package by agreement. Changes to contracts follow the review's decisions once the owner has made them |
 | Events from the core to views (review recommendation R-02), registration of contribution points (R-01), the home of shared contract types (R-05), command handlers (R-07), view and status contributions in the core (R-09) | Foundational review for the decision, Phase 3 queue for the implementation | NF-007 consumes them. If a decision is still open when NF-007 starts, NF-007 uses an adapter inside `ide-workbench` and records the debt; it does not pre-empt the decision |
 | `ide-editor-view`, `ide-workbench`, `apps/desktop`, the preview host | NF queue | Phase 3 packages do not add views here before checkpoint B; after it they add their views here and nowhere else |
-| `apps/desktop-web` and the session host | Phase 3 queue until 013E; fixes only afterwards | NF packages read them as the reference for behaviour and port their tests. They are not modified by NF packages before NF-028 |
+| `apps/desktop-web` and the session host | Phase 3 queue until 013E; afterwards maintenance (fixes, core-contract adoption) agreed with the Phase 3 owner | NF packages read them as the reference for behaviour and port their tests. NF-028 keeps them maintained permanently; NF packages change them only for that maintenance |
 | CI configuration, test tiers, test selection | Shared | Changes are additive and announced in both ledgers |
 | ADR numbers | Next free number at the time of writing | No pre-assignment |
 
@@ -192,7 +192,7 @@ flowchart LR
 | NF-025 | Security review of the native application | 021, 022, 024 |
 | NF-026 | **Checkpoint C:** parity | 019 to 025 |
 | NF-027 | Production verification and default switch (owner approval required) | 026 |
-| NF-028 | WebView workbench disposition; workspace contract kept | 027 |
+| NF-028 | Two maintained frontends; workspace contract kept | 027 |
 | NF-029 | Hardening and final acceptance (**checkpoint D**) | 028 |
 
 ### Checkpoints
@@ -365,7 +365,7 @@ The principle from ADR 0029 is kept: user interface is built once. The owner app
 | Phase 4H | P4H-003 (native hardware benchmarks) repeats the checkpoint C measurements on the then-current build. P4H-005 (binary IPC for large documents), P4H-007 (adaptive editor view lifecycle) and P4H-008 (WebView idle overhead) lose their subject for the main window and are re-scoped to the preview host or dropped, by owner decision at the Phase 4H start. P4H-016 (rendering reassessment) becomes a confirmation of ADR 0044 against Phase 4H measurements |
 | Phase 5 (Architect design system) | Applied to the native workbench only. P5-002 (tokens, themes, components) defines tokens as data consumed by native views; P5-003 (visual regression) uses the scene and picture snapshots of NF-009; P5-017 and P5-018 repeat the accessibility and performance verification. **Phase 5 targets the native frontend and does not start before parity (checkpoint C)** |
 | Phase 2.5 package 014 (integration hand-over, egui retirement) | **Closed as superseded** by owner decision on 2026-12-10. Its default-selection part was done under ADR 0029; egui is not retired; the Phase 3 hand-over it described happened through the Phase 3 queue |
-| ADRs | 0029 superseded in part by 0044; 0040 amended when the native shell exists (NF-011); 0027 and 0028 remain in force for the WebView workbench while it is the default, and remain the basis of the preview host afterwards |
+| ADRs | 0029 superseded in part by 0044; 0040 amended when the native shell exists (NF-011); 0027 and 0028 remain in force for the WebView workbench, which is kept for good (2026-12-15), and are the basis of the preview host |
 
 What this ordering costs: Phase 3 views wait for the native shell, so visible Phase 3 progress slows during the foundation and shell stages. What it saves: every view after 013E is built once.
 
@@ -375,8 +375,35 @@ What this ordering costs: Phase 3 views wait for the native shell, so visible Ph
 2. Who performs the manual screen-reader and input-method protocols, and on which machines.
 3. The decisions of the foundational architecture review that NF-007 and NF-008 consume (core events, registration of contribution points, the home of shared contract types).
 4. The Architect design artefacts, needed before theme token names are fixed in NF-023.
-5. The fate of the WebView workbench after the switch (NF-028).
+5. ~~The fate of the WebView workbench after the switch (NF-028).~~ Decided at checkpoint C: both frontends are kept (amendment below).
 
 ## Amendment 2026-12-11: unified UI integration
 
 The owner asked for the [unified interface](./unified-ui.md) to be built as the migration proceeds. The queue `next-impl/unified-ui/` (UI-001 to UI-008: audit and baseline, tokens, shared components, shell retrofit, toolbar, notifications, retrofit of delivered views, checkpoint) runs in this track after the package in progress and before NF-013. NF-013 to NF-029 build on that shell as their amendments say. Parity (NF-026) is then shown on the unified shell, and the removal of superseded native panels is part of it. Nothing else in this specification changes: budgets, ownership, checkpoints and the default-switch conditions stand.
+
+## Amendment 2026-12-15: both frontends are kept
+
+The owner decided this at checkpoint C (NF-026). The native workbench is intended to become the preferred **local desktop** frontend, subject to production verification (NF-027). The default changes only with the owner's separate approval. The WebView workbench stays **maintained and available**. It may become the foundation for future browser-based and cloud development, so it is not frozen towards removal.
+
+Both frontends use the shared core and service contracts. Neither duplicates business logic or language intelligence. Development artifacts keep being produced for both. Browser-based deployment is separate future work: the Tauri application is a local desktop process and is not cloud-ready.
+
+```mermaid
+flowchart LR
+  N["Native workbench<br/>apps/desktop<br/>(intended local desktop default)"] --> C["Shared core and service contracts<br/>ide-core and lower crates"]
+  W["WebView workbench<br/>apps/desktop-web via sorite-session-host<br/>(maintained; possible browser base)"] --> C
+  B["Browser or cloud product<br/>(future work, own plan)"] -. "would build on" .-> S["Session host contract"]
+  W --> S
+```
+
+NF-028 now keeps both and documents their roles (its task file has the details). Nothing else in this specification changes.
+
+## Amendment 2026-12-16: freeze and removal language reconciled
+
+The owner's NF-027 checkpoint review (2026-12-16, item 4) asked for this specification's original freeze/removal language to be reconciled with the permanent retention decided at checkpoint C. Read the older text this way:
+
+- **"Freeze" (013E parity freeze)** fixed the feature set the native workbench had to match, and meant that new views are built once, natively. It never meant that the WebView is frozen towards removal. The WebView keeps receiving what the core delivers to both frontends, plus maintenance.
+- **"Fate of the WebView after the switch"** is decided: kept, maintained, buildable, tested and available, with development artifacts, on three systems. No option to remove it remains.
+- **"When the WebView bridge is retired"** (ADR 0044, section 7) no longer applies: the bridge stays. The session host's command and event types remain the documented workspace-facing contract either way.
+- **Business logic lives in the core.** Duplicated logic found in either frontend is moved to the core or a shared crate, not maintained twice.
+
+NF-028's task file was rewritten to state this; its original options are kept struck through. Dependent acceptance packages (NF-027, NF-028, NF-029) stay open until the owner accepts them.

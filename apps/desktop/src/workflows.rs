@@ -4,10 +4,8 @@
 //! These are presentation only: every action calls the core, which owns
 //! searching, edits and file operations.
 
-use std::path::{Path, PathBuf};
-
 use eframe::egui::{self, Key, RichText};
-use ide_core::search::{SearchQuery, SearchState};
+use ide_core::search::SearchQuery;
 use ide_core::transaction::{EditProposal, FilePreview};
 
 /// Search options shared by the find bar and find in files.
@@ -30,15 +28,6 @@ impl QueryFields {
             scope: Default::default(),
         }
     }
-
-    fn options(&mut self, ui: &mut egui::Ui) {
-        ui.toggle_value(&mut self.case_sensitive, "Aa")
-            .on_hover_text("Match case");
-        ui.toggle_value(&mut self.whole_word, "W")
-            .on_hover_text("Whole word");
-        ui.toggle_value(&mut self.regex, ".*")
-            .on_hover_text("Regular expression");
-    }
 }
 
 #[derive(Debug, Default)]
@@ -48,6 +37,9 @@ pub struct FindBar {
     pub fields: QueryFields,
     /// Focus the search field on the next frame.
     pub focus: bool,
+    /// The bar's text fields as drawn last: find and replace keys work
+    /// there (the key map's find-bar context).
+    pub fields_ids: Vec<egui::Id>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,8 +51,16 @@ pub enum FindAction {
     Close,
 }
 
-/// The find (and replace) bar above the editor. `status` is the match
-/// count or the pattern error.
+/// What the find bar says about its matches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FindStatus {
+    pub count: usize,
+    /// The selected match, from 0, when the selection is one.
+    pub current: Option<usize>,
+}
+
+/// The find (and replace) bar above the editor. `status` is the matches
+/// or the pattern error.
 /// Give a text field an accessible name. A hint is only placeholder text, so
 /// screen readers (and UI tests) need the name set explicitly.
 pub fn named(response: egui::Response, name: &str) -> egui::Response {
@@ -73,206 +73,120 @@ pub fn named(response: egui::Response, name: &str) -> egui::Response {
 pub fn find_bar(
     ui: &mut egui::Ui,
     bar: &mut FindBar,
-    status: &Result<usize, String>,
+    status: &Result<FindStatus, String>,
 ) -> Option<FindAction> {
+    use crate::components;
+    use crate::icons;
+    use eframe::egui::{Role, WidgetInfo};
+    use ide_workbench::model::icons::Icon;
+
+    let t = crate::style::tokens(ui.ctx());
+    let c = crate::style::colors(ui.ctx());
     let mut action = None;
-    egui::Frame::new().inner_margin(4).show(ui, |ui| {
-        ui.horizontal(|ui| {
-            let response = named(
-                ui.add(
+    bar.fields_ids.clear();
+    // NF-019: the shared toggles and icon buttons (`FindBar.tsx`): the
+    // replace row folds out from a chevron, the options and the count sit
+    // beside the field, previous, next and close are icon buttons.
+    egui::Frame::new()
+        .fill(c.panel)
+        .inner_margin(crate::style::margin_small(ui.ctx()))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let glyph = if bar.replace {
+                    Icon::Down
+                } else {
+                    Icon::Chevron
+                };
+                components::icon_toggle(ui, glyph, "Toggle Replace", &mut bar.replace);
+                let response = ui.add(
                     egui::TextEdit::singleline(&mut bar.fields.pattern)
                         .hint_text("Find")
-                        .desired_width(240.0),
-                ),
-                "Find",
-            );
-            if std::mem::take(&mut bar.focus) {
-                response.request_focus();
-            }
-            if response.has_focus() || response.lost_focus() {
-                ui.input(|i| {
-                    if i.key_pressed(Key::Enter) {
-                        action = Some(if i.modifiers.shift {
-                            FindAction::Previous
-                        } else {
-                            FindAction::Next
-                        });
-                    }
-                    if i.key_pressed(Key::Escape) {
-                        action = Some(FindAction::Close);
-                    }
-                });
-                if action == Some(FindAction::Next) || action == Some(FindAction::Previous) {
+                        .desired_width(t.sizes.field),
+                );
+                response.widget_info(|| WidgetInfo::labeled(Role::SearchInput, true, "Find"));
+                let response = named(response, "Find");
+                bar.fields_ids.push(response.id);
+                if std::mem::take(&mut bar.focus) {
                     response.request_focus();
                 }
-            }
-            bar.fields.options(ui);
-            match status {
-                Ok(0) if !bar.fields.pattern.is_empty() => {
-                    ui.label(RichText::new("No results").weak());
-                }
-                Ok(n) if *n > 0 => {
-                    ui.label(RichText::new(format!("{n} found")).weak());
-                }
-                Err(err) if !bar.fields.pattern.is_empty() => {
-                    ui.label(RichText::new(err).color(ui.visuals().warn_fg_color));
-                }
-                _ => {}
-            }
-            if ui
-                .button("Prev")
-                .on_hover_text("Previous (Shift+Enter)")
-                .clicked()
-            {
-                action = Some(FindAction::Previous);
-            }
-            if ui.button("Next").on_hover_text("Next (Enter)").clicked() {
-                action = Some(FindAction::Next);
-            }
-            ui.toggle_value(&mut bar.replace, "Replace");
-            if ui.button("×").on_hover_text("Close (Escape)").clicked() {
-                action = Some(FindAction::Close);
-            }
-        });
-        if bar.replace {
-            ui.horizontal(|ui| {
-                named(
-                    ui.add(
-                        egui::TextEdit::singleline(&mut bar.fields.replacement)
-                            .hint_text("Replace with")
-                            .desired_width(240.0),
-                    ),
-                    "Replace with",
-                );
-                if ui.button("Replace").clicked() {
-                    action = Some(FindAction::Replace);
-                }
-                if ui.button("Replace All").clicked() {
-                    action = Some(FindAction::ReplaceAll);
-                }
-            });
-        }
-    });
-    action
-}
-
-#[derive(Debug, Default)]
-pub struct SearchPanel {
-    pub open: bool,
-    pub fields: QueryFields,
-    pub focus: bool,
-}
-
-pub enum SearchAction {
-    Run,
-    Cancel,
-    Open {
-        path: PathBuf,
-        line: usize,
-        column: usize,
-    },
-    /// Review replacing every result.
-    ReplaceAll,
-    Close,
-}
-
-pub fn search_panel(
-    ui: &mut egui::Ui,
-    panel: &mut SearchPanel,
-    state: &SearchState,
-    root: &Path,
-) -> Option<SearchAction> {
-    let mut action = None;
-    ui.horizontal(|ui| {
-        ui.strong("Find in Files");
-        if ui.small_button("×").on_hover_text("Close").clicked() {
-            action = Some(SearchAction::Close);
-        }
-    });
-    let response = named(
-        ui.add(
-            egui::TextEdit::singleline(&mut panel.fields.pattern)
-                .hint_text("Search")
-                .desired_width(f32::INFINITY),
-        ),
-        "Search in files",
-    );
-    if std::mem::take(&mut panel.focus) {
-        response.request_focus();
-    }
-    if response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-        action = Some(SearchAction::Run);
-    }
-    named(
-        ui.add(
-            egui::TextEdit::singleline(&mut panel.fields.replacement)
-                .hint_text("Replace with")
-                .desired_width(f32::INFINITY),
-        ),
-        "Replace with",
-    );
-    ui.horizontal(|ui| {
-        panel.fields.options(ui);
-        if ui.button("Search").clicked() {
-            action = Some(SearchAction::Run);
-        }
-    });
-    match state {
-        SearchState::Idle => {}
-        SearchState::Running => {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label("Searching…");
-                if ui.button("Stop").clicked() {
-                    action = Some(SearchAction::Cancel);
-                }
-            });
-        }
-        SearchState::Failed(message) => {
-            ui.colored_label(ui.visuals().warn_fg_color, message);
-        }
-        SearchState::Done(results) => {
-            ui.horizontal(|ui| {
-                ui.label(format!(
-                    "{} results in {} files searched",
-                    results.hits.len(),
-                    results.files_searched
-                ));
-                if !results.hits.is_empty() && ui.button("Replace All…").clicked() {
-                    action = Some(SearchAction::ReplaceAll);
-                }
-            });
-            if let Some(reason) = &results.truncated {
-                ui.label(
-                    RichText::new(format!("Incomplete: {reason}"))
-                        .small()
-                        .weak(),
-                );
-            }
-            let row = ui.text_style_height(&egui::TextStyle::Body) + 4.0;
-            egui::ScrollArea::vertical()
-                .id_salt("search-results")
-                .auto_shrink(false)
-                .show_rows(ui, row, results.hits.len(), |ui, range| {
-                    for hit in &results.hits[range] {
-                        let shown = hit.path.strip_prefix(root).unwrap_or(&hit.path);
-                        let text = format!(
-                            "{}:{}  {}",
-                            shown.display(),
-                            hit.line + 1,
-                            hit.preview.trim()
-                        );
-                        if ui.selectable_label(false, text).clicked() {
-                            action = Some(SearchAction::Open {
-                                path: hit.path.clone(),
-                                line: hit.line + 1,
-                                column: hit.columns.start + 1,
+                if response.has_focus() || response.lost_focus() {
+                    ui.input(|i| {
+                        if i.key_pressed(Key::Enter) {
+                            action = Some(if i.modifiers.shift {
+                                FindAction::Previous
+                            } else {
+                                FindAction::Next
                             });
                         }
+                        if i.key_pressed(Key::Escape) {
+                            action = Some(FindAction::Close);
+                        }
+                    });
+                    if action == Some(FindAction::Next) || action == Some(FindAction::Previous) {
+                        response.request_focus();
+                    }
+                }
+                let f = &mut bar.fields;
+                components::text_toggle(ui, "Aa", "Match case", &mut f.case_sensitive);
+                components::text_toggle(ui, "W", "Whole word", &mut f.whole_word);
+                components::text_toggle(ui, ".*", "Use regular expression", &mut f.regex);
+                let (text, color) = match status {
+                    Ok(s) if s.count == 0 && !f.pattern.is_empty() => {
+                        ("No results".to_owned(), c.error)
+                    }
+                    Ok(FindStatus {
+                        count,
+                        current: Some(i),
+                    }) => (format!("{} of {count}", i + 1), c.muted),
+                    Ok(s) if s.count > 0 => (format!("{} found", s.count), c.muted),
+                    // The pattern's error is the core's words, not the
+                    // person's text.
+                    Err(err) if !f.pattern.is_empty() => (err.clone(), c.error),
+                    _ => (String::new(), c.muted),
+                };
+                if !text.is_empty() {
+                    let r = ui.label(RichText::new(&text).color(color));
+                    r.widget_info(|| WidgetInfo::labeled(Role::Status, true, &text));
+                }
+                if icons::button(ui, Icon::Up, "Previous Match (Shift+Enter)").clicked() {
+                    action = Some(FindAction::Previous);
+                }
+                if icons::button(ui, Icon::Down, "Next Match (Enter)").clicked() {
+                    action = Some(FindAction::Next);
+                }
+                if icons::button(ui, Icon::Close, "Close (Escape)").clicked() {
+                    action = Some(FindAction::Close);
+                }
+            });
+            if bar.replace {
+                ui.horizontal(|ui| {
+                    // Under the find field, as wide as it.
+                    ui.add_space(icons::button_side(ui) + ui.spacing().item_spacing.x);
+                    let field = ui.add(
+                        egui::TextEdit::singleline(&mut bar.fields.replacement)
+                            .hint_text("Replace with")
+                            .desired_width(t.sizes.field),
+                    );
+                    field
+                        .widget_info(|| WidgetInfo::labeled(Role::TextInput, true, "Replace with"));
+                    let field = named(field, "Replace with");
+                    bar.fields_ids.push(field.id);
+                    if field.has_focus() || field.lost_focus() {
+                        ui.input(|i| {
+                            if i.key_pressed(Key::Escape) {
+                                action = Some(FindAction::Close);
+                            }
+                        });
+                    }
+                    if ui.button("Replace").clicked() {
+                        action = Some(FindAction::Replace);
+                    }
+                    if ui.button("Replace All").clicked() {
+                        action = Some(FindAction::ReplaceAll);
                     }
                 });
-        }
-    }
+            }
+        });
     action
 }
 
@@ -320,7 +234,7 @@ pub fn picker(ui: &mut egui::Ui, picker: &mut Picker, hint: &str, items: &[Strin
         }
     });
     egui::ScrollArea::vertical()
-        .max_height(360.0)
+        .max_height(crate::style::sizes(ui.ctx()).list)
         .show(ui, |ui| {
             for (index, item) in items.iter().enumerate() {
                 let selected = index == picker.selected;
@@ -343,6 +257,10 @@ pub struct Review {
     pub preview: Vec<FilePreview>,
     /// `accepted[change][edit]`, indexed like the proposal.
     pub accepted: Vec<Vec<bool>>,
+    /// The proposal as one document (NF-020), made when first shown, and
+    /// the first line of each file's edits in it.
+    pub text: Option<(ide_workbench::model::ai::Transcript, Vec<Vec<usize>>)>,
+    pub view: Option<ide_editor_view::View>,
 }
 
 impl Review {
@@ -356,6 +274,8 @@ impl Review {
             proposal,
             preview,
             accepted,
+            text: None,
+            view: None,
         }
     }
 
@@ -371,89 +291,6 @@ impl Review {
 pub enum ReviewAction {
     Apply,
     Cancel,
-}
-
-pub fn review(ui: &mut egui::Ui, review: &mut Review, root: Option<&Path>) -> Option<ReviewAction> {
-    let mut action = None;
-    ui.set_width(720.0);
-    ui.heading(&review.proposal.title);
-    if !review.proposal.explanation.is_empty() {
-        ui.label(&review.proposal.explanation);
-    }
-    for evidence in &review.proposal.evidence {
-        ui.label(RichText::new(evidence).small().weak());
-    }
-    ui.label(
-        RichText::new("Changes go into editor buffers. Nothing is saved until you save.")
-            .small()
-            .weak(),
-    );
-    ui.separator();
-    let added = egui::Color32::from_rgb(0x3f, 0xb9, 0x50);
-    let removed = egui::Color32::from_rgb(0xf8, 0x51, 0x49);
-    egui::ScrollArea::vertical()
-        .max_height(420.0)
-        .show(ui, |ui| {
-            for file in &review.preview {
-                let shown = root
-                    .and_then(|r| file.path.strip_prefix(r).ok())
-                    .unwrap_or(&file.path);
-                let all = review.accepted[file.change].iter().all(|a| *a);
-                let mut toggle_all = all;
-                let label = if file.is_new {
-                    format!("{} (new file)", shown.display())
-                } else {
-                    shown.display().to_string()
-                };
-                if ui
-                    .checkbox(&mut toggle_all, RichText::new(label).strong())
-                    .changed()
-                {
-                    for a in &mut review.accepted[file.change] {
-                        *a = toggle_all;
-                    }
-                }
-                for edit in &file.edits {
-                    ui.horizontal_top(|ui| {
-                        ui.add_space(16.0);
-                        ui.checkbox(&mut review.accepted[file.change][edit.edit], "");
-                        ui.vertical(|ui| {
-                            ui.label(
-                                RichText::new(format!("line {}", edit.line + 1))
-                                    .small()
-                                    .weak(),
-                            );
-                            for line in edit.before.lines() {
-                                ui.label(
-                                    RichText::new(format!("- {line}"))
-                                        .monospace()
-                                        .color(removed),
-                                );
-                            }
-                            for line in edit.after.lines() {
-                                ui.label(
-                                    RichText::new(format!("+ {line}")).monospace().color(added),
-                                );
-                            }
-                        });
-                    });
-                }
-                ui.separator();
-            }
-        });
-    ui.horizontal(|ui| {
-        let any = review.accepted.iter().flatten().any(|a| *a);
-        if ui
-            .add_enabled(any, egui::Button::new("Apply selected"))
-            .clicked()
-        {
-            action = Some(ReviewAction::Apply);
-        }
-        if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
-            action = Some(ReviewAction::Cancel);
-        }
-    });
-    action
 }
 
 /// Parse `line` or `line:column` (one-based).

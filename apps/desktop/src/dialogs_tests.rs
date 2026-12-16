@@ -1,0 +1,160 @@
+//! NF-024: one dialog at a time. A question raised by an event (here a
+//! save that found the file changed on disk) does not replace the dialog
+//! the person is using: it waits and shows when that one closes.
+
+use eframe::egui::{Key, Modifiers};
+use egui_kittest::kittest::{NodeT, Queryable};
+
+use super::super::Dialog;
+use super::kit::{Workspace, assert_every_control_named, frames, press, type_text, wait_until};
+
+#[test]
+fn a_save_conflict_waits_for_the_open_dialog() {
+    let ws = Workspace::new().file("src/main.rs", "fn main() {}\n");
+    let mut h = ws.open_file("src/main.rs");
+    type_text(&mut h, "// edited\n");
+    frames(&mut h, 2);
+    // Another program changes the file.
+    std::fs::write(ws.path("src/main.rs"), "fn main() { changed(); }\n").unwrap();
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command("app.settings", &ctx);
+    frames(&mut h, 3);
+    h.state_mut().run_command("file.save", &ctx);
+    wait_until(&mut h, "the conflict to wait", |app| app.waiting.len() == 1);
+    assert!(
+        matches!(h.state().dialog, Some(Dialog::Settings(_))),
+        "the open dialog is kept"
+    );
+    press(&mut h, Modifiers::NONE, Key::Escape);
+    frames(&mut h, 3);
+    assert!(
+        matches!(h.state().dialog, Some(Dialog::SaveConflict { .. })),
+        "the conflict shows once the dialog closed"
+    );
+    assert!(h.state().waiting.is_empty());
+    assert!(h.query_by_label("Reload (discard mine)").is_some());
+}
+
+/// Compare with Saved (palette and tab menu) opens a comparison tab with
+/// the core's hunks, file on disk against the editor's text, also outside
+/// any repository (NF-028: both frontends use the core's diff).
+#[test]
+fn compare_with_saved_shows_the_cores_hunks_against_the_file_on_disk() {
+    let ws = Workspace::new().file("src/main.rs", "fn main() {}\n");
+    let mut h = ws.open_file("src/main.rs");
+    type_text(&mut h, "// mine\n");
+    frames(&mut h, 2);
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command("file.compareWithSaved", &ctx);
+    wait_until(&mut h, "the comparison", |app| {
+        app.shell
+            .active_tab()
+            .and_then(|t| t.comparison())
+            .is_some_and(|id| {
+                matches!(
+                    app.ide.vcs_comparison(id),
+                    Some(ide_core::vcs::diff::ComparisonState::Ready(v))
+                        if v.diff.as_ref().is_some_and(|d| d.hunks.len() == 1)
+                            && matches!(v.left.side, ide_core::vcs::diff::DiffSide::Disk)
+                            && matches!(v.right.side, ide_core::vcs::diff::DiffSide::Buffer)
+                )
+            })
+    });
+    frames(&mut h, 3);
+    assert!(h.state().dialog.is_none(), "a tab, not the old dialog");
+    assert_every_control_named(h.root().accesskit_node());
+}
+
+/// A confirmation answers Cancel by default: Enter on a fresh dialog
+/// takes the safe answer, here "Stay restricted".
+#[test]
+fn enter_on_a_fresh_confirmation_takes_the_safe_answer() {
+    let ws = Workspace::new().file("src/main.rs", "fn main() {}\n");
+    let mut h = ws.open();
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    h.state_mut().ide.set_workspace_trust(false).unwrap();
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command("workspace.trust", &ctx);
+    frames(&mut h, 3);
+    assert!(matches!(h.state().dialog, Some(Dialog::ConfirmTrust)));
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    frames(&mut h, 3);
+    assert!(h.state().dialog.is_none(), "Enter answered the dialog");
+    assert!(
+        !h.state()
+            .ide
+            .workspace()
+            .is_some_and(|w| w.trust().is_trusted()),
+        "and the answer was the safe one"
+    );
+}
+
+/// A file changed on disk under unsaved changes: the banner offers
+/// Reload, which asks first (Enter keeps the buffer), then reloads.
+#[test]
+fn an_external_change_is_shown_and_reloading_asks_first() {
+    use ide_core::documents::DiskState;
+    let ws = Workspace::new().file("src/main.rs", "fn main() {}\n");
+    let mut h = ws.open_file("src/main.rs");
+    type_text(&mut h, "// mine\n");
+    frames(&mut h, 2);
+    std::fs::write(ws.path("src/main.rs"), "fn other() {}\n").unwrap();
+    h.state_mut().ide.check_external_changes_async();
+    wait_until(&mut h, "the change to be seen", |app| {
+        app.active()
+            .and_then(|d| app.ide.document(d))
+            .is_some_and(|d| d.disk_state == DiskState::ModifiedOnDisk)
+    });
+    frames(&mut h, 2);
+    assert!(
+        h.query_by_label("This file changed on disk and you have unsaved changes.")
+            .is_some()
+    );
+    h.get_by_label("Reload from disk…").click();
+    frames(&mut h, 3);
+    assert!(matches!(h.state().dialog, Some(Dialog::ConfirmReload(_))));
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    frames(&mut h, 3);
+    let text = |h: &egui_kittest::Harness<'static, super::super::AxiomApp>| {
+        let app = h.state();
+        app.active()
+            .and_then(|d| app.ide.document(d))
+            .map(|d| d.text.text())
+            .unwrap_or_default()
+    };
+    assert!(h.state().dialog.is_none());
+    assert!(text(&h).contains("// mine"), "Cancel kept the buffer");
+    h.get_by_label("Reload from disk…").click();
+    frames(&mut h, 3);
+    h.get_by_label("Reload and discard mine").click();
+    // The reload reads the disk in the background.
+    wait_until(&mut h, "the reload", |app| {
+        app.active()
+            .and_then(|d| app.ide.document(d))
+            .is_some_and(|d| d.text.text() == "fn other() {}\n")
+    });
+}
+
+/// Closing a tab with unsaved changes asks; Enter keeps it open.
+#[test]
+fn closing_an_unsaved_tab_asks_and_cancel_keeps_it() {
+    let ws = Workspace::new().file("src/main.rs", "fn main() {}\n");
+    let mut h = ws.open_file("src/main.rs");
+    type_text(&mut h, "// mine\n");
+    frames(&mut h, 2);
+    press(&mut h, Modifiers::COMMAND, Key::W);
+    frames(&mut h, 3);
+    assert!(matches!(h.state().dialog, Some(Dialog::ConfirmClose(_))));
+    assert!(h.query_by_label("Discard changes").is_some());
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    frames(&mut h, 3);
+    assert!(h.state().dialog.is_none());
+    assert!(h.state().active().is_some(), "the tab stays open");
+    press(&mut h, Modifiers::COMMAND, Key::W);
+    frames(&mut h, 3);
+    h.get_by_label("Discard changes").click();
+    frames(&mut h, 3);
+    assert!(h.state().active().is_none(), "discarded and closed");
+}

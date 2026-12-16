@@ -4,6 +4,27 @@
 - Date: 2026-12-09
 - Builds on [0029](./0029-frontend-roles-after-phase-2-5h.md) and [0033](./0033-capability-and-command-contracts.md); Phase 3 task 011
 
+:::note[Amendment (proposed, NF-011, 2026-12-11): the Rust model]
+The native workbench ([ADR 0044](./0044-native-workbench-and-editor.md)) carries this decision in Rust: `ide_workbench::model` (`views`, `layouts`, `tabs`, `shell`, `palette`, `status`) holds the docks, groups and pickers, and the native application draws them ([shell](../architecture/native-frontend.md#shell)). Proposed changes to the decision, for the owner's review at checkpoint B:
+
+1. **The registry is the core's.** Which views exist, and when they are offered, comes from the core's presentation registry (PF-010); the page's `dock.ts` and the Rust `views` table only place them. A view the registry does not offer is not drawn, but its placement is kept by id.
+2. **Both workbenches share the stored layout.** The native shell reads and writes the same `workbench.toml` with the same view ids, so a layout carries over between the WebView and native workbenches.
+3. **Sizes are the model's.** A dock's size lives in the layout; the toolkit's remembered size is copied back after a drag and dropped when the layout changes.
+4. **Groups close documents only when no group shows them.** Closing a tab in one of several groups showing a document keeps the document open in the core.
+5. **The consequence "egui keeps its single sidebar" no longer holds** for the native application, which has the three docks and rails.
+
+Pinned tabs and the closed list stay per session in both workbenches.
+:::
+
+:::note[Amendment (proposed, UI-004, 2026-12-11): two activity bars and bar choices]
+The unified shell ([unified UI](../roadmap/unified-ui.md) U4, U6, U7) changes how the native workbench presents the three docks. Proposed for the owner's review at the UI-008 checkpoint:
+
+1. **Two activity bars.** The left bar has the left tool window's tools at the top and the bottom dock's at its foot: choosing a foot entry opens its tab in the bottom dock. The right bar has the right tool window's tools. Choosing the shown tool collapses its window; the three areas collapse and resize independently.
+2. **Not every view is on a bar.** Each view has a default for being on its bar (Project, Search, Problems, Debug, Run, Terminal and the AI assistant are); the user puts views on or takes them off. The choice is stored in `WorkbenchLayout::bar` (id → on or off, bounded like `docks`, NF-R4), per workspace, and cleared by Reset Layout. A view a dock shows is on its bar while shown, so it can always be closed there. Views stay reachable through the View menu, the palette and one command each.
+3. **Native defaults.** A layout nobody has changed (the core's default) starts with the reference sizes (left 260, right 305, dock 230) and the dock on Problems. Debug and Run (`tasks`) default to the bottom dock in the native workbench; the WebView keeps its defaults. A moved view is stored as before, so a layout still carries over.
+4. **Small windows.** Tool windows give way before the editor (right first, then left, then the dock); the stored sizes are kept for a larger window.
+:::
+
 ## Context
 
 Task 011 asks for a desktop shell with independent left and right icon rails and a bottom panel, views that can be moved, reordered, hidden and pinned, distraction-free mode, a layout reset, and a layout that persists globally and per workspace. Views must render only when shown, and hiding one must not stop work it started. ADR 0029 makes the WebView the primary frontend and keeps egui as a fallback without new features.

@@ -98,11 +98,13 @@ def bundled_data_notices() -> str:
     return "\n".join(lines) + "\n"
 
 
-def _mode(path: Path, executable: str) -> int:
-    return 0o755 if path.is_dir() or path.name == executable else 0o644
+def _mode(path: Path, executable) -> int:
+    """`executable` is one file name or several (a program and its helper)."""
+    names = {executable} if isinstance(executable, str) else set(executable)
+    return 0o755 if path.is_dir() or path.name in names else 0o644
 
 
-def write_archive(root: Path, out_dir: Path, zip_format: bool, executable: str) -> Path:
+def write_archive(root: Path, out_dir: Path, zip_format: bool, executable) -> Path:
     """Archive the folder `root` (its name is the top folder) into out_dir."""
     epoch = source_date_epoch()
     files = sorted(p for p in root.rglob("*"))

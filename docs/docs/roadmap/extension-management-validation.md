@@ -238,6 +238,32 @@ The package asked for the WebView list to send the query through the bridge. The
   - `cargo check --workspace --all-targets`, `cargo clippy` with `-D warnings` on the four changed crates, `cargo fmt --check`, `selection.py check-tiers`, the `tools/ci` unit tests and the docs build pass.
   - The WebView workspaces were not built locally. They use no new type, and push CI builds them.
 
+## EM-005 — Native Extensions view
+
+**Result:** done in the native workbench, over the EM-004 and EM-004A models. The native app draws and forwards; the core filters, sorts, tracks lifecycle, validates and stores. There is no second extension manager. Screenshots: `em005-*` in the project's `unified-ui` folder.
+
+### What was built
+
+- **Tool window.** *Manage Extensions* (toolbar settings menu, application menu, palette) shows the Extensions tool window in the left dock. It is the window's own view (`views::WINDOW_VIEWS`), as the core's presentation registry has none. The old checkbox dialog is gone.
+- **List page.** A query field (`@filter` text, problems shown beside it), chips for trust, status and categories with their counts (a chip with nothing in it is hidden unless the query holds it), author and publisher pickers and the sort menu (resource sorts are shown as not measured yet), and *Clear filters*, which keeps the typed words. Every chip and picker writes the core's query text. Rows show name, version, trust badge, status and categories; problem states are marked.
+- **Details.** Status and its reason, Enable or Disable, *Review Permissions…* for an extension awaiting them, the settings cog (only when the extension declares settings, whatever its status), description, permissions with the reasons given and whether they are granted here, dependencies, contributions, activation and provenance (built in or folder and manifest digest, "not signed" while signing does not exist, licence and links).
+- **Consent.** Native only: the prompt (`Allow <name>?`) lists each permission, what it allows and the reason given, and the programs its adapters start. Allowing re-checks the grant key the prompt showed; if the extension or a program changed, nothing is granted and the user is asked again. Declining leaves it waiting.
+- **Settings in the same frame.** The cog replaces the list with the extension's settings; the header reads *Extensions > Name > Settings*. The tool window keeps its size and the layout does not change. Returning restores the query, filters, sort, selection and scroll anchor. The page has search, a scope selector (each setting's own scope, or one layer for all), enable and disable, the provider's preview, grouped fields with their source (screen readers hear "set in"), Reset per field, *Reset All Settings…* with a confirmation, refusals beside the field and ignored stored values. Controls: toggle, number and slider (one write when a drag ends), text, choice, reorderable list, colour and colour sequence (swatch with picker, hex entry, Move Up and Move Down buttons for keyboard reordering, Add and Remove within the declared bounds, contrast against the editor background in each swatch's name and tooltip, and a warning below 3:1).
+- **Shared frame component.** `ide_workbench::model::frames::FrameStack` and `components::frame_header` are not Extensions-specific: any tool window can show a page over its root with the breadcrumb in its header. Crumbs are links reached with Tab (before the header's toolbar) and followed with Enter, Space or a click; long crumbs are truncated, the middle ones first.
+
+### Tests
+
+- `ide-workbench` `tests/extensions_view.rs` (3, real core): chips, pickers and sort filter through the core; settings replace the list and returning restores it, with search, a refused write kept beside its field, scope writes and reset, and reset all asking first; permissions granted only through the prompt that was shown (a changed prompt grants nothing). Unit tests for the frame stack (2) and the pane's labels, contrast notes and query editing (2).
+- `axiom-desktop`: `the_extensions_view_filters_configures_and_grants_natively` (the whole flow by keyboard and AccessKit names, the width kept, a narrow tool window with every control named), `a_second_tool_window_replaces_its_frame_and_goes_back_by_breadcrumb` (a Run window on the same component, by keyboard and pointer) and `the_extensions_scene_in_both_themes` (list and settings pages, dark and light; text runs left out so wrapping does not depend on fonts).
+- Full `axiom-desktop` (150 passed, 4 ignored) and `ide-workbench` suites, clippy on both crates, the docs build.
+
+### Limitations
+
+- **Settings > Extensions** has nowhere to link from yet: the native Settings dialog arrives in NF-023, which adds the link to this view.
+- Memory, CPU and activation sorts stay unavailable until the core measures them.
+- Native drawing of the rainbow decorations in the editor (EM-005B's native part) followed: see [native rainbow decorations](native-frontend-validation.md#native-rainbow-decorations).
+- Hardware, screen reader and high-DPI checks of this view are part of the mandatory verification before NF-027.
+
 ## EM-005A — Decoration contract version 2 and nesting roles
 
 **Result:** done in the shared contracts and the core. The two rainbow providers and their extensions are EM-005B. Design: [themes and decorations, computed decorations](../architecture/theming.md#computed-decorations-and-nesting-roles) and [ADR 0073](../adr/0073-editor-decoration-providers-and-nesting-colour-roles.md) (implementation notes).
@@ -330,7 +356,7 @@ The jump is spread over owner turns of at most about 2 ms each. A first run with
 - `ide-core` `tests/rainbow.rs` (6): bundled and off by default with no work while off; independence, and disabling one drops only its provider and cache with one mark; visual columns, the active run following the caret, an edit before the guides; settings reaching the providers without a restart (a state setting drops only that cache); previews while disabled; the migration (legacy true enables once, twice changes nothing, either explicit preference wins, a later choice survives a restart, the old key is never written).
 - Updated: `tests/extensions.rs` (bundled count, both listed as disabled), `tests/extension_settings.rs` (uses the bundled Rainbow Indents manifest), `tests/decorations.rs` (more fill turns, now bounded by time too), `ide-extensions` `query.rs` and `view.rs` counts.
 - Commands: `cargo test -p ide-core --lib --tests` (all pass), `cargo test` for `ide-extensions`, `ide-schemas`, `ide-contracts` and `ide-editor-decorations`, `cargo clippy -D warnings` on the changed crates and `axiom-perf`, `cargo fmt --check`, `selection.py check-tiers`, the `tools/ci` unit tests and the docs build.
-- Not done here: native drawing (native frontend thread); the WebView was not changed beyond the alias, so its TypeScript copy draws as before when the extension is on. Physical hardware and macOS and Windows runs come from CI.
+- Native drawing was done afterwards by the native frontend thread: [native rainbow decorations](native-frontend-validation.md#native-rainbow-decorations), which also retired the frontend's `rainbow_spans`. The WebView was not changed beyond the alias, so its TypeScript copy draws as before when the extension is on. Physical hardware and macOS and Windows runs come from CI.
 
 ## EM-005C — Provider-neutral VCS change markers
 

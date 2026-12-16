@@ -1,0 +1,5 @@
+below col 0 row 0 w to the edge h 7.25 #f8f9fbff
+below col 15.75 row 0 w 3 h 1 #344055ff
+above col 9.75 row 1 w 5 h 0 #344055ff
+caret col 0.75 row 1 w 0.25 h 1 #3d67baff
+glyphs row 0: #24624fff cols 5..9 #344055ff cols 10..15 #b3313dff cols 1..4 #f8f9fbff cols 16..19 #ff8700ff cols 20..24

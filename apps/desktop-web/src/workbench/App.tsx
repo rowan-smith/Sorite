@@ -26,7 +26,7 @@ import {
 } from "../bridge/protocol";
 import type { CommandInfo, WireMenu, LocationsReply, ProblemsReply, WireReview, RecentFolder, WireEditorSettings, WireLayout } from "../bridge/generated/contract";
 import type { Transport } from "../bridge/transport";
-import type { WireChangeAction, WireDiffSide, WireHierarchy, WireActionScope, WireSelection } from "../bridge/protocol";
+import type { WireChangeAction, WireDiffSide, WireHierarchy, WireActionScope, WireSelection, WireHistoryEntry } from "../bridge/protocol";
 import { gotoChange } from "../editor/changes";
 import type { AiStart, RootInfo, RootsReply, WireVcsState, AiStateReply, DebugStateReply, WireAiCommand, WireDebugAction, WireTargetOption } from "../bridge/protocol";
 import { type DisplayOptions, Editor, SplitPane, editorLifecycle, type EditorHandle } from "../editor/Editor";
@@ -307,7 +307,7 @@ export function App({ transport }: { transport: Transport }) {
   }, []);
   const displaySettings = useCallback(() => {
     const e = editorSettings.current;
-    return { indentGuides: e?.indentGuides ?? true, rainbowBrackets: e?.rainbowBrackets ?? false };
+    return { indentGuides: e?.indentGuides ?? true };
   }, []);
   // The core's theme (CSS variables on the root) and the theme picker.
   const [appearance, setAppearance] = useState<Appearance | null>(null);
@@ -1598,11 +1598,40 @@ export function App({ transport }: { transport: Transport }) {
     const tab = tabs.find((t) => t.doc === doc);
     try {
       await handles.get(doc)?.sync.settled();
+      // The core computes the changes (NF-028: no second diff in the page);
+      // a file it can't compare is shown as the two texts side by side.
+      if (tab?.path) {
+        const started = await host.vcsCompare(tab.path, { kind: "disk" }, { kind: "buffer" }).catch(() => null);
+        if (started !== null) {
+          await showComparison(started, `${tab.path}: saved ↔ editor`);
+          return;
+        }
+      }
       const reply = await host.compareWithDisk(doc);
       setDiff({ title: `${tab?.path ?? "Document"}: compare with saved`, disk: reply.disk, buffer: reply.buffer });
     } catch (err) {
       fail("Could not compare with the file", err);
     }
+  }
+
+  /** A local history copy beside the editor: the core's hunks (NF-028),
+   * or the two texts when the core can't compare them. */
+  async function compareWithCopy(entry: WireHistoryEntry, text: string) {
+    const path = tabs.find((t) => t.doc === active)?.path;
+    if (host && path && active) {
+      await handles.get(active)?.sync.settled();
+      const started = await host.vcsCompare(path, { kind: "localCopy", id: entry.id }, { kind: "buffer" }).catch(() => null);
+      if (started !== null) {
+        await showComparison(started, `${path}: copy “${entry.label}” ↔ editor`).catch((err: unknown) => fail("Could not compare", err));
+        return;
+      }
+    }
+    setDiff({
+      title: `${path ?? "File"}: compare with ${entry.label}`,
+      disk: text,
+      buffer: editor.current?.view.state.doc.toString() ?? "",
+      labels: [`copy “${entry.label}”`, "this editor"],
+    });
   }
 
   function semanticCommand(
@@ -2031,14 +2060,7 @@ host && id === "ai" && host.has("ai") ? (
             source={host}
             tick={historyTick}
             path={tab?.path ?? null}
-            compare={(entry, text) =>
-              setDiff({
-                title: `${tab?.path ?? "File"}: compare with ${entry.label}`,
-                disk: text,
-                buffer: editor.current?.view.state.doc.toString() ?? "",
-                labels: [`copy “${entry.label}”`, "this editor"],
-              })
-            }
+            compare={(entry, text) => void compareWithCopy(entry, text)}
             fail={fail}
           />
         ) : host && workspace && id === "search" && host.has("searchFiles") ? (

@@ -178,7 +178,7 @@ recent: Array<RecentFolder>,
  */
 editor: WireEditorSettings, };
 
-export type WireEditorSettings = { autoIndent: boolean, autoClose: boolean, autoCompletion: boolean, completionDelayMs: number, indentGuides: boolean, rainbowBrackets: boolean, };
+export type WireEditorSettings = { autoIndent: boolean, autoClose: boolean, autoCompletion: boolean, completionDelayMs: number, indentGuides: boolean, };
 
 export type WireQuery = { pattern: string, regex: boolean, caseSensitive: boolean, wholeWord: boolean, 
 /**
@@ -275,7 +275,19 @@ layer: number,
  */
 background: boolean, style: WireDecorationStyle, tooltip: string | null, };
 
-export type DecorationsReply = { revision: string, items: Array<WireDecoration>, };
+export type WireForeground = { 
+/**
+ * UTF-16 `[from, to)`.
+ */
+from: number, to: number, colour: string, };
+
+export type DecorationsReply = { revision: string, items: Array<WireDecoration>, 
+/**
+ * Text drawn in a colour from the core's computed decorations
+ * (ADR 0073: Rainbow Brackets' nesting roles, the error colour for an
+ * unmatched bracket). The page draws them and computes none.
+ */
+foreground: Array<WireForeground>, };
 
 export type ExtensionsReply = { 
 /**
@@ -2245,4 +2257,4 @@ export interface Commands {
   quit: { args: QuitArgs; reply: QuitReply };
 }
 
-export const CONTRACT_DIGEST = "8829d51661cdf1c5";
+export const CONTRACT_DIGEST = "ddfd5da07f682660";

@@ -1,0 +1,51 @@
+# tree
+Button "Application Menu"
+Button "Application Menu"
+ComboBox "Switch Project…"
+Button "Search Everywhere"
+ComboBox "Select Run Configuration…"
+Button "Run"
+Button "Start or Continue Debugging"
+Button "Settings…"
+Button "Restricted"
+Button "Sharing <state>"
+Button "rust-analyzer: restricted"
+Button "Rust"
+Button "LF"
+Label "UTF-8"
+Button "Spaces: 4"
+Button "Ln 1, Col 1"
+Tab "Project"
+Tab "Search"
+Tab "Version Control"
+Tab "Problems"
+Tab "Debug"
+Tab "Run"
+Tab "Terminal"
+Tab "AI Assistant"
+Tab "Notifications"
+Tab "Structure"
+Alert "Restricted mode: files are editable, but language servers and other tools that can run code from this folder are off."
+  TextRun "Restricted mode: files are editable, but language servers and other tools that can run code from this folder are off."
+Button "Trust this folder"
+Tab "main.rs"
+Button "Close main.rs"
+Button "Open editors"
+Link "<root>"
+Link "src"
+Link "main.rs"
+MultilineTextInput "Editor: main.rs"
+  TextRun "fn main() {\n"
+  TextRun "    helper();\n"
+  TextRun "}\n"
+  TextRun "\n"
+# fills
+0 0 1280 44 #20242cff
+528 8 180 28 #161920ff
+0 776 1280 24 #1b1f26ff
+0 44 48 736 #1b1f26ff
+1232 44 48 736 #1b1f26ff
+40 44 1204 736 #171a20ff
+48 52 792 40 #3a3732ff
+48 96 1188 36 #1c2027ff
+48 100 tab 36 #171a20ff

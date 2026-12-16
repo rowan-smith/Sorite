@@ -197,6 +197,12 @@ Follow-ups recorded by the [Phase 2 hardening](./phase-2-hardening.md) pass:
 ### P2-6 Migrate internal identifiers to Sorite
 
 - **Outcome:** config directory, environment variables and ids renamed with the migration in [Names and identifiers](../development/naming.md), if and when the name is final.
+- **Owner decision, 2026-12-16:** a dedicated branding cleanup before the first public release, scheduled in Phase 5 final readiness. The settings folder already moved in Phase 3 038.
+  - Rename the remaining internal executable (`axiom`) and application identifiers where appropriate.
+  - Change these together: command-line help, packaging, CI, benchmark scripts, preview-host discovery (`axiom-preview-host`) and the owner-run tooling.
+  - Keep existing configuration folders and environment variables working (`AXIOM_CONFIG_DIR` and the copied `axiom` folder).
+  - Don't rename internal Rust types or modules only for branding.
+  - The internal `axiom` executable stays unchanged during NF-027 verification. Distributed archives already call it `sorite-native`.
 
 
 ## From the platform foundations plan
@@ -213,7 +219,7 @@ Items the [Phase 3A plan](./phase-3a.md) deferred, superseded or left for a sepa
 | Debug visualisers and database drivers as provider contracts (R-34) | Deferred | P4-026; P4-028 and P4-029 (gated) |
 | Executable extension runtime | Needs separate approval | PF-003 evaluates, P4-036 measures |
 | First real external AI agent or tool protocol adapter | Needs separate approval and its own ADR | The seam is PF-015 |
-| Remote transport and remote development | Needs separate approval | P4-039 decides the architecture; pending local edits are already settled (ADR 0057) |
+| Remote transport and remote development | Needs separate approval | P4-039 decides the architecture; pending local edits are already settled (ADR 0057); the frontend side of the boundary and the list of local-workspace assumptions are in [native frontend](../architecture/native-frontend.md#local-workspace-assumptions) (NF-008) |
 | SDK and its licence; the seven licensing questions | For the owner or counsel | [Security model](../architecture/platform/security-model.md#licensing-questions-for-the-owner-or-counsel); design objective only |
 | AI control of the debugger | Excluded until the AG-006 access-policy decision; replacement model approved in principle 2026-12-12 ([plan](./agentic-operation.md), ADRs 0076, 0077); normal sessions only after AG-012 | Owner decisions 2026-12-10 and 2026-12-12 |
 | Migrating the remaining core subsystems to the ownership rule | Deferred | Each when next changed; P4-040 finishes |

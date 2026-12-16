@@ -44,7 +44,11 @@ fn wait_for(h: &mut H, what: &str, limit: Duration, done: impl Fn(&AxiomApp) -> 
         assert!(
             Instant::now() < deadline,
             "timed out waiting for {what}; notices: {:?}; chat: {} / {}; debug: {:?}",
-            h.state().notices,
+            h.state()
+                .notifications
+                .rows()
+                .map(|e| e.title.clone())
+                .collect::<Vec<_>>(),
             chat_status(h.state()),
             notes(h.state()),
             h.state().ide.debug_session().map(|s| (
@@ -200,7 +204,7 @@ fn undo_to(h: &mut H, original: &str) {
 
 fn save(h: &mut H) {
     h.key_press_modifiers(Modifiers::COMMAND, Key::S);
-    let doc = h.state().active.unwrap();
+    let doc = h.state().active().unwrap();
     wait_for(h, "the save", STEP, |app| {
         !app.ide.document(doc).unwrap().is_dirty()
     });
@@ -208,7 +212,7 @@ fn save(h: &mut H) {
 
 fn service_running(app: &AxiomApp) -> bool {
     use ide_core::languages::lsp::ServiceState;
-    let status = app.ide.language_status(app.active.unwrap()).semantic;
+    let status = app.ide.language_status(app.active().unwrap()).semantic;
     if let ide_core::SemanticStatus::Service {
         state: ServiceState::Failed { message },
         ..
@@ -436,6 +440,16 @@ fn open_locals(h: &mut H) {
     if session.children(reference).is_none() {
         let name = session.scopes()[0].name.clone();
         frames(h, 2);
+        // A transient notification (bottom right, a few seconds) can lie
+        // over the row; a person would dismiss it or wait for it to go.
+        let row = h.get_by_label(&name).rect().center();
+        if h.ctx
+            .layer_id_at(row)
+            .is_some_and(|l| l.order != egui::Order::Background)
+        {
+            h.state_mut().toasts.clear();
+            frames(h, 2);
+        }
         h.get_by_label(&name).click();
     }
     wait_for(h, "locals", STEP, |app| {
@@ -550,7 +564,7 @@ fn language_acceptance(lang: &'static Lang) {
         h.get_by_label(&format!("{} ({})", config.label, config.action.label()))
             .click_accesskit();
         frames(&mut h, 3);
-        assert_eq!(h.state().tasks.selected.as_ref(), Some(&config.id));
+        assert_eq!(h.state().tasks.model.selected.as_ref(), Some(&config.id));
         h.get_by_label("Use:").click();
         frames(&mut h, 2);
         h.get_by_label_contains(".venv (Python").click();
@@ -626,7 +640,7 @@ fn language_acceptance(lang: &'static Lang) {
     // ---- Diagnostics: a type error, listed and navigable ----------------
     type_after(&mut h, lang.error_after, lang.error_text);
     let error_line = lang.error_after; // zero-based index of the new line
-    let doc = h.state().active.unwrap();
+    let doc = h.state().active().unwrap();
     // Saved, as rust-analyzer reports compiler errors from `cargo check`
     // on save.
     save(&mut h);
@@ -654,11 +668,11 @@ fn language_acceptance(lang: &'static Lang) {
     h.key_press_modifiers(Modifiers::COMMAND, Key::Home);
     h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::M);
     frames(&mut h, 3);
+    // The Problems row's name (NF-015): severity, message, rule, position.
+    let (message, detail) = ide_workbench::model::problems::row_text(&problem);
     h.get_by_label(&format!(
-        "error {}:{}  {}",
-        problem.position.line + 1,
-        problem.position.character + 1,
-        problem.message.lines().next().unwrap()
+        "{} {message} {detail}",
+        ide_workbench::model::problems::severity_label(problem.severity)
     ))
     .click();
     frames(&mut h, 2);
@@ -688,15 +702,16 @@ fn language_acceptance(lang: &'static Lang) {
                 )
             });
         let p = &view.problems[index];
+        // The Run window's result row: message, severity, place.
         let row = format!(
-            "error {}:{}{}  {}",
+            "{}, error, {}:{}{}",
+            p.diagnostic.message,
             p.diagnostic.path.display(),
             p.diagnostic.line,
             p.diagnostic
                 .column
                 .map(|c| format!(":{c}"))
-                .unwrap_or_default(),
-            p.diagnostic.message
+                .unwrap_or_default()
         );
         h.key_press_modifiers(Modifiers::COMMAND, Key::Home);
         h.get_by_label_contains("Problems (").click();
@@ -839,7 +854,7 @@ fn language_acceptance(lang: &'static Lang) {
     frames(&mut h, 2);
     if has_location {
         open(&mut h, &main);
-        h.get_by_label_contains(&format!("FAIL {failing_name}"))
+        h.get_by_label_contains(&format!("{failing_name}, failed"))
             .click();
         wait_for(&mut h, "the failing test", STEP, |app| {
             active_path(app).as_deref() == Some(tests.as_path())
@@ -849,7 +864,7 @@ fn language_acceptance(lang: &'static Lang) {
             "{}: the runner reported no location for the failure",
             lang.name
         );
-        h.get_by_label_contains(&format!("FAIL {failing_name}"));
+        h.get_by_label_contains(&format!("{failing_name}, failed"));
     }
     open(&mut h, &tests);
     undo_to(&mut h, &tests_text);
@@ -891,15 +906,15 @@ fn language_acceptance(lang: &'static Lang) {
     let target = match build {
         Some(run) => targets
             .iter()
-            .find(|t| matches!(t, crate::debug_ui::DebugTarget::Artifact { run: r, target } if *r == run && target == lang.artifact))
+            .find(|t| matches!(t, ide_workbench::model::debug::DebugTarget::Artifact { run: r, target } if *r == run && target == lang.artifact))
             .unwrap_or_else(|| panic!("{targets:?}")),
         None => targets
             .iter()
-            .find(|t| matches!(t, crate::debug_ui::DebugTarget::Program { path, .. } if *path == main))
+            .find(|t| matches!(t, ide_workbench::model::debug::DebugTarget::Program { path, .. } if *path == main))
             .unwrap_or_else(|| panic!("{targets:?}")),
     }
     .clone();
-    h.state_mut().debug.target = Some(target);
+    h.state_mut().debug.model.target = Some(target);
     h.key_press(Key::F5);
     let main_line = lang.main_call as u32;
     wait_for(&mut h, "the first breakpoint", SLOW, |app| {
@@ -990,10 +1005,7 @@ fn language_acceptance(lang: &'static Lang) {
     let suspend = h.state().ide.debug_session().unwrap().suspend_generation();
     command(&mut h, ids::AI_EXPLAIN_PREDICTION);
     frames(&mut h, 2);
-    assert!(matches!(
-        h.state().dialog,
-        Some(Dialog::AllowDebugger { .. })
-    ));
+    assert!(matches!(h.state().dialog, Some(Dialog::AiApproval { .. })));
     h.get_by_label("Allow").click();
     send_preview(&mut h);
     wait_for(&mut h, "the debugger explanation", STEP, |app| {
@@ -1315,15 +1327,15 @@ fn the_mixed_workspace_through_the_desktop_app() {
     open(&mut h, &rust_lib);
     wait_for(&mut h, "rust-analyzer", SLOW, service_running);
     assert_eq!(h.state().ide.services_spawned(), 1);
-    let rust_doc = h.state().active.unwrap();
+    let rust_doc = h.state().active().unwrap();
     open(&mut h, &py_lib);
     wait_for(&mut h, "Pyright", SLOW, service_running);
     assert_eq!(h.state().ide.services_spawned(), 2);
-    let py_doc = h.state().active.unwrap();
+    let py_doc = h.state().active().unwrap();
     open(&mut h, &cs_lib);
     wait_for(&mut h, "csharp-ls", SLOW, service_running);
     assert_eq!(h.state().ide.services_spawned(), 3);
-    let cs_doc = h.state().active.unwrap();
+    let cs_doc = h.state().active().unwrap();
     // Text and configuration have no server.
     open(&mut h, &f.root.join("docs/notes.md"));
     open(&mut h, &f.root.join("settings.json"));
@@ -1477,12 +1489,12 @@ fn the_mixed_workspace_through_the_desktop_app() {
     assert_eq!(h.state().ide.services_spawned(), spawned + 1);
 
     // ---- The agent works across languages, within its limits -----------
-    if h.state().tasks.open {
+    if h.state().shell_view_shown("tasks") {
         command(&mut h, ids::TOGGLE_TASKS);
     }
     command(&mut h, ids::AI_AGENT);
     frames(&mut h, 2);
-    h.state_mut().agent.objective =
+    h.state_mut().ai.inputs.objective =
         "Compute VAT without multiplying, in Rust and Python, and run the Rust tests".into();
     h.get_by_label("I accept that the cost of this run cannot be calculated (no prices configured, or usage not reported)").click();
     frames(&mut h, 2);
@@ -1491,7 +1503,9 @@ fn the_mixed_workspace_through_the_desktop_app() {
         agent_state(app) == "waiting for plan approval"
     });
     assert!(!ai.requests.lock().unwrap()[0].contains("net * 12"));
-    h.get_by_label("Approve plan").click();
+    h.get_by_label("Approve Plan…").click();
+    frames(&mut h, 4);
+    h.get_by_label("Approve").click();
     wait_for(&mut h, "the proposal", STEP, |app| {
         agent_state(app) == "waiting for proposal review"
     });
@@ -1501,7 +1515,7 @@ fn the_mixed_workspace_through_the_desktop_app() {
         assert!(!all.contains("do-not-share-4242"), "the secret never left");
         assert!(all.contains("net * 12 / 10") && all.contains("net * 1.2"));
     }
-    h.get_by_label("Review proposal").click();
+    h.get_by_label("Review Proposal").click();
     wait_for(&mut h, "the review", STEP, |app| {
         matches!(app.dialog, Some(Dialog::Review(_)))
     });
@@ -1525,7 +1539,11 @@ fn the_mixed_workspace_through_the_desktop_app() {
         save(&mut h);
     }
     frames(&mut h, 2);
-    h.get_by_label("Run task").click();
+    h.get_by_label("Run Task…").click();
+    frames(&mut h, 4);
+    // The confirmation's button, not the bottom panel's Run tab.
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Run")
+        .click();
     wait_for(&mut h, "the agent to finish", SLOW, |app| {
         agent_state(app) == "finished"
     });
@@ -1555,12 +1573,14 @@ fn the_mixed_workspace_through_the_desktop_app() {
     frames(&mut h, 2);
     assert!(doc_text(h.state(), &rust_lib).contains("net * 12 / 10"));
     assert!(doc_text(h.state(), &py_lib).contains("net * 1.2"));
-    h.get_by_label("Close").click();
+    // The agent's run is over: put the AI tool window away (the egui
+    // panel's Close button before NF-020).
+    h.state_mut().hide_view("ai");
     frames(&mut h, 2);
 
     // ---- An AI outage leaves editing and language features alone --------
     open(&mut h, &py_lib);
-    let doc = h.state().active.unwrap();
+    let doc = h.state().active().unwrap();
     caret_on(&mut h, PYTHON.classify - 1, "classify");
     command(&mut h, ids::AI_EXPLAIN_SYMBOL);
     send_preview(&mut h);
@@ -1577,11 +1597,11 @@ fn the_mixed_workspace_through_the_desktop_app() {
     open(&mut h, &f.root.join(PYTHON.main));
     keyboard_to_line(&mut h, PYTHON.main_call);
     h.key_press(Key::F9);
-    h.state_mut().debug.target = h
+    h.state_mut().debug.model.target = h
         .state()
         .debug_targets()
         .into_iter()
-        .find(|t| matches!(t, crate::debug_ui::DebugTarget::Program { .. }));
+        .find(|t| matches!(t, ide_workbench::model::debug::DebugTarget::Program { .. }));
     h.key_press(Key::F5);
     let main = f.root.join(PYTHON.main);
     wait_for(&mut h, "the breakpoint", SLOW, |app| {

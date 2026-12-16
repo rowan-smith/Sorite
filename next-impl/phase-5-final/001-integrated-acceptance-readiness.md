@@ -84,3 +84,7 @@ All phase ledgers, compatibility matrices, limitations, performance assessment, 
 ## Amendment 2026-12-11: unified UI integration
 
 Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. The final review includes the unified-UI implementation report of P5-020 (U24) and confirms the U23 acceptance criteria across Phases 3 to 5 together.
+
+## Amendment 2026-12-16: branding cleanup before the first public release
+
+The owner scheduled backlog P2-6 here (docs/docs/roadmap/backlog.md#p2-6-migrate-internal-identifiers-to-sorite). Before the first public release, rename the remaining internal executable and application identifiers where appropriate (the native `axiom` binary and `axiom-preview-host`). Change command-line help, packaging, CI, benchmark scripts, preview-host discovery and owner-run tooling in the same change. Keep existing configuration folders and environment variables working. Don't rename internal Rust types and modules only for branding. Until then, the internal name stays unchanged while NF-027 is verified.

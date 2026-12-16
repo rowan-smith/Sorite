@@ -8,6 +8,7 @@
 
 use std::collections::BTreeMap;
 
+use ide_core::contracts::decorations::ComputedKind;
 use ide_core::decorations::{DecorationKind, DecorationLayer};
 use ide_core::extensions::DecorationStyle;
 use ide_core::languages::HighlightClass;
@@ -126,6 +127,22 @@ pub struct WireDecoration {
 pub struct DecorationsReply {
     pub revision: String,
     pub items: Vec<WireDecoration>,
+    /// Text drawn in a colour from the core's computed decorations
+    /// (ADR 0073: Rainbow Brackets' nesting roles, the error colour for an
+    /// unmatched bracket). The page draws them and computes none.
+    pub foreground: Vec<WireForeground>,
+}
+
+/// A range of text drawn in a colour (`#rrggbbaa`, resolved by the core
+/// from the theme's colour role, so no theme text reaches the page).
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WireForeground {
+    /// UTF-16 `[from, to)`.
+    pub from: usize,
+    pub to: usize,
+    pub colour: String,
 }
 
 fn info(theme: &Theme) -> WireThemeInfo {
@@ -200,6 +217,8 @@ impl Owner {
             return Err(BridgeError::invalid("line range"));
         }
         let text = &self.ide.document(id).expect("exists").text;
+        let mut foreground = Vec::new();
+        let error = hex(self.ide.theme().editor.error);
         let items = self
             .ide
             .decorations(id, from_line..to_line)
@@ -209,10 +228,29 @@ impl Owner {
                 let (background, style) = match d.kind {
                     DecorationKind::Background(s) => (true, s),
                     DecorationKind::Underline(s) => (false, s),
-                    // Computed decorations (ADR 0073) are not sent: the
-                    // frozen WebView keeps its own rainbow drawing, gated by
-                    // the extension's enablement (transitional, NF-028).
-                    DecorationKind::Computed(_) => return None,
+                    // Computed decorations (ADR 0073), as the native
+                    // workbench draws them: text in a role's colour or the
+                    // error colour. Guides are not drawn by this frontend's
+                    // guide layer yet (see the limitations page).
+                    DecorationKind::Computed(kind) => {
+                        let colour = match kind {
+                            ComputedKind::Foreground(role) => {
+                                self.ide.colour_role(&role.name()).map(hex)
+                            }
+                            ComputedKind::Error => Some(error.clone()),
+                            ComputedKind::Guide { .. } => None,
+                        };
+                        if let Some(colour) = colour
+                            && d.range.start < d.range.end
+                        {
+                            foreground.push(WireForeground {
+                                from: text.char_to_utf16_offset(d.range.start),
+                                to: text.char_to_utf16_offset(d.range.end),
+                                colour,
+                            });
+                        }
+                        return None;
+                    }
                 };
                 Some(WireDecoration {
                     from: text.char_to_utf16_offset(d.range.start),
@@ -227,6 +265,7 @@ impl Owner {
         Ok(DecorationsReply {
             revision: text.revision().0.to_string(),
             items,
+            foreground,
         })
     }
 

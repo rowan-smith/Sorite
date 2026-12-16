@@ -13,7 +13,7 @@ Each ADR records one significant decision: context, decision, alternatives, cons
 | Accepted | Approved by the owner |
 | Superseded | Replaced by a later ADR, which links back |
 
-Since the Phase 3 013E checkpoint (2026-12-10) every ADR listed here is accepted. The MVP implemented the proposed decisions so they can be evaluated against working code; changing one means writing a new ADR that supersedes it, not editing history.
+Since the Phase 3 013E checkpoint (2026-12-10) every ADR listed here is accepted, except those created after it that say "Proposed". The MVP implemented the proposed decisions so they can be evaluated against working code; changing one means writing a new ADR that supersedes it, not editing history.
 
 | ADR | Decision | Status |
 |---|---|---|
@@ -61,6 +61,7 @@ Since the Phase 3 013E checkpoint (2026-12-10) every ADR listed here is accepted
 | [0042](./0042-ecosystem-language-crates.md) | Language ecosystems move into their own crates, statically linked | Accepted 2026-12-10 |
 | [0043](./0043-supporting-files-in-the-core.md) | Supporting files are understood in the core, without servers | Accepted 2026-12-10 |
 | [0044](./0044-native-workbench-and-editor.md) | Native workbench (egui first) and host-independent editor, with WebViews on demand | Accepted in direction with amendments 2026-12-10; migration approved as a coordinated parallel track at the 013E checkpoint |
+| [0045](./0045-initial-renderer-and-caret.md) | Native application: glow on Linux, wgpu on Windows and macOS; mesh presenter, retained surface as reference; caret steady in software | Accepted provisionally 2026-12-11 (checkpoint A; until hardware verification) |
 | [0050](./0050-platform-contracts-crate.md) | One leaf crate (`ide-contracts`) for shared platform contract types | Accepted 2026-12-10 with clarifications |
 | [0051](./0051-contribution-registries.md) | Typed contribution registries with first-party registration | Accepted 2026-12-10 with clarifications |
 | [0052](./0052-core-invalidation-events.md) | The core emits typed, content-free invalidation events | Accepted 2026-12-10 with clarifications |
@@ -73,6 +74,7 @@ Since the Phase 3 013E checkpoint (2026-12-10) every ADR listed here is accepted
 | [0059](./0059-shared-toolchain-discovery.md) | One shared toolchain discovery service, probes as data | Accepted 2026-12-10 |
 | [0060](./0060-requirement-roles-and-resolution.md) | Requirement roles and pure resolution | Accepted 2026-12-10 |
 | [0061](./0061-managed-tool-installations.md) | Managed tool installations: catalogue, verification, consent | Accepted 2026-12-10 |
+| [0062](./0062-unified-ui-reference-and-progressive-delivery.md) | Unified UI: the owner's specification and prototype replace the Architect values; built progressively on the native workbench; Phase 5 becomes polish | Accepted 2026-12-11 (UI-008 checkpoint) |
 | [0063](./0063-run-configurations.md) | Run configurations owned by the core, stored shared, private and secret | Accepted 2026-12-11 with amendments |
 | [0064](./0064-unsafe-rust-exception-policy.md) | Unsafe Rust only as narrow, registered, CI-enforced exceptions | Accepted 2026-12-11 with amendments |
 | [0065](./0065-appearance-packs-and-semantic-icons.md) | Declarative appearance packs with semantic icon classification | Accepted 2026-12-11 with conditions |
@@ -94,6 +96,7 @@ Since the Phase 3 013E checkpoint (2026-12-10) every ADR listed here is accepted
 | [0081](./0081-conversations-agent-runs-and-execution-authority.md) | Conversations, agent runs and execution authority | Accepted in principle 2026-12-12; formal at AW-010 |
 | [0082](./0082-sorite-ai-bundled-extension.md) | Sorite AI as a bundled first-party extension | Accepted in principle 2026-12-12; formal at AW-010 |
 | [0083](./0083-coverage-and-continuous-testing.md) | Coverage through ecosystem tools, and opt-in continuous testing | Proposed |
+| [0084](./0084-preview-host-arrangement-per-platform.md) | Preview host arrangement per platform | Proposed (NF-021) |
 | [0085](./0085-dependency-graphs.md) | Dependency graphs with labelled facts, resolved only on request | Proposed |
 | [0086](./0086-package-operations.md) | Package operations planned by providers, run with consent, changes previewed in a copy | Accepted with amendments |
 | [0087](./0087-resource-monitor.md) | Resource monitor attributes process trees to their owners and samples only while shown | Accepted (with amendments) |

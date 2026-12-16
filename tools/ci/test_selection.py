@@ -10,8 +10,8 @@ import selection as ci
 WS = ci.load_workspace()
 EVERY = sorted(WS)
 # Plans also include the packages whose tests scan every crate.
-TEXT_DEPENDANTS = ["axiom-desktop", "axiom-perf", "ide-core", "ide-languages", "ide-schemas", "ide-text", "ide-toolchains"]
-AI_DEPENDANTS = ["axiom-desktop", "axiom-perf", "ide-ai", "ide-core", "ide-toolchains"]
+TEXT_DEPENDANTS = ["axiom-desktop", "axiom-perf", "ide-core", "ide-languages", "ide-schemas", "ide-text", "ide-toolchains", "ide-workbench"]
+AI_DEPENDANTS = ["axiom-desktop", "axiom-perf", "ide-ai", "ide-core", "ide-toolchains", "ide-workbench"]
 
 
 def plan(event, changed, **kw):
@@ -122,6 +122,23 @@ class Impact(unittest.TestCase):
         self.assertFalse(p["rust"], "the separate workspace does not widen the Rust jobs")
         self.assertFalse(p["dependencies"])
 
+    def test_preview_host_changes_select_its_job(self):
+        p = plan("push", ["apps/preview-host/src/linux.rs"], ref="refs/heads/x")
+        self.assertTrue(p["preview_host"])
+        self.assertFalse(p["rust"], "a separate package does not widen the Rust jobs")
+        self.assertFalse(p["web"])
+        self.assertIn("Preview host (Linux)", p["required_jobs"])
+        p = plan("push", ["crates/ide-preview-channel/src/lib.rs"], ref="refs/heads/x")
+        self.assertTrue(p["preview_host"] and p["rust"])
+        p = plan("push", ["apps/desktop-web/vendor/wry/src/lib.rs"], ref="refs/heads/x")
+        self.assertTrue(p["preview_host"] and p["web"], "the patched Wry is shared")
+        self.assertFalse(plan("push", ["crates/ide-text/src/lib.rs"], ref="refs/heads/x")["preview_host"])
+
+    def test_shared_structure_vectors_select_the_candidate_and_their_crate(self):
+        p = plan("push", ["crates/ide-workbench/tests/data/structure-vectors.json"], ref="refs/heads/x")
+        self.assertTrue(p["web"])
+        self.assertIn("ide-workbench", p["packages"])
+
     def test_core_change_revalidates_web_candidate(self):
         self.assertTrue(plan("push", ["crates/ide-text/src/lib.rs"], ref="refs/heads/x")["web"])
         self.assertTrue(plan("push", ["crates/ide-ai/src/lib.rs"], ref="refs/heads/x")["web"],
@@ -138,33 +155,40 @@ class Impact(unittest.TestCase):
         self.assertEqual(sorted(ci.dependants(WS, {"ide-process"})),
                          ["axiom-desktop", "axiom-perf", "ide-ai", "ide-core", "ide-debug", "ide-http", "ide-lang-cpp", "ide-lang-dotnet",
                           "ide-lang-java", "ide-lang-javascript", "ide-lang-python", "ide-lang-rust", "ide-languages", "ide-process",
-                          "ide-schemas", "ide-terminal", "ide-toolchains", "ide-vcs", "ide-vcs-git"])
+                          "ide-schemas", "ide-terminal", "ide-toolchains", "ide-vcs", "ide-vcs-git", "ide-workbench"])
         self.assertEqual(sorted(ci.dependants(WS, {"axiom-perf"})), ["axiom-perf"])
         # The shared contract crate is a leaf under most of the workspace.
         self.assertEqual(sorted(ci.dependants(WS, {"ide-contracts"})),
                          ["axiom-desktop", "axiom-perf", "ide-ai", "ide-artifacts", "ide-artifacts-native", "ide-contracts", "ide-core", "ide-debug",
                           "ide-editor-decorations", "ide-extensions", "ide-hosting", "ide-hosting-github", "ide-hosting-gitlab", "ide-http", "ide-lang-cpp", "ide-lang-dotnet", "ide-lang-java", "ide-lang-javascript", "ide-lang-python", "ide-lang-regex", "ide-lang-rust", "ide-lang-sql",
                           "ide-language-api", "ide-languages", "ide-process", "ide-schemas", "ide-terminal",
-                          "ide-toolchains", "ide-vcs", "ide-vcs-git"])
+                          "ide-toolchains", "ide-vcs", "ide-vcs-git", "ide-workbench"])
         # The language provider contract sits under the language registry.
         self.assertEqual(sorted(ci.dependants(WS, {"ide-language-api"})),
                          ["axiom-desktop", "axiom-perf", "ide-core", "ide-lang-cpp", "ide-lang-dotnet",
                           "ide-lang-java", "ide-lang-javascript", "ide-lang-python", "ide-lang-regex", "ide-lang-rust", "ide-lang-sql",
-                          "ide-language-api", "ide-languages", "ide-schemas"])
+                          "ide-language-api", "ide-languages", "ide-schemas", "ide-workbench"])
         # The artifact contract sits under the .NET, Java, JavaScript, Python and
         # SQL modules (their inspectors and listings), the native inspector, the
         # registry and the core.
         self.assertEqual(sorted(ci.dependants(WS, {"ide-artifacts"})),
                          ["axiom-desktop", "axiom-perf", "ide-artifacts", "ide-artifacts-native", "ide-core",
                           "ide-lang-dotnet", "ide-lang-java", "ide-lang-javascript", "ide-lang-python",
-                          "ide-lang-sql", "ide-languages", "ide-schemas"])
+                          "ide-lang-sql", "ide-languages", "ide-schemas", "ide-workbench"])
         # The native inspector sits under the core only.
         self.assertEqual(sorted(ci.dependants(WS, {"ide-artifacts-native"})),
-                         ["axiom-desktop", "axiom-perf", "ide-artifacts-native", "ide-core"])
+                         ["axiom-desktop", "axiom-perf", "ide-artifacts-native", "ide-core", "ide-workbench"])
         # An ecosystem crate affects only the registry and what sits above it.
         self.assertEqual(sorted(ci.dependants(WS, {"ide-lang-rust"})),
                          ["axiom-desktop", "axiom-perf", "ide-core", "ide-lang-rust",
-                          "ide-languages", "ide-schemas"])
+                          "ide-languages", "ide-schemas", "ide-workbench"])
+        # The native editor view depends on no core crate (ADR 0044): a change
+        # to it tests itself, the toolkit-free workbench model and the egui
+        # application that hosts it (NF-003).
+        self.assertEqual(sorted(ci.dependants(WS, {"ide-editor-view"})),
+                         ["axiom-desktop", "ide-editor-view", "ide-workbench"])
+        self.assertFalse(plan("push", ["crates/ide-editor-view/src/view.rs"], ref="refs/heads/x")["web"],
+                         "the WebView build does not use the native editor view")
         self.assertTrue(plan("push", ["crates/ide-contracts/src/lib.rs"], ref="refs/heads/x")["web"],
                         "ide-core depends on ide-contracts")
 
@@ -223,7 +247,7 @@ class Required(unittest.TestCase):
                     ".NET SDK 10.0 (opt-in tests)",
                     ".NET SDK 11.0 (opt-in tests)", "Licences and advisories", "Documentation build",
                     "WebView candidate (Linux)", "WebView candidate (macos-latest)",
-                    "WebView candidate (windows-latest)"]:
+                    "WebView candidate (windows-latest)", "Preview host (Linux)"]:
             self.assertIn(job, p["required_jobs"])
 
     def test_required_names_match_the_workflow(self):
@@ -235,7 +259,7 @@ class Required(unittest.TestCase):
             for n in names
         ]
         every = ci.required_jobs({k: True for k in ("rust", "other_os", "platform_lint", "real_toolchains",
-                                                     "dependencies", "docs", "web")})
+                                                     "dependencies", "docs", "web", "preview_host")})
         for job in every:
             matched = [p for p in patterns if p.match(job)]
             self.assertTrue(matched, f"{job!r} is not a job name in ci.yml")

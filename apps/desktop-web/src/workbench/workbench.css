@@ -265,18 +265,6 @@ button:focus-visible, [role="tab"]:focus-visible, .splitter:focus-visible { outl
   width: calc(var(--guide-levels) * var(--guide-unit));
   background: repeating-linear-gradient(to right, color-mix(in srgb, var(--ed-fg) 16%, transparent) 0 1px, transparent 1px var(--guide-unit));
 }
-.cm-rainbow-0 { color: #e5c07b; }
-.cm-rainbow-1 { color: #c678dd; }
-.cm-rainbow-2 { color: #56b6c2; }
-.cm-rainbow-3 { color: #98c379; }
-.cm-rainbow-4 { color: #e06c75; }
-.cm-rainbow-5 { color: #61afef; }
-:root[data-theme="light"] .cm-rainbow-0 { color: #a07800; }
-:root[data-theme="light"] .cm-rainbow-1 { color: #9a3cb8; }
-:root[data-theme="light"] .cm-rainbow-2 { color: #0b7f8c; }
-:root[data-theme="light"] .cm-rainbow-3 { color: #3d7a1a; }
-:root[data-theme="light"] .cm-rainbow-4 { color: #c0392b; }
-:root[data-theme="light"] .cm-rainbow-5 { color: #2a6fdb; }
 
 /* Explorer tree (task 009). */
 .sidebar .tree-row { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

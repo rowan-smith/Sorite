@@ -90,6 +90,8 @@ pub mod ids {
     pub const RENAME_SYMBOL: &str = "language.renameSymbol";
     pub const FORMAT_DOCUMENT: &str = "language.formatDocument";
     pub const FORMAT_SELECTION: &str = "language.formatSelection";
+    /// Format the embedded region at the caret (ADR 0096 decision 4).
+    pub const FORMAT_EMBEDDED: &str = "language.formatEmbeddedCode";
     pub const QUICK_FIX: &str = "language.quickFix";
     pub const REFACTOR: &str = "language.refactor";
     pub const EXTRACT: &str = "language.extract";
@@ -636,7 +638,7 @@ fn builtin_group(id: &str) -> &'static str {
         | FIX_ALL
         | ORGANIZE_IMPORTS
         | REMOVE_UNUSED_IMPORTS => "refactor",
-        FORMAT_DOCUMENT | FORMAT_SELECTION => "format",
+        FORMAT_DOCUMENT | FORMAT_SELECTION | FORMAT_EMBEDDED => "format",
         TOGGLE_BREAKPOINT => "run",
         NEW_FILE | NEW_FOLDER | RENAME_FILE | DUPLICATE_FILE | DELETE_FILE | SAVE | SAVE_AS
         | INSPECT_ARTIFACT => "file",
@@ -717,6 +719,7 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::RENAME_SYMBOL,
         ids::FORMAT_DOCUMENT,
         ids::FORMAT_SELECTION,
+        ids::FORMAT_EMBEDDED,
         ids::QUICK_FIX,
         ids::REFACTOR,
         ids::EXTRACT,
@@ -851,6 +854,7 @@ fn builtin_meta(id: &str) -> CommandMeta {
         ids::REMOVE_UNUSED_IMPORTS,
         ids::FIX_ALL,
         ids::FORMAT_SELECTION,
+        ids::FORMAT_EMBEDDED,
         ids::EXPLAIN_SELECTION,
         ids::AI_EDIT_SELECTION,
         ids::SHOW_LISTING,
@@ -1090,6 +1094,7 @@ impl CommandRegistry {
             (ids::RENAME_SYMBOL, "Rename Symbol…"),
             (ids::FORMAT_DOCUMENT, "Format Document"),
             (ids::FORMAT_SELECTION, "Format Selection"),
+            (ids::FORMAT_EMBEDDED, "Format Embedded Code"),
             (ids::QUICK_FIX, "Quick Fix…"),
             (ids::REFACTOR, "Refactor…"),
             (ids::EXTRACT, "Extract…"),

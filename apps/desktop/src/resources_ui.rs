@@ -1,0 +1,199 @@
+//! The Resources tool window (Phase 3 030): draws
+//! `ide_workbench::model::resource_monitor` over the core's monitor. Row
+//! labels and details come from the processes' owners (server names,
+//! commands), so they are laid out by the editor view's text engine.
+//! Controls go to the row's owner through the core, never to a process.
+
+use eframe::egui::{self, Role, WidgetInfo};
+use ide_core::resource_monitor::{MemoryMeasure, ResourceAction, ResourceRow, Sampling};
+use ide_workbench::model::resource_monitor::{self as model, Monitor};
+
+use ide_workbench::model::icons::Icon;
+
+use super::AxiomApp;
+use crate::labels::Labels;
+use crate::style;
+
+enum Act {
+    Refresh,
+    WhenHidden(bool),
+    Toggle(String),
+    Do(ResourceAction),
+}
+
+impl AxiomApp {
+    /// Tell the core whether the window shows (it samples only then) and
+    /// read its view when a sample arrived. Once per frame.
+    pub(super) fn follow_resources(&mut self) {
+        let shown = self.shell_view_shown("resources");
+        self.resource_monitor.follow(&mut self.ide, shown);
+    }
+
+    pub(super) fn resources_view(&mut self, ui: &mut egui::Ui) {
+        let mut acts = Vec::new();
+        let when_hidden = self.ide.settings().resources.sample_when_hidden;
+        show(
+            ui,
+            &self.resource_monitor,
+            &mut self.labels,
+            when_hidden,
+            &mut acts,
+        );
+        let m = &mut self.resource_monitor;
+        for act in acts {
+            match act {
+                Act::Refresh => m.refresh(&mut self.ide),
+                Act::WhenHidden(on) => m.sample_when_hidden(&mut self.ide, on),
+                Act::Toggle(id) => m.toggle(&id),
+                Act::Do(action) => m.act(&mut self.ide, &action),
+            }
+        }
+    }
+}
+
+fn show(
+    ui: &mut egui::Ui,
+    m: &Monitor,
+    labels: &mut Labels,
+    when_hidden: bool,
+    acts: &mut Vec<Act>,
+) {
+    let c = style::colors(ui.ctx());
+    let sp = style::spacing(ui.ctx());
+    let Some(view) = &m.view else {
+        ui.weak("Waiting for the first sample…");
+        return;
+    };
+    ui.horizontal_wrapped(|ui| {
+        if ui.button("Refresh").clicked() {
+            acts.push(Act::Refresh);
+        }
+        let mut on = when_hidden;
+        if ui.checkbox(&mut on, "Sample while hidden").changed() {
+            acts.push(Act::WhenHidden(on));
+        }
+    });
+    ui.weak(model::sampling_text(view.sampling));
+    if let Some(e) = &m.error {
+        ui.colored_label(c.error, e);
+    }
+    egui::ScrollArea::vertical()
+        .id_salt("resources")
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            match &view.sample {
+                None => {
+                    ui.weak(if view.sampling == Sampling::Off {
+                        "No sample yet."
+                    } else {
+                        "Waiting for the first sample…"
+                    });
+                }
+                Some(s) => {
+                    let total = model::measures(s.total_cpu_percent, &s.total, s.measures)
+                        .into_iter()
+                        .map(|(k, v)| format!("{k} {v}"))
+                        .collect::<Vec<_>>()
+                        .join(" · ");
+                    ui.label(
+                        egui::RichText::new(format!("Total: {total} · {} processes", s.processes))
+                            .strong(),
+                    );
+                    if let Some(why) = &s.unavailable {
+                        ui.colored_label(c.warning, why);
+                    }
+                    if s.truncated {
+                        ui.weak("More processes exist than are read; the rest are not counted.");
+                    }
+                    for (_, title, rows) in model::groups(&s.rows) {
+                        ui.add_space(sp.s);
+                        ui.label(egui::RichText::new(title).strong());
+                        for r in rows {
+                            row(ui, m, labels, r, s.measures, acts);
+                        }
+                    }
+                    if !s.disk.is_empty() {
+                        ui.add_space(sp.m);
+                        ui.label(egui::RichText::new("Disk").strong());
+                        for d in &s.disk {
+                            ui.label(model::disk_text(d));
+                        }
+                    }
+                    ui.add_space(sp.m);
+                    ui.weak(model::cost_text(&s.cost));
+                    // What this platform's sample could not measure, beside
+                    // what it cost: never shown as zero above.
+                    for l in &s.limitations {
+                        ui.weak(l);
+                    }
+                }
+            }
+            if !view.in_process.is_empty() {
+                ui.add_space(sp.m);
+                ui.label(egui::RichText::new("Inside the Sorite process").strong());
+                ui.weak("Counted in the Sorite row; not measured on their own.");
+                for r in &view.in_process {
+                    row(ui, m, labels, r, MemoryMeasure::for_platform(), acts);
+                }
+            }
+        });
+}
+
+/// One row: its name and measures on one line, the owner's controls, and
+/// its facts when unfolded.
+fn row(
+    ui: &mut egui::Ui,
+    m: &Monitor,
+    labels: &mut Labels,
+    r: &ResourceRow,
+    shown: &[MemoryMeasure],
+    acts: &mut Vec<Act>,
+) {
+    let c = style::colors(ui.ctx());
+    let open = m.expanded.contains(&r.id);
+    ui.horizontal(|ui| {
+        let more = !r.facts.is_empty() || !r.detail.is_empty();
+        if more {
+            let icon = if open { Icon::Down } else { Icon::Chevron };
+            let name = format!("{} details", r.label);
+            if crate::icons::button(ui, icon, &name).clicked() {
+                acts.push(Act::Toggle(r.id.clone()));
+            }
+        }
+        // The owner's controls at the right; the name takes what is left.
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            for a in r.actions.iter().rev() {
+                let b = ui.button(a.title());
+                let name = format!("{} {}", a.title(), r.label);
+                b.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+                if b.clicked() {
+                    acts.push(Act::Do(a.clone()));
+                }
+            }
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                let room = ui.available_width();
+                let resp = labels.show_within(ui, &r.label, c.text, room);
+                let text = model::row_text(r, shown);
+                resp.widget_info(|| WidgetInfo::labeled(Role::Label, true, &text));
+            });
+        });
+    });
+    if r.processes > 0 {
+        ui.indent(("resource-measures", &r.id), |ui| {
+            ui.weak(model::measures_line(r, shown));
+        });
+    }
+    if open {
+        ui.indent(("resource-facts", &r.id), |ui| {
+            if !r.detail.is_empty() {
+                labels.show(ui, &r.detail, c.muted);
+            }
+            for (k, v) in &r.facts {
+                ui.horizontal_wrapped(|ui| {
+                    ui.weak(k);
+                    labels.show(ui, v, c.text);
+                });
+            }
+        });
+    }
+}

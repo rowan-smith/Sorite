@@ -1,0 +1,111 @@
+# tree
+Button "Application Menu"
+Button "Application Menu"
+ComboBox "Switch Project…"
+Button "Search Everywhere"
+ComboBox "Select Run Configuration…"
+Button "Run"
+Button "Start or Continue Debugging"
+Button "Settings…"
+Button "Restricted"
+Button "Sharing <state>"
+Tab "Project"
+Tab "Search"
+Tab "Version Control"
+Tab "Problems"
+Tab "Debug"
+Tab "Run"
+Tab "Terminal"
+Tab "AI Assistant"
+Tab "Notifications"
+Tab "Structure"
+Label "Project"
+Button "Project view actions"
+Button "Follow Active File"
+Button "Open Files View"
+Button "All Files View"
+Button "Project View"
+TreeItem "No <root> provider describes this folder. Showing its files."
+TreeItem "src"
+Splitter "Resize Project"
+Alert "Restricted mode: files are editable, but language servers and other tools that can run code from this folder are off."
+Button "Trust this folder"
+Label "Sorite"
+Label "Intelligence by design"
+Label "Open a file from the Project tool window. Press Ctrl+Shift+A to search files, symbols and actions."
+Heading "Settings"
+SearchInput "Search settings"
+Tab "General"
+Tab "Appearance"
+Tab "Editor"
+Tab "Languages and Frameworks"
+Tab "Extensions"
+Tab "Keymap"
+Tab "Build, Execution and Deployment"
+Tab "Debugger"
+Tab "Version Control"
+Tab "AI Assistance"
+Tab "Security and Workspace Trust"
+Tab "Performance"
+Tab "Advanced"
+Tab "Experiments"
+Heading "Appearance"
+Label "Changes here are shown at once; Cancel puts the previous look back."
+Label "Colour theme"
+ComboBox "Colour theme: Sorite Light"
+Label "The colours of the workbench and the editor."
+Label "Set by: Default"
+Label "Icon size"
+ComboBox "Icon size: Medium"
+Label "Icons in rows, tabs and buttons: small 14, medium 16 or large 20 points."
+Label "Set by: Default"
+CheckBox "High-contrast icons"
+Label "Draw icon tones in the text colour."
+Label "Set by: Default"
+Label "File icons"
+TextInput "File icons"
+Label "File icon pack id."
+Label "Set by: Default"
+Label "Project icons"
+TextInput "Project icons"
+Label "Project icon pack id."
+Label "Set by: Default"
+Label "Workbench icons"
+TextInput "Workbench icons"
+Label "Workbench icon pack id."
+Label "Set by: Default"
+Label "Symbol icons"
+TextInput "Symbol icons"
+Label "Symbol icon pack id."
+Label "Set by: Default"
+Label "Caret"
+TextInput "Caret"
+Label "`auto` (blinks for 10 s after input on a GPU, steady on software rendering), `blink`, or `steady`."
+Label "Set by: Default · takes effect after a restart"
+Label "Rainbow colours"
+Label "The colour sequences of the rainbow extensions, with their contrast checks and preview."
+Button "Rainbow Brackets Colours…"
+Button "Rainbow Indents Colours…"
+Button "Cancel"
+Button "Apply"
+Button "OK"
+# fills
+0 0 1280 44 #eef1f5ff
+528 8 180 28 #ffffffff
+0 776 1280 24 #e8edf3ff
+0 44 48 736 #e8edf3ff
+4 48 tab 36 #0000000a
+1232 44 48 736 #e8edf3ff
+40 44 260 736 #eef1f5ff
+300 44 944 736 #f8f9fbff
+308 52 792 40 #dfdad0ff
+0 0 1280 800 #00000064
+184 76 912 648 #eef1f5ff
+192 164 tab 24 #dce7faff
+480 152 320 24 #d5dbe4ff
+452 220 320 24 #d5dbe4ff
+456 360 320 24 #ffffffff
+476 432 320 24 #ffffffff
+500 500 320 24 #ffffffff
+476 572 320 24 #ffffffff
+432 640 320 24 #ffffffff

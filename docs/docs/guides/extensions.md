@@ -1,0 +1,37 @@
+---
+title: Extensions
+---
+
+# Extensions
+
+The **Extensions** tool window lists every installed extension, shows what each one does and asks for, and holds its settings. Open it with **Manage Extensions** in the toolbar's settings menu, the application menu or the command palette. It opens in the left dock.
+
+## Finding an extension
+
+- Type in the search field to match names, ids, descriptions, authors, publishers, categories and tags. Terms starting with `@` filter: `@bundled`, `@thirdparty`, `@enabled`, `@disabled`, `@category:editor`, `@author:sorite`, `@sort:status` and so on. A term Sorite does not understand is shown below the field and ignored.
+- The chips below the field add or remove those filters for you, with how many extensions each one would list. A chip for a state appears only while something is in it.
+- The filter button holds the sort order and the author and publisher pickers. Sorting by memory, CPU or activation time is listed but not available yet.
+- **Clear filters** (the cross) drops every filter and the sort and keeps what you typed.
+- Arrow keys move through the list; the details of the selected extension are shown below it.
+
+## Turning an extension on or off
+
+Select it and press **Enable** or **Disable**. Disabling stops what the extension contributed at once.
+
+An extension that asks for permissions waits until you allow them in this workspace. Sorite shows its own prompt, for example *Allow Blame Lens?*, with each permission, what it lets the extension do, the reason the extension gives, and any programs it would start. **Allow** grants exactly what the prompt showed; if the extension changed meanwhile, nothing is granted and you are asked again. **Don't Allow** leaves it waiting; **Review Permissions…** in its details asks again.
+
+:::note
+The reasons come from the extension itself. Turning the extension off withdraws its permissions.
+:::
+
+## Settings
+
+An extension that has settings shows a settings button (the cog) beside **Enable** or **Disable**, also while it is off. The settings replace the list in the same tool window, and the header reads *Extensions > Name > Settings*. Choose **Extensions** in the header to go back: the search, filters, selection and scroll position are as you left them.
+
+- **Search settings** narrows the page.
+- **Scope** chooses where new values are written: each setting's own scope (normally your user settings), or one scope such as the workspace or a language.
+- Each setting shows where its value comes from, for example *(Default)* or *(User)*, and **Reset** removes your value. **Reset All Settings…** removes every value of that extension after asking.
+- Colours have a swatch that opens a picker and a text field for `#rrggbb` values. Move Up and Move Down reorder colour sequences from the keyboard. The contrast against the editor background is in each swatch's tooltip, and a warning appears below 3:1.
+- Extensions that draw decorations show a **Preview** of a fixed sample with your settings.
+
+Changes apply straight away. Settings of a disabled extension are kept and apply when it is turned on.

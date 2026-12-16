@@ -6,7 +6,9 @@ title: WebView frontend bridge
 
 :::info[Default frontend]
 
-This page describes `apps/desktop-web`, Sorite's default desktop frontend since 2026-12-09 ([ADR 0029](../adr/0029-frontend-roles-after-phase-2-5h.md); introduced by [ADR 0027](../adr/0027-webview-frontend-candidate.md)). The egui app in `apps/desktop` stays as a lightweight fallback over the same core.
+This page describes `apps/desktop-web`, Sorite's default desktop frontend since 2026-12-09 ([ADR 0029](../adr/0029-frontend-roles-after-phase-2-5h.md); introduced by [ADR 0027](../adr/0027-webview-frontend-candidate.md)). The native workbench in `apps/desktop` (egui shell, Sorite's own editor view) uses the same core.
+
+The native workbench in `apps/desktop` is intended to become the preferred local desktop frontend once it passes production verification and the owner approves the switch. This frontend is kept and maintained after that, as a possible base for future browser and cloud work. The Tauri app itself is not cloud-ready ([migration amendment](../roadmap/native-frontend-migration.md#amendment-2026-12-15-both-frontends-are-kept)).
 
 :::
 
@@ -149,7 +151,7 @@ Editor tabs can be **pinned** (kept first, skipped by *Close Others*), **dragged
 - **Split view** shares one replica: the second view mirrors the first, which alone syncs with the core. **Compare with Saved** shows the file and the buffer with `@codemirror/merge`, loaded on demand.
 - **Folding** (by indentation) and **bracket matching** are presentation only. Multi-cursor ranges are selections of record in the core.
 - **Inline AI suggestions** are the core's, requested after a typing pause where the folder opted in. The editor draws one as ghost text only while it matches the replica's revision and caret; Tab inserts it through the core as one undoable change.
-- **Appearance.** The core's theme reaches the page as colours (`appearance`), written as CSS variables; a switch (`set_theme`, `appearanceChanged`) repaints without reopening anything. The core's decoration providers (`document_decorations`) and breakpoints are drawn like spans, by revision; indentation guides and rainbow brackets are drawn locally for visible lines.
+- **Appearance.** The core's theme reaches the page as colours (`appearance`), written as CSS variables; a switch (`set_theme`, `appearanceChanged`) repaints without reopening anything. The core's decoration providers (`document_decorations`) and breakpoints are drawn like spans, by revision; indentation guides are drawn locally for visible lines; Rainbow Brackets arrive from the core as text colours (`foreground`, ADR 0073) and the page computes no nesting.
 
 ## Transports
 

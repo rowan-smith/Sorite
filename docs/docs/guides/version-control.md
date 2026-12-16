@@ -1,0 +1,77 @@
+---
+title: Version control
+description: See changes, compare, stage and commit, read history and line annotations, merge conflicts and run repository operations in the native workbench.
+---
+
+# Version control
+
+Sorite shows the version control of every repository in your workspace folders. **Git** is the first provider. Everything here comes from the provider: a provider offers only what it supports, and Sorite shows only what it offers. A repository nested in another (a submodule, or a folder of another provider) owns its own files.
+
+## The Version Control tool window
+
+Open it from the third button of the left bar. With several repositories, pick one in the list at the top. Otherwise it shows the repository that holds the workspace folder.
+
+- The **header** names the repository and its branch or revision, with the number of changed files. Click it, or the refresh button, to read the status again. While a newer status is read, the list stays and says it may be out of date. If the status cannot be read (Git is missing, or the connection to a remote folder is lost), the window says why and offers **Try Again**.
+- **Changes** are grouped the way the provider groups them (for Git: staged, changed in the working tree, untracked, conflicts). Each row shows the file and its change. Right-click a row, or press the menu key, for its actions: **Stage**, **Unstage**, **Discard**, **Show Changes**, **Open File**, **Show History**, and **Open in Merge Editor** for a conflict. A group's title runs its action on every file in it.
+- Write the commit **message** in the box below the list. The buttons beside it run the provider's operations that take a message, such as **Commit…**. Each opens its form, so you can review it before it runs.
+- The **operation menus** (Remote, Branches, Stash, Tags and so on) list the rest of the provider's operations. Running operations are listed with their progress and a stop button.
+- **History** opens the repository's history in the editor area.
+
+The status bar shows the same repository summary. The Project tool window marks changed files and folders.
+
+## Operations: plan, review and run
+
+Every operation, whether from the tool window, the branch selector in the toolbar, or **Version Control Operations…** in the command palette, opens one form:
+
+1. Fill in its arguments. Lists (branches, remotes, revisions) come from the provider. A required argument that is still empty keeps **Review** disabled, and its tooltip names the argument.
+2. **Review** asks the provider what it will do: a one-line summary, then the notes that matter most first. These say whether it deletes something that cannot be recovered, rewrites commits, contacts a remote, may run repository code (hooks, filters, signing) or changes files in the working tree. The commands it will run are listed too.
+3. **Run**, or **Confirm and Run** when the provider asks for confirmation. Progress shows in the tool window. When it finishes, a notification says how it went. If it listed something (submodules, worktrees, stash entries, conflicts), a results dialog opens. Each row leads on: the history of a submodule, **Add Folder** for a worktree, or the merge editor for a conflict.
+
+An operation that rewrites a series of commits (Git's interactive rebase) shows its plan as a list once you have chosen where it starts. Each commit has an action, **Move Up** and **Move Down**, and an optional new message. The list is read again when you change the starting point.
+
+Operations never ask for passwords. HTTPS remotes need a credential helper and SSH remotes an agent or key. Operations that may run repository code need the folder's permission to run tools.
+
+## Comparing and staging parts of a file
+
+**Show Changes** (or **Open Changes** in the palette) opens a comparison tab of the file: the first comparison the provider offers that shows a change. For Git, that is the index against the working tree, or the last commit against the index.
+
+- Pick another comparison in the list at the top of the tab. Switch between side by side and **Unified**. Move with **Previous Change** and **Next Change**.
+- **Stage Selection** stages the change at the caret, or the changed lines you selected. **Stage File** stages the whole file. Other providers name their own actions.
+- **Edit** makes the right side (the file on disk) an editor. The comparison follows your edits after a short pause. **Open File** opens the file itself.
+
+**Compare with Revision…** (palette) asks for a revision, branch or tag and compares it with the file as it is now. These comparisons are read-only.
+
+## Change marks in the editor
+
+The editor's gutter marks lines added, changed or deleted since the version control base (for Git, the index):
+
+- **Click a mark** to see the lines it replaced, with **Revert**, **Previous Change**, **Next Change** and **Close** (Escape).
+- **Revert Change** (editor context menu) puts the base's lines back for the change at the caret, as one edit you can undo.
+- **Alt+F5** and **Shift+Alt+F5** move to the next and previous change, wrapping at the ends.
+
+## History
+
+**Show Repository History** (palette or the tool window's History button) and **Show File History** (editor context menu, or a file's menu in the Project or Version Control tool window) open a history tab.
+
+- Revisions are read a page at a time as you scroll, newest first. Where the provider draws them (Git), the graph shows branches and merges.
+- **Filter by message** and **Filter by author** narrow the list, and **All branches** includes every branch. A filtered list has no graph.
+- Select a revision, with the mouse or the arrow keys, to see its details: the full id, author and time, branches and tags, the message and the changed files. For a changed file, **Show Change** compares it with its parent, **Compare with Current** compares it with the file now, and **Annotate** shows the file at that revision with line annotations.
+
+## Line annotations
+
+**Toggle Line Annotations (Blame)** (editor context menu) adds a column beside the editor. The first line of each run of lines from one revision shows who changed it and when. Hover for the revision's message. Click to open the repository's history at that revision. Lines you have edited and not committed say *Unsaved* or *Uncommitted*. Toggle the command again to hide the column.
+
+## Merging conflicts
+
+A file with conflicts shows as a conflict in the Version Control tool window and in the Project tool window's file menu. **Open in Merge Editor** opens the file with the merge pane above it:
+
+- The pane shows **Ours** (your branch), **Base** (the common ancestor, where there is one) and **Theirs** (the branch being merged), as the provider names them. The file below is the result, and you edit it as usual.
+- **Previous Conflict** and **Next Conflict** move between conflicts, and the counter says which one you are on. **Accept Ours**, **Accept Theirs**, **Accept Both** and **Accept Base** replace the current conflict. **Merge Automatically** merges every conflict that can be merged line by line.
+- **Mark Resolved** is enabled once no conflict marker lines are left; until then its tooltip says how many remain. It saves nothing for you: save the file first. **Close Merge** closes the pane and leaves the file as it is.
+
+## Ignored files, submodules and worktrees
+
+- A file's menu in the Project tool window offers **Why Is This Ignored?** (the rule, its file and line, and the folder it was inherited from) and **Ignore in Version Control**, which proposes the rule as a change for you to review.
+- **List Submodules** and **List Worktrees** (the tool window's operation menus) open the results dialog. From there, open a submodule's history or add a worktree to the workspace.
+
+See also the [limitations](../roadmap/limitations.md#version-control) and, for the design, [version control](../architecture/version-control.md).

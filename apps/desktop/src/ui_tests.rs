@@ -55,7 +55,21 @@ fn wait_until(h: &mut Harness<'static, AxiomApp>, what: &str, done: impl Fn(&Axi
             h.step();
             return;
         }
-        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for {what}{}",
+            kit::notices(h.state())
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Run frames until a node whose label contains `text` is in the tree.
+fn wait_for_label_containing(h: &mut Harness<'static, AxiomApp>, text: &str) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while h.query_by_label_contains(text).is_none() {
+        assert!(Instant::now() < deadline, "no node labelled with {text:?}");
+        h.step();
         std::thread::sleep(Duration::from_millis(5));
     }
 }
@@ -72,14 +86,28 @@ fn frames(h: &mut Harness<'static, AxiomApp>, n: usize) {
 }
 
 fn active_text(app: &AxiomApp) -> String {
-    app.active
+    app.active()
         .and_then(|d| app.ide.document(d))
         .map(|d| d.text.text())
         .unwrap_or_default()
 }
 
+/// Text drawn by an editor view (task output, a terminal) is in the
+/// accessibility tree as text runs: whether one contains `needle`.
+fn text_run_contains(h: &Harness<'static, AxiomApp>, needle: &str) -> bool {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::by;
+    h.query_all(
+        by().predicate(|n| {
+            n.role() == Role::TextRun && n.value().is_some_and(|v| v.contains(needle))
+        }),
+    )
+    .next()
+    .is_some()
+}
+
 fn active_path(app: &AxiomApp) -> Option<PathBuf> {
-    app.active
+    app.active()
         .and_then(|d| app.ide.document(d))
         .map(|d| d.path.clone())
 }
@@ -92,19 +120,27 @@ fn open_from_explorer(h: &mut Harness<'static, AxiomApp>, f: &Fixture, rel: &str
         .into_owned();
     let target = f.root.join(rel);
     // Expand `src` first if needed.
-    if rel.contains('/') && h.query_by_label_contains(&name).is_none() {
-        h.get_by_label_contains("+ src").click();
+    if rel.contains('/')
+        && h.query_by_role_and_label(egui::accesskit::Role::TreeItem, &name)
+            .is_none()
+    {
+        h.get_by_role_and_label(egui::accesskit::Role::TreeItem, "src")
+            .click();
         wait_until(h, "src to list", |_| true);
         frames(h, 5);
     }
     wait_until(h, "the explorer row", |_| true);
     let deadline = Instant::now() + Duration::from_secs(10);
-    while h.query_by_label_contains(&name).is_none() {
+    while h
+        .query_by_role_and_label(egui::accesskit::Role::TreeItem, &name)
+        .is_none()
+    {
         assert!(Instant::now() < deadline, "no explorer row for {name}");
         h.step();
         std::thread::sleep(Duration::from_millis(5));
     }
-    h.get_by_label_contains(&name).click();
+    h.get_by_role_and_label(egui::accesskit::Role::TreeItem, &name)
+        .click();
     wait_until(h, "the file to open", |app| {
         active_path(app).as_deref() == Some(&target)
     });
@@ -153,7 +189,7 @@ fn editing_workflows_through_the_real_ui() {
     frames(&mut h, 2);
     {
         let app = h.state();
-        let doc = app.ide.document(app.active.unwrap()).unwrap();
+        let doc = app.ide.document(app.active().unwrap()).unwrap();
         assert_eq!(doc.text.slice_to_string(doc.selection.range()), "old");
     }
     h.key_press_modifiers(Modifiers::COMMAND, Key::H);
@@ -186,7 +222,7 @@ fn editing_workflows_through_the_real_ui() {
     frames(&mut h, 2);
     {
         let app = h.state();
-        let doc = app.ide.document(app.active.unwrap()).unwrap();
+        let doc = app.ide.document(app.active().unwrap()).unwrap();
         assert_eq!(doc.text.char_to_position(doc.selection.head).line, 2);
     }
 
@@ -217,9 +253,14 @@ fn editing_workflows_through_the_real_ui() {
     assert!(h.state().dialog.is_none());
 
     // Explorer context menu on a folder: create a file in it; it opens.
-    h.get_by_label("− src").click_secondary();
+    h.get_by_role_and_label(egui::accesskit::Role::TreeItem, "src")
+        .click_secondary();
     frames(&mut h, 2);
-    h.get_by_label("New File…").click();
+    // The menu's item (the Explorer's header has a button of that name).
+    h.query_all_by_label("New File…")
+        .last()
+        .expect("the menu item")
+        .click();
     frames(&mut h, 2);
     h.event(egui::Event::Text("lib.rs".into()));
     h.step();
@@ -242,6 +283,8 @@ fn replace_in_files_is_reviewed_before_buffers_change() {
     frames(&mut h, 2);
     h.get_by_label("Search in files").type_text("old");
     h.step();
+    h.get_by_label("Replace").click();
+    frames(&mut h, 2);
     h.get_by_label("Replace with").click();
     h.step();
     h.get_by_label("Replace with").type_text("fresh");
@@ -286,13 +329,155 @@ fn replace_in_files_is_reviewed_before_buffers_change() {
     );
 }
 
+/// NF-015: Find in Files from the keyboard: the field, Down into the
+/// grouped results, Left and Right fold a file, Enter opens the match.
+#[test]
+fn find_in_files_results_are_reached_and_opened_with_the_keyboard() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::NodeT;
+    let f = fixture();
+    let mut h = launch(&f);
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::F);
+    frames(&mut h, 2);
+    h.get_by_label("Search in files").type_text("old");
+    h.key_press(Key::Enter);
+    wait_until(
+        &mut h,
+        "search results",
+        |app| matches!(app.ide.search_state(), ide_core::search::SearchState::Done(r) if r.hits.len() == 2),
+    );
+    h.get_by_role_and_label(Role::TreeItem, "src/main.rs 1 match");
+    h.get_by_role_and_label(Role::TreeItem, "src/util.rs 1 match");
+    h.get_by_role_and_label(Role::TreeItem, "Line 2: old();");
+    h.get_by_label_contains("2 matches in");
+
+    // Down from the field selects the first file; Left folds it.
+    h.get_by_label("Search in files").click();
+    frames(&mut h, 2);
+    h.key_press(Key::ArrowDown);
+    frames(&mut h, 2);
+    let first = h
+        .query_by(|n| n.is_focused())
+        .and_then(|n| n.accesskit_node().label())
+        .expect("a focused result");
+    let file = first.split(' ').next().unwrap().to_owned();
+    h.key_press(Key::ArrowLeft);
+    frames(&mut h, 2);
+    assert_eq!(h.get_all_by_role(Role::TreeItem).count(), 3);
+    h.key_press(Key::ArrowRight);
+    frames(&mut h, 2);
+    assert_eq!(h.get_all_by_role(Role::TreeItem).count(), 4);
+    // Down to the file's match, Enter opens it at the match.
+    h.key_press(Key::ArrowDown);
+    frames(&mut h, 2);
+    h.key_press(Key::Enter);
+    frames(&mut h, 3);
+    assert_eq!(active_path(h.state()), Some(f.root.join(&file)));
+    let line = if file.ends_with("main.rs") { 1 } else { 0 };
+    let column = if file.ends_with("main.rs") { 4 } else { 7 };
+    assert_eq!(caret(h.state()), (line, column));
+
+    // Match case searches again: nothing has "OLD".
+    h.get_by_label("Search in files").click();
+    frames(&mut h, 1);
+    h.get_by_label("Search in files").type_text("x");
+    h.key_press(Key::Backspace);
+    h.get_by_label("Match case").click();
+    frames(&mut h, 2);
+    assert!(h.state().search.fields.case_sensitive);
+}
+
+/// NF-015: Problems from the keyboard: filters, the inspection menu
+/// (Shift+F10) turns a rule off, and Quick Fixes asks the server.
+#[test]
+fn problems_are_filtered_and_inspections_change_from_the_menu() {
+    use egui::accesskit::Role;
+    let f = fixture();
+    fs::write(
+        f.root.join("src/main.rs"),
+        "fn main() {\n    let x = ERROR;\n    // LINT\n}\n",
+    )
+    .unwrap();
+    let mut h = launch_with_server(&f);
+    open_from_explorer(&mut h, &f, "src/main.rs");
+    wait_until(&mut h, "two problems", |app| {
+        app.ide
+            .problems()
+            .iter()
+            .map(|f| f.problems.len())
+            .sum::<usize>()
+            == 2
+    });
+    h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::M);
+    frames(&mut h, 2);
+    h.get_by_label("1 error, 1 warning, 0 other");
+    h.get_by_role_and_label(Role::TreeItem, "src/main.rs 2 problems");
+    h.get_by_role_and_label(Role::TreeItem, "Warning lint warning fake-lint 42 [3:8]");
+
+    // Hide errors with the filter toggle.
+    h.get_by_label("Show errors").click();
+    frames(&mut h, 2);
+    h.get_by_label("Showing 1 of 2 problems");
+    h.get_by_label("Show errors").click();
+    frames(&mut h, 2);
+
+    // Keyboard only: the tree's tab stop, Down twice to the warning,
+    // Shift+F10, Turn Off its rule.
+    h.get_by_role_and_label(Role::TreeItem, "src/main.rs 2 problems")
+        .focus();
+    frames(&mut h, 2);
+    h.key_press(Key::ArrowDown);
+    frames(&mut h, 2);
+    h.key_press(Key::ArrowDown);
+    frames(&mut h, 2);
+    h.key_press_modifiers(Modifiers::SHIFT, Key::F10);
+    frames(&mut h, 2);
+    h.get_by_label("Turn Off “fake-lint/42”").click();
+    wait_until(&mut h, "the rule off", |app| {
+        app.ide
+            .problems()
+            .iter()
+            .map(|f| f.problems.len())
+            .sum::<usize>()
+            == 1
+    });
+    frames(&mut h, 2);
+    h.get_by_label("1 error, 0 warnings, 0 other");
+    let settings = fs::read_to_string(f.config.join("settings.toml")).unwrap();
+    assert!(
+        settings.contains("\"fake-lint/42\" = \"off\""),
+        "{settings}"
+    );
+
+    // Quick Fixes from the error's menu asks the server at the problem.
+    h.get_by_role_and_label(Role::TreeItem, "src/main.rs 1 problem")
+        .focus();
+    frames(&mut h, 2);
+    h.key_press(Key::ArrowDown);
+    frames(&mut h, 2);
+    h.key_press_modifiers(Modifiers::SHIFT, Key::F10);
+    frames(&mut h, 2);
+    h.get_by_label("Show Quick Fixes").click();
+    wait_until(&mut h, "code actions", |app| {
+        matches!(app.dialog, Some(Dialog::CodeActions(_)))
+    });
+    assert_eq!(caret(h.state()), (1, 12));
+}
+
 #[test]
 fn unsaved_changes_are_offered_after_a_crash() {
     let f = fixture();
     {
         use ide_core::config::ConfigPaths;
         use ide_core::{Ide, IdeOptions};
-        let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(&f.config)));
+        let mut options = IdeOptions::new(ConfigPaths::at(&f.config));
+        options.credentials = ide_core::credentials::CredentialChoice::Store(std::sync::Arc::new(
+            ide_core::credentials::MemoryStore::default(),
+        ));
+        let mut ide = Ide::new(options);
         ide.open_workspace(&f.root).unwrap();
         let doc = ide.open_file(&f.root.join("notes.md")).unwrap();
         ide.edit(doc, ide_core::text::EditCommand::Type("lost? ".into()));
@@ -342,9 +527,467 @@ fn fake_server() -> PathBuf {
 }
 
 fn caret(app: &AxiomApp) -> (usize, usize) {
-    let doc = app.ide.document(app.active.unwrap()).unwrap();
+    let doc = app.ide.document(app.active().unwrap()).unwrap();
     let p = doc.text.char_to_position(doc.selection.head);
     (p.line, p.column)
+}
+
+/// The app with the fake language server (semantic mode) for Rust.
+fn launch_with_server(f: &Fixture) -> Harness<'static, AxiomApp> {
+    let args = Args {
+        path: Some(f.root.clone()),
+        config: Some(f.config.clone()),
+        language_servers: vec![(
+            ide_core::languages::LanguageId::new("rust"),
+            Some(ide_core::languages::lsp::ServerConfig {
+                id: "fake-lsp".into(),
+                command: fake_server(),
+                args: vec!["--semantic".into()],
+                settings: None,
+                inherit_env: Vec::new(),
+                runtimes: Vec::new(),
+                env: Vec::new(),
+                initialization_options: None,
+                approved: None,
+                client_commands: Vec::new(),
+            }),
+        )],
+        ..Args::default()
+    };
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_eframe(move |cc| AxiomApp::new(cc, args, Instant::now()));
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    h.state_mut().ide.set_workspace_trust(true).unwrap();
+    h
+}
+
+#[test]
+fn language_results_are_drawn_in_the_text() {
+    let f = fixture();
+    fs::write(
+        f.root.join("src/main.rs"),
+        "fn helper(a: i32) -> i32 {\n    a\n}\nfn main() {\n    let x = helper(1);\n    let y = x;\n}\n",
+    )
+    .unwrap();
+    let mut h = launch_with_server(&f);
+    open_from_explorer(&mut h, &f, "src/main.rs");
+    // The caret on `x` in `let y = x;`: its occurrences are asked for.
+    h.get_by_label("Editor: main.rs").click();
+    h.step();
+    {
+        let app = h.state_mut();
+        let id = app.active().unwrap();
+        let at = app
+            .ide
+            .document(id)
+            .unwrap()
+            .text
+            .text()
+            .find("= x;")
+            .unwrap()
+            + 2;
+        app.ide
+            .set_selection(id, ide_core::text::Selection::caret(at));
+    }
+    let deco = |app: &AxiomApp, line| {
+        let id = app.active().unwrap();
+        app.views[&id].line_deco(&app.ide, id, line)
+    };
+    wait_until(&mut h, "colours, hints, lenses and occurrences", |app| {
+        let l0 = deco(app, 0);
+        let l4 = deco(app, 4);
+        l0.inlays.iter().any(|i| i.text.contains("1 references"))
+            && l4.inlays.iter().any(|i| i.text == ": i32")
+            && !l4.backgrounds.is_empty()
+            && l0.spans.iter().any(|(r, _)| *r == (3..9))
+    });
+    let app = h.state();
+    let theme = ide_workbench::model::tokens::editor_theme(app.ide.theme());
+    let l0 = deco(app, 0);
+    // `helper` in the function colour, over the syntax colour (last wins).
+    let function = theme
+        .syntax
+        .get(&ide_core::languages::HighlightClass::Function)
+        .map(|c| c.0)
+        .unwrap();
+    let last = l0.spans.iter().rev().find(|(r, _)| *r == (3..9)).unwrap();
+    assert_eq!(last.1, function);
+    // The lens at the end of the line, the hint in a pill after `x`.
+    let len = "fn helper(a: i32) -> i32 {".len();
+    assert!(
+        l0.inlays
+            .iter()
+            .any(|i| i.at == len && i.text.trim() == "1 references")
+    );
+    let l4 = deco(app, 4);
+    let hint = l4.inlays.iter().find(|i| i.text == ": i32").unwrap();
+    assert_eq!(hint.at, "    let x".len());
+    assert!(hint.background.is_some());
+    // `x` written on line 4 and read on line 5: two occurrence marks.
+    assert!(l4.backgrounds.iter().any(|(r, _)| *r == (8..9)));
+    assert!(deco(app, 5).backgrounds.iter().any(|(r, _)| *r == (12..13)));
+}
+
+#[test]
+fn code_lens_actions_run_a_lens_the_client_allows() {
+    let f = fixture();
+    fs::write(
+        f.root.join("src/main.rs"),
+        "fn helper() {}\nfn main() {\n    helper();\n}\n",
+    )
+    .unwrap();
+    let mut h = launch_with_server(&f);
+    open_from_explorer(&mut h, &f, "src/main.rs");
+    h.get_by_label("Editor: main.rs").click();
+    h.step();
+    wait_until(&mut h, "the lens of `fn helper` to resolve", |app| {
+        let id = app.active().unwrap();
+        let text = &app.ide.document(id).unwrap().text;
+        app.views[&id]
+            .semantic()
+            .line(text, 0)
+            .lenses
+            .iter()
+            .any(|l| l.title == "1 references" && l.runnable)
+    });
+    // The caret on line 0: the command lists that line's lenses.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Home);
+    h.step();
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command("editor.codeLensActions", &ctx);
+    h.step();
+    h.step();
+    h.get_by_label("Filter code lenses").type_text("refer");
+    h.step();
+    h.step();
+    h.key_press(Key::Enter);
+    wait_until(&mut h, "the references list", |app| {
+        app.ide.locations().is_some_and(|l| l.items.len() == 1)
+    });
+}
+
+#[test]
+fn the_references_window_groups_by_file_and_opens_from_the_keyboard() {
+    let f = fixture();
+    fs::write(
+        f.root.join("src/main.rs"),
+        "fn helper() {}\nfn main() {\n    helper();\n    helper();\n}\n",
+    )
+    .unwrap();
+    let mut h = launch_with_server(&f);
+    open_from_explorer(&mut h, &f, "src/main.rs");
+    // Asked before the server runs, the request has no one to answer it
+    // (the likely cause of its timeout on the Windows runner).
+    wait_until(&mut h, "the language server", |app| {
+        matches!(
+            app.ide.language_status(app.active().unwrap()).semantic,
+            ide_core::SemanticStatus::Service {
+                state: ide_core::languages::lsp::ServiceState::Running,
+                ..
+            }
+        )
+    });
+    let id = h.state().active().unwrap();
+    h.state_mut()
+        .ide
+        .set_selection(id, ide_core::text::Selection::caret(31));
+    h.step();
+    let ctx = h.ctx.clone();
+    h.state_mut()
+        .run_command(ide_core::commands::ids::FIND_REFERENCES, &ctx);
+    wait_until(&mut h, "the references of `helper`", |app| {
+        app.ide.locations().is_some_and(|l| l.items.len() >= 2)
+    });
+    h.state_mut().show_view("locations");
+    for _ in 0..4 {
+        h.step();
+    }
+    let line_of = |h: &Harness<'static, AxiomApp>| {
+        let doc = h.state().ide.document(id).unwrap();
+        doc.text.char_to_line(doc.selection.head)
+    };
+    let n = h.state().ide.locations().unwrap().items.len();
+    let file = format!("src/main.rs {n} references");
+    h.get_by_role_and_label(egui::accesskit::Role::TreeItem, &file);
+    h.get_by_label(&format!("{n} references in 1 file"));
+    assert!(h.query_by_label_contains("Line 3: helper();").is_some());
+    assert_eq!(line_of(&h), 2);
+    // Left folds the file, Right opens it again.
+    h.get_by_role_and_label(egui::accesskit::Role::TreeItem, &file)
+        .click();
+    h.step();
+    h.get_by_role_and_label(egui::accesskit::Role::TreeItem, &file)
+        .focus();
+    h.step();
+    h.key_press(Key::ArrowLeft);
+    h.step();
+    h.step();
+    assert!(
+        h.query_by_label_contains("Line 3:").is_none(),
+        "the folded file hides its references"
+    );
+    h.key_press(Key::ArrowRight);
+    h.step();
+    h.step();
+    // Down to the reference on line 3, Enter goes there.
+    h.key_press(Key::ArrowDown);
+    h.step();
+    h.step();
+    h.key_press(Key::Enter);
+    h.step();
+    h.step();
+    let first = h.state().ide.locations().unwrap().items[0].position.line as usize;
+    assert_ne!(first, 2, "the first reference is elsewhere");
+    let line = move |app: &AxiomApp| {
+        let doc = app.ide.document(id).unwrap();
+        doc.text.char_to_line(doc.selection.head)
+    };
+    wait_until(&mut h, "the caret at the first reference", |app| {
+        line(app) == first
+    });
+}
+
+#[test]
+fn structure_lists_the_outline_follows_the_caret_and_moves_it() {
+    let f = fixture();
+    fs::write(
+        f.root.join("src/main.rs"),
+        "fn helper() {}\nfn main() {\n    helper();\n}\n",
+    )
+    .unwrap();
+    let mut h = launch_with_server(&f);
+    open_from_explorer(&mut h, &f, "src/main.rs");
+    h.state_mut().show_view("outline");
+    wait_until(&mut h, "the outline of main.rs", |app| {
+        let id = app.active().unwrap();
+        app.views[&id]
+            .semantic()
+            .outline(&app.ide, id)
+            .is_some_and(|o| o.symbols.len() == 2)
+    });
+    h.step();
+    h.get_by_role_and_label(egui::accesskit::Role::TreeItem, "function helper");
+    h.get_by_role_and_label(egui::accesskit::Role::TreeItem, "function main");
+    // A click moves the caret to the symbol's name, leaving the keyboard
+    // on the tree; Down then Enter moves it to the next symbol.
+    h.get_by_role_and_label(egui::accesskit::Role::TreeItem, "function helper")
+        .click();
+    h.step();
+    let id = h.state().active().unwrap();
+    assert_eq!(h.state().ide.document(id).unwrap().selection.head, 9);
+    assert!(
+        !h.state().structure.follow,
+        "a click stops following the caret"
+    );
+    h.step();
+    h.key_press(Key::ArrowDown);
+    h.step();
+    h.key_press(Key::Enter);
+    h.step();
+    let sel = h.state().ide.document(id).unwrap().selection;
+    assert_eq!((sel.anchor, sel.head), (18, 22), "`main` is selected");
+}
+
+#[test]
+fn breadcrumbs_end_with_the_symbols_at_the_caret() {
+    let f = fixture();
+    fs::write(
+        f.root.join("src/main.rs"),
+        "fn helper() {}\nfn main() {\n    helper();\n}\n",
+    )
+    .unwrap();
+    let mut h = launch_with_server(&f);
+    open_from_explorer(&mut h, &f, "src/main.rs");
+    let id = h.state().active().unwrap();
+    // The caret inside `main`'s body.
+    h.state_mut()
+        .ide
+        .set_selection(id, ide_core::text::Selection::caret(30));
+    wait_until(&mut h, "the outline of main.rs", |app| {
+        let id = app.active().unwrap();
+        app.views[&id]
+            .semantic()
+            .outline(&app.ide, id)
+            .is_some_and(|o| o.symbols.len() == 2)
+    });
+    h.step();
+    assert!(
+        h.query_by_label("function helper").is_none(),
+        "only the symbols around the caret"
+    );
+    h.get_by_label("function main").click();
+    h.step();
+    let sel = h.state().ide.document(id).unwrap().selection;
+    assert_eq!((sel.anchor, sel.head), (18, 22), "`main` is selected");
+}
+
+#[test]
+fn the_editor_context_menu_runs_language_and_clipboard_commands() {
+    let f = fixture();
+    fs::write(
+        f.root.join("src/main.rs"),
+        "fn helper() {}\nfn main() {\n    helper();\n}\n",
+    )
+    .unwrap();
+    let mut h = launch_with_server(&f);
+    open_from_explorer(&mut h, &f, "src/main.rs");
+    let id = h.state().active().unwrap();
+    h.get_by_label("Editor: main.rs").click();
+    h.step();
+    // The keyboard opens it at the caret, which stays (in `helper`'s call).
+    h.state_mut()
+        .ide
+        .set_selection(id, ide_core::text::Selection::caret(31));
+    h.step();
+    h.key_press_modifiers(Modifiers::SHIFT, Key::F10);
+    h.step();
+    h.step();
+    // Titles, shortcuts and order from the registry and the key map.
+    let key = |text: &str| {
+        ide_workbench::keys::label(
+            &ide_core::keybindings::KeyChord::parse(text).unwrap(),
+            ide_workbench::keys::Platform::current(),
+        )
+    };
+    h.get_by_label(&format!("Go to Definition {}", key("F12")));
+    h.get_by_label(&format!("Rename Symbol… {}", key("F2")));
+    h.get_by_label(&format!("Find References {}", key("Shift+F12")))
+        .click();
+    h.step();
+    assert_eq!(h.state().ide.document(id).unwrap().selection.head, 31);
+    wait_until(&mut h, "the references of `helper`", |app| {
+        app.ide.locations().is_some_and(|l| !l.items.is_empty())
+    });
+    // A secondary click inside the selection keeps it: Cut takes it all.
+    h.get_by_label("Editor: main.rs").click();
+    h.step();
+    let ctx = h.ctx.clone();
+    h.state_mut()
+        .run_command(ide_core::commands::ids::SELECT_ALL, &ctx);
+    h.step();
+    h.get_by_label("Editor: main.rs").click_secondary();
+    h.step();
+    h.step();
+    h.get_by_label("Cut").click();
+    h.step();
+    h.step();
+    assert_eq!(h.state().ide.document(id).unwrap().text.len_chars(), 0);
+}
+
+/// Format Embedded Code (ADR 0096) comes from the core's registry into
+/// the editor's context menu and formats the region at the caret through
+/// the core, as one undo step.
+#[test]
+fn format_embedded_code_runs_from_the_editor_context_menu() {
+    let f = fixture();
+    let source = "fn f() {\n    // language=sql\n    let q = \"select a,b from t where x=1\";\n}\n";
+    fs::write(f.root.join("src/main.rs"), source).unwrap();
+    let mut h = launch(&f);
+    open_from_explorer(&mut h, &f, "src/main.rs");
+    let id = h.state().active().unwrap();
+    wait_until(&mut h, "the embedded SQL region", |app| {
+        app.ide
+            .embedded_status(id)
+            .and_then(|s| s.regions)
+            .is_some_and(|r| !r.regions.is_empty())
+    });
+    h.get_by_label("Editor: main.rs").click();
+    h.step();
+    let at = source.find("select a").unwrap() + 3;
+    h.state_mut()
+        .ide
+        .set_selection(id, ide_core::text::Selection::caret(at));
+    h.step();
+    h.key_press_modifiers(Modifiers::SHIFT, Key::F10);
+    h.step();
+    h.step();
+    h.get_by_label("Format Embedded Code").click();
+    h.step();
+    wait_until(&mut h, "the region formatted", |app| {
+        app.ide.embedded_format_report(id).is_some()
+    });
+    let report = h.state().ide.embedded_format_report(id).cloned().unwrap();
+    assert_eq!(
+        report.kind,
+        ide_core::analysis::FormatReportKind::Complete,
+        "{report:?}"
+    );
+    assert_ne!(h.state().ide.document(id).unwrap().text.text(), source);
+    h.state_mut().ide.undo(id);
+    assert_eq!(h.state().ide.document(id).unwrap().text.text(), source);
+}
+
+#[test]
+fn a_remote_schema_downloads_only_after_the_person_agrees() {
+    let f = fixture();
+    // A host that never resolves: the download starts and fails quietly
+    // in the background; nothing leaves the machine.
+    fs::write(
+        f.root.join("remote.json"),
+        "{\"$schema\": \"https://schemas.invalid/app.json\"}\n",
+    )
+    .unwrap();
+    let mut h = launch(&f);
+    open_from_explorer(&mut h, &f, "remote.json");
+    wait_until(&mut h, "the schema status", |app| {
+        let id = app.active().unwrap();
+        app.ide
+            .schema_status(id)
+            .is_some_and(|s| s.downloadable.is_some())
+    });
+    // The status bar entry offers it; Cancel (the default) does nothing.
+    h.step();
+    h.get_by_label("Schema: download").click();
+    h.step();
+    h.step();
+    assert!(matches!(
+        h.state().dialog,
+        Some(Dialog::ConfirmSchemaDownload { .. })
+    ));
+    h.key_press(Key::Enter);
+    h.step();
+    h.step();
+    assert!(h.state().dialog.is_none(), "Enter chose Cancel");
+    let id = h.state().active().unwrap();
+    assert!(!h.state().ide.schema_status(id).unwrap().downloading);
+    // Download, from the palette's command.
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command("schema.download", &ctx);
+    h.step();
+    h.step();
+    h.get_by_label("Download").click();
+    h.step();
+    wait_for_label_containing(
+        &mut h,
+        "Downloading schema https://schemas.invalid/app.json",
+    );
+}
+
+#[test]
+fn go_to_definition_follows_a_markdown_link() {
+    let f = fixture();
+    fs::write(
+        f.root.join("README.md"),
+        "# Notes\n\nSee [the code](src/main.rs).\n",
+    )
+    .unwrap();
+    let mut h = launch(&f);
+    open_from_explorer(&mut h, &f, "README.md");
+    let id = h.state().active().unwrap();
+    let at = active_text(h.state()).find("the code").unwrap();
+    h.state_mut()
+        .ide
+        .set_selection(id, ide_core::text::Selection::caret(at));
+    h.step();
+    let ctx = h.ctx.clone();
+    h.state_mut()
+        .run_command(ide_core::commands::ids::GOTO_DEFINITION, &ctx);
+    wait_until(&mut h, "src/main.rs to open", |app| {
+        active_path(app).is_some_and(|p| p.ends_with(native("src/main.rs")))
+    });
 }
 
 #[test]
@@ -385,7 +1028,7 @@ fn semantic_features_through_the_real_ui() {
     open_from_explorer(&mut h, &f, "src/main.rs");
     wait_until(&mut h, "the language server", |app| {
         matches!(
-            app.ide.language_status(app.active.unwrap()).semantic,
+            app.ide.language_status(app.active().unwrap()).semantic,
             ide_core::SemanticStatus::Service {
                 state: ide_core::languages::lsp::ServiceState::Running,
                 ..
@@ -472,7 +1115,7 @@ fn semantic_features_through_the_real_ui() {
     });
     h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::M);
     frames(&mut h, 2);
-    h.get_by_label_contains(&format!("{} (1)", native("src/main.rs")));
+    h.get_by_role_and_label(egui::accesskit::Role::TreeItem, "src/main.rs 1 problem");
     h.get_by_label_contains("fake error").click();
     frames(&mut h, 2);
     assert_eq!(caret(h.state()), (3, 12));
@@ -493,7 +1136,7 @@ fn semantic_features_through_the_real_ui() {
     assert!(
         h.state()
             .ide
-            .document(h.state().active.unwrap())
+            .document(h.state().active().unwrap())
             .unwrap()
             .is_dirty()
     );
@@ -538,8 +1181,10 @@ fn the_tasks_panel_shows_provider_tasks_and_their_toolchain() {
     h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::U);
     frames(&mut h, 2);
     // `cargo` runs these tests, so it is on PATH; nothing is run to find it.
-    h.get_by_label_contains("Toolchain: cargo");
-    h.get_by_label("Start");
+    // The projects may be found again once version control (the toolbar's
+    // branch selector) has found Git: the line follows.
+    wait_for_label_containing(&mut h, "Toolchain: cargo");
+    h.get_by_label("Run Task");
 }
 
 #[test]
@@ -585,6 +1230,10 @@ fn a_python_interpreter_is_chosen_from_the_tasks_panel() {
     h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::U);
     frames(&mut h, 2);
     h.get_by_label_contains("A .venv environment is in the project");
+    // The line settles once the projects are found again after
+    // version control found Git (the toolbar's branch selector).
+    wait_for_label_containing(&mut h, "Toolchain");
+    wait_for_label_containing(&mut h, "Use:");
     h.get_by_label("Use:").click();
     frames(&mut h, 2);
     h.get_by_label(".venv (Python 3.13.1)").click();
@@ -628,7 +1277,7 @@ fn debugging_through_the_debug_panel_and_gutter() {
     let mut h = launch(&f);
     h.state_mut().ide.set_workspace_trust(true).unwrap();
     h.state_mut().open_path(&program);
-    wait_until(&mut h, "the file", |app| app.active.is_some());
+    wait_until(&mut h, "the file", |app| app.active().is_some());
     // F9 sets a breakpoint on the caret's line (line 1).
     h.key_press(Key::F9);
     frames(&mut h, 2);
@@ -672,7 +1321,7 @@ fn debugging_through_the_debug_panel_and_gutter() {
                 .is_some_and(|s| !s.scopes().is_empty())
     });
     frames(&mut h, 2);
-    h.get_by_label_contains("notes: paused (breakpoint)");
+    h.get_by_label_contains("notes: Paused (breakpoint)");
     h.get_by_label_contains("main  notes.md:2");
     // Variables are fetched when a scope is opened.
     h.get_by_label("Locals").click();
@@ -687,10 +1336,12 @@ fn debugging_through_the_debug_panel_and_gutter() {
     frames(&mut h, 2);
     h.get_by_label_contains("line = 2: int");
     // A watch is evaluated only when asked.
+    h.get_by_label("Watches").click();
+    frames(&mut h, 2);
     h.get_by_label("Watch expression").click();
     frames(&mut h, 1);
     h.event(egui::Event::Text("line".into()));
-    h.get_by_label("Add").click();
+    h.get_by_label("Add Watch").click();
     frames(&mut h, 2);
     h.get_by_label_contains("line = not evaluated");
     h.get_by_label("Evaluate").click();
@@ -704,15 +1355,340 @@ fn debugging_through_the_debug_panel_and_gutter() {
     wait_until(&mut h, "the step", |app| {
         app.ide.debug_position().is_some_and(|(_, line)| line == 3)
     });
-    h.get_by_label("Continue").click();
+    h.get_by_label("Continue (F5)").click();
     wait_until(&mut h, "the end", |app| {
         app.ide
             .debug_session()
             .is_some_and(|s| *s.state() == SessionState::Ended)
     });
     frames(&mut h, 2);
-    h.get_by_label_contains("exit code 0");
-    h.get_by_label("Start Debugging");
+    h.get_by_label_contains("Ended (exit code 0)");
+    h.get_by_label("Start Debugging (F5)");
+}
+
+/// Start the fake adapter on `program` (it pauses at the first
+/// breakpoint) and wait for the stop with its scopes.
+fn debug_with_fake(h: &mut Harness<'static, AxiomApp>, f: &Fixture, program: &Path, line: u32) {
+    debug_with_fake_args(h, f, program, line, &[]);
+}
+
+fn debug_with_fake_args(
+    h: &mut Harness<'static, AxiomApp>,
+    f: &Fixture,
+    program: &Path,
+    line: u32,
+    args: &[&str],
+) {
+    use ide_core::languages::provider::{DebugRequest, Invocation, LaunchPlan};
+    let plan = LaunchPlan {
+        adapter: Invocation {
+            program: fake_adapter(),
+            args: args.iter().map(|a| (*a).to_owned()).collect(),
+            cwd: f.root.clone(),
+            env: Default::default(),
+        },
+        adapter_id: "fake".into(),
+        request: DebugRequest::Launch {
+            program: program.to_path_buf(),
+            args: Vec::new(),
+        },
+        arguments: serde_json::json!({ "program": program }),
+        cwd: f.root.clone(),
+        locals_without_side_effects: false,
+        transport: ide_core::languages::provider::AdapterTransport::Stdio,
+    };
+    h.state_mut().ide.start_debugging(plan, "notes").unwrap();
+    h.state_mut().show_view("debug");
+    wait_until(h, "the stop", |app| {
+        app.ide.debug_position().is_some_and(|(_, l)| l == line)
+            && app
+                .ide
+                .debug_session()
+                .is_some_and(|s| !s.scopes().is_empty())
+    });
+    frames(h, 2);
+}
+
+/// NF-017: the Debugger works from the keyboard and the accessibility
+/// tree; breakpoints switched off in the dock change the gutter; the
+/// console evaluates what was typed; collapsing the dock keeps the
+/// session, and a hidden Debugger builds nothing.
+#[test]
+fn the_debugger_dock_from_the_keyboard_and_the_session_outlives_it() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::by;
+    use ide_workbench::model::debug;
+    let f = fixture();
+    let program = f.root.join("notes.md");
+    fs::write(&program, "a = 1\nb = 2\nc = 3\nd = 4\n").unwrap();
+    let mut h = launch(&f);
+    h.state_mut().ide.set_workspace_trust(true).unwrap();
+    h.state_mut().open_path(&program);
+    wait_until(&mut h, "the file", |app| app.active().is_some());
+    h.state_mut().ide.toggle_breakpoint(&program, 2).unwrap();
+    h.state_mut().ide.toggle_breakpoint(&program, 4).unwrap();
+    debug_with_fake(&mut h, &f, &program, 2);
+
+    // The controls are named buttons with their keys; the tree has items.
+    for name in [
+        "Continue (F5)",
+        "Step Over (F10)",
+        "Step Into (F11)",
+        "Step Out (Shift+F11)",
+        "Stop Debugging (Shift+F5)",
+    ] {
+        h.get(by().label(name).role(Role::Button));
+    }
+    let locals = h.get(by().label("Locals").role(Role::TreeItem));
+    locals.click();
+    wait_until(&mut h, "locals", |app| {
+        app.ide.debug_session().is_some_and(|s| {
+            matches!(
+                s.children(100),
+                Some(ide_core::debug::Children::Loaded { .. })
+            )
+        })
+    });
+    frames(&mut h, 2);
+    h.get(by().label("line = 2: int").role(Role::TreeItem));
+    // Left on the open scope closes it, from the keyboard.
+    h.key_press(Key::ArrowLeft);
+    frames(&mut h, 2);
+    assert!(h.query_by_label("line = 2: int").is_none());
+
+    // Switch the line 4 breakpoint off in the dock: the gutter follows.
+    h.get_by_label("Breakpoints (2)").click();
+    frames(&mut h, 2);
+    h.get_by_label("Breakpoint notes.md:4 on").click();
+    frames(&mut h, 2);
+    let marks = debug::marks(&h.state().ide, &program);
+    assert!(!marks.breakpoints[&4].enabled && marks.breakpoints[&2].enabled);
+    assert_eq!(marks.paused, Some(2));
+
+    // The console evaluates what was typed.
+    h.get_by_label("Console").click();
+    frames(&mut h, 2);
+    h.get_by_label("Evaluate in the debug console").click();
+    frames(&mut h, 1);
+    h.event(egui::Event::Text("line".into()));
+    h.key_press(Key::Enter);
+    wait_until(&mut h, "the answer", |app| {
+        app.ide
+            .debug_session()
+            .is_some_and(|s| s.console().any(|l| l.category == "result"))
+    });
+    frames(&mut h, 3);
+    assert!(text_run_contains(&h, "> line"));
+
+    // Collapsing the dock never ends the session; hidden, nothing builds.
+    h.state_mut().hide_view("debug");
+    frames(&mut h, 2);
+    let builds = h.state().debug.model.builds;
+    frames(&mut h, 5);
+    assert_eq!(
+        h.state().debug.model.builds,
+        builds,
+        "a hidden view builds nothing"
+    );
+    assert!(debug::live(&h.state().ide));
+    // F5 continues; the disabled breakpoint does not stop it.
+    h.key_press(Key::F5);
+    wait_until(&mut h, "the end", |app| !debug::live(&app.ide));
+}
+
+/// Phase 3 019 in the native Debugger: exception filters and a function
+/// breakpoint in Breakpoints, a data breakpoint and memory from a
+/// variable's menu, the disassembly at the paused instruction with
+/// instruction steps, and a served source in Loaded Sources.
+#[test]
+fn the_debuggers_019_additions_from_the_dock() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::by;
+    let f = fixture();
+    let program = f.root.join("notes.md");
+    fs::write(&program, "a = 1\nb = 2\nc = 3\nobj = 4\nd = 5\n").unwrap();
+    let mut h = launch(&f);
+    h.state_mut().ide.set_workspace_trust(true).unwrap();
+    h.state_mut().open_path(&program);
+    wait_until(&mut h, "the file", |app| app.active().is_some());
+    h.state_mut().ide.toggle_breakpoint(&program, 2).unwrap();
+    debug_with_fake_args(&mut h, &f, &program, 2, &["--native", "--threads"]);
+
+    // Breakpoints: exception filters of this debugger, a function.
+    h.get_by_label("Breakpoints (1)").click();
+    frames(&mut h, 2);
+    h.get_by_label("Break on Raised").click();
+    frames(&mut h, 2);
+    let id = h.state().ide.debug_label().unwrap().0;
+    assert!(
+        h.state()
+            .ide
+            .debug_exception_filters(id)
+            .iter()
+            .all(|(_, _, on)| *on)
+    );
+    h.get_by_label("Function to break in").click();
+    frames(&mut h, 1);
+    h.event(egui::Event::Text("work".into()));
+    h.get_by_label("Add Function Breakpoint").click();
+    frames(&mut h, 2);
+    h.get(
+        by().label_contains("Function breakpoint function work")
+            .role(Role::Label),
+    );
+    assert_eq!(h.state().ide.function_breakpoints()[0].name, "work");
+
+    // A variable's menu: a data breakpoint, then its memory.
+    h.get_by_label("Variables").click();
+    frames(&mut h, 2);
+    h.get(by().label("Locals").role(Role::TreeItem)).click();
+    wait_until(&mut h, "locals", |app| {
+        app.ide.debug_session().is_some_and(|s| {
+            matches!(
+                s.children(100),
+                Some(ide_core::debug::Children::Loaded { .. })
+            )
+        })
+    });
+    frames(&mut h, 2);
+    h.get(by().label("obj = Obj").role(Role::TreeItem))
+        .click_secondary();
+    frames(&mut h, 4);
+    h.get_by_label("Break When Value Changes").click();
+    wait_until(&mut h, "the data breakpoint", |app| {
+        app.ide
+            .debug_data_breakpoints()
+            .first()
+            .is_some_and(|d| d.verified)
+    });
+    frames(&mut h, 2);
+    h.get(by().label("obj = Obj").role(Role::TreeItem))
+        .click_secondary();
+    frames(&mut h, 4);
+    h.get_by_label("View Memory").click();
+    wait_until(&mut h, "memory", |app| {
+        app.ide
+            .debug_session()
+            .and_then(|s| s.memory())
+            .is_some_and(|m| matches!(m.state, ide_core::debug::MemoryState::Loaded { .. }))
+    });
+    frames(&mut h, 3);
+    assert_eq!(
+        h.state().debug.model.tab,
+        ide_workbench::model::debug::Tab::Memory
+    );
+    h.get_by_label_contains("0x0000000000002000  00 01 02");
+
+    // Disassembly at the paused instruction, fetched when shown.
+    h.get_by_label("Disassembly").click();
+    wait_until(&mut h, "the disassembly", |app| {
+        app.ide
+            .debug_session()
+            .and_then(|s| s.disassembly())
+            .is_some_and(|d| matches!(d.state, ide_core::debug::DisassemblyState::Loaded(_)))
+    });
+    frames(&mut h, 3);
+    h.get_by_label_contains("Paused at 0x1000");
+    h.get_by_label("Step Instruction").click();
+    wait_until(&mut h, "the instruction step", |app| {
+        app.ide.debug_position().is_some_and(|(_, l)| l == 3)
+            && app
+                .ide
+                .debug_session()
+                .is_some_and(|s| !s.scopes().is_empty())
+    });
+
+    // Loaded sources, asked for when shown; a served one opens read-only.
+    h.get_by_label("Loaded Sources").click();
+    wait_until(&mut h, "loaded sources", |app| {
+        app.ide
+            .debug_session()
+            .is_some_and(|s| s.loaded_sources().len() == 2)
+    });
+    frames(&mut h, 2);
+    h.get_by_label_contains("gen.js").click();
+    wait_until(&mut h, "the served source", |app| {
+        app.ide.debug_session().is_some_and(|s| {
+            matches!(
+                s.source_text(7),
+                Some(ide_core::debug::SourceText::Loaded { .. })
+            )
+        })
+    });
+    frames(&mut h, 3);
+    h.get_by_label("// generated");
+    h.get_by_label("Stop Debugging (Shift+F5)").click();
+    wait_until(&mut h, "the end", |app| {
+        !ide_workbench::model::debug::live(&app.ide)
+    });
+}
+
+/// NF-017: the editor's debugger marks (paused line, three breakpoint
+/// kinds, one off), with the Debugger's console in use, in both themes.
+#[test]
+fn the_debugger_scene_in_both_themes() {
+    use ide_core::debug::BreakpointOptions;
+    for theme in ["dark", "light"] {
+        let f = fixture();
+        fs::create_dir_all(&f.config).unwrap();
+        fs::write(
+            f.config.join("settings.toml"),
+            format!("theme = \"builtin.{theme}\"\n"),
+        )
+        .unwrap();
+        let program = f.root.join("notes.md");
+        fs::write(&program, "a = 1\nb = 2\nc = 3\nd = 4\ne = 5\n").unwrap();
+        let mut h = launch(&f);
+        h.state_mut().ide.set_workspace_trust(true).unwrap();
+        h.state_mut().open_path(&program);
+        wait_until(&mut h, "the file", |app| app.active().is_some());
+        let ide = &mut h.state_mut().ide;
+        ide.toggle_breakpoint(&program, 2).unwrap();
+        let cond = BreakpointOptions {
+            condition: Some("line == 9".into()),
+            ..BreakpointOptions::default()
+        };
+        ide.set_breakpoint(&program, 3, cond, true).unwrap();
+        let log = BreakpointOptions {
+            log_message: Some("at {line}".into()),
+            ..BreakpointOptions::default()
+        };
+        ide.set_breakpoint(&program, 4, log, true).unwrap();
+        ide.set_breakpoint(&program, 5, BreakpointOptions::default(), false)
+            .unwrap();
+        debug_with_fake(&mut h, &f, &program, 2);
+        h.get_by_label("Console").click();
+        frames(&mut h, 2);
+        h.get_by_label("Evaluate in the debug console").click();
+        frames(&mut h, 1);
+        h.event(egui::Event::Text("line".into()));
+        h.key_press(Key::Enter);
+        wait_until(&mut h, "the answer", |app| {
+            app.ide
+                .debug_session()
+                .is_some_and(|s| s.console().any(|l| l.category == "result"))
+        });
+        frames(&mut h, 3);
+        let scene = kit::editor_scene(&h);
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("snapshots")
+            .join(format!("debugger-{theme}.scene"));
+        if std::env::var_os("UPDATE_SNAPSHOTS").is_some() {
+            fs::write(&path, &scene).unwrap();
+        } else {
+            let expected = fs::read_to_string(&path).unwrap_or_else(|e| {
+                panic!("{}: {e}; write it with UPDATE_SNAPSHOTS=1", path.display())
+            });
+            if let Err(diff) = kit::compare_scenes(&expected, &scene) {
+                panic!(
+                    "the {theme} debugger differs from {}:\n{diff}",
+                    path.display()
+                );
+            }
+        }
+        h.state_mut().ide.debug_stop();
+        frames(&mut h, 2);
+    }
 }
 
 #[test]
@@ -729,7 +1705,7 @@ fn a_prediction_is_shown_while_paused_and_hidden_on_resume() {
     let mut h = launch(&f);
     h.state_mut().ide.set_workspace_trust(true).unwrap();
     h.state_mut().open_path(&program);
-    wait_until(&mut h, "the file", |app| app.active.is_some());
+    wait_until(&mut h, "the file", |app| app.active().is_some());
     h.state_mut().ide.toggle_breakpoint(&program, 2).unwrap();
     // The fake adapter reports one local, `line`, as debugpy would.
     let plan = LaunchPlan {
@@ -781,8 +1757,312 @@ fn a_prediction_is_shown_while_paused_and_hidden_on_resume() {
     );
     frames(&mut h, 2);
     h.get_by_label_contains("prediction stops at line 3");
-    h.get_by_label("Stop").click();
+    h.get_by_label("Stop Debugging (Shift+F5)").click();
     frames(&mut h, 2);
+}
+
+/// The Extensions tool window (EM-005): Manage Extensions shows it; the
+/// query field, chips and keyboard drive the list; the settings cog
+/// replaces the frame (breadcrumb `Extensions > Name > Settings`) without
+/// widening the tool window; settings are written and reset through the
+/// core, reset all asks first; the breadcrumb returns to the list as it
+/// was; permissions are granted only through the native prompt. Every
+/// control is named, also in a narrow tool window.
+#[test]
+fn the_extensions_view_filters_configures_and_grants_natively() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::{NodeT, by};
+    use ide_core::commands::ids;
+    use ide_core::extensions::settings::SettingData;
+    let f = fixture();
+    let blame = f.config.join("extensions/blame");
+    fs::create_dir_all(&blame).unwrap();
+    fs::write(
+        blame.join("extension.toml"),
+        r#"manifest_version = 5
+id = "acme.blame"
+name = "Blame Lens"
+version = "1.2.0"
+publisher = "Acme"
+categories = ["version-control"]
+permissions = [{ name = "vcs.read", reason = "Shows who changed each line" }]
+
+[host]
+api = "^0.1"
+"#,
+    )
+    .unwrap();
+    let mut h = launch(&f);
+    frames(&mut h, 2);
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(ids::MANAGE_EXTENSIONS, &ctx);
+    frames(&mut h, 3);
+    let width = h.state().shell.layout().sidebar_width;
+    let panel_right = |h: &Harness<'static, AxiomApp>| {
+        h.get(by().label("Search extensions").role(Role::SearchInput))
+            .rect()
+            .right()
+    };
+    let list_right = panel_right(&h);
+    h.get(by().label("Search extensions").role(Role::SearchInput))
+        .click();
+    frames(&mut h, 1);
+    h.event(egui::Event::Text("rainbow".into()));
+    frames(&mut h, 3);
+    assert_eq!(h.state().extensions.list.query, "rainbow");
+    assert!(h.query_by_label_contains("C and C++").is_none());
+    let brackets = "Rainbow Brackets 0.1.0, Bundled, Disabled";
+    let indents = "Rainbow Indents 0.1.0, Bundled, Disabled";
+    h.get(by().label(brackets).role(Role::TreeItem));
+
+    // A chip writes the query; clearing filters keeps the words.
+    h.get_by_label_contains("Filter: Editor,").click();
+    frames(&mut h, 2);
+    assert_eq!(h.state().extensions.list.query, "@category:editor rainbow");
+    h.get_by_label("Clear filters").click();
+    frames(&mut h, 2);
+    assert_eq!(h.state().extensions.list.query, "rainbow");
+
+    // The keyboard moves the selection and keeps focus on it.
+    h.get(by().label(indents).role(Role::TreeItem)).click();
+    frames(&mut h, 2);
+    h.key_press(Key::ArrowUp);
+    frames(&mut h, 3);
+    assert_eq!(
+        h.state().extensions.list.selected.as_deref(),
+        Some("sorite.rainbow-brackets")
+    );
+    assert!(
+        h.get(by().label(brackets).role(Role::TreeItem))
+            .is_focused()
+    );
+    {
+        use egui_kittest::kittest::NodeT;
+        kit::assert_every_control_named(h.root().accesskit_node());
+    }
+
+    // The cog replaces the frame with the extension's settings.
+    h.get_by_label("Settings of Rainbow Brackets").click();
+    frames(&mut h, 3);
+    h.get(by().label("Back to Extensions").role(Role::Link));
+    h.get(by().label("Back to Rainbow Brackets").role(Role::Link));
+    h.get_by_label("Preview of the sample with these settings");
+    h.get_by_label("Parentheses ( ) is set in: Default");
+    frames(&mut h, 3);
+    assert_eq!(
+        h.state().shell.layout().sidebar_width,
+        width,
+        "the tool window keeps its width"
+    );
+    // Search narrows the page.
+    h.get(by().label("Search settings").role(Role::SearchInput))
+        .click();
+    frames(&mut h, 1);
+    h.event(egui::Event::Text("parenth".into()));
+    frames(&mut h, 3);
+    h.get_by_label("1 of 5 settings match.");
+    h.get(by().label("Parentheses ( )").role(Role::CheckBox))
+        .click();
+    frames(&mut h, 3);
+    let round = |app: &AxiomApp| {
+        app.ide
+            .extension_setting("sorite.rainbow-brackets", "round", None)
+            .unwrap()
+            .value
+    };
+    assert_eq!(round(h.state()), SettingData::Bool(false));
+    h.get_by_label("Parentheses ( ) is set in: User");
+    h.get_by_label("Reset Parentheses ( )").scroll_to_me();
+    frames(&mut h, 20);
+    h.get_by_label("Reset Parentheses ( )").click();
+    frames(&mut h, 3);
+    assert_eq!(round(h.state()), SettingData::Bool(true));
+    h.get(by().label("Search settings").role(Role::SearchInput))
+        .click();
+    frames(&mut h, 1);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.key_press(Key::Backspace);
+    frames(&mut h, 3);
+    // Colour sequences reorder from the keyboard-reachable buttons.
+    h.get_by_label("Move Nesting colours colour 1 down")
+        .scroll_to_me();
+    frames(&mut h, 20);
+    h.get_by_label("Move Nesting colours colour 1 down").click();
+    frames(&mut h, 3);
+    h.get_by_label_contains("Nesting colours colour 1: #da70d6");
+    {
+        use egui_kittest::kittest::NodeT;
+        kit::assert_every_control_named(h.root().accesskit_node());
+    }
+    // Reset all asks first.
+    h.get_by_label("Reset all settings of Rainbow Brackets")
+        .scroll_to_me();
+    frames(&mut h, 20);
+    h.get_by_label("Reset all settings of Rainbow Brackets")
+        .click();
+    frames(&mut h, 4);
+    h.get_by_label("Reset every setting of Rainbow Brackets?");
+    h.get_by_label("Reset All").click();
+    frames(&mut h, 3);
+    h.get_by_label_contains("Nesting colours colour 1: #ffd700");
+
+    // The breadcrumb returns to the list as it was.
+    h.get_by_label("Back to Extensions").click();
+    frames(&mut h, 3);
+    assert_eq!(h.state().extensions.list.query, "rainbow");
+    assert_eq!(panel_right(&h), list_right, "and its layout");
+    assert!(
+        h.get(by().label(brackets).role(Role::TreeItem))
+            .accesskit_node()
+            .is_selected()
+            == Some(true)
+    );
+
+    // Permissions: only the native prompt grants them.
+    let field = h.get(by().label("Search extensions").role(Role::SearchInput));
+    field.click();
+    frames(&mut h, 1);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.event(egui::Event::Text("blame".into()));
+    frames(&mut h, 3);
+    h.get(
+        by().label("Blame Lens 1.2.0, Third party, Awaiting permissions")
+            .role(Role::TreeItem),
+    )
+    .click();
+    frames(&mut h, 2);
+    h.get_by_label("Review Permissions…").click();
+    frames(&mut h, 4);
+    h.get_by_label("Allow Blame Lens?");
+    h.get_by_label("vcs.read");
+    h.get_by_label("Allow").click();
+    frames(&mut h, 3);
+    assert!(h.state().ide.extension_consent("acme.blame").is_none());
+    assert!(
+        h.state()
+            .ide
+            .extensions()
+            .get("acme.blame")
+            .unwrap()
+            .is_enabled()
+    );
+
+    // A narrow tool window: everything still named.
+    h.state_mut().shell.change_layout(|l| l.sidebar_width = 200);
+    frames(&mut h, 3);
+    {
+        use egui_kittest::kittest::NodeT;
+        kit::assert_every_control_named(h.root().accesskit_node());
+    }
+}
+
+/// Native run configurations (U15, after NF-018): the editor creates
+/// one through the core, the toolbar selector and status item show it,
+/// Run starts it as a core session whose output is in the Run tool
+/// window, and a configuration that cannot run says why.
+#[test]
+fn run_configurations_are_edited_selected_and_run_from_the_toolbar() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::{NodeT, by};
+    use ide_core::commands::ids;
+    let f = fixture();
+    let mut h = launch(&f);
+    h.state_mut().ide.set_workspace_trust(true).unwrap();
+    frames(&mut h, 2);
+    // Without configurations, the selector still lists tasks and offers
+    // the editor.
+    assert!(h.state().ide.run_configurations().is_empty());
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(ids::EDIT_CONFIGURATIONS, &ctx);
+    frames(&mut h, 2);
+    h.get_by_label("Run/Debug Configurations");
+    h.get_by_label_contains("No run configurations yet");
+
+    // Add a command configuration through the form.
+    h.get_by_label("Add Configuration").click();
+    frames(&mut h, 2);
+    h.get_by_label("Command").click();
+    frames(&mut h, 2);
+    let fill = |h: &mut Harness<'static, AxiomApp>, label: &str, role: Role, text: &str| {
+        h.get(by().label(label).role(role)).click();
+        frames(h, 2);
+        h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        h.event(egui::Event::Text(text.into()));
+        frames(h, 1);
+    };
+    fill(&mut h, "Name", Role::TextInput, "Say hello");
+    fill(
+        &mut h,
+        "Command",
+        Role::TextInput,
+        &fake_proc().to_string_lossy(),
+    );
+    let draft = match &h.state().dialog {
+        Some(Dialog::RunConfigurations(e)) => e.draft.clone().unwrap(),
+        _ => panic!("the editor closed"),
+    };
+    assert_eq!(draft.id, "say-hello", "the id follows the name");
+    // Arguments one per line.
+    if let Some(Dialog::RunConfigurations(e)) = &mut h.state_mut().dialog {
+        e.draft.as_mut().unwrap().args = "script\nout:hello from a configuration\nexit:0".into();
+    }
+    frames(&mut h, 2);
+    h.get_by_label("OK").click();
+    frames(&mut h, 3);
+    assert!(h.state().dialog.is_none(), "saved and closed");
+    let entry = h
+        .state()
+        .ide
+        .run_configuration("say-hello")
+        .unwrap()
+        .clone();
+    assert_eq!(entry.config.args[1], "out:hello from a configuration");
+
+    // The toolbar's selector and the status item show it.
+    let selector = h.state_mut().titled(ids::SELECT_CONFIGURATION);
+    let chip = h.get(by().label(selector.as_str()).role(Role::ComboBox));
+    assert_eq!(chip.value().as_deref(), Some("Say hello"));
+    h.get_by_label("Say hello");
+
+    // Run starts a core session; its output is in the Run tool window.
+    let run = h.state_mut().titled(ids::RUN_SELECTED);
+    h.get(by().label(run.as_str()).role(Role::Button)).click();
+    wait_until(&mut h, "the session to finish", |app| {
+        app.ide
+            .run_sessions()
+            .first()
+            .is_some_and(|s| s.is_finished())
+    });
+    frames(&mut h, 3);
+    assert!(text_run_contains(&h, "hello from a configuration"));
+
+    // A configuration that cannot run: Run is off and the status item
+    // says why.
+    let mut broken = entry.config.clone();
+    broken.id = "needs-tool".into();
+    broken.name = "Needs a tool".into();
+    broken.toolchain = Some("no-such-tool".into());
+    h.state_mut()
+        .ide
+        .save_run_configuration(broken, ide_core::runconfig::Scope::Private, None)
+        .unwrap();
+    h.state_mut()
+        .ide
+        .select_run_configuration("needs-tool")
+        .unwrap();
+    frames(&mut h, 3);
+    let chip = h.get(by().label(selector.as_str()).role(Role::ComboBox));
+    assert_eq!(chip.value().as_deref(), Some("Needs a tool"));
+    assert!(
+        h.get(by().label(run.as_str()).role(Role::Button))
+            .accesskit_node()
+            .is_disabled()
+    );
+    let status = h.state().run_cache.status.clone().unwrap();
+    assert!(
+        status.problem && status.tooltip.contains("no-such-tool"),
+        "{status:?}"
+    );
 }
 
 #[test]
@@ -796,7 +2076,7 @@ fn tasks_run_from_the_keyboard_with_separate_output_and_cancel() {
     h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::U);
     frames(&mut h, 2);
     h.get_by_label_contains("No tasks yet");
-    h.get_by_label("+ Command…").click();
+    h.get_by_label("New Command…").click();
     frames(&mut h, 2);
     use egui::accesskit::Role;
     use egui_kittest::kittest::by;
@@ -806,14 +2086,14 @@ fn tasks_run_from_the_keyboard_with_separate_output_and_cancel() {
         h.event(egui::Event::Text(text.into()));
         frames(h, 1);
     };
-    fill(&mut h, "Name:", Role::TextInput, "Say hello");
+    fill(&mut h, "Name", Role::TextInput, "Say hello");
     fill(
         &mut h,
-        "Program:",
+        "Program",
         Role::TextInput,
         &fake_proc().to_string_lossy(),
     );
-    let args = "Arguments\n(one per line):";
+    let args = "Arguments (one per line)";
     fill(&mut h, args, Role::MultilineTextInput, "script");
     for line in ["out:hello from task", "err:oops on stderr", "exit:2"] {
         h.key_press(Key::Enter);
@@ -854,18 +2134,17 @@ fn tasks_run_from_the_keyboard_with_separate_output_and_cancel() {
         run_state(app).is_some_and(|s| !s.is_active())
     });
     h.get_by_label_contains("Say hello: failed (exit code 2)");
-    h.get_by_label_contains("hello from task");
-    assert!(
-        h.query_by_label_contains("oops").is_none(),
-        "stderr is separate"
-    );
+    // The output is drawn by the editor view: its text is in text runs.
+    frames(&mut h, 2);
+    assert!(text_run_contains(&h, "hello from task"));
+    assert!(!text_run_contains(&h, "oops"), "stderr is separate");
     h.get_by_label("Errors").click();
     frames(&mut h, 2);
-    h.get_by_label_contains("oops on stderr");
-    assert!(h.query_by_label_contains("hello from task").is_none());
+    assert!(text_run_contains(&h, "oops on stderr"));
+    assert!(!text_run_contains(&h, "hello from task"));
 
     // A long-running command can be cancelled from the panel.
-    h.get_by_label("Edit…").click();
+    h.get_by_label("Edit Task…").click();
     frames(&mut h, 2);
     let mut draft = match &h.state().dialog {
         Some(Dialog::TaskEditor(d)) => (**d).clone(),
@@ -876,15 +2155,33 @@ fn tasks_run_from_the_keyboard_with_separate_output_and_cancel() {
     frames(&mut h, 1);
     h.get_by_label("Save").click();
     frames(&mut h, 2);
-    h.get_by_label("Start").click();
+    h.get_by_label("Run Task").click();
     wait_until(&mut h, "running", |app| {
         run_state(app) == Some(ide_core::tasks::RunState::Running)
     });
-    h.get_by_label("Cancel").click();
+    h.get_by_label("Stop Task").click();
     wait_until(&mut h, "cancelled", |app| {
         run_state(app) == Some(ide_core::tasks::RunState::Cancelled)
     });
     h.get_by_label_contains("Say hello: cancelled");
+
+    // Run Task Again starts the shown run's task again.
+    let before = h.state().ide.task_runs().len();
+    h.get_by_label("Run Task Again").click();
+    wait_until(&mut h, "the second run", |app| {
+        app.ide.task_runs().len() > before && run_state(app).is_some_and(|s| s.is_active())
+    });
+    h.get_by_label("Stop Task").click();
+    wait_until(&mut h, "stopped again", |app| {
+        run_state(app).is_some_and(|s| !s.is_active())
+    });
+    // A hidden Run window builds nothing.
+    h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::U);
+    frames(&mut h, 2);
+    assert!(!h.state().shell_view_shown("tasks"));
+    let builds = h.state().tasks.model.builds;
+    frames(&mut h, 5);
+    assert_eq!(h.state().tasks.model.builds, builds);
 }
 
 #[cfg(unix)]
@@ -899,11 +2196,12 @@ fn the_terminal_runs_the_shell_in_the_folder() {
     assert!(
         h.state()
             .terminal
+            .model
             .error
             .as_deref()
             .is_some_and(|e| e.contains("restricted")),
         "{:?}",
-        h.state().terminal.error
+        h.state().terminal.model.error
     );
 
     h.state_mut().ide.set_workspace_trust(true).unwrap();
@@ -915,7 +2213,17 @@ fn the_terminal_runs_the_shell_in_the_folder() {
     assert!(h.state().terminal.focused);
     // One output line holds the marker and the folder, so the check does
     // not depend on how many rows the panel shows.
-    h.event(egui::Event::Text("echo ui''-term:$(pwd -P)".into()));
+    // Typed as a keyboard sends it: a key press and its text, per key.
+    for c in "echo ui''-term:$(pwd -P)".chars() {
+        if c == ' ' {
+            h.key_down(Key::Space);
+            h.event(egui::Event::Text(" ".into()));
+            h.key_up(Key::Space);
+            h.step();
+        } else {
+            h.event(egui::Event::Text(c.to_string()));
+        }
+    }
     h.key_press(Key::Enter);
     let contents = |app: &AxiomApp| app.ide.terminal(id).unwrap().contents();
     wait_until(&mut h, "the shell output", |app| {
@@ -931,17 +2239,136 @@ fn the_terminal_runs_the_shell_in_the_folder() {
     h.key_press_modifiers(Modifiers::COMMAND, Key::P);
     frames(&mut h, 2);
     assert!(h.state().dialog.is_none());
+    assert!(h.state().shell.palette.is_none(), "no quick open");
     // Ctrl+1 returns to the editor (none open: focus just leaves).
     h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::U);
     frames(&mut h, 2);
     assert!(
-        h.state().tasks.open,
+        h.state().shell_view_shown("tasks"),
         "shortcuts with Shift still reach the app"
     );
     // Revoking trust closes it.
     h.state_mut().ide.set_workspace_trust(false).unwrap();
     frames(&mut h, 2);
     assert!(h.state().ide.terminals().is_empty());
+}
+
+/// NF-016: the terminal is drawn by the editor view with the program's
+/// colours, exposes its text to screen readers, and a Ctrl+click on a
+/// file:line link opens the file in the editor.
+#[cfg(unix)]
+#[test]
+fn the_terminal_shows_colours_and_opens_file_links() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::NodeT;
+    let f = fixture();
+    let mut h = launch(&f);
+    h.state_mut().ide.set_workspace_trust(true).unwrap();
+    h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Backtick);
+    frames(&mut h, 2);
+    let (id, _) = h.state().ide.terminals()[0].clone();
+    h.get_by_label_contains("Terminal: ").click();
+    frames(&mut h, 2);
+    h.event(egui::Event::Text(
+        r"printf '\033[31mred\033[0m src/util.rs:1\n'".into(),
+    ));
+    h.key_press(Key::Enter);
+    let row_of = |app: &AxiomApp| {
+        let snap = app.ide.terminal(id).unwrap().snapshot();
+        snap.rows
+            .iter()
+            .position(|r| r.starts_with("red src/util.rs:1"))
+            .map(|i| (i, snap.styles[i].clone()))
+    };
+    wait_until(&mut h, "the coloured output", |app| row_of(app).is_some());
+    frames(&mut h, 2);
+    let (row, styles) = row_of(h.state()).unwrap();
+    assert_eq!(styles[0].bytes, 0..3, "'red' is one styled run");
+    // The colour the view draws is the theme's red.
+    let palette = crate::style::tokens(&h.ctx).palette;
+    let ansi = ide_workbench::model::terminal::Ansi::of(&palette, [0; 4], [0; 4]);
+    assert_eq!(ansi.draw(&styles[0].style).fg, Some(palette.tones.red.0));
+    // The screen's text is in the accessibility tree as text runs.
+    let terminal = h.get_by_label_contains("Terminal: ");
+    assert_eq!(terminal.accesskit_node().role(), Role::MultilineTextInput);
+    let b = terminal.accesskit_node().bounding_box().unwrap();
+    // Ctrl+click on "util.rs" opens the file.
+    let (char_w, row_h) = h.state().editor.metrics().unwrap();
+    let ppp = h.ctx.pixels_per_point();
+    let at = egui::pos2(
+        b.x0 as f32 + (8.5 * char_w) / ppp,
+        b.y0 as f32 + ((row as f32 + 0.5) * row_h) / ppp,
+    );
+    h.event(egui::Event::PointerMoved(at));
+    h.event(egui::Event::ModifiersChanged(Modifiers::COMMAND));
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::COMMAND,
+        });
+    }
+    frames(&mut h, 2);
+    h.event(egui::Event::ModifiersChanged(Modifiers::NONE));
+    let want = f.root.join("src/util.rs");
+    wait_until(&mut h, "the linked file to open", |app| {
+        active_path(app).is_some_and(|p| p == want)
+    });
+}
+
+/// The terminal's picture in both themes as a scene summary (cells and
+/// colours, font-independent): the program's colours and attributes as
+/// the editor view draws them. After an intended change:
+/// `UPDATE_SNAPSHOTS=1 xvfb-run -a cargo test -p axiom-desktop the_terminal_scene`.
+#[cfg(unix)]
+#[test]
+fn the_terminal_scene_in_both_themes() {
+    for theme in ["dark", "light"] {
+        let f = fixture();
+        fs::create_dir_all(&f.config).unwrap();
+        fs::write(
+            f.config.join("settings.toml"),
+            format!("theme = \"builtin.{theme}\"\n"),
+        )
+        .unwrap();
+        let mut h = launch(&f);
+        h.state_mut().ide.set_workspace_trust(true).unwrap();
+        h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Backtick);
+        frames(&mut h, 2);
+        let (id, _) = h.state().ide.terminals()[0].clone();
+        h.get_by_label_contains("Terminal: ").click();
+        frames(&mut h, 2);
+        // The screen holds only the program's output: no prompt.
+        h.event(egui::Event::Text(
+            r"clear; printf '\033[31mred \033[1;32mbold\033[0m \033[4munder\033[0m \033[7minv\033[0m \033[38;5;208mx256\033[0m\n'; exec sleep 600".into(),
+        ));
+        h.key_press(Key::Enter);
+        let shown = |app: &AxiomApp| {
+            let snap = app.ide.terminal(id).unwrap().snapshot();
+            snap.rows.first().is_some_and(|r| r.starts_with("red bold"))
+                && snap.rows.iter().skip(1).all(String::is_empty)
+        };
+        wait_until(&mut h, "the coloured output alone", shown);
+        frames(&mut h, 3);
+        let scene = kit::editor_scene(&h);
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("snapshots")
+            .join(format!("terminal-{theme}.scene"));
+        if std::env::var_os("UPDATE_SNAPSHOTS").is_some() {
+            fs::write(&path, &scene).unwrap();
+            continue;
+        }
+        let expected = fs::read_to_string(&path).unwrap_or_else(|e| {
+            panic!("{}: {e}; write it with UPDATE_SNAPSHOTS=1", path.display())
+        });
+        if let Err(diff) = kit::compare_scenes(&expected, &scene) {
+            panic!(
+                "the {theme} terminal differs from {}:\n{diff}",
+                path.display()
+            );
+        }
+    }
 }
 
 // ---- AI (with a local OpenAI-compatible fake provider) -------------------------
@@ -1177,7 +2604,7 @@ fn chat_previews_exactly_streams_cancels_retries_and_links_only_real_files() {
         app.ide.workspace().is_some()
     });
     open_from_explorer(&mut h, &f, "src/main.rs");
-    let doc = h.state().active.unwrap();
+    let doc = h.state().active().unwrap();
     h.state_mut().ide.select_all(doc);
     command(&mut h, ids::AI_CHAT);
     frames(&mut h, 2);
@@ -1247,7 +2674,12 @@ fn chat_previews_exactly_streams_cancels_retries_and_links_only_real_files() {
     wait_until(&mut h, "the answer", |app| chat_status(app) == "Done");
     assert!(last_answer(h.state()).contains("fn old() {}"));
 
-    h.get_by_label("Copy code block 1");
+    // The answer is a document laid out by the editor view, code and all.
+    let conversation = h.state().ai.view().unwrap().conversation.text().to_owned();
+    assert!(
+        conversation.contains("```rust\nfn old() {}\n```"),
+        "{conversation}"
+    );
     // Only the real workspace file is a link; it opens at the line.
     assert!(h.query_by_label("../secret.rs").is_none());
     assert!(h.query_by_label("https://example.invalid/x.rs").is_none());
@@ -1334,7 +2766,7 @@ fn ai_edit_proposals_are_reviewed_partially_or_fully_and_undone_together() {
         app.ide.workspace().is_some()
     });
     open_from_explorer(&mut h, &f, "src/main.rs");
-    let doc = h.state().active.unwrap();
+    let doc = h.state().active().unwrap();
     let original = active_text(h.state());
 
     // Accept only the new file: the main.rs edit is left out.
@@ -1475,10 +2907,10 @@ fn ghost_text_needs_the_opt_in_yields_to_completion_and_is_invalidated() {
     });
     h.state_mut().ide.set_workspace_trust(true).unwrap();
     open_from_explorer(&mut h, &f, "src/main.rs");
-    let doc = h.state().active.unwrap();
+    let doc = h.state().active().unwrap();
     wait_until(&mut h, "the language server", |app| {
         matches!(
-            app.ide.language_status(app.active.unwrap()).semantic,
+            app.ide.language_status(app.active().unwrap()).semantic,
             ide_core::SemanticStatus::Service {
                 state: ide_core::languages::lsp::ServiceState::Running,
                 ..
@@ -1497,8 +2929,10 @@ fn ghost_text_needs_the_opt_in_yields_to_completion_and_is_invalidated() {
     command(&mut h, ids::AI_INLINE_SUGGEST);
     frames(&mut h, 2);
     assert!(matches!(
-        h.state().dialog,
-        Some(Dialog::AllowInline { remote: false, .. })
+        &h.state().dialog,
+        Some(Dialog::AiApproval { confirmation, .. })
+            if confirmation.title == "Allow inline suggestions in this folder?"
+                && !confirmation.body.contains("auto_remote")
     ));
     assert!(ai.requests.lock().unwrap().is_empty());
     h.get_by_label("Allow").click();
@@ -1671,7 +3105,7 @@ fn the_agent_plans_reads_proposes_for_review_and_stops_on_request() {
     });
     command(&mut h, ids::AI_AGENT);
     frames(&mut h, 2);
-    h.state_mut().agent.objective = "Rename old to renamed".into();
+    h.state_mut().ai.inputs.objective = "Rename old to renamed".into();
     h.get_by_label("I accept that the cost of this run cannot be calculated (no prices configured, or usage not reported)").click();
     frames(&mut h, 2);
     h.get_by_label("Start").click();
@@ -1688,12 +3122,14 @@ fn the_agent_plans_reads_proposes_for_review_and_stops_on_request() {
         "no tools offered for the plan"
     );
 
-    h.get_by_label("Approve plan").click();
+    h.get_by_label("Approve Plan…").click();
+    frames(&mut h, 4);
+    h.get_by_label("Approve").click();
     wait_until(&mut h, "the proposal", |app| {
         agent_state(app) == "waiting for proposal review"
     });
     assert!(ai.requests.lock().unwrap()[1].contains("sorite__run_task__v1"));
-    h.get_by_label("Review proposal").click();
+    h.get_by_label("Review Proposal").click();
     wait_until(&mut h, "the review", |app| {
         matches!(app.dialog, Some(Dialog::Review(_)))
     });
@@ -1728,14 +3164,16 @@ fn the_agent_plans_reads_proposes_for_review_and_stops_on_request() {
     assert_eq!(audit, vec!["sorite.read_range@1", "sorite.propose_edit@1"]);
 
     // A second run, stopped while the model is answering.
-    h.get_by_label("New run").click();
+    h.get_by_label("New Run").click();
     frames(&mut h, 3);
-    h.state_mut().agent.objective = "Something".into();
+    h.state_mut().ai.inputs.objective = "Something".into();
     h.get_by_label("Start").click();
     wait_until(&mut h, "the plan", |app| {
         agent_state(app) == "waiting for plan approval"
     });
-    h.get_by_label("Approve plan").click();
+    h.get_by_label("Approve Plan…").click();
+    frames(&mut h, 4);
+    h.get_by_label("Approve").click();
     wait_until(&mut h, "the request", |_| {
         ai.requests.lock().unwrap().len() == 6
     });
@@ -1763,10 +3201,7 @@ fn debugger_state_is_shared_only_after_its_own_permission() {
 
     command(&mut h, ids::AI_ALLOW_DEBUGGER);
     frames(&mut h, 2);
-    assert!(matches!(
-        h.state().dialog,
-        Some(Dialog::AllowDebugger { .. })
-    ));
+    assert!(matches!(h.state().dialog, Some(Dialog::AiApproval { .. })));
     h.get_by_label("Cancel").click();
     frames(&mut h, 2);
     assert!(!h.state().ide.ai().debugger_shared(&h.state().ide));
@@ -1780,9 +3215,945 @@ fn debugger_state_is_shared_only_after_its_own_permission() {
     assert!(ai.requests.lock().unwrap().is_empty(), "nothing was sent");
 }
 
+/// NF-020: the AI window builds nothing while hidden; shown, every control
+/// is named, its tabs are tabs, and a request is previewed, dismissed and
+/// sent from the keyboard.
+#[test]
+fn the_ai_window_is_named_works_from_the_keyboard_and_idles_while_hidden() {
+    use eframe::egui::accesskit::Role;
+    use ide_core::commands::ids;
+    let f = fixture();
+    let ai = fake_ai(vec![Reply::Stream(vec!["Hello".into()], Duration::ZERO)]);
+    ai_settings(&f, &ai.url, "");
+    let mut h = launch(&f);
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    frames(&mut h, 5);
+    assert_eq!(h.state().ai.builds, 0, "a hidden window builds nothing");
+
+    command(&mut h, ids::AI_CHAT);
+    frames(&mut h, 3);
+    assert!(h.state().ai.builds > 0);
+    // Opening the window can still bring one change from the core (the
+    // provider's state, on a loaded runner a few frames late): let it
+    // settle, bounded, then nothing may rebuild it.
+    let mut built = h.state().ai.builds;
+    for _ in 0..12 {
+        frames(&mut h, 5);
+        if h.state().ai.builds == built {
+            break;
+        }
+        built = h.state().ai.builds;
+    }
+    frames(&mut h, 5);
+    assert_eq!(h.state().ai.builds, built, "nothing changed: not rebuilt");
+    h.get_by_role_and_label(Role::Tab, "Chat");
+    h.get_by_role_and_label(Role::Tab, "Agent");
+    {
+        use egui_kittest::kittest::NodeT;
+        kit::assert_every_control_named(h.root().accesskit_node());
+    }
+
+    // Ctrl+Enter in the message previews it; Escape dismisses it.
+    h.get_by_label("Message to AI").click();
+    h.step();
+    h.get_by_label("Message to AI").type_text("Hi?");
+    h.step();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Enter);
+    frames(&mut h, 4);
+    assert!(matches!(h.state().dialog, Some(Dialog::AiPreview { .. })));
+    {
+        use egui_kittest::kittest::NodeT;
+        kit::assert_every_control_named(h.root().accesskit_node());
+    }
+    // Cancel has the focus: Enter would cancel. Escape does too.
+    h.key_press(Key::Escape);
+    frames(&mut h, 3);
+    assert!(h.state().dialog.is_none());
+    assert!(
+        h.state().ide.ai().preview().is_none(),
+        "dismissed in the core"
+    );
+    assert!(ai.requests.lock().unwrap().is_empty(), "nothing was sent");
+
+    // Retyped (a previewed message leaves the field, as in the WebView)
+    // and previewed again; Enter on the focused Cancel cancels.
+    h.get_by_label("Message to AI").click();
+    h.step();
+    h.get_by_label("Message to AI").type_text("Hi again?");
+    h.step();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Enter);
+    frames(&mut h, 4);
+    assert!(matches!(h.state().dialog, Some(Dialog::AiPreview { .. })));
+    h.key_press(Key::Enter);
+    frames(&mut h, 3);
+    assert!(h.state().dialog.is_none(), "Cancel is the default");
+    assert!(ai.requests.lock().unwrap().is_empty(), "nothing was sent");
+
+    // The Agent tab from the keyboard.
+    h.get_by_role_and_label(Role::Tab, "Agent").focus();
+    h.step();
+    h.key_press(Key::Enter);
+    frames(&mut h, 2);
+    h.get_by_label("Agent objective");
+    {
+        use egui_kittest::kittest::NodeT;
+        kit::assert_every_control_named(h.root().accesskit_node());
+    }
+
+    // Hidden again: the core's AI state moves, the window builds nothing.
+    command(&mut h, ids::AI_CHAT);
+    frames(&mut h, 2);
+    let built = h.state().ai.builds;
+    h.state_mut().ide.ai_mut().remove_attachment(usize::MAX);
+    h.state_mut().set_ai_enabled(false);
+    frames(&mut h, 5);
+    assert_eq!(h.state().ai.builds, built, "hidden: not rebuilt");
+}
+
+/// NF-020: a provider that answers slowly never blocks typing, and one
+/// that is gone is reported in the window's status.
+#[test]
+fn the_ai_window_shows_a_slow_or_lost_provider_and_never_blocks_typing() {
+    use ide_core::commands::ids;
+    let f = fixture();
+    let ai = fake_ai(vec![Reply::Stream(
+        vec!["Slow".into()],
+        Duration::from_secs(20),
+    )]);
+    ai_settings(&f, &ai.url, "");
+    let mut h = launch(&f);
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    open_from_explorer(&mut h, &f, "src/main.rs");
+    let doc = h.state().active().unwrap();
+    command(&mut h, ids::AI_CHAT);
+    frames(&mut h, 2);
+    h.get_by_label("Message to AI").click();
+    h.step();
+    h.get_by_label("Message to AI").type_text("Slow?");
+    h.step();
+    h.get_by_label("Preview and Send…").click();
+    frames(&mut h, 4);
+    h.get_by_label("Send").click();
+    wait_until(&mut h, "the first words", |app| last_answer(app) == "Slow");
+    assert_eq!(chat_status(h.state()), "Receiving…");
+    h.get_by_role_and_label(eframe::egui::accesskit::Role::Status, "AI status");
+    // Typing goes on while the answer is pending.
+    let before = active_text(h.state());
+    h.get_by_label("Editor: main.rs").click();
+    h.step();
+    h.get_by_label("Editor: main.rs").type_text("x");
+    frames(&mut h, 2);
+    assert_eq!(active_text(h.state()).len(), before.len() + 1);
+    assert!(h.state().ide.document(doc).unwrap().is_dirty());
+    h.get_by_label("Cancel").click();
+    wait_until(&mut h, "the cancel", |app| chat_status(app) == "Cancelled");
+
+    // A provider that is gone: the status says so, and Retry is offered.
+    let f = fixture();
+    let gone = {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        format!("http://{}/v1", l.local_addr().unwrap())
+    };
+    ai_settings(&f, &gone, "");
+    let mut h = launch(&f);
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    command(&mut h, ids::AI_CHAT);
+    frames(&mut h, 2);
+    h.get_by_label("Message to AI").click();
+    h.step();
+    h.get_by_label("Message to AI").type_text("Anyone?");
+    h.step();
+    h.get_by_label("Preview and Send…").click();
+    frames(&mut h, 4);
+    h.get_by_label("Send").click();
+    wait_until(&mut h, "the failure", |app| {
+        chat_status(app).starts_with("Failed")
+    });
+    frames(&mut h, 2);
+    h.get_by_label("Retry");
+}
+
 fn notes_text(app: &AxiomApp) -> String {
-    format!("{:?}", app.notices)
+    app.notifications
+        .rows()
+        .map(|e| format!("{:?} {} {}", e.item.level, e.title, e.text))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// NF-005: notices are live regions, so a screen reader announces them;
+/// errors interrupt, other notices wait. The dismiss button has a name.
+/// (UI-006: they are transient notifications of the centre.)
+#[test]
+fn notices_are_announced_to_assistive_technology() {
+    use egui::accesskit::Live;
+    let f = fixture();
+    let mut h = launch(&f);
+    frames(&mut h, 3);
+    h.state_mut()
+        .notify(super::Notice::Error("Saving failed: disk full".into()));
+    h.state_mut()
+        .notify(super::Notice::Info("Replaced 3".into()));
+    frames(&mut h, 2);
+    fn live_nodes(node: egui_kittest::kittest::AccessKitNode<'_>, out: &mut Vec<(String, Live)>) {
+        if let Some(live) = node.data().live() {
+            let text = node.value().or_else(|| node.label()).unwrap_or_default();
+            out.push((text, live));
+        }
+        for child in node.children() {
+            live_nodes(child, out);
+        }
+    }
+    let mut found = Vec::new();
+    live_nodes(h.kittest_state().root(), &mut found);
+    assert!(
+        found.contains(&("Saving failed: disk full".to_string(), Live::Assertive)),
+        "{found:?}"
+    );
+    assert!(
+        found.contains(&("Replaced 3".to_string(), Live::Polite)),
+        "{found:?}"
+    );
+    assert_eq!(h.query_all_by_label("Dismiss notification").count(), 2);
+}
+
+/// Show Hover from the keyboard is not replaced by the word under a
+/// resting pointer. Regression: the editor asked hover for the word under
+/// the pointer on every frame of a rest, so the C# real-tool acceptance
+/// test saw the pointer's word (`s`) instead of the caret's (`Classify`).
+#[test]
+fn keyboard_hover_is_not_replaced_by_a_resting_pointer() {
+    let f = fixture();
+    fs::write(
+        f.root.join("src/main.rs"),
+        "fn helper(a: i32) {}\nfn other() {}\nfn main() {\n    helper(1);\n    other();\n}\n",
+    )
+    .unwrap();
+    let args = Args {
+        path: Some(f.root.clone()),
+        config: Some(f.config.clone()),
+        language_servers: vec![(
+            ide_core::languages::LanguageId::new("rust"),
+            Some(ide_core::languages::lsp::ServerConfig {
+                id: "fake-lsp".into(),
+                command: fake_server(),
+                args: vec!["--semantic".into()],
+                settings: None,
+                inherit_env: Vec::new(),
+                runtimes: Vec::new(),
+                env: Vec::new(),
+                initialization_options: None,
+                approved: None,
+                client_commands: Vec::new(),
+            }),
+        )],
+        ..Args::default()
+    };
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_eframe(move |cc| AxiomApp::new(cc, args, Instant::now()));
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    h.state_mut().ide.set_workspace_trust(true).unwrap();
+    open_from_explorer(&mut h, &f, "src/main.rs");
+    wait_until(&mut h, "the language server", |app| {
+        matches!(
+            app.ide.language_status(app.active().unwrap()).semantic,
+            ide_core::SemanticStatus::Service {
+                state: ide_core::languages::lsp::ServiceState::Running,
+                ..
+            }
+        )
+    });
+    h.get_by_label("Editor: main.rs").click();
+    h.step();
+    // The pointer rests on `other` (line 5) until its hover arrives.
+    let rest = kit::char_point(&h, 4, 6);
+    h.event(egui::Event::PointerMoved(rest));
+    wait_until(&mut h, "the pointer's hover", |app| {
+        app.ide.hover().is_some_and(|x| x.text.contains("fn other"))
+    });
+    // The caret on `helper` (line 4), then Show Hover from the keyboard.
+    let doc = h.state().active().unwrap();
+    let at = active_text(h.state()).find("helper(1)").unwrap() + 2;
+    h.state_mut()
+        .ide
+        .set_selection(doc, ide_core::text::Selection::caret(at));
+    h.step();
+    command(&mut h, ide_core::commands::ids::SHOW_HOVER);
+    wait_until(&mut h, "the keyboard hover", |app| {
+        app.ide
+            .hover()
+            .is_some_and(|x| x.text.contains("fn helper"))
+    });
+    // The pointer has not moved: the keyboard hover stays.
+    let until = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < until {
+        h.step();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let text = h.state().ide.hover().map(|x| x.text.clone());
+    assert!(
+        text.as_deref().is_some_and(|t| t.contains("fn helper")),
+        "{text:?}"
+    );
 }
 
 #[path = "acceptance_tests.rs"]
 mod acceptance;
+
+#[path = "editor_tests.rs"]
+mod editor;
+
+#[path = "ui_kit.rs"]
+pub(crate) mod kit;
+
+#[path = "explorer_tests.rs"]
+mod explorer;
+
+#[path = "shell_tests.rs"]
+mod shell;
+
+#[path = "startup_tests.rs"]
+mod startup;
+
+#[path = "components_tests.rs"]
+mod components;
+
+#[path = "notifications_tests.rs"]
+mod notifications;
+
+#[path = "project_window_tests.rs"]
+mod project_window;
+
+#[path = "preview_tests.rs"]
+mod preview;
+
+#[path = "contributed_tests.rs"]
+mod contributed;
+
+#[path = "settings_tests.rs"]
+mod settings;
+
+#[path = "resources_tests.rs"]
+mod resources;
+
+#[path = "test_explorer_tests.rs"]
+mod test_explorer;
+
+#[path = "dependencies_tests.rs"]
+mod dependencies;
+
+#[path = "profiler_tests.rs"]
+mod profiler;
+
+#[path = "http_tests.rs"]
+mod http;
+
+#[path = "change_requests_tests.rs"]
+mod change_requests;
+
+#[path = "menus_tests.rs"]
+mod menus;
+#[path = "welcome_tests.rs"]
+mod welcome;
+
+#[path = "dialogs_tests.rs"]
+mod dialogs;
+
+/// NF-008: the application's views reach files, processes and paths only
+/// through the core and the workbench model's resources.
+#[test]
+fn views_reach_files_only_through_the_core() {
+    use ide_workbench::lint::{Allowed, check};
+    // NF-020 removed the last allowance (AI answer links): views reach
+    // files only through the core.
+    const ALLOWED: &[Allowed] = &[];
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    // Not views: the process entry point (exit codes, command line), the
+    // GPU device probe, and test-only files.
+    let skip = [
+        "main.rs",
+        "renderer.rs",
+        "ui_tests.rs",
+        "editor_tests.rs",
+        "acceptance_tests.rs",
+        "shell_tests.rs",
+        "startup_tests.rs",
+        "explorer_tests.rs",
+        "components_tests.rs",
+        "preview_tests.rs",
+        "contributed_tests.rs",
+        "settings_tests.rs",
+        "resources_tests.rs",
+        "test_explorer_tests.rs",
+        "dependencies_tests.rs",
+        "profiler_tests.rs",
+        "http_tests.rs",
+        "change_requests_tests.rs",
+        "welcome_tests.rs",
+        "menus_tests.rs",
+        "dialogs_tests.rs",
+        "ui_kit.rs",
+    ];
+    let problems = check(&src, &skip, ALLOWED);
+    assert!(problems.is_empty(), "{problems:#?}");
+}
+
+/// NF-025 (Phase 3A access check): the frontend never says who is
+/// asking. The core sets the user caller at its entry boundary; no code of
+/// the native workbench or its models names a caller, so no view, setting
+/// or contributed item can claim to be someone else.
+#[test]
+fn the_frontend_never_names_a_caller() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dirs = [
+        root.join("src"),
+        root.join("../../crates/ide-workbench/src"),
+        root.join("../../crates/ide-workbench/src/model"),
+    ];
+    let mut found = Vec::new();
+    for dir in dirs {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if !name.ends_with(".rs") || name.ends_with("_tests.rs") || name == "ui_kit.rs" {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            for (n, line) in text.lines().enumerate() {
+                if line.contains("Caller::") || line.contains("runtime::Caller") {
+                    found.push(format!("{}:{}", path.display(), n + 1));
+                }
+            }
+        }
+    }
+    assert!(found.is_empty(), "the frontend names a caller: {found:#?}");
+}
+
+/// UI-002: views take colours, sizes and fonts from the design tokens
+/// (`style.rs`, `icons.rs`), never from literals. A number that is not a
+/// size (a ratio, a time conversion) says so with `// not a size: why`.
+#[test]
+fn views_use_tokens_only() {
+    const VIEWS: &[&str] = &[
+        "ai_ui.rs",
+        "app.rs",
+        "components.rs",
+        "debug_ui.rs",
+        "editor_host.rs",
+        "explorer.rs",
+        "extensions_ui.rs",
+        "artifacts_ui.rs",
+        "gallery.rs",
+        "history_ui.rs",
+        "labels.rs",
+        "run_configs_ui.rs",
+        "resources_ui.rs",
+        "settings_ui.rs",
+        "shell_ui.rs",
+        "tasks_ui.rs",
+        "workflows.rs",
+    ];
+    const COLOURS: &[&str] = &[
+        "Color32::from_",
+        "Color32::WHITE",
+        "Color32::BLACK",
+        "Color32::RED",
+        "Color32::GREEN",
+        "Color32::YELLOW",
+        "Color32::GRAY",
+        "Color32::LIGHT",
+        "Color32::DARK",
+        "Rgba::rgb(",
+        "Rgba::from_rgba(",
+    ];
+    const FONTS: &[&str] = &[
+        "FontId::new(",
+        "FontId::proportional(",
+        "FontId::monospace(",
+    ];
+    let allowed_numbers = ["0.0", "1.0", "0.5", "2.0"];
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut problems = Vec::new();
+    for file in VIEWS {
+        let text = std::fs::read_to_string(src.join(file)).unwrap();
+        let mut in_tests = false;
+        for (n, line) in text.lines().enumerate() {
+            let code = line.split("//").next().unwrap_or("");
+            // A test module at the end of the file (not a test-only item).
+            if line.starts_with("#[cfg(test)]") {
+                in_tests = true;
+            }
+            if in_tests || line.contains("// not a size") {
+                continue;
+            }
+            let at = format!("{file}:{}: {}", n + 1, line.trim());
+            if COLOURS.iter().any(|c| code.contains(c)) {
+                problems.push(format!("colour literal: {at}"));
+            }
+            let sized = code
+                .match_indices(".size(")
+                .any(|(i, m)| code[i + m.len()..].starts_with(|c: char| c.is_ascii_digit()));
+            if FONTS.iter().any(|f| code.contains(f)) || sized {
+                problems.push(format!("font size: {at}"));
+            }
+            if code.contains("inner_margin(") && code.contains(|c: char| c.is_ascii_digit()) {
+                problems.push(format!("margin literal: {at}"));
+            }
+            // Float literals: a digit run, a dot, a digit run, not part of
+            // an identifier or a version.
+            let bytes = code.as_bytes();
+            let mut i = 0;
+            while i < bytes.len() {
+                if bytes[i].is_ascii_digit()
+                    && (i == 0
+                        || !(bytes[i - 1].is_ascii_alphanumeric()
+                            || bytes[i - 1] == b'_'
+                            || bytes[i - 1] == b'.'))
+                {
+                    let start = i;
+                    while i < bytes.len() && bytes[i].is_ascii_digit() {
+                        i += 1;
+                    }
+                    if i + 1 < bytes.len() && bytes[i] == b'.' && bytes[i + 1].is_ascii_digit() {
+                        i += 1;
+                        while i < bytes.len() && bytes[i].is_ascii_digit() {
+                            i += 1;
+                        }
+                        let number = &code[start..i];
+                        if !allowed_numbers.contains(&number) {
+                            problems.push(format!("size literal {number}: {at}"));
+                        }
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+        }
+    }
+    // Icons come from the core's appearance resolver (NF-R11, ADR 0065):
+    // no view, in any file, maps an item kind to a glyph.
+    for entry in std::fs::read_dir(&src).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if !name.ends_with(".rs") || name.ends_with("tests.rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        for (n, line) in text.lines().enumerate() {
+            if line.starts_with("#[cfg(test)]") {
+                break;
+            }
+            let code = line.split("//").next().unwrap_or("");
+            if code.contains("Kind::") && code.contains("Icon::") {
+                problems.push(format!(
+                    "icon chosen by item kind: {name}:{}: {}",
+                    n + 1,
+                    line.trim()
+                ));
+            }
+        }
+    }
+    assert!(
+        problems.is_empty(),
+        "{} literals:\n{}",
+        problems.len(),
+        problems.join("\n")
+    );
+}
+
+/// Every key title this platform writes (menus, tooltips, the empty
+/// editor) can be drawn with the window's fonts. Regression: on macOS the
+/// ⌘ ⌥ ⇧ ⌃ symbols were missing from egui's interface font, so every view
+/// that showed a shortcut drew missing glyphs (and kittest panicked).
+#[test]
+fn every_key_title_has_a_glyph_in_the_interface_font() {
+    use ide_workbench::keys::{Platform, label};
+    let f = fixture();
+    let mut h = launch(&f);
+    frames(&mut h, 2);
+    let platform = Platform::current();
+    let titles: Vec<String> = h
+        .state()
+        .ide
+        .keymap()
+        .bindings()
+        .into_iter()
+        .map(|(_, chord)| label(chord, platform))
+        .collect();
+    assert!(!titles.is_empty());
+    let font = egui::FontId::proportional(14.0);
+    let missing: Vec<&String> = titles
+        .iter()
+        .filter(|t| !h.ctx.fonts_mut(|f| f.has_glyphs(&font, t)))
+        .collect();
+    assert!(missing.is_empty(), "no glyph for {missing:?}");
+}
+
+#[test]
+fn save_formats_first_when_format_on_save_is_on() {
+    let f = fixture();
+    let source = "fn main() {   \n    let x = 1;   \n}   \n";
+    fs::write(f.root.join("src/main.rs"), source).unwrap();
+    fs::create_dir_all(&f.config).unwrap();
+    fs::write(
+        f.config.join("settings.toml"),
+        "[editor]\nformat_on_save = true\n",
+    )
+    .unwrap();
+    let args = Args {
+        path: Some(f.root.clone()),
+        config: Some(f.config.clone()),
+        language_servers: vec![(
+            ide_core::languages::LanguageId::new("rust"),
+            Some(ide_core::languages::lsp::ServerConfig {
+                id: "fake-lsp".into(),
+                command: fake_server(),
+                args: vec!["--semantic".into()],
+                settings: None,
+                inherit_env: Vec::new(),
+                runtimes: Vec::new(),
+                env: Vec::new(),
+                initialization_options: None,
+                approved: None,
+                client_commands: Vec::new(),
+            }),
+        )],
+        ..Args::default()
+    };
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_eframe(move |cc| AxiomApp::new(cc, args, Instant::now()));
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    h.state_mut().ide.set_workspace_trust(true).unwrap();
+    open_from_explorer(&mut h, &f, "src/main.rs");
+    wait_until(&mut h, "the language server", |app| {
+        matches!(
+            app.ide.language_status(app.active().unwrap()).semantic,
+            ide_core::SemanticStatus::Service {
+                state: ide_core::languages::lsp::ServiceState::Running,
+                ..
+            }
+        )
+    });
+    h.get_by_label("Editor: main.rs").click();
+    h.step();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::End);
+    h.get_by_label("Editor: main.rs").type_text("// end");
+    frames(&mut h, 2);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::S);
+    let path = f.root.join("src/main.rs");
+    wait_until(&mut h, "the formatted save", |app| {
+        let id = app.active().unwrap();
+        !app.ide.formatting_before_save(id)
+            && !app.ide.is_saving(id)
+            && !app.ide.document(id).unwrap().is_dirty()
+    });
+    let saved = fs::read_to_string(&path).unwrap();
+    // The fake server trims trailing blanks (and adds no final newline).
+    assert_eq!(saved, "fn main() {\n    let x = 1;\n}\n// end");
+    assert_eq!(active_text(h.state()), saved);
+}
+
+/// Phase 3 021 to 025 adopted natively: an artifact opens as a read-only
+/// editor tab with its tree, opens a document from the tree, follows a
+/// mapped line to the source the artifact holds, compares with another
+/// artifact through the chooser, and closing the tab closes it in the core.
+#[test]
+fn an_artifact_opens_in_a_read_only_tab_and_its_lines_lead_to_the_source() {
+    use ide_core::artifacts::{DocumentView, MappingTarget};
+    use ide_core::commands::ids;
+    use ide_workbench::model::shell::TabKey;
+    const CART: &str = "bytecode/com/acme/shop/Cart.class";
+    let f = fixture();
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../extensions/languages/java/tests/fixtures/bytecode");
+    fs::copy(
+        fixtures.join("shop-with-sources.jar"),
+        f.root.join("shop.jar"),
+    )
+    .unwrap();
+    fs::copy(fixtures.join("shop.jar"), f.root.join("shop-old.jar")).unwrap();
+    let mut h = launch(&f);
+    frames(&mut h, 2);
+    let jar = ide_core::workspace::canonicalize(&f.root.join("shop.jar")).unwrap();
+    h.state_mut().inspect_artifact_path(&jar);
+    let id = match h.state().shell.active_tab() {
+        Some(TabKey::Artifact(id)) => id,
+        other => panic!("the artifact's tab is active: {other:?}"),
+    };
+    wait_until(&mut h, "the first document", |app| {
+        let page = app.artifact_tabs.pages.get(id);
+        let entry = app.ide.artifact(id);
+        matches!(
+            (page.and_then(|p| p.document.clone()), entry),
+            (Some(key), Some(e)) if matches!(e.document(&key), Some(DocumentView::Ready(_)))
+        )
+    });
+    frames(&mut h, 2);
+    assert!(
+        h.query_by_label("Read-only").is_some(),
+        "the tab says it is read-only"
+    );
+    // The tree opens the class's bytecode.
+    let inspection = h
+        .state()
+        .ide
+        .artifact(id)
+        .unwrap()
+        .inspection()
+        .unwrap()
+        .clone();
+    let (rows, _) = ide_workbench::model::artifacts::rows(&inspection, "");
+    let row = rows
+        .iter()
+        .find(|r| r.document.as_deref() == Some(CART))
+        .unwrap();
+    let text = match &row.detail {
+        Some(d) => format!("{}  {d}", row.label),
+        None => row.label.clone(),
+    };
+    h.get_by_label(&text).scroll_to_me();
+    frames(&mut h, 20);
+    h.get_by_label(&text).click();
+    wait_until(&mut h, "the bytecode", |app| {
+        matches!(
+            app.ide.artifact(id).and_then(|e| e.document(CART)),
+            Some(DocumentView::Ready(_))
+        )
+    });
+    frames(&mut h, 2);
+    assert_eq!(
+        h.state()
+            .artifact_tabs
+            .pages
+            .get(id)
+            .unwrap()
+            .document
+            .as_deref(),
+        Some(CART)
+    );
+    // A mapped line leads to the source stored in the jar.
+    let Some(DocumentView::Ready(doc)) =
+        h.state().ide.artifact(id).unwrap().document(CART).cloned()
+    else {
+        unreachable!()
+    };
+    let mapped = doc
+        .mappings
+        .iter()
+        .find(
+            |m| matches!(&m.target, MappingTarget::Document { key, .. } if key.ends_with(".java")),
+        )
+        .expect("a line mapped to the source")
+        .line;
+    h.state_mut().artifact_tabs.pages.page(id).reveal = Some(mapped);
+    frames(&mut h, 2);
+    h.get_by_label("Follow Line").click();
+    frames(&mut h, 2);
+    let shown = h
+        .state()
+        .artifact_tabs
+        .pages
+        .get(id)
+        .unwrap()
+        .document
+        .clone();
+    assert_eq!(
+        shown.as_deref(),
+        Some("com/acme/shop/Cart.java"),
+        "the jar's source"
+    );
+    // Compare with another artifact, chosen in the chooser.
+    let old = ide_core::workspace::canonicalize(&f.root.join("shop-old.jar")).unwrap();
+    h.state_mut().inspect_artifact_path(&old);
+    let other = h
+        .state()
+        .shell
+        .active_tab()
+        .and_then(TabKey::artifact)
+        .unwrap();
+    wait_until(&mut h, "the second inspection", |app| {
+        app.ide
+            .artifact(other)
+            .is_some_and(|e| e.inspection().is_some())
+    });
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(ids::COMPARE_ARTIFACTS, &ctx);
+    frames(&mut h, 4);
+    h.key_press(egui::Key::Enter);
+    frames(&mut h, 2);
+    let compared = h
+        .state()
+        .artifact_tabs
+        .pages
+        .get(other)
+        .unwrap()
+        .comparison
+        .clone();
+    let (name, result) = compared.expect("a comparison");
+    assert_eq!(name, "shop.jar");
+    let cmp = result.expect("comparable");
+    assert!(
+        !cmp.added.is_empty()
+            || !cmp.removed.is_empty()
+            || !cmp.changed.is_empty()
+            || !cmp.summary.is_empty(),
+        "the jar with sources differs from the one without"
+    );
+    assert!(h.query_by_label("Compared with shop.jar").is_some());
+    // Closing both tabs closes the artifacts in the core.
+    for key in [TabKey::Artifact(other), TabKey::Artifact(id)] {
+        let group = h.state().shell.groups.active;
+        if let TabKey::Artifact(a) = key {
+            h.state_mut().close_artifact_tab(group, a);
+        }
+    }
+    frames(&mut h, 1);
+    assert!(h.state().ide.artifacts().is_empty());
+    assert!(h.state().shell.active_tab().is_none());
+}
+
+/// Show Compiler Listing… offers the kinds the active file can have, with
+/// a profile where debug and release differ, and is refused, not run, in
+/// a folder that is not trusted.
+#[test]
+fn show_listing_offers_the_files_listings_and_respects_trust() {
+    use ide_core::commands::ids;
+    let f = fixture();
+    let mut h = launch(&f);
+    frames(&mut h, 2);
+    let main = ide_core::workspace::canonicalize(&f.root.join("src/main.rs")).unwrap();
+    h.state_mut().open_path(&main);
+    wait_until(&mut h, "main.rs", |app| app.active().is_some());
+    let ctx = h.ctx.clone();
+    h.state_mut().run_command(ids::SHOW_LISTING, &ctx);
+    frames(&mut h, 4);
+    let labels: Vec<String> = match &h.state().dialog {
+        Some(Dialog::ArtifactChoice(choice, _)) => match choice {
+            super::artifacts_ui::ArtifactChoice::Listing(path, kinds) => {
+                assert_eq!(path, &main);
+                kinds.iter().map(|(l, ..)| l.clone()).collect()
+            }
+            super::artifacts_ui::ArtifactChoice::CompareWith(..) => panic!("the listing chooser"),
+        },
+        _ => panic!("a chooser"),
+    };
+    assert!(labels.iter().any(|l| l.contains("(debug)")), "{labels:?}");
+    assert!(labels.iter().any(|l| l.contains("(release)")), "{labels:?}");
+    assert!(h.query_by_label("Show Compiler Listing").is_some());
+    // Untrusted: choosing one is refused with the reason, nothing runs.
+    let trusted = h
+        .state()
+        .ide
+        .workspace()
+        .is_some_and(|w| w.trust().is_trusted());
+    h.key_press(egui::Key::Enter);
+    frames(&mut h, 2);
+    assert!(h.state().dialog.is_none());
+    if !trusted {
+        assert!(h.state().ide.artifacts().is_empty(), "no listing was made");
+    }
+}
+
+/// Without a fixed choice (UI tests fix one for recorded scenes) the
+/// empty editor names the search shortcut this platform's way: `⌘⇧A` on
+/// macOS (the key names are tested in `ide_workbench::keys`).
+#[test]
+fn the_empty_editor_names_the_search_shortcut_per_platform() {
+    use ide_workbench::keys::Platform;
+    let f = fixture();
+    let mut h = launch(&f);
+    frames(&mut h, 3);
+    assert_eq!(h.state().key_labels, Platform::current());
+    let key = h
+        .state()
+        .keymap
+        .label("search.everywhere", Platform::current())
+        .expect("search.everywhere has a default key");
+    assert!(
+        h.query_by_label_contains(&format!("Press {key} to search"))
+            .is_some(),
+        "the hint names {key}"
+    );
+}
+
+/// The workflows the core runs itself (036) open the same preview as the
+/// native AI commands: nothing is sent until Send, then the answer shows.
+#[test]
+fn a_core_ai_workflow_previews_before_sending() {
+    use ide_core::commands::ids;
+    let f = fixture();
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(args)
+            .current_dir(&f.root)
+            .env("GIT_AUTHOR_NAME", "Test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+            .env("GIT_COMMITTER_NAME", "Test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .status()
+            .is_ok_and(|s| s.success())
+    };
+    if !git(&["init", "-q", "-b", "main"]) {
+        eprintln!("git is not available: skipped");
+        return;
+    }
+    assert!(git(&["add", "."]) && git(&["commit", "-q", "-m", "start"]));
+    fs::write(
+        f.root.join("src/util.rs"),
+        "pub fn old() {}\npub fn new() {}\n",
+    )
+    .unwrap();
+    let ai = fake_ai(vec![Reply::Stream(
+        vec!["Add new()".into()],
+        Duration::ZERO,
+    )]);
+    ai_settings(&f, &ai.url, "");
+    let mut h = launch(&f);
+    wait_until(&mut h, "the folder to open", |app| {
+        app.ide.workspace().is_some()
+    });
+    wait_until(&mut h, "the change to be seen", |app| {
+        app.ide
+            .vcs_repositories()
+            .iter()
+            .any(|r| !r.refreshing && r.changes > 0)
+    });
+    command(&mut h, ids::AI_COMMIT_MESSAGE);
+    frames(&mut h, 3);
+    let preview = match &h.state().dialog {
+        Some(Dialog::AiPreview { id }) => h
+            .state()
+            .ide
+            .ai()
+            .preview()
+            .filter(|p| p.id == *id)
+            .unwrap()
+            .prepared
+            .preview(),
+        other => panic!("no preview: {:?}", other.is_some()),
+    };
+    assert!(preview.contains("modified src/util.rs"), "{preview}");
+    assert!(
+        ai.requests.lock().unwrap().is_empty(),
+        "nothing sent before approval"
+    );
+    h.get_by_label("Send").click();
+    wait_until(&mut h, "the answer", |app| {
+        last_answer(app).contains("Add new()")
+    });
+    assert_eq!(ai.requests.lock().unwrap().len(), 1);
+}

@@ -1,0 +1,40 @@
+[package]
+name = "ide-workbench"
+description = "Toolkit-free workbench model of the native frontend: editing session over the core, views, docks, menus, focus, file tree and terminal source."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+ide-editor-view.workspace = true
+ide-core.workspace = true
+ide-vcs.workspace = true
+# Terminal cell styles (`TermColor`, `CellStyle`), which ide-core does not re-export.
+ide-terminal.workspace = true
+# The preview channel (NF-021): messages to and from an isolated preview host.
+ide-preview-channel.workspace = true
+# The wire kind of an invalidation, matched against a contributed view's
+# `refresh_on` (NF-022); already in the tree through ide-core.
+serde_json.workspace = true
+# Coverage ratios and profiles as the core gives them (Phase 3 027, 031);
+# already in the tree through ide-core.
+ide-coverage.workspace = true
+ide-profiling.workspace = true
+# Exchanges and response bodies as the core gives them (Phase 3 034);
+# already in the tree through ide-core.
+ide-hosting.workspace = true
+ide-http.workspace = true
+# Project templates as listed (Phase 3 035); already in the tree through
+# ide-core.
+ide-language-api.workspace = true
+
+[dev-dependencies]
+# The synthetic execution target (PF-006A) for the workspace boundary tests.
+ide-core = { workspace = true, features = ["testing"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -27,12 +27,4 @@ This directory holds the **foundation and retrofit** packages UI-001 to UI-008. 
 
 ## Order
 
-- 001 — Audit, feature inventory and baseline measurements (`001-audit-inventory-baseline.md`)
-- 002 — Design tokens, Sorite Dark and Light, typography and icons (`002-tokens-themes-typography-icons.md`)
-- 003 — Shared native components and interaction rules (`003-shared-components.md`)
-- 004 — Shell retrofit: activity bars, tool windows, dock, status bar, persistence (`004-shell-retrofit.md`)
-- 005 — Top toolbar, application menu and Search Everywhere (`005-toolbar-menu-search-everywhere.md`)
-- 006 — Notification service, notification centre and shared progress (`006-notification-service-centre.md`)
-- 007 — Retrofit of delivered native views (`007-retrofit-delivered-views.md`)
-- 008 — Checkpoint: the unified frame (`008-checkpoint-unified-frame.md`)
-  - **Checkpoint: stop for owner review.** Visual direction, shared components, shell and toolbar confirmed before more views are built on them.
+All packages are done; the queue is stopped at the UI-008 checkpoint for the owner's review ([ledger](/docs/docs/roadmap/unified-ui-validation.md#ui-008-checkpoint-the-unified-frame)).

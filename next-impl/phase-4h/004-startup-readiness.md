@@ -78,6 +78,10 @@ startup_breakdown.py; src-tauri setup; frontend bundle and lazy modules; store o
 - Append a section for P4H-004 to the ledger /docs/docs/roadmap/phase-4h-validation.md: changed files, decisions, requirement-to-evidence trace, measurements with environment, limitations and unverified behaviour.
 - Update the language compatibility matrices and known limitations where this package changes them. Commit as `phase4h(004): …` and delete this file in the same commit. A blocked package keeps its file with a blocker note; stop dependent work.
 
+## Amendment 2026-12-16: preview start-up (owner, NF-027 checkpoint)
+
+Opening a Markdown preview in the native workbench starts an isolated host each time (about 1.1 to 1.5 s per open on CI runners for Windows and macOS, about 300 ms on a Linux VM; ADR 0084). Optimising that open is a follow-up of this package. **No permanently warm preview processes** (ADR 0044 rule 5): any gain must come from a faster cold start of the host and its engine, not from keeping one running.
+
 ## Amendment 2026-12-16: Phase 3 039 advisory regressions (owner decision)
 
 The owner accepted the 039 findings as accurately reported, and not as acceptable permanent outcomes. Measured on the development VM, CI builds of `sorite-web` at 2.5H (`4afa07d6`) and at the 039 checkpoint (`2bbe6e47`) showed: startup 16–30% slower to ready (482 → 560 ms for an empty folder, 781 → 1,012 ms for a 10 MB file); main-process idle PSS 104 → 128 MiB, with the WebKit processes unchanged; stripped binary 33.5 → 61.9 MB. Typing was unchanged. Data: `docs/docs/roadmap/data/phase-3-039-ab.json`; method: `docs/docs/roadmap/phase-3-acceptance.md#ab`.

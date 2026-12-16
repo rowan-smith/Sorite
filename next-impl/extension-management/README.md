@@ -31,8 +31,6 @@
 
 ## Order
 
-- 005 — Native Extensions view (amendment to NF-022) (`005-native-extensions-view.md`)
-  - **Checkpoint: stop for owner review.**
 - 007 — Status model and lazy activation (`007-status-activation.md`)
 - 008 — Disable contract and deactivation in every owning subsystem (`008-disable-contract.md`)
 - 009 — Git as the bundled extension sorite.git (`009-git-bundled.md`)

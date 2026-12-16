@@ -10,7 +10,7 @@ apps/desktop-web/src-tauri/target/release/sorite-web path/to/file.rs   # open a 
 sorite-web --config /tmp/sorite-cfg .                                  # separate settings and session
 ```
 
-The egui fallback takes the same paths: `target/release/axiom path/to/folder`, plus `--profile rust` to pick a profile.
+The native workbench takes the same paths: `target/release/axiom path/to/folder`, plus `--profile rust` to pick a profile.
 
 Opening a file opens the nearest ancestor containing `.git`, `Cargo.toml`, `package.json`, `tsconfig.json`, `pyproject.toml` or `go.mod` (searching up to eight levels), else the file's directory.
 
@@ -26,6 +26,8 @@ Opening a file opens the nearest ancestor containing `.git`, `Cargo.toml`, `pack
 The status bar shows the language, the syntax provider (Tree-sitter) and the semantic provider (language server) separately, plus the memory of the IDE and all its child processes.
 
 ## Keyboard shortcuts
+
+The main ones are below; every default shortcut is in the [keyboard shortcuts reference](../guides/keyboard.md).
 
 | Action | Shortcut | Command id |
 |---|---|---|

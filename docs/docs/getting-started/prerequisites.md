@@ -26,7 +26,7 @@ sudo apt-get install libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libsoup-3.0
 
 On Ubuntu 24.04 and later, AppArmor restricts unprivileged user namespaces. If `sorite-web` exits with status 78, it prints the small AppArmor profile it needs. It never turns the sandbox off silently. Windows needs the WebView2 runtime (part of Windows 11); macOS uses the system WebKit.
 
-The egui fallback uses winit and OpenGL (glow). Some libraries are loaded at runtime, so the build succeeds without them but launching fails.
+The native workbench uses winit and OpenGL (glow) on Linux, wgpu on Windows and macOS. Some libraries are loaded at runtime, so the build succeeds without them but launching fails.
 
 ```sh
 # Debian/Ubuntu
