@@ -60,13 +60,39 @@ impl TargetStatus {
     }
 }
 
+/// The kind of a reply from a target, so a fault can be aimed at one
+/// operation rather than whichever reply happens to come next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReplyKind {
+    Open,
+    Reload,
+    Save,
+    List,
+    FileOperation,
+    Other,
+}
+
+impl ReplyKind {
+    fn of(outcome: &Outcome) -> Self {
+        match outcome {
+            Outcome::Opened(_) => ReplyKind::Open,
+            Outcome::Reloaded(_) => ReplyKind::Reload,
+            Outcome::Saved(_) => ReplyKind::Save,
+            Outcome::Listed(_) => ReplyKind::List,
+            Outcome::FileOpDone(_) => ReplyKind::FileOperation,
+            _ => ReplyKind::Other,
+        }
+    }
+}
+
 /// What a non-local target's transport does to a reply. Only the test
 /// target implements it today.
 pub(crate) trait Link: Send + Sync {
     /// Delay before a reply is delivered.
     fn latency(&self) -> Duration;
-    /// The reply to deliver next is lost, or fails with an error.
-    fn fault(&self) -> Option<ContractError>;
+    /// The reply of kind `kind` delivered now is lost, or fails with an
+    /// error.
+    fn fault(&self, kind: ReplyKind) -> Option<ContractError>;
 }
 
 struct Entry {
@@ -163,7 +189,7 @@ impl Targets {
                 return Delivery::Hold;
             }
         }
-        match entry.link.fault() {
+        match entry.link.fault(ReplyKind::of(&outcome)) {
             Some(error) => Delivery::Fail(error),
             None => Delivery::Apply(outcome),
         }

@@ -3091,6 +3091,11 @@ Recorded separately from the [wrapper approval](#e06-final-approval). `ide-core`
 
 Removed limitations: Sorite's own CPU on Windows, and the memory of a tree's other processes on Windows. Terminals on Windows remain unmeasured (their shells are not in a job). Physical-hardware performance evidence remains outstanding.
 
+### Follow-ups requested by the native frontend thread (2026-12-16) {#037-followups}
+
+- **Local history in the comparison tab (NF-028 audit):** `DiffSide::LocalCopy(id)` names a local history copy as a side of the ordinary comparison. It is checked on the owner thread to be a copy of the compared file (another file's copy is refused), read on the pool with the history reader's bounds, labelled "Copy from <label>", needs no repository and offers no actions. The WebView wire side `localCopy { id }` maps it; the generated contract was regenerated. Test `history::a_copy_is_compared_with_the_editor_and_the_disk`.
+- **Windows `targets` failure (run 49744105375 on `i1tcbp`):** `a_lost_reply_is_reported_and_not_replayed` timed out. The fault was not aimed at an operation, and a folder listing still in flight on the slow runner took it ("listing a folder failed: the connection was lost"). The test target can now aim a fault at a reply kind (`drop_replies_of` / `fail_replies_of` with `ReplyKind`), and both fault tests aim at the save and the open. The race was in the test, not the product: a lost listing reply is reported the same way. Recorded as intermittent until it has passed on Windows CI.
+
 ### Owner decision (2026-12-16) {#037-decision}
 
 The owner accepted the completed 037 package, the native integration and the extended CI evidence.

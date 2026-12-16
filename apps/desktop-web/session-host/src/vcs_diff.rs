@@ -31,6 +31,8 @@ pub enum WireDiffSide {
     Disk,
     /// A provider revision id (`:index`, `HEAD`).
     Revision { revision: String },
+    /// A local history copy, by its history id.
+    LocalCopy { id: String },
 }
 
 impl WireDiffSide {
@@ -44,6 +46,12 @@ impl WireDiffSide {
                 }
                 DiffSide::Revision(revision.clone())
             }
+            WireDiffSide::LocalCopy { id } => {
+                if id.is_empty() || id.len() > 256 {
+                    return Err(BridgeError::invalid("id"));
+                }
+                DiffSide::LocalCopy(id.clone())
+            }
         })
     }
 
@@ -54,6 +62,7 @@ impl WireDiffSide {
             DiffSide::Revision(r) => WireDiffSide::Revision {
                 revision: r.clone(),
             },
+            DiffSide::LocalCopy(id) => WireDiffSide::LocalCopy { id: id.clone() },
         }
     }
 

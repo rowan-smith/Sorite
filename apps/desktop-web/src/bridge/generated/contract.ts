@@ -914,7 +914,7 @@ viaParent: string | null,
  */
 tracked: boolean, };
 
-export type WireDiffSide = { "kind": "buffer" } | { "kind": "disk" } | { "kind": "revision", revision: string, };
+export type WireDiffSide = { "kind": "buffer" } | { "kind": "disk" } | { "kind": "revision", revision: string, } | { "kind": "localCopy", id: string, };
 
 export type WireComparisonPreset = { id: string, label: string, left: WireDiffSide, right: WireDiffSide, };
 
@@ -2245,4 +2245,4 @@ export interface Commands {
   quit: { args: QuitArgs; reply: QuitReply };
 }
 
-export const CONTRACT_DIGEST = "9838598d0e285b73";
+export const CONTRACT_DIGEST = "8829d51661cdf1c5";
