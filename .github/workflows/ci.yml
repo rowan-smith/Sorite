@@ -33,9 +33,17 @@ permissions:
 # Event name is part of the group so a push never cancels a manual or
 # scheduled run on the same branch; a manual run with development builds
 # has its own group too.
+#
+# A run in progress is never cancelled by a newer push: it finishes, saves
+# its caches and reports. Only the newest waiting run of a group is kept, so
+# a burst of pushes runs at most twice (the run in progress and the newest
+# commit). Cancelling in progress left the Rust caches cold: a cancelled job
+# saves no cache, and frequent pushes cancelled most runs before the
+# cold build finished. Pull request updates still cancel (CI speed-up, Dec
+# 2026; see docs/docs/testing/ci-strategy.md#ci-time).
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}${{ inputs.dev_builds && '-dev-builds' || '' }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -46,6 +54,10 @@ jobs:
     name: Plan
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    # actions: read finds the branch's last passing run (Select validation).
+    permissions:
+      contents: read
+      actions: read
     outputs:
       tier: ${{ steps.plan.outputs.tier }}
       reason: ${{ steps.plan.outputs.reason }}
@@ -83,7 +95,21 @@ jobs:
           REPO: ${{ github.repository }}
           TIER: ${{ inputs.tier }}
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          BRANCH: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
         run: |
+          # A branch push is compared with the last commit of this branch
+          # whose push run passed, not only with the previous push: pushes
+          # whose runs were skipped, cancelled or failed are tested again.
+          # Falls back to the previous push when there is no such commit.
+          if [ "$EVENT" = push ]; then
+            green=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?branch=$BRANCH&event=push&status=success&per_page=1" \
+              --jq '.workflow_runs[0].head_sha // empty' 2>/dev/null || true)
+            if [ -n "$green" ] && git merge-base --is-ancestor "$green" "$GITHUB_SHA" 2>/dev/null; then
+              echo "Comparing with $green, the last commit whose push run passed (previous push: $BASE)"
+              BASE=$green
+            fi
+          fi
           args=(--event "$EVENT" --ref "$REF" --base "$BASE" --head "$GITHUB_SHA" --github-output "$GITHUB_OUTPUT")
           [ "$DRAFT" = "true" ] && args+=(--draft)
           [ -n "$HEAD_REPO" ] && [ "$HEAD_REPO" != "$REPO" ] && args+=(--fork)
@@ -121,6 +147,13 @@ jobs:
     env:
       TIER: ${{ needs.plan.outputs.tier }}
       PACKAGES: ${{ needs.plan.outputs.packages }}
+      # Line tables only for debug and test builds of this job: panics and
+      # backtraces keep file and line, and the target directory and its
+      # cache are much smaller, so they stay within the repository's cache
+      # limit (see ci-strategy.md#ci-time). Jobs that debug real programs
+      # (Real toolchains) keep full debug info.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v4
       # The extended tier filled the runner's disk on 2026-12-15 (extended
@@ -221,6 +254,9 @@ jobs:
     env:
       RUSTFLAGS: -D warnings
       PACKAGES: ${{ needs.plan.outputs.packages }}
+      # Line tables only (see the Rust (Linux) job and ci-strategy.md#ci-time).
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
     defaults:
       run:
         shell: bash
@@ -515,9 +551,16 @@ jobs:
             ~/.gradle/caches/modules-2
           key: java-real-${{ hashFiles('crates/ide-core/tests/java_real.rs', 'extensions/languages/java/tests/*.rs') }}
           restore-keys: java-real-
+      # One Rust cache for the legs that share the dependency graph, saved
+      # by the core leg only (even if its tests fail: the dependencies are
+      # still good); fuzzing keeps its own. Eleven per-leg caches did not
+      # fit the repository's cache limit beside the other jobs and were
+      # evicted before they were reused (ci-strategy.md#ci-time).
       - uses: Swatinem/rust-cache@v2
         with:
-          key: real-${{ matrix.slice }}
+          shared-key: real-${{ matrix.slice == 'fuzz' && 'fuzz' || 'toolchains' }}
+          save-if: ${{ matrix.slice == 'core' || matrix.slice == 'fuzz' }}
+          cache-on-failure: true
       - name: Native editor view fuzzing (5 minutes, NF-002)
         if: ${{ !cancelled() && matrix.slice == 'fuzz' }}
         env:
@@ -743,7 +786,11 @@ jobs:
           echo "TMPDIR=$RUNNER_TEMP/pinned" >> "$GITHUB_ENV"
           echo "NUGET_PACKAGES=$RUNNER_TEMP/nuget" >> "$GITHUB_ENV"
           cd "$RUNNER_TEMP/pinned" && dotnet --version && dotnet --list-sdks
+      # Reuses the Real toolchains cache; saves none of its own.
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: real-toolchains
+          save-if: false
       - name: .NET vertical slice against the pinned SDK and csharp-ls
         run: cargo test --locked -p ide-core --test dotnet_real -- --ignored
 
@@ -924,6 +971,10 @@ jobs:
           - { name: macOS, os: macos-latest }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    env:
+      # Line tables only: smaller test binaries and cache (ci-strategy.md#ci-time).
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
     defaults:
       run:
         shell: bash
@@ -1007,6 +1058,10 @@ jobs:
     defaults:
       run:
         working-directory: apps/desktop-web
+    env:
+      # Line tables only (see the Rust (Linux) job and ci-strategy.md#ci-time).
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v4
       - name: WebKitGTK, sandbox helpers and Xvfb
@@ -1105,6 +1160,9 @@ jobs:
         working-directory: apps/desktop-web
     env:
       SORITE_WEB: src-tauri/target/debug/sorite-web${{ matrix.os == 'windows-latest' && '.exe' || '' }}
+      # Line tables only (see the Rust (Linux) job and ci-strategy.md#ci-time).
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -1140,16 +1198,20 @@ jobs:
 
   web-dev-builds:
     # Experimental, unsigned builds of the WebView workbench for testing on
-    # real hardware. Built after every push whose CI result passed and that
-    # affected either desktop frontend, and in a manual run with dev_builds ticked
-    # (after its CI result passes too). The archives are this run's
+    # real hardware. Built in a manual run with dev_builds ticked (at each
+    # checkpoint), or after a push whose head commit message ends with
+    # [dev-build] and that affected either desktop frontend, once its CI
+    # result passes. Not after every push: eight archives per push took the
+    # macOS runners and the cache space the test jobs need
+    # (ci-strategy.md#ci-time). The archives are this run's
     # artifacts (14 days): no release, no tag, no signing credentials, not
     # part of CI result. See docs/docs/development/web-dev-builds.md.
     name: WebView dev build (${{ matrix.target }})
     needs: [plan, result]
     if: >-
       always() && needs.result.result == 'success' &&
-      ((github.event_name == 'push' && (needs.plan.outputs.web == 'true' || contains(format(' {0} ', needs.plan.outputs.packages), ' axiom-desktop '))) ||
+      ((github.event_name == 'push' && endsWith(github.event.head_commit.message, '[dev-build]') &&
+        (needs.plan.outputs.web == 'true' || contains(format(' {0} ', needs.plan.outputs.packages), ' axiom-desktop '))) ||
        (github.event_name == 'workflow_dispatch' && inputs.dev_builds))
     strategy:
       fail-fast: false
@@ -1186,9 +1248,13 @@ jobs:
           rustup toolchain install
           rustup target add ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
+        # Registry only: eight release target directories (about 5 GB) did
+        # not fit the repository's cache limit and evicted the test jobs'
+        # caches (ci-strategy.md#ci-time).
         with:
           workspaces: apps/desktop-web/src-tauri
           key: dev-build-${{ matrix.target }}
+          cache-targets: false
       - run: npm ci
       - run: npm run build
       - name: Release build
@@ -1255,15 +1321,16 @@ jobs:
 
   native-dev-builds:
     # Experimental, unsigned builds of the native workbench (ADR 0044),
-    # beside the WebView builds and on the same rules: after a push whose
-    # CI result passed and that affected either desktop frontend, or in a manual run
-    # with dev_builds ticked. Run artifacts only (14 days): no release, no
+    # beside the WebView builds and on the same rules: in a manual run with
+    # dev_builds ticked, or after a [dev-build] push whose CI result passed
+    # and that affected either desktop frontend. Run artifacts only (14 days): no release, no
     # tag, no signing. See docs/docs/development/native-benchmarks.md.
     name: Native dev build (${{ matrix.target }})
     needs: [plan, result]
     if: >-
       always() && needs.result.result == 'success' &&
-      ((github.event_name == 'push' && (needs.plan.outputs.web == 'true' || contains(format(' {0} ', needs.plan.outputs.packages), ' axiom-desktop '))) ||
+      ((github.event_name == 'push' && endsWith(github.event.head_commit.message, '[dev-build]') &&
+        (needs.plan.outputs.web == 'true' || contains(format(' {0} ', needs.plan.outputs.packages), ' axiom-desktop '))) ||
        (github.event_name == 'workflow_dispatch' && inputs.dev_builds))
     strategy:
       fail-fast: false
@@ -1287,8 +1354,10 @@ jobs:
           rustup toolchain install
           rustup target add ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
+        # Registry only, as for the WebView dev builds.
         with:
           key: native-dev-build-${{ matrix.target }}
+          cache-targets: false
       - name: Runtime libraries for a headless launch
         if: runner.os == 'Linux'
         run: |

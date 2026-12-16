@@ -153,8 +153,110 @@ def load_tiers(packages: dict, path: Path = TIERS_FILE) -> dict:
 # --- planning ----------------------------------------------------------------
 
 
-def classify(paths: list[str], packages: dict) -> dict:
-    """Map changed paths to affected packages and flags. Unknown paths widen to all."""
+# Shared files whose change can be traced to particular packages by comparing
+# the two versions (see `narrowed_owners`). Without both versions they still
+# select everything.
+NARROWABLE_FILES = ("Cargo.lock", "tools/ci/test-tiers.toml")
+
+
+def _lock_key(entry: dict) -> tuple:
+    return (entry["name"], entry.get("version", ""), entry.get("source", ""))
+
+
+def lock_affected_members(base_text: str, head_text: str, packages: dict) -> set:
+    """Workspace packages whose resolved dependency graph differs between two Cargo.lock files.
+
+    An entry counts as changed when it was added, removed, or its checksum or
+    dependency list differs. Every lock entry that reaches a changed entry,
+    in either version, is affected; the result is the workspace members
+    among them (entries without a source)."""
+    graphs = []
+    entries = []
+    for text in (base_text, head_text):
+        lock = tomllib.loads(text)
+        found = {}
+        for entry in lock.get("package", []):
+            found[_lock_key(entry)] = (entry.get("checksum", ""), tuple(sorted(entry.get("dependencies", []))))
+        entries.append(found)
+        by_name = {}
+        for key in found:
+            by_name.setdefault(key[0], []).append(key)
+        # Edges dependency -> dependant. A dependency string is "name",
+        # "name version" or "name version (source)".
+        reverse = {}
+        for key, (_, deps) in found.items():
+            for dep in deps:
+                parts = dep.split(" ", 2)
+                candidates = by_name.get(parts[0], [])
+                if len(parts) > 1:
+                    candidates = [c for c in candidates if c[1] == parts[1]]
+                for target in candidates:
+                    reverse.setdefault(target, set()).add(key)
+        graphs.append(reverse)
+    base, head = entries
+    changed = {key for key in set(base) | set(head) if base.get(key) != head.get(key)}
+    affected = set(changed)
+    queue = list(changed)
+    while queue:
+        key = queue.pop()
+        for reverse in graphs:
+            for dependant in reverse.get(key, ()):
+                if dependant not in affected:
+                    affected.add(dependant)
+                    queue.append(dependant)
+    return {key[0] for key in affected if not key[2] and key[0] in packages}
+
+
+def tier_affected_packages(base_text: str, head_text: str) -> set | None:
+    """Packages whose test classification differs between two test-tiers.toml files.
+
+    None when anything other than the [fast] and [deep] tables changed."""
+    base, head = tomllib.loads(base_text), tomllib.loads(head_text)
+    if {k: v for k, v in base.items() if k not in ("fast", "deep")} != {
+        k: v for k, v in head.items() if k not in ("fast", "deep")
+    }:
+        return None
+    result = set()
+    for tier in ("fast", "deep"):
+        old, new = base.get(tier, {}), head.get(tier, {})
+        for name in set(old) | set(new):
+            if sorted(old.get(name, [])) != sorted(new.get(name, [])):
+                result.add(name)
+    return result
+
+
+def narrowed_owners(path: str, read, packages: dict) -> set | None:
+    """Packages affected by a change to a NARROWABLE_FILES path, or None for all.
+
+    `read(path, side)` returns the file's text at "base" or "head", or None
+    when that version is unavailable (for example the file is new)."""
+    if read is None:
+        return None
+    base_text, head_text = read(path, "base"), read(path, "head")
+    if base_text is None or head_text is None:
+        return None
+    try:
+        if path == "Cargo.lock":
+            return lock_affected_members(base_text, head_text, packages)
+        found = tier_affected_packages(base_text, head_text)
+    except (tomllib.TOMLDecodeError, KeyError, TypeError):
+        return None
+    if found is None or not found <= set(packages):
+        return None
+    return found
+
+
+def _is_plan_test(path: str) -> bool:
+    """Unit tests of the CI tooling (tools/ci/test_*.py), which the Plan job runs."""
+    folder, _, name = path.rpartition("/")
+    return folder == "tools/ci" and name.startswith("test_") and name.endswith(".py")
+
+
+def classify(paths: list[str], packages: dict, read=None) -> dict:
+    """Map changed paths to affected packages and flags. Unknown paths widen to all.
+
+    With `read` (see `narrowed_owners`), a change to Cargo.lock or the test
+    tier table selects only the packages it affects."""
     owners = sorted(((pkg["dir"] + "/", name) for name, pkg in packages.items()), reverse=True)
     changed = set()
     everything = False
@@ -177,8 +279,15 @@ def classify(paths: list[str], packages: dict) -> dict:
             continue
         if path in INERT_FILES or path.startswith(INERT_PREFIXES):
             continue
+        if _is_plan_test(path):
+            continue  # The Plan job runs these itself; no Rust job depends on them.
         if path in DEPENDENCY_FILES:
             dependencies = True
+        if path in NARROWABLE_FILES:
+            found = narrowed_owners(path, read, packages)
+            if found is not None:
+                changed |= found
+                continue
         owner = next((name for prefix, name in owners if path.startswith(prefix)), None)
         if owner is not None:
             changed.add(owner)
@@ -208,6 +317,7 @@ def plan(
     requested_tier: str | None = None,
     changed: list[str] | None = None,
     packages: dict | None = None,
+    read=None,
 ) -> dict:
     """Decide what to run. `changed=None` means the changed files are unknown."""
     packages = packages if packages is not None else load_workspace()
@@ -241,7 +351,7 @@ def plan(
         if changed is None and not reason.endswith("run"):
             reason += "; changed files unknown, testing everything"
     else:
-        scope = classify(changed, packages)
+        scope = classify(changed, packages, read)
         if scope["packages"]:
             scope["packages"] |= REPOSITORY_SCANS & set(packages)
 
@@ -306,6 +416,29 @@ def required_jobs(flags: dict) -> list[str]:
     if flags.get("preview_host"):
         jobs.append("Preview host (Linux)")
     return jobs
+
+
+def git_reader(base: str, head: str):
+    """A `read(path, side)` for `classify` that reads files from two commits."""
+    # changed_files diffs base...head, so the old side is the merge base.
+    try:
+        base = subprocess.run(
+            ["git", "merge-base", base, head], cwd=ROOT, check=True, capture_output=True, text=True,
+        ).stdout.strip()
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return None
+    revs = {"base": base, "head": head}
+
+    def read(path: str, side: str) -> str | None:
+        try:
+            return subprocess.run(
+                ["git", "show", f"{revs[side]}:{path}"],
+                cwd=ROOT, check=True, capture_output=True, text=True,
+            ).stdout
+        except (subprocess.CalledProcessError, FileNotFoundError):
+            return None
+
+    return read
 
 
 def changed_files(base: str, head: str) -> list[str] | None:
@@ -397,7 +530,10 @@ def main(argv: list[str]) -> int:
         if args.command == "plan":
             load_tiers(load_workspace())
             changed = args.changed if args.changed is not None else changed_files(args.base, args.head)
-            result = plan(args.event, args.ref, args.draft, args.fork, args.tier or None, changed)
+            # Compare the old and new versions of shared files only for a
+            # real range; --changed lists have no versions to compare.
+            read = git_reader(args.base, args.head) if args.changed is None and changed is not None else None
+            result = plan(args.event, args.ref, args.draft, args.fork, args.tier or None, changed, read=read)
             print(json.dumps(result, indent=2))
             if args.github_output:
                 write_outputs(result, args.github_output)

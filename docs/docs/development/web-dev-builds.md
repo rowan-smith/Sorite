@@ -14,12 +14,12 @@ Windows SmartScreen and macOS Gatekeeper will warn about these binaries. Run one
 
 ## Getting a build
 
-Builds are made automatically after every push whose **CI result** passed, when the push affects either desktop frontend (the plan's `web` scope or `axiom-desktop` package). Both frontends are built from the same commit. A push that fails CI, or that only changes docs, gets no builds.
+Builds are made at each checkpoint by a manual run with `dev_builds` ticked (below), and after a push whose head commit message ends with `[dev-build]`, once its **CI result** passes and when the push affects either desktop frontend (the plan's `web` scope or `axiom-desktop` package). Both frontends are built from the same commit. Other pushes get no builds: eight archives after every push held up the test jobs ([CI time](../testing/ci-strategy.md#ci-time)).
 
-1. Open the push's CI run in **Actions** and wait for the **WebView dev build** and **Native dev build** jobs, which start once **CI result** has passed.
+1. Open the run in **Actions** and wait for the **WebView dev build** and **Native dev build** jobs, which start once **CI result** has passed.
 2. Download the artifact for your platform from the run's summary page. Artifacts are kept for 14 days.
 
-For a build of a commit that had none (for example a docs-only push), open **Actions > CI > Run workflow**, pick the branch and tick **Also build experimental, unsigned WebView and native archives**. Any tier works; `fast` is quickest. The builds start once that run's **CI result** passes. From the command line: `gh api -X POST repos/<owner>/<repo>/actions/workflows/ci.yml/dispatches -f ref=<branch> -f 'inputs[tier]=fast' -F 'inputs[dev_builds]=true'`.
+For a build of any commit, open **Actions > CI > Run workflow**, pick the branch and tick **Also build experimental, unsigned WebView and native archives**. Any tier works; `fast` is quickest. The builds start once that run's **CI result** passes. From the command line: `gh api -X POST repos/<owner>/<repo>/actions/workflows/ci.yml/dispatches -f ref=<branch> -f 'inputs[tier]=fast' -F 'inputs[dev_builds]=true'`.
 
 | Artifact | For | Smoke test in CI |
 |---|---|---|

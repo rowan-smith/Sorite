@@ -274,6 +274,98 @@ class Required(unittest.TestCase):
             self.assertEqual(out.read_text(), 'required_jobs=["A (b)", "C"]\n')
 
 
+LOCK_BASE = """
+version = 4
+
+[[package]]
+name = "ide-text"
+version = "0.1.0"
+dependencies = ["smol"]
+
+[[package]]
+name = "ide-ai"
+version = "0.1.0"
+dependencies = ["serde"]
+
+[[package]]
+name = "smol"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aa"
+
+[[package]]
+name = "serde"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bb"
+"""
+
+
+def reader(files):
+    """A read(path, side) over {(path, side): text}."""
+    return lambda path, side: files.get((path, side))
+
+
+class Narrowing(unittest.TestCase):
+    """Cargo.lock and test-tiers.toml select only what changed when both versions are known."""
+
+    def lock_plan(self, head):
+        files = {("Cargo.lock", "base"): LOCK_BASE, ("Cargo.lock", "head"): head}
+        return ci.plan("push", "refs/heads/x", changed=["Cargo.lock"], packages=WS, read=reader(files))
+
+    def test_lock_bump_selects_the_users_and_their_dependants(self):
+        p = self.lock_plan(LOCK_BASE.replace('version = "1.0.0"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\nchecksum = "aa"',
+                                             'version = "1.0.1"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\nchecksum = "ab"'))
+        # smol moved: ide-text uses it, and everything above ide-text follows.
+        self.assertEqual(p["packages"].split(), TEXT_DEPENDANTS)
+        self.assertTrue(p["dependencies"], "a lock change always audits")
+
+    def test_transitive_lock_change_reaches_the_member(self):
+        head = LOCK_BASE.replace('checksum = "bb"', 'checksum = "bb"\ndependencies = ["itoa"]') + (
+            '\n[[package]]\nname = "itoa"\nversion = "1.0.0"\n'
+            'source = "registry+https://github.com/rust-lang/crates.io-index"\nchecksum = "cc"\n')
+        self.assertEqual(self.lock_plan(head)["packages"].split(), AI_DEPENDANTS)
+
+    def test_unchanged_graph_selects_no_package(self):
+        p = self.lock_plan(LOCK_BASE + "\n")
+        self.assertEqual(p["packages"], "")
+        self.assertTrue(p["dependencies"])
+
+    def test_lock_without_both_versions_tests_everything(self):
+        for files in ({}, {("Cargo.lock", "head"): LOCK_BASE}, {("Cargo.lock", "base"): LOCK_BASE, ("Cargo.lock", "head"): "not toml ["}):
+            p = ci.plan("push", "refs/heads/x", changed=["Cargo.lock"], packages=WS, read=reader(files))
+            self.assertEqual(p["packages"].split(), EVERY, files)
+
+    def tiers_plan(self, base, head):
+        files = {("tools/ci/test-tiers.toml", "base"): base, ("tools/ci/test-tiers.toml", "head"): head}
+        return ci.plan("push", "refs/heads/x", changed=["tools/ci/test-tiers.toml"], packages=WS, read=reader(files))
+
+    def test_tier_entry_change_selects_that_package(self):
+        p = self.tiers_plan('[fast]\nide-ai = ["a"]\nide-text = ["t"]\n', '[fast]\nide-ai = ["a", "b"]\nide-text = ["t"]\n')
+        self.assertEqual(p["packages"].split(), AI_DEPENDANTS)
+
+    def test_moving_a_target_between_tiers_selects_its_package(self):
+        p = self.tiers_plan('[fast]\nide-ai = ["a", "b"]\n[deep]\n', '[fast]\nide-ai = ["a"]\n[deep]\nide-ai = ["b"]\n')
+        self.assertEqual(p["packages"].split(), AI_DEPENDANTS)
+
+    def test_other_tier_tables_or_unknown_packages_test_everything(self):
+        for base, head in [('[fast]\n', '[fast]\n[slow]\nx = 1\n'), ('[fast]\n', '[fast]\nnot-a-package = ["a"]\n')]:
+            self.assertEqual(self.tiers_plan(base, head)["packages"].split(), EVERY, head)
+
+    def test_ci_tooling_unit_tests_select_no_package(self):
+        p = plan("push", ["tools/ci/test_selection.py", "tools/ci/test_unsafe_check.py"], ref="refs/heads/x")
+        self.assertEqual(p["packages"], "")
+        # The tooling they test still selects everything.
+        self.assertEqual(plan("push", ["tools/ci/unsafe_check.py"], ref="refs/heads/x")["packages"].split(), EVERY)
+
+    def test_git_reader_reads_both_sides(self):
+        read = ci.git_reader("HEAD~1", "HEAD")
+        if read is None:
+            self.skipTest("shallow clone without a parent commit")
+        self.assertIsNotNone(read("Cargo.toml", "head"))
+        self.assertIsNone(read("no/such/file", "head"))
+
+
 class Ranges(unittest.TestCase):
     def test_new_branch_or_missing_commit_means_unknown(self):
         self.assertIsNone(ci.changed_files(ci.ZERO_SHA, "HEAD"))
