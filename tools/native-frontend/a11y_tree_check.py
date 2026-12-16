@@ -260,6 +260,11 @@ def main() -> int:
         file = Path(tmp) / NAME
         file.write_text(text, encoding="utf-8", newline="\n")
         env = dict(os.environ, AXIOM_CONFIG_DIR=str(Path(tmp) / "config"))
+        # First launch is done (Phase 3 038): this check drives the editor,
+        # and the first-launch dialog would take its keys.
+        (Path(tmp) / "config").mkdir(exist_ok=True)
+        (Path(tmp) / "config" / "first-launch.toml").write_text(
+            'at = 0\nversion = "check"\nskipped = true\n', encoding="utf-8")
         if sys.platform.startswith("linux"):
             enable_atspi()
         proc = subprocess.Popen([binary, "--caret", "steady", str(file)], env=env,

@@ -41,6 +41,11 @@ def main() -> int:
         target = Path(tmp) / "a.txt"
         target.write_bytes(b"alpha beta gamma\nsecond line\n")
         env = dict(os.environ, AXIOM_CONFIG_DIR=str(Path(tmp) / "config"))
+        # First launch is done (Phase 3 038): this check drives the editor,
+        # and the first-launch dialog would take its keys.
+        (Path(tmp) / "config").mkdir(exist_ok=True)
+        (Path(tmp) / "config" / "first-launch.toml").write_text(
+            'at = 0\nversion = "check"\nskipped = true\n', encoding="utf-8")
         proc = subprocess.Popen([binary, "--caret", "steady", str(target)], env=env,
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
