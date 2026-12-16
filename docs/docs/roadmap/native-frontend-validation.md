@@ -2793,6 +2793,29 @@ Authorised by item 4 of the checkpoint review while NF-027 stays open. NF-028 is
 
 No business decision (trust, permissions, risk, diffing, ranking, persistence, language results) was found implemented in a frontend. The two duplicates above are NF-028 work items; nothing was changed in `apps/desktop-web` in this preparation.
 
+### NF-028 implementation while NF-027 waits (2026-12-16) {#nf-028-work}
+
+Authorised at the second checkpoint review. NF-028 stays open; its task file stays until NF-027 is accepted.
+
+**Rainbow Brackets from the core (`19ada47`).** The WebView's TypeScript nesting algorithm is gone. `document_decorations` carries the core's computed text colours (`foreground`: UTF-16 range and a `#rrggbbaa` colour the host resolves from the theme role, or the error colour for an unmatched bracket); the page draws them over syntax colours and drops anything that is not a host-formatted colour. They arrive with the visible lines' syntax spans, so nothing waits in typing or scrolling. ADR 0073's transitional exception is closed. Rainbow Indents' guides are not drawn by the WebView (limitations page). Tests: `rainbow_brackets_arrive_as_the_cores_text_colours` (host) and the page's colour tests; WebView Rust suite and 1431 page tests pass locally.
+
+**Shared structure vectors (`1b7313c`).** `crates/ide-workbench/tests/structure_vectors.rs` runs 12 texts through the canonical Rust rules and writes `tests/data/structure-vectors.json` (indentation, indentation fold ends, guide columns, sticky headers per line). The WebView's `tests/structure.test.ts` runs the same cases through `guides.ts`, `folding.ts` and `sticky.ts`: all 49 cases agree. The WebView keeps its local copy for latency. CI selection runs the WebView job when the vectors change. Limit: the native guide for a blank line looks at most 64 lines away, the WebView's within the visible window; the vectors are shorter than that.
+
+**Duplicated-logic audit, completed.** Every module of `apps/desktop-web/src` (88 files, generated contract excluded) was classified by its stated purpose, and each candidate was compared with the native code:
+
+| Finding | Decision |
+|---|---|
+| Rainbow Brackets computed in TypeScript | **Removed** (above) |
+| Indentation, folding, sticky-scroll rules in both editors | **Kept for latency, tied by shared vectors** (above) |
+| Typing conveniences (`conveniences.ts`) | Kept for latency, tied by `typing-vectors.json` from the core (since Phase 2.5) |
+| Plain comparisons (Compare with Saved, local history): the WebView diffs with `@codemirror/merge`; the native dialog shows both texts side by side without a diff | Not a duplicate, a **gap**: neither uses the core's line diff (`ide_vcs::diff`, already used for version-control comparisons). Recorded for NF-029: give plain comparisons the core's hunks in both frontends |
+| Command palette filter (every word, in any order) | Same rule in `commandModel.ts` and `ide_workbench::model::commands`, tested on both sides; presentation of the core's registry. Kept |
+| Merge pane's "why not resolved yet", conflict navigation | Same presentation rules in `mergeModel.ts` and `model/merge.rs`; the core computes the unresolved lines and refuses to mark a file resolved. Kept |
+| Docking, tabs, keys, problems, version control, toolchains, tree, debug, AI, tasks, terminal-key models | Each shapes core state for its toolkit; decisions stay in the core. Kept |
+| Bridge, sync, replica, metering, perf and compatibility modules | WebView-only transport and measurement; no native counterpart |
+
+No business decision (trust, permissions, risk, diffing of version-control changes, ranking, persistence, language results) is implemented in either frontend.
+
 ## Test inventory
 
 The WebView frontend's tests at the NF-001 commit, by group, with the package that ports each one. Counts are generated (see the full list at the end of the [parity list](#parity-list)). Rule 10 of the specification applies: a test is ported, replaced by a native test of the same behaviour, or its removal is justified here.
