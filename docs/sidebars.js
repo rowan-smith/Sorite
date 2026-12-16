@@ -169,6 +169,7 @@ module.exports = {
         'roadmap/frontend-feasibility-stage-c',
         'roadmap/native-frontend-migration',
         'roadmap/native-frontend-validation',
+        'roadmap/native-frontend-acceptance',
         'roadmap/unsafe-exception-review',
       ],
     },

@@ -1,0 +1,102 @@
+---
+title: Native frontend acceptance trace (draft)
+sidebar_label: Native frontend acceptance trace
+---
+
+# Native frontend acceptance trace (draft)
+
+:::warning[Draft for NF-029, not an acceptance]
+
+This page prepares the independent requirements-to-evidence trace that NF-029 (checkpoint D) closes the migration with. It was started on 2026-12-16, while NF-027 waits for physical verification, as the owner authorised. **Nothing here declares production verification complete.** Rows that need hardware, a screen reader, an input method or a real window stay open until the [owner-run kit](../testing/owner-run-kit.md) results arrive. NF-027, NF-028 and NF-029 stay open.
+
+:::
+
+Each row names a requirement of [ADR 0044](../adr/0044-native-workbench-and-editor.md) or the [migration specification](./native-frontend-migration.md), where its evidence is, and its status:
+
+- **Met (CI)**: implemented, with tests that pass on Linux, Windows and macOS CI runners. CI runners are virtual machines; this is engineering evidence, not hardware evidence.
+- **Met (CI), hardware pending**: as above, with a pending-verification row (PV-n) that must still pass on a physical machine.
+- **Limited**: implemented with a recorded limit the owner has accepted or deferred.
+- **Open**: not met yet.
+
+Evidence links point to sections of the [validation ledger](./native-frontend-validation.md).
+
+## ADR 0044 decisions
+
+| § | Requirement | Evidence | Status |
+|---|---|---|---|
+| 1 | One process: core, toolkit-free workbench model, editor view, thin toolkit layer; rich content in separate preview processes | [NF-001](./native-frontend-validation.md#nf-001-promote-the-view-and-model-crates), [NF-007](./native-frontend-validation.md#nf-007-workbench-model-views-docks-tabs-commands-menus-focus-core-events), [NF-021](./native-frontend-validation.md#nf-021-preview-host) | Met (CI) |
+| 2 | egui first; model and view independent of the toolkit; no general-purpose GUI framework | Crate boundaries (`ide-workbench`, `ide-editor-view` have no egui dependency); lint `views_reach_files_only_through_the_core` | Met (CI) |
+| 2 | Text that can hold user content is laid out by the editor view's layout, not egui's | [NF-011](./native-frontend-validation.md#nf-011-shell-rails-docks-tabs-splits-status-bar-palette-quick-open-menus); label cache bounded even without frames ([NF-027](./native-frontend-validation.md#nf-027)) | Met (CI), hardware pending (PV-1) |
+| 2 | Repaint only on events; caret stops blinking after input | [NF-004](./native-frontend-validation.md#nf-004-rendering-presenters-renderer-choice-retained-surface-caret) | Met (CI), hardware pending (PV-4) |
+| 3 | Two presenters (mesh, retained software surface); renderer chosen before the first window, automatic with override | [NF-004](./native-frontend-validation.md#nf-004-rendering-presenters-renderer-choice-retained-surface-caret), ADR 0045 | Met (CI), hardware pending (PV-4) |
+| 4 | Core authoritative for text, undo, selections, persistence, trust; every edit one core transaction; no page-side replica | [NF-003](./native-frontend-validation.md#nf-003-the-native-application-uses-the-editor-view), [NF-013](./native-frontend-validation.md#nf-013-editor-features-and-multi-caret-correctness) | Met (CI) |
+| 4 | The experiment's limits are production requirements | [Correctness table](#correctness-requirements) below | See below |
+| 5.1 | Page content under an enforceable sandbox, verified before load; refused with a reason otherwise | Real-host tests on three systems ([NF-027](./native-frontend-validation.md#nf-027)) | Met (CI), hardware pending (PV-12) |
+| 5.2 | Typed, versioned, bounded channel; strict content policy; navigation refused except the served page | `ide-preview-channel` limits and fuzzing; real-host tests | Met (CI) |
+| 5.3 | Extension content keeps an enforceable boundary on every platform; containment never weakened | Linux: hostile-panel test passes. Windows and macOS: panels **refused** (WebRTC escapes); owner accepted as a deliberate limitation ([ADR 0084](../adr/0084-preview-host-arrangement-per-platform.md#owner-decision-2026-12-16)) | Limited; PV-13 open, containment scheduled with P4-036 |
+| 5.4 | First-party preview in-process only where memory is returned; otherwise isolated | Isolated on all three systems; reclamation within 0.3 to 1.8 MiB of the start after closing (CI runners) | Met (CI), hardware pending (PV-12) |
+| 5.5 | Created on show, ended when closed or hidden, never warm; crash or hang ends it with Reload | Window tests with a fake host ([NF-021](./native-frontend-validation.md#nf-021-preview-host)) | Met (CI) |
+| 6 | Declarative contributions drawn natively; custom UI only in an isolated panel host; no in-process extension UI; confirmations first-party and undrawable by contributions | [NF-022](./native-frontend-validation.md#nf-022-extension-ui), [NF-024](./native-frontend-validation.md#nf-024-dialogs) | Met (CI) (panels as 5.3) |
+| 7 | Views reach workspace services only through the core; no local-only path assumptions in model or views | [NF-008](./native-frontend-validation.md#nf-008-workspace-service-boundary-and-remote-readiness); lint and boundary tests | Met (CI) |
+| 8 | Reuse: WebView pure models ported with their cases; pinned Wry reused by the preview host | Parity list; [NF-028 work](./native-frontend-validation.md#nf-028-work) | Met (CI) |
+| Amendment | Both frontends kept, maintained, built, tested, with development artifacts; one core, no duplicated business logic | Extended run 49709857600 (both frontends, 5 targets); [NF-028 audit](./native-frontend-validation.md#nf-028-work) | Met (CI); NF-028 open |
+
+## Correctness requirements
+
+From the specification's [correctness table](./native-frontend-migration.md#correctness-requirements-carried-from-the-experiment).
+
+| Area | Requirement | Evidence | Status |
+|---|---|---|---|
+| Shaping | Context across piece borders; direction controls carried; whole-line direction | [NF-002](./native-frontend-validation.md#nf-002-editor-view-text-correctness); 5000 generated seeds clean, the last four fixed in NF-027 | Met (CI), hardware pending (PV-1) |
+| Labels | Labels with user text shaped by the editor's layout | [NF-011](./native-frontend-validation.md#nf-011-shell-rails-docks-tabs-splits-status-bar-palette-quick-open-menus) | Met (CI), hardware pending (PV-1) |
+| Soft wrap | Continuous across borders; stable scroll position | [NF-002](./native-frontend-validation.md#nf-002-editor-view-text-correctness) | Met (CI) |
+| Accessibility | Document-relative stable positions; rectangles on request; long lines in pieces; inlay mapping | [NF-005](./native-frontend-validation.md#nf-005-accessibility-foundation-and-document-relative-text) | Limited: off-screen rectangles and long-line reading are reassessed after real screen-reader evidence (owner, 2026-12-16); PV-5 open |
+| Multi-caret | Core typing rules for every selection in one transaction; affinity survives undo, redo and external edits | [NF-013](./native-frontend-validation.md#nf-013-editor-features-and-multi-caret-correctness) | Met (CI) |
+| Input | Real input methods on each platform | Injected-event tests only | Open: PV-6 |
+| Terminal | Colours and attributes from the core's snapshot | [NF-016](./native-frontend-validation.md#nf-016-terminal-and-tasks) | Met (CI) |
+| Comparison | Side by side with aligned scrolling, staging and editing | [NF-019](./native-frontend-validation.md#nf-019-version-control-views) | Met (CI). Plain comparisons (Compare with Saved) show both texts without the core's hunks: a gap found by the NF-028 audit, for NF-029 |
+| Popups | A popup may leave the window where the platform allows | Deferred by the owner until screen-reader evidence | Open (deferred) |
+
+## Specification rules, security, accessibility, platforms, budgets
+
+| Area | Requirement | Evidence | Status |
+|---|---|---|---|
+| Rules | WebView stays the production default until the owner approves the switch | README, architecture overview, ADR 0029 and 0044 amendments | Met |
+| Rules | Nothing claimed without evidence; VM figures labelled | Ledger entry format; PV-7 internal versus external timing labels ([NF-027](./native-frontend-validation.md#nf-027)) | Met |
+| Testing | No test weakened; WebView tests ported or justified | Parity list, test inventory | Met (CI) |
+| Security | NF-025 review; S-4 and S-5 accepted residual risks | [NF-025](./native-frontend-validation.md#nf-025-security), [S-4/S-5](./native-frontend-validation.md#nf-026-s4-s5) | Met (CI); fuzzing on Windows and macOS pending (PV-15) |
+| Security | Dead proxy is not a general boundary | ADR 0084 owner decision | Recorded |
+| Accessibility | Every control named; AT-SPI, UIA and AX tree checks in CI | `a11y_tree_check.py`, `assert_every_control_named` | Met (CI); real screen readers open (PV-5, PV-8 to PV-14) |
+| Cross-platform | Linux X11 and Wayland, Windows x64, macOS arm64 and x64 build and test | Extended runs; dev builds for 5 targets | Met (CI) except Wayland in a real session (open) |
+| Budgets | Measured by scope with full conditions; advisory | [NF-026 performance](./native-frontend-validation.md#nf-026-perf), kit FORMAT 2 | VM figures only; hardware measurement open (PV-2, PV-7) |
+
+## Register of uncertainties
+
+From the specification's [register](./native-frontend-migration.md#register-of-uncertainties). NF-029 must leave each entry resolved, accepted by the owner, or handed to a named later package.
+
+| Uncertainty | State now | Proposed disposition |
+|---|---|---|
+| Hardware memory, latency, start-up, idle CPU | VM and CI figures only | Owner-run kit (M session); then Phase 4H P4H-003 |
+| Initial renderer; software rendering at 4K; caret blink on hardware | Defaults chosen on VM evidence (ADR 0045) | Owner-run kit; P4H-016 rendering reassessment |
+| Real input methods | Injected events only | Owner-run kit (I session) |
+| Real screen readers; document-relative positions over a moving window | Tree checks in CI only | Owner-run kit (S session); popups and rectangles reassessed then |
+| Complex text in labels | Resolved in NF-011 | Resolved |
+| Preview embedding on Wayland; focus hand-over | Separate window built, not exercised in a real Wayland session | Owner-run kit (W10) |
+| In-process control for extension content on macOS | Resolved: isolated host chosen; panels refused on macOS (WebRTC) | Containment with P4-036; PV-13 |
+| In-process WebView memory on Windows and macOS | Resolved: isolated host on both, reclamation measured on CI runners | Hardware figures in the kit |
+| HiDPI, mixed DPI, fractional scaling | Tests at scale factors; no real monitors | Owner-run kit (W1) |
+| egui, Parley, AccessKit, winit churn | Versions pinned; upgrades recorded | Continues per release |
+| CPU backend for egui at 0.0.2 | Not relied on | Resolved (not used) |
+| Slint licence and capability | Not needed | Closed unless egui meets a stop condition |
+| Architect design artefacts | Not in the repository | Phase 5 P5-001 |
+| Remote workspace boundary and transport | Frontend side fixed in NF-008 | Phase 4 P4-039 |
+| Foundational review decisions (events, registration, contracts) | Consumed through PF-004 to PF-011 | Resolved |
+| Who runs the manual protocols, on which machines | Owner | Owner (kit sessions) |
+| Terminal colours; multi-caret core rules | Resolved in NF-016 and NF-013 | Resolved |
+
+## What NF-029 still has to do
+
+- Close the plain-comparison gap (core hunks for Compare with Saved and local history in both frontends) or record it as accepted.
+- Take in the owner-run kit results, fix what they find and update each row above; never clear a pending row with VM or CI evidence.
+- Final measurements by scope on hardware, and a proposal for steady-state budgets.
+- Hand-over notes for Phase 4H (benchmarks, P4H-004 preview start-up, P4H-016 rendering) and Phase 5 (tokens, visual regression).
