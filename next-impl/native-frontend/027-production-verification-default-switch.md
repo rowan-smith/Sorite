@@ -29,7 +29,7 @@ The pending verification table; the hardware kit; the manual protocols; docs/doc
 ## Architectural and integration requirements
 
 - The switch is a separate commit after the owner's written approval; nothing else changes in it.
-- The WebView application remains buildable and available after the switch until NF-028 decides its fate.
+- The WebView application remains maintained, buildable, tested and available after the switch, for good (owner decision at checkpoint C; NF-028).
 
 ## Performance and resource requirements
 

@@ -2,7 +2,7 @@
 
 - Status: **Accepted in direction by the owner on 2026-12-10, with amendments** (all included below; listed under [Owner decisions](#owner-decisions-2026-12-10)). Implementation has not started and starts only on the owner's instruction. The WebView workbench remains the production default, buildable and available, until the owner explicitly approves the switch.
 - Date: 2026-12-10
-- Supersedes in part: [0029](./0029-frontend-roles-after-phase-2-5h.md), namely "no other rendering framework migration" and the WebView as the frontend for new user-interface work after the Phase 3 freeze. The WebView's role as production default in 0029 stays in force until the default switch. Will amend the page-side parts of [0040](./0040-docked-views-and-workspace-layout.md) when the native shell exists.
+- Supersedes in part: [0029](./0029-frontend-roles-after-phase-2-5h.md), namely "no other rendering framework migration" and the WebView as the frontend for new user-interface work after the Phase 3 freeze. The WebView's role as production default in 0029 stays in force until the default switch. Amended 2026-12-15/16: both frontends are kept for good ([below](#amendment-2026-12-15-both-frontends-are-kept)). Will amend the page-side parts of [0040](./0040-docked-views-and-workspace-layout.md) when the native shell exists.
 - Builds on [0002](./0002-ui-framework.md) (egui), [0027](./0027-webview-frontend-candidate.md), [0028](./0028-rendering-runtime-independence.md), [0033](./0033-capability-and-command-contracts.md)
 - Evidence: [Stage F and B ledger](../roadmap/frontend-feasibility-ledger.md), [Stage C ledger](../roadmap/frontend-feasibility-stage-c.md). Plan: [native frontend migration specification](../roadmap/native-frontend-migration.md)
 
@@ -133,7 +133,7 @@ Remote development is not built by this migration. The native frontend is built 
 | Asynchronous services | Every workspace service call from the frontend is asynchronous with cancellation, a visible pending state and a timeout. **The editor never waits synchronously on a workspace operation**: typing, scrolling, selection and undo use only local state |
 | Reconnection | A service can become unavailable and return. Views show a disconnected state, keep their last data marked stale, and resynchronise by revision on return. Unsaved documents survive a lost connection |
 | Events | Views learn of workspace changes through typed events from the core, not by polling or by watching files themselves |
-| Contract | The command and event types of `sorite-session-host` are kept when the WebView bridge is retired; they are the most complete description of the workspace-facing surface and the starting point for a remote protocol |
+| Contract | The command and event types of `sorite-session-host` are kept (the WebView bridge is no longer retired: see the 2026-12-15 amendment); they are the most complete description of the workspace-facing surface and the starting point for a remote protocol |
 | Previews and extension panels | Served through the core's scheme handler, so they follow the workspace wherever it is |
 
 Where the service boundary sits exactly, and which transport carries it, is decided by Phase 4 package P4-039 and the platform foundations plan (Phase 3A), within these constraints. The shared types for this boundary (execution targets, resource and document identities, disconnection and resynchronisation) are defined once, in the platform contracts; the native frontend consumes them and defines none of its own.
@@ -147,7 +147,7 @@ Where the service boundary sits exactly, and which transport carries it, is deci
 | Experiment crates `editor-view`, `core-bridge` (model and session) | Promoted into the product workspace with their tests |
 | Pinned Wry, sandbox options, content policy | Reused in the preview host |
 | WebView frontend's pure models (docking, tabs, commands, keys, problems, VCS, merge, diff) | Ported to the Rust workbench model with their test cases |
-| WebView workbench and session host | Stay the production default, buildable, tested and available until the owner explicitly approves the native default switch; their fate after that is a separate owner decision |
+| WebView workbench and session host | Stay the production default, buildable, tested and available until the owner explicitly approves the native default switch; after it they stay maintained, buildable, tested and available (owner, 2026-12-15) |
 | Typing vectors, acceptance scenarios, benchmark and window-check scripts | Reused against the native application |
 
 ## Consequences
@@ -155,7 +155,7 @@ Where the service boundary sits exactly, and which transport carries it, is deci
 - The WebView feature set is frozen for parity at the Phase 3 checkpoint after 013E. User-interface work after that point is built once, natively. Nothing is built twice by plan; see the sequencing in the specification.
 - Phase 2.5 package 014 (integration hand-over, egui retirement) is closed as superseded. Phase 5 targets the native frontend, after parity.
 - The project takes on text layout, input methods, accessibility and rendering as its own maintenance, with Parley (pre-1.0), egui (frequent breaking releases), AccessKit, winit and wgpu to track.
-- The bridge, the generated wire contract in the page, the document replica and its consistency machinery are removed from the main path.
+- The bridge, the generated wire contract in the page, the document replica and its consistency machinery are not on the native workbench's path. They stay in the WebView workbench, which is kept.
 - Untrusted text is shaped in the unsandboxed main process. The view is fuzzed with hostile text and fonts are never loaded from a workspace.
 - The WebView remains the product default until the owner switches it. Verification on physical hardware, with real screen readers and with real input methods is mandatory before that switch. It does not block intermediate checkpoints: where hardware or testers are not available, the verification is recorded as pending and development continues.
 
@@ -201,3 +201,7 @@ Acceptance of the migration is by the checkpoints and budgets in the [specificat
 ## Owner decision at the 013E checkpoint (2026-12-10)
 
 The owner approved the native frontend migration (NF packages) as a coordinated parallel track beside Phase 3A Stage B, respecting the ownership boundaries in ADR 0054 and the platform plan: shared core crates stay owned by the Phase 3 queue, and the migration consumes their contracts.
+
+## Amendment 2026-12-15: both frontends are kept
+
+Owner decision at checkpoint C (NF-026), reconciled with this record on 2026-12-16 (NF-027 checkpoint review). The native workbench is intended to become the preferred local desktop frontend, subject to production verification (NF-027) and the owner's separate approval of the default switch. The WebView workbench is **not** retired: it stays maintained, buildable, tested and available, with development artifacts, and may become the base for future browser and cloud work (separate future plan). Both use the shared core and service contracts; neither duplicates business logic. Where this record speaks of retiring the WebView bridge or of the WebView's fate as open, this amendment replaces it. ADRs 0027 and 0028 stay in force for the WebView workbench and the preview host.

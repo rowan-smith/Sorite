@@ -6,7 +6,7 @@ title: WebView frontend bridge
 
 :::info[Default frontend]
 
-This page describes `apps/desktop-web`, Sorite's default desktop frontend since 2026-12-09 ([ADR 0029](../adr/0029-frontend-roles-after-phase-2-5h.md); introduced by [ADR 0027](../adr/0027-webview-frontend-candidate.md)). The egui app in `apps/desktop` stays as a lightweight fallback over the same core.
+This page describes `apps/desktop-web`, Sorite's default desktop frontend since 2026-12-09 ([ADR 0029](../adr/0029-frontend-roles-after-phase-2-5h.md); introduced by [ADR 0027](../adr/0027-webview-frontend-candidate.md)). The native workbench in `apps/desktop` (egui shell, Sorite's own editor view) uses the same core.
 
 The native workbench in `apps/desktop` is intended to become the preferred local desktop frontend once it passes production verification and the owner approves the switch. This frontend is kept and maintained after that, as a possible base for future browser and cloud work. The Tauri app itself is not cloud-ready ([migration amendment](../roadmap/native-frontend-migration.md#amendment-2026-12-15-both-frontends-are-kept)).
 

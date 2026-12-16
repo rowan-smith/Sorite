@@ -15,11 +15,11 @@ cargo build --release                      # the IDE: target/release/sorite-web(
 
 Build the frontend before the Rust app: Tauri embeds `dist/` when it compiles.
 
-The egui app is kept as a lightweight fallback. From the repository root:
+The native workbench (`apps/desktop`) is the other maintained frontend; it is intended to become the local desktop default after production verification. From the repository root:
 
 ```sh
-cargo build --release -p axiom-desktop     # fallback IDE: target/release/axiom
-cargo build --release --workspace --bins   # fallback IDE, benchmark tool and fake language server
+cargo build --release -p axiom-desktop     # native workbench: target/release/axiom
+cargo build --release --workspace --bins   # native workbench, benchmark tool and fake language server
 ```
 
 Use release builds for anything you measure. Debug builds optimise dependencies (`opt-level = 2`) but not workspace crates.
@@ -29,7 +29,7 @@ Use release builds for anything you measure. Debug builds optimise dependencies 
 | Path | Contents |
 |---|---|
 | `apps/desktop-web` | The default IDE, `sorite-web`: React + CodeMirror 6 in Tauri 2 + Wry, over `sorite-session-host` (separate workspace). |
-| `apps/desktop` | The `axiom` binary, the egui/eframe fallback UI. |
+| `apps/desktop` | The `axiom` binary, the native workbench (egui shell, Sorite's editor view). Previews and extension panels open in `apps/preview-host`. |
 | `crates/ide-core` | Session, workspace, documents, trust, profiles, themes, decorations, commands. |
 | `crates/ide-text` | Rope documents, coordinates, undo/redo. |
 | `crates/ide-languages` | Language registry, Tree-sitter, LSP client and lifecycle, fake server. |

@@ -8,8 +8,8 @@ Prepared 2026-12-10 after the owner approved ADR 0044 and the migration specific
 
 - egui is the initial workbench toolkit; Slint is a conditional alternative. The workbench model and the editor view stay toolkit-independent. No general-purpose GUI framework.
 - The shared Rust core and the authoritative document are preserved. Reuse existing implementations.
-- The WebView workbench stays the production default, buildable, tested and available until the owner explicitly approves the native default switch (027).
-- Phase 3 freezes for parity after 013E. Foundation packages (001 to 010) may run alongside Phase 3.
+- The WebView workbench stays the production default, buildable, tested and available until the owner explicitly approves the native default switch (027), and both frontends stay maintained for good (owner, 2026-12-15).
+- Phase 3 freezes for parity after 013E (new views are built natively; the WebView is not frozen towards removal, see NF-028). Foundation packages (001 to 010) may run alongside Phase 3.
 - Missing hardware, platforms or testers never block an intermediate checkpoint: record a pending verification row and continue. Physical hardware, accessibility and input-method verification are mandatory before the default switch.
 - 004 chooses the initial renderer on evidence; the retained software renderer and damage tracking are permanent.
 - Untrusted extension content keeps an enforceable security boundary on every platform. A separate preview window on Wayland is an acceptable fallback.
