@@ -124,7 +124,7 @@ NF-029 asks that every queue, cache, job and buffer has a stated bound and overl
 
 Two kinds of entry still need wording before the final trace:
 
-- Per-tab state is bounded only by the number of open tabs. Tabs have no limit today. Measured cost, `open50` and `open100` workloads (150-line Rust files), release build at 9a3e7aa, three runs each: PSS rises from 119 MiB to 148 MiB with 50 tabs and to 167 MiB with 100 tabs, about 0.5 MiB a tab. Opening stays at a median of 16 to 17 ms a file (p95 under 20 ms) at the 100th tab. These are VM figures (4 vCPU Xeon 2.30 GHz, 16 GiB, Xvfb 1280x800, glow software rendering), not hardware figures. **Proposal:** no fixed tab limit, because every tab is one the user opened. Hand the memory-budgeted lifecycle of per-tab state to Phase 4H P4H-007 (adaptive editor view lifecycle), which already owns that question. This needs the owner's acceptance.
+- Per-tab state is bounded only by the number of open tabs. Tabs have no limit today. Measured cost, `open50` and `open100` workloads (150-line Rust files), release build at 9a3e7aa, three runs each: PSS rises from 119 MiB to 148 MiB with 50 tabs and to 167 MiB with 100 tabs, about 0.5 MiB a tab. Opening stays at a median of 16 to 17 ms a file (p95 under 20 ms) at the 100th tab. These are VM figures (4 vCPU Xeon 2.30 GHz, 16 GiB, Xvfb 1280x800, glow software rendering), not hardware figures. **Owner decision (2026-12-16):** no fixed tab limit. Per-tab resource optimisation is deferred to Phase 4H P4H-007, which is extended to design a memory-budgeted, adaptive document and editor-view lifecycle (requirements in its amendment of 2026-12-16). These figures are its baseline. NF-029 adds no resource-management implementation.
 - The software presenter's test rasteriser keeps every texture. It is test-only and not in the product.
 
 ## Hand-over notes (draft)
@@ -143,7 +143,6 @@ These notes say what the native workbench gives each later package to start from
 
 ## What NF-029 still has to do
 
-- Get the owner's answer on the per-tab proposal above.
 - Take in the owner-run kit results, fix what they find and update each row above; never clear a pending row with VM or CI evidence.
 - Final measurements by scope on hardware, and a proposal for steady-state budgets.
 - Hand-over notes for Phase 4H (benchmarks, P4H-004 preview start-up, P4H-016 rendering) and Phase 5 (tokens, visual regression).

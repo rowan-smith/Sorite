@@ -80,3 +80,20 @@ Editor view pool, parking and restore code in apps/desktop-web; the `lifecycle` 
 ## Amendment 2026-12-12: unified agentic workbench (ADRs 0080, 0081, 0082)
 
 Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-workbench.md#owner-decision-2026-12-12, queue /next-impl/agentic-workbench/). Workloads include a 10 000-turn conversation tab, a 200 KiB streaming answer and 20 restored conversation placeholders.
+
+## Amendment 2026-12-16: memory-budgeted document and editor-view lifecycle (owner decision)
+
+The owner approved no fixed tab limit in the native workbench (NF-029) and deferred per-tab resource optimisation to this package. The objective widens from editor views to a memory-budgeted, adaptive lifecycle for documents and editor views:
+
+- Separate logical open tabs from resident editor resources.
+- Prioritise active and recently accessed documents.
+- Under memory pressure, reclaim the reconstructable rendering, layout, syntax and semantic caches of inactive documents.
+- Restore inactive documents and their editor resources lazily when selected.
+- Preserve unsaved changes, undo and redo history, selections, caret and scroll positions, folds, pinned state, and the document recovery guarantees.
+- Never close user tabs automatically, and never discard document state to meet a memory budget.
+- Respect shared document ownership across split views, language services and other subsystems.
+- Integrate with progressive session restoration (the native start-up's reopened-tab queue) and with foreground-aware resource scheduling.
+- Avoid repeated eviction and reloading through adaptive retention and hysteresis.
+- Measure memory reclamation, tab-switch latency, cache churn and total process-tree consumption with 10, 50, 100, 250, 500 and 1,000 tabs, including large documents and mixed-language workspaces.
+
+**Baseline.** These are the NF-029 measurements in `docs/docs/roadmap/native-frontend-acceptance.md` ("Bounds and hidden views"). They come from the native release build at 9a3e7aa, running the `open50` and `open100` workloads on 150-line Rust files. On a VM, PSS grew from 119 MiB to 148 MiB at 50 tabs and to 167 MiB at 100 tabs, about 0.5 MiB a tab, and opening a file took a median of 16 to 17 ms. They are VM figures, not hardware figures.
