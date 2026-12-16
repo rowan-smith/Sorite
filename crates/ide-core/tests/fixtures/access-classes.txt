@@ -90,6 +90,7 @@ command language.extract Command
 command language.findReferences Command
 command language.fixAll Command
 command language.formatDocument Command
+command language.formatEmbeddedCode Command
 command language.formatSelection Command
 command language.goToImplementations Command
 command language.gotoDefinition Command

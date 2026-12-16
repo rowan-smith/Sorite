@@ -332,3 +332,26 @@ fn rediscovery_reuses_version_reads_until_asked_to_refresh() {
     wait_for_snapshot(&mut ide, Some(&last));
     assert_eq!(ide.toolchains_probe_counts().1, ran + 1 + ran);
 }
+
+/// An ecosystem activated after a snapshot arrived is not in that
+/// snapshot: until its own run lands, tools for it come from the quick
+/// discovery, never from the older snapshot (which would report the tool
+/// missing and refuse a build started right after a project opened).
+#[test]
+fn a_newly_activated_ecosystem_is_not_read_from_an_older_snapshot() {
+    let m = Machine::new();
+    script(&m.system.join("node"), "echo v22.1.0");
+    let mut ide = m.ide("", &[]);
+    ide.toolchains_activate_languages(&["python"]);
+    let snap = wait_for_snapshot(&mut ide, None);
+    assert!(snap.of("node").is_empty());
+
+    ide.toolchains_activate_languages(&["javascript"]);
+    assert!(ide.toolchains_active().contains(&"javascript".to_owned()));
+    let tools = ide.resolved_tools(&ide_core::languages::LanguageId::new("javascript"), None);
+    assert_eq!(
+        tools.all("node").first().map(|t| t.path.clone()),
+        Some(m.system.join("node")),
+        "found before the javascript run arrived"
+    );
+}
