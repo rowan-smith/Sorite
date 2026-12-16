@@ -2834,6 +2834,14 @@ Built natively on the core's `ide_core::startup` (ADR 0097, proposed); the WebVi
 - **`--perf-startup`** adds `first_visible_frame_ms`, `usable_ms`, `splash_shown` and the stage times.
 - **First launch** is a dialog shown once the workbench takes input, until Done or Skip writes the record. Escape leaves it for the next start. It offers the theme, what opens on startup and the splash as the settings dialog's own fields, and names a settings folder copied from `axiom`. It looks for installed toolchains only when asked. Unattended runs never show it. Screenshot: `/mnt/project-files/unified-ui/038-first-launch-dark.png`.
 
+**Owner decision (2026-12-16).** The native 038 work is accepted, subject to green extended CI. The conditional splash and the 250 ms threshold are accepted, with no artificial startup delays. The first-launch experience is accepted. The `axiom` executable keeps its name during NF-027; the branding cleanup is backlog P2-6, before the first public release.
+
+Still required:
+
+- Exercise the splash in a real window with a controlled slow-start fixture, including high DPI and both themes.
+- Verify first launch for a fresh installation, a migrated configuration, interrupted setup, Skip, restart persistence and unattended runs.
+- Keep startup figures with their exact conditions, cold apart from warm, and VM evidence apart from physical hardware.
+
 Startup figures from `--perf-startup` on the `ide-workbench` folder, Linux Xvfb with software rendering, three runs each. These are advisory figures from a CI-class VM, not hardware evidence.
 
 | Build | First visible frame | Usable | Splash |

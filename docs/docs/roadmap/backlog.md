@@ -197,6 +197,12 @@ Follow-ups recorded by the [Phase 2 hardening](./phase-2-hardening.md) pass:
 ### P2-6 Migrate internal identifiers to Sorite
 
 - **Outcome:** config directory, environment variables and ids renamed with the migration in [Names and identifiers](../development/naming.md), if and when the name is final.
+- **Owner decision, 2026-12-16:** a dedicated branding cleanup before the first public release, scheduled in Phase 5 final readiness. The settings folder already moved in Phase 3 038.
+  - Rename the remaining internal executable (`axiom`) and application identifiers where appropriate.
+  - Change these together: command-line help, packaging, CI, benchmark scripts, preview-host discovery (`axiom-preview-host`) and the owner-run tooling.
+  - Keep existing configuration folders and environment variables working (`AXIOM_CONFIG_DIR` and the copied `axiom` folder).
+  - Don't rename internal Rust types or modules only for branding.
+  - The internal `axiom` executable stays unchanged during NF-027 verification. Distributed archives already call it `sorite-native`.
 
 
 ## From the platform foundations plan
