@@ -84,3 +84,7 @@ Supporting-file intelligence and schemas from Phase 3 013; dependency graph; fac
 ## Amendment 2026-12-11: unified UI integration
 
 Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. User-interface parts are built natively on the unified shell. **Place: gutter and inline navigation affordances in the editor (U8).**
+
+## Amendment 2026-12-16: semantic cross-language refactoring from Phase 3 036
+
+Moved here by the owner at the Phase 3 036 final approval. The cross-language relationships built here are the source P4-014 uses for advanced semantic cross-language refactoring; 036 offers only basic multi-file reviewed proposals and does not infer such relationships. Every relationship used by a refactoring carries its evidence and confidence, and an uncertain relationship is shown for review, never applied silently.

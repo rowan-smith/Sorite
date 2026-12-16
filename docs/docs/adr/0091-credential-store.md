@@ -1,6 +1,6 @@
 # 0091: One credential service over the operating system's store
 
-- Status: Proposed (2026-12-15), Phase 3 036
+- Status: Accepted with amendments (2026-12-16), Phase 3 036
 - Date: 2026-12-15
 - Builds on [0054](./0054-subsystem-ownership.md) (subsystems), [0063](./0063-run-configurations.md) amendment 1 (shared credential store), [0064](./0064-unsafe-rust-exception-policy.md) (E-01 retirement); design: [Credentials](../architecture/credentials.md)
 

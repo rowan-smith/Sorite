@@ -54,7 +54,7 @@ Baseline `77b2f9398066446c4978b8052d33bad625fdb9dc`. See [Phase 3 requirements](
 | 033 | Rust, C/C++, Python and JS/TS profiling | Pending |
 | 034 | HTTP development client and documentation viewer | Pending |
 | 035 | Welcome, recent projects, context menus and desktop maturity | Pending |
-| 036 | AI context, tools and workflow expansion | Pending |
+| 036 | AI context, tools and workflow expansion | Accepted 2026-12-16 |
 | 037 | Hosted Git integration and outstanding advanced features | Pending |
 | 038 | Distribution, branded splash and first launch | Pending |
 | 039 | Independent final acceptance and advisory performance assessment | Pending |
@@ -2815,7 +2815,7 @@ Extended runs on this branch from 032 on. Earlier runs on `c53f180`, `706647b` a
 
 ## 036: AI expansion and credentials {#036}
 
-In progress.
+**Result:** done; accepted by the owner on 2026-12-16 with ADRs 0091 and 0092 (accepted with amendments). See the [owner decision](#036-decision) for what stays open.
 
 ### Credential store {#036-credentials}
 
@@ -2939,7 +2939,7 @@ Every requirement of the 036 specification ([roadmap](./phase-3.md#036--ai-conte
 
 ### ADR and CI {#036-ci}
 
-- [ADR 0092](../adr/0092-ai-adapter-isolation-and-workflows.md) (proposed): adapter isolation, checked tool schemas, core-run workflows, bounded diffs in the changes context. Next free ADR: 0093.
+- [ADR 0092](../adr/0092-ai-adapter-isolation-and-workflows.md) (proposed): adapter isolation, checked tool schemas, core-run workflows, bounded diffs in the changes context. Next free ADR: 0093 (now used by the host proposal; next free 0094).
 - Extended CI [49610647204](https://github.com/rowan-smith/Sorite/actions/runs/49610647204) on `2de9f747`: every job green on Linux, macOS and Windows, including WebView candidates and all 11 real-toolchain slices, except Rust (windows-latest): `project_templates::cargo_new_runs_only_with_consent_to_the_command_shown` compared a `\\?\` path (fixed in `ab66dbb6`). The profiling slice reported, as designed: "perf: environment unavailable: the kernel refused the provider's recording (`perf record --event cpu-clock --freq 499 --call-graph dwarf,16384 --max-size 256M`); a minimal software event works". A capable Linux runner for the real perf tests is still open before final acceptance.
 - Extended CI [49617882348](https://github.com/rowan-smith/Sorite/actions/runs/49617882348) on `ab66dbb6` stopped at `cargo fmt --check` (fixed in `8e91fe81`). [49626568124](https://github.com/rowan-smith/Sorite/actions/runs/49626568124) on `7a6f173a` found a new `PATH` lookup in `reveal_in_os` (the `path_lookups` lint; fixed in `7e0ae705` by looking only in system folders) and one `cpp_real` timeout waiting for Meson project discovery (passes locally 9 of 9 runs, including 8 runs under 4-way parallel load; it passed on the next run).
 - Extended CI [49634224948](https://github.com/rowan-smith/Sorite/actions/runs/49634224948) on `7e0ae705`: Rust on Linux, macOS and Windows, the WebView candidates on all three, and the real-toolchain slices core, cpp, debug-acceptance, fuzz, java, javascript, profiling (perf reported as environment unavailable, as above) and python all passed. Three slices failed for outside reasons: tests-coverage and dependencies-packages (Maven Central answered `429` for every retry, so the Maven/Gradle tests could not resolve dependencies), and webview-acceptance (`apt-get update` failed because `packages.microsoft.com` answered `403 ... no longer signed`, so the WebKitGTK headers were never installed). Only the failed jobs were re-run: attempt 2 passed all three, so the run is green.
@@ -2956,3 +2956,30 @@ Every requirement of the 036 specification ([roadmap](./phase-3.md#036--ai-conte
 - `Ide::reveal_in_os(path)`: shows an item in the system file manager. On macOS it runs `/usr/bin/open -R`. On Windows it runs `%SystemRoot%\explorer.exe /select,` with no console window. On Linux it calls the `org.freedesktop.FileManager1.ShowItems` bus method through `dbus-send` (looked up only in `/usr/bin`, `/bin` and `/usr/local/bin`, never through `PATH`), so the file manager starts by bus activation and not as Sorite's child; without `dbus-send` it falls back to `xdg-open` on the folder. The opener runs supervised, with no shell and a 10 s deadline; at most 4 run at once. The desktop session variables it needs are passed explicitly, and nothing in the item is opened or run.
 - `Ide::open_terminal_at(folder, rows, cols)`: a terminal whose working folder is a folder inside an open root. It needs that root's execution trust (a shell can reach the whole root), and the terminal belongs to the root. A folder outside every root is refused.
 - Tests: `settings_transfer::settings_import_from_a_file_is_bounded`, `recent_projects::reveal_refuses_a_missing_path` (the opener itself needs a desktop session; it is not run in CI), and `multi_root` (a subfolder terminal under a restricted nested folder is refused; one in a granted root belongs to that root; a folder outside every root is refused).
+
+### Owner decision (2026-12-16) {#036-decision}
+
+Final approval of the completed 036 package. [ADR 0091](../adr/0091-credential-store.md) and [ADR 0092](../adr/0092-ai-adapter-isolation-and-workflows.md) are accepted, including their amendments. The remaining semantic context, configurable budgets, reviewed cross-language edits and the specification reconciliation are accepted. The task file `next-impl/phase-3/036-ai-expansion.md` is deleted with this record. Continue to 037.
+
+Outstanding requirements carried forward (none of them is removed):
+
+- **Linux perf on a capable runner** stays mandatory before final Phase 3 acceptance (039). Hosted runners refuse the provider's recording, which the capability-aware slices report as environment unavailable ([035 amendments](#035-amendments)).
+- **Workspace-wide symbol resolution** (AI answer symbol links that resolve beyond open documents and the current index) moves to [P4-011](https://github.com/rowan-smith/Sorite/blob/claude/project-thread-yyz7ay/next-impl/phase-4/011-solution-wide-navigation.md) and [P4-033](https://github.com/rowan-smith/Sorite/blob/claude/project-thread-yyz7ay/next-impl/phase-4/033-repository-aware-ai-context.md); **advanced semantic cross-language refactoring** moves to [P4-014](https://github.com/rowan-smith/Sorite/blob/claude/project-thread-yyz7ay/next-impl/phase-4/014-refactoring-operations.md) and [P4-015](https://github.com/rowan-smith/Sorite/blob/claude/project-thread-yyz7ay/next-impl/phase-4/015-cross-language-relationships.md). Each package carries an amendment of 2026-12-16. 036 keeps only basic cross-language edits through multi-file reviewed proposals.
+- **Out-of-process AI adapter host:** a separate architecture proposal, [ADR 0093](../adr/0093-out-of-process-ai-adapter-host.md) (proposed). Nothing is implemented and no external agent protocol is selected without approval; production adapters stay unavailable until then (ADR 0092 amendment 1).
+- **macOS IPC fuzz timeout:** `ipc_fuzz::every_command_answers_malformed_and_hostile_payloads` timed out once (20 s for one request) on macOS in extended run 49671778867 and passed on the re-run ([#036-review-ci](#036-review-ci)). The re-run is not proof that it cannot recur. Recorded for investigation as backlog item P2-8 (owner: this queue; destination P4H-014 if it is not resolved in Phase 3).
+- **E-06** stays approved in principle. Before its final approval: correct discrepancies between the [review package](../development/e06-review-package.md) and the implementation, strengthen the macOS child-enumeration error tests (failure versus a genuine empty list), strengthen the Windows handle-leak evidence, and keep process identity and job-membership checks as mandatory integration requirements. The independent soundness review is separate, and there is no product integration before explicit approval.
+
+### Native integration evidence {#036-native}
+
+Built by the native frontend thread on `claude/project-thread-i1tcbp` from the core APIs above (the core APIs alone do not make a native requirement complete):
+
+| Requirement | Native commit |
+|---|---|
+| Credential store named in the run configuration editor | `a11ce5fe` |
+| A locked or unanswering secret store (`CredentialBackend::Inaccessible`) shown as such | `8d324e59` |
+| AI workflows open the native change preview | `3fd200fa` |
+| AI budgets on the AI Assistance settings page, from the settings catalogue, with session spend | `7cb3ff3b` |
+| AI answer links from `Ide::ai_answer_links`; `ai.explainDependencies` and `ai.explainArtifact` listed | `011c12bc` |
+| Context menus and status items from the core command registry (AI status item included) | `e6706d00` |
+
+The native branch merged this branch up to `473c2c44` (`2dc36130`). Its extended run [49674944051](https://github.com/rowan-smith/Sorite/actions/runs/49674944051) on `2dc36130` passed every test job on Linux, macOS and Windows, all 11 real-toolchain legs and the development builds of both frontends.

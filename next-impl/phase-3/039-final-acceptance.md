@@ -21,3 +21,9 @@ Also trace 013A–013E and every "Amendment 2026-12-09" section, and verify the 
 ## Amendment 2026-12-11: unified UI integration
 
 Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. The acceptance trace includes the unified-UI amendments of this queue and the inventory status in unified-ui-validation.md: every Phase 3 capability is reachable from the unified shell or listed as unavailable with its reason.
+
+## Amendment 2026-12-16: mandatory owner requirements carried from 035 and 036
+
+- **Linux perf on a capable runner (mandatory).** The real perf profiling tests (`profiling_real`, run with `PERF_CAPABLE_REQUIRED=1`) must pass on a Linux machine whose kernel allows the provider's recording. Hosted runners that refuse it report the environment as unavailable; that report is not acceptance. Without this evidence Phase 3 is not finally accepted.
+- **macOS IPC fuzz timeout (backlog P2-8)** is investigated before this package, or recorded with its evidence and moved to P4H-014 with the owner's approval.
+- **E-06** is not integrated into product builds unless its final approval, after the independent soundness review, is recorded.

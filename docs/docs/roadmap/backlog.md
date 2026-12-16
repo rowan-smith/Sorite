@@ -266,3 +266,8 @@ Deliberately deferred by the [remaining roadmap](./remaining-roadmap.md). The fi
 - **Outcome:** each bundled third-party component (crates, npm packages, fonts, grammars, schemas, downloaded toolchains in the catalogue) has a record of provenance, licence, integrity (digest) and redistribution terms, checked in CI.
 - **Why:** owner requirement at the Phase 3A Stage B checkpoint (2026-12-11, ADR 0055). Builds on the existing third-party notices artefact and licence checks.
 
+
+### P2-8 Intermittent macOS IPC fuzz timeout
+
+- **Outcome:** the cause of the one-off timeout in `ipc_fuzz::every_command_answers_malformed_and_hostile_payloads` (WebView session host, `apps/desktop-web/src-tauri/tests/ipc_fuzz.rs`) is found and fixed, or shown to be the runner, with evidence (for example the slow command named and timed over repeated macOS runs).
+- **Why:** owner requirement at the 036 final approval (2026-12-16). Extended run 49671778867 waited 20 s for one request on macOS; the re-run passed, which does not show the timeout cannot recur. Owner: Phase 3 queue; destination P4H-014 (reliability) if not resolved in Phase 3.
