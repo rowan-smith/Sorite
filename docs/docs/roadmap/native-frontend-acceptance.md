@@ -94,8 +94,40 @@ From the specification's [register](./native-frontend-migration.md#register-of-u
 | Who runs the manual protocols, on which machines | Owner | Owner (kit sessions) |
 | Terminal colours; multi-caret core rules | Resolved in NF-016 and NF-013 | Resolved |
 
+## Bounds and hidden views (NF-029 preparation)
+
+NF-029 asks that every queue, cache, job and buffer has a stated bound and overload behaviour, and that a hidden view builds nothing. This is a first pass over the native workbench (`apps/desktop`, `crates/ide-workbench`); the core's own bounds are in its ADRs.
+
+**Hidden views.** `ViewSet` builds a tool window the first time it is shown. A change to a hidden view only sets one stale flag and counts it, then becomes one refresh when shown. `hidden_tool_windows_build_and_refresh_nothing` checks this for every tool window: show each, hide all, edit, save, add a file, resync, then assert no build or refresh. Debugger, Run, AI and preview have their own tests.
+
+| What | Bound | Over the bound |
+| --- | --- | --- |
+| Editor line caches (folding ends, foldable lines, indents) | 4,096 lines each, emptied on each new revision | Emptied and rebuilt for the visible lines |
+| Semantic line cache; tokens, hints, lenses, occurrences | 1,024 lines; 100,000 / 4,096 / 2,048 / 4,096 items | Cache emptied; extra items dropped |
+| Highlight blocks (`doc.rs`) | 32 blocks per view | Emptied |
+| Per-frame decorations (`Extras`) | Built each frame for the visible lines | Not kept |
+| Label layouts and glyphs | The editor view's shared capacity, trimmed even without `begin_frame` | Oldest trimmed (regression test since 9b7d097) |
+| File icons | 4,096 | Emptied |
+| Notifications | 500 kept, 3 toasts, 2,000 bytes of text, 4 lines a row | Oldest dropped; text cut |
+| Output window | 200 lines live; pages of the core's output, at most 4 a pull | Oldest dropped |
+| Dialogs waiting | 4 | Refused |
+| Focus history | 16 | Oldest dropped |
+| Closed tabs, editor groups | 20, 8 | Oldest dropped; no new group |
+| Comparison rows | 400,000 | Summarised |
+| Change rows, repositories, commit message | 5,000, 64, 64 KiB | Cut with a notice |
+| Extension panel hosts | 4 at once | Refused with a message |
+| Dropped files; primary selection | 32; 1 MiB | Extra ignored; not copied |
+| Per-tab state (views, comparisons, merges, previews, artifacts, history pages, terminal screens) | One per open tab or document | Dropped when the tab closes or the terminal ends |
+| Hosted change-request reads | Queued per section; started as the core has room | Queue cleared on cancel or with no repository |
+
+Two kinds of entry still need wording before the final trace:
+
+- Per-tab state is bounded only by the number of open tabs. Tabs have no limit today.
+- The software presenter's test rasteriser keeps every texture. It is test-only and not in the product.
+
 ## What NF-029 still has to do
 
+- Finish the bounds table above for the remaining models (tests tree, settings lists, run targets) and give per-tab state a stated limit or the owner's acceptance.
 - Give local history snapshots the core's hunks (Compare with Saved is done), or record it as accepted.
 - Take in the owner-run kit results, fix what they find and update each row above; never clear a pending row with VM or CI evidence.
 - Final measurements by scope on hardware, and a proposal for steady-state budgets.

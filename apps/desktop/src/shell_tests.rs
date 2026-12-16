@@ -1280,6 +1280,100 @@ fn shell_operations_keep_the_editor_view_and_running_work() {
     assert!(views.is_built("terminal") && views.counters("terminal").builds == 1);
 }
 
+/// NF-029: a tool window is built only once shown, and a hidden one
+/// builds and refreshes nothing while the core changes underneath it:
+/// those changes are only counted, and become one refresh when shown.
+#[test]
+fn hidden_tool_windows_build_and_refresh_nothing() {
+    let ws = workspace();
+    let mut h = opened(&ws);
+    open(&mut h, &ws, "src/main.rs");
+    frames(&mut h, 3);
+    let ids: Vec<&'static str> = {
+        let mut ids: Vec<_> = h.state().available_views().into_iter().collect();
+        ids.sort_unstable();
+        ids
+    };
+    assert!(ids.len() > 10, "{ids:?}");
+    for id in &ids {
+        let views = &h.state().shell.views;
+        if !views.is_built(id) {
+            assert_eq!(views.counters(id).builds, 0, "{id} was never shown");
+        }
+    }
+    // Show each once (each is built once), then hide them all.
+    for id in &ids {
+        h.state_mut().show_view(id);
+        frames(&mut h, 2);
+        assert!(h.state().shell.views.is_built(id), "{id} shown");
+        assert_eq!(h.state().shell.views.counters(id).builds, 1, "{id}");
+    }
+    for id in &ids {
+        h.state_mut().hide_view(id);
+    }
+    frames(&mut h, 2);
+    let hidden: Vec<_> = ids
+        .iter()
+        .copied()
+        .filter(|id| !h.state().shell_view_shown(id))
+        .collect();
+    assert!(hidden.len() > 10, "{hidden:?}");
+    let before: Vec<_> = hidden
+        .iter()
+        .map(|id| h.state().shell.views.counters(id))
+        .collect();
+
+    // The core changes: an edit, a save, a file on disk and a resync.
+    open(&mut h, &ws, "src/main.rs");
+    let doc = h.state().active().unwrap();
+    h.state_mut().views.entry(doc).or_default().request_focus = true;
+    frames(&mut h, 2);
+    type_text(&mut h, "// changed\n");
+    assert!(
+        h.state()
+            .ide
+            .document(doc)
+            .unwrap()
+            .text
+            .text()
+            .contains("// changed")
+    );
+    press(&mut h, Modifiers::COMMAND, Key::S);
+    std::fs::write(ws.path("src/added.rs"), "pub fn added() {}\n").unwrap();
+    wait_until(&mut h, "the save", |app| {
+        app.active()
+            .and_then(|d| app.ide.document(d))
+            .is_some_and(|d| !d.is_dirty())
+    });
+    h.state_mut().shell.views.invalidate_all();
+    frames(&mut h, 20);
+
+    for (id, was) in hidden.iter().zip(&before) {
+        let now = h.state().shell.views.counters(id);
+        assert_eq!(
+            (now.builds, now.refreshes),
+            (was.builds, was.refreshes),
+            "hidden {id} built or refreshed"
+        );
+        assert!(now.deferred >= was.deferred, "{id}");
+    }
+    assert!(
+        hidden
+            .iter()
+            .zip(&before)
+            .any(|(id, was)| h.state().shell.views.counters(id).deferred > was.deferred),
+        "the changes reached hidden views as counts"
+    );
+    // Shown again: no second build, at most one refresh.
+    let id = hidden[0];
+    let was = h.state().shell.views.counters(id);
+    h.state_mut().show_view(id);
+    frames(&mut h, 3);
+    let now = h.state().shell.views.counters(id);
+    assert_eq!(now.builds, was.builds, "{id} not built again");
+    assert!(now.refreshes <= was.refreshes + 1, "{id}: {now:?}");
+}
+
 /// UI-004: in a small window the tool windows give way before the
 /// editor, which keeps its room; the bars stay.
 #[test]
