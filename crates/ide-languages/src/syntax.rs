@@ -10,6 +10,9 @@ use std::ops::{ControlFlow, Range};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use ide_language_api::embedded::{
+    self, EmbeddedLimits, EmbeddedRegion, Provenance, RegionSource, SourceMap, Target,
+};
 use ide_text::{AppliedChange, ByteTextPosition, Rope};
 use tree_sitter::{
     InputEdit, Language, Node, ParseOptions, Parser, Point, Query, QueryCursor, StreamingIterator,
@@ -701,9 +704,98 @@ impl SyntaxTree {
         flatten(raw)
     }
 
-    /// Highlight what Markdown embeds, for the visible range only: fenced
-    /// code in its own language, inline runs (emphasis, code spans, links)
-    /// and YAML or TOML front matter. Each snippet is parsed on its own,
+    /// What Markdown embeds that intersects `visible`, in document order
+    /// and bounded like highlighting: embedded regions (ADR 0096) and the
+    /// runs of Markdown's own inline grammar.
+    fn markdown_pieces(&self, tree: &Tree, rope: &Rope, visible: Range<usize>) -> Vec<Piece> {
+        let mut pieces = Vec::new();
+        let mut stack = vec![tree.root_node()];
+        while let Some(node) = stack.pop() {
+            if node.end_byte() <= visible.start || node.start_byte() >= visible.end {
+                continue;
+            }
+            if pieces.len() >= MAX_INJECTIONS {
+                break;
+            }
+            let found = match node.kind() {
+                // The fence's info string names the language: an annotation.
+                "fenced_code_block" => fence_injection(node, rope)
+                    .map(|(grammar, range)| (Some((grammar, RegionSource::Annotation)), range)),
+                // Front matter: the core's own syntactic rule.
+                "minus_metadata" => inner_lines(node.byte_range(), rope)
+                    .map(|range| (Some((GrammarId::Yaml, RegionSource::Syntactic)), range)),
+                "plus_metadata" => inner_lines(node.byte_range(), rope)
+                    .map(|range| (Some((GrammarId::Toml, RegionSource::Syntactic)), range)),
+                "inline" => Some((None, node.byte_range())),
+                _ => {
+                    let mut cursor = node.walk();
+                    stack.extend(node.children(&mut cursor));
+                    continue;
+                }
+            };
+            let Some((what, range)) = found else {
+                continue;
+            };
+            if range.is_empty() || range.len() > MAX_INJECTION_BYTES {
+                continue;
+            }
+            pieces.push(match what {
+                None => Piece::Inline(range),
+                Some((grammar, source)) => Piece::Region(EmbeddedRegion {
+                    text: rope.byte_slice(range.clone()).chunks().collect(),
+                    map: SourceMap::identity(range.clone()),
+                    host: range,
+                    target: Target {
+                        language: crate::LanguageId::new(grammar.name()),
+                        dialect: None,
+                    },
+                    provenance: Provenance {
+                        source,
+                        contributor: MARKDOWN_CONTRIBUTOR.into(),
+                        activation: 0,
+                        host_revision: 0,
+                    },
+                    depth: 0,
+                }),
+            });
+        }
+        pieces
+    }
+
+    /// Markdown's embedded regions intersecting `visible` (ADR 0096):
+    /// fenced code whose info string names a known language (an
+    /// annotation) and YAML or TOML front matter (a built-in syntactic
+    /// rule). The text of a region is the host text unchanged. Empty for
+    /// other grammars or before the first parse.
+    pub fn embedded_regions(
+        &self,
+        rope: &Rope,
+        visible: Range<usize>,
+        host_revision: u64,
+    ) -> Vec<EmbeddedRegion> {
+        let Some(tree) = &self.tree else {
+            return Vec::new();
+        };
+        if self.grammar_id != GrammarId::Markdown {
+            return Vec::new();
+        }
+        let regions = self
+            .markdown_pieces(tree, rope, visible)
+            .into_iter()
+            .filter_map(|p| match p {
+                Piece::Region(mut r) => {
+                    r.provenance.host_revision = host_revision;
+                    Some(r)
+                }
+                Piece::Inline(_) => None,
+            })
+            .collect();
+        embedded::select(regions, &HIGHLIGHT_REGION_LIMITS).0
+    }
+
+    /// Highlight what Markdown embeds, for the visible range only: regions
+    /// in their own language through their source maps, and inline runs
+    /// (emphasis, code spans, links). Each snippet is parsed on its own,
     /// bounded by [`MAX_INJECTION_BYTES`], and cached by content.
     fn markdown_injections(
         &self,
@@ -712,44 +804,36 @@ impl SyntaxTree {
         visible: Range<usize>,
         raw: &mut Vec<HighlightSpan>,
     ) {
-        let mut stack = vec![tree.root_node()];
-        let mut injected = 0usize;
-        while let Some(node) = stack.pop() {
-            if node.end_byte() <= visible.start || node.start_byte() >= visible.end {
-                continue;
+        let push = |raw: &mut Vec<HighlightSpan>, bytes: Range<usize>, class| {
+            let bytes = bytes.start.max(visible.start)..bytes.end.min(visible.end);
+            if bytes.start < bytes.end {
+                raw.push(HighlightSpan { bytes, class });
             }
-            if injected >= MAX_INJECTIONS {
-                return;
-            }
-            let target = match node.kind() {
-                "fenced_code_block" => fence_injection(node, rope),
-                "minus_metadata" => inner_lines(node.byte_range(), rope)
-                    .map(|range| (Injected::Grammar(GrammarId::Yaml), range)),
-                "plus_metadata" => inner_lines(node.byte_range(), rope)
-                    .map(|range| (Injected::Grammar(GrammarId::Toml), range)),
-                "inline" => Some((Injected::Inline, node.byte_range())),
-                _ => {
-                    let mut cursor = node.walk();
-                    stack.extend(node.children(&mut cursor));
-                    continue;
+        };
+        let mut regions = Vec::new();
+        for piece in self.markdown_pieces(tree, rope, visible.clone()) {
+            match piece {
+                Piece::Inline(range) => {
+                    let text: String = rope.byte_slice(range.clone()).chunks().collect();
+                    for span in self.injected_spans(Injected::Inline, &text).iter() {
+                        let bytes = span.bytes.start + range.start..span.bytes.end + range.start;
+                        push(raw, bytes, span.class);
+                    }
                 }
-            };
-            let Some((what, range)) = target else {
-                continue;
-            };
-            if range.is_empty() || range.len() > MAX_INJECTION_BYTES {
-                continue;
+                Piece::Region(region) => regions.push(region),
             }
-            injected += 1;
-            let text: String = rope.byte_slice(range.clone()).chunks().collect();
-            for span in self.injected_spans(what, &text).iter() {
-                let bytes = span.bytes.start + range.start..span.bytes.end + range.start;
-                let bytes = bytes.start.max(visible.start)..bytes.end.min(visible.end);
-                if bytes.start < bytes.end {
-                    raw.push(HighlightSpan {
-                        bytes,
-                        class: span.class,
-                    });
+        }
+        let (regions, _) = embedded::select(regions, &HIGHLIGHT_REGION_LIMITS);
+        for region in regions {
+            let Some(grammar) = GrammarId::from_name(region.target.language.as_str()) else {
+                continue;
+            };
+            for span in self
+                .injected_spans(Injected::Grammar(grammar), &region.text)
+                .iter()
+            {
+                if let Some(bytes) = region.map.range_to_host_display(span.bytes.clone()) {
+                    push(raw, bytes, span.class);
                 }
             }
         }
@@ -779,6 +863,22 @@ impl SyntaxTree {
 pub const MAX_INJECTION_BYTES: usize = 64 * 1024;
 /// Most snippets highlighted for one visible range.
 const MAX_INJECTIONS: usize = 512;
+/// The contributor named in the provenance of Markdown's regions.
+pub const MARKDOWN_CONTRIBUTOR: &str = "builtin:markdown";
+/// Region bounds for one visible range (the snippet bounds above).
+const HIGHLIGHT_REGION_LIMITS: EmbeddedLimits = EmbeddedLimits {
+    max_regions: MAX_INJECTIONS,
+    max_region_bytes: MAX_INJECTION_BYTES,
+    max_decoded_bytes: MAX_INJECTIONS * MAX_INJECTION_BYTES,
+    max_depth: 0,
+};
+
+/// One thing Markdown embeds.
+enum Piece {
+    Region(EmbeddedRegion),
+    /// A run of Markdown's inline grammar.
+    Inline(Range<usize>),
+}
 /// Snippet highlights kept per document.
 const INJECTION_CACHE: usize = 256;
 
@@ -818,7 +918,7 @@ impl InjectionCache {
 
 /// The language and content range of a fenced code block, when the fence
 /// names a known language other than Markdown.
-fn fence_injection(node: Node, rope: &Rope) -> Option<(Injected, Range<usize>)> {
+fn fence_injection(node: Node, rope: &Rope) -> Option<(GrammarId, Range<usize>)> {
     let mut cursor = node.walk();
     let mut grammar = None;
     let mut content = None;
@@ -837,7 +937,7 @@ fn fence_injection(node: Node, rope: &Rope) -> Option<(Injected, Range<usize>)> 
             _ => {}
         }
     }
-    Some((Injected::Grammar(grammar?), content?))
+    Some((grammar?, content?))
 }
 
 /// The lines between a front-matter block's first and last line.

@@ -1,0 +1,564 @@
+//! Embedded languages (ADR 0096, P4-023): a region of a host document
+//! holding text in another language, the virtual text it stands for, and
+//! the source map between the two.
+//!
+//! Positions are UTF-8 byte offsets into the host text and into the
+//! virtual text. Conversions to characters, UTF-16 units or lines happen
+//! only at provider boundaries, never here.
+//!
+//! A source map is **not** bijective: an escape maps several host bytes
+//! to fewer virtual bytes, a hidden run (the `" + "` between concatenated
+//! literals) has no virtual text, and a placeholder for host interpolation
+//! is opaque. Mapping a position answers whether it is exact, snapped to
+//! one side by its [`Affinity`], or unmappable.
+
+use std::ops::Range;
+
+use crate::LanguageId;
+
+/// How a region was recognised, highest precedence first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RegionSource {
+    /// An explicit annotation in the host (`// language=sql`, a Markdown
+    /// fence's info string).
+    Annotation,
+    /// The host's semantic provider says the literal flows into an API
+    /// parameter of known kind.
+    Semantic,
+    /// A host extension's syntactic rule. Always labelled as syntactic
+    /// wherever it is shown.
+    Syntactic,
+}
+
+impl RegionSource {
+    /// Lower is stronger.
+    pub fn rank(self) -> u8 {
+        match self {
+            RegionSource::Annotation => 0,
+            RegionSource::Semantic => 1,
+            RegionSource::Syntactic => 2,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            RegionSource::Annotation => "annotation",
+            RegionSource::Semantic => "semantic",
+            RegionSource::Syntactic => "syntactic",
+        }
+    }
+}
+
+/// Where a region came from (ADR 0096 amendment 5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Provenance {
+    pub source: RegionSource,
+    /// The contributor: a provider id, or `builtin:<name>` for a rule the
+    /// core carries itself.
+    pub contributor: String,
+    /// The contributor's activation generation (0 for built-in rules).
+    pub activation: u64,
+    /// The host document revision the region was taken from.
+    pub host_revision: u64,
+}
+
+/// The language a region holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Target {
+    pub language: LanguageId,
+    /// A dialect where the language has them (`postgresql`, `pcre`).
+    pub dialect: Option<String>,
+}
+
+/// One piece of a source map.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SegmentKind {
+    /// The same bytes on both sides.
+    Verbatim,
+    /// An escape: the host spelling decodes to the virtual bytes.
+    Escape,
+    /// Host bytes with no virtual text (between concatenated literals).
+    Hidden,
+    /// A host interpolation hole and the opaque placeholder standing for
+    /// it. Never a parameter of the target language (amendment 3).
+    Placeholder,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Segment {
+    pub kind: SegmentKind,
+    pub host: Range<usize>,
+    pub virt: Range<usize>,
+}
+
+/// Which side a position inside an escape or hidden run snaps to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Affinity {
+    Start,
+    End,
+}
+
+/// A mapped position.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mapped {
+    /// The position corresponds exactly.
+    Exact(usize),
+    /// The position is inside an escape or a hidden run; this is the edge
+    /// its affinity chose.
+    Snapped(usize),
+    /// Inside a placeholder, or outside the region.
+    Unmappable,
+}
+
+impl Mapped {
+    /// The exact position only.
+    pub fn exact(self) -> Option<usize> {
+        match self {
+            Mapped::Exact(at) => Some(at),
+            _ => None,
+        }
+    }
+
+    /// An exact or snapped position.
+    pub fn any(self) -> Option<usize> {
+        match self {
+            Mapped::Exact(at) | Mapped::Snapped(at) => Some(at),
+            Mapped::Unmappable => None,
+        }
+    }
+}
+
+/// Why a source map is not well formed.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum MapError {
+    #[error("segments are not contiguous at host {host} / virtual {virt}")]
+    Gap { host: usize, virt: usize },
+    #[error("a verbatim segment has different lengths on its two sides")]
+    Verbatim,
+    #[error("an empty segment")]
+    Empty,
+}
+
+/// Piecewise spans between host and virtual text, contiguous on both
+/// sides and in order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SourceMap {
+    segments: Vec<Segment>,
+}
+
+impl SourceMap {
+    /// Host bytes `host` that are the virtual text unchanged.
+    pub fn identity(host: Range<usize>) -> Self {
+        let mut map = SourceMapBuilder::new(host.start);
+        map.push(SegmentKind::Verbatim, host.len(), host.len());
+        map.finish()
+    }
+
+    pub fn segments(&self) -> &[Segment] {
+        &self.segments
+    }
+
+    /// The host range the map covers.
+    pub fn host(&self) -> Range<usize> {
+        match (self.segments.first(), self.segments.last()) {
+            (Some(a), Some(b)) => a.host.start..b.host.end,
+            _ => 0..0,
+        }
+    }
+
+    /// The length of the virtual text.
+    pub fn virtual_len(&self) -> usize {
+        self.segments.last().map_or(0, |s| s.virt.end)
+    }
+
+    /// Check that segments are contiguous, non-empty, and that verbatim
+    /// ones have equal lengths.
+    pub fn validate(&self) -> Result<(), MapError> {
+        let mut host = self.host().start;
+        let mut virt = 0;
+        for s in &self.segments {
+            if s.host.start != host || s.virt.start != virt {
+                return Err(MapError::Gap { host, virt });
+            }
+            if s.host.is_empty() && s.virt.is_empty() {
+                return Err(MapError::Empty);
+            }
+            if s.kind == SegmentKind::Verbatim && s.host.len() != s.virt.len() {
+                return Err(MapError::Verbatim);
+            }
+            host = s.host.end;
+            virt = s.virt.end;
+        }
+        Ok(())
+    }
+
+    /// A virtual offset in the host.
+    pub fn to_host(&self, virt: usize, affinity: Affinity) -> Mapped {
+        self.map(virt, affinity, |s| (s.virt.clone(), s.host.clone()))
+    }
+
+    /// A host offset in the virtual text.
+    pub fn to_virtual(&self, host: usize, affinity: Affinity) -> Mapped {
+        self.map(host, affinity, |s| (s.host.clone(), s.virt.clone()))
+    }
+
+    fn map(
+        &self,
+        at: usize,
+        affinity: Affinity,
+        sides: impl Fn(&Segment) -> (Range<usize>, Range<usize>),
+    ) -> Mapped {
+        // Segments are contiguous: the first whose `from` side ends at or
+        // after `at` holds it, unless `at` is exactly its end and a later
+        // segment starts there (a boundary maps exactly either way).
+        for segment in &self.segments {
+            let (from, to) = sides(segment);
+            if at < from.start {
+                break;
+            }
+            if at > from.end {
+                continue;
+            }
+            if at == from.start {
+                return Mapped::Exact(to.start);
+            }
+            if at == from.end {
+                return Mapped::Exact(to.end);
+            }
+            return match segment.kind {
+                SegmentKind::Verbatim => Mapped::Exact(to.start + (at - from.start)),
+                SegmentKind::Placeholder => Mapped::Unmappable,
+                SegmentKind::Escape | SegmentKind::Hidden => Mapped::Snapped(match affinity {
+                    Affinity::Start => to.start,
+                    Affinity::End => to.end,
+                }),
+            };
+        }
+        Mapped::Unmappable
+    }
+
+    /// A virtual range in the host, when both ends map exactly and no
+    /// placeholder is cut. A range that covers a placeholder whole maps.
+    pub fn range_to_host(&self, virt: Range<usize>) -> Option<Range<usize>> {
+        let start = self.to_host(virt.start, Affinity::Start).exact()?;
+        let end = self.to_host(virt.end, Affinity::End).exact()?;
+        (start <= end).then_some(start..end)
+    }
+
+    /// A virtual range in the host for display (highlighting, diagnostics):
+    /// ends inside escapes snap outwards; `None` if an end is inside a
+    /// placeholder or outside the region.
+    pub fn range_to_host_display(&self, virt: Range<usize>) -> Option<Range<usize>> {
+        let start = self.to_host(virt.start, Affinity::Start).any()?;
+        let end = self.to_host(virt.end, Affinity::End).any()?;
+        (start <= end).then_some(start..end)
+    }
+
+    /// Whether `virt` overlaps a placeholder's inside, or touches a
+    /// hidden run (an edit there could not be written back).
+    pub fn crosses_opaque(&self, virt: Range<usize>) -> bool {
+        self.segments.iter().any(|s| match s.kind {
+            SegmentKind::Placeholder => virt.start < s.virt.end && s.virt.start < virt.end,
+            SegmentKind::Hidden => {
+                virt.start <= s.virt.start && s.virt.start <= virt.end && !virt.is_empty()
+            }
+            _ => false,
+        })
+    }
+}
+
+/// Builds a [`SourceMap`] left to right.
+#[derive(Debug)]
+pub struct SourceMapBuilder {
+    host: usize,
+    virt: usize,
+    segments: Vec<Segment>,
+}
+
+impl SourceMapBuilder {
+    /// A map whose host text starts at `host_start`.
+    pub fn new(host_start: usize) -> Self {
+        Self {
+            host: host_start,
+            virt: 0,
+            segments: Vec::new(),
+        }
+    }
+
+    /// The next `host_len` host bytes, standing for `virt_len` virtual
+    /// bytes. Adjacent verbatim pieces merge; empty pieces are ignored.
+    pub fn push(&mut self, kind: SegmentKind, host_len: usize, virt_len: usize) {
+        if host_len == 0 && virt_len == 0 {
+            return;
+        }
+        let host = self.host..self.host + host_len;
+        let virt = self.virt..self.virt + virt_len;
+        self.host = host.end;
+        self.virt = virt.end;
+        if kind == SegmentKind::Verbatim
+            && let Some(last) = self.segments.last_mut()
+            && last.kind == SegmentKind::Verbatim
+        {
+            last.host.end = host.end;
+            last.virt.end = virt.end;
+            return;
+        }
+        self.segments.push(Segment { kind, host, virt });
+    }
+
+    pub fn finish(self) -> SourceMap {
+        SourceMap {
+            segments: self.segments,
+        }
+    }
+}
+
+/// A region of a host document in another language.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EmbeddedRegion {
+    /// The host bytes the region covers (the map's host range).
+    pub host: Range<usize>,
+    pub target: Target,
+    /// The decoded text the target language's providers see.
+    pub text: String,
+    pub map: SourceMap,
+    pub provenance: Provenance,
+    /// 0 for a region of a real document, 1 inside a region's text, and
+    /// so on up to [`EmbeddedLimits::max_depth`].
+    pub depth: u8,
+}
+
+/// Bounds on regions (ADR 0096 decision 5 and amendment 8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EmbeddedLimits {
+    /// Regions kept per host document (per visible range for
+    /// highlighting).
+    pub max_regions: usize,
+    /// Largest region, in host bytes.
+    pub max_region_bytes: usize,
+    /// Decoded bytes kept per host document.
+    pub max_decoded_bytes: usize,
+    /// Deepest nesting; inner regions past it are ignored.
+    pub max_depth: u8,
+}
+
+impl EmbeddedLimits {
+    pub const DEFAULT: Self = Self {
+        max_regions: 512,
+        max_region_bytes: 64 * 1024,
+        max_decoded_bytes: 4 * 1024 * 1024,
+        max_depth: 2,
+    };
+}
+
+/// What [`select`] left out, so the status can say so.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Dropped {
+    /// Lost to an overlapping region of higher precedence.
+    pub overlapping: usize,
+    /// Over a size, count or nesting limit.
+    pub over_limit: usize,
+}
+
+/// Keep regions deterministically (amendment 6): bounded by `limits`;
+/// where two overlap, the higher-precedence source wins, then the earlier
+/// start, then the longer span. The result is in host order.
+pub fn select(
+    regions: Vec<EmbeddedRegion>,
+    limits: &EmbeddedLimits,
+) -> (Vec<EmbeddedRegion>, Dropped) {
+    let mut dropped = Dropped::default();
+    let mut candidates: Vec<EmbeddedRegion> = regions
+        .into_iter()
+        .filter(|r| {
+            let ok = r.host.len() <= limits.max_region_bytes
+                && r.depth <= limits.max_depth
+                && r.map.host() == r.host
+                && r.map.virtual_len() == r.text.len()
+                && r.map.validate().is_ok();
+            if !ok {
+                dropped.over_limit += 1;
+            }
+            ok
+        })
+        .collect();
+    candidates.sort_by(|a, b| {
+        (
+            a.provenance.source.rank(),
+            a.host.start,
+            std::cmp::Reverse(a.host.len()),
+        )
+            .cmp(&(
+                b.provenance.source.rank(),
+                b.host.start,
+                std::cmp::Reverse(b.host.len()),
+            ))
+    });
+    let mut kept: Vec<EmbeddedRegion> = Vec::new();
+    let mut decoded = 0usize;
+    for region in candidates {
+        let overlaps = kept
+            .iter()
+            .any(|k| region.host.start < k.host.end && k.host.start < region.host.end);
+        if overlaps {
+            dropped.overlapping += 1;
+        } else if kept.len() >= limits.max_regions
+            || decoded + region.text.len() > limits.max_decoded_bytes
+        {
+            dropped.over_limit += 1;
+        } else {
+            decoded += region.text.len();
+            kept.push(region);
+        }
+    }
+    kept.sort_by_key(|r| r.host.start);
+    (kept, dropped)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `"a\tb{x}c" + "d"` as a host literal at offset 10:
+    /// `a` verbatim, `\t` escape, `b` verbatim, `{x}` placeholder `$1`,
+    /// `c` verbatim, `" + "` hidden, `d` verbatim.
+    fn sample() -> SourceMap {
+        let mut b = SourceMapBuilder::new(10);
+        b.push(SegmentKind::Verbatim, 1, 1); // a      host 10..11 virt 0..1
+        b.push(SegmentKind::Escape, 2, 1); // \t       host 11..13 virt 1..2
+        b.push(SegmentKind::Verbatim, 1, 1); // b      host 13..14 virt 2..3
+        b.push(SegmentKind::Placeholder, 3, 2); // {x} host 14..17 virt 3..5
+        b.push(SegmentKind::Verbatim, 1, 1); // c      host 17..18 virt 5..6
+        b.push(SegmentKind::Hidden, 5, 0); // " + "    host 18..23 virt 6..6
+        b.push(SegmentKind::Verbatim, 1, 1); // d      host 23..24 virt 6..7
+        b.finish()
+    }
+
+    #[test]
+    fn boundaries_round_trip_and_the_map_is_valid() {
+        let map = sample();
+        assert_eq!(map.validate(), Ok(()));
+        assert_eq!(map.host(), 10..24);
+        assert_eq!(map.virtual_len(), 7);
+        for s in map.segments() {
+            for (h, v) in [(s.host.start, s.virt.start), (s.host.end, s.virt.end)] {
+                assert_eq!(
+                    map.to_virtual(h, Affinity::Start),
+                    Mapped::Exact(v),
+                    "{s:?}"
+                );
+                // A virtual boundary shared by a hidden run maps to one of
+                // its host edges, both exact.
+                let back = map.to_host(v, Affinity::Start).exact().unwrap();
+                assert_eq!(map.to_virtual(back, Affinity::Start), Mapped::Exact(v));
+            }
+        }
+        // Inside verbatim text, every byte round-trips.
+        assert_eq!(map.to_host(0, Affinity::Start), Mapped::Exact(10));
+        assert_eq!(map.to_virtual(10, Affinity::End), Mapped::Exact(0));
+    }
+
+    #[test]
+    fn escapes_snap_by_affinity_and_placeholders_are_unmappable() {
+        let map = sample();
+        // Host 12 is inside `\t`.
+        assert_eq!(map.to_virtual(12, Affinity::Start), Mapped::Snapped(1));
+        assert_eq!(map.to_virtual(12, Affinity::End), Mapped::Snapped(2));
+        // Inside `{x}` on either side.
+        assert_eq!(map.to_virtual(15, Affinity::Start), Mapped::Unmappable);
+        assert_eq!(map.to_host(4, Affinity::End), Mapped::Unmappable);
+        // Inside the hidden run.
+        assert_eq!(map.to_virtual(20, Affinity::Start), Mapped::Snapped(6));
+        // Outside the region.
+        assert_eq!(map.to_virtual(9, Affinity::Start), Mapped::Unmappable);
+        assert_eq!(map.to_host(8, Affinity::Start), Mapped::Unmappable);
+        // Ranges: a range over the whole placeholder maps; one into it not.
+        assert_eq!(map.range_to_host(2..6), Some(13..18));
+        assert_eq!(map.range_to_host(4..6), None);
+        assert_eq!(map.range_to_host_display(1..2), Some(11..13));
+        assert!(map.crosses_opaque(4..5));
+        assert!(map.crosses_opaque(5..7), "an edit over the hidden run");
+        assert!(!map.crosses_opaque(0..3));
+    }
+
+    #[test]
+    fn malformed_maps_are_reported() {
+        let bad = SourceMap {
+            segments: vec![
+                Segment {
+                    kind: SegmentKind::Verbatim,
+                    host: 0..2,
+                    virt: 0..2,
+                },
+                Segment {
+                    kind: SegmentKind::Verbatim,
+                    host: 3..4,
+                    virt: 2..3,
+                },
+            ],
+        };
+        assert!(matches!(bad.validate(), Err(MapError::Gap { .. })));
+        let bad = SourceMap {
+            segments: vec![Segment {
+                kind: SegmentKind::Verbatim,
+                host: 0..2,
+                virt: 0..3,
+            }],
+        };
+        assert_eq!(bad.validate(), Err(MapError::Verbatim));
+    }
+
+    fn region(source: RegionSource, host: Range<usize>, depth: u8) -> EmbeddedRegion {
+        EmbeddedRegion {
+            host: host.clone(),
+            target: Target {
+                language: LanguageId::new("sql"),
+                dialect: None,
+            },
+            text: "x".repeat(host.len()),
+            map: SourceMap::identity(host),
+            provenance: Provenance {
+                source,
+                contributor: "test".into(),
+                activation: 1,
+                host_revision: 1,
+            },
+            depth,
+        }
+    }
+
+    #[test]
+    fn overlaps_and_limits_are_resolved_deterministically() {
+        let limits = EmbeddedLimits {
+            max_regions: 3,
+            max_region_bytes: 100,
+            max_decoded_bytes: 1000,
+            max_depth: 2,
+        };
+        let regions = vec![
+            region(RegionSource::Syntactic, 0..10, 0),
+            region(RegionSource::Annotation, 5..8, 0), // wins over 0..10
+            region(RegionSource::Syntactic, 20..30, 0),
+            region(RegionSource::Syntactic, 20..25, 0), // shorter, loses
+            region(RegionSource::Semantic, 40..41, 0),
+            region(RegionSource::Syntactic, 50..51, 0), // over the count
+            region(RegionSource::Syntactic, 60..300, 0), // too large
+            region(RegionSource::Syntactic, 70..71, 3), // too deep
+        ];
+        let forward = select(regions.clone(), &limits);
+        let mut reversed = regions;
+        reversed.reverse();
+        let backward = select(reversed, &limits);
+        assert_eq!(forward, backward, "input order does not matter");
+        let (kept, dropped) = forward;
+        let hosts: Vec<Range<usize>> = kept.iter().map(|r| r.host.clone()).collect();
+        assert_eq!(hosts, [5..8, 20..30, 40..41]);
+        assert_eq!(
+            dropped,
+            Dropped {
+                overlapping: 2,
+                over_limit: 3
+            }
+        );
+    }
+}

@@ -238,6 +238,16 @@ Before ADR 0096, the owner approved a small provider-neutral amendment to format
 - Tests: `ide-language-api` unit test for checks and normalisation; `ide-core` `tests/analysis.rs` (complete, partial, unchanged, refused, cancelled, timed out, stale with and without cooperative cancellation); `ide-lang-sql` outcome tests.
 - Not covered by a dedicated test: a stale outcome caused by a settings change alone (the same stamp comparison as the revision case; the test analyser has no settings).
 
+### ADR 0096 slice 1: contract and Markdown (2026-12-16)
+
+- **Contract** (`crates/ide-language-api/src/embedded.rs`, re-exported as `ide_languages::embedded`):
+  - regions with provenance (source, contributor, activation generation, host revision) and a target language and dialect;
+  - source maps in UTF-8 bytes, built from verbatim, escape, hidden and placeholder segments. Positions map exactly, snapped by affinity (inside an escape or hidden run), or not at all (inside a placeholder or outside the region);
+  - deterministic selection: precedence, then earlier start, then longer span; region size, count, decoded bytes and nesting bounds, with the dropped counts reported.
+- **Markdown on the contract.** The fences (annotation: the info string) and front matter (built-in syntactic rule) are regions with identity maps. Highlighting maps region spans back through the map. Inline runs stay Markdown's own second grammar. `SyntaxTree::embedded_regions` lists the regions for a range.
+- **Same behaviour.** `crates/ide-languages/tests/markdown_injections.rs` compares highlighting of a sample against a golden file that was recorded before the change. The existing syntax and supporting-file tests are unchanged and pass.
+- **Next slices** (not started): host literal decoders with escapes and placeholders, SQL and regex regions from annotations, virtual documents served by analysers, and mapped edits with literal validation. Semantic recognition waits for the P4-002 fact model. There are no language servers on virtual documents.
+
 ### SQL analyser evidence
 
 The owner chose option 3 on 2026-12-16: a lightweight dialect-aware lexer plus sqlformat as the first slice, with the lexer limited to lexical diagnostics, statement boundaries, outline, folding and keyword completion, and a comparison with sqlparser 0.64 before the checkpoint. The figures come from the harness in `tools/perf/sql-analysis/` (run `./run.sh`), in a 4-core cloud container, from release builds with `strip = true`. They are one machine's figures, not benchmarks. The harness is its own Cargo workspace, excluded from the product's, so its parser dependencies never reach a product build. A re-run after the verification changes gave the same picture. sqlparser on the 500,000-statement input varied most between runs (median 6.0 s and 7.3 s), and its idle RSS read 2,696 and 3,008 KiB.
