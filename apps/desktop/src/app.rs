@@ -498,7 +498,7 @@ impl AxiomApp {
                     active,
                 } => {
                     app.startup_project(&path, |app| app.open_recent(&path, kind));
-                    app.startup_tabs(tabs.into_iter().chain(active).collect());
+                    app.startup_tabs(tabs, active);
                 }
             },
         }

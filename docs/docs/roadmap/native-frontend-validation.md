@@ -2854,7 +2854,7 @@ The fixture found two problems, both fixed:
 - **Tabs were dropped as busy.** A long session asked the core to read more files than its bounded queue takes (64 jobs, 512 MiB). The rest were refused as "busy" and those tabs were lost. Waiting tabs now open as reads finish. Test: `a_long_session_reopens_every_tab`.
 - **The splash faded in over the workbench.** It is now opaque from its first frame.
 
-One finding is still open for NF-029. Reopened tabs take the order their reads finish in, not the session's order.
+A third finding, that reopened tabs took the order their reads finished in, was fixed in NF-029. Once the session's tabs are open, they are put back in the session's order within the places they hold (`Group::arrange` in `crates/ide-workbench/src/model/tabs.rs`). The tab that was active becomes active again, unless the user has moved to a tab of their own meanwhile. `a_long_session_reopens_every_tab` checks the order and the active tab over 81 files; it failed without the change. `arrange_restores_an_order_within_the_places_tabs_hold` covers pinned and unlisted tabs.
 
 Screenshots in `/mnt/project-files/unified-ui/`: `038-splash-dark-1x.png`, `038-splash-dark-2x.png`, `038-splash-light-1x.png`.
 

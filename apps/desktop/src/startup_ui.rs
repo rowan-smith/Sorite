@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use ide_core::startup::{SPLASH_SHOW_AFTER, StartupStage, StartupTracker, build_info};
 use ide_workbench::model::icons::TAGLINE;
+use ide_workbench::model::shell::TabKey;
 
 use super::AxiomApp;
 use crate::style;
@@ -32,6 +33,8 @@ pub(super) struct Startup {
     /// Those not started yet: the core reads a bounded number of bytes at
     /// once, so a long session opens as reads finish.
     waiting: std::collections::VecDeque<PathBuf>,
+    /// The tab that was active when the last session ended.
+    active: Option<PathBuf>,
     /// The toolkit's number of the first frame: it is on screen once a
     /// later frame starts (a frame may run its passes more than once).
     first: Option<u64>,
@@ -48,6 +51,7 @@ impl Startup {
             tracker,
             tabs: Vec::new(),
             waiting: Default::default(),
+            active: None,
             first: None,
             presented: None,
             #[cfg(test)]
@@ -74,15 +78,40 @@ impl AxiomApp {
             .finish(StartupStage::Project, Instant::now());
     }
 
-    /// Editor tabs of the last session start opening.
-    pub(super) fn startup_tabs(&mut self, tabs: Vec<PathBuf>) {
+    /// Editor tabs of the last session start opening, `active` last.
+    pub(super) fn startup_tabs(&mut self, tabs: Vec<PathBuf>, active: Option<PathBuf>) {
+        let tabs: Vec<PathBuf> = tabs.into_iter().chain(active.clone()).collect();
         if tabs.is_empty() {
             return;
         }
         self.startup.tracker.begin(StartupStage::Tabs, None);
         self.startup.waiting = tabs.iter().cloned().collect();
+        self.startup.active = active;
         self.startup.tabs = tabs;
         self.open_waiting_tabs();
+    }
+
+    /// The session's tabs are open: reads finish in any order, so give
+    /// them the order they had and show the tab that was active, unless
+    /// the user has moved on to a tab of their own meanwhile.
+    fn arrange_startup_tabs(&mut self) {
+        let doc_of = |path: &PathBuf| {
+            self.ide
+                .documents()
+                .find(|d| &d.path == path)
+                .map(|d| TabKey::Document(d.id))
+        };
+        let order: Vec<TabKey> = self.startup.tabs.iter().filter_map(doc_of).collect();
+        let active = self.startup.active.take().as_ref().and_then(doc_of);
+        for group in &mut self.shell.groups.groups {
+            group.arrange(&order);
+            if let Some(active) = &active
+                && group.tabs.contains(active)
+                && group.active.is_none_or(|a| order.contains(&a))
+            {
+                group.active = Some(*active);
+            }
+        }
     }
 
     /// Start the waiting tabs the core has room for; the rest wait for
@@ -118,9 +147,12 @@ impl AxiomApp {
             && s.waiting.is_empty()
             && !s.tabs.iter().any(|t| self.ide.is_opening(t))
         {
+            self.arrange_startup_tabs();
+            let s = &mut self.startup;
             s.tabs.clear();
             s.tracker.finish(StartupStage::Tabs, now);
         }
+        let s = &mut self.startup;
         if s.tracker.is_interactive() {
             return;
         }

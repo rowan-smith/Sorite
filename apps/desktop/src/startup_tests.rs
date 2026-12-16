@@ -3,6 +3,7 @@
 //! core's threshold, is branded and accessible, and goes when the
 //! workbench accepts input. `--no-splash` and `startup.splash` turn it off.
 
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
@@ -10,6 +11,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use ide_core::config::ConfigPaths;
 use ide_core::startup::{StartupStage, StartupTracker, build_info, splash_decision};
+use ide_workbench::model::shell::TabKey;
 
 use super::super::AxiomApp;
 use super::super::startup_ui::Startup;
@@ -246,11 +248,37 @@ fn a_long_session_reopens_every_tab() {
     let tabs: Vec<_> = (0..80)
         .map(|i| ws.path(&format!("src/f{i:02}.rs")))
         .collect();
-    h.state_mut().startup_tabs(tabs.clone());
+    // The tab that was active is opened last, wherever it was.
+    let active = ws.path("src/active.rs");
+    std::fs::write(&active, "fn active() {}\n").unwrap();
+    h.state_mut()
+        .startup_tabs(tabs.clone(), Some(active.clone()));
+    let session: Vec<_> = tabs.iter().chain([&active]).cloned().collect();
     wait_until(&mut h, "every tab", |app| {
-        tabs.iter()
+        session
+            .iter()
             .all(|t| app.ide.documents().any(|d| &d.path == t))
     });
+    // Reads finish in any order; the tabs keep the session's order and
+    // the active tab is the one that was active.
+    let shown = |app: &AxiomApp| -> Vec<PathBuf> {
+        let group = app.shell.groups.active_group();
+        group
+            .tabs
+            .iter()
+            .filter_map(|k| match k {
+                TabKey::Document(id) => app.ide.document(*id).map(|d| d.path.clone()),
+                _ => None,
+            })
+            .filter(|p| session.contains(p))
+            .collect()
+    };
+    wait_until(&mut h, "session order", |app| shown(app) == session);
+    let group = h.state().shell.groups.active_group();
+    let TabKey::Document(id) = group.active.unwrap() else {
+        panic!("a document is active");
+    };
+    assert_eq!(h.state().ide.document(id).unwrap().path, active);
     let page = h.state().ide.notifications_since(0);
     assert!(
         page.changed

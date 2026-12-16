@@ -95,6 +95,27 @@ impl<K: Clone + PartialEq> Group<K> {
         self.tabs.insert(index, doc);
     }
 
+    /// Put the unpinned tabs listed in `order` into that order, within
+    /// the places they already hold; every other tab stays where it is.
+    /// A session's tabs open as their reads finish, in any order; this
+    /// gives them back the order they had.
+    pub fn arrange(&mut self, order: &[K]) {
+        let listed: Vec<K> = order
+            .iter()
+            .filter(|k| self.tabs.contains(k) && !self.pinned.contains(k))
+            .cloned()
+            .collect();
+        let mut next = listed.into_iter();
+        for i in 0..self.tabs.len() {
+            if order.contains(&self.tabs[i])
+                && !self.pinned.contains(&self.tabs[i])
+                && let Some(k) = next.next()
+            {
+                self.tabs[i] = k;
+            }
+        }
+    }
+
     fn remove(&mut self, doc: &K) -> bool {
         let Some(i) = self.tabs.iter().position(|t| t == doc) else {
             return false;
@@ -282,6 +303,21 @@ impl<K: Clone + PartialEq> Groups<K> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn arrange_restores_an_order_within_the_places_tabs_hold() {
+        let mut g = Group::default();
+        for k in [9, 3, 1, 8, 2] {
+            g.insert(k, None, false);
+        }
+        g.insert(7, None, true);
+        g.pinned.push(1);
+        // 9 and 8 are not part of the order; 1 is pinned and stays put.
+        g.arrange(&[1, 2, 3, 4]);
+        assert_eq!(g.tabs, vec![7, 9, 2, 1, 8, 3]);
+        g.arrange(&[]);
+        assert_eq!(g.tabs, vec![7, 9, 2, 1, 8, 3]);
+    }
 
     fn v(s: &[&'static str]) -> Vec<&'static str> {
         s.to_vec()
