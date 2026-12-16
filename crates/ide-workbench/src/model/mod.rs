@@ -14,6 +14,7 @@ pub mod app_menu;
 pub mod artifacts;
 pub mod brackets;
 pub mod breadcrumbs;
+pub mod change_requests;
 pub mod changes;
 pub mod commands;
 pub mod components;

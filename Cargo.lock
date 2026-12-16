@@ -2613,6 +2613,7 @@ dependencies = [
  "ide-core",
  "ide-coverage",
  "ide-editor-view",
+ "ide-hosting",
  "ide-http",
  "ide-language-api",
  "ide-preview-channel",

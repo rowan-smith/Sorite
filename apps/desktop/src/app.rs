@@ -164,6 +164,17 @@ enum Dialog {
     Menu(menus_ui::MenuDialog),
     /// What a finished version control operation listed or left.
     VcsResults(Box<ide_workbench::model::vcs::RunResults>),
+    /// Sign in to a hosted service (Phase 3 037): its web address and name.
+    HostSignIn {
+        web: String,
+        label: String,
+    },
+    /// Write a comment on the selected change request, or on a line.
+    HostComment {
+        line: Option<(String, u32)>,
+    },
+    /// The comment exactly as it would be sent.
+    HostSend(Box<ide_core::hosting::HostingActionPreview>),
     /// Version Control Operations…: the operations of the repository
     /// owning the active file, to pick one.
     VcsOperationPicker(Box<ide_core::vcs::ops::OperationsOffer>, Picker),
@@ -236,6 +247,7 @@ pub struct AxiomApp {
     profiler: ide_workbench::model::profiler::ProfilerView,
     /// HTTP Requests and Documentation tool windows (Phase 3 034).
     http: ide_workbench::model::http_requests::HttpRequestsView,
+    pub(crate) change_requests: ide_workbench::model::change_requests::ChangeRequests,
     documentation: ide_workbench::model::documentation_view::DocumentationView,
     /// Focus the Documentation window's address field next frame.
     documentation_focus_address: bool,
@@ -381,6 +393,7 @@ impl AxiomApp {
             dependencies: Default::default(),
             profiler: Default::default(),
             http: Default::default(),
+            change_requests: Default::default(),
             documentation: Default::default(),
             documentation_focus_address: false,
             welcome: Default::default(),
@@ -946,6 +959,7 @@ impl AxiomApp {
             return;
         }
         if self.run_http_command(id, ctx)
+            || self.run_hosting_command(id)
             || self.run_documentation_command(id, ctx)
             || self.run_frontend_command(id, ctx)
         {
@@ -3242,6 +3256,11 @@ impl AxiomApp {
                     next = Some(Dialog::Menu(d));
                 }
             }
+            Dialog::HostSignIn { web, label } => {
+                next = self.host_sign_in_dialog(ctx, web, label, escape);
+            }
+            Dialog::HostComment { line } => next = self.host_comment_dialog(ctx, line, escape),
+            Dialog::HostSend(preview) => next = self.host_send_dialog(ctx, preview, escape),
             Dialog::VcsResults(results) => {
                 next = self
                     .results_dialog(ctx, modal, results, escape)
@@ -3909,6 +3928,8 @@ mod vcs_ui;
 #[path = "perf_workloads.rs"]
 mod perf_workloads;
 
+#[path = "change_requests_ui.rs"]
+mod change_requests_ui;
 #[path = "dependencies_ui.rs"]
 mod dependencies_ui;
 #[path = "documentation_ui.rs"]

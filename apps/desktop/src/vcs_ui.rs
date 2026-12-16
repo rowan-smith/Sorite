@@ -31,6 +31,13 @@ impl AxiomApp {
         let workspace = self.ide.workspace().map(|w| w.root().to_path_buf());
         let view = self.vcs.view(&mut self.ide, workspace.as_deref());
         let mut asks = Vec::new();
+        // Pull and merge requests (Phase 3 037) above the changes, so the
+        // changes' list keeps the rest of the window.
+        let room = ui.available_height() * 0.6; // not a size: a share of the window
+        egui::ScrollArea::vertical()
+            .id_salt("vcs-change-requests-scroll")
+            .max_height(room)
+            .show(ui, |ui| self.change_requests_section(ui));
         draw(
             ui,
             &mut self.vcs.message,

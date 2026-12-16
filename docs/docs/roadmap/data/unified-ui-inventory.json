@@ -1689,39 +1689,39 @@
    "note": ""
   },
   "vcs.findHostedRepositories": {
-   "native": "missing",
+   "native": "working",
    "native_entry": "palette, section button",
    "place": "Left bar: Version Control tool window, Pull/Merge Requests section",
    "package": "Phase 3 037 / NF-027",
-   "note": "Phase 3 037 core delivered; native section to follow"
+   "note": "change_requests_ui.rs on model::change_requests (VCS tool window section)"
   },
   "vcs.showChangeRequests": {
-   "native": "missing",
+   "native": "working",
    "native_entry": "palette",
    "place": "Left bar: Version Control tool window, Pull/Merge Requests section",
    "package": "Phase 3 037 / NF-027",
-   "note": "Phase 3 037 core delivered; native section to follow"
+   "note": "change_requests_ui.rs on model::change_requests (VCS tool window section)"
   },
   "vcs.signInToHost": {
-   "native": "missing",
+   "native": "working",
    "native_entry": "palette, section button",
    "place": "Left bar: Version Control tool window, Pull/Merge Requests section",
    "package": "Phase 3 037 / NF-027",
-   "note": "Phase 3 037 core delivered; native section to follow"
+   "note": "change_requests_ui.rs on model::change_requests (VCS tool window section)"
   },
   "vcs.signOutOfHost": {
-   "native": "missing",
+   "native": "working",
    "native_entry": "palette, section button",
    "place": "Left bar: Version Control tool window, Pull/Merge Requests section",
    "package": "Phase 3 037 / NF-027",
-   "note": "Phase 3 037 core delivered; native section to follow"
+   "note": "change_requests_ui.rs on model::change_requests (VCS tool window section)"
   },
   "vcs.commentOnChangeRequest": {
-   "native": "missing",
+   "native": "working",
    "native_entry": "palette, section button, patch line menu",
    "place": "Left bar: Version Control tool window, Pull/Merge Requests section",
    "package": "Phase 3 037 / NF-027",
-   "note": "Phase 3 037 core delivered; native section to follow"
+   "note": "change_requests_ui.rs on model::change_requests (VCS tool window section)"
   },
   "view.showActivity": {
    "native": "working",
@@ -1768,11 +1768,11 @@
    "note": ""
   },
   "changerequests": {
-   "native": "missing",
+   "native": "working",
    "native_entry": "Version Control tool window section",
    "place": "Left bar: Version Control tool window, Pull/Merge Requests section",
    "package": "Phase 3 037 / NF-027",
-   "note": "Phase 3 037 core delivered; native section to follow"
+   "note": "change_requests_ui.rs on model::change_requests (VCS tool window section)"
   },
   "outline": {
    "native": "working",

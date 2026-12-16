@@ -104,6 +104,11 @@ impl AxiomApp {
                 }
                 Err(err) => self.notify(Notice::Error(err.to_string())),
             },
+            Target::View(view) if view == "changerequests" => {
+                // A section of the version control tool window.
+                self.show_view("vcs");
+                self.change_requests.open = true;
+            }
             Target::View(view) => {
                 if let Some(v) = ide_workbench::model::views::view_def(&view) {
                     self.show_view(v.id);
