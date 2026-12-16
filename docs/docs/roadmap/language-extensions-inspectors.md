@@ -167,12 +167,20 @@ Deferred items are recorded in these packages, each in an "Amendment (2026-12-16
 
 | Item | State | Commit | Evidence | What remains and what unblocks it |
 | --- | --- | --- | --- | --- |
-| Audit and plan | done | this commit | this page | owner review of D-1 to D-7 |
-| Roadmap amendments | done | see section 9 | package files | — |
-| `sorite.sql` language registration | in progress | | | |
-| Offline execution plan inspector | in progress | | | |
-| OpenAPI 3.0 schema association | in progress | | | 3.1 needs `$dynamicRef` |
-| SQL highlighting | waiting | | size measurement above | D-2 |
+| Audit and plan | done | `b9f6f82f` | this page | owner review of D-1 to D-7 |
+| Roadmap amendments | done | `b9f6f82f` | section 9 packages | — |
+| `sorite.sql` language registration | done | `7f2144b0` | `crates/ide-extensions` registry, query and view tests (bundled manifests clean, `.sql` in the `languages` category) | Highlighting (D-2), analysis (D-1), comments (P4-023) |
+| Offline execution plan inspector (PostgreSQL JSON, SQL Server showplan XML) | done | `7f2144b0` | `extensions/languages/sql/tests/plans.rs` (13 tests); `crates/ide-core/tests/artifacts.rs` `a_saved_execution_plan_is_inspected_by_the_sql_module` | MySQL and SQLite formats; graphical plan (P5-011); live plans (P4-029). Disabling `sorite.sql` does not remove the inspector yet, the same gap as every bundled inspector (EM-008, EM-011) |
+| OpenAPI 3.0 validation | done | `15112736` | `crates/ide-core/tests/supporting_files.rs` `openapi_documents_are_checked_by_their_declared_version` | 3.1 needs `$dynamicRef` (P4-023); endpoints and contracts (P4-020/021, P4-030) |
+| SQL highlighting | waiting | | size measurement in D-2 | D-2 |
 | SQL analysis (diagnostics, symbols, folding, completion, formatting, dialects) | waiting | | | D-1 |
 | Embedded languages | deferred | | | D-4, P4-023 |
 | Inspectors (LINQ, regex, DI, ORM, async, concurrency, serialization, memory) | deferred | | | section 2.4 |
+
+### Evidence notes
+
+- **Fixtures.** `pg16-*.json` were captured with `psql -XqAt -c "EXPLAIN (ANALYZE[, BUFFERS], FORMAT JSON) ..."` from a local PostgreSQL 16 server on 20,000 customers and 200,000 orders. They include parallel workers, a per-row subplan, an estimate-only CTE plan and a deliberate 85× misestimate. `mssql-actual-join.sqlplan` was **assembled by hand from the documented showplan schema** (no SQL Server was available). A plan captured from a real server is an open follow-up.
+- **Hostile input.** Covered: DTD and entity expansion refused, JSON nesting past serde_json's limit, 200 nested operators, 300 nested XML operators, more than 10,000 operators, invalid UTF-8 and UTF-16, wrong types, and every 97th prefix of both real documents. Each returns an error, never a panic.
+- **Bounds.** At most 10,000 operators and 128 levels per plan. Results also stay within the artifact `Limits`: items, document bytes and mappings, with `truncated` set when cut. Cancellation and the deadline are checked at every operator.
+- **Measured.** Inspecting the 9-operator PostgreSQL plan took about 0.7 ms in a debug build (`examples/dump_plan.rs`, one run, 4-core cloud container). This is not a benchmark. No start-up work is added, because the provider is a zero-sized value that does nothing until an inspection is requested.
+- **Not run locally.** These were not run: the full `ide-core` suite (the disk allowance filled while linking every test binary), the WebView and native frontend suites, and the docs build. Run locally: `ide-lang-sql`, `ide-extensions`, `ide-languages` and `ide-schemas` in full, plus `ide-core` lib, `artifacts`, `extensions` and `supporting_files`, all passing, and clippy with `-D warnings` on the changed crates. CI covers the rest.
