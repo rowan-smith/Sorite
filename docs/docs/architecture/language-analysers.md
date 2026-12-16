@@ -27,6 +27,17 @@ flowchart LR
 - **Stamps.** A result is applied only if the document revision, the settings and the analyser's activation are all unchanged since the job started. Completion and formatting also need the caret or text they were asked for. Formatting edits are checked (no overlaps, nothing outside the text, none inside a skipped region) and applied as one undo step.
 - **Formatting outcomes.** Formatting answers complete, partial, unchanged or refused; the host adds cancelled, timed out and failed. A partial or refused outcome lists the regions left as written and why (at most 100 listed, all counted). The outcome is reported in one notification per document, which opens the first skipped region, and is kept as `Ide::analysis_format_report` for frontends and other consumers. A stale outcome is dropped without a notice. See the [ADR 0095 amendment](../adr/0095-in-process-language-analysers.md#amendment-formatting-outcome-2026-12-16-contract-313).
 
+## Embedded regions
+
+An analyser also checks code inside string literals of another language, such as SQL in a Rust or Python string ([ADR 0096](../adr/0096-embedded-languages.md)). This happens only when an annotation names the language:
+
+```rust
+// language=sql dialect=postgresql
+let q = "SELECT id FROM users WHERE name = $1";
+```
+
+The host language's `literals` provider decodes the literal (escapes, and f-string fields as opaque placeholders). The analyser then sees the decoded text as a virtual document, and its diagnostics come back to the right characters of the host, with source `sql (embedded)`. Content alone never makes a region, and `language=none` turns a literal off.
+
 ## Limits
 
 The host enforces these on every call (`AnalysisLimits::DEFAULT`):

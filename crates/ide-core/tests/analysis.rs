@@ -698,3 +698,67 @@ fn the_bundled_sql_analyser_follows_the_dialect_setting() {
     }
     assert!(messages(&ide, id).is_empty(), "{:?}", messages(&ide, id));
 }
+
+/// Embedded SQL in a Rust string (ADR 0096): the annotation names the
+/// region and its dialect, the bundled SQL analyser checks the decoded
+/// text, and its diagnostic lands on the right host characters. Fixing
+/// the text, or removing the annotation, removes the diagnostic.
+#[test]
+fn an_annotated_rust_string_is_checked_by_the_sql_analyser() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("w");
+    fs::create_dir_all(&root).unwrap();
+    let root = ide_core::workspace::canonicalize(&root).unwrap();
+    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(dir.path().join("config"))));
+    ide.open_workspace(&root).unwrap();
+    let path = root.join("lib.rs");
+    // `\\'` is a backslash and a quote: in PostgreSQL the backslash is
+    // plain, so the quote after `s` opens a string that never closes.
+    let source = "fn f() {\n    // language=sql dialect=postgresql\n    let q = \"SELECT 'it\\\\'s' FROM t\";\n    let r = \"SELECT 'not checked\";\n}\n";
+    fs::write(&path, source).unwrap();
+    let id = ide.open_file(&path).unwrap();
+    let settle_all = |ide: &mut Ide| {
+        for _ in 0..4 {
+            assert!(ide.wait_for_syntax(Duration::from_secs(10)));
+            ide.poll(Instant::now());
+            settle(ide);
+        }
+    };
+    settle_all(&mut ide);
+    let status = ide.embedded_status(id).expect("a host");
+    assert_eq!(status.literals, "sorite.rust/literals");
+    let regions = status.regions.expect("regions");
+    assert_eq!(regions.regions.len(), 1, "only the annotated literal");
+    assert_eq!(regions.regions[0].text, "SELECT 'it\\'s' FROM t");
+    assert_eq!(status.analysed, 1);
+    let embedded: Vec<_> = ide
+        .document(id)
+        .unwrap()
+        .diagnostics
+        .iter()
+        .filter(|d| d.source.as_deref() == Some("sql (embedded)"))
+        .cloned()
+        .collect();
+    assert_eq!(embedded.len(), 1, "{embedded:?}");
+    assert!(embedded[0].message.contains("never closed"), "{embedded:?}");
+    let quote = source.find("s' FROM").unwrap() + 1;
+    assert_eq!(embedded[0].range.start, quote, "mapped through the escape");
+
+    // MySQL reads the backslash as an escape: nothing to report.
+    let mysql = source.replace("dialect=postgresql", "dialect=mysql");
+    let mut all = ide.document(id).unwrap().selection;
+    all.anchor = 0;
+    all.head = ide.document(id).unwrap().text.len_chars();
+    ide.set_selection(id, all);
+    ide.edit(id, EditCommand::Insert(mysql));
+    settle_all(&mut ide);
+    assert!(
+        !ide.document(id)
+            .unwrap()
+            .diagnostics
+            .iter()
+            .any(|d| d.source.as_deref() == Some("sql (embedded)")),
+        "{:?}",
+        ide.document(id).unwrap().diagnostics
+    );
+}

@@ -29,4 +29,6 @@ pub use language::{
     PLAIN_TEXT, RegistrationError,
 };
 pub use syntax::{GrammarId, HighlightClass, HighlightSpan, SyntaxEdit, SyntaxError, SyntaxTree};
-pub use syntax_service::{Highlights, SyntaxDoc, SyntaxLimits, SyntaxService, SyntaxUpdate};
+pub use syntax_service::{
+    Highlights, LiteralsSpec, RegionSet, SyntaxDoc, SyntaxLimits, SyntaxService, SyntaxUpdate,
+};

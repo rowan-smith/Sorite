@@ -1,0 +1,463 @@
+//! Embedded regions served by analysers (ADR 0096, P4-023).
+//!
+//! A host document whose language has a `literals` provider hands its
+//! codec to the syntax worker, which finds annotated regions after each
+//! parse. Each region whose target language has an analyser becomes a
+//! virtual document for that analyser: an [`Call::AnalyseRegion`] job on
+//! the analyser's own worker, under the same deadlines, limits and
+//! failure counting as a real document. Its diagnostics are mapped back
+//! through the region's source map; one inside an interpolation
+//! placeholder is dropped.
+//!
+//! A virtual document is never a document of its own: it has no id, is
+//! never sent to a language server, an AI provider or a share, and so
+//! inherits every restriction of its host (amendment 9).
+
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
+
+use ide_languages::analysis::{AnalysisResult, DiagnosticSeverity};
+use ide_languages::embedded::EmbeddedRegion;
+use ide_languages::provider::{ProviderId, ProviderRole};
+use ide_languages::{LanguageId, LiteralsSpec, RegionSet};
+
+use super::{Call, Job, Stamp, settings_hash};
+use crate::Ide;
+use crate::config::AnalysisPreference;
+use crate::documents::{DiagnosticsFreshness, DocumentDiagnostic, DocumentId, Severity};
+
+/// Regions analysed per host document; the rest are only listed.
+pub const MAX_ANALYSED_REGIONS: usize = 64;
+/// Regions analysed across all open documents.
+pub const MAX_ANALYSED_REGIONS_TOTAL: usize = 256;
+
+/// A finished analysis of one region.
+#[derive(Debug)]
+pub(crate) struct RegionAnswer {
+    pub doc: DocumentId,
+    pub index: u32,
+    pub provider: ProviderId,
+    pub stamp: Stamp,
+    pub text: Arc<str>,
+    pub result: Arc<AnalysisResult>,
+}
+
+#[derive(Debug)]
+struct RegionResult {
+    stamp: Stamp,
+    source: String,
+    result: Arc<AnalysisResult>,
+}
+
+#[derive(Debug)]
+struct Host {
+    /// The literals provider bound, and the generation it was bound with.
+    literals: ProviderId,
+    generation: u64,
+    set: Option<Arc<RegionSet>>,
+    /// The set revision whose regions were posted.
+    posted: Option<u64>,
+    results: BTreeMap<u32, RegionResult>,
+    /// Diagnostic sources this host's embedded diagnostics were published
+    /// under.
+    published: Vec<String>,
+    /// Regions not analysed because of the per-document or total limit.
+    unanalysed: usize,
+    /// Analysers the posted regions use.
+    analysers: Vec<ProviderId>,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct EmbeddedState {
+    hosts: HashMap<DocumentId, Host>,
+    next_generation: u64,
+    pub(super) answers: Vec<RegionAnswer>,
+}
+
+impl EmbeddedState {
+    /// Analysers some host's regions use (kept running).
+    pub(super) fn providers_in_use(&self) -> Vec<ProviderId> {
+        self.hosts
+            .values()
+            .flat_map(|h| h.analysers.iter().cloned())
+            .collect()
+    }
+
+    /// The syntax worker was restarted for `doc`: bind its literals again.
+    pub(crate) fn forget(&mut self, doc: DocumentId) {
+        self.hosts.remove(&doc);
+    }
+}
+
+/// How embedded regions stand for a host document (tests, status).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EmbeddedStatus {
+    pub literals: String,
+    /// The regions found at the newest parsed revision.
+    pub regions: Option<Arc<RegionSet>>,
+    /// Regions with an analysis for the current text.
+    pub analysed: usize,
+    /// Regions over the analysis limits.
+    pub unanalysed: usize,
+}
+
+impl Ide {
+    /// The literals provider bound to `id`'s language: built in, with a
+    /// codec.
+    fn literals_binding(
+        &self,
+        id: DocumentId,
+    ) -> Option<(ProviderId, Arc<dyn ide_languages::embedded::LiteralCodec>)> {
+        let doc = self.documents.get(&id)?;
+        let provider = self
+            .languages
+            .get(&doc.language)?
+            .providers
+            .get(ProviderRole::Literals)?;
+        let found = self
+            .providers
+            .get(provider)
+            .filter(|p| p.roles().contains(&ProviderRole::Literals))
+            .filter(|p| p.origin() == ide_contracts::Origin::BuiltIn)?;
+        Some((provider.clone(), found.literal_codec()?))
+    }
+
+    /// The analyser for regions of `language`, if one is bound and not
+    /// turned off by the language's preference.
+    fn region_analyser(&self, language: &LanguageId) -> Option<ProviderId> {
+        if self.analysis_preference(language) == AnalysisPreference::Server {
+            return None;
+        }
+        let provider = self
+            .languages
+            .get(language)?
+            .providers
+            .get(ProviderRole::Analysis)?;
+        self.providers
+            .get(provider)
+            .filter(|p| p.roles().contains(&ProviderRole::Analysis))
+            .filter(|p| p.origin() == ide_contracts::Origin::BuiltIn)?;
+        Some(provider.clone())
+    }
+
+    /// The analyser's settings for a region: its language's, with the
+    /// region's dialect (from its annotation) as the `dialect` setting.
+    fn region_settings(
+        &self,
+        provider: &ProviderId,
+        region: &EmbeddedRegion,
+    ) -> Vec<(String, String)> {
+        let mut settings = self.analysis_settings(provider, &region.target.language);
+        if let Some(dialect) = &region.target.dialect {
+            settings.retain(|(k, _)| k != "dialect");
+            settings.push(("dialect".into(), dialect.clone()));
+            settings.sort();
+        }
+        settings
+    }
+
+    /// Bind literals providers to open documents, and post regions that
+    /// changed. Called by the analysis tick before the subsystem steps.
+    pub(super) fn embedded_tick(&mut self) {
+        // Hosts that closed or lost their binding.
+        let hosts: Vec<(DocumentId, ProviderId)> = self
+            .analysis
+            .embedded
+            .hosts
+            .iter()
+            .map(|(id, h)| (*id, h.literals.clone()))
+            .collect();
+        for (id, literals) in hosts {
+            let bound = self.literals_binding(id).map(|(p, _)| p);
+            if bound.as_ref() != Some(&literals) {
+                if self.documents.contains_key(&id) {
+                    self.syntax.set_literals(id.0, None);
+                }
+                self.embedded_unpublish(id);
+                self.analysis.embedded.hosts.remove(&id);
+            }
+        }
+        // New hosts.
+        let ids: Vec<DocumentId> = self.documents.keys().copied().collect();
+        for id in ids {
+            if self.analysis.embedded.hosts.contains_key(&id)
+                || self.documents[&id].syntax.is_none()
+            {
+                continue;
+            }
+            let Some((literals, codec)) = self.literals_binding(id) else {
+                continue;
+            };
+            let state = &mut self.analysis.embedded;
+            state.next_generation += 1;
+            let generation = state.next_generation;
+            state.hosts.insert(
+                id,
+                Host {
+                    literals: literals.clone(),
+                    generation,
+                    set: None,
+                    posted: None,
+                    results: BTreeMap::new(),
+                    published: Vec::new(),
+                    unanalysed: 0,
+                    analysers: Vec::new(),
+                },
+            );
+            self.syntax.set_literals(
+                id.0,
+                Some(LiteralsSpec {
+                    codec,
+                    contributor: literals.to_string(),
+                    activation: generation,
+                }),
+            );
+        }
+        // Post the regions of sets that match their document's text.
+        let mut budget = MAX_ANALYSED_REGIONS_TOTAL;
+        let ids: Vec<DocumentId> = self.analysis.embedded.hosts.keys().copied().collect();
+        for id in ids {
+            let Some(doc) = self.documents.get(&id) else {
+                continue;
+            };
+            let revision = doc.revision().0;
+            let host = &self.analysis.embedded.hosts[&id];
+            let Some(set) = host.set.clone().filter(|s| s.revision == revision) else {
+                continue;
+            };
+            if host.posted == Some(revision) {
+                budget = budget.saturating_sub(host.results.len());
+                continue;
+            }
+            let mut unanalysed = 0;
+            let mut posted = 0;
+            let mut analysers: Vec<ProviderId> = Vec::new();
+            for (index, region) in set.regions.iter().enumerate() {
+                let Some(provider) = self.region_analyser(&region.target.language) else {
+                    continue;
+                };
+                if posted >= MAX_ANALYSED_REGIONS || budget == 0 {
+                    unanalysed += 1;
+                    continue;
+                }
+                let providers = &self.providers;
+                if !self.analysis.activate(
+                    &provider,
+                    || providers.get(&provider).and_then(|p| p.analyser()),
+                    &self.waker,
+                ) {
+                    continue;
+                }
+                let job = Job {
+                    doc: id,
+                    revision,
+                    language: region.target.language.clone(),
+                    text: Arc::from(region.text.as_str()),
+                    settings: self.region_settings(&provider, region),
+                    call: Call::AnalyseRegion {
+                        index: u32::try_from(index).unwrap_or(u32::MAX),
+                    },
+                };
+                match self.analysis.post(&provider, job) {
+                    Ok(()) => {
+                        posted += 1;
+                        budget -= 1;
+                        if !analysers.contains(&provider) {
+                            analysers.push(provider.clone());
+                        }
+                    }
+                    Err(why) => log::debug!("embedded region of document {}: {why}", id.0),
+                }
+            }
+            if let Some(host) = self.analysis.embedded.hosts.get_mut(&id) {
+                host.posted = Some(revision);
+                host.unanalysed = unanalysed;
+                host.analysers = analysers;
+                // Regions that no longer exist lose their results.
+                host.results
+                    .retain(|index, _| (*index as usize) < set.regions.len());
+            }
+            if set.regions.is_empty() {
+                self.embedded_publish(id);
+            }
+        }
+    }
+
+    /// Regions the syntax worker found for `id`.
+    pub(crate) fn embedded_regions_arrived(&mut self, id: DocumentId, set: Arc<RegionSet>) {
+        if let Some(host) = self.analysis.embedded.hosts.get_mut(&id)
+            && set.regions.iter().all(|r| {
+                r.provenance.contributor == host.literals.as_str()
+                    && r.provenance.activation == host.generation
+            })
+            && host.set.as_ref().is_none_or(|s| s.revision <= set.revision)
+        {
+            host.set = Some(set);
+        }
+    }
+
+    /// Use finished region analyses whose host text, region and stamp
+    /// still hold; publish the host's embedded diagnostics.
+    pub(super) fn embedded_answers(&mut self) {
+        let answers = std::mem::take(&mut self.analysis.embedded.answers);
+        let mut touched = Vec::new();
+        for answer in answers {
+            let Some(doc) = self.documents.get(&answer.doc) else {
+                continue;
+            };
+            let revision = doc.revision().0;
+            let Some(host) = self.analysis.embedded.hosts.get(&answer.doc) else {
+                continue;
+            };
+            let Some(region) = host
+                .set
+                .as_ref()
+                .filter(|s| s.revision == revision && answer.stamp.revision == revision)
+                .and_then(|s| s.regions.get(answer.index as usize))
+            else {
+                continue;
+            };
+            if *region.text != *answer.text
+                || self.region_analyser(&region.target.language).as_ref() != Some(&answer.provider)
+            {
+                continue;
+            }
+            let settings = settings_hash(&self.region_settings(&answer.provider, region));
+            if self.analysis.stamp(&answer.provider, revision, settings) != Some(answer.stamp) {
+                continue;
+            }
+            let source = format!(
+                "{} (embedded)",
+                self.analysis.source(&answer.provider).unwrap_or_default()
+            );
+            if let Some(host) = self.analysis.embedded.hosts.get_mut(&answer.doc) {
+                host.results.insert(
+                    answer.index,
+                    RegionResult {
+                        stamp: answer.stamp,
+                        source,
+                        result: answer.result,
+                    },
+                );
+            }
+            if !touched.contains(&answer.doc) {
+                touched.push(answer.doc);
+            }
+        }
+        for id in touched {
+            self.embedded_publish(id);
+        }
+    }
+
+    /// The embedded diagnostics of `id` for its current text: each mapped
+    /// through its region's source map; one whose range ends inside a
+    /// placeholder is dropped.
+    pub(crate) fn embedded_diagnostics(&self, id: DocumentId) -> Vec<DocumentDiagnostic> {
+        let (Some(doc), Some(host)) = (
+            self.documents.get(&id),
+            self.analysis.embedded.hosts.get(&id),
+        ) else {
+            return Vec::new();
+        };
+        let revision = doc.revision().0;
+        let Some(set) = host.set.as_ref().filter(|s| s.revision == revision) else {
+            return Vec::new();
+        };
+        let inspections = crate::inspections::Inspections::new(&self.settings.inspections);
+        let mut out = Vec::new();
+        for (index, result) in &host.results {
+            if result.stamp.revision != revision {
+                continue;
+            }
+            let Some(region) = set.regions.get(*index as usize) else {
+                continue;
+            };
+            for d in &result.result.diagnostics {
+                let Some(bytes) = region.map.range_to_host_display(d.range.clone()) else {
+                    continue;
+                };
+                if bytes.end > doc.text.len_bytes() {
+                    continue;
+                }
+                let severity = match d.severity {
+                    DiagnosticSeverity::Error => Severity::Error,
+                    DiagnosticSeverity::Warning => Severity::Warning,
+                    DiagnosticSeverity::Information => Severity::Information,
+                    DiagnosticSeverity::Hint => Severity::Hint,
+                };
+                let Some(severity) = inspections.severity(
+                    severity,
+                    Some(&result.source),
+                    d.code.as_deref(),
+                    &doc.path,
+                ) else {
+                    continue;
+                };
+                out.push(DocumentDiagnostic {
+                    range: doc.text.byte_to_char(bytes.start)..doc.text.byte_to_char(bytes.end),
+                    severity,
+                    message: format!("{} [{}]", d.message, region.target.language.as_str()),
+                    source: Some(result.source.clone()),
+                    code: d.code.clone(),
+                });
+            }
+        }
+        out
+    }
+
+    /// Replace `id`'s published embedded diagnostics with the current
+    /// ones.
+    fn embedded_publish(&mut self, id: DocumentId) {
+        let mine = self.embedded_diagnostics(id);
+        let Some(host) = self.analysis.embedded.hosts.get_mut(&id) else {
+            return;
+        };
+        let mut sources: Vec<String> = host.results.values().map(|r| r.source.clone()).collect();
+        sources.sort();
+        sources.dedup();
+        let old_sources = std::mem::replace(&mut host.published, sources);
+        let Some(doc) = self.documents.get_mut(&id) else {
+            return;
+        };
+        let old = doc.diagnostics.clone();
+        doc.diagnostics.retain(|d| {
+            d.source
+                .as_ref()
+                .is_none_or(|s| !old_sources.contains(s) && !s.ends_with(" (embedded)"))
+        });
+        doc.diagnostics.extend(mine);
+        if doc.service.is_none() && !doc.diagnostics.is_empty() {
+            doc.diagnostics_freshness = DiagnosticsFreshness::Versioned {
+                version: doc.lsp_version(),
+                mapped: false,
+            };
+        }
+        if doc.diagnostics != old {
+            self.mark(crate::invalidations::Invalidation::Diagnostics { doc: None });
+        }
+    }
+
+    /// Remove everything embedded analysis published for `id`.
+    fn embedded_unpublish(&mut self, id: DocumentId) {
+        if let Some(host) = self.analysis.embedded.hosts.get_mut(&id) {
+            host.results.clear();
+        }
+        self.embedded_publish(id);
+    }
+
+    /// How embedded regions stand for `id` (tests and status).
+    pub fn embedded_status(&self, id: DocumentId) -> Option<EmbeddedStatus> {
+        let host = self.analysis.embedded.hosts.get(&id)?;
+        let revision = self.documents.get(&id)?.revision().0;
+        Some(EmbeddedStatus {
+            literals: host.literals.to_string(),
+            regions: host.set.clone(),
+            analysed: host
+                .results
+                .values()
+                .filter(|r| r.stamp.revision == revision)
+                .count(),
+            unanalysed: host.unanalysed,
+        })
+    }
+}

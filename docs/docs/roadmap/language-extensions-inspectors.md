@@ -253,7 +253,20 @@ Before ADR 0096, the owner approved a small provider-neutral amendment to format
 - **Slice 2b: regions from annotations.** A new provider role, `literals` (contract `sorite.language.literals`; provider contract 3.14), is served by `sorite.rust/literals` and `sorite.python/literals`.
   - `SyntaxTree::annotated_regions` finds `language=<id>` comments (optionally `dialect=<d>`) on the line before a literal, or a block comment just before it. It decodes the literal with the host codec and records the provenance. `language=none` leaves a literal alone, and an undecodable literal is skipped. The work is bounded: nodes visited, region size and count, and decoded bytes.
   - With no annotation, nothing is decoded; content alone never makes a region. Tests: `crates/ide-languages/tests/embedded_regions.rs`.
-- **Next** (not started): virtual documents in the core served by analysers (SQL), with diagnostics mapped into the host; applying mapped edits; aggregate workspace budgets and inherited privacy. Semantic recognition waits for the P4-002 fact model. Concatenated Python literals are not yet one region. There are no language servers on virtual documents.
+- **Slice 2c: virtual documents served by analysers.**
+  - When a document's language has a `literals` provider, the core gives its codec to the syntax worker. After each parse, the worker reports the annotated regions with the highlights.
+  - Each region whose language has an analyser (SQL today) runs as a region job on that analyser's worker, with the same deadlines, limits and failure counting as a real document. The annotation's dialect becomes the analyser's `dialect` setting.
+  - A result is used only for the host revision and region text it was computed from, under a current stamp. Its diagnostics are mapped through the source map onto the host, with source `sql (embedded)`. One that ends inside a placeholder is dropped.
+  - Limits: 64 analysed regions per document and 256 across open documents. The rest are counted as not analysed.
+  - A virtual document has no id and never goes to a language server, an AI provider or a share, so it inherits its host's restrictions.
+  - Test: `crates/ide-core/tests/analysis.rs`, `an_annotated_rust_string_is_checked_by_the_sql_analyser`. It covers the dialect from the annotation, mapping through an escape, an unannotated literal left alone, and an edit that clears the diagnostic.
+- **Next** (not started):
+  - outline, completion and formatting inside regions, with formatting edits applied through `edit_to_host` as one undo step;
+  - a regex analyser (D-6) and highlighting inside regions;
+  - Python concatenated literals;
+  - measurements of typing latency and memory with regions.
+
+  Semantic recognition waits for the P4-002 fact model. There are no language servers on virtual documents.
 
 ### SQL analyser evidence
 

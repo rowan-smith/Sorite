@@ -52,6 +52,10 @@ use ide_languages::provider::{CancelToken, ProviderId};
 use crate::documents::DocumentId;
 use crate::subsystem::{Cx, Subsystem};
 
+#[path = "analysis/embedded.rs"]
+mod embedded;
+pub use embedded::EmbeddedStatus;
+
 /// How long a call may run before its result is discarded.
 pub const DEADLINE: Duration = Duration::from_secs(2);
 
@@ -80,12 +84,18 @@ pub enum Call {
         range: Option<Range<usize>>,
         options: FormatOptions,
     },
+    /// Analyse embedded region `index` of the host document (ADR 0096):
+    /// the job's text and language are the region's.
+    AnalyseRegion {
+        index: u32,
+    },
 }
 
 impl Call {
     fn kind(&self) -> CallKind {
         match self {
             Call::Analyse => CallKind::Analyse,
+            Call::AnalyseRegion { index } => CallKind::Region(*index),
             Call::Complete { .. } => CallKind::Complete,
             Call::Format { .. } => CallKind::Format,
         }
@@ -97,6 +107,7 @@ pub enum CallKind {
     Analyse,
     Complete,
     Format,
+    Region(u32),
 }
 
 /// A job as the root posts it.
@@ -274,7 +285,9 @@ fn run(analyser: &dyn Analyser, work: Work, limits: &AnalysisLimits) -> Done {
             limits,
         };
         match &job.call {
-            Call::Analyse => analyser.analyse(&request).map(Output::Analysis),
+            Call::Analyse | Call::AnalyseRegion { .. } => {
+                analyser.analyse(&request).map(Output::Analysis)
+            }
             Call::Complete { offset } => analyser
                 .complete(&request, *offset)
                 .map(Output::Completions),
@@ -374,6 +387,8 @@ pub(crate) struct AnalysisState {
     pub(crate) docs: HashMap<DocumentId, DocState>,
     answers: Vec<Answer>,
     notices: Vec<String>,
+    /// Embedded regions of host documents (ADR 0096).
+    pub(crate) embedded: embedded::EmbeddedState,
 }
 
 impl std::fmt::Debug for AnalysisState {
@@ -408,6 +423,7 @@ impl AnalysisState {
             docs: HashMap::new(),
             answers: Vec::new(),
             notices: Vec::new(),
+            embedded: embedded::EmbeddedState::default(),
         }
     }
 
@@ -496,7 +512,8 @@ impl AnalysisState {
     /// Stop analysers no tracked document uses (deactivation: their
     /// workers end, their activation generation is retired).
     pub(crate) fn stop_unused(&mut self) {
-        let used: Vec<ProviderId> = self.docs.values().map(|d| d.provider.clone()).collect();
+        let mut used: Vec<ProviderId> = self.docs.values().map(|d| d.provider.clone()).collect();
+        used.extend(self.embedded.providers_in_use());
         // Switched-off analysers stay listed so they are not started
         // again this session.
         self.slots.retain(|id, slot| slot.off || used.contains(id));
@@ -650,6 +667,24 @@ impl AnalysisState {
                         }
                     }
                     Ok(_) if !current => {}
+                    Ok(Output::Analysis(mut result))
+                        if matches!(done.call, Call::AnalyseRegion { .. }) =>
+                    {
+                        let Call::AnalyseRegion { index } = done.call else {
+                            continue;
+                        };
+                        // Regions keep no state between calls.
+                        result.bound(&done.text, &limits, 0);
+                        result.state = None;
+                        self.embedded.answers.push(embedded::RegionAnswer {
+                            doc: done.doc,
+                            index,
+                            provider: provider.clone(),
+                            stamp: done.stamp,
+                            text: Arc::clone(&done.text),
+                            result: Arc::new(result),
+                        });
+                    }
                     Ok(Output::Analysis(mut result)) => {
                         let Some(doc) = self.docs.get_mut(&done.doc) else {
                             continue;
@@ -1013,6 +1048,7 @@ impl Ide {
                 }
             }
         }
+        self.embedded_tick();
         // A formatting call whose text or settings moved on is cancelled:
         // its answer would be dropped anyway.
         for (provider, id, stamp) in self.analysis.running(CallKind::Format) {
@@ -1031,6 +1067,7 @@ impl Ide {
             }
         }
         self.analysis_answers();
+        self.embedded_answers();
         for notice in self.analysis.take_notices() {
             self.notices.push(super::Notice::Warning(notice));
         }
@@ -1185,6 +1222,7 @@ impl Ide {
         diagnostics: &mut Vec<DocumentDiagnostic>,
     ) {
         diagnostics.extend(self.analysis_diagnostics(id));
+        diagnostics.extend(self.embedded_diagnostics(id));
     }
 
     /// Serve an outline request from the analyser. `false` when it does
