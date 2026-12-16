@@ -4,6 +4,8 @@
 //! user, as it asserts that the page's web process runs in its own
 //! namespaces. Windows: the WebView2 Runtime. macOS: a logged-in session.
 #![cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+// Windows refuses extension panels, so the hostile-page helpers are unused there.
+#![cfg_attr(target_os = "windows", allow(dead_code, unused_imports))]
 
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
@@ -372,6 +374,35 @@ fn panel_host(
     (child, stdin, rx)
 }
 
+/// Windows refuses extension panels (WebRTC cannot be stopped); the
+/// refusal is said in the greeting, nothing loads, and the host ends with
+/// its input.
+#[cfg(target_os = "windows")]
+#[test]
+#[ignore = "needs the platform's engine and a display"]
+fn windows_refuses_extension_panels_with_a_reason() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_axiom-preview-host"))
+        .args(["--panel", "acme.one"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stdin = child.stdin.take().unwrap();
+    let mut out = BufReader::new(child.stdout.take().unwrap());
+    let mut line = String::new();
+    out.read_line(&mut line).unwrap();
+    let FromHost::Hello { sandbox, .. } = FromHost::decode(line.trim_end()).unwrap() else {
+        panic!("not a greeting: {line}")
+    };
+    assert!(
+        matches!(&sandbox, Sandbox::Refused { reason } if reason.contains("WebRTC")),
+        "{sandbox:?}"
+    );
+    assert!(descendants(child.id()).is_empty(), "nothing started");
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+}
+
 /// The page's next message from the panel, skipping nothing.
 fn panel_says(rx: &mpsc::Receiver<FromHost>, what: &str) -> String {
     match next(rx, what) {
@@ -452,6 +483,7 @@ Promise.all(tries).then(function () {
 });
 </script></body></html>"#;
 
+#[cfg(not(target_os = "windows"))]
 #[test]
 #[ignore = "needs the platform's engine (WebKitGTK and bubblewrap on Linux) and a display"]
 fn an_extension_panel_reaches_nothing_but_its_channel_and_keeps_its_data_to_itself() {

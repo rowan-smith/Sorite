@@ -91,8 +91,22 @@ fn engine_overrides(vars: impl Iterator<Item = String>) -> Vec<String> {
     found
 }
 
+/// Why WebView2 cannot host an extension panel yet: a panel runs its own
+/// script, and WebRTC sends UDP (a STUN request) that neither the content
+/// policy nor the host's proxy stops. Measured on a hosted runner with
+/// `--force-webrtc-ip-handling-policy=disable_non_proxied_udp`: the
+/// hostile page's STUN request still reached a loopback listener.
 #[cfg(target_os = "windows")]
-fn sandbox_state() -> Sandbox {
+pub(crate) const PANELS_REFUSED: &str = "Extension panels are not available on Windows yet: \
+     WebView2 lets a page's script send network traffic (WebRTC) that Sorite cannot stop.";
+
+#[cfg(target_os = "windows")]
+fn sandbox_state(mode: &Mode) -> Sandbox {
+    if matches!(mode, Mode::Panel(_)) {
+        return Sandbox::Refused {
+            reason: PANELS_REFUSED.into(),
+        };
+    }
     let overrides = engine_overrides(std::env::vars_os().filter_map(|(k, _)| k.into_string().ok()));
     if !overrides.is_empty() {
         return Sandbox::Refused {
@@ -117,7 +131,7 @@ fn sandbox_state() -> Sandbox {
 }
 
 #[cfg(target_os = "macos")]
-fn sandbox_state() -> Sandbox {
+fn sandbox_state(_mode: &Mode) -> Sandbox {
     match wry::webview_version() {
         Ok(version) => Sandbox::Enforced {
             how: format!("WebKit {version}: the WebContent sandbox for every web process"),
@@ -167,7 +181,7 @@ fn data_folder() -> Option<std::path::PathBuf> {
 }
 
 pub(crate) fn run(mode: Mode) {
-    if !host::greet(sandbox_state()) {
+    if !host::greet(sandbox_state(&mode)) {
         return;
     }
     let mut event_loop = EventLoopBuilder::<Wake>::with_user_event().build();
