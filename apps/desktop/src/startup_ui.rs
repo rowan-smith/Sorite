@@ -27,8 +27,11 @@ const TABS_WAIT: Duration = Duration::from_secs(3);
 pub(super) struct Startup {
     pub tracker: StartupTracker,
     /// Editor tabs of the last session being reopened (the `Tabs` stage
-    /// ends when none is still being read).
+    /// ends when none is waiting or still being read).
     tabs: Vec<PathBuf>,
+    /// Those not started yet: the core reads a bounded number of bytes at
+    /// once, so a long session opens as reads finish.
+    waiting: std::collections::VecDeque<PathBuf>,
     /// The toolkit's number of the first frame: it is on screen once a
     /// later frame starts (a frame may run its passes more than once).
     first: Option<u64>,
@@ -44,6 +47,7 @@ impl Startup {
         Self {
             tracker,
             tabs: Vec::new(),
+            waiting: Default::default(),
             first: None,
             presented: None,
             #[cfg(test)]
@@ -76,21 +80,44 @@ impl AxiomApp {
             return;
         }
         self.startup.tracker.begin(StartupStage::Tabs, None);
-        for tab in &tabs {
-            self.open_file(tab);
-        }
+        self.startup.waiting = tabs.iter().cloned().collect();
         self.startup.tabs = tabs;
+        self.open_waiting_tabs();
+    }
+
+    /// Start the waiting tabs the core has room for; the rest wait for
+    /// reads to finish (they are never dropped as "busy").
+    fn open_waiting_tabs(&mut self) {
+        while let Some(path) = self.startup.waiting.front().cloned() {
+            match self.ide.open_file_async(&path) {
+                Ok(ide_core::OpenRequest::Existing(id)) => self.show_document(id),
+                Ok(ide_core::OpenRequest::Started) => {}
+                Err(ide_core::Busy::ReadBytes | ide_core::Busy::Queue) => return,
+                Err(err) => self.notify(ide_core::Notice::Error(err.to_string())),
+            }
+            self.startup.waiting.pop_front();
+        }
     }
 
     /// Advance the stages at the start of a frame.
     pub(super) fn startup_frame(&mut self, ctx: &egui::Context) {
         let now = Instant::now();
+        if !self.startup.waiting.is_empty() {
+            self.open_waiting_tabs();
+            if !self.startup.waiting.is_empty() {
+                ctx.request_repaint_after(SPLASH_REDRAW);
+            }
+        }
         let s = &mut self.startup;
         #[cfg(test)]
         let held = s.hold_tabs;
         #[cfg(not(test))]
         let held = false;
-        if !s.tabs.is_empty() && !held && !s.tabs.iter().any(|t| self.ide.is_opening(t)) {
+        if !s.tabs.is_empty()
+            && !held
+            && s.waiting.is_empty()
+            && !s.tabs.iter().any(|t| self.ide.is_opening(t))
+        {
             s.tabs.clear();
             s.tracker.finish(StartupStage::Tabs, now);
         }
@@ -149,6 +176,8 @@ impl AxiomApp {
         let screen = ctx.content_rect();
         egui::Area::new(egui::Id::unique("splash"))
             .order(egui::Order::Foreground)
+            // Opaque from its first frame: no fade over the workbench.
+            .fade_in(false)
             .fixed_pos(screen.min)
             .interactable(true)
             .show(ctx, |ui| {

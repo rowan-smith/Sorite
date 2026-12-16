@@ -38,7 +38,7 @@ impl AxiomApp {
     /// finished or skipped.
     pub(super) fn offer_first_launch(&mut self) {
         // Benchmarks and other unattended runs never see it.
-        if self.unattended() {
+        if self.unattended() || self.perf.workload.is_some() {
             return;
         }
         if let Some(info) = self.ide.first_launch() {

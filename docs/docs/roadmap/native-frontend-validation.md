@@ -2842,16 +2842,45 @@ Still required:
 - Verify first launch for a fresh installation, a migrated configuration, interrupted setup, Skip, restart persistence and unattended runs.
 - Keep startup figures with their exact conditions, cold apart from warm, and VM evidence apart from physical hardware.
 
-Startup figures from `--perf-startup` on the `ide-workbench` folder, Linux Xvfb with software rendering, three runs each. These are advisory figures from a CI-class VM, not hardware evidence.
+**Slow-start fixture.** `tools/native-frontend/slow_start.py` makes a last session that reopens many large source files (`startup.mode = "restoreSession"`). Reading them keeps the `Tabs` stage running after the first frame. It adds no delay to the product. `run` captures a real window and `perf` prints `--perf-startup` lines, with `--cold` dropping the file cache first.
 
-| Build | First visible frame | Usable | Splash |
+In real windows on Xvfb (48 files of 12 MiB), the splash showed with the real stage ("Reopening editor tabs…") and went when the tabs were read:
+
+- dark theme at scale 1 and at scale 2 (`WINIT_X11_SCALE_FACTOR=2`, a 2560×1600 screen);
+- light theme at scale 1.
+
+The fixture found two problems, both fixed:
+
+- **Tabs were dropped as busy.** A long session asked the core to read more files than its bounded queue takes (64 jobs, 512 MiB). The rest were refused as "busy" and those tabs were lost. Waiting tabs now open as reads finish. Test: `a_long_session_reopens_every_tab`.
+- **The splash faded in over the workbench.** It is now opaque from its first frame.
+
+One finding is still open for NF-029. Reopened tabs take the order their reads finish in, not the session's order.
+
+Screenshots in `/mnt/project-files/unified-ui/`: `038-splash-dark-1x.png`, `038-splash-dark-2x.png`, `038-splash-light-1x.png`.
+
+**First launch in the real application** (Xvfb, debug build), besides the tests in `startup_tests.rs`:
+
+| Case | Result |
+| --- | --- |
+| Fresh installation with an older `axiom` folder | Settings copied to `sorite`; the dialog names the copy (`038-first-launch-migrated-dark.png`); the old folder unchanged |
+| Fresh installation, no older folder | Dialog shown (`038-first-launch-dark.png`) |
+| Process killed while the dialog is open | No record; shown again at the next start |
+| Done after turning the splash off | `first-launch.toml` with `skipped = false`; `startup.splash = false` and the migrated `tab_size` saved; not shown at the next start |
+| Skip after turning the splash off | `skipped = true`; nothing saved; not shown at the next start |
+| Unattended (`--perf-startup`) on a fresh folder | Not shown, no record |
+
+**Startup figures.** These are advisory and come from a VM, not physical hardware.
+
+Conditions: release build of 3edb2f2 plus these changes; 4 vCPU Intel Xeon at 2.30 GHz with 16 GiB; Linux; Xvfb at 1280×800 and scale 1; glow on software rendering (no GPU); three runs each. Cold means the page cache was dropped before each run (`/proc/sys/vm/drop_caches`), so the binary and files come from the VM's virtual disk. Warm means repeated runs.
+
+| Start | First visible frame | Usable | Splash |
 | --- | --- | --- | --- |
-| debug | 117–129 ms | same | not shown |
-| release | 92–105 ms | same | not shown |
+| `ide-workbench` folder, cold | 171–329 ms | same | not shown |
+| `ide-workbench` folder, warm | 96–104 ms | same | not shown |
+| Fixture, 24 tabs of 8 MiB, cold | 177–198 ms | 448–551 ms | shown |
+| Fixture, 24 tabs of 8 MiB, warm | 109–122 ms | 331–360 ms | shown |
 
-The first debug run after a rebuild took 678 ms (cold file cache), and the splash rule fired on its first frame. Under the current rule, a start with no tabs still to read shows no splash.
-
-The splash was checked by tests and the accessibility tree, not seen in a real window, because a real start is too quick to capture.
+Hardware figures (cold and warm, on Windows, macOS and Linux machines) remain owner-run kit work and are not claimed here.
 
 ## Test inventory
 

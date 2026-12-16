@@ -162,7 +162,11 @@ fn first_launch_offers_settings_and_is_shown_once() {
     assert!(h.state().startup.tracker.is_interactive());
     h.get_by_label("Welcome to Sorite");
     // The three settings the core offers, as the settings dialog's fields.
-    assert!(h.query_all_by_label_contains("Colour theme").next().is_some());
+    assert!(
+        h.query_all_by_label_contains("Colour theme")
+            .next()
+            .is_some()
+    );
     assert!(h.query_all_by_label_contains("On startup").next().is_some());
     assert!(h.query_by_label("Splash screen").is_some());
     assert!(h.query_by_label("Your settings were copied from").is_none());
@@ -226,4 +230,57 @@ fn escape_leaves_first_launch_for_next_time() {
     frames(&mut h, 3);
     assert!(h.state().dialog.is_none());
     assert!(record(&ws).is_none());
+}
+
+/// A long last session opens every tab: the core takes a bounded number
+/// of reads at once (64 jobs), and the rest wait instead of being refused
+/// as busy (found with the slow-start fixture).
+#[test]
+fn a_long_session_reopens_every_tab() {
+    let mut ws = Workspace::new();
+    for i in 0..80 {
+        ws = ws.file(&format!("src/f{i:02}.rs"), "fn f() {}\n");
+    }
+    let mut h = launch(&ws, None, Instant::now());
+    wait_until(&mut h, "usable", |app| app.startup.tracker.is_interactive());
+    let tabs: Vec<_> = (0..80)
+        .map(|i| ws.path(&format!("src/f{i:02}.rs")))
+        .collect();
+    h.state_mut().startup_tabs(tabs.clone());
+    wait_until(&mut h, "every tab", |app| {
+        tabs.iter()
+            .all(|t| app.ide.documents().any(|d| &d.path == t))
+    });
+    let page = h.state().ide.notifications_since(0);
+    assert!(
+        page.changed
+            .iter()
+            .all(|n| !n.text.contains("try again shortly")),
+        "nothing refused as busy"
+    );
+}
+
+/// Unattended runs (benchmarks) never show first launch and record
+/// nothing, so a later normal start still shows it.
+#[test]
+fn unattended_runs_leave_first_launch_alone() {
+    let ws = Workspace::new().file("src/main.rs", "fn main() {}\n");
+    let args = Args {
+        path: Some(ws.path("src/main.rs")),
+        config: Some(ws.config.clone()),
+        first_launch: true,
+        perf_startup: true,
+        ..Args::default()
+    };
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_eframe(move |cc| AxiomApp::new(cc, args, Instant::now()));
+    wait_until(&mut h, "usable", |app| app.startup.tracker.is_interactive());
+    frames(&mut h, 3);
+    assert!(h.state().dialog.is_none());
+    assert!(record(&ws).is_none());
+    drop(h);
+    // A normal start afterwards: shown.
+    let h = first_launch(&ws);
+    assert!(h.query_by_label("Welcome to Sorite").is_some());
 }
