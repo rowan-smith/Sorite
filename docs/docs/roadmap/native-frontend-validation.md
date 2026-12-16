@@ -2825,6 +2825,26 @@ No business decision (trust, permissions, risk, diffing of version-control chang
 
 Extended run 49749536861 on 700e6ba checks the fixes.
 
+### Phase 3 038 in the native workbench: version, splash, first launch {#nf-038}
+
+Built natively on the core's `ide_core::startup` (ADR 0097, proposed); the WebView workbench is unchanged.
+
+- **`--version`** prints `Sorite <version · channel · commit>` and exits before a window, a session or any write to the settings folder (`tests/cli.rs`).
+- **Splash.** The window reports the stages it runs (Session, Project, Tabs, FirstFrame, Interactive) to the core's tracker. The splash appears only when startup has run past the core's 250 ms and something is still running after the first frame (the last session's tabs). A splash for a single frame would only flash, so it is skipped. Tabs on a slow drive keep the workbench from input for at most 3 s, then go on loading behind it. `--splash` and `--no-splash` win over `startup.splash`. Tests: `startup_tests.rs`.
+- **`--perf-startup`** adds `first_visible_frame_ms`, `usable_ms`, `splash_shown` and the stage times.
+- **First launch** is a dialog shown once the workbench takes input, until Done or Skip writes the record. Escape leaves it for the next start. It offers the theme, what opens on startup and the splash as the settings dialog's own fields, and names a settings folder copied from `axiom`. It looks for installed toolchains only when asked. Unattended runs never show it. Screenshot: `/mnt/project-files/unified-ui/038-first-launch-dark.png`.
+
+Startup figures from `--perf-startup` on the `ide-workbench` folder, Linux Xvfb with software rendering, three runs each. These are advisory figures from a CI-class VM, not hardware evidence.
+
+| Build | First visible frame | Usable | Splash |
+| --- | --- | --- | --- |
+| debug | 117–129 ms | same | not shown |
+| release | 92–105 ms | same | not shown |
+
+The first debug run after a rebuild took 678 ms (cold file cache), and the splash rule fired on its first frame. Under the current rule, a start with no tabs still to read shows no splash.
+
+The splash was checked by tests and the accessibility tree, not seen in a real window, because a real start is too quick to capture.
+
 ## Test inventory
 
 The WebView frontend's tests at the NF-001 commit, by group, with the package that ports each one. Counts are generated (see the full list at the end of the [parity list](#parity-list)). Rule 10 of the specification applies: a test is ported, replaced by a native test of the same behaviour, or its removal is justified here.

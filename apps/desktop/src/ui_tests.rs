@@ -3543,6 +3543,7 @@ fn views_reach_files_only_through_the_core() {
         "editor_tests.rs",
         "acceptance_tests.rs",
         "shell_tests.rs",
+        "startup_tests.rs",
         "explorer_tests.rs",
         "components_tests.rs",
         "preview_tests.rs",

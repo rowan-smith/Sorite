@@ -156,6 +156,8 @@ enum Dialog {
     RunConfigurations(Box<ide_workbench::model::run_configs::Editor>),
     /// The settings dialog (U16).
     Settings(Box<ide_workbench::model::settings::Settings>),
+    /// Shown once, after startup (Phase 3 038).
+    FirstLaunch(Box<first_launch_ui::FirstLaunchUi>),
     /// An operation from the branch selector (UI-005).
     VcsOperation(Box<ide_workbench::model::vcs_form::OperationForm>),
     /// New Project (Phase 3 035).
@@ -285,6 +287,8 @@ pub struct AxiomApp {
     run_cache: run_configs_ui::RunCache,
     /// Startup stages and the splash (Phase 3 038).
     startup: startup_ui::Startup,
+    /// First launch may be offered (not in benchmark runs; tests ask).
+    first_launch_allowed: bool,
     /// The Extensions tool window (EM-005).
     extensions: ide_workbench::model::extensions::Pane,
     vcs: ide_workbench::model::vcs::VcsPane,
@@ -422,6 +426,7 @@ impl AxiomApp {
             run: Default::default(),
             run_cache: Default::default(),
             startup: startup_ui::Startup::new(startup),
+            first_launch_allowed: args.first_launch(),
             extensions: Default::default(),
             vcs: Default::default(),
             artifact_tabs: Default::default(),
@@ -3183,6 +3188,11 @@ impl AxiomApp {
                     next = Some(Dialog::Settings(settings));
                 }
             }
+            Dialog::FirstLaunch(mut first) => {
+                if self.first_launch_dialog(ctx, &mut first) {
+                    next = Some(Dialog::FirstLaunch(first));
+                }
+            }
             Dialog::RunConfigurations(mut editor) => {
                 if self.run_config_editor(ctx, &mut editor) {
                     next = Some(Dialog::RunConfigurations(editor));
@@ -3973,6 +3983,8 @@ mod change_requests_ui;
 mod dependencies_ui;
 #[path = "documentation_ui.rs"]
 mod documentation_ui;
+#[path = "first_launch_ui.rs"]
+mod first_launch_ui;
 #[path = "http_ui.rs"]
 mod http_ui;
 #[path = "menus_ui.rs"]

@@ -18,7 +18,7 @@ use super::AxiomApp;
 use crate::{components, style};
 
 /// What the dialog's controls asked for this frame.
-enum Act {
+pub(super) enum Act {
     Query(String),
     Select(Category),
     Step(bool),
@@ -336,7 +336,7 @@ fn page_body(
 
 /// One setting: its title, its control, what it does and where its value
 /// comes from.
-fn field_row(ui: &mut egui::Ui, field: &Field, acts: &mut Vec<Act>) {
+pub(super) fn field_row(ui: &mut egui::Ui, field: &Field, acts: &mut Vec<Act>) {
     let t = style::tokens(ui.ctx());
     match &field.value {
         Value::Toggle(on) => {

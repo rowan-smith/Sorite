@@ -7,13 +7,13 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use ide_core::config::ConfigPaths;
 use ide_core::startup::{StartupStage, StartupTracker, build_info, splash_decision};
 
 use super::super::AxiomApp;
 use super::super::startup_ui::Startup;
-use super::kit::{Workspace, frames, wait_until};
+use super::kit::{Workspace, assert_every_control_named, frames, wait_until};
 use crate::Args;
 
 fn launch(ws: &Workspace, splash: Option<bool>, started: Instant) -> Harness<'static, AxiomApp> {
@@ -129,4 +129,101 @@ fn the_setting_turns_the_splash_off() {
     h.step();
     wait_until(&mut h, "usable", |app| app.startup.tracker.is_interactive());
     assert!(!h.state().startup.tracker.report().splash_shown);
+}
+
+fn first_launch(ws: &Workspace) -> Harness<'static, AxiomApp> {
+    let args = Args {
+        path: Some(ws.path("src/main.rs")),
+        config: Some(ws.config.clone()),
+        first_launch: true,
+        ..Args::default()
+    };
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_eframe(move |cc| AxiomApp::new(cc, args, Instant::now()));
+    wait_until(&mut h, "first launch", |app| {
+        matches!(app.dialog, Some(super::super::Dialog::FirstLaunch(_)))
+    });
+    frames(&mut h, 2);
+    h
+}
+
+fn record(ws: &Workspace) -> Option<String> {
+    std::fs::read_to_string(ConfigPaths::at(ws.config.clone()).first_launch_record()).ok()
+}
+
+/// Shown once the workbench takes input: the offered settings are the
+/// settings dialog's own fields; Done saves them and records first launch,
+/// so the next start does not show it.
+#[test]
+fn first_launch_offers_settings_and_is_shown_once() {
+    let ws = Workspace::new().file("src/main.rs", "fn main() {}\n");
+    let mut h = first_launch(&ws);
+    assert!(h.state().startup.tracker.is_interactive());
+    h.get_by_label("Welcome to Sorite");
+    // The three settings the core offers, as the settings dialog's fields.
+    assert!(h.query_all_by_label_contains("Colour theme").next().is_some());
+    assert!(h.query_all_by_label_contains("On startup").next().is_some());
+    assert!(h.query_by_label("Splash screen").is_some());
+    assert!(h.query_by_label("Your settings were copied from").is_none());
+    assert_every_control_named(h.root().accesskit_node());
+    h.get_by_label("Splash screen").click();
+    frames(&mut h, 2);
+    h.get_by_label("Done").click();
+    frames(&mut h, 3);
+    assert!(h.state().dialog.is_none());
+    let text = record(&ws).expect("recorded");
+    assert!(text.contains("skipped = false"), "{text}");
+    let settings = std::fs::read_to_string(ws.config.join("settings.toml")).unwrap();
+    assert!(settings.contains("splash = false"), "{settings}");
+    drop(h);
+
+    // The next start: no first launch.
+    let args = Args {
+        path: Some(ws.path("src/main.rs")),
+        config: Some(ws.config.clone()),
+        first_launch: true,
+        ..Args::default()
+    };
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_eframe(move |cc| AxiomApp::new(cc, args, Instant::now()));
+    wait_until(&mut h, "usable", |app| app.startup.tracker.is_interactive());
+    frames(&mut h, 3);
+    assert!(h.state().dialog.is_none());
+}
+
+/// Skip changes nothing but the record; a copied settings folder is named.
+#[test]
+fn first_launch_skip_keeps_settings_and_names_a_migration() {
+    let ws = Workspace::new().file("src/main.rs", "fn main() {}\n");
+    std::fs::write(
+        ConfigPaths::at(ws.config.clone()).migration_record(),
+        "from = \"/old/axiom\"\nat = 1\nfiles = 3\nbytes = 10\n",
+    )
+    .unwrap();
+    let mut h = first_launch(&ws);
+    assert!(
+        h.query_by_label_contains("Your settings were copied from /old/axiom (3 files)")
+            .is_some()
+    );
+    h.get_by_label("Splash screen").click();
+    frames(&mut h, 2);
+    h.get_by_label("Skip").click();
+    frames(&mut h, 3);
+    assert!(h.state().dialog.is_none());
+    assert!(record(&ws).expect("recorded").contains("skipped = true"));
+    let settings = std::fs::read_to_string(ws.config.join("settings.toml")).unwrap_or_default();
+    assert!(!settings.contains("splash"), "{settings}");
+}
+
+/// Escape answers nothing: first launch shows again at the next start.
+#[test]
+fn escape_leaves_first_launch_for_next_time() {
+    let ws = Workspace::new().file("src/main.rs", "fn main() {}\n");
+    let mut h = first_launch(&ws);
+    h.key_press(egui::Key::Escape);
+    frames(&mut h, 3);
+    assert!(h.state().dialog.is_none());
+    assert!(record(&ws).is_none());
 }

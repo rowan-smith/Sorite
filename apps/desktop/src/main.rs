@@ -42,6 +42,9 @@ pub struct Args {
     pub perf_startup: bool,
     /// `--splash` / `--no-splash`: wins over `startup.splash` (038).
     pub splash: Option<bool>,
+    /// UI tests: offer first launch (other tests start as if it was done).
+    #[cfg(test)]
+    pub first_launch: bool,
     /// Print process-tree memory after N idle seconds and exit.
     pub perf_idle_memory: Option<u64>,
     /// Type N characters (one per frame) into the opened file, print frame
@@ -76,6 +79,17 @@ pub struct Args {
     /// recorded scene is the same on macOS); `None` is this platform's.
     #[cfg(test)]
     pub key_labels: Option<ide_workbench::keys::Platform>,
+}
+
+impl Args {
+    /// Whether this window may offer first launch. Unattended runs refuse
+    /// it like any dialog; UI tests ask for it explicitly.
+    pub fn first_launch(&self) -> bool {
+        #[cfg(test)]
+        return self.first_launch;
+        #[cfg(not(test))]
+        true
+    }
 }
 
 const USAGE: &str = "\

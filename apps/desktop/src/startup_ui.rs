@@ -112,6 +112,9 @@ impl AxiomApp {
             // from input for long: it goes on loading behind it.
             if s.tabs.is_empty() || now.saturating_duration_since(presented) >= TABS_WAIT {
                 s.tracker.finish(StartupStage::Interactive, now);
+                if self.first_launch_allowed {
+                    self.offer_first_launch();
+                }
                 return;
             }
         }

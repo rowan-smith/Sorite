@@ -13,7 +13,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use ide_core::hosting::HostingDetection;
 use ide_workbench::model::change_requests as cr;
 
-use super::kit::{Workspace, assert_every_control_named, frames, wait_until};
+use super::kit::{Workspace, assert_every_control_named, frames, wait_for_label, wait_until};
 
 const TOKEN: &str = "glpat-synthetic-ui-0123456789";
 const P: &str = "/api/v4/projects/group%2Fproj";
@@ -225,7 +225,8 @@ fn merge_requests_are_read_when_asked_and_a_comment_is_sent_once_as_shown() {
             .collect::<Vec<_>>()
     };
     h.get_by_label("Comment…").click();
-    frames(&mut h, 2);
+    // The editor opens on a later frame on a loaded runner.
+    wait_for_label(&mut h, "Comment");
     h.get_by_label("Comment").type_text("Measured: 12% faster.");
     frames(&mut h, 1);
     h.get_by_label("Review…").click();
