@@ -441,21 +441,29 @@ Promise.all(tries).then(function () {
 #[test]
 #[ignore = "needs the platform's engine (WebKitGTK and bubblewrap on Linux) and a display"]
 fn an_extension_panel_reaches_nothing_but_its_channel_and_keeps_its_data_to_itself() {
+    use std::io::Read;
     use std::net::TcpListener;
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
 
-    // Anything that reaches this listener got out of the page.
+    // Anything that reaches this listener got out of the page: each
+    // connection is kept with the request line it sent, if any.
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    let heard = Arc::new(AtomicUsize::new(0));
+    let heard = Arc::new(Mutex::new(Vec::<String>::new()));
     {
         let heard = heard.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming() {
-                if stream.is_ok() {
-                    heard.fetch_add(1, Ordering::SeqCst);
-                }
+                let Ok(mut stream) = stream else { continue };
+                let heard = heard.clone();
+                std::thread::spawn(move || {
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                    let mut buf = [0u8; 512];
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    let text = String::from_utf8_lossy(&buf[..n]);
+                    let line = text.lines().next().unwrap_or("(a connection, no request)");
+                    heard.lock().unwrap().push(line.to_owned());
+                });
             }
         });
     }
@@ -556,12 +564,9 @@ fn an_extension_panel_reaches_nothing_but_its_channel_and_keeps_its_data_to_itse
         },
     );
     assert_eq!(panel_says(&one_rx, "a second echo"), "echo:again");
-    std::thread::sleep(Duration::from_secs(1));
-    assert_eq!(
-        heard.load(Ordering::SeqCst),
-        0,
-        "the page reached the network"
-    );
+    std::thread::sleep(Duration::from_secs(3));
+    let heard = heard.lock().unwrap().clone();
+    assert!(heard.is_empty(), "the page reached the network: {heard:?}");
 
     // A new host for the same extension starts empty: nothing is kept.
     drop(one_in);

@@ -981,6 +981,8 @@ jobs:
         working-directory: .
         run: |
           py="$(command -v python3 || command -v python)"
+          "$py" -m venv "$RUNNER_TEMP/venv"
+          if [ "$RUNNER_OS" = Windows ]; then py="$RUNNER_TEMP/venv/Scripts/python.exe"; else py="$RUNNER_TEMP/venv/bin/python"; fi
           "$py" -m pip install --quiet psutil
           cargo build --release --locked -p axiom-desktop
           cargo build --release --locked --manifest-path apps/preview-host/Cargo.toml
