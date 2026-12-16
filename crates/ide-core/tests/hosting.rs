@@ -594,6 +594,16 @@ fn a_comment_is_sent_only_as_described_and_confirmed_once() {
         panic!("{action:?}")
     };
     assert_eq!(outcome.id.as_deref(), Some("900"));
+    // The outcome is reported through the notification service, once.
+    f.ide.poll(Instant::now());
+    let sent: Vec<_> = f
+        .ide
+        .notifications_since(0)
+        .changed
+        .into_iter()
+        .filter(|n| n.title == "Comment sent")
+        .collect();
+    assert_eq!(sent.len(), 1, "{sent:?}");
     // Used once.
     assert!(f.ide.hosting_run_action(&preview).is_err());
     assert_eq!(f.server.seen().len(), 1);

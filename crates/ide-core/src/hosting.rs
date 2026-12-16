@@ -195,6 +195,9 @@ pub(crate) struct HostingState {
     fetches: VecDeque<Fetch>,
     previews: VecDeque<HostingActionPreview>,
     actions: VecDeque<ActionRun>,
+    /// Comments whose outcome came in, to be reported through the
+    /// notification service by [`Ide::hosting_tick`].
+    finished: Vec<HostingActionView>,
     next: u64,
 }
 
@@ -211,6 +214,7 @@ impl HostingState {
             fetches: VecDeque::new(),
             previews: VecDeque::new(),
             actions: VecDeque::new(),
+            finished: Vec::new(),
             next: 1,
         }
     }
@@ -260,6 +264,7 @@ impl Subsystem for HostingState {
             };
             action.running = None;
             action.view.state = state;
+            self.finished.push(action.view.clone());
             changed = true;
         }
         if changed {
@@ -537,6 +542,9 @@ impl Ide {
 
     /// Collect remote lists that arrived (called each turn).
     pub(crate) fn hosting_tick(&mut self) {
+        for view in std::mem::take(&mut self.hosting.finished) {
+            self.notify_hosting_action(&view);
+        }
         if self.hosting.pending.is_empty() {
             return;
         }
@@ -590,6 +598,34 @@ impl Ide {
         if changed {
             self.mark(Invalidation::Hosting);
         }
+    }
+
+    /// Report a sent or failed comment through the notification service
+    /// (the outcome also stays in [`Self::hosting_actions`]).
+    fn notify_hosting_action(&mut self, view: &HostingActionView) {
+        use crate::notifications as n;
+        let (level, title, text) = match &view.state {
+            HostingActionState::Sending => return,
+            HostingActionState::Done(_) => (
+                n::NotificationLevel::Info,
+                "Comment sent",
+                view.description.clone(),
+            ),
+            HostingActionState::Failed(why) => (
+                n::NotificationLevel::Error,
+                "Comment not sent",
+                format!("{}: {why}", view.description),
+            ),
+        };
+        let mut spec = n::NotificationSpec::new(
+            level,
+            n::NotificationSource::Subsystem("hosting"),
+            title,
+            text,
+        );
+        spec.target = Some(n::NotificationTarget::View("changerequests".into()));
+        spec.key = Some(format!("hosting-action:{}", view.id));
+        self.notify(spec);
     }
 
     pub fn hosting_detection(&self) -> HostingDetection {
