@@ -976,16 +976,20 @@ jobs:
 
   web-dev-builds:
     # Experimental, unsigned builds of the WebView workbench for testing on
-    # real hardware. Built after every push whose CI result passed and that
-    # affected either desktop frontend, and in a manual run with dev_builds ticked
-    # (after its CI result passes too). The archives are this run's
+    # real hardware. Built in a manual run with dev_builds ticked (at each
+    # checkpoint), or after a push whose head commit message contains
+    # [dev-build] and that affected either desktop frontend, once its CI
+    # result passes. Not after every push: eight archives per push took the
+    # macOS runners and the cache space the test jobs need
+    # (ci-strategy.md#ci-time). The archives are this run's
     # artifacts (14 days): no release, no tag, no signing credentials, not
     # part of CI result. See docs/docs/development/web-dev-builds.md.
     name: WebView dev build (${{ matrix.target }})
     needs: [plan, result]
     if: >-
       always() && needs.result.result == 'success' &&
-      ((github.event_name == 'push' && (needs.plan.outputs.web == 'true' || contains(format(' {0} ', needs.plan.outputs.packages), ' axiom-desktop '))) ||
+      ((github.event_name == 'push' && contains(github.event.head_commit.message, '[dev-build]') &&
+        (needs.plan.outputs.web == 'true' || contains(format(' {0} ', needs.plan.outputs.packages), ' axiom-desktop '))) ||
        (github.event_name == 'workflow_dispatch' && inputs.dev_builds))
     strategy:
       fail-fast: false
@@ -1095,15 +1099,16 @@ jobs:
 
   native-dev-builds:
     # Experimental, unsigned builds of the native workbench (ADR 0044),
-    # beside the WebView builds and on the same rules: after a push whose
-    # CI result passed and that affected either desktop frontend, or in a manual run
-    # with dev_builds ticked. Run artifacts only (14 days): no release, no
+    # beside the WebView builds and on the same rules: in a manual run with
+    # dev_builds ticked, or after a [dev-build] push whose CI result passed
+    # and that affected either desktop frontend. Run artifacts only (14 days): no release, no
     # tag, no signing. See docs/docs/development/native-benchmarks.md.
     name: Native dev build (${{ matrix.target }})
     needs: [plan, result]
     if: >-
       always() && needs.result.result == 'success' &&
-      ((github.event_name == 'push' && (needs.plan.outputs.web == 'true' || contains(format(' {0} ', needs.plan.outputs.packages), ' axiom-desktop '))) ||
+      ((github.event_name == 'push' && contains(github.event.head_commit.message, '[dev-build]') &&
+        (needs.plan.outputs.web == 'true' || contains(format(' {0} ', needs.plan.outputs.packages), ' axiom-desktop '))) ||
        (github.event_name == 'workflow_dispatch' && inputs.dev_builds))
     strategy:
       fail-fast: false
