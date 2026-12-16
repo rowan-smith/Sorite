@@ -43,6 +43,7 @@ provider_contract = 3
 project = "sorite.rust/project"
 toolchain = "sorite.rust/toolchain"
 semantic = "sorite.rust/rust-analyzer"
+literals = "sorite.rust/literals"
 tasks = "sorite.rust/cargo"
 tests = "sorite.rust/cargo"
 profiling = "sorite.rust/cargo"

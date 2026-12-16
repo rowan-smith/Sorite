@@ -12,6 +12,7 @@ use ide_language_api::prelude::{LanguageProvider, ServerConfig};
 pub mod bytecode;
 mod dependencies;
 mod environments;
+pub mod literals;
 mod packages;
 mod predict;
 mod profiling;
@@ -51,6 +52,10 @@ pub fn providers() -> Vec<Arc<dyn LanguageProvider>> {
         Arc::new(providers::PythonDebug::new()),
         Arc::new(predict::PythonPrediction::new()),
         Arc::new(dependencies::PythonDependencies::new()),
+        Arc::new(ide_language_api::embedded::LiteralsProvider::new(
+            "sorite.python/literals",
+            Arc::new(literals::PythonLiterals),
+        )),
     ]
 }
 

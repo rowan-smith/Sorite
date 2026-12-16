@@ -109,6 +109,10 @@ Source: [Language extensions and engineering inspectors, section 6a](../../docs/
 
 ADR 0096 (embedded languages) was accepted with amendments: canonical UTF-8 byte offsets, non-bijective source maps with affinity, host interpolation kept apart from target parameters, no evaluation of interpolation, provenance on every region, deterministic overlap and bounded nesting, validated literal reconstruction before any edit, one transaction and one undo step, aggregate budgets, and inherited sharing and AI privacy. Order: migrate Markdown fences with unchanged behaviour, then SQL and regex. Semantic API recognition is preferred, and syntactic recognition is labelled. Language servers for virtual documents need a separate review.
 
+## Progress (2026-12-16): ADR 0096 slice 1
+
+The embedded-language contract (`ide_language_api::embedded`) and Markdown are migrated with unchanged highlighting. The golden test is `crates/ide-languages/tests/markdown_injections.rs`. Still to do here: literal decoders, SQL and regex regions, virtual documents with analysers, mapped and validated edits, the aggregate workspace budget, and inherited privacy for virtual documents. The ledger is in [the plan](../../docs/docs/roadmap/language-extensions-inspectors.md#adr-0096-slice-1-contract-and-markdown-2026-12-16).
+
 ## Amendment 2026-12-16: Phase 3 037 P2 deferrals (owner approved)
 
 Approved by the owner at the Phase 3 037 final approval (Phase 3 035 optional items, [P2 coverage matrix](../../docs/docs/roadmap/phase-3-validation.md#037-p2)); deferred here, not removed.

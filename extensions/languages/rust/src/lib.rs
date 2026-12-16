@@ -10,6 +10,7 @@ use ide_language_api::prelude::{LanguageProvider, ServerConfig};
 use ide_language_api::support::ServerProvider;
 
 mod dependencies;
+pub mod literals;
 mod packages;
 mod predict;
 mod profiling;
@@ -43,6 +44,10 @@ pub fn providers() -> Vec<Arc<dyn LanguageProvider>> {
             ServerProvider::new("sorite.rust/rust-analyzer", rust_analyzer())
                 .with_lens_commands(&["rust-analyzer.showReferences"]),
         ),
+        Arc::new(ide_language_api::embedded::LiteralsProvider::new(
+            "sorite.rust/literals",
+            Arc::new(literals::RustLiterals),
+        )),
     ]
 }
 
