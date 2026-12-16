@@ -6,8 +6,9 @@
 # status: candidate | approved-in-principle | approved | suspended | retired
 #   approved              unsafe allowed in `modules`, calls limited to
 #                         `operations`; the crate lints unsafe_code at deny.
-#   approved-in-principle code may exist but no other first-party crate may
-#                         depend on its crate (not shipped) until approved.
+#   approved-in-principle code may exist but, once its modules exist, no
+#                         other first-party crate may depend on its crate
+#                         (not shipped) until approved.
 #   suspended             code stays, behind `suspend_feature`, which no
 #                         first-party crate may enable.
 #   candidate, retired    no unsafe code anywhere for this entry.
@@ -92,7 +93,7 @@ adr = "0064"
 [[exception]]
 id = "E-06"
 title = "Read-only process accounting on macOS and Windows"
-status = "approved-in-principle"
+status = "approved"
 crate = "crates/ide-sys"
 modules = [
     "crates/ide-sys/src/process_metrics/macos.rs#",
@@ -120,5 +121,5 @@ operations = [
 # WaitForSingleObject only with a zero timeout, to see whether a process
 # has ended (approved 2026-12-15; replaces GetExitCodeProcess).
 platforms = ["macos", "windows"]
-approved = { date = "2026-12-15", source = "Owner decision in thread \"Implement Sorite Phase 3 queue\" (Phase 3 030 amendment 1; approved in principle, final approval after implementation and independent soundness review)" }
+approved = { date = "2026-12-16", source = "Owner final approval in thread \"Implement Sorite Phase 3 queue\" (Phase 3 037 final approval, item 3): independent source review of all 18 unsafe blocks accepted; in principle since 2026-12-15 (Phase 3 030 amendment 1)" }
 adr = "0064"

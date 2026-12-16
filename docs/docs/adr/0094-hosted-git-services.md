@@ -1,6 +1,6 @@
 # 0094: Hosted Git services as a layer above version control providers
 
-- Status: Proposed (2026-12-16)
+- Status: Accepted with decisions (2026-12-16)
 - Date: 2026-12-16
 - Builds on [0034](./0034-provider-neutral-version-control.md) (provider-neutral VCS), [0037](./0037-shared-vcs-operation-framework.md) (VCS operations), [0051](./0051-contribution-registries.md) (contracts and registries), [0052](./0052-core-invalidation-events.md) (invalidations), [0054](./0054-subsystem-ownership.md) (subsystems), [0089](./0089-http-client-documentation.md) (outbound HTTP), [0091](./0091-credential-store.md) (credentials). Design: [Hosted Git services](../architecture/hosted-git.md).
 
@@ -40,12 +40,16 @@ Phase 3 037 asks for GitHub pull requests and GitLab merge requests: browsing, r
 - View `changerequests` (Pull and Merge Requests), shown as a section of the version-control tool window (unified UI U10); commands `vcs.findHostedRepositories`, `vcs.showChangeRequests`, `vcs.signInToHost`, `vcs.signOutOfHost`, `vcs.commentOnChangeRequest`; setting `hosting.enabled` and `hosting.instance`; invalidation `Hosting` (vocabulary 1.18).
 - A changed file can be compared locally with the existing diff view when both revisions are in the local repository, without a network read.
 
-## Decisions requested from the owner
+## Owner decisions (2026-12-16)
 
-- **D1 Sign-in method:** pasted personal access tokens only (this ADR), or also an OAuth device flow. The device flow needs a registered Sorite OAuth application per service, which is an owner and legal decision.
-- **D2 More actions:** whether later packages may add review submission (approve, request changes) or resolving threads, each through the same preview-and-confirm path. Merge, close and push stay excluded unless separately approved.
-- **D3 GitLab "closed" filter:** GitLab's `closed` state excludes merged requests, while GitHub's includes them. Kept as each service defines it, with the state label shown; or unify by issuing two reads.
-- **D4 Legacy GitHub commit statuses:** only check runs are read. Reading the older commit status API as well would need a second request per check list.
+Accepted at the Phase 3 037 final approval. Explicit reads, outbound restrictions, credential redaction and reviewed operations are kept.
+
+- **D1 Authentication:** personal access tokens for Phase 3, kept in the OS credential store. OAuth is scheduled for Phase 4, subject to a separate authentication design, application registration, minimum scopes, token expiry and revocation.
+- **D2 Review operations:** review submission, approve and request-changes actions, and thread resolution are approved for Phase 4, each through an explicit single-use preview and confirmation bound to the exact repository, account, change request and revision. No automatic remote change. Merge, close and push stay separately governed.
+- **D3 Filters:** provider-neutral states Open, Merged, Closed without merge and All, keeping provider-specific state information, pagination, ordering and incomplete-result reporting. In the hosted Git follow-up.
+- **D4 Checks:** both GitHub legacy commit statuses and check runs, with distinct result identities, revision association and incomplete-result reporting, and no background polling. In the hosted Git follow-up.
+
+The follow-up (D2 to D4, and D1 after its design) is carried by [P4-032](https://github.com/rowan-smith/Sorite/blob/claude/project-thread-yyz7ay/next-impl/phase-4/032-code-evolution-context.md).
 
 ## Alternatives considered
 

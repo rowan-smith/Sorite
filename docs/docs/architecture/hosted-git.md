@@ -1,6 +1,6 @@
 # Hosted Git services
 
-Sorite shows GitHub pull requests and GitLab merge requests for the repositories you have open. It reads them only when you ask, and it changes nothing on the service except a comment you have seen and confirmed. Decision: [ADR 0094](../adr/0094-hosted-git-services.md) (proposed).
+Sorite shows GitHub pull requests and GitLab merge requests for the repositories you have open. It reads them only when you ask, and it changes nothing on the service except a comment you have seen and confirmed. Decision: [ADR 0094](../adr/0094-hosted-git-services.md) (accepted with decisions D1 to D4; follow-up in P4-032).
 
 ## How it fits
 
@@ -62,7 +62,7 @@ The view `changerequests` (Pull and Merge Requests) is a section of the version-
 
 ## Limitations
 
-- GitLab's "closed" filter excludes merged requests (as GitLab defines it); GitHub's includes them.
-- GitHub checks come from check runs; the older commit status API is not read.
+- GitLab's "closed" filter excludes merged requests (as GitLab defines it); GitHub's includes them. Provider-neutral filters (Open, Merged, Closed without merge, All) follow in P4-032 (D3).
+- GitHub checks come from check runs; legacy commit statuses follow in P4-032 (D4).
 - GitLab has no separate review-comment list; diff comments arrive with the notes.
-- Sign-in is by pasted personal access token; no OAuth flow (owner decision D1).
+- Sign-in is by pasted personal access token; OAuth is planned for Phase 4 after its own design (D1). Review actions (approve, request changes, resolve threads) follow in P4-032 (D2).

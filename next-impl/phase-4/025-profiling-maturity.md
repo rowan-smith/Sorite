@@ -88,3 +88,21 @@ Source: [Language extensions and engineering inspectors](../../docs/docs/roadmap
 
 - **Memory Inspector:** snapshots, retained object graphs, allocation hotspots and GC information through the ecosystems' own tools (dotnet-gcdump/dotnet-counters, JFR, heaptrack/massif, tracemalloc), observed only; follows ADR 0088's P2 memory, allocation, GC and contention profiles.
 - Contention profiles feed the **Concurrency Inspector** (observed contention).
+
+## Amendment 2026-12-16: Phase 3 037 P2 deferrals (owner approved)
+
+Approved by the owner at the Phase 3 037 final approval. These Phase 3 P2 requirements (031, 032, 033) were deferred here, not removed ([P2 coverage matrix](../../docs/docs/roadmap/phase-3-validation.md#037-p2)). Already delivered in Phase 3 and reused: the shared profile model with byte weights (`Unit::Bytes`) and V8 sampling heap profile import (037), CPU profiles for every ecosystem (031 to 033), comparisons refused across units.
+
+**Requirements**
+
+1. **Allocation profiling from a run configuration.** A profile kind (CPU or allocations) in profile run configurations and in the profiling contract (a new contract minor); Node `--heap-prof`, Python `memray` (where installed), JFR allocation samples. A provider that cannot record allocations refuses with the reason.
+2. **JVM GC and allocations from Flight Recorder:** `jdk.ObjectAllocationSample` read as an allocation profile and GC pauses as a timeline, from the capture the JFR plan already records.
+3. **.NET allocations, GC and runtime counters:** `dotnet-trace` GC providers, `dotnet-counters` and `dotnet-gcdump`, supervised and bounded like the CPU tools; missing tools say so (no installs).
+4. **Heap retention:** V8 heap snapshots, Java `hprof` and `.gcdump` read with bounded parsers into a retained-size view (dominators, paths to roots), observed only.
+5. **Native memory diagnostics:** `heaptrack` and Valgrind `massif` on Linux; other platforms report unavailable.
+6. **Thread and contention profiling:** per-thread samples and JFR monitor/lock events shown as a thread timeline; capture formats without threads say so.
+7. **Runtime counters** (GC counts, heap size, thread count, exceptions) where the runtime publishes them, sampled only while the view is open.
+
+**Dependencies:** Phase 3 031 to 033 and 037; the native Profiler view (native frontend); P4-001. Item 1 precedes 2, 3 and 5.
+
+**Acceptance:** a real capture with known allocations per supported runtime (Node, JVM, .NET, Python, native on Linux), mapped to source; malformed and oversized captures refused with reasons; heap snapshots bounded in memory and time; CPU, byte and count profiles never compared with each other; unavailable tools and platforms reported, never guessed; nothing runs or polls while the Profiler is hidden; captures stay local and are deleted with the profile.

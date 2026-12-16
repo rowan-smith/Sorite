@@ -8,9 +8,10 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
-# A leaf: no workspace crates. Register entry E-06 is approved in principle
-# only, so no other first-party crate may depend on this one until the owner
-# gives final approval (tools/ci/unsafe_check.py enforces it).
+# A leaf: no workspace crates. Register entry E-06 is approved (owner final
+# approval 2026-12-16), limited to its modules and operation allowlist; E-02
+# (approved in principle) has no code here yet, and once it does, no crate may
+# depend on this one until it is approved (tools/ci/unsafe_check.py).
 [dependencies]
 
 [target.'cfg(target_os = "macos")'.dependencies]

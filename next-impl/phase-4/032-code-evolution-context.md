@@ -85,3 +85,18 @@ ide-core vcs_history.rs; annotations; symbol index.
 ## Amendment 2026-12-11: unified UI integration
 
 Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. User-interface parts are built natively on the unified shell. **Place: inline in the editor and the history section of the version-control tool window (U8, U10).**
+
+## Amendment 2026-12-16: hosted Git follow-up (ADR 0094 decisions)
+
+The owner accepted [ADR 0094](../../docs/docs/adr/0094-hosted-git-services.md) at the Phase 3 037 final approval and scheduled its follow-up in Phase 4; it is carried by this package (history and review in context). The Phase 3 layer stays: explicit reads only, outbound restrictions, credential redaction, reviewed operations, no background polling.
+
+**Requirements**
+
+1. **D3 provider-neutral filters:** Open, Merged, Closed without merge, and All, the same on every provider (GitLab `merged` and `closed` mapped; GitHub `closed` split by merge state). Provider-specific state labels kept; pagination, ordering and incomplete results reported.
+2. **D4 checks:** GitHub legacy commit statuses read alongside check runs, each with its own identity and its revision; incomplete lists reported; read only when asked.
+3. **D2 review operations:** submit a review, approve, request changes, and resolve or reopen a thread, each through an explicit single-use preview and confirmation bound to the exact repository, signed-in account, change request and head revision; a changed head or account voids the preview. No automatic remote change; merge, close and push stay separately governed and are not in this package.
+4. **D1 OAuth sign-in:** only after a separate authentication design approved by the owner (registered Sorite application per service, minimum scopes, token expiry and refresh, revocation on sign-out); tokens stay in the OS credential store; personal access tokens remain supported.
+
+**Dependencies:** Phase 3 037 (`ide-hosting`, `hosting` subsystem, native Pull/Merge Requests section); the authentication design (item 4); P4-041 security review.
+
+**Acceptance:** local API fixtures without personal credentials for every new query and action; filters give the same results for equivalent states on both providers; a preview is refused after a head or account change and works once; no request without a person's action; tokens never in logs, previews or errors.

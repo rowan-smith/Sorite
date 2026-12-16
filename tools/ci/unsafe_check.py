@@ -413,7 +413,11 @@ def check_register(root: Path, all_manifests: dict[str, dict], register: Registe
                 if not (root / spec.partition("#")[0]).exists():
                     errors.append(f"{REGISTER}: {e['id']}: {spec.partition('#')[0]} does not exist")
         crate = e.get("crate")
-        if e["status"] == "approved-in-principle" and crate in names:
+        # An entry approved in principle blocks dependants only once its code
+        # is in the crate: a crate can hold an approved entry's modules next
+        # to another entry that is not implemented yet.
+        landed = any((root / spec.partition("#")[0]).exists() for spec in e.get("modules", []))
+        if e["status"] == "approved-in-principle" and crate in names and landed:
             for m, d in all_manifests.items():
                 if names[crate] in dependencies(d) and str(PurePosixPath(m).parent) != crate:
                     errors.append(f"{m}: depends on {names[crate]}, whose exception {e['id']} is not approved yet")

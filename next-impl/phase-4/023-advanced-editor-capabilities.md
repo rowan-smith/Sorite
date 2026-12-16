@@ -108,3 +108,16 @@ Source: [Language extensions and engineering inspectors, section 6a](../../docs/
 ## Amendment (2026-12-16): ADR 0096 accepted
 
 ADR 0096 (embedded languages) was accepted with amendments: canonical UTF-8 byte offsets, non-bijective source maps with affinity, host interpolation kept apart from target parameters, no evaluation of interpolation, provenance on every region, deterministic overlap and bounded nesting, validated literal reconstruction before any edit, one transaction and one undo step, aggregate budgets, and inherited sharing and AI privacy. Order: migrate Markdown fences with unchanged behaviour, then SQL and regex. Semantic API recognition is preferred, and syntactic recognition is labelled. Language servers for virtual documents need a separate review.
+
+## Amendment 2026-12-16: Phase 3 037 P2 deferrals (owner approved)
+
+Approved by the owner at the Phase 3 037 final approval (Phase 3 035 optional items, [P2 coverage matrix](../../docs/docs/roadmap/phase-3-validation.md#037-p2)); deferred here, not removed.
+
+**Requirements**
+
+1. **Minimap (optional, off by default).** A scaled overview of the document beside the editor, drawn from the editor's existing layout and decoration data (diagnostics, VCS changes, search hits, selections as markers through the ADR 0073 decoration roles); click and drag to scroll. No work while it is off or hidden; very large documents use a bounded, sampled rendering.
+2. **Customisable toolbar (optional).** Toolbar items are registered commands chosen by the person (add, remove, reorder, reset), persisted with the layout; contributed commands follow their contributor's grants; invalid or removed commands drop out with a notice.
+
+**Dependencies:** native editor rendering and decorations (ADR 0073), the unified UI toolbar and layout persistence (Phase 3 035), the command registry.
+
+**Acceptance:** minimap off by default and costing nothing while off (measured, advisory); markers match the editor's decorations; keyboard and screen-reader access for the toolbar editor; layout reset restores the default toolbar; both items native only.
