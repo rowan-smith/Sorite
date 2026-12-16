@@ -119,6 +119,8 @@ NF-029 asks that every queue, cache, job and buffer has a stated bound and overl
 | Dropped files; primary selection | 32; 1 MiB | Extra ignored; not copied |
 | Per-tab state (views, comparisons, merges, previews, artifacts, history pages, terminal screens) | One per open tab or document | Dropped when the tab closes or the terminal ends |
 | Hosted change-request reads | Queued per section; started as the core has room | Queue cleared on cancel or with no repository |
+| Test tree index | Built per frame from the core's test registry (one entry per known test) | Bounded by the registry; runs shown 8, coverage files 200 |
+| Run targets; settings extension list; list fields | 200; 256; 4,096 bytes | Cut |
 
 Two kinds of entry still need wording before the final trace:
 
@@ -127,7 +129,7 @@ Two kinds of entry still need wording before the final trace:
 
 ## What NF-029 still has to do
 
-- Finish the bounds table above for the remaining models (tests tree, settings lists, run targets) and give per-tab state a stated limit or the owner's acceptance.
+- Give per-tab state a stated limit or the owner's acceptance.
 - Take in the owner-run kit results, fix what they find and update each row above; never clear a pending row with VM or CI evidence.
 - Final measurements by scope on hardware, and a proposal for steady-state budgets.
 - Hand-over notes for Phase 4H (benchmarks, P4H-004 preview start-up, P4H-016 rendering) and Phase 5 (tokens, visual regression).
