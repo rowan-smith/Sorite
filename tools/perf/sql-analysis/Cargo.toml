@@ -26,4 +26,17 @@ tree-sitter-sequel = { version = "0.3.13", optional = true }
 ide-lang-sql = { path = "../../../extensions/languages/sql", optional = true }
 ide-language-api = { path = "../../../crates/ide-language-api", optional = true }
 
+# The unsafe policy (ADR 0064) applies here too: this is its own workspace,
+# so it repeats the product's lints.
+[lints.rust]
+unsafe_code = "forbid"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+missing_safety_doc = "deny"
+multiple_unsafe_ops_per_block = "deny"
+unnecessary_safety_comment = "deny"
+unnecessary_safety_doc = "deny"
+
 [workspace]
