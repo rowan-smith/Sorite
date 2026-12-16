@@ -300,12 +300,33 @@ impl Ide {
             SchemaRef::Bundled(id) => {
                 let b = ide_schemas::bundled::find(id)
                     .ok_or_else(|| format!("no built-in schema `{id}`"))?;
+                let root = b.value();
+                // Built-in schemas it references (a selector such as the
+                // OpenAPI one names the upstream schema by URL); built-in
+                // only, nothing is downloaded.
+                let mut others: Vec<SchemaDoc> = Vec::new();
+                for r in schema_refs(&root) {
+                    let absolute = structured::schema::join_url(b.base_url(), &r);
+                    let absolute = absolute.split('#').next().unwrap_or("").to_owned();
+                    if absolute.is_empty()
+                        || absolute == b.base_url()
+                        || others.iter().any(|d| d.id == absolute)
+                    {
+                        continue;
+                    }
+                    if let Some(other) = ide_schemas::bundled::find(&absolute) {
+                        others.push(SchemaDoc {
+                            id: absolute,
+                            root: other.value(),
+                        });
+                    }
+                }
                 Ok(SchemaSet {
                     main: SchemaDoc {
                         id: b.base_url().to_owned(),
-                        root: b.value(),
+                        root,
                     },
-                    others: Vec::new(),
+                    others,
                 })
             }
             SchemaRef::File(path) => {

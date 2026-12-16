@@ -112,7 +112,9 @@ The status bar shows the schema and why it applies.
 
 ### Bundled schemas and notices
 
-Each third-party schema is the unmodified upstream file, only minified. `bundled.rs` records its source URL, licence and the SHA-256 of the downloaded bytes.
+Each third-party schema is the unmodified upstream file, only minified. `bundled.rs` records its source URL, licence and the SHA-256 of the downloaded bytes. A bundled schema may reference another bundled schema by URL; nothing is downloaded for it.
+
+**OpenAPI.** Files named `openapi.json`, `openapi.yaml`, `openapi.yml` or `*.openapi.*` get Sorite's OpenAPI selector. It applies the OpenAPI Initiative's 3.0 schema only when the document's own `openapi` field is `3.0.x`. OpenAPI 3.1 and Swagger 2.0 documents are not checked, because the 3.1 schema needs `$dynamicRef`, which the validator does not support yet (P4-023).
 
 | Schema | Upstream | Licence |
 |---|---|---|
@@ -121,7 +123,8 @@ Each third-party schema is the unmodified upstream file, only minified. `bundled
 | CMake presets | Kitware CMake | BSD-3-Clause |
 | vcpkg | microsoft/vcpkg-tool | MIT |
 | Kubernetes Service, ConfigMap (v1.31) | yannh/kubernetes-json-schema, from the Kubernetes OpenAPI | Apache-2.0 |
-| Sorite settings, Sorite extension manifest | written for Sorite | Sorite's licence |
+| OpenAPI 3.0 (2024-10-18) | OpenAPI Initiative (spec.openapis.org) | Apache-2.0 |
+| Sorite settings, Sorite extension manifest, OpenAPI selector | written for Sorite | Sorite's licence |
 
 Grammars and parsers: tree-sitter-json 0.24, tree-sitter-yaml 0.7, tree-sitter-toml-ng 0.7 and tree-sitter-md 0.5 (all MIT); saphyr-parser 0.4 (MIT OR Apache-2.0); toml_edit 0.25 (MIT OR Apache-2.0); pulldown-cmark 0.13 (MIT). `cargo deny` checks every licence.
 
