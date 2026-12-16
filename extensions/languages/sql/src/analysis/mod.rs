@@ -92,14 +92,21 @@ pub(crate) fn lex_request(
     text: &str,
     dialect: Dialect,
 ) -> Result<Lexed, AnalysisError> {
+    lex_request_with(request, text, dialect, LexLimits::DEFAULT)
+}
+
+pub(crate) fn lex_request_with(
+    request: &AnalysisRequest<'_>,
+    text: &str,
+    dialect: Dialect,
+    limits: LexLimits,
+) -> Result<Lexed, AnalysisError> {
     let mut stopped = None;
-    let lexed = lexer::lex(text, dialect, LexLimits::DEFAULT, || {
-        match request.budget.check() {
-            Ok(()) => true,
-            Err(why) => {
-                stopped = Some(why);
-                false
-            }
+    let lexed = lexer::lex(text, dialect, limits, || match request.budget.check() {
+        Ok(()) => true,
+        Err(why) => {
+            stopped = Some(why);
+            false
         }
     });
     lexed.ok_or_else(|| stopped.unwrap_or(AnalysisError::Cancelled))

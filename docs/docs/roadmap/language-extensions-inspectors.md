@@ -40,7 +40,7 @@ Categories: **A** implement now; **B** partial now; **C** deferred pending named
 | Recognise `.sql` files as SQL (language id, icon, classification of `migrations/*.sql`) | **A** | manifest format 5 | none | done (ledger) | S |
 | Syntax highlighting (and SQL fences in Markdown for free) | **D** | `GrammarId`, highlight cache | grammar dependency | owner decision D-2 (binary size) | S once approved |
 | Dialect-aware lexical diagnostics (unclosed strings, comments, names; unbalanced parentheses) | **A** | analysis subsystem (ADR 0095) | none | done (ledger) | M |
-| Full syntax diagnostics | **D** | the same analyser | a parser | parser decision (ledger, SQL analyser evidence) | M |
+| Full syntax diagnostics | **C** | the same analyser (ADR 0095) | a lazily loaded or isolated parser; none by default | P4-035 (owner decision 2026-12-16) | M |
 | Keyword completion (per dialect) | **A** | completion model | none | done (ledger) | S |
 | Formatting | **A** | edit transactions | none; checked statement by statement | done (ledger) | M |
 | Statement navigation, document symbols, folding | **A** | outline, folds | none | done (ledger) | M |
@@ -216,6 +216,16 @@ The owner accepted ADRs 0095 and 0096 with amendments, recorded in each ADR's "A
 
 **Next validation checkpoint:** after the ADR 0095 contract, the core `analysis` subsystem and the SQL analyser, with their tests and measurements. ADR 0096 work starts after that review.
 
+### Parser decision (2026-12-16)
+
+The owner accepted the lexer and checked-sqlformat approach as the default SQL implementation.
+
+- **No default parser.** Neither sqlparser nor tree-sitter-sequel is added as a default dependency on the current evidence. Sorite will not build its own full SQL parser.
+- **Syntax analysis stays outstanding.** Full dialect-aware syntax analysis is a Phase 4 requirement (P4-035). Lexical diagnostics are always described as lexical, never as syntax validation. A later advanced parser, loaded lazily or isolated, plugs into the same Analysis contract (ADR 0095).
+- **Highlighting.** The first D-2 step is lightweight lexical highlighting from this lexer, built on the existing decoration architecture (ADR 0073) and measured (P4-035, P4H-012).
+- **Formatting.** The conservative refusals and the statement size and depth limits are accepted. Verification also covers whitespace-sensitive syntax, executable comments, client commands and a cut-short lex (see the evidence below). A result that cannot be verified is never applied, and the existing regression cases stay.
+- **Harness.** The comparison harness is in the repository with reproduction steps, and its parser dependencies stay outside the product's dependency graph. The measurements are advisory.
+
 ### SQL analyser evidence
 
 The owner chose option 3 on 2026-12-16: a lightweight dialect-aware lexer plus sqlformat as the first slice, with the lexer limited to lexical diagnostics, statement boundaries, outline, folding and keyword completion, and a comparison with sqlparser 0.64 before the checkpoint. The figures come from a scratch harness in this container (4 cores, release builds, `strip = true`). It is not part of the repository, and the figures are one machine's, not benchmarks.
@@ -271,6 +281,12 @@ The lexer's misses are every syntax error, by design. One gap is known: inside a
 **Pathological input** is bounded in all three: nesting is counted, not recursed (depth cap 256, then counted), errors stop at 200, tokens at 2 million, and cancellation is checked every 4,096 steps. sqlformat is not bounded on its own: its output grows with the square of the nesting, and 100,000 nested parentheses exhausted the container's memory in the harness. Formatting now leaves out statements nested deeper than 32 levels or over 256 KiB.
 
 **Formatting checks.** On the dialect samples sqlformat would have changed more than whitespace in 8 of 35 statements: it split `@@ROWCOUNT`, `@@TRANCOUNT`, `0x1F`, `U&'...'` and `E'...'`, padded `[body]` and the string `'\'`, and reflowed two dollar-quoted bodies. Each was caught by re-lexing, and that statement was left as written. MySQL files with `DELIMITER` are refused whole.
+
+After the parser decision, verification was strengthened. The tests are in `analysis/tests.rs`:
+- **Whitespace-sensitive syntax.** Neighbouring operator tokens, and a word directly before a string, must keep touching or keep apart as in the original. The lexer also keeps these as single tokens: PostgreSQL `@>`, `#>>` and `?|`, psql `:'name'`, sqlcmd `$(name)` and T-SQL `#temp`.
+- **Comments.** Block comments must match byte for byte. Executable comments and optimizer hints are never formatted.
+- **Client commands.** Client command lines (sqlcmd, psql, mysql backslash commands, SQLite dot-commands) are statement boundaries and are left as written. A word that would land at the start of a line and turn into a command (`GO`) fails the re-lex.
+- **Cut-short lexes.** A lex cut short at a limit, of the input or of the result, is never formatted.
 
 **Overlap with a Tree-sitter SQL grammar.** Both would supply statement ranges, outline and folding. A grammar adds highlighting and error-tolerant trees, but on these samples its error nodes are not usable as diagnostics, and it costs 13.5 MB in the binary. The lexer already classifies every token (keyword or name, string, number, parameter, comment, operator), which is the input that lightweight lexical highlighting would need (one of the D-2 options, P4-035/P4H-012). Not built: highlighting stays a D-2 decision.
 

@@ -12,8 +12,8 @@ use std::ops::Range;
 
 use ide_language_api::analysis::{AnalysisError, AnalysisRequest, FormatOptions, TextEdit};
 
-use super::lexer::{Dialect, Kind, Lexed, Token};
-use super::{dialect, lex_request};
+use super::lexer::{Dialect, Kind, LexLimits, Lexed, Token};
+use super::{dialect, lex_request_with};
 
 fn refuse(why: impl Into<String>) -> AnalysisError {
     AnalysisError::Failed(format!("SQL formatting refused: {}", why.into()))
@@ -24,9 +24,19 @@ pub(crate) fn format(
     range: Option<Range<usize>>,
     options: FormatOptions,
 ) -> Result<Vec<TextEdit>, AnalysisError> {
+    format_with(request, range, options, LexLimits::DEFAULT)
+}
+
+/// [`format`] with explicit lexer limits (tests use small ones).
+pub(crate) fn format_with(
+    request: &AnalysisRequest<'_>,
+    range: Option<Range<usize>>,
+    options: FormatOptions,
+    limits: LexLimits,
+) -> Result<Vec<TextEdit>, AnalysisError> {
     let text = request.text;
     let dialect = dialect(request);
-    let lexed = lex_request(request, text, dialect)?;
+    let lexed = lex_request_with(request, text, dialect, limits)?;
     // Statement boundaries are only certain in a clean, complete lex.
     if lexed.truncated {
         return Err(refuse("the file is too large to check"));
@@ -55,7 +65,7 @@ pub(crate) fn format(
         let formatted = check_formattable(text, &tokens).and_then(|()| {
             let formatted = sqlformat::format(original, &sqlformat::QueryParams::None, &fmt);
             let formatted = formatted.trim().to_owned();
-            verify(text, &tokens, &formatted, dialect).map(|()| formatted)
+            verify(text, &tokens, &formatted, dialect, limits).map(|()| formatted)
         });
         match formatted {
             Ok(formatted) => edits.extend(minimal_edit(text, statement.range.clone(), &formatted)),
@@ -132,14 +142,30 @@ fn check_formattable(text: &str, tokens: &[&Token]) -> Result<(), AnalysisError>
     for t in tokens {
         let s = &text[t.range.clone()];
         match t.kind {
-            // psql meta-commands (`\i file`) are whole lines.
+            // A backslash inside a statement: a client command such as
+            // mysql's `\G` terminator, which works only where it stands.
             Kind::Op if s.starts_with('\\') => {
                 return Err(refuse("client commands (`\\…`) are not formatted"));
+            }
+            // MySQL and MariaDB run the text of `/*! ... */` and
+            // `/*M! ... */`; optimizer hints (`/*+ ... */`, `--+`) are read
+            // by the server too. Their contents are code this lexer has not
+            // checked, so the statement is left as written.
+            Kind::BlockComment | Kind::LineComment if executable_comment(s) => {
+                return Err(refuse(
+                    "executable comments and optimizer hints are not formatted",
+                ));
             }
             _ => {}
         }
     }
     Ok(())
+}
+
+fn executable_comment(comment: &str) -> bool {
+    ["/*!", "/*M!", "/*+", "--+"]
+        .iter()
+        .any(|p| comment.starts_with(p))
 }
 
 fn sqlformat_options(
@@ -167,29 +193,47 @@ fn sqlformat_options(
 }
 
 /// The formatted text has exactly the tokens of the original.
-fn verify(
+///
+/// Also kept: whether two neighbouring tokens touch, where a blank between
+/// them would change their meaning. Those pairs are two operator tokens
+/// (`@ >` is not `@>`, `. .` is not `db..t`) and a word directly before a
+/// string (`_utf8mb4'x'`). Every other gap may change, and only by blanks
+/// and line breaks, since the re-lex would see anything else.
+pub(super) fn verify(
     text: &str,
     original: &[&Token],
     formatted: &str,
     dialect: Dialect,
+    limits: LexLimits,
 ) -> Result<(), AnalysisError> {
     let mismatch = || refuse("the formatter would change more than whitespace");
     let relexed: Lexed =
-        super::lexer::lex(formatted, dialect, super::lexer::LexLimits::DEFAULT, || {
-            true
-        })
-        .ok_or_else(mismatch)?;
-    if !relexed.errors.is_empty() || relexed.tokens.len() != original.len() {
+        super::lexer::lex(formatted, dialect, limits, || true).ok_or_else(mismatch)?;
+    if relexed.truncated || !relexed.errors.is_empty() || relexed.tokens.len() != original.len() {
         return Err(mismatch());
     }
     for (a, b) in original.iter().zip(&relexed.tokens) {
         let (x, y) = (&text[a.range.clone()], &formatted[b.range.clone()]);
         let same = a.kind == b.kind
             && match a.kind {
-                Kind::LineComment | Kind::BlockComment => x.trim_end() == y.trim_end(),
+                // sqlformat may drop blanks at the end of a line comment.
+                Kind::LineComment => x.trim_end() == y.trim_end(),
                 _ => x == y,
             };
         if !same {
+            return Err(mismatch());
+        }
+    }
+    let touching = |left: &Range<usize>, right: &Range<usize>| left.end == right.start;
+    for (i, pair) in original.windows(2).enumerate() {
+        let sensitive = matches!(
+            (pair[0].kind, pair[1].kind),
+            (Kind::Op, Kind::Op) | (Kind::Word, Kind::String)
+        );
+        if sensitive
+            && touching(&pair[0].range, &pair[1].range)
+                != touching(&relexed.tokens[i].range, &relexed.tokens[i + 1].range)
+        {
             return Err(mismatch());
         }
     }

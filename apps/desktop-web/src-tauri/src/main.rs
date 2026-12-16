@@ -13,6 +13,11 @@ fn main() {
             std::process::exit(2);
         }
     };
+    if args.version {
+        // Before any window, engine check or session (038).
+        println!("{}", sorite_web::app::version_line());
+        return;
+    }
     #[cfg(target_os = "linux")]
     if let Err(message) = linux::prepare_engine(&mut args) {
         linux::fatal(&message, !args.unattended());
