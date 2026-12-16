@@ -94,14 +94,36 @@
       "package": "026"
     },
     "profiling-coverage": {
-      "status": "planned",
-      "summary": "Coverage (027) and profiling.",
-      "package": "027, 032"
+      "status": "verified",
+      "summary": "Coverage through JaCoCo in Maven and Gradle; CPU profiles recorded by Java Flight Recorder, hot methods opened at their lines.",
+      "detail": "JaCoCo counts instructions, so line and branch figures are marked not exact. Allocation, GC, threads and contention: P4-025.",
+      "evidence": [
+        "test:crates/ide-core/tests/coverage_real.rs::java_coverage_through_jacoco",
+        "test:crates/ide-core/tests/coverage_real.rs::java_coverage_through_jacoco_in_gradle",
+        "test:crates/ide-core/tests/profiling_real.rs::a_java_program_is_recorded_converted_and_its_hot_method_opens_at_its_line",
+        "test:crates/ide-core/tests/profiling_real.rs::an_unbuilt_java_class_is_refused_and_a_cancelled_recording_leaves_nothing",
+        "doc:docs/docs/roadmap/phase-3-validation.md#027--coverage-and-opt-in-continuous-testing",
+        "doc:docs/docs/roadmap/phase-3-validation.md#032--net-and-jvm-profiling"
+      ],
+      "platforms": [
+        "Linux x86_64 (CI runner)"
+      ]
     },
     "package-management": {
-      "status": "planned",
-      "summary": "Package views and updates.",
-      "package": "028, 029"
+      "status": "partial",
+      "summary": "Maven and Gradle graphs resolved on request; Maven changes edit the pom; Gradle scripts are edited as text; audits only where configured.",
+      "detail": "Maven and Gradle audits run only when the project configures them; no auto-install and no token handling (ADR 0086 amendment).",
+      "evidence": [
+        "test:crates/ide-core/tests/dependencies_real.rs::maven_resolves_what_the_poms_declare",
+        "test:crates/ide-core/tests/dependencies_real.rs::gradle_resolves_what_its_lockfiles_pin",
+        "test:crates/ide-core/tests/packages_real.rs::maven_edits_the_pom_and_reports_updates",
+        "test:crates/ide-core/tests/packages_real.rs::gradle_scripts_are_edited_as_text",
+        "doc:docs/docs/roadmap/phase-3-validation.md#028--dependency-discovery-manifestlockfile-navigation-and-graphs",
+        "doc:docs/docs/roadmap/phase-3-validation.md#029--package-management-version-browsing-and-vulnerability-information"
+      ],
+      "platforms": [
+        "Linux x86_64 (CI runner)"
+      ]
     },
     "framework-intelligence": {
       "status": "partial",

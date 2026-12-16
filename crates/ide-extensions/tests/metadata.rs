@@ -361,11 +361,13 @@ fn format_4_bundled_manifests_load_like_their_format_5_successors() {
             });
         }
         // Phase 3 026 added the tests role to the bundled languages, 028
-        // the dependencies role, 031 the profiling role.
+        // the dependencies role, 031 the profiling role, ADR 0096 the
+        // literals role.
         for language in &mut contributes.languages {
             language.providers.tests = None;
             language.providers.dependencies = None;
             language.providers.profiling = None;
+            language.providers.literals = None;
         }
         assert_eq!(old.contributes, contributes, "{name}");
         assert_eq!(old.metadata, Default::default());
@@ -373,4 +375,25 @@ fn format_4_bundled_manifests_load_like_their_format_5_successors() {
         seen += 1;
     }
     assert!(seen >= 9);
+}
+
+#[test]
+fn a_language_without_files_needs_an_analyser_for_embedded_use() {
+    let bare = v5(
+        "",
+        "[[contributes.languages]]\nid = \"re\"\nname = \"Re\"\n",
+    );
+    assert!(
+        errors(&bare)
+            .iter()
+            .any(|e| e.to_string().contains("analysis provider for embedded use")),
+        "{:?}",
+        errors(&bare)
+    );
+    let embedded = v5(
+        "",
+        "[[contributes.languages]]\nid = \"re\"\nname = \"Re\"\n\
+         [contributes.languages.providers]\nanalysis = \"acme.go/analysis\"\n",
+    );
+    assert!(errors(&embedded).is_empty(), "{:?}", errors(&embedded));
 }

@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use ide_language_api::LanguageId;
 use ide_language_api::analysis::{
     AnalysisBudget, AnalysisError, AnalysisLimits, AnalysisRequest, AnalysisResult, FoldKind,
-    FormatOptions, TextEdit,
+    FormatOptions, FormatOutcome, TextEdit,
 };
 use ide_language_api::provider::CancelToken;
 
@@ -71,15 +71,29 @@ fn apply(text: &str, edits: &[TextEdit]) -> String {
     out
 }
 
-fn format(dialect: &str, text: &str) -> Result<String, AnalysisError> {
+/// The edits of an outcome (none when unchanged or refused).
+fn edits_of(outcome: FormatOutcome) -> Vec<TextEdit> {
+    match outcome {
+        FormatOutcome::Complete { edits } | FormatOutcome::Partial { edits, .. } => edits,
+        FormatOutcome::Unchanged | FormatOutcome::Refused { .. } => Vec::new(),
+    }
+}
+
+fn outcome(dialect: &str, text: &str) -> FormatOutcome {
     let c = call(dialect);
     let options = FormatOptions {
         tab_size: 4,
         insert_spaces: true,
     };
-    SqlAnalyser
-        .format(&c.request(text), None, options)
-        .map(|edits| apply(text, &edits))
+    SqlAnalyser.format(&c.request(text), None, options).unwrap()
+}
+
+/// The formatted text, or the reason it was refused.
+fn format(dialect: &str, text: &str) -> Result<String, String> {
+    match outcome(dialect, text) {
+        FormatOutcome::Refused { reason, .. } => Err(reason),
+        other => Ok(apply(text, &edits_of(other))),
+    }
 }
 
 #[test]
@@ -311,7 +325,7 @@ fn formatting_keeps_go_batches_and_brackets() {
 #[test]
 fn formatting_is_refused_when_it_cannot_be_checked() {
     let refused = |dialect: &str, text: &str| match format(dialect, text) {
-        Err(AnalysisError::Failed(why)) => why,
+        Err(why) => why,
         other => panic!("{text}: {other:?}"),
     };
     // A lexical error.
@@ -370,9 +384,11 @@ fn more_edits_than_the_host_takes_become_one() {
         tab_size: 2,
         insert_spaces: true,
     };
-    let edits = SqlAnalyser
-        .format(&c.request(&text), None, options)
-        .unwrap();
+    let edits = edits_of(
+        SqlAnalyser
+            .format(&c.request(&text), None, options)
+            .unwrap(),
+    );
     assert_eq!(edits.len(), 1);
     assert_eq!(apply(&text, &edits), "select\n  1;\n".repeat(30));
 }
@@ -382,16 +398,18 @@ fn range_formatting_touches_only_the_statements_in_range() {
     let text = "select   1;\nselect a,b from t;\nselect   3;";
     let c = call("generic");
     let start = text.find("select a").unwrap();
-    let edits = SqlAnalyser
-        .format(
-            &c.request(text),
-            Some(start..start + 3),
-            FormatOptions {
-                tab_size: 2,
-                insert_spaces: true,
-            },
-        )
-        .unwrap();
+    let edits = edits_of(
+        SqlAnalyser
+            .format(
+                &c.request(text),
+                Some(start..start + 3),
+                FormatOptions {
+                    tab_size: 2,
+                    insert_spaces: true,
+                },
+            )
+            .unwrap(),
+    );
     let out = apply(text, &edits);
     assert!(
         out.starts_with("select   1;\n") && out.ends_with("\nselect   3;"),
@@ -401,19 +419,69 @@ fn range_formatting_touches_only_the_statements_in_range() {
 }
 
 #[test]
-fn already_formatted_text_gives_no_edits() {
+fn already_formatted_text_is_unchanged() {
     let c = call("generic");
-    let edits = SqlAnalyser
-        .format(
-            &c.request("SELECT\n  1;"),
-            None,
-            FormatOptions {
-                tab_size: 2,
-                insert_spaces: true,
-            },
-        )
-        .unwrap();
-    assert!(edits.is_empty());
+    let options = FormatOptions {
+        tab_size: 2,
+        insert_spaces: true,
+    };
+    let outcome = SqlAnalyser.format(&c.request("SELECT\n  1;"), None, options);
+    assert_eq!(outcome, Ok(FormatOutcome::Unchanged));
+}
+
+#[test]
+fn outcomes_distinguish_complete_partial_and_refused() {
+    assert!(matches!(
+        outcome("generic", "select   1;"),
+        FormatOutcome::Complete { .. }
+    ));
+    // One statement sqlformat would corrupt, one it can format: partial,
+    // with the skipped statement's range and reason.
+    let text = "select @@ROWCOUNT, 0x1F;\nselect a, b from t;";
+    let FormatOutcome::Partial { edits, skipped } = outcome("sqlserver", text) else {
+        panic!("not partial");
+    };
+    assert_eq!(skipped.total, 1);
+    let region = &skipped.regions[0];
+    assert_eq!(&text[region.range.clone()], "select @@ROWCOUNT, 0x1F");
+    assert!(
+        region.reason.contains("more than whitespace"),
+        "{}",
+        region.reason
+    );
+    assert!(edits.iter().all(|e| e.range.start >= region.range.end));
+    // Every statement skipped: refused, with the regions.
+    let FormatOutcome::Refused { reason, skipped } =
+        outcome("mysql", "select /*! 1 */ a;\nselect /*+ x */ b;")
+    else {
+        panic!("not refused");
+    };
+    assert!(reason.contains("executable"), "{reason}");
+    assert_eq!(skipped.total, 2);
+    // A whole-file refusal lists no regions.
+    let FormatOutcome::Refused { skipped, .. } = outcome("generic", "select 'open") else {
+        panic!("not refused");
+    };
+    assert!(skipped.is_empty());
+}
+
+#[test]
+fn a_cancelled_format_stops() {
+    let token = CancelToken::new();
+    token.cancel();
+    let c = Call {
+        budget: AnalysisBudget::new(token, Instant::now() + Duration::from_secs(30)),
+        ..call("generic")
+    };
+    let text = "select   1;\n".repeat(10_000);
+    let options = FormatOptions {
+        tab_size: 2,
+        insert_spaces: true,
+    };
+    assert_eq!(
+        SqlAnalyser.format(&c.request(&text), None, options),
+        Err(AnalysisError::Cancelled)
+    );
 }
 
 #[test]
@@ -629,7 +697,7 @@ fn client_commands_are_lines_of_their_own_and_left_alone() {
 #[test]
 fn executable_comments_and_hints_are_not_formatted() {
     let refused = |dialect: &str, text: &str| match format(dialect, text) {
-        Err(AnalysisError::Failed(why)) => assert!(why.contains("executable"), "{why}"),
+        Err(why) => assert!(why.contains("executable"), "{why}"),
         other => panic!("{text}: {other:?}"),
     };
     refused("mysql", "select /*! STRAIGHT_JOIN */ a from t");
@@ -653,7 +721,9 @@ fn a_cut_short_lex_is_never_formatted() {
         ..LexLimits::DEFAULT
     };
     match super::format::format_with(&c.request(text), None, options, limits) {
-        Err(AnalysisError::Failed(why)) => assert!(why.contains("too large"), "{why}"),
+        Ok(FormatOutcome::Refused { reason, .. }) => {
+            assert!(reason.contains("too large"), "{reason}")
+        }
         other => panic!("{other:?}"),
     }
 }

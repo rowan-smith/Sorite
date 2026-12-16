@@ -635,6 +635,16 @@ jobs:
           DOTNET_NOLOGO: "1"
           TESTS_GRADLE_JDK: "17"
         run: cargo test --locked -p ide-core --test tests_real -- --ignored --test-threads=1
+      - name: One mixed multi-root workspace end to end (Phase 3 039)
+        # Cargo, VSTest, pytest, Maven and CTest tests, language-service
+        # diagnostics, nested Git repository, submodule and worktree,
+        # offline schema, local history, resource monitor and a clean
+        # shutdown, all in one workspace and one core.
+        if: ${{ !cancelled() && matrix.slice == 'tests-coverage' }}
+        env:
+          DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+          DOTNET_NOLOGO: "1"
+        run: cargo test --locked -p ide-core --test acceptance_real -- --ignored --nocapture
       - name: Dependency graphs against each ecosystem's resolver (Phase 3 028)
         # Static graph read, then the tool's resolved graph on request,
         # compared; resolving must change no project file.

@@ -46,6 +46,7 @@ provider_contract = 3
 project = "sorite.python/project"
 toolchain = "sorite.python/toolchain"
 semantic = "sorite.python/pyright"
+literals = "sorite.python/literals"
 tasks = "sorite.python/tasks"
 tests = "sorite.python/tasks"
 profiling = "sorite.python/tasks"

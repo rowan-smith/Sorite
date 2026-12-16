@@ -98,6 +98,7 @@ const LANGUAGES: &[&str] = &[
     "sorite.java",
     "sorite.javascript",
     "sorite.python",
+    "sorite.regex",
     "sorite.rust",
     "sorite.sql",
 ];
@@ -127,12 +128,12 @@ fn golden_queries() {
     assert_eq!(sorted(ids(&r, "@bundled @tag:languages")), LANGUAGES);
     assert_eq!(sorted(ids(&r, "@bundled @category:languages")), LANGUAGES);
     let sorite = ids(&r, "@author:Sorite");
-    assert_eq!(sorite.len(), 12, "{sorite:?}");
+    assert_eq!(sorite.len(), 13, "{sorite:?}");
     assert!(sorite.iter().all(|id| id.starts_with("sorite.")));
     assert_eq!(ids(&r, "@author:\"acme ltd\""), ["acme.midnight"]);
     let themes = ids(&r, "@category:languages @category:themes");
-    // The seven languages, two themes, and the format 3 language extension.
-    assert_eq!(themes.len(), 10, "{themes:?}");
+    // The eight languages, two themes, and the format 3 language extension.
+    assert_eq!(themes.len(), 11, "{themes:?}");
     assert!(themes.contains(&"example.tools".to_owned()));
     assert!(themes.contains(&"sorite.solarized".to_owned()));
     assert!(themes.contains(&"acme.midnight".to_owned()));
@@ -147,7 +148,7 @@ fn golden_queries() {
             "example.tools"
         ]
     );
-    assert_eq!(ids(&r, "@official").len(), 12);
+    assert_eq!(ids(&r, "@official").len(), 13);
     assert_eq!(ids(&r, "@verified"), Vec::<String>::new());
     assert_eq!(ids(&r, "@disabled"), ["acme.off"]);
     assert_eq!(ids(&r, "@incompatible"), ["acme.elsewhere"]);

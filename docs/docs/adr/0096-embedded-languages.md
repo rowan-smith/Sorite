@@ -57,6 +57,12 @@ flowchart LR
 9. **No bypass of sharing or privacy.** A virtual document inherits its host's workspace sharing, trust and AI privacy restrictions. If the host may not be sent to an AI provider or shared, neither may any of its regions.
 10. **Order of work.** Markdown fences move onto this contract first, with their current behaviour kept and tested. Then SQL and regular expressions. Semantic API recognition is preferred wherever the host's analysis offers it; syntactic recognition is labelled. External language servers for virtual documents remain a separately reviewed follow-up.
 
+## Implementation notes
+
+- The contract lives in `ide_language_api::embedded`. Host literal codecs are a provider role, `literals` (contract `sorite.language.literals`, provider contract 3.14), bound in each language's manifest like the other roles.
+- A language may be contributed with no files of its own when it names an analysis provider; it is then only ever embedded (`regex`, from `sorite.regex`). Region analysers receive the host document's language as the `host_language` setting.
+- Progress and evidence are kept in the [plan's ledger](../roadmap/language-extensions-inspectors.md#adr-0096-slice-1-contract-and-markdown-2026-12-16).
+
 ## Alternatives considered
 
 - **Keep injections hard-coded per host in the syntax layer.** Fine for Markdown, but it duplicates rules and gives no route for diagnostics or edits.

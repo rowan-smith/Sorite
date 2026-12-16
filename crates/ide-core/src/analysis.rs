@@ -21,6 +21,12 @@
 //! - **Every result is stamped** with the document revision, the settings
 //!   it was computed with and the analyser's activation generation, and is
 //!   used only while all three are current.
+//! - **Formatting has an outcome** (contract 3.13): complete, partial
+//!   (with bounded skipped regions), unchanged, refused, or cancelled,
+//!   timed out or failed. A current outcome's edits are applied as one
+//!   undo step, reported through one notification per document, and kept
+//!   as a [`FormatReport`]; a stale one is dropped with no notice, and a
+//!   running call whose text or settings moved on is cancelled.
 //! - **Retained state is host-owned**: a byte buffer per document, capped
 //!   at what the analyser declared (and the host limit), dropped with the
 //!   document or the analyser.
@@ -39,12 +45,16 @@ use std::time::{Duration, Instant};
 use ide_languages::LanguageId;
 use ide_languages::analysis::{
     Analyser, AnalyserInfo, AnalysisBudget, AnalysisError, AnalysisLimits, AnalysisRequest,
-    AnalysisResult, CompletionItem, FormatOptions, TextEdit,
+    AnalysisResult, CompletionItem, FormatOptions, FormatOutcome, TextEdit,
 };
 use ide_languages::provider::{CancelToken, ProviderId};
 
 use crate::documents::DocumentId;
 use crate::subsystem::{Cx, Subsystem};
+
+#[path = "analysis/embedded.rs"]
+mod embedded;
+pub use embedded::EmbeddedStatus;
 
 /// How long a call may run before its result is discarded.
 pub const DEADLINE: Duration = Duration::from_secs(2);
@@ -67,11 +77,24 @@ pub struct Stamp {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Call {
     Analyse,
+    /// Completion at byte `offset` of the job's text: the document's, or
+    /// embedded region `region`'s.
     Complete {
         offset: usize,
+        region: Option<u32>,
     },
     Format {
         range: Option<Range<usize>>,
+        options: FormatOptions,
+    },
+    /// Analyse embedded region `index` of the host document (ADR 0096):
+    /// the job's text and language are the region's.
+    AnalyseRegion {
+        index: u32,
+    },
+    /// Format embedded region `index` (all of its text).
+    FormatRegion {
+        index: u32,
         options: FormatOptions,
     },
 }
@@ -80,6 +103,8 @@ impl Call {
     fn kind(&self) -> CallKind {
         match self {
             Call::Analyse => CallKind::Analyse,
+            Call::AnalyseRegion { index } => CallKind::Region(*index),
+            Call::FormatRegion { index, .. } => CallKind::RegionFormat(*index),
             Call::Complete { .. } => CallKind::Complete,
             Call::Format { .. } => CallKind::Format,
         }
@@ -91,6 +116,19 @@ pub enum CallKind {
     Analyse,
     Complete,
     Format,
+    Region(u32),
+    RegionFormat(u32),
+}
+
+impl CallKind {
+    /// A formatting call, and the region it formats (if any).
+    fn formats(self) -> Option<Option<u32>> {
+        match self {
+            CallKind::Format => Some(None),
+            CallKind::RegionFormat(index) => Some(Some(index)),
+            _ => None,
+        }
+    }
 }
 
 /// A job as the root posts it.
@@ -104,6 +142,21 @@ pub struct Job {
     pub call: Call,
 }
 
+/// An analyser's completion item as the core's completion list takes it.
+pub(super) fn structured_completion(
+    c: CompletionItem,
+) -> crate::session::supporting::StructuredCompletion {
+    crate::session::supporting::StructuredCompletion {
+        label: c.label,
+        insert: c.insert,
+        kind: serde_json::from_value(serde_json::json!(c.kind))
+            .unwrap_or(ide_languages::lsp::lsp_types::CompletionItemKind::TEXT),
+        detail: c.detail,
+        documentation: None,
+        deprecated: false,
+    }
+}
+
 /// A finished completion or formatting call, for the root to use if the
 /// document has not moved on.
 #[derive(Debug, Clone)]
@@ -111,20 +164,35 @@ pub enum Answer {
     Completions {
         doc: DocumentId,
         stamp: Stamp,
+        /// Byte offset in the document, or in region `region`'s text.
         offset: usize,
+        region: Option<u32>,
         items: Vec<CompletionItem>,
     },
-    Edits {
+    Format {
         doc: DocumentId,
         stamp: Stamp,
-        edits: Result<Vec<TextEdit>, String>,
+        /// The embedded region formatted, or `None` for the document.
+        region: Option<u32>,
+        outcome: Result<FormatOutcome, FormatFailure>,
     },
+}
+
+/// Why a formatting call has no [`FormatOutcome`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FormatFailure {
+    Cancelled,
+    /// Past the deadline: the result is discarded when it comes.
+    TimedOut,
+    /// The analyser failed or panicked, or its outcome did not pass the
+    /// host's checks.
+    Failed(String),
 }
 
 enum Output {
     Analysis(AnalysisResult),
     Completions(Vec<CompletionItem>),
-    Edits(Vec<TextEdit>),
+    Format(FormatOutcome),
 }
 
 enum Failure {
@@ -149,6 +217,9 @@ struct Done {
 }
 
 struct Running {
+    doc: DocumentId,
+    kind: CallKind,
+    stamp: Stamp,
     cancel: CancelToken,
     deadline: Instant,
     overran: bool,
@@ -254,13 +325,18 @@ fn run(analyser: &dyn Analyser, work: Work, limits: &AnalysisLimits) -> Done {
             limits,
         };
         match &job.call {
-            Call::Analyse => analyser.analyse(&request).map(Output::Analysis),
-            Call::Complete { offset } => analyser
+            Call::Analyse | Call::AnalyseRegion { .. } => {
+                analyser.analyse(&request).map(Output::Analysis)
+            }
+            Call::Complete { offset, .. } => analyser
                 .complete(&request, *offset)
                 .map(Output::Completions),
             Call::Format { range, options } => analyser
                 .format(&request, range.clone(), *options)
-                .map(Output::Edits),
+                .map(Output::Format),
+            Call::FormatRegion { options, .. } => analyser
+                .format(&request, None, *options)
+                .map(Output::Format),
         }
     }));
     Done {
@@ -292,6 +368,46 @@ pub struct DocState {
     pub fresh: bool,
     /// What the root last published from this analyser.
     pub published: Serving,
+    /// The last formatting call's outcome that was used.
+    pub format_report: Option<FormatReport>,
+}
+
+/// How the last formatting call for a document ended, for frontends
+/// (listing skipped regions) and other consumers such as AI tools. Only
+/// outcomes for the text they were asked for are reported; a stale one is
+/// dropped with no report and no notice.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FormatReport {
+    pub provider: String,
+    pub kind: FormatReportKind,
+    /// The document revision the report describes: after the edits were
+    /// applied, or the revision formatted when nothing was.
+    pub revision: u64,
+    /// Edits applied, as one undo step.
+    pub edits: usize,
+    /// Skipped regions, as char ranges of the text at `revision`
+    /// (bounded; `skipped_total` counts them all).
+    pub skipped: Vec<SkippedSpan>,
+    pub skipped_total: usize,
+    /// Why nothing was formatted (refused, failed).
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkippedSpan {
+    pub range: Range<usize>,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FormatReportKind {
+    Complete,
+    Partial,
+    Unchanged,
+    Refused,
+    Cancelled,
+    TimedOut,
+    Failed,
 }
 
 /// Which capabilities the analyser serves for a document, as the root
@@ -312,6 +428,10 @@ pub(crate) struct AnalysisState {
     pub(crate) docs: HashMap<DocumentId, DocState>,
     answers: Vec<Answer>,
     notices: Vec<String>,
+    /// Embedded regions of host documents (ADR 0096).
+    pub(crate) embedded: embedded::EmbeddedState,
+    /// The live notification reporting each document's last formatting.
+    format_notices: HashMap<DocumentId, crate::notifications::NotificationId>,
 }
 
 impl std::fmt::Debug for AnalysisState {
@@ -346,6 +466,8 @@ impl AnalysisState {
             docs: HashMap::new(),
             answers: Vec::new(),
             notices: Vec::new(),
+            embedded: embedded::EmbeddedState::default(),
+            format_notices: HashMap::new(),
         }
     }
 
@@ -416,6 +538,7 @@ impl AnalysisState {
                 posted: None,
                 fresh: false,
                 published: Serving::default(),
+                format_report: None,
             },
         );
     }
@@ -432,7 +555,8 @@ impl AnalysisState {
     /// Stop analysers no tracked document uses (deactivation: their
     /// workers end, their activation generation is retired).
     pub(crate) fn stop_unused(&mut self) {
-        let used: Vec<ProviderId> = self.docs.values().map(|d| d.provider.clone()).collect();
+        let mut used: Vec<ProviderId> = self.docs.values().map(|d| d.provider.clone()).collect();
+        used.extend(self.embedded.providers_in_use());
         // Switched-off analysers stay listed so they are not started
         // again this session.
         self.slots.retain(|id, slot| slot.off || used.contains(id));
@@ -505,6 +629,7 @@ impl AnalysisState {
                 continue;
             };
             let job = slot.waiting.remove(&key).expect("present");
+            let (doc, kind) = (job.doc, job.call.kind());
             let stamp = Stamp {
                 revision: job.revision,
                 settings: settings_hash(&job.settings),
@@ -528,6 +653,9 @@ impl AnalysisState {
                 .is_ok()
             {
                 slot.running = Some(Running {
+                    doc,
+                    kind,
+                    stamp,
                     cancel,
                     deadline,
                     overran: false,
@@ -543,18 +671,68 @@ impl AnalysisState {
             while let Ok(done) = slot.done.try_recv() {
                 let overran = slot.running.take().is_some_and(|r| r.overran);
                 let current = !overran && done.stamp.activation == slot.activation;
+                let formats = done.call.kind().formats();
+                let format = formats.is_some();
+                let region = formats.flatten();
+                let failed = |why: String| Answer::Format {
+                    doc: done.doc,
+                    stamp: done.stamp,
+                    region,
+                    outcome: Err(FormatFailure::Failed(why)),
+                };
                 match done.outcome {
                     Err(Failure::Panic) => {
                         log::warn!("analyser {provider} panicked; its result is dropped");
                         if !overran {
                             fail(provider, slot, &mut self.notices, "it failed");
+                            if format && current {
+                                self.answers.push(failed("the formatter failed".into()));
+                            }
                         }
                     }
-                    Err(Failure::Error(AnalysisError::Failed(why))) => {
-                        log::warn!("analyser {provider} failed: {why}");
+                    // An overrun was answered at its deadline.
+                    Err(_) if !current => {}
+                    Err(Failure::Error(error)) => {
+                        if let AnalysisError::Failed(why) = &error {
+                            log::warn!("analyser {provider} failed: {why}");
+                        }
+                        if format {
+                            self.answers.push(match error {
+                                AnalysisError::Cancelled => Answer::Format {
+                                    doc: done.doc,
+                                    stamp: done.stamp,
+                                    region,
+                                    outcome: Err(FormatFailure::Cancelled),
+                                },
+                                AnalysisError::TimedOut => Answer::Format {
+                                    doc: done.doc,
+                                    stamp: done.stamp,
+                                    region,
+                                    outcome: Err(FormatFailure::TimedOut),
+                                },
+                                other => failed(other.to_string()),
+                            });
+                        }
                     }
-                    Err(Failure::Error(_)) => {}
                     Ok(_) if !current => {}
+                    Ok(Output::Analysis(mut result))
+                        if matches!(done.call, Call::AnalyseRegion { .. }) =>
+                    {
+                        let Call::AnalyseRegion { index } = done.call else {
+                            continue;
+                        };
+                        // Regions keep no state between calls.
+                        result.bound(&done.text, &limits, 0);
+                        result.state = None;
+                        self.embedded.answers.push(embedded::RegionAnswer {
+                            doc: done.doc,
+                            index,
+                            provider: provider.clone(),
+                            stamp: done.stamp,
+                            text: Arc::clone(&done.text),
+                            result: Arc::new(result),
+                        });
+                    }
                     Ok(Output::Analysis(mut result)) => {
                         let Some(doc) = self.docs.get_mut(&done.doc) else {
                             continue;
@@ -574,7 +752,7 @@ impl AnalysisState {
                         doc.fresh = true;
                     }
                     Ok(Output::Completions(mut items)) => {
-                        let Call::Complete { offset } = done.call else {
+                        let Call::Complete { offset, region } = done.call else {
                             continue;
                         };
                         ide_languages::analysis::bound_completions(&mut items, &limits);
@@ -582,17 +760,21 @@ impl AnalysisState {
                             doc: done.doc,
                             stamp: done.stamp,
                             offset,
+                            region,
                             items,
                         });
                     }
-                    Ok(Output::Edits(mut edits)) => {
-                        let checked =
-                            ide_languages::analysis::check_edits(&mut edits, &done.text, &limits)
-                                .map(|()| edits);
-                        self.answers.push(Answer::Edits {
+                    Ok(Output::Format(outcome)) => {
+                        let outcome = outcome.check(&done.text, &limits).map_err(|why| {
+                            FormatFailure::Failed(format!(
+                                "the formatter's edits were refused: {why}"
+                            ))
+                        });
+                        self.answers.push(Answer::Format {
                             doc: done.doc,
                             stamp: done.stamp,
-                            edits: checked,
+                            region,
+                            outcome,
                         });
                     }
                 }
@@ -605,9 +787,46 @@ impl AnalysisState {
             {
                 running.overran = true;
                 running.cancel.cancel();
+                if let Some(region) = running.kind.formats() {
+                    self.answers.push(Answer::Format {
+                        doc: running.doc,
+                        stamp: running.stamp,
+                        region,
+                        outcome: Err(FormatFailure::TimedOut),
+                    });
+                }
                 fail(provider, slot, &mut self.notices, "it took too long");
             }
         }
+    }
+
+    /// Cancel `doc`'s running call of `kind`, if any. Its analyser
+    /// answers when it notices; nothing waiting for `doc` is affected.
+    pub(crate) fn cancel(&mut self, doc: DocumentId, kind: CallKind) -> bool {
+        let mut any = false;
+        for slot in self.slots.values_mut() {
+            if let Some(running) = &slot.running
+                && running.doc == doc
+                && running.kind == kind
+                && !running.overran
+            {
+                running.cancel.cancel();
+                any = true;
+            }
+        }
+        any
+    }
+
+    /// Running calls of `kind`, with the document and stamp they are for.
+    pub(crate) fn running(&self, kind: CallKind) -> Vec<(ProviderId, DocumentId, Stamp)> {
+        self.slots
+            .iter()
+            .filter_map(|(provider, slot)| {
+                let running = slot.running.as_ref()?;
+                (running.kind == kind && !running.overran)
+                    .then(|| (provider.clone(), running.doc, running.stamp))
+            })
+            .collect()
     }
 
     /// Take finished completion and formatting answers.
@@ -880,6 +1099,14 @@ impl Ide {
                 }
             }
         }
+        self.embedded_tick();
+        // A formatting call whose text or settings moved on is cancelled:
+        // its answer would be dropped anyway.
+        for (provider, id, stamp) in self.analysis.running(CallKind::Format) {
+            if self.analysis_stamp_now(id, &provider) != Some(stamp) {
+                self.analysis.cancel(id, CallKind::Format);
+            }
+        }
         self.analysis.step(now);
         // Publish fresh results, and follow changes of who serves what.
         let ids: Vec<DocumentId> = self.analysis.docs.keys().copied().collect();
@@ -891,9 +1118,23 @@ impl Ide {
             }
         }
         self.analysis_answers();
+        self.embedded_answers();
         for notice in self.analysis.take_notices() {
             self.notices.push(super::Notice::Warning(notice));
         }
+    }
+
+    /// The stamp a call for `id` to `provider` would carry now; `None`
+    /// when `id` is closed, served by another provider, or `provider` is
+    /// not active.
+    fn analysis_stamp_now(&self, id: DocumentId, provider: &ProviderId) -> Option<Stamp> {
+        let state = self.analysis.docs.get(&id)?;
+        if state.provider != *provider {
+            return None;
+        }
+        let doc = self.documents.get(&id)?;
+        let settings = settings_hash(&self.analysis_settings(provider, &doc.language));
+        self.analysis.stamp(provider, doc.revision().0, settings)
     }
 
     /// The current analysis of `id`, if its stamp still holds.
@@ -1032,6 +1273,7 @@ impl Ide {
         diagnostics: &mut Vec<DocumentDiagnostic>,
     ) {
         diagnostics.extend(self.analysis_diagnostics(id));
+        diagnostics.extend(self.embedded_diagnostics(id));
     }
 
     /// Serve an outline request from the analyser. `false` when it does
@@ -1179,7 +1421,14 @@ impl Ide {
         };
         let doc = &self.documents[&id];
         let offset = doc.text.char_to_byte(doc.selection.head);
-        let Some(job) = self.analysis_job(id, &provider, Call::Complete { offset }) else {
+        let Some(job) = self.analysis_job(
+            id,
+            &provider,
+            Call::Complete {
+                offset,
+                region: None,
+            },
+        ) else {
             return false;
         };
         if let Err(why) = self.analysis.post(&provider, job) {
@@ -1230,6 +1479,14 @@ impl Ide {
                     doc: id,
                     stamp,
                     offset,
+                    region: Some(index),
+                    items,
+                } => self.embedded_completion_answer(id, index, stamp, offset, items),
+                Answer::Completions {
+                    doc: id,
+                    stamp,
+                    offset,
+                    region: None,
                     items,
                 } => {
                     let Some(doc) = self.documents.get(&id) else {
@@ -1252,61 +1509,204 @@ impl Ide {
                     {
                         anchor -= 1;
                     }
-                    let items = items
-                        .into_iter()
-                        .map(|c| crate::session::supporting::StructuredCompletion {
-                            label: c.label,
-                            insert: c.insert,
-                            kind: serde_json::from_value(serde_json::json!(c.kind))
-                                .unwrap_or(ide_languages::lsp::lsp_types::CompletionItemKind::TEXT),
-                            detail: c.detail,
-                            documentation: None,
-                            deprecated: false,
-                        })
-                        .collect();
+                    let items = items.into_iter().map(structured_completion).collect();
                     self.start_structured_completion(id, caret - anchor, false, items);
                 }
-                Answer::Edits {
+                Answer::Format {
                     doc: id,
                     stamp,
-                    edits,
-                } => {
-                    let Some(doc) = self.documents.get(&id) else {
-                        continue;
-                    };
-                    if doc.revision().0 != stamp.revision {
-                        self.notices.push(super::Notice::Info(
-                            "The file changed while it was being formatted; format it again".into(),
-                        ));
-                        continue;
-                    }
-                    match edits {
-                        Err(why) => self.notices.push(super::Notice::Warning(format!(
-                            "The formatter's edits were refused: {why}"
-                        ))),
-                        Ok(edits) if edits.is_empty() => self
-                            .notices
-                            .push(super::Notice::Info("Already formatted".into())),
-                        Ok(edits) => {
-                            let text = &doc.text;
-                            let edits = edits
-                                .into_iter()
-                                .map(|e| {
-                                    (
-                                        text.byte_to_char(e.range.start)
-                                            ..text.byte_to_char(e.range.end),
-                                        e.text,
-                                    )
-                                })
-                                .collect();
-                            if let Err(why) = self.replace_ranges(id, edits, "Format Document") {
-                                self.notices.push(super::Notice::Warning(why));
-                            }
-                        }
-                    }
-                }
+                    region: None,
+                    outcome,
+                } => self.analysis_format_answer(id, stamp, outcome),
+                Answer::Format {
+                    doc: id,
+                    stamp,
+                    region: Some(index),
+                    outcome,
+                } => self.embedded_format_answer(id, index, stamp, outcome),
             }
         }
+    }
+
+    /// Use one formatting answer: dropped (no notice, no report) unless
+    /// its stamp is current; accepted edits applied as one undo step; the
+    /// outcome reported once per document through the notification
+    /// service and kept as [`Self::analysis_format_report`].
+    fn analysis_format_answer(
+        &mut self,
+        id: DocumentId,
+        stamp: Stamp,
+        outcome: Result<FormatOutcome, FormatFailure>,
+    ) {
+        let Some(provider) = self.analysis.docs.get(&id).map(|d| d.provider.clone()) else {
+            return;
+        };
+        if self.analysis_stamp_now(id, &provider) != Some(stamp) {
+            log::debug!("analysis: a stale formatting answer for {id:?} is dropped");
+            return;
+        }
+        let doc = &self.documents[&id];
+        let text = &doc.text;
+        let span = |r: &ide_languages::analysis::SkippedRegion| SkippedSpan {
+            range: text.byte_to_char(r.range.start)..text.byte_to_char(r.range.end),
+            reason: r.reason.clone(),
+        };
+        let mut report = FormatReport {
+            provider: provider.to_string(),
+            kind: FormatReportKind::Unchanged,
+            revision: stamp.revision,
+            edits: 0,
+            skipped: Vec::new(),
+            skipped_total: 0,
+            reason: None,
+        };
+        let mut edits: Vec<(Range<usize>, String)> = Vec::new();
+        match outcome {
+            Ok(FormatOutcome::Unchanged) => {}
+            Ok(FormatOutcome::Complete { edits: e }) => {
+                report.kind = FormatReportKind::Complete;
+                edits = char_edits(text, e);
+            }
+            Ok(FormatOutcome::Partial { edits: e, skipped }) => {
+                report.kind = FormatReportKind::Partial;
+                report.skipped = skipped.regions.iter().map(span).collect();
+                report.skipped_total = skipped.total;
+                edits = char_edits(text, e);
+            }
+            Ok(FormatOutcome::Refused { reason, skipped }) => {
+                report.kind = FormatReportKind::Refused;
+                report.skipped = skipped.regions.iter().map(span).collect();
+                report.skipped_total = skipped.total;
+                report.reason = Some(reason);
+            }
+            Err(FormatFailure::Cancelled) => report.kind = FormatReportKind::Cancelled,
+            Err(FormatFailure::TimedOut) => report.kind = FormatReportKind::TimedOut,
+            Err(FormatFailure::Failed(why)) => {
+                report.kind = FormatReportKind::Failed;
+                report.reason = Some(why);
+            }
+        }
+        if !edits.is_empty() {
+            // Skipped regions move with the edits before them (no edit
+            // touches one).
+            for skipped in &mut report.skipped {
+                let shift: isize = edits
+                    .iter()
+                    .filter(|(r, _)| r.end <= skipped.range.start)
+                    .map(|(r, t)| t.chars().count() as isize - r.len() as isize)
+                    .sum();
+                skipped.range = skipped.range.start.saturating_add_signed(shift)
+                    ..skipped.range.end.saturating_add_signed(shift);
+            }
+            report.edits = edits.len();
+            if let Err(why) = self.replace_ranges(id, edits, "Format Document") {
+                report.kind = FormatReportKind::Failed;
+                report.reason = Some(why);
+                report.edits = 0;
+                report.skipped.clear();
+                report.skipped_total = 0;
+            } else {
+                report.revision = self.documents[&id].revision().0;
+            }
+        }
+        self.analysis_format_notify(id, &report);
+        if let Some(state) = self.analysis.docs.get_mut(&id) {
+            state.format_report = Some(report);
+        }
+    }
+
+    /// One notification per document for the last formatting call: a new
+    /// outcome replaces the previous entry, and a complete format removes
+    /// it. Skipped regions are counted, not notified one by one; the
+    /// notification opens the first.
+    pub(super) fn analysis_format_notify(&mut self, id: DocumentId, report: &FormatReport) {
+        use crate::notifications as n;
+        if let Some(old) = self.analysis.format_notices.remove(&id) {
+            self.dismiss_notification(old);
+        }
+        let reason = report.reason.as_deref().unwrap_or("");
+        let first = report.skipped.first();
+        let (level, title, text) = match report.kind {
+            FormatReportKind::Complete => return,
+            FormatReportKind::Unchanged => (
+                n::NotificationLevel::Info,
+                "Already formatted",
+                String::new(),
+            ),
+            FormatReportKind::Partial => (
+                n::NotificationLevel::Warning,
+                "Partly formatted",
+                format!(
+                    "{} region{} left as written{}",
+                    report.skipped_total,
+                    if report.skipped_total == 1 { "" } else { "s" },
+                    first.map_or(String::new(), |f| format!("; the first: {}", f.reason)),
+                ),
+            ),
+            FormatReportKind::Refused => (
+                n::NotificationLevel::Warning,
+                "Not formatted",
+                if report.skipped_total > 0 {
+                    format!("{reason} ({} regions)", report.skipped_total)
+                } else {
+                    reason.to_owned()
+                },
+            ),
+            FormatReportKind::Cancelled => (
+                n::NotificationLevel::Info,
+                "Formatting cancelled",
+                String::new(),
+            ),
+            FormatReportKind::TimedOut => (
+                n::NotificationLevel::Warning,
+                "Formatting took too long",
+                "Nothing was changed".to_owned(),
+            ),
+            FormatReportKind::Failed => (
+                n::NotificationLevel::Warning,
+                "Formatting failed",
+                reason.to_owned(),
+            ),
+        };
+        let doc = &self.documents[&id];
+        let mut spec = n::NotificationSpec::new(
+            level,
+            n::NotificationSource::Subsystem("analysis"),
+            title,
+            text,
+        );
+        spec.key = Some(format!("format:{}", id.0));
+        spec.awaited = true;
+        spec.target = Some(match first {
+            Some(f) => {
+                let line = doc.text.char_to_line(f.range.start);
+                n::NotificationTarget::File {
+                    path: doc.path.clone(),
+                    line: u32::try_from(line + 1).unwrap_or(u32::MAX),
+                    column: u32::try_from(f.range.start - doc.text.line_to_char(line) + 1)
+                        .unwrap_or(u32::MAX),
+                }
+            }
+            None => n::NotificationTarget::File {
+                path: doc.path.clone(),
+                line: 1,
+                column: 1,
+            },
+        });
+        let notice = self.notify(spec);
+        self.analysis.format_notices.insert(id, notice);
+    }
+
+    /// The outcome of the last formatting call by an analyser for `id`
+    /// that was used. Its ranges hold for `revision`.
+    pub fn analysis_format_report(&self, id: DocumentId) -> Option<&FormatReport> {
+        self.analysis.docs.get(&id)?.format_report.as_ref()
+    }
+
+    /// Cancel a running analyser formatting call for `id`. Its answer is
+    /// reported as cancelled; nothing is applied.
+    pub fn cancel_analysis_format(&mut self, id: DocumentId) -> bool {
+        self.analysis.cancel(id, CallKind::Format)
     }
 
     /// How analysis stands for a document, for the status bar and tests:
@@ -1341,6 +1741,14 @@ impl Ide {
         }
     }
 
+    /// An analyser formatting call for `id` is running.
+    pub fn analysis_format_running(&self, id: DocumentId) -> bool {
+        self.analysis
+            .running(CallKind::Format)
+            .iter()
+            .any(|(_, doc, _)| *doc == id)
+    }
+
     /// Live analysis worker threads (tests).
     pub fn analysis_workers(&self) -> usize {
         self.analysis.workers()
@@ -1350,6 +1758,19 @@ impl Ide {
     pub fn set_analysis_deadline(&mut self, deadline: Duration) {
         self.analysis.set_deadline(deadline);
     }
+}
+
+/// Byte edits of an analyser as char edits of `text`.
+fn char_edits(text: &ide_text::Document, edits: Vec<TextEdit>) -> Vec<(Range<usize>, String)> {
+    edits
+        .into_iter()
+        .map(|e| {
+            (
+                text.byte_to_char(e.range.start)..text.byte_to_char(e.range.end),
+                e.text,
+            )
+        })
+        .collect()
 }
 
 /// See [`Ide::analysis_status`].

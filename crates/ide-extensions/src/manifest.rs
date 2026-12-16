@@ -499,6 +499,7 @@ pub struct ProviderRefs {
     pub dependencies: Option<String>,
     pub profiling: Option<String>,
     pub analysis: Option<String>,
+    pub literals: Option<String>,
 }
 
 impl ProviderRefs {
@@ -516,6 +517,7 @@ impl ProviderRefs {
             ("dependencies", &self.dependencies),
             ("profiling", &self.profiling),
             ("analysis", &self.analysis),
+            ("literals", &self.literals),
         ]
         .into_iter()
         .filter_map(|(role, id)| id.as_deref().map(|id| (role, id)))
@@ -1152,6 +1154,7 @@ impl RawManifest {
                 ("dependencies", &mut language.providers.dependencies),
                 ("profiling", &mut language.providers.profiling),
                 ("analysis", &mut language.providers.analysis),
+                ("literals", &mut language.providers.literals),
             ] {
                 if let Some(old) = slot.as_deref() {
                     let path = format!("contributes.languages.{i}.providers.{role}");
@@ -1549,13 +1552,20 @@ impl Manifest {
                     ),
                 }
             }
-            if language.extensions.is_empty() && language.file_names.is_empty() {
+            // A language no file maps to is reachable only as embedded code
+            // (ADR 0096), and only an analyser can serve it there, so such a
+            // language must name one.
+            if language.extensions.is_empty()
+                && language.file_names.is_empty()
+                && language.providers.analysis.is_none()
+            {
                 p.error(
                     &path,
                     invalid(
                         "language",
                         &language.id,
-                        "needs at least one extension or file name".into(),
+                        "needs at least one extension or file name, or an analysis provider for embedded use"
+                            .into(),
                     ),
                 );
             }

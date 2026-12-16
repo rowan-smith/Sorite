@@ -277,6 +277,7 @@ Deliberately deferred by the [remaining roadmap](./remaining-roadmap.md). The fi
 
 - **Outcome:** the cause of the one-off timeout in `ipc_fuzz::every_command_answers_malformed_and_hostile_payloads` (WebView session host, `apps/desktop-web/src-tauri/tests/ipc_fuzz.rs`) is found and fixed, or shown to be the runner, with evidence (for example the slow command named and timed over repeated macOS runs).
 - **Why:** owner requirement at the 036 final approval (2026-12-16). Extended run 49671778867 waited 20 s for one request on macOS; the re-run passed, which does not show the timeout cannot recur. Owner: Phase 3 queue; destination P4H-014 (reliability) if not resolved in Phase 3.
+- **039 (2026-12-16):** not reproduced. macOS runner runs took 1.5–4.1 s for the whole binary. On Linux the slowest answer was 8–16 ms, or 28–40 ms on one CPU shared with three busy loops. A request without an answer now names its command, payload and wait. Evidence: [acceptance trace, P2-8](./phase-3-acceptance.md#p2-8). Proposed move to P4H-014 awaits the owner.
 
 ### P2-9 Intermittent ilspycmd decompile timeout under load
 

@@ -45,7 +45,6 @@ For every package from 013D on: shared vocabulary comes from `ide-contracts` onc
 - 023 — Java bytecode viewer and Java decompiler (depends 014, 021)
 - 024 — Rust and C/C++ assembly, disassembly and IR (depends 016, 017, 021)
 - 025 — Python bytecode and generated JavaScript viewers (depends 015, 017, 021)
-- 038 — Distribution, branded splash and first launch (depends 001, 018, 035, 036, 037)
 - 039 — Independent final acceptance and advisory performance assessment (depends 001, 002, 003, 004, 005, 006, 007, 008, 009, 010, 011, 012, 013, 014, 015, 016, 017, 018, 019, 020, 021, 022, 023, 024, 025, 026, 027, 028, 029, 030, 031, 032, 033, 034, 035, 036, 037, 038)
 
 ## Amendment 2026-12-11: unified UI integration

@@ -28,6 +28,7 @@ ide-lang-cpp = { workspace = true, optional = true }
 ide-lang-java = { workspace = true, optional = true }
 ide-lang-javascript = { workspace = true, optional = true }
 ide-lang-sql = { workspace = true, optional = true }
+ide-lang-regex = { workspace = true, optional = true }
 tree-sitter.workspace = true
 tree-sitter-rust.workspace = true
 tree-sitter-typescript.workspace = true
@@ -63,7 +64,7 @@ tempfile.workspace = true
 # Language ecosystems compiled in (ADR 0042). A build without one leaves
 # its providers, probes and requirement readers out; the registry still
 # works with what remains.
-default = ["rust", "dotnet", "python", "java", "javascript", "cpp", "sql"]
+default = ["rust", "dotnet", "python", "java", "javascript", "cpp", "sql", "regex"]
 rust = ["dep:ide-lang-rust"]
 dotnet = ["dep:ide-lang-dotnet"]
 python = ["dep:ide-lang-python"]
@@ -72,6 +73,12 @@ javascript = ["dep:ide-lang-javascript"]
 cpp = ["dep:ide-lang-cpp"]
 # SQL (sorite.sql): offline execution plan inspection; no database access.
 sql = ["dep:ide-lang-sql"]
+# Regular expressions (sorite.regex): Rust-engine syntax checks in strings.
+regex = ["dep:ide-lang-regex"]
 
 [lints]
 workspace = true
+
+[[example]]
+name = "embedded_cost"
+required-features = ["rust"]

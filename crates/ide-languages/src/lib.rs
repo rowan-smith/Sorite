@@ -15,6 +15,7 @@ pub mod syntax_service;
 
 pub use ide_language_api::analysis;
 pub use ide_language_api::dependencies;
+pub use ide_language_api::embedded;
 pub use ide_language_api::packages;
 /// The provider contract and its models live in `ide-language-api`
 /// (ADR 0042) and are re-exported here.
@@ -28,4 +29,6 @@ pub use language::{
     PLAIN_TEXT, RegistrationError,
 };
 pub use syntax::{GrammarId, HighlightClass, HighlightSpan, SyntaxEdit, SyntaxError, SyntaxTree};
-pub use syntax_service::{Highlights, SyntaxDoc, SyntaxLimits, SyntaxService, SyntaxUpdate};
+pub use syntax_service::{
+    Highlights, LiteralsSpec, RegionSet, SyntaxDoc, SyntaxLimits, SyntaxService, SyntaxUpdate,
+};

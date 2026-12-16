@@ -7,10 +7,15 @@
   "provisioning": "guided",
   "cells": {
     "syntax": {
-      "status": "implemented",
+      "status": "verified",
       "summary": "Tree-sitter C and C++ highlighting in the shared syntax service (needed before any provider is active, and for Markdown fences).",
       "evidence": [
         "test:crates/ide-languages/src/syntax.rs::highlights_c_and_cpp"
+      ],
+      "platforms": [
+        "Linux x86_64 (CI runner)",
+        "macOS arm64 (CI runner)",
+        "Windows x64 (CI runner)"
       ]
     },
     "language-versions": {
@@ -95,14 +100,35 @@
       ]
     },
     "profiling-coverage": {
-      "status": "planned",
-      "summary": "Coverage (027) and profiling.",
-      "package": "027, 033"
+      "status": "verified",
+      "summary": "Coverage through gcovr for builds configured with --coverage; CPU profiles sampled by Linux perf, hot functions opened at their lines.",
+      "detail": "Hosted CI runners refuse perf events, so perf recording is verified on the development VM (kernel 6.18, perf 6.8, software cpu-clock event); hardware counters on physical machines are not verified.",
+      "evidence": [
+        "test:crates/ide-core/tests/coverage_real.rs::cpp_coverage_through_gcovr",
+        "test:crates/ide-core/tests/profiling_real.rs::a_c_program_is_sampled_by_perf_and_its_hot_function_opens_at_its_line",
+        "doc:docs/docs/roadmap/phase-3-validation.md#027--coverage-and-opt-in-continuous-testing",
+        "doc:docs/docs/roadmap/phase-3-validation.md#033--rust-cc-python-and-jsts-profiling"
+      ],
+      "platforms": [
+        "Linux x86_64 (CI runner) coverage",
+        "Linux x86_64 (development VM) perf"
+      ]
     },
     "package-management": {
-      "status": "planned",
-      "summary": "Package views and updates.",
-      "package": "028, 029"
+      "status": "partial",
+      "summary": "Conan graphs resolved from conan.lock and conanfile.txt edits; vcpkg ports added with its own command; vcpkg graphs hold constraints only.",
+      "detail": "conanfile.py is read as text; vcpkg has no lockfile, so features not asked for are not resolved.",
+      "evidence": [
+        "test:crates/ide-core/tests/dependencies_real.rs::conan_graph_info_resolves_what_conan_lock_pins",
+        "test:crates/ide-core/tests/dependencies_real.rs::vcpkg_depend_info_resolves_what_vcpkg_json_declares",
+        "test:crates/ide-core/tests/packages_real.rs::conan_edits_conanfile_txt_and_reads_remotes",
+        "test:crates/ide-core/tests/packages_real.rs::vcpkg_adds_ports_with_its_own_command",
+        "doc:docs/docs/roadmap/phase-3-validation.md#028--dependency-discovery-manifestlockfile-navigation-and-graphs",
+        "doc:docs/docs/roadmap/phase-3-validation.md#029--package-management-version-browsing-and-vulnerability-information"
+      ],
+      "platforms": [
+        "Linux x86_64 (CI runner)"
+      ]
     },
     "framework-intelligence": {
       "status": "planned",

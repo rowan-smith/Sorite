@@ -145,6 +145,7 @@ module.exports = {
         'roadmap/phase-2-5h',
         'roadmap/phase-3',
         'roadmap/phase-3-validation',
+        'roadmap/phase-3-acceptance',
         'roadmap/remaining-roadmap',
         'roadmap/phase-3a',
         'roadmap/phase-3a-validation',

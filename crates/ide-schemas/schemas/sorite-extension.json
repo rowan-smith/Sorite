@@ -153,7 +153,8 @@
                   "tests": {"$ref": "#/definitions/providerId"},
                   "dependencies": {"$ref": "#/definitions/providerId"},
                   "profiling": {"$ref": "#/definitions/providerId"},
-                  "analysis": {"$ref": "#/definitions/providerId"}
+                  "analysis": {"$ref": "#/definitions/providerId"},
+                  "literals": {"$ref": "#/definitions/providerId"}
                 }
               }
             }

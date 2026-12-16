@@ -46,7 +46,14 @@ use crate::task::{TaskAction, TaskPlan};
 /// `perf script` captures ([`crate::profiling::CaptureFormat::PerfScript`]);
 /// 3.11 added [`crate::task::OutputParser::merged_output`]; 3.12 added
 /// in-process analysers ([`ProviderRole::Analysis`],
-/// [`LanguageProvider::analyser`], [`crate::analysis`], ADR 0095).
+/// [`LanguageProvider::analyser`], [`crate::analysis`], ADR 0095); 3.13
+/// made analyser formatting return [`crate::analysis::FormatOutcome`]
+/// (complete, partial, unchanged or refused, with bounded skipped
+/// regions). Only compiled-in bundled providers implement the analysis
+/// role, so the changed signature has no implementer outside this
+/// repository. 3.14 added string-literal codecs for embedded languages
+/// ([`ProviderRole::Literals`], [`LanguageProvider::literal_codec`],
+/// [`crate::embedded`], ADR 0096).
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -55,7 +62,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 12);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 14);
 
 /// Stable, qualified provider name: `publisher.extension/local-name`, e.g.
 /// `sorite.rust/project`.
@@ -126,10 +133,13 @@ pub enum ProviderRole {
     /// formatting from text alone (ADR 0095). Trusted bundled providers
     /// only.
     Analysis,
+    /// Decoding and encoding the language's string literals, so regions
+    /// of other languages inside them can be found and edited (ADR 0096).
+    Literals,
 }
 
 impl ProviderRole {
-    pub const ALL: [ProviderRole; 11] = [
+    pub const ALL: [ProviderRole; 12] = [
         ProviderRole::Project,
         ProviderRole::Toolchain,
         ProviderRole::Semantic,
@@ -141,6 +151,7 @@ impl ProviderRole {
         ProviderRole::Dependencies,
         ProviderRole::Profiling,
         ProviderRole::Analysis,
+        ProviderRole::Literals,
     ];
 
     pub fn label(self) -> &'static str {
@@ -156,6 +167,7 @@ impl ProviderRole {
             ProviderRole::Dependencies => "dependencies",
             ProviderRole::Profiling => "profiling",
             ProviderRole::Analysis => "analysis",
+            ProviderRole::Literals => "literals",
         }
     }
 }
@@ -742,6 +754,14 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
     /// (lazy activation). The host owns the work: its worker, budgets,
     /// precedence and stale-result removal.
     fn analyser(&self) -> Option<std::sync::Arc<dyn crate::analysis::Analyser>> {
+        None
+    }
+
+    // ---- embedded languages (ADR 0096) --------------------------------------
+
+    /// The string-literal codec of a provider with the
+    /// [`ProviderRole::Literals`] role.
+    fn literal_codec(&self) -> Option<std::sync::Arc<dyn crate::embedded::LiteralCodec>> {
         None
     }
 

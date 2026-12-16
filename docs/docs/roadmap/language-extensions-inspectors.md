@@ -226,6 +226,90 @@ The owner accepted the lexer and checked-sqlformat approach as the default SQL i
 - **Formatting.** The conservative refusals and the statement size and depth limits are accepted. Verification also covers whitespace-sensitive syntax, executable comments, client commands and a cut-short lex (see the evidence below). A result that cannot be verified is never applied, and the existing regression cases stay.
 - **Harness.** The comparison harness is in the repository with reproduction steps, and its parser dependencies stay outside the product's dependency graph. The measurements are advisory.
 
+### SQL analyser checkpoint and formatting outcome (2026-12-16)
+
+The owner accepted the SQL analyser checkpoint, subject to the unsafe-policy correction (8688e1d3, lint table for the harness crate) passing in CI: the push runs 49777671676 (b3f6c9b5) and 49778454380 passed with the unsafe check green. The documented limitations and the existing Phase 4 deferrals are accepted, and their placement is unchanged: lexical highlighting and full parser evaluation in P4-035, parser footprint in P4H-012, schema-aware intelligence in gated P4-029, SQL deactivation coverage in EM-008/011, embedded languages in P4-023. The lexer stays the default; no mandatory full parser or large statically linked grammar.
+
+Before ADR 0096, the owner approved a small provider-neutral amendment to formatting, recorded in [ADR 0095](../adr/0095-in-process-language-analysers.md#amendment-formatting-outcome-2026-12-16-contract-313) (contract 3.13):
+
+- `format` returns `FormatOutcome` (complete, partial with bounded skipped regions, unchanged, refused); the host adds cancelled, timed out and failed.
+- The host checks skipped regions (bounded, valid, never touched by an edit), drops stale outcomes and their notices on the full stamp, cancels a running call whose text or settings moved on, applies edits as one undo step, and reports through one shared notification per document; `Ide::analysis_format_report` keeps the outcome for frontends and later AI consumers.
+- SQL reports each unverifiable statement as a skipped region with its reason; whole-file refusals (lexical error, `DELIMITER`, cut-short lex) stay refusals.
+- Tests: `ide-language-api` unit test for checks and normalisation; `ide-core` `tests/analysis.rs` (complete, partial, unchanged, refused, cancelled, timed out, stale with and without cooperative cancellation); `ide-lang-sql` outcome tests.
+- Not covered by a dedicated test: a stale outcome caused by a settings change alone (the same stamp comparison as the revision case; the test analyser has no settings).
+
+### ADR 0096 slice 1: contract and Markdown (2026-12-16)
+
+- **Contract** (`crates/ide-language-api/src/embedded.rs`, re-exported as `ide_languages::embedded`):
+  - regions with provenance (source, contributor, activation generation, host revision) and a target language and dialect;
+  - source maps in UTF-8 bytes, built from verbatim, escape, hidden and placeholder segments. Positions map exactly, snapped by affinity (inside an escape or hidden run), or not at all (inside a placeholder or outside the region);
+  - deterministic selection: precedence, then earlier start, then longer span; region size, count, decoded bytes and nesting bounds, with the dropped counts reported.
+- **Markdown on the contract.** The fences (annotation: the info string) and front matter (built-in syntactic rule) are regions with identity maps. Highlighting maps region spans back through the map. Inline runs stay Markdown's own second grammar. `SyntaxTree::embedded_regions` lists the regions for a range.
+- **Same behaviour.** `crates/ide-languages/tests/markdown_injections.rs` compares highlighting of a sample against a golden file that was recorded before the change. The existing syntax and supporting-file tests are unchanged and pass.
+- **Slice 2a: literal codecs and edit write-back.** `LiteralCodec` in the contract. A host extension decodes its literals (text, source map, interpolation holes) and encodes text for an edit.
+  - `edit_to_host` maps an edit back only at the region's revision. It refuses edits into a placeholder or hidden run, encodes the text with the codec, then decodes the rebuilt literal and checks it before anything is applied: the same delimiters, the expected text, and the same holes.
+  - Rust (`extensions/languages/rust/src/literals.rs`) handles escaped strings and raw strings; byte and C strings are refused.
+  - Python (`extensions/languages/python/src/literals.rs`) handles plain, raw, triple-quoted and f-strings. Each replacement field becomes an opaque placeholder and is never evaluated. Target parameters such as `$1` stay as written. Unknown escapes keep their backslash; named escapes are refused.
+- **Slice 2b: regions from annotations.** A new provider role, `literals` (contract `sorite.language.literals`; provider contract 3.14), is served by `sorite.rust/literals` and `sorite.python/literals`.
+  - `SyntaxTree::annotated_regions` finds `language=<id>` comments (optionally `dialect=<d>`) on the line before a literal, or a block comment just before it. It decodes the literal with the host codec and records the provenance. `language=none` leaves a literal alone, and an undecodable literal is skipped. The work is bounded: nodes visited, region size and count, and decoded bytes.
+  - With no annotation, nothing is decoded; content alone never makes a region. Tests: `crates/ide-languages/tests/embedded_regions.rs`.
+- **Slice 2c: virtual documents served by analysers.**
+  - When a document's language has a `literals` provider, the core gives its codec to the syntax worker. After each parse, the worker reports the annotated regions with the highlights.
+  - Each region whose language has an analyser (SQL today) runs as a region job on that analyser's worker, with the same deadlines, limits and failure counting as a real document. The annotation's dialect becomes the analyser's `dialect` setting.
+  - A result is used only for the host revision and region text it was computed from, under a current stamp. Its diagnostics are mapped through the source map onto the host, with source `sql (embedded)`. One that ends inside a placeholder is dropped.
+  - Limits: 64 analysed regions per document and 256 across open documents. The rest are counted as not analysed.
+  - A virtual document has no id and never goes to a language server, an AI provider or a share, so it inherits its host's restrictions.
+  - Test: `crates/ide-core/tests/analysis.rs`, `an_annotated_rust_string_is_checked_by_the_sql_analyser`. It covers the dialect from the annotation, mapping through an escape, an unannotated literal left alone, and an edit that clears the diagnostic.
+- **Slice 2d: formatting inside a region.** `Ide::format_embedded_region(id, at)` runs the region analyser's formatter on the decoded text.
+  - `edits_to_host` maps the edits into the literal. It encodes them with the host codec and validates them together by decoding the rebuilt literal, so the edits are applied all or nothing, as one undo step ("Format Embedded Code").
+  - The outcome is reported like document formatting: one notification per document, and `Ide::embedded_format_report`. A stale answer is dropped.
+  - Regions record the whole literal (`EmbeddedRegion::literal`). An edit that would touch a placeholder refuses the whole outcome.
+  - Test: `an_embedded_region_is_formatted_through_its_literal`. It covers a complete format with escaped quotes, one undo step, a refused region with a lexical error, and a request away from any region.
+  - Not yet a command. A palette entry and native UI need the NF queue.
+- **Slice 2e: regular expressions (D-6, first phase).** A new bundled extension, `sorite.regex` (crate `ide-lang-regex`), contributes the language `regex` and an analyser.
+  - It checks only the Rust `regex` engine, with `regex-syntax` (already in the product graph through `regex`, so no size is added). The engine comes from the annotation's `dialect=rust`, or from a Rust host when there is no dialect. The core now passes the host's language to region analysers as the `host_language` setting.
+  - Other engines are not checked and get no diagnostics: approximating them would present guesses as facts. Nothing is matched or run.
+  - A language with no extensions or file names is now accepted only when it names an analysis provider (it can only be embedded). Test: `crates/ide-extensions/tests/metadata.rs`, `a_language_without_files_needs_an_analyser_for_embedded_use`.
+  - Test: `crates/ide-core/tests/analysis.rs`, `embedded_regexes_are_checked_only_by_their_own_engine`: an unclosed group in a Rust raw string is reported as "Rust regex: ..."; a Python pattern with the same mistake is found as a region but not checked.
+  - Still to come in D-6: dialect-specific static analysis for other engines, and authoritative matching through runtimes or verified ports (P4-023, AW-002).
+- **Slice 2f: highlighting inside regions.** The syntax worker now finds a document's annotated regions before highlighting, and `SyntaxTree::highlights_with_regions` highlights each region in its own language where a grammar is built in (JSON, YAML, TOML, JavaScript, TypeScript, Python, Rust and the others; annotation names use the fence spellings, such as `csharp`).
+  - Spans map to the host through the source map, so an escaped quote is coloured as its escape sequence. A span that overlaps a placeholder is left out, so host code in an f-string keeps the literal's colour.
+  - Markdown fences use the same code path, and the golden test is unchanged.
+  - The bounds are those of Markdown's injections: regions in the visible window only, at most 512, 64 KiB each, cached by content.
+  - SQL and regex have no grammar, so their literals look as before. Lexical highlighting for SQL stays in P4-035 (decision D-2).
+  - Tests: `crates/ide-languages/tests/embedded_regions.rs`, `annotated_regions_are_highlighted_in_their_own_language` and `placeholders_keep_the_literal_colour`.
+- **Slice 2g: completion inside regions.** With the caret inside an annotated literal, completion asks the region's analyser (SQL keywords today) instead of the host's.
+  - The word being completed is taken in the decoded text, so an escape such as `\n` just before it is not part of it.
+  - Each item's insertion is written into the literal through the host codec and validated like any region edit, by decoding the rebuilt literal. Items the literal cannot hold are left out. At most 200 items are checked.
+  - The answer is used only for the same host revision, region and caret, under the analyser's current stamp. A caret inside an escape or an interpolation, or a region whose analyser offers no completion (regex), falls back to the host's own completion.
+  - Edit validation now decodes only the literal, not the whole file, so its cost follows the literal's size. Codecs are documented as reading nothing outside the literal.
+  - Test: `crates/ide-core/tests/analysis.rs`, `completion_inside_an_annotated_literal_comes_from_its_language`.
+- **Slice 2h: Python implicit concatenation.** An annotation before `("SELECT id " "FROM t")` (adjacent strings, possibly across lines in brackets, with comments or line continuations between them) now names one region: the parts' texts joined, f-string fields still placeholders.
+  - What lies between two parts (the closing quote, blanks, comments, the next prefix and opening quote) is a hidden run in the source map, so nothing maps into it and no edit lands there.
+  - An insertion must be spelled the same way in every part, or it is refused. A part with a quote inside an f-string field is refused rather than guessed at. At most 256 parts are decoded.
+  - Hidden runs: an edit that only ends at one now stays on its own side and is allowed; an edit that spans one is still refused (`SourceMap::crosses_opaque`).
+  - Tests: `ide-lang-python` unit tests `concatenated_strings_are_one_region_with_hidden_joins` and `edits_into_concatenations_need_one_spelling`; `crates/ide-languages/tests/embedded_regions.rs` `python_concatenations_are_one_region`; `crates/ide-core/tests/analysis.rs` `a_python_concatenation_is_checked_as_one_statement`.
+  - Concatenation with `+` or across variables is not followed. That needs the semantic fact model (P4-002).
+- **Measurements (advisory).** Produced by `cargo run --release -p ide-languages --example embedded_cost` on the cloud container (4 vCPU Xeon at 2.1 GHz, a VM, not owner hardware). The input is a 10,000-line Rust file with 0 to 2,000 annotated literals, alternately SQL and JSON. Times are medians of 41 runs.
+
+  | Annotated | Keystroke parse | Region scan | Regions | Retained | 100-line highlight | With regions |
+  |---|---|---|---|---|---|---|
+  | 0 | 1.13 ms | 0.06 ms | 0 | 0 | 233 µs | 242 µs |
+  | 64 | 1.15 ms | 0.36 ms | 64 | 29 KB | 187 µs | 192 µs |
+  | 512 | 1.33 ms | 2.38 ms | 512 | 234 KB | 190 µs | 215 µs |
+  | 2,000 | 1.99 ms | 3.80 ms | 512 (limit) | 234 KB | 188 µs | 195 µs |
+
+  - The first measurement found the region scan walking the whole tree on every keystroke: about 15 ms even with no annotations. It now searches the text for `language=` first and looks at the tree only around each hit, finding children by byte. Past the region limit, annotations are counted without being decoded.
+  - Typing still parses as before. The region scan runs on the syntax worker after the parse, never on the UI thread.
+  - Highlighting with regions is measured warm, with snippets cached by content.
+  - Analysis of the regions (at most 64 per document) runs on the analyser's own worker, as documented for SQL. A new test, `only_comments_before_a_literal_annotate_it`, keeps annotation text inside strings and after literals from counting.
+- **Next** (not started):
+  - outline inside regions;
+  - Python concatenated literals;
+  - measurements of typing latency and memory with regions.
+
+  Semantic recognition waits for the P4-002 fact model. There are no language servers on virtual documents.
+
 ### SQL analyser evidence
 
 The owner chose option 3 on 2026-12-16: a lightweight dialect-aware lexer plus sqlformat as the first slice, with the lexer limited to lexical diagnostics, statement boundaries, outline, folding and keyword completion, and a comparison with sqlparser 0.64 before the checkpoint. The figures come from the harness in `tools/perf/sql-analysis/` (run `./run.sh`), in a 4-core cloud container, from release builds with `strip = true`. They are one machine's figures, not benchmarks. The harness is its own Cargo workspace, excluded from the product's, so its parser dependencies never reach a product build. A re-run after the verification changes gave the same picture. sqlparser on the 500,000-statement input varied most between runs (median 6.0 s and 7.3 s), and its idle RSS read 2,696 and 3,008 KiB.

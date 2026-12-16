@@ -14,13 +14,16 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use ide_core::analysis::{FormatReport, FormatReportKind};
 use ide_core::config::ConfigPaths;
 use ide_core::documents::DocumentId;
 use ide_core::languages::analysis::{
     Analyser, AnalyserInfo, AnalysisDiagnostic, AnalysisError, AnalysisRequest, AnalysisResult,
-    CompletionItem, DiagnosticSeverity, FoldKind, FoldRange, FormatOptions, OutlineItem, TextEdit,
+    CompletionItem, DiagnosticSeverity, FoldKind, FoldRange, FormatOptions, FormatOutcome,
+    OutlineItem, Skipped, SkippedRegion, TextEdit,
 };
 use ide_core::languages::provider::{LanguageProvider, ProviderId, ProviderRole};
+use ide_core::notifications::{Notification, NotificationSource, NotificationTarget};
 use ide_core::{Ide, IdeOptions};
 use ide_text::EditCommand;
 
@@ -32,8 +35,12 @@ static CALLS: AtomicUsize = AtomicUsize::new(0);
 
 /// `!` lines are errors, `# ` lines are outline entries, `{` ... `}` fold.
 /// `STALL` ignores its budget until released, `PANIC` panics, `HUGE`
-/// returns more state than declared, `OVERLAP` formats with overlapping
-/// edits.
+/// returns more state than declared.
+///
+/// Formatting upper-cases each line, except: lines starting `KEEP` are
+/// skipped (a partial outcome), `REFUSE` refuses, `OVERLAP` answers with
+/// overlapping edits, `slowfmt` waits until cancelled or past its
+/// deadline, and `slowignore` ignores its budget for 300 ms.
 #[derive(Debug)]
 struct Lines;
 
@@ -130,23 +137,63 @@ impl Analyser for Lines {
         request: &AnalysisRequest<'_>,
         _range: Option<Range<usize>>,
         _options: FormatOptions,
-    ) -> Result<Vec<TextEdit>, AnalysisError> {
-        if request.text.contains("OVERLAP") {
-            return Ok(vec![
-                TextEdit {
-                    range: 0..3,
-                    text: "x".into(),
-                },
-                TextEdit {
-                    range: 1..2,
-                    text: "y".into(),
-                },
-            ]);
+    ) -> Result<FormatOutcome, AnalysisError> {
+        let text = request.text;
+        if text.contains("OVERLAP") {
+            return Ok(FormatOutcome::Complete {
+                edits: vec![
+                    TextEdit {
+                        range: 0..3,
+                        text: "x".into(),
+                    },
+                    TextEdit {
+                        range: 1..2,
+                        text: "y".into(),
+                    },
+                ],
+            });
         }
-        Ok(vec![TextEdit {
-            range: 0..request.text.len(),
-            text: request.text.to_uppercase(),
-        }])
+        if text.contains("REFUSE") {
+            return Ok(FormatOutcome::Refused {
+                reason: "asked to refuse".into(),
+                skipped: Skipped::default(),
+            });
+        }
+        if text.contains("slowfmt") {
+            loop {
+                request.budget.check()?;
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+        if text.contains("slowignore") {
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        let mut edits = Vec::new();
+        let mut skipped = Skipped::default();
+        let mut offset = 0;
+        for line in text.split_inclusive('\n') {
+            let body = line.trim_end_matches('\n');
+            let range = offset..offset + body.len();
+            if body.starts_with("KEEP") {
+                skipped.push(
+                    SkippedRegion {
+                        range,
+                        reason: format!("kept: {}", body.len()),
+                    },
+                    request.limits,
+                );
+            } else if body.to_uppercase() != body {
+                edits.push(TextEdit {
+                    range,
+                    text: body.to_uppercase(),
+                });
+            }
+            offset += line.len();
+        }
+        let checked = text.lines().any(|l| !l.starts_with("KEEP"));
+        Ok(FormatOutcome::from_parts(edits, skipped, checked, || {
+            "every line was kept".into()
+        }))
     }
 }
 
@@ -415,12 +462,189 @@ fn completion_and_formatting_answer_for_the_text_they_were_asked_at() {
     f.ide.format_document(id).unwrap();
     settle(&mut f.ide);
     assert_eq!(f.ide.document(id).unwrap().text.text(), before);
+    let report = f.ide.analysis_format_report(id).unwrap();
+    assert_eq!(report.kind, FormatReportKind::Failed);
     assert!(
-        f.ide
+        report
+            .reason
+            .as_deref()
+            .is_some_and(|r| r.contains("edits were refused")),
+        "{report:?}"
+    );
+}
+
+/// The analysis notifications for formatting (one per document).
+fn format_notices(ide: &Ide) -> Vec<Notification> {
+    ide.notifications_since(0)
+        .changed
+        .into_iter()
+        .filter(|n| n.source == NotificationSource::Subsystem("analysis"))
+        .collect()
+}
+
+fn format(f: &mut Fixture, id: DocumentId) -> FormatReport {
+    f.ide.format_document(id).unwrap();
+    settle(&mut f.ide);
+    f.ide.analysis_format_report(id).cloned().expect("a report")
+}
+
+/// Wait until `id`'s formatting call is running (it can be cancelled).
+fn running_format(f: &mut Fixture, id: DocumentId) {
+    let start = Instant::now();
+    loop {
+        f.ide.poll(Instant::now());
+        if f.ide.analysis_format_running(id) {
+            return;
+        }
+        assert!(start.elapsed() < Duration::from_secs(10), "never ran");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[test]
+fn formatting_outcomes_complete_partial_unchanged_and_refused() {
+    let mut f = fixture("");
+    // Partial: the kept line stays byte for byte, the rest is formatted
+    // as one undo step, and one notification points at the kept line.
+    let original = "aa\nKEEP ß  \t x\ncc\n";
+    let id = open(&mut f, "a.lin", original);
+    settle(&mut f.ide);
+    let report = format(&mut f, id);
+    assert_eq!(report.kind, FormatReportKind::Partial, "{report:?}");
+    let text = f.ide.document(id).unwrap().text.text();
+    assert_eq!(text, "AA\nKEEP ß  \t x\nCC\n");
+    assert_eq!((report.edits, report.skipped_total), (2, 1));
+    let kept: String = text
+        .chars()
+        .skip(report.skipped[0].range.start)
+        .take(report.skipped[0].range.len())
+        .collect();
+    assert_eq!(kept, "KEEP ß  \t x", "skipped ranges are of the new text");
+    assert_eq!(report.revision, f.ide.document(id).unwrap().revision().0);
+    let notices = format_notices(&f.ide);
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert_eq!(notices[0].title, "Partly formatted");
+    assert!(notices[0].text.contains("1 region"), "{}", notices[0].text);
+    assert!(matches!(
+        &notices[0].target,
+        Some(NotificationTarget::File {
+            line: 2,
+            column: 1,
+            ..
+        })
+    ));
+    f.ide.undo(id);
+    assert_eq!(
+        f.ide.document(id).unwrap().text.text(),
+        original,
+        "one undo step"
+    );
+
+    // Again: still one notification for the document, not one per call
+    // or per region.
+    let _ = format(&mut f, id);
+    let _ = format(&mut f, id);
+    assert_eq!(format_notices(&f.ide).len(), 1);
+
+    // Formatted already apart from the kept line: partial, no edits.
+    let report = format(&mut f, id);
+    assert_eq!((report.kind, report.edits), (FormatReportKind::Partial, 0));
+
+    // Complete: applied, and the document's notification goes.
+    let mut all = f.ide.document(id).unwrap().selection;
+    all.anchor = 0;
+    all.head = f.ide.document(id).unwrap().text.len_chars();
+    f.ide.set_selection(id, all);
+    f.ide.edit(id, EditCommand::Insert("one\ntwo\n".into()));
+    let report = format(&mut f, id);
+    assert_eq!(report.kind, FormatReportKind::Complete, "{report:?}");
+    assert_eq!(f.ide.document(id).unwrap().text.text(), "ONE\nTWO\n");
+    assert!(format_notices(&f.ide).is_empty());
+
+    // Unchanged: nothing applied, "Already formatted".
+    let report = format(&mut f, id);
+    assert_eq!(report.kind, FormatReportKind::Unchanged, "{report:?}");
+    let notices = format_notices(&f.ide);
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].title, "Already formatted");
+
+    // Refused: nothing applied, with the reason.
+    let id = open(&mut f, "b.lin", "REFUSE\nx\n");
+    settle(&mut f.ide);
+    let report = format(&mut f, id);
+    assert_eq!(report.kind, FormatReportKind::Refused);
+    assert_eq!(report.reason.as_deref(), Some("asked to refuse"));
+    assert_eq!(f.ide.document(id).unwrap().text.text(), "REFUSE\nx\n");
+    // Every line kept: refused, with the regions listed.
+    let id = open(&mut f, "c.lin", "KEEP a\nKEEP b\n");
+    settle(&mut f.ide);
+    let report = format(&mut f, id);
+    assert_eq!(report.kind, FormatReportKind::Refused);
+    assert_eq!((report.skipped.len(), report.skipped_total), (2, 2));
+    let titles: Vec<String> = format_notices(&f.ide)
+        .into_iter()
+        .map(|n| n.title)
+        .collect();
+    assert_eq!(
+        titles,
+        ["Already formatted", "Not formatted", "Not formatted"],
+        "one per document"
+    );
+}
+
+#[test]
+fn a_cancelled_or_timed_out_format_changes_nothing() {
+    let mut f = fixture("");
+    let id = open(&mut f, "a.lin", "slowfmt\n");
+    settle(&mut f.ide);
+    f.ide.format_document(id).unwrap();
+    running_format(&mut f, id);
+    assert!(f.ide.cancel_analysis_format(id));
+    settle(&mut f.ide);
+    assert_eq!(f.ide.document(id).unwrap().text.text(), "slowfmt\n");
+    let report = f.ide.analysis_format_report(id).unwrap();
+    assert_eq!(report.kind, FormatReportKind::Cancelled);
+    assert_eq!(format_notices(&f.ide)[0].title, "Formatting cancelled");
+
+    f.ide.set_analysis_deadline(Duration::from_millis(50));
+    let report = format(&mut f, id);
+    assert_eq!(report.kind, FormatReportKind::TimedOut, "{report:?}");
+    assert_eq!(f.ide.document(id).unwrap().text.text(), "slowfmt\n");
+    assert_eq!(format_notices(&f.ide)[0].title, "Formatting took too long");
+}
+
+#[test]
+fn a_stale_format_is_dropped_with_no_notice() {
+    let mut f = fixture("");
+    // The analyser ignores cancellation: its answer comes, for a text
+    // that has moved on, and is dropped.
+    let id = open(&mut f, "a.lin", "slowignore\n");
+    settle(&mut f.ide);
+    f.ide.format_document(id).unwrap();
+    running_format(&mut f, id);
+    f.ide.edit(id, EditCommand::Insert("x".into()));
+    settle(&mut f.ide);
+    assert_eq!(f.ide.document(id).unwrap().text.text(), "xslowignore\n");
+    assert!(f.ide.analysis_format_report(id).is_none());
+    assert!(format_notices(&f.ide).is_empty());
+    assert!(
+        !f.ide
             .take_notices()
             .iter()
-            .any(|n| format!("{n:?}").contains("edits were refused")),
+            .any(|n| format!("{n:?}").to_lowercase().contains("format")),
     );
+
+    // A cooperative analyser is cancelled when the text moves on, and
+    // that cancellation is not reported either.
+    let id = open(&mut f, "b.lin", "slowfmt\n");
+    settle(&mut f.ide);
+    f.ide.format_document(id).unwrap();
+    running_format(&mut f, id);
+    f.ide.edit(id, EditCommand::Insert("y".into()));
+    settle(&mut f.ide);
+    assert_eq!(f.ide.document(id).unwrap().text.text(), "yslowfmt\n");
+    assert!(f.ide.analysis_format_report(id).is_none());
+    assert!(format_notices(&f.ide).is_empty());
 }
 
 #[test]
@@ -473,4 +697,269 @@ fn the_bundled_sql_analyser_follows_the_dialect_setting() {
         settle(&mut ide);
     }
     assert!(messages(&ide, id).is_empty(), "{:?}", messages(&ide, id));
+}
+
+/// Embedded SQL in a Rust string (ADR 0096): the annotation names the
+/// region and its dialect, the bundled SQL analyser checks the decoded
+/// text, and its diagnostic lands on the right host characters. Fixing
+/// the text, or removing the annotation, removes the diagnostic.
+#[test]
+fn an_annotated_rust_string_is_checked_by_the_sql_analyser() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("w");
+    fs::create_dir_all(&root).unwrap();
+    let root = ide_core::workspace::canonicalize(&root).unwrap();
+    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(dir.path().join("config"))));
+    ide.open_workspace(&root).unwrap();
+    let path = root.join("lib.rs");
+    // `\\'` is a backslash and a quote: in PostgreSQL the backslash is
+    // plain, so the quote after `s` opens a string that never closes.
+    let source = "fn f() {\n    // language=sql dialect=postgresql\n    let q = \"SELECT 'it\\\\'s' FROM t\";\n    let r = \"SELECT 'not checked\";\n}\n";
+    fs::write(&path, source).unwrap();
+    let id = ide.open_file(&path).unwrap();
+    let settle_all = |ide: &mut Ide| {
+        for _ in 0..4 {
+            assert!(ide.wait_for_syntax(Duration::from_secs(10)));
+            ide.poll(Instant::now());
+            settle(ide);
+        }
+    };
+    settle_all(&mut ide);
+    let status = ide.embedded_status(id).expect("a host");
+    assert_eq!(status.literals, "sorite.rust/literals");
+    let regions = status.regions.expect("regions");
+    assert_eq!(regions.regions.len(), 1, "only the annotated literal");
+    assert_eq!(regions.regions[0].text, "SELECT 'it\\'s' FROM t");
+    assert_eq!(status.analysed, 1);
+    let embedded: Vec<_> = ide
+        .document(id)
+        .unwrap()
+        .diagnostics
+        .iter()
+        .filter(|d| d.source.as_deref() == Some("sql (embedded)"))
+        .cloned()
+        .collect();
+    assert_eq!(embedded.len(), 1, "{embedded:?}");
+    assert!(embedded[0].message.contains("never closed"), "{embedded:?}");
+    let quote = source.find("s' FROM").unwrap() + 1;
+    assert_eq!(embedded[0].range.start, quote, "mapped through the escape");
+
+    // MySQL reads the backslash as an escape: nothing to report.
+    let mysql = source.replace("dialect=postgresql", "dialect=mysql");
+    let mut all = ide.document(id).unwrap().selection;
+    all.anchor = 0;
+    all.head = ide.document(id).unwrap().text.len_chars();
+    ide.set_selection(id, all);
+    ide.edit(id, EditCommand::Insert(mysql));
+    settle_all(&mut ide);
+    assert!(
+        !ide.document(id)
+            .unwrap()
+            .diagnostics
+            .iter()
+            .any(|d| d.source.as_deref() == Some("sql (embedded)")),
+        "{:?}",
+        ide.document(id).unwrap().diagnostics
+    );
+}
+
+/// Formatting an embedded region (ADR 0096 decision 4): the analyser's
+/// edits are encoded for the host literal, validated by decoding the
+/// rebuilt literal, and applied as one undo step; a refusal changes
+/// nothing and is reported.
+#[test]
+fn an_embedded_region_is_formatted_through_its_literal() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("w");
+    fs::create_dir_all(&root).unwrap();
+    let root = ide_core::workspace::canonicalize(&root).unwrap();
+    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(dir.path().join("config"))));
+    ide.open_workspace(&root).unwrap();
+    let path = root.join("lib.rs");
+    let source = "fn f() {\n    // language=sql\n    let q = \"select a,b from \\\"t\\\" where x=1\";\n    // language=sql\n    let bad = \"select 'open\";\n}\n";
+    fs::write(&path, source).unwrap();
+    let id = ide.open_file(&path).unwrap();
+    let settle_all = |ide: &mut Ide| {
+        for _ in 0..4 {
+            assert!(ide.wait_for_syntax(Duration::from_secs(10)));
+            ide.poll(Instant::now());
+            settle(ide);
+        }
+    };
+    settle_all(&mut ide);
+    let at = source.find("select a").unwrap() + 3;
+    ide.format_embedded_region(id, at).unwrap();
+    settle_all(&mut ide);
+    let report = ide.embedded_format_report(id).cloned().expect("a report");
+    assert_eq!(report.kind, FormatReportKind::Complete, "{report:?}");
+    let text = ide.document(id).unwrap().text.text();
+    assert_ne!(text, source);
+    // Still one Rust string, quotes still escaped, and the region decodes
+    // to formatted SQL with the same tokens.
+    let status = ide.embedded_status(id).unwrap();
+    let regions = status.regions.unwrap();
+    let sql = &regions.regions[0].text;
+    assert!(sql.contains("\"t\"") && sql.contains('\n'), "{sql:?}");
+    assert!(text.contains("\\\"t\\\""), "{text}");
+    ide.undo(id);
+    assert_eq!(
+        ide.document(id).unwrap().text.text(),
+        source,
+        "one undo step"
+    );
+
+    // A region with a lexical error is refused whole.
+    settle_all(&mut ide);
+    let at = source.find("select 'open").unwrap() + 2;
+    ide.format_embedded_region(id, at).unwrap();
+    settle_all(&mut ide);
+    let report = ide.embedded_format_report(id).cloned().unwrap();
+    assert_eq!(report.kind, FormatReportKind::Refused, "{report:?}");
+    assert_eq!(ide.document(id).unwrap().text.text(), source);
+    // Nowhere near a region.
+    assert!(ide.format_embedded_region(id, 0).is_err());
+}
+
+/// A regex in a Rust string is checked by the Rust engine's own parser
+/// (decision D-6); one in Python is not checked, since no Python-engine
+/// validator exists yet.
+#[test]
+fn embedded_regexes_are_checked_only_by_their_own_engine() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("w");
+    fs::create_dir_all(&root).unwrap();
+    let root = ide_core::workspace::canonicalize(&root).unwrap();
+    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(dir.path().join("config"))));
+    ide.open_workspace(&root).unwrap();
+    let rust = root.join("lib.rs");
+    let rust_source = "fn f() {\n    // language=regex\n    let re = r\"^\\d+(a\";\n}\n";
+    fs::write(&rust, rust_source).unwrap();
+    let python = root.join("m.py");
+    fs::write(&python, "# language=regex\nPATTERN = r'(?<=x)(a'\n").unwrap();
+    let rust = ide.open_file(&rust).unwrap();
+    let python = ide.open_file(&python).unwrap();
+    for _ in 0..4 {
+        assert!(ide.wait_for_syntax(Duration::from_secs(10)));
+        ide.poll(Instant::now());
+        settle(&mut ide);
+    }
+    let embedded = |ide: &Ide, id| -> Vec<String> {
+        ide.document(id)
+            .unwrap()
+            .diagnostics
+            .iter()
+            .filter(|d| d.source.as_deref() == Some("regex (embedded)"))
+            .map(|d| d.message.clone())
+            .collect()
+    };
+    let found = embedded(&ide, rust);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].starts_with("Rust regex:"), "{found:?}");
+    assert!(embedded(&ide, python).is_empty());
+    assert_eq!(
+        ide.embedded_status(python)
+            .unwrap()
+            .regions
+            .unwrap()
+            .regions
+            .len(),
+        1
+    );
+}
+
+/// Completion inside an annotated literal comes from the region's own
+/// analyser: the word is taken in the decoded text (so `\n` before it is
+/// not part of it), and the accepted item is written through the codec.
+#[test]
+fn completion_inside_an_annotated_literal_comes_from_its_language() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("w");
+    fs::create_dir_all(&root).unwrap();
+    let root = ide_core::workspace::canonicalize(&root).unwrap();
+    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(dir.path().join("config"))));
+    ide.open_workspace(&root).unwrap();
+    let path = root.join("lib.rs");
+    let source = "fn f() {\n    // language=sql\n    let q = \"SELECT *\\nFR\";\n}\n";
+    fs::write(&path, source).unwrap();
+    let id = ide.open_file(&path).unwrap();
+    for _ in 0..4 {
+        assert!(ide.wait_for_syntax(Duration::from_secs(10)));
+        ide.poll(Instant::now());
+        settle(&mut ide);
+    }
+    let caret = source.find("FR\"").unwrap() + 2;
+    let mut selection = ide.document(id).unwrap().selection;
+    selection.anchor = caret;
+    selection.head = caret;
+    ide.set_selection(id, selection);
+    ide.request_completion(
+        id,
+        ide_core::languages::lsp::semantic::CompletionTrigger::Invoked,
+    )
+    .unwrap();
+    settle(&mut ide);
+    let view = ide.completion().expect("a completion popup");
+    let labels: Vec<&str> = view.entries.iter().map(|e| e.label.as_str()).collect();
+    assert!(labels.contains(&"FROM"), "{labels:?}");
+    assert_eq!(view.anchor, caret - 2, "the word is FR, not nFR");
+    let from = labels.iter().position(|l| *l == "FROM").unwrap();
+    while ide.completion().unwrap().selected != from {
+        ide.completion_select(1);
+    }
+    ide.completion_accept().unwrap();
+    assert_eq!(
+        ide.document(id).unwrap().text.text(),
+        source.replace("\\nFR\"", "\\nFROM\""),
+    );
+
+    // Outside the literal the region does not answer.
+    let outside = source.find("let q").unwrap() + 2;
+    let mut selection = ide.document(id).unwrap().selection;
+    selection.anchor = outside;
+    selection.head = outside;
+    ide.set_selection(id, selection);
+    ide.completion_close();
+    ide.request_completion(
+        id,
+        ide_core::languages::lsp::semantic::CompletionTrigger::Invoked,
+    )
+    .ok();
+    settle(&mut ide);
+    assert!(
+        ide.completion()
+            .is_none_or(|v| !v.entries.iter().any(|e| e.label == "FROM"))
+    );
+}
+
+/// A Python implicit concatenation is one SQL region: a diagnostic in
+/// its second part lands on that part's characters.
+#[test]
+fn a_python_concatenation_is_checked_as_one_statement() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("w");
+    fs::create_dir_all(&root).unwrap();
+    let root = ide_core::workspace::canonicalize(&root).unwrap();
+    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(dir.path().join("config"))));
+    ide.open_workspace(&root).unwrap();
+    let path = root.join("q.py");
+    let source = "# language=sql\nQ = (\"SELECT id \"\n     \"FROM t WHERE n = 'open\")\n";
+    fs::write(&path, source).unwrap();
+    let id = ide.open_file(&path).unwrap();
+    for _ in 0..4 {
+        assert!(ide.wait_for_syntax(Duration::from_secs(10)));
+        ide.poll(Instant::now());
+        settle(&mut ide);
+    }
+    let regions = ide.embedded_status(id).unwrap().regions.unwrap();
+    assert_eq!(regions.regions[0].text, "SELECT id FROM t WHERE n = 'open");
+    let found: Vec<_> = ide
+        .document(id)
+        .unwrap()
+        .diagnostics
+        .iter()
+        .filter(|d| d.source.as_deref() == Some("sql (embedded)"))
+        .cloned()
+        .collect();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].range.start, source.find("'open").unwrap());
 }

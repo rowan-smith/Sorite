@@ -19,6 +19,7 @@ members = [
     "extensions/languages/java",
     "extensions/languages/javascript",
     "extensions/languages/sql",
+    "extensions/languages/regex",
     "crates/ide-languages",
     "crates/ide-extensions",
     "crates/ide-ai",
@@ -58,6 +59,7 @@ default-members = [
     "extensions/languages/java",
     "extensions/languages/javascript",
     "extensions/languages/sql",
+    "extensions/languages/regex",
     "crates/ide-languages",
     "crates/ide-extensions",
     "crates/ide-ai",
@@ -102,6 +104,7 @@ ide-lang-cpp = { path = "extensions/languages/cpp" }
 ide-lang-java = { path = "extensions/languages/java" }
 ide-lang-javascript = { path = "extensions/languages/javascript" }
 ide-lang-sql = { path = "extensions/languages/sql" }
+ide-lang-regex = { path = "extensions/languages/regex" }
 ide-text = { path = "crates/ide-text" }
 ide-process = { path = "crates/ide-process" }
 # Register entry E-06 (approved 2026-12-16): read-only process figures.
@@ -171,6 +174,9 @@ toml = "1.2"
 semver = "1.0"
 crossbeam-channel = "0.5"
 regex = "1.13"
+# The parser of the regex crate (already in the build through regex):
+# syntax checks for sorite.regex, nothing compiled or matched.
+regex-syntax = "0.8"
 ignore = "0.4.35"
 globset = "0.4.22"
 notify = { version = "9.0.0", default-features = false, features = ["macos_fsevent"] }

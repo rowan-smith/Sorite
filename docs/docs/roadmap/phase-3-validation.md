@@ -44,20 +44,20 @@ Baseline `77b2f9398066446c4978b8052d33bad625fdb9dc`. See [Phase 3 requirements](
 | 023 | Java bytecode viewer and Java decompiler | Done (limits listed) |
 | 024 | Rust and C/C++ assembly, disassembly and IR | Done (limits listed) |
 | 025 | Python bytecode and generated JavaScript viewers | Done (limits listed); checkpoint approved 2026-12-12 with one recorded verification exception |
-| 026 | Shared test discovery and explorer | Pending |
-| 027 | Coverage and opt-in continuous testing | Pending |
-| 028 | Dependency discovery, manifest/lockfile navigation and graphs | Pending |
-| 029 | Package management, version browsing and vulnerability information | Pending |
-| 030 | IDE resource monitor and service controls | Pending |
-| 031 | Shared profiling, flame graphs and benchmark infrastructure | Pending |
-| 032 | .NET and JVM profiling | Pending |
-| 033 | Rust, C/C++, Python and JS/TS profiling | Pending |
-| 034 | HTTP development client and documentation viewer | Pending |
-| 035 | Welcome, recent projects, context menus and desktop maturity | Pending |
+| 026 | Shared test discovery and explorer | Done (limits listed); approved at the 030 checkpoint |
+| 027 | Coverage and opt-in continuous testing | Done (limits listed); approved at the 030 checkpoint |
+| 028 | Dependency discovery, manifest/lockfile navigation and graphs | Done (limits listed); approved at the 030 checkpoint |
+| 029 | Package management, version browsing and vulnerability information | Done (limits listed); ADR 0086 approved 2026-12-15 |
+| 030 | IDE resource monitor and service controls | Done; checkpoint approved 2026-12-15 |
+| 031 | Shared profiling, flame graphs and benchmark infrastructure | Done; ADR 0088 approved 2026-12-15 |
+| 032 | .NET and JVM profiling | Done (P2 deferrals approved); approved at the 035 checkpoint |
+| 033 | Rust, C/C++, Python and JS/TS profiling | Done; approved at the 035 checkpoint |
+| 034 | HTTP development client and documentation viewer | Done; approved at the 035 checkpoint |
+| 035 | Welcome, recent projects, context menus and desktop maturity | Done; checkpoint approved 2026-12-15 |
 | 036 | AI context, tools and workflow expansion | Accepted 2026-12-16 |
 | 037 | Hosted Git integration and outstanding advanced features | Accepted 2026-12-16 ([037](#037-decision)) |
-| 038 | Distribution, branded splash and first launch | Pending |
-| 039 | Independent final acceptance and advisory performance assessment | Pending |
+| 038 | Distribution, branded splash and first launch | Accepted 2026-12-16 with an intermediate verification exception ([038](#038-decision)) |
+| 039 | Independent final acceptance and advisory performance assessment | In progress: [acceptance trace](./phase-3-acceptance.md); not accepted |
 
 ## Evidence log
 
@@ -1935,6 +1935,8 @@ Requests from the native frontend thread after NF-014.
 
 Record per-language and supporting-file capability matrix, native platform results, functional/build/security checks, approved distribution decisions, advisory performance assessment relative to Phase 2.5H, and independent review. No hard performance gates.
 
+Package 039 keeps this record in the [Phase 3 acceptance trace](./phase-3-acceptance.md).
+
 ## IntelliJ keymap (EM-010 keymaps brought forward)
 
 Owner request (2026-12-11): an IntelliJ keymap now, to test with familiar keys. The keymap part of EM-010, done early by the Phase 3 queue owner; themes and icon packs as bundled packs stay in EM-010.
@@ -3109,7 +3111,7 @@ The owner accepted the completed 037 package, the native integration and the ext
 
 ## 038: Distribution, branded splash and first launch {#038}
 
-Started 2026-12-16 after the owner's 037 approval: "Prioritise Sorite branding, splash screen, development packaging, installation and launch reliability, third-party notices and reproducible build metadata." Nothing is published, tagged or signed, and the default frontend is unchanged. Decision record: [ADR 0097](../adr/0097-distribution-and-first-launch.md) (proposed).
+Started 2026-12-16 after the owner's 037 approval: "Prioritise Sorite branding, splash screen, development packaging, installation and launch reliability, third-party notices and reproducible build metadata." Nothing is published, tagged or signed, and the default frontend is unchanged. Decision record: [ADR 0097](../adr/0097-distribution-and-first-launch.md) (accepted with decisions).
 
 ### Built {#038-built}
 
@@ -3132,7 +3134,7 @@ Started 2026-12-16 after the owner's 037 approval: "Prioritise Sorite branding, 
 
 ### CI {#038-ci}
 
-Extended [49765747541](https://github.com/rowan-smith/Sorite/actions/runs/49765747541) on `2f4e19b2` (first attempt): Rust on Linux, Windows and macOS, the WebView candidates on all three, docs and every other real-toolchain leg passed. Two legs failed on external downloads, recorded as infrastructure failures, not passes: java (Maven plugin resolution from Maven Central) and cpp (HTTP 429 on a tool download). Their re-run, and the dev builds that wait for a green result (archive verification and the WebView `--version` check), are recorded below once finished. Earlier runs found two real defects, fixed before this one: a partial Windows memory total ([#e06-integration](#e06-integration)) and a stale macOS test expectation (`2f4e19b2`). The native frontend's run `49769656209` found a third, in a test: `capabilities::a_flood_from_a_background_caller_is_limited_and_the_person_is_not` timed out on macOS because three tests share the synthetic slow tool's release flag and one reset it while another waited; those tests now run one at a time. The run before (`49758662339`) was cancelled after another thread's schema failure (fixed in `402bd462`).
+Extended [49765747541](https://github.com/rowan-smith/Sorite/actions/runs/49765747541) on `2f4e19b2` (first attempt): Rust on Linux, Windows and macOS, the WebView candidates on all three, docs and every other real-toolchain leg passed. Two legs failed on external downloads, recorded as infrastructure failures, not passes: java (Maven plugin resolution from Maven Central) and cpp (HTTP 429 on a tool download). On re-run the cpp leg passed and the java leg failed again on Maven Central HTTP 429 (`Could not GET … junit-jupiter-5.11.4.pom … 429 Too Many Requests`): infrastructure, not a pass. Because the CI result stayed red, the dev builds (archive verification in CI and the WebView `--version` check) did not run; archive packaging and verification were checked locally only (two packagings of one binary gave the same SHA-256, `verify-dir` passed for both scripts). Earlier runs found two real defects, fixed before this one: a partial Windows memory total ([#e06-integration](#e06-integration)) and a stale macOS test expectation (`2f4e19b2`). The native frontend's run `49769656209` found a third, in a test: `capabilities::a_flood_from_a_background_caller_is_limited_and_the_person_is_not` timed out on macOS because three tests share the synthetic slow tool's release flag and one reset it while another waited; those tests now run one at a time. The run before (`49758662339`) was cancelled after another thread's schema failure (fixed in `402bd462`).
 
 ### Owner decisions needed {#038-decisions}
 
@@ -3143,3 +3145,23 @@ Version `0.1.0-alpha.1`; channels; native binary name `sorite`; installers, sign
 - Binary reproducibility across independent builds (needs path remapping and a second builder; P4H-012).
 - Packaging smoke on physical machines of each OS; CI runners only.
 - Real Linux `perf` on a capable runner and physical-hardware performance remain mandatory for Phase 3 final acceptance.
+
+### Owner decision (2026-12-16) {#038-decision}
+
+The owner accepted the 038 implementation checkpoint and ADR 0097 with the decisions recorded in [ADR 0097](../adr/0097-distribution-and-first-launch.md#open-decisions), and approved closing 038 with a documented intermediate verification exception and proceeding into 039.
+
+- **Verification exception:** the Maven Central HTTP 429 failure of the java leg is an intermediate infrastructure exception, **not a passed test**. Outstanding: re-run the java leg with the existing pinned dependencies and unchanged assertions; a successful extended run on the reconciled checkpoint revision; verification of all eight development archives (checksums, build metadata, notices, version and launch smoke tests).
+- **Reproducibility:** archive reproducibility is verified locally (same SHA-256 from two packagings of one binary). Binary reproducibility across independent builds is **not** verified.
+- **Carried into the 039 acceptance trace:** successful extended CI, development archive verification, physical-hardware performance, real Linux perf on a capable machine, cross-platform integration and correctness, security and resource lifecycle verification, and an independent requirements-to-evidence reconciliation. Phase 3 is not declared finally accepted while mandatory verification remains outstanding.
+- Phase 4 scope unchanged. Stop after 039 for independent owner review: no Phase 4, no production frontend switch, no merge into main, no release.
+
+## 039: Independent final acceptance {#039}
+
+**State: prepared for the owner's review; not accepted.** The trace, matrices, archive checks, advisory comparison and release-readiness recommendation are in the [Phase 3 acceptance trace](./phase-3-acceptance.md).
+
+- **CI:** extended run [49787961323](https://github.com/rowan-smith/Sorite/actions/runs/49787961323) on `2bbe6e47` passed completely. This includes the java leg that hit HTTP 429 at 038, run with the same pinned dependencies and assertions, and all eight dev builds. The 038 intermediate exception is resolved by this run.
+- **New test:** `acceptance_real.rs`, one mixed multi-root workspace with the real tools (`tests-coverage` slice).
+- **Matrices:** 16 stale language cells were corrected with evidence; a supporting-format matrix was added.
+- **Perf on Linux:** the three perf tests pass on the development VM with `PERF_CAPABLE_REQUIRED=1`. Whether a VM satisfies the requirement is the owner's decision.
+- **P2-8:** not reproduced; the test now names a command that gets no answer. Proposed move to P4H-014.
+- **Advisory comparison with 2.5H:** the WebView build starts 16–30% slower and uses about 24 MiB more in its main process on the VM; typing is unchanged.

@@ -162,6 +162,11 @@ const MALFORMED_ONLY: &[&str] = &["quit"];
 fn invoke(webview: &WebviewWindow<MockRuntime>, cmd: &str, body: Value) -> Result<Value, Value> {
     let (tx, rx) = mpsc::channel();
     let webview = webview.clone();
+    let cmd_name = cmd.to_owned();
+    let shown = {
+        let t = body.to_string();
+        t[..t.len().min(200)].to_owned()
+    };
     let cmd = cmd.to_owned();
     std::thread::spawn(move || {
         let res = get_ipc_response(
@@ -184,8 +189,14 @@ fn invoke(webview: &WebviewWindow<MockRuntime>, cmd: &str, body: Value) -> Resul
         );
         let _ = tx.send(res.map(|b| b.deserialize::<Value>().unwrap_or(Value::Null)));
     });
+    let started = Instant::now();
     rx.recv_timeout(Duration::from_secs(20))
-        .expect("every request is answered")
+        .unwrap_or_else(|e| {
+            panic!(
+                "every request is answered: {cmd_name} gave no answer after {:?} ({e}); payload {shown}",
+                started.elapsed()
+            )
+        })
 }
 
 /// A refusal is a typed bridge error, or Tauri's own argument error.
@@ -240,6 +251,9 @@ fn every_command_answers_malformed_and_hostile_payloads() {
     let hostile = hostile_values();
     let mut rng = Rng(0x5eed_1234_abcd_0001);
     let (mut sent, mut refused) = (0usize, 0usize);
+    // The slowest answer per command, printed at the end: evidence for
+    // backlog P2-8 (a one-off 20 s wait on macOS).
+    let mut slowest: std::collections::BTreeMap<String, Duration> = Default::default();
     for (cmd, fields) in &fields {
         let base: serde_json::Map<String, Value> = fields
             .iter()
@@ -297,7 +311,12 @@ fn every_command_answers_malformed_and_hostile_payloads() {
                 let t = body.to_string();
                 eprintln!("{cmd} {}", &t[..t.len().min(200)]);
             }
-            match invoke(&webview, cmd, body.clone()) {
+            let started = Instant::now();
+            let answer = invoke(&webview, cmd, body.clone());
+            let took = started.elapsed();
+            let slow = slowest.entry(cmd.clone()).or_insert(Duration::ZERO);
+            *slow = (*slow).max(took);
+            match answer {
                 Ok(_) => {}
                 Err(err) => {
                     refused += 1;
@@ -326,6 +345,11 @@ fn every_command_answers_malformed_and_hostile_payloads() {
     );
     assert!(invoke(&webview, "no_such_command", json!({})).is_err());
     eprintln!("{sent} payloads, {refused} refused");
+    let mut ranked: Vec<_> = slowest.into_iter().collect();
+    ranked.sort_by_key(|b| std::cmp::Reverse(b.1));
+    for (cmd, took) in ranked.iter().take(5) {
+        eprintln!("ipc_fuzz slowest: {cmd} {} ms", took.as_millis());
+    }
 
     // The session still works, and the workspace file is untouched
     // unless a command wrote it through the core.

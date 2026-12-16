@@ -2187,6 +2187,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ide-lang-regex"
+version = "0.1.0"
+dependencies = [
+ "ide-language-api",
+ "regex-syntax",
+]
+
+[[package]]
 name = "ide-lang-rust"
 version = "0.1.0"
 dependencies = [
@@ -2231,6 +2239,7 @@ dependencies = [
  "ide-lang-java",
  "ide-lang-javascript",
  "ide-lang-python",
+ "ide-lang-regex",
  "ide-lang-rust",
  "ide-lang-sql",
  "ide-language-api",

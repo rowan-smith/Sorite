@@ -14,6 +14,7 @@
 pub mod analysis;
 mod capability;
 pub mod dependencies;
+pub mod embedded;
 mod language;
 pub mod packages;
 pub mod predict;
