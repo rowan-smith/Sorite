@@ -197,10 +197,22 @@ Deferred items are recorded in these packages, each in an "Amendment (2026-12-16
 | Offline execution plan inspector (PostgreSQL JSON, SQL Server showplan XML) | accepted, subject to CI | `7f2144b0`, `9afbd84b`, this commit | `extensions/languages/sql/tests/plans.rs` (19 tests); `crates/ide-core/tests/artifacts.rs` `a_saved_execution_plan_is_inspected_by_the_sql_module` | MySQL and SQLite formats; graphical plan (P5-011); live plans (P4-029). Disabling `sorite.sql` does not remove the inspector yet, the same gap as every bundled inspector (EM-008, EM-011) |
 | OpenAPI 3.0 validation | accepted, subject to CI | `15112736` | `crates/ide-core/tests/supporting_files.rs` `openapi_documents_are_checked_by_their_declared_version` | 3.1 needs `$dynamicRef` (P4-023); endpoints and contracts (P4-020/021, P4-030) |
 | SQL highlighting | investigating | | size measurement in D-2 | D-2 not accepted as a static increase; packaged or lazy grammars, lexical highlighting or a smaller grammar (P4-035, P4H-012) |
-| SQL analysis (diagnostics, symbols, folding, completion, formatting, dialects) | waiting | | | ADR 0095 review (D-1 approved in principle) |
-| Embedded languages | deferred | | | ADR 0096 review (D-4 approved in principle), P4-023 |
+| SQL analysis (diagnostics, symbols, folding, completion, formatting, dialects) | in progress | | | ADR 0095 accepted with amendments; contract and SQL analyser next |
+| Embedded languages | accepted, not started | | | ADR 0096 accepted with amendments, P4-023: Markdown migration first, then SQL and regex; after the next checkpoint |
 | Inspectors (LINQ, regex, DI, ORM, async, concurrency, serialization, memory) | deferred | | | section 2.4; D-5 investigation in P4-020; D-6 regex phases in P4-023; D-7 research only |
-| Proposed ADRs 0095 and 0096 | awaiting review | this commit | `docs/docs/adr/` | owner review |
+| ADRs 0095 and 0096 | accepted with amendments | `e628a591`, this commit | `docs/docs/adr/` | |
+
+### ADR acceptance (2026-12-16)
+
+The owner accepted ADRs 0095 and 0096 with amendments, recorded in each ADR's "Amendments on acceptance" section:
+
+- **0095:** cooperative cancellation with explicit input, output, retained-state and concurrency limits; deadlines discard results but do not stop code; one worker per analyser so a stalled one occupies at most one thread and is not scheduled again until it returns; host-owned, byte-capped retained state; results stamped with document revision, settings generation and activation generation; deterministic precedence per capability with an explicit diagnostics merge setting and source on every diagnostic; stale-result removal on server start, stop or capability change and on disable; panic catching is not a sandbox. SQL first, with SQL logic inside the extension and a dependency review before any parser is added. No structured-service migration.
+- **0096:** UTF-8 byte offsets as the canonical unit; non-bijective source maps tested at boundaries, with affinity and unmappable positions; host interpolation kept apart from SQL parameters such as `$1`; interpolation never evaluated; provenance on every region; deterministic overlap and nesting (depth 2); edits refused unless the reconstructed literal validates, then one transaction and one undo step; aggregate document and workspace budgets; sharing and AI privacy inherited. Markdown first, then SQL and regex. Language servers for virtual documents stay a separate review.
+- **SQL Server fixtures:** a temporary SQL Server 2022 Developer Edition container was authorised and used (evidence notes).
+- **Plan metrics:** wall-clock, inclusive, exclusive and worker time are separate, with no statement-total invariant where figures overlap. Estimated costs are never shown as milliseconds.
+- **Boundaries:** no database execution client, no executable extension runtime and no independent language-server framework.
+
+**Next validation checkpoint:** after the ADR 0095 contract, the core `analysis` subsystem and the SQL analyser, with their tests and measurements. ADR 0096 work starts after that review.
 
 ### Evidence notes
 

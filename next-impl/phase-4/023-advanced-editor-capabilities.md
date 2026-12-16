@@ -104,3 +104,7 @@ Source: [Language extensions and engineering inspectors, section 6a](../../docs/
 
 - **D-4:** the embedded-language contract is [ADR 0096](../../docs/docs/adr/0096-embedded-languages.md) (proposed; review before implementation). SQL and regex are the first vertical slices, reusing existing language providers.
 - **D-6 (regex):** phase 1 is Rust `regex` matching plus dialect-specific static analysis (structure, captures, backtracking-risk heuristics labelled as such). Phase 2 investigates authoritative matching through each language's runtime or verified compatible implementations. Matching is bounded (time, input, cancellation), isolated and names its engine. Approximate results are never shown as authoritative.
+
+## Amendment (2026-12-16): ADR 0096 accepted
+
+ADR 0096 (embedded languages) was accepted with amendments: canonical UTF-8 byte offsets, non-bijective source maps with affinity, host interpolation kept apart from target parameters, no evaluation of interpolation, provenance on every region, deterministic overlap and bounded nesting, validated literal reconstruction before any edit, one transaction and one undo step, aggregate budgets, and inherited sharing and AI privacy. Order: migrate Markdown fences with unchanged behaviour, then SQL and regex. Semantic API recognition is preferred, and syntactic recognition is labelled. Language servers for virtual documents need a separate review.
