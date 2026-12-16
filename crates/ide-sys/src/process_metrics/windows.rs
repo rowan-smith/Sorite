@@ -16,9 +16,11 @@
 //!   marked as not owned). Every failure after a successful open returns
 //!   through the same value, so its `Drop` releases the handle on every
 //!   path, panics included.
-//! - **Buffers.** `FILETIME`, `PROCESS_MEMORY_COUNTERS_EX` and the exit
-//!   code are values owned by the calling function, zero-initialised and
-//!   passed with their exact sizes.
+//! - **Buffers.** The four `FILETIME`s and `PROCESS_MEMORY_COUNTERS_EX`
+//!   are values owned by the calling function, zero-initialised and passed
+//!   with their exact sizes (`cb` announces the EX structure). Neither call
+//!   reports how much it wrote; every field is a plain integer, so any
+//!   contents are a valid value.
 //! - **Exit.** A process object is signalled when the process ends.
 //!   `WaitForSingleObject(handle, 0)` polls that state without blocking:
 //!   `WAIT_OBJECT_0` is ended, `WAIT_TIMEOUT` is running, `WAIT_FAILED` is

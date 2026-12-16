@@ -2957,6 +2957,16 @@ Every requirement of the 036 specification ([roadmap](./phase-3.md#036--ai-conte
 - `Ide::open_terminal_at(folder, rows, cols)`: a terminal whose working folder is a folder inside an open root. It needs that root's execution trust (a shell can reach the whole root), and the terminal belongs to the root. A folder outside every root is refused.
 - Tests: `settings_transfer::settings_import_from_a_file_is_bounded`, `recent_projects::reveal_refuses_a_missing_path` (the opener itself needs a desktop session; it is not run in CI), and `multi_root` (a subfolder terminal under a restricted nested folder is refused; one in a granted root belongs to that root; a folder outside every root is refused).
 
+### E-06 corrections before final approval {#e06-corrections}
+
+Asked for in the owner's 036 decision; E-06 stays approved in principle and is in no product build. Details: [E-06 review package, Corrections](../development/e06-review-package.md#corrections-2026-12-16) and the [register](../development/unsafe-exceptions.md#e-06-read-only-process-accounting-ide-sys).
+
+- **Package and code reconciled.** Removed claims the code never met (a null-buffer probe, a changed-parent check, a reported size for every call, an exit-code buffer on Windows, every CI tier); the zombie behaviour is now stated from the xnu source (`PROC_PIDTBSDINFO` with `arg` 0 never looks up zombies).
+- **macOS child listing.** Split into `list_children` (the call inside `with_errno`) and `child_count` (the decision). New unit test `a_failed_child_listing_is_an_error_and_an_empty_one_is_empty`: a real kernel refusal (`ENOMEM` for a buffer smaller than one pid) is `Failed(ENOMEM)`, a fresh childless child is `Ok(0)`, both after a stale `errno` was left. New test `an_ended_child_not_yet_reaped_reads_as_ended` (zombie).
+- **Windows handles.** New `handle_count_is_stable_in_an_isolated_process`: a process of its own, 16,000 calls over four paths including real `OpenProcess` failures; counts printed. The first CI figures are recorded below once run.
+- **Integration requirements kept mandatory:** identity checks after opening (Windows job membership, macOS start time).
+- No operation added; `unsafe_check.py` passes; `ide-sys` clippy is clean for macOS, Windows and Linux targets (cross-checked locally); the macOS and Windows tests run in extended CI.
+
 ### Owner decision (2026-12-16) {#036-decision}
 
 Final approval of the completed 036 package. [ADR 0091](../adr/0091-credential-store.md) and [ADR 0092](../adr/0092-ai-adapter-isolation-and-workflows.md) are accepted, including their amendments. The remaining semantic context, configurable budgets, reviewed cross-language edits and the specification reconciliation are accepted. The task file `next-impl/phase-3/036-ai-expansion.md` is deleted with this record. Continue to 037.
