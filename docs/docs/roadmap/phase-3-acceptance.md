@@ -248,6 +248,8 @@ Not measured in 039: cold start with the page cache dropped, six-language activa
 | [49765747541](https://github.com/rowan-smith/Sorite/actions/runs/49765747541) | `2f4e19b2` (038 checkpoint) | Every job passed except the java leg (Maven Central HTTP 429 twice, an infrastructure exception). Dev builds were not made. |
 | [49787961323](https://github.com/rowan-smith/Sorite/actions/runs/49787961323) | `2bbe6e47` (038 closed) | **Passed completely:** every test job on Linux, macOS and Windows, all eleven real-toolchain legs (java included) and all eight dev builds with their smoke tests. |
 | [49784076516](https://github.com/rowan-smith/Sorite/actions/runs/49784076516) | `e7c48bb7` (native queue) | Passed completely, with all eight dev builds. These are the archives that carry the native 038 work. |
+| [49798933166](https://github.com/rowan-smith/Sorite/actions/runs/49798933166) | `acbbc662` | Failed only in `acceptance_real`, because of the fixture identity defect ([fixed](#identity-fix)). |
+| [49806670212](https://github.com/rowan-smith/Sorite/actions/runs/49806670212) | `81b72e97` (fixture fixed) | Every test job passed, including `acceptance_real` with `ACCEPTANCE_REAL_REQUIRED=1`. Its log shows all six ecosystems' checks and no process left after shutdown. The Documentation build failed on a raw `<engine>` in the language-extensions page `language-analysers.md`, which belongs to that thread. A final extended run follows its fix. |
 
 ## Development archives {#archives}
 
