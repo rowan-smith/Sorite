@@ -550,6 +550,7 @@ fn with_synthetic(f: &mut Fixture) -> Arc<AtomicBool> {
             "sorite.csharp/assembly",
             "sorite.java/bytecode",
             "sorite.javascript/generated",
+            "sorite.sql/plan",
             "sorite.artifacts/archive",
             "sorite.artifacts/native",
             "acme.tools/synthetic"
@@ -1338,5 +1339,47 @@ fn generated_javascript_navigates_to_its_typescript_and_back() {
         back.iter()
             .any(|l| l.artifact == id && l.exact && l.line == generated),
         "{back:?}"
+    );
+}
+
+/// A saved PostgreSQL plan goes to `sorite.sql/plan` through the ordinary
+/// inspect path (language extensions and inspectors plan, A-2); a JSON file
+/// that is not a plan is not taken by it.
+#[test]
+fn a_saved_execution_plan_is_inspected_by_the_sql_module() {
+    let mut f = fixture();
+    let plan = fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../extensions/languages/sql/tests/fixtures/pg16-analyze-misestimate.json"
+    ))
+    .unwrap();
+    let path = f.root.join("slow-query.json");
+    fs::write(&path, plan).unwrap();
+    let id = f.ide.inspect_artifact(&path).unwrap();
+    let inspection = ready(&mut f.ide, id);
+    assert_eq!(inspection.kind, "PostgreSQL execution plan");
+    assert_eq!(
+        f.ide.artifact(id).unwrap().provider.as_ref().unwrap().0,
+        "sorite.sql/plan"
+    );
+    let findings = document(&mut f.ide, id, "findings").unwrap();
+    assert!(
+        findings.text.contains("Row estimates off by 10×"),
+        "{}",
+        findings.text
+    );
+
+    let other = f.root.join("data.json");
+    fs::write(&other, r#"{"name": "not a plan"}"#).unwrap();
+    let id = f.ide.inspect_artifact(&other).unwrap();
+    let _ = settled(&mut f.ide, id);
+    assert_ne!(
+        f.ide
+            .artifact(id)
+            .unwrap()
+            .provider
+            .as_ref()
+            .map(|p| p.0.as_str()),
+        Some("sorite.sql/plan")
     );
 }

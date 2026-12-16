@@ -12,7 +12,7 @@ Sorite can open a compiled artifact, such as a JAR, a NuGet package, a Python wh
 - navigation from a line or a symbol to another virtual document or to a source file in the workspace;
 - a comparison of two versions.
 
-Phase 3 021 built the shared machinery and the archive inspector. Phase 3 022 added the [.NET assembly inspector](#net-assemblies) (IL, PDB source lines and decompiled C#), and 023 the [Java class inspector](#java-classes-and-jars) (bytecode, line tables and decompiled Java). 024 added the [native binary inspector](#native-binaries) (disassembly with DWARF source lines) and [compiler listings](#compiler-listings) (assembly, LLVM IR and Rust MIR made from a source file). 025 added [Python bytecode](#python-bytecode) and [generated JavaScript](#generated-javascript-and-source-maps) with its source map. Other inspectors and listing providers plug into the same contracts.
+Phase 3 021 built the shared machinery and the archive inspector. Phase 3 022 added the [.NET assembly inspector](#net-assemblies) (IL, PDB source lines and decompiled C#), and 023 the [Java class inspector](#java-classes-and-jars) (bytecode, line tables and decompiled Java). 024 added the [native binary inspector](#native-binaries) (disassembly with DWARF source lines) and [compiler listings](#compiler-listings) (assembly, LLVM IR and Rust MIR made from a source file). 025 added [Python bytecode](#python-bytecode) and [generated JavaScript](#generated-javascript-and-source-maps) with its source map. The `sorite.sql` extension added [saved SQL execution plans](#saved-sql-execution-plans) (2026-12-16). Other inspectors and listing providers plug into the same contracts.
 
 :::warning Inspected files are untrusted
 An artifact can be damaged or built to attack the reader: a zip bomb, `../` paths, millions of entries, nested archives, huge members. Sorite reads it as data within fixed limits. Nothing it inspects is executed, loaded as a library or imported. The one exception to "nothing runs" is an optional external tool, such as a decompiler. It runs on a private copy, under supervision, only in trusted folders (see [External tools](#external-tools)).
@@ -30,6 +30,7 @@ flowchart LR
   Reg --> Class["Java class inspector<br/>(sorite.java)"]
   Reg --> Native["built-in native inspector"]
   Reg --> Gen["generated JavaScript<br/>(sorite.javascript)"]
+  Reg --> Sql["SQL execution plans<br/>(sorite.sql)"]
   Reg --> Other["other registered inspectors"]
   Core -- "tool documents" --> Tool["external tool<br/>(supervised, private copy)"]
   Core -- "listings" --> LP["listing providers<br/>(compiler, sorite.python)"]
@@ -178,6 +179,21 @@ Python's bytecode and its line tables change with every minor version and differ
 - **Metadata:** where the map came from, its `file`, the sources (embedded or not), segments and names. Two builds compare like any two artifacts.
 
 A generated line without a segment of its own stays unmapped and says so: nothing is inferred. A malformed, oversized or unsupported map (another version, an indexed map with `sections`) becomes a warning, and the generated text is still shown. Segments are bounded by the mapping limit.
+
+## Saved SQL execution plans
+
+`ide-lang-sql` (`extensions/languages/sql`) contributes `sorite.sql/plan`. It reads a plan someone saved, with no database connection:
+
+- PostgreSQL `EXPLAIN (FORMAT JSON)` output, with or without `ANALYZE`, including a `[{"QUERY PLAN": [...]}]` export row. Save it with `psql -XqAt -c "EXPLAIN (ANALYZE, FORMAT JSON) ..." > plan.json`.
+- SQL Server showplan XML (`.sqlplan`, `SET STATISTICS XML`, `SET SHOWPLAN_XML`), estimated or actual, UTF-8 or UTF-16 as SSMS saves it. A DTD is refused.
+
+The inspection shows the operator tree (relation, index, estimated and actual rows, executions, cost, elapsed time), a **Plan** document with one line per operator and its recorded properties, each statement's SQL when the plan records it, and a **Findings** document. Findings come from the plan's own figures only: the operators with the most self time (PostgreSQL with `ANALYZE`) or self cost (otherwise, and always for SQL Server), row estimates 10 times or more away from the actual rows, and warnings and missing-index suggestions the engine recorded. Each finding links to its operator's line.
+
+:::note Derived values
+Self time and self cost are an operator's figure minus its children's. Below a PostgreSQL `Gather`, elapsed time is divided by the processes running in parallel. Both are approximations, and the summary says so. They are not tuning advice.
+:::
+
+MySQL and SQLite plan formats, graphical plans and live plans from a connection are not built ([plan](../roadmap/language-extensions-inspectors.md)). Disabling `sorite.sql` does not yet remove the inspector, the same gap as the other bundled inspectors (EM-008, EM-011).
 
 ## Commands, progress and AI
 

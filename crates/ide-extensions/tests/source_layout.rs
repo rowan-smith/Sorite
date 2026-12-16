@@ -27,6 +27,7 @@ const EXTENSION_CRATES: &[&str] = &[
     "ide-lang-java",
     "ide-lang-javascript",
     "ide-lang-cpp",
+    "ide-lang-sql",
     "ide-editor-decorations",
     "ide-vcs-git",
 ];
@@ -52,6 +53,7 @@ const HOSTS: &[(&str, &[&str])] = &[
             "ide-lang-java",
             "ide-lang-javascript",
             "ide-lang-cpp",
+            "ide-lang-sql",
         ],
     ),
     ("ide-core", &["ide-vcs-git", "ide-editor-decorations"]),
