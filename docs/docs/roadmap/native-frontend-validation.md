@@ -2816,6 +2816,15 @@ Authorised at the second checkpoint review. NF-028 stays open; its task file sta
 
 No business decision (trust, permissions, risk, diffing of version-control changes, ranking, persistence, language results) is implemented in either frontend.
 
+**CI.** Extended run 49744105375 on 8839f8d (with development builds): 23 jobs passed, including the WebView candidate on three systems, the preview hosts and the real-toolchain legs. Four failed:
+
+- Rust (macOS): the Languages settings page test's pointer click after scrolling missed the button. It now presses the button through its accessibility action (700e6ba).
+- Rust (Windows): core test `targets::a_lost_reply_is_reported_and_not_replayed` timed out. This is a core test, reported to the Phase 3 owner.
+- .NET SDK 11.0 opt-in: `ilspycmd_decompiles_an_inspected_assembly` hit the 30 s tool limit under load. This is the known core issue backlog P2-9.
+- CI result: the summary of the three failures above.
+
+Extended run 49749536861 on 700e6ba checks the fixes.
+
 ## Test inventory
 
 The WebView frontend's tests at the NF-001 commit, by group, with the package that ports each one. Counts are generated (see the full list at the end of the [parity list](#parity-list)). Rule 10 of the specification applies: a test is ported, replaced by a native test of the same behaviour, or its removal is justified here.
