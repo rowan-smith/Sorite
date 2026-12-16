@@ -31,8 +31,8 @@ These items are mandatory and open. Each one was carried from an owner decision.
 
 | Item | Source | State |
 |---|---|---|
-| Successful extended CI on the reconciled checkpoint revision | 038 decision | Run 49787961323 on `2bbe6e47`: every test job passed, including the java leg (no HTTP 429 this time). Dev builds were pending when this was written. See [CI evidence](#ci). |
-| Verify all eight development archives: checksums, build metadata, notices, version and launch smoke | 038 decision | Outstanding until the run's dev builds finish. The CI step `devarchive.py verify-dir` checks each archive before upload. The archives are then downloaded and checked again by hand. |
+| Successful extended CI on the reconciled checkpoint revision | 038 decision | **Done.** Run 49787961323 on `2bbe6e47` passed completely, including the java leg with the pinned dependencies and unchanged assertions, and all eight dev builds. See [CI evidence](#ci). |
+| Verify all eight development archives: checksums, build metadata, notices, version and launch smoke | 038 decision | **Done** for the CI-built archives. See [development archives](#archives). Physical install-and-launch on each system is a kit check. |
 | Archive reproducibility kept apart from binary reproducibility | 038 decision | Archive reproducibility is verified locally: two packagings of the same binaries give the same SHA-256. Independent binary reproducibility (building twice from source and comparing) is **not verified**. |
 | Physical-hardware performance | 2.5H, NF-027, 038 | Outstanding. It is part of the [owner-run kit](https://github.com/rowan-smith/Sorite/blob/claude/project-thread-i1tcbp/docs/docs/testing/owner-run-kit.md). Every figure in this page is advisory and comes from a VM. |
 | Real Linux perf on a capable machine | 035 and 036 decisions; 039 amendment | The three perf tests passed on the development VM with `PERF_CAPABLE_REQUIRED=1` (kernel 6.18, perf 6.8.12, software `cpu-clock` event). **The owner decides whether a VM counts as the capable machine.** Hosted runners refuse perf events and report "environment unavailable". |
@@ -193,15 +193,76 @@ The comparison with Phase 2.5H is measured with `apps/desktop-web/scripts/compar
 
 ### Advisory comparison with 2.5H {#ab}
 
-Pending the 039 checkpoint's development build.
+**Conditions.** The baseline is the CI development build of `4afa07d6`, the last 2.5H state, merged as Phase 2.5. It is compared with the CI development build of `2bbe6e47`, the 039 checkpoint. Both are `sorite-web` release builds with the same profile (thin LTO, line tables). They ran one after the other on the development VM: Linux x86_64, 4 vCPU, Xvfb at 1280×800, software rendering, the system WebKitGTK. Startup is the median of 5 runs, or 3 for the large files. Raw data: [`phase-3-039-ab.json`](./data/phase-3-039-ab.json).
+
+| Measure | 2.5H | 039 | Change |
+|---|---|---|---|
+| Startup, empty folder, ready | 482 ms | 560 ms | +16% |
+| Startup, `small.rs`, ready | 595 ms | 688 ms | +16% |
+| Startup, 1 MB text, ready | 609 ms | 756 ms | +24% |
+| Startup, 10 MB text, ready | 781 ms | 1,012 ms | +30% |
+| Startup, one long line, ready | 600 ms | 768 ms | +28% |
+| Idle PSS, `small.rs`, whole tree | 249 MiB | 269 MiB | +20 MiB |
+| PSS of the `sorite-web` process alone (sustained idle) | 104 MiB | 128 MiB | +24 MiB |
+| PSS of the WebKit processes | 143 MiB | 143 MiB | none |
+| Idle CPU over 10 s | 0.30 CPU s | 0.33 CPU s | about the same |
+| Typing in a 100 kB file, to next frame, p95 | 32 ms | 37 ms | +5 ms |
+| Typing in a 900 kB file, to next frame, p95 | 32 ms | 29 ms | −3 ms |
+| Typing, bridge round trip, p95 (100 kB, 900 kB) | 5, 7 ms | 3, 5 ms | about the same |
+| Stripped binary | 33.5 MB | 61.9 MB | +85% |
+
+**Reading.** Phase 3 made the WebView build start 16–30% slower on this VM. It also added about 24 MiB to the main process's idle memory and nearly doubled the binary. The WebKit processes did not change, and typing latency is within run-to-run noise. The growth comes from the core: Phase 3 added the shared subsystems, 13 bundled extensions, the schemas and the language analysers. Startup and memory were not attributed to individual subsystems in 039. These are regressions to report, not to explain away. They are advisory, and no gate applies.
+
+**Recommendation.** Attribute the startup time and the idle memory per subsystem in Phase 4H, under the existing startup and memory packages (P4H-001 and P4H-007), on physical hardware. This needs no change to Phase 4 scope. The native workbench, which is the target frontend, has its own figures (warm first frame 96–104 ms on the same VM). Those figures are not comparable with the WebView "ready" time.
+
+Not measured in 039: cold start with the page cache dropped, six-language activation, watcher, search and Git costs, cache cleanup, and profiler and monitor overhead beyond the 030 figures. Their earlier figures stay in their package sections of the ledger.
 
 ## CI evidence {#ci}
 
 | Run | Commit | Result |
 |---|---|---|
 | [49765747541](https://github.com/rowan-smith/Sorite/actions/runs/49765747541) | `2f4e19b2` (038 checkpoint) | Every job passed except the java leg (Maven Central HTTP 429 twice, an infrastructure exception). Dev builds were not made. |
-| [49787961323](https://github.com/rowan-smith/Sorite/actions/runs/49787961323) | `2bbe6e47` (038 closed) | Every test job passed, including the java leg, the three Rust jobs, the WebView candidates on Linux and macOS, and all eleven real-toolchain legs. WebView on Windows and the dev builds were pending when this was written. |
+| [49787961323](https://github.com/rowan-smith/Sorite/actions/runs/49787961323) | `2bbe6e47` (038 closed) | **Passed completely:** every test job on Linux, macOS and Windows, all eleven real-toolchain legs (java included) and all eight dev builds with their smoke tests. |
+| [49784076516](https://github.com/rowan-smith/Sorite/actions/runs/49784076516) | `e7c48bb7` (native queue) | Passed completely, with all eight dev builds. These are the archives that carry the native 038 work. |
+
+## Development archives {#archives}
+
+All eight archives of each run were downloaded and checked on the development VM.
+
+| Check | Run 49787961323 (`2bbe6e47`) | Run 49784076516 (`e7c48bb7`, native queue) |
+|---|---|---|
+| SHA-256 file matches (`sha256sum -c`) | 8 of 8 | 8 of 8 |
+| `devarchive.py verify-dir`: checksum, licence, notices, `BUILD-INFO.json` unsigned and "not a release", lockfile digests, executable present | 8 of 8 ok | 8 of 8 ok |
+| Commit in `BUILD-INFO.json` matches the run | yes | yes |
+| Notices | WebView: crate list plus the 20 bundled schemas. Native: 416 crates plus the 20 schemas. | same |
+| CI smoke test recorded in `BUILD-INFO.json` | 8 of 8 passed (WebView: bridge self-test in the real WebView; native: first frame presented) | 8 of 8 passed |
+| CI version check (WebView, no window) | Passed on every target except `x86_64-apple-darwin`, which runs on an arm64 runner and cannot execute it | same |
+| Local version and launch (Linux x86_64) | `sorite-web --version` printed `Sorite 0.1.0 · Development build · 2bbe6e470 (WebView workbench, linux x86_64, unsigned)`. The WebView build launched for every A/B workload with no error. The native build ran on Xvfb until stopped after 10 s. | The native build printed `Sorite 0.1.0 · Development build · e7c48bb71` |
+
+The native archive built from this branch has the native workbench as of this branch. It prints the older `axiom 0.1.0` version line. The native 038 work (version line, splash, first launch) is on the native queue's branch, and its archives are in the second column. The executable is named `sorite-native` in both archives. The internal binary name stays `axiom` until the branding cleanup (backlog P2-6).
+
+**Reproducibility.** Archive reproducibility is verified locally: packaging the same binaries twice gives identical archives. Independent binary reproducibility is not verified. No two independent builds of the same commit have been compared.
 
 ## Release readiness {#readiness}
 
-To be completed when the outstanding items above have results.
+**Recommendation: not ready for a public release. Ready for continued development builds on the dev channel.** This is a recommendation for the owner. It is not an acceptance.
+
+What holds:
+
+- Every Phase 3 package is built, and its owner decision is recorded.
+- Functional, build and security checks pass in CI on the three systems, with the real tools on Linux.
+- The development archives are honest about their status (unsigned, not a release), checksummed and verified.
+- The language matrix and the supporting-format matrix are current, and every cell names its evidence.
+
+What blocks a release, beyond the outstanding verification above:
+
+- No physical-hardware results: performance, IME, screen readers, DPI, GPU, keychains and console windows on Windows.
+- The WebView build, still the production default under ADR 0029, starts 16–30% slower and uses about 24 MiB more than at 2.5H on the VM.
+- Installers, signing, notarisation and update notifications are not built. They are Phase 4H, per ADR 0097.
+- The branding cleanup (P2-6) and the preview-channel approval, which the owner gives per build, are still to do.
+
+Owner decisions this page asks for:
+
+1. Whether the development VM's perf recording counts as the "capable machine" for the perf requirement, or whether a physical Linux machine is required.
+2. Whether P2-8 moves to P4H-014 with the evidence above.
+3. Who performs the independent requirements-to-evidence reconciliation, and when the owner-run kit is run.

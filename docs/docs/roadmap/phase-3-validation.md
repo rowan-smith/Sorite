@@ -3154,3 +3154,14 @@ The owner accepted the 038 implementation checkpoint and ADR 0097 with the decis
 - **Reproducibility:** archive reproducibility is verified locally (same SHA-256 from two packagings of one binary). Binary reproducibility across independent builds is **not** verified.
 - **Carried into the 039 acceptance trace:** successful extended CI, development archive verification, physical-hardware performance, real Linux perf on a capable machine, cross-platform integration and correctness, security and resource lifecycle verification, and an independent requirements-to-evidence reconciliation. Phase 3 is not declared finally accepted while mandatory verification remains outstanding.
 - Phase 4 scope unchanged. Stop after 039 for independent owner review: no Phase 4, no production frontend switch, no merge into main, no release.
+
+## 039: Independent final acceptance {#039}
+
+**State: prepared for the owner's review; not accepted.** The trace, matrices, archive checks, advisory comparison and release-readiness recommendation are in the [Phase 3 acceptance trace](./phase-3-acceptance.md).
+
+- **CI:** extended run [49787961323](https://github.com/rowan-smith/Sorite/actions/runs/49787961323) on `2bbe6e47` passed completely. This includes the java leg that hit HTTP 429 at 038, run with the same pinned dependencies and assertions, and all eight dev builds. The 038 intermediate exception is resolved by this run.
+- **New test:** `acceptance_real.rs`, one mixed multi-root workspace with the real tools (`tests-coverage` slice).
+- **Matrices:** 16 stale language cells were corrected with evidence; a supporting-format matrix was added.
+- **Perf on Linux:** the three perf tests pass on the development VM with `PERF_CAPABLE_REQUIRED=1`. Whether a VM satisfies the requirement is the owner's decision.
+- **P2-8:** not reproduced; the test now names a command that gets no answer. Proposed move to P4H-014.
+- **Advisory comparison with 2.5H:** the WebView build starts 16–30% slower and uses about 24 MiB more in its main process on the VM; typing is unchanged.
