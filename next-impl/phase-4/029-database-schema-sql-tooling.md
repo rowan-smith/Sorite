@@ -92,3 +92,12 @@ Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundati
 ## Amendment 2026-12-11: Docker services and Services foundations
 
 Approved by the owner on 2026-12-11 (/docs/docs/roadmap/docker-services.md; ADRs 0067, 0068, 0069; queue /next-impl/docker-services/). Schema browsing uses the Services resource tree and detail views from P4-028; query results and logs use Services streams. No parallel tree or stream mechanism.
+
+## Amendment (2026-12-16): language extensions and inspectors
+
+Source: [Language extensions and engineering inspectors](../../docs/docs/roadmap/language-extensions-inspectors.md) (readiness audit, owner request 2026-12-16).
+
+- The `sorite.sql` extension (delivered: language registration and offline execution plan inspection) is where schema-aware completion, table/column/relationship resolution, object navigation, execution, connection-bound consoles (an AW-002 tab type), result inspection, live estimated and actual plans, index and query performance analysis, migration intelligence and schema comparison land. Actual plans execute the statement and follow this package's confirmation rules.
+- Reuse the offline plan model (PostgreSQL JSON, SQL Server showplan XML) for live plans; add MySQL and SQLite formats with fixtures.
+- Standalone SQL analysis (dialect-aware parsing, diagnostics, completion, formatting, symbols, folding) depends on owner decision D-1, not on this package; SQL highlighting on D-2 (grammar size).
+- No separate database connectivity layer is built by the SQL extension; external SQL language servers that connect on their own stay refused (D-3).

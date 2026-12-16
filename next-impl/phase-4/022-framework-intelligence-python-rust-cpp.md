@@ -83,3 +83,9 @@ Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundati
 ## Amendment 2026-12-11: appearance and icon packs
 
 Requested by the owner on 2026-12-11; ADR 0065 accepted with conditions the same day (/docs/docs/adr/0065-appearance-packs-and-semantic-icons.md). Specification /docs/docs/architecture/appearance-packs.md; order of work /docs/docs/roadmap/appearance-packs.md#4-order-of-work-in-the-queues. Framework modules publish `framework.*` keys and code roles as in P4-020's amendment, from facts they already compute.
+
+## Amendment (2026-12-16): language extensions and inspectors
+
+Source: [Language extensions and engineering inspectors](../../docs/docs/roadmap/language-extensions-inspectors.md) (readiness audit, owner request 2026-12-16).
+
+- Equivalent inspectors in the Python, Rust and C/C++ modules: Rust iterator pipelines and trait resolution (MIR listings already delivered), Python generators, decorators, ORM (SQLAlchemy, Django) and async, C++ template instantiation. Same certainty labels as P4-020.

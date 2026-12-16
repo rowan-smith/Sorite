@@ -107,3 +107,10 @@ Approved by the owner on 2026-12-11 (/docs/docs/roadmap/extension-management.md;
 ## Amendment 2026-12-12: unified agentic workbench (ADRs 0080, 0081, 0082)
 
 Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-workbench.md#owner-decision-2026-12-12, queue /next-impl/agentic-workbench/). Manifest `[[contributes.views]]` and tab type descriptors use the shapes of ADR 0080 (tab types, badges, subject contexts, step progress); `sorite.ai`'s contributions become ordinary manifest data here. Moving AI code under `/extensions/ai/` is reassessed here (decision D10) and needs its own approval.
+
+## Amendment (2026-12-16): language extensions and inspectors
+
+Source: [Language extensions and engineering inspectors](../../docs/docs/roadmap/language-extensions-inspectors.md) (readiness audit, owner request 2026-12-16).
+
+- Owner decision D-1 (proposed ADR): a contract for **in-process analysers contributed by bundled extensions** (diagnostics, outline, folding, completion, formatting without a language server), modelled on the core's structured service. Needed by `sorite.sql`. If approved before this package, it is delivered as its own package and this one only documents it.
+- A grammar contribution point remains here; SQL is compiled in until then.

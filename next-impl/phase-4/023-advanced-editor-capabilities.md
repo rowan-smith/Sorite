@@ -88,3 +88,12 @@ apps/desktop-web editor modules and CodeMirror extensions; ide-text; ide-core ed
 ## Amendment 2026-12-11: unified UI integration
 
 Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. User-interface parts are built natively on the unified shell. **Place: editor workspace (U8).** New editor capabilities use the existing popup, gutter and decoration styles.
+
+## Amendment (2026-12-16): language extensions and inspectors
+
+Source: [Language extensions and engineering inspectors](../../docs/docs/roadmap/language-extensions-inspectors.md) (readiness audit, owner request 2026-12-16).
+
+- **Comment toggling and indentation rules:** a line and block comment command, with comment tokens and indentation rules declared in language contributions (SQL needs `--` and `/* */`).
+- **Embedded languages** (owner decision D-4, proposed ADR): an injection contract in the syntax layer generalising today's Markdown-only fences, with identification by explicit annotation, recognised APIs from the semantic provider and language contributions; correct range mapping through escapes, interpolation and revisions. Embedded SQL and regular expressions first; then JSON, XML, HTML/CSS, GraphQL, XPath, shell, PromQL, Cypher, KQL as grammars allow. Completion, diagnostics and formatting inside host strings need the in-process analyser contract (D-1).
+- **OpenAPI 3.1** validation needs `$dynamicRef` support in the schema engine (3.0 is delivered).
+- **Syntax tree viewer** (Compiler Inspector) once AW-002 tab types exist.

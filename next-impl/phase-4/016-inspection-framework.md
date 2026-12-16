@@ -86,3 +86,10 @@ ide-core diagnostics store and Phase 3 012 inspection code; task problem matcher
 ## Amendment 2026-12-11: unified UI integration
 
 Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. User-interface parts are built natively on the unified shell. **Place: the Inspections tab of the Problems dock (U14); inspection profiles as a settings page under Editor, with language pages contributed by modules (U16).** Filter and group by project or file; batch fixes preview through the refactoring preview.
+
+## Amendment (2026-12-16): language extensions and inspectors
+
+Source: [Language extensions and engineering inspectors](../../docs/docs/roadmap/language-extensions-inspectors.md) (readiness audit, owner request 2026-12-16).
+
+- Host the async and threading analysers that already exist (for example the Roslyn threading analysers, Clippy's async lints, ESLint promise rules) as the static half of the **Async Inspector**; findings keep the confirmed or heuristic certainty.
+- Findings must be addressable as stable ids so inspector views and agents (P4-033/034) consume them without re-running analysis.
