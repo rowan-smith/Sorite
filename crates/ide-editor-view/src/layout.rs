@@ -684,7 +684,24 @@ impl Shared {
             self.cache.clear();
         };
         self.cache.insert(key, (laid.clone(), self.frame));
+        // A hard bound that holds even when nobody begins frames (a caller
+        // that lays out labels in a loop, NF-027): past it, what this
+        // frame has not used goes, and if this frame alone is past it the
+        // cache starts again. Callers keep their `Rc`s either way.
+        if self.cache.len() > self.hard_bound() {
+            let frame = self.frame;
+            self.cache.retain(|_, (_, used)| *used == frame);
+            if self.cache.len() > self.hard_bound() {
+                self.cache.clear();
+            }
+        }
         laid
+    }
+
+    /// The most layouts the cache ever holds: four frames' worth of the
+    /// soft bound [`Self::capacity`] that [`Self::begin_frame`] keeps.
+    pub fn hard_bound(&self) -> usize {
+        self.capacity.saturating_mul(4).max(256)
     }
 
     fn build(

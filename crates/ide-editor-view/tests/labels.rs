@@ -210,3 +210,26 @@ fn arbitrary_labels_are_bounded_and_never_panic() {
         assert!(label.width.is_finite(), "round {round}");
     }
 }
+
+/// The layout cache stays bounded even when nobody begins frames: a loop
+/// of distinct labels on one frame used to keep every layout (about 6 GB
+/// over the 2-minute fuzz campaign before NF-027).
+#[test]
+fn the_label_cache_is_bounded_without_frames() {
+    let mut sh = shared();
+    for i in 0..(sh.hard_bound() * 3) {
+        let text = format!("label number {i} with some width");
+        let label = sh.label(&text, FG, 120.0);
+        assert!(label.width.is_finite());
+        assert!(
+            sh.cached() <= sh.hard_bound(),
+            "{} layouts cached after {i} labels",
+            sh.cached()
+        );
+    }
+    // And with frames the soft bound still applies.
+    sh.begin_frame();
+    sh.begin_frame();
+    sh.begin_frame();
+    assert!(sh.cached() <= sh.capacity, "{} after frames", sh.cached());
+}
