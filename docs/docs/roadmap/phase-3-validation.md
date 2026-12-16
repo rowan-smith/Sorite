@@ -3109,7 +3109,7 @@ The owner accepted the completed 037 package, the native integration and the ext
 
 ## 038: Distribution, branded splash and first launch {#038}
 
-Started 2026-12-16 after the owner's 037 approval: "Prioritise Sorite branding, splash screen, development packaging, installation and launch reliability, third-party notices and reproducible build metadata." Nothing is published, tagged or signed, and the default frontend is unchanged. Decision record: [ADR 0097](../adr/0097-distribution-and-first-launch.md) (proposed).
+Started 2026-12-16 after the owner's 037 approval: "Prioritise Sorite branding, splash screen, development packaging, installation and launch reliability, third-party notices and reproducible build metadata." Nothing is published, tagged or signed, and the default frontend is unchanged. Decision record: [ADR 0097](../adr/0097-distribution-and-first-launch.md) (accepted with decisions).
 
 ### Built {#038-built}
 
@@ -3143,3 +3143,12 @@ Version `0.1.0-alpha.1`; channels; native binary name `sorite`; installers, sign
 - Binary reproducibility across independent builds (needs path remapping and a second builder; P4H-012).
 - Packaging smoke on physical machines of each OS; CI runners only.
 - Real Linux `perf` on a capable runner and physical-hardware performance remain mandatory for Phase 3 final acceptance.
+
+### Owner decision (2026-12-16) {#038-decision}
+
+The owner accepted the 038 implementation checkpoint and ADR 0097 with the decisions recorded in [ADR 0097](../adr/0097-distribution-and-first-launch.md#open-decisions), and approved closing 038 with a documented intermediate verification exception and proceeding into 039.
+
+- **Verification exception:** the Maven Central HTTP 429 failure of the java leg is an intermediate infrastructure exception, **not a passed test**. Outstanding: re-run the java leg with the existing pinned dependencies and unchanged assertions; a successful extended run on the reconciled checkpoint revision; verification of all eight development archives (checksums, build metadata, notices, version and launch smoke tests).
+- **Reproducibility:** archive reproducibility is verified locally (same SHA-256 from two packagings of one binary). Binary reproducibility across independent builds is **not** verified.
+- **Carried into the 039 acceptance trace:** successful extended CI, development archive verification, physical-hardware performance, real Linux perf on a capable machine, cross-platform integration and correctness, security and resource lifecycle verification, and an independent requirements-to-evidence reconciliation. Phase 3 is not declared finally accepted while mandatory verification remains outstanding.
+- Phase 4 scope unchanged. Stop after 039 for independent owner review: no Phase 4, no production frontend switch, no merge into main, no release.

@@ -4,7 +4,7 @@ title: Startup and first launch
 
 # Startup and first launch
 
-How Sorite starts: which settings folder it uses, when the splash shows, what first launch offers, and what is measured. Decision: [ADR 0097](../adr/0097-distribution-and-first-launch.md) (proposed). Code: `ide_core::startup` and `ConfigPaths::discover`.
+How Sorite starts: which settings folder it uses, when the splash shows, what first launch offers, and what is measured. Decision: [ADR 0097](../adr/0097-distribution-and-first-launch.md) (accepted with decisions). Code: `ide_core::startup` and `ConfigPaths::discover`.
 
 ```mermaid
 flowchart LR

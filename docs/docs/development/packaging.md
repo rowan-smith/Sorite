@@ -4,7 +4,7 @@ title: Packaging and reproducible builds
 
 # Packaging and reproducible builds
 
-How CI turns a release build into a development archive, what makes it reproducible, how to rebuild one, and what still needs the owner's decision before anything is published. Decision: [ADR 0097](../adr/0097-distribution-and-first-launch.md) (proposed).
+How CI turns a release build into a development archive, what makes it reproducible, how to rebuild one, and what still needs the owner's decision before anything is published. Decision: [ADR 0097](../adr/0097-distribution-and-first-launch.md) (accepted with decisions, 2026-12-16).
 
 ## What an archive holds
 
@@ -26,7 +26,7 @@ The archive's bytes depend only on its files:
 - every time is the commit time (`SOURCE_DATE_EPOCH`, else `git log -1 --format=%ct`); the gzip header has no name or time;
 - `BUILD-INFO.json` records inputs, never the packaging time.
 
-Packaging the same binary twice gives the same SHA-256 (tested in `tools/ci/test_devarchive.py` and checked by hand for both scripts). CI runs `devarchive.py verify-dir` before upload: checksum, licence, notices and an honest `BUILD-INFO.json`.
+**Archive reproducibility is verified locally:** packaging the same binary twice gives the same SHA-256 (tested in `tools/ci/test_devarchive.py` and checked by hand for both scripts). CI runs `devarchive.py verify-dir` before upload: checksum, licence, notices and an honest `BUILD-INFO.json`.
 
 :::note Binary reproducibility is not verified yet
 Two independent builds of the same commit have not been compared. Rust embeds build paths unless they are remapped, so binaries from different checkouts may differ. Proving it needs `--remap-path-prefix` and a second builder; that belongs with P4H-012.
@@ -60,14 +60,14 @@ flowchart LR
   C --> F[Publishing, tags]
 ```
 
-Each step after "now" needs an explicit owner decision under ADR 0029. Nothing in the repository publishes, tags or signs.
+Each step after "now" needs an explicit owner decision under ADR 0029. Nothing in the repository publishes, tags or signs. Owner decisions of 2026-12-16 are in [ADR 0097](../adr/0097-distribution-and-first-launch.md#open-decisions): `0.1.0-alpha.1` approved; installers, signing and notarisation deferred to Phase 4H; no publication, tags, automatic updates or telemetry.
 
 | Decision | Proposal |
 |---|---|
-| First version | `0.1.0-alpha.1` |
-| Channels | `dev` (CI artifacts), `preview` (owner-approved archives) |
-| Installers | MSI (Windows), DMG (macOS), AppImage or tarball (Linux), assessed in P4H-015 |
-| Signing and notarisation | Needs certificates and an owner-held process |
+| First version | `0.1.0-alpha.1` (approved) |
+| Channels | `dev` (CI artifacts), `preview` (each build owner-approved) (approved) |
+| Installers | Deferred to P4H-015 (MSI, DMG, AppImage or tarball to assess) |
+| Signing and notarisation | Deferred to Phase 4H; needs certificates and an owner-held process |
 | Update notifications, crash reporting | Explicit opt-in only; no auto-update or telemetry by default |
 
 ## Draft release notes: 0.1.0-alpha.1 (not released) {#draft-release-notes}

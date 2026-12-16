@@ -1,6 +1,6 @@
 # 0097: Preview distribution, build identity, settings folder and first launch
 
-- Status: Proposed (2026-12-16), Phase 3 038. Owner decisions listed under [Open decisions](#open-decisions).
+- Status: Accepted with decisions (2026-12-16), Phase 3 038 checkpoint. See [Owner decisions](#open-decisions).
 - Date: 2026-12-16
 - Builds on [0029](./0029-frontend-roles-after-phase-2-5h.md) (frontend roles; installers, signing and releases are separately gated), [0044](./0044-native-workbench-and-editor.md) (native workbench), [0091](./0091-credential-store.md) (credentials). Design: [Startup and first launch](../architecture/startup-and-first-launch.md), [Packaging](../development/packaging.md).
 
@@ -31,16 +31,19 @@ Phase 3 038 asks for Sorite branding, a splash, first launch, development packag
 - Archive digests change only when contents change, so two packagings of one binary can be compared.
 - Binary reproducibility, signing, notarisation, installers, update notifications and crash reporting stay open.
 
-## Open decisions {#open-decisions}
+## Owner decisions (2026-12-16) {#open-decisions}
 
-| Decision | Proposal |
+| Decision | Outcome |
 |---|---|
-| First version number | `0.1.0-alpha.1` (workspace is `0.1.0` today) |
-| Channels | `dev` (CI artifacts) now; `preview` for owner-approved preview archives |
-| Native binary name | Owner, 2026-12-16: keep the internal `axiom` executable during NF-027 (archives already ship it as `sorite-native`); branding clean-up before the first public release (backlog P2-6, phase-5-final 001 amendment) |
-| Installers, signing, notarisation, publishing, tags | Not done; each needs an explicit owner decision (ADR 0029) |
-| Bundling third-party tools | None bundled; any tool needs per-tool owner approval |
-| Update notifications, crash reporting | P2: explicit opt-in only, no telemetry or auto-update by default |
+| First version number | `0.1.0-alpha.1` approved as the initial preview version |
+| Channels | `dev` and `preview` approved. Ordinary CI artifacts stay `dev`; a `preview` build needs explicit owner approval |
+| Native binary name | Keep the internal `axiom` executable until the branding clean-up scheduled before the first public release |
+| Installers, signing, notarisation, distribution design | Deferred to the existing Phase 4H packages (P4H-012, P4H-015) |
+| Bundling third-party tools | None without individual owner approval per tool |
+| Update notifications, crash reporting | Explicit opt-in only |
+| Publication, release tags, automatic updates, telemetry | Not authorised |
+
+Startup: the conditional splash, settings migration, first launch and build identity are accepted; instant interaction and progressive intelligence are preserved (no artificial splash duration, no eager optional services, no unnecessary startup work).
 
 ## Validation
 

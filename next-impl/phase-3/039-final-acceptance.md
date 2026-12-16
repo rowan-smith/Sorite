@@ -27,3 +27,15 @@ Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundati
 - **Linux perf on a capable runner (mandatory).** The real perf profiling tests (`profiling_real`, run with `PERF_CAPABLE_REQUIRED=1`) must pass on a Linux machine whose kernel allows the provider's recording. Hosted runners that refuse it report the environment as unavailable; that report is not acceptance. Without this evidence Phase 3 is not finally accepted.
 - **macOS IPC fuzz timeout (backlog P2-8)** is investigated before this package, or recorded with its evidence and moved to P4H-014 with the owner's approval.
 - **E-06** is not integrated into product builds unless its final approval, after the independent soundness review, is recorded.
+
+## Amendment 2026-12-16: carried from the 038 checkpoint
+
+The owner closed 038 with an intermediate verification exception (Maven Central HTTP 429 on the java leg, not a pass). The 039 acceptance trace must show, or list as outstanding with evidence:
+
+- a successful extended CI run on the reconciled checkpoint revision (java leg re-run with the existing pinned dependencies and unchanged assertions);
+- verification of all eight development archives: checksums, build metadata, notices, version and launch smoke tests;
+- archive reproducibility (verified locally) kept distinct from independent binary reproducibility (not verified);
+- physical-hardware performance; real Linux perf on a capable machine; cross-platform integration and correctness; security and resource lifecycle verification; an independent requirements-to-evidence reconciliation;
+- the native frontend queue's latest startup and hardening evidence.
+
+Phase 3 is not declared finally accepted while mandatory verification remains outstanding. Phase 4 scope is unchanged. Stop after 039 for independent owner review.
