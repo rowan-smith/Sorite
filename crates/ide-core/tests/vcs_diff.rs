@@ -374,3 +374,51 @@ fn comparisons_are_bounded_and_need_an_open_folder() {
         matches!(ide.vcs_comparison(missing), Some(ComparisonState::Failed(e)) if e.contains("no revision"))
     });
 }
+
+/// Editor against disk needs no provider, so it is compared in a folder
+/// with no repository too (NF-R27: Compare with Saved draws the core's
+/// hunks in both frontends). A revision side still needs one.
+#[test]
+fn editor_against_disk_is_compared_outside_a_repository() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = ide_core::workspace::canonicalize(dir.path())
+        .unwrap()
+        .join("plain");
+    fs::create_dir_all(&root).unwrap();
+    let a = root.join("notes.txt");
+    fs::write(&a, "one\ntwo\nthree\n").unwrap();
+    let mut options = IdeOptions::new(ConfigPaths::at(root.join("..").join("config")));
+    options.global_excludes = ide_core::exclusions::GlobalExcludes::None;
+    options.vcs.debounce = Duration::from_millis(20);
+    let mut ide = Ide::new(options);
+    ide.open_workspace(&root).unwrap();
+    ide.vcs_activate();
+    let mut f = Fixture {
+        _dir: dir,
+        root: root.clone(),
+        ide,
+    };
+    f.settle("discovery", |ide| !ide.vcs_discovering());
+    assert!(f.ide.vcs_repositories().is_empty());
+    let doc = f.ide.open_file(&a).unwrap();
+    f.ide.edit(doc, EditCommand::Type("zero\n".into()));
+    let id = f
+        .ide
+        .vcs_compare(&a, DiffSide::Disk, DiffSide::Buffer)
+        .unwrap();
+    let view = f.compared(id);
+    assert_eq!(view.left.label, "On disk");
+    assert_eq!(view.right.label, "Editor (unsaved)");
+    assert_eq!(view.diff.as_ref().unwrap().hunks.len(), 1);
+    assert!(view.actions.is_empty(), "no provider, no actions");
+    assert!(view.provider.is_empty());
+    assert_eq!(view.repo_root, f.root);
+    assert!(view.unsaved);
+    let revision = f
+        .ide
+        .vcs_compare(&a, DiffSide::Revision("HEAD".into()), DiffSide::Disk)
+        .unwrap();
+    f.settle("a refused revision", |ide| {
+        matches!(ide.vcs_comparison(revision), Some(ComparisonState::Failed(e)) if e.contains("no version control repository"))
+    });
+}
