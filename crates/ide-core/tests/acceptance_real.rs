@@ -719,7 +719,7 @@ fn one_mixed_multi_root_workspace_works_end_to_end() {
         "local schema diagnostic offline; JSONC accepted; EditorConfig 3/4 spaces",
     );
 
-    // ---- Git: four repositories; a commit in the nested one -------------
+    // ---- Git: five repositories; a commit in the nested one -------------
     ide.vcs_activate();
     wait(&mut ide, "every repository's status", 120, |ide| {
         let repos = ide.vcs_repositories();

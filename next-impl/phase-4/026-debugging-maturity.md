@@ -120,3 +120,11 @@ Source: [Language extensions and engineering inspectors, section 6a](../../docs/
 ## Amendment 2026-12-16: hot reload destination confirmed
 
 At the Phase 3 037 final approval the owner retained this package as the destination of hot reload and hot swap (the 2026-12-11 amendment above, unchanged). **Dependencies:** each runtime's debug provider (Phase 3 019). **Acceptance:** for each runtime that supports it, a real session applies a source change without restarting and the change is observed; unsupported runtimes and adapters say so; a refused or partial apply is reported as such, never as applied.
+
+## Amendment 2026-12-16: real Java debugging deferred here (owner decision D2)
+
+Source: [Independent acceptance review](../../docs/docs/roadmap/phase-3-independent-review.md), owner decision D2, 2026-12-16. Phase 3 never ran a real Java debug session: java-debug 0.53.1, still the newest release, listens on every interface and is refused (019 amendments). The owner approved an explicit deferral of **real Java debugging and stepped Java prediction** to this package. Phase 3's matrices, ledger and acceptance trace say so.
+
+- **Investigate:** a newer upstream java-debug release with the token handshake; a reviewed, pinned source build (recorded provenance, loopback binding, the token handshake); or an alternative adapter whose containment is verified.
+- **Do not weaken:** network isolation (loopback only), adapter authentication, or any other debugger security requirement of ADR 0066 and its amendments. An adapter that cannot meet them stays refused.
+- **Acceptance:** a real Java session (Maven and Gradle projects) stops at a breakpoint, inspects locals, steps and ends, with no process left; stepped Java prediction is compared with the real steps, as Phase 3 020 does for the other ecosystems; both run in the real-toolchains CI with the adapter required.

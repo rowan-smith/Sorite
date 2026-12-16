@@ -5,7 +5,8 @@
 //! slices also debug one test.
 //!
 //! Opt-in (`#[ignore]`): `cargo test -p ide-core --test tests_real --
-//! --ignored --test-threads=1`. The real-toolchains CI job runs them.
+//! --ignored --test-threads=1`. The real-toolchains CI job runs them with
+//! `TESTS_REAL_REQUIRED=1`, so a missing tool fails instead of skipping.
 
 use std::fs;
 use std::path::PathBuf;
@@ -251,6 +252,17 @@ fn have(tool: &str) -> bool {
 
 // ---- Rust ---------------------------------------------------------------------------------
 
+/// A tool this suite needs is not here. Under `TESTS_REAL_REQUIRED=1`, as
+/// the real-toolchains CI slice sets, that fails the test; otherwise the
+/// leg is skipped and says so (independent review RC-2: no silent skips).
+fn missing(tool: &str) {
+    assert!(
+        std::env::var_os("TESTS_REAL_REQUIRED").is_none_or(|v| v != "1"),
+        "{tool} is required here (TESTS_REAL_REQUIRED=1) but was not found"
+    );
+    eprintln!("{tool} not found; skipped");
+}
+
 #[test]
 #[ignore = "needs cargo"]
 fn rust_tests_through_cargo() {
@@ -320,6 +332,8 @@ fn rust_tests_through_cargo() {
             .unwrap();
         let debug = finish(&mut ide, run, 300);
         assert!(debug.debug_session.is_some(), "{debug:?}");
+    } else {
+        missing("lldb-dap");
     }
 }
 
@@ -380,7 +394,7 @@ public class PricingTests
 #[ignore = "needs the .NET SDK and the xunit and MSTest packages"]
 fn dotnet_tests_through_vstest_and_the_testing_platform() {
     if !have("dotnet") {
-        eprintln!("dotnet not found; skipped");
+        missing("dotnet");
         return;
     }
     let f = Fixture::new("shop");
@@ -488,6 +502,8 @@ public class CalcTests
             .unwrap();
         let debug = finish(&mut ide, run, 300);
         assert!(debug.debug_session.is_some(), "{debug:?}");
+    } else {
+        missing("netcoredbg");
     }
 }
 
@@ -502,7 +518,7 @@ fn python_tests_through_pytest_and_unittest() {
         .output()
         .is_ok_and(|o| o.status.success());
     if !pytest {
-        eprintln!("pytest not found; skipped");
+        missing("pytest");
         return;
     }
     let f = Fixture::new("shop");
@@ -606,6 +622,8 @@ def test_slow():
             .unwrap();
         let debug = finish(&mut ide, run, 120);
         assert!(debug.debug_session.is_some(), "{debug:?}");
+    } else {
+        missing("debugpy");
     }
 
     // A project without pytest configuration runs unittest.
@@ -651,7 +669,7 @@ def test_slow():
 #[ignore = "needs a JDK, Maven and the JUnit packages"]
 fn java_tests_through_maven_surefire() {
     if !have("mvn") {
-        eprintln!("mvn not found; skipped");
+        missing("mvn");
         return;
     }
     let f = Fixture::new("shop");
@@ -838,6 +856,8 @@ test {{ useJUnitPlatform() }}
             status(&ide, &project, "app::shop.CartTest.wrong"),
             TestStatus::Failed
         );
+    } else {
+        missing("gradle");
     }
 }
 
@@ -857,7 +877,7 @@ fn npm_install(f: &Fixture) -> bool {
 #[ignore = "needs Node.js, npm and the registry (Jest and Vitest are installed into the fixtures)"]
 fn javascript_tests_through_jest_and_vitest() {
     if !have("node") {
-        eprintln!("node not found; skipped");
+        missing("node");
         return;
     }
     let f = Fixture::new("shop");
@@ -949,7 +969,7 @@ test("slow", () => {{
         let debug = finish(&mut ide, run, 300);
         assert!(debug.debug_session.is_some(), "{debug:?}");
     } else {
-        eprintln!("JS_DEBUG_HOME not set; JavaScript test debugging skipped");
+        missing("JS_DEBUG_HOME (vscode-js-debug)");
     }
 
     // Vitest: the same ids from its Jest-compatible report.
@@ -1013,7 +1033,7 @@ fn build_task(ide: &mut Ide, suffix: &str) {
 #[ignore = "needs CMake, a C++ compiler, GoogleTest and Catch2"]
 fn cpp_tests_through_ctest() {
     if !have("cmake") || !have("ctest") {
-        eprintln!("cmake not found; skipped");
+        missing("cmake");
         return;
     }
     let f = Fixture::new("shop");

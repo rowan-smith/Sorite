@@ -83,7 +83,7 @@
     },
     "debugging-testing": {
       "status": "partial",
-      "summary": "JUnit results with locations; java-debug in JDT LS wired, but 0.53.1 listens on all interfaces and is refused; JVM plans on loopback.",
+      "summary": "JUnit results with locations; java-debug 0.53.1 refused (all interfaces); real Java debugging deferred to P4-026; JVM plans on loopback.",
       "evidence": [
         "test:crates/ide-core/tests/java_real.rs::a_maven_reactor_builds_tests_and_reports_problems",
         "test:extensions/languages/java/src/tasks/tests.rs::fresh_junit_reports_become_results_with_project_locations",
@@ -91,7 +91,8 @@
         "test:extensions/languages/java/src/debug.rs::the_main_class_comes_from_the_package_and_file_name",
         "test:crates/ide-core/tests/java_real.rs::java_debug_stops_inspects_and_passes_arguments_through_jdt_ls"
       ],
-      "package": "026"
+      "package": "P4-026",
+      "detail": "No real Java debug session has run in Phase 3: no java-debug release has the token handshake yet. Real Java debugging and stepped Java prediction are an approved deferral to P4-026 (owner decision 2026-12-16)."
     },
     "profiling-coverage": {
       "status": "verified",

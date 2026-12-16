@@ -273,7 +273,9 @@ jobs:
           - slice: cpp
             tools: ' cpp '
           - slice: tests-coverage
-            tools: ' ra llvmcov dotnet python node cpp java '
+            # debug: lldb-dap and netcoredbg, so tests_real debugs a test
+            # (required there, independent review RC-2).
+            tools: ' ra llvmcov dotnet python node cpp java debug '
           - slice: dependencies-packages
             tools: ' ra audit dotnet python node cpp java '
           - slice: profiling
@@ -525,6 +527,9 @@ jobs:
           DOTNET_CLI_TELEMETRY_OPTOUT: "1"
           DOTNET_NOLOGO: "1"
           TESTS_GRADLE_JDK: "17"
+          # Every tool the suite uses is installed in this slice: a missing
+          # one fails instead of skipping (independent review RC-2).
+          TESTS_REAL_REQUIRED: "1"
         run: cargo test --locked -p ide-core --test tests_real -- --ignored --test-threads=1
       - name: One mixed multi-root workspace end to end (Phase 3 039)
         # Cargo, VSTest, pytest, Maven and CTest tests, language-service
@@ -610,6 +615,21 @@ jobs:
           DOTNET_CLI_TELEMETRY_OPTOUT: "1"
           DOTNET_NOLOGO: "1"
         run: cargo test --locked -p ide-core --test project_templates -- --ignored
+      - name: Linux Secret Service against a real gnome-keyring (isolated D-Bus session)
+        # The credential store's Linux backend, for real (independent review
+        # MV-9): its own session bus and a keyring unlocked with a throwaway
+        # password, so nothing of the runner's is used. Required: an
+        # unavailable store fails here instead of being reported.
+        if: ${{ !cancelled() && matrix.slice == 'core' }}
+        env:
+          SYSTEM_STORE_REQUIRED: "1"
+        run: |
+          sudo apt-get install --yes gnome-keyring dbus
+          dbus-run-session -- bash -c '
+            set -e
+            echo -n "ci-throwaway-keyring" | gnome-keyring-daemon --unlock --components=secrets > /dev/null
+            cargo test --locked -p ide-credentials --test system_store -- --nocapture
+          '
       - name: Native binaries and compiler listings against llvm-objdump, clang and GCC
         if: ${{ !cancelled() && matrix.slice == 'core' }}
         env:

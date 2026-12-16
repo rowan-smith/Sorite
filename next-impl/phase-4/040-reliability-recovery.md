@@ -95,3 +95,22 @@ Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-operation.md, qu
 ## Amendment 2026-12-12: unified agentic workbench (ADRs 0080, 0081, 0082)
 
 Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-workbench.md#owner-decision-2026-12-12, queue /next-impl/agentic-workbench/). Reliability work includes the conversation store (corruption, full disk, retention), concurrent agent runs, restoration of contributed tabs and disabling Sorite AI under load.
+
+## Amendment 2026-12-16: independent acceptance review (owner decisions D1 and RC-4)
+
+Source: [Independent acceptance review](../../docs/docs/roadmap/phase-3-independent-review.md), owner decision 2026-12-16.
+
+- **Mixed-workspace JS/TS tests (D1).** Extend `crates/ide-core/tests/acceptance_real.rs` with representative JavaScript/TypeScript test execution (Jest or Vitest) inside the mixed workspace, from a reviewed, pinned, offline-installable fixture. Do not duplicate every ecosystem-specific operation in that one test: the separate real per-ecosystem suites stay the evidence for detailed language functionality. The test keeps failing, not skipping, when a required tool is missing (`ACCEPTANCE_REAL_REQUIRED=1`).
+- **Subsystem isolation findings register (RC-4).** Since the review, `no_subsystem_imports_another` checks every subsystem and `every_subsystem_is_checked` fails when a new `impl Subsystem` is not listed. Stateless tool-run helpers moved to the neutral `tool_runs` module. The remaining cross-subsystem references are shared vocabulary, each listed with a reason in `ALLOWED` (`crates/ide-core/tests/subsystems.rs`). This package resolves them, or records a reason to keep each:
+
+| Id | From | To | Items | Today's reason | Proposed resolution |
+|---|---|---|---|---|---|
+| SI-1 | coverage | tasks | `RunId`, `RunState` | A coverage run is keyed by the task run the root started | Move run identity and state to a neutral runs module |
+| SI-2 | coverage | test_explorer | `TestRunId`, `TestRunKind` | Coverage names the test run the root handed over | Same neutral module, or pass a plain value |
+| SI-3 | dependencies | artifacts | `ArtifactId` | A dependency node can point at an artifact | Neutral identifiers module |
+| SI-4 | profiling | tasks | `EnvOverride`, `RunId`, `RunState`, `TaskCommand`, `TaskConfig`, `TaskId` | A profile run is a task request value the root submits | Neutral task-request vocabulary module |
+| SI-5 | resource_monitor | tasks | `RunId` | Attribution names the owning task run | SI-1's module |
+| SI-6 | resource_monitor | terminals | `TerminalId` | Attribution names the owning terminal | Neutral identifiers module |
+| SI-7 | test_explorer | tasks | `FinishedTests`, `RunId`, `RunState` | A test run is a task run; results come back as values | SI-4's module |
+
+  **Acceptance:** `ALLOWED` is empty or each remaining entry has an owner-reviewed reason; the check still covers every subsystem; no behaviour change.

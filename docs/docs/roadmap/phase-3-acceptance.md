@@ -44,7 +44,12 @@ These items are mandatory and open. Each one was carried from an owner decision.
 | Real Linux perf on a capable machine | 035 and 036 decisions; 039 amendment | **Done for functional verification (owner decision).** The three perf tests passed on the development VM with `PERF_CAPABLE_REQUIRED=1`; conditions in [Owner decisions](#decision). This does not cover physical-hardware performance or hardware counters. |
 | Cross-platform integration and correctness | 038 decision | Fixture suites pass on the three CI runner systems. Real tools on macOS and Windows, and every physical-machine check (IME, screen readers, DPI, multi-monitor, GPU), are outstanding. |
 | Security and resource lifecycle verification | 038 decision | Partly verified. See [Security and resource lifecycle](#security). The open parts are the hostile-panel containment on Windows and macOS (PV-13, deliberately disabled) and the physical Windows console check of the P0 fix. |
-| Independent requirements-to-evidence reconciliation | 038 decision | Outstanding. A separate review thread performs it for Phase 3, Phase 3A and the native frontend. This trace is input for it, not a substitute. |
+| Independent requirements-to-evidence reconciliation | 038 decision | **Report accepted 2026-12-16** ([review](./phase-3-independent-review.md)); corrections in [Review corrections](#review-decisions). A focused follow-up review of the reconciled revision is outstanding. |
+| One reconciled revision (core and native frontend) with full extended CI and all eight dev builds | Review CB-2, owner decision | Outstanding. The revision and its runs are recorded in [CI evidence](#ci) when done. |
+| Linux Secret Service against a real service | Review MV-9, owner decision | CI leg added ([Secret Service](#secret-service)); passes locally. Outstanding until it passes in CI. Physical unlock flows stay kit checks. |
+| Real-tool workflows on macOS and Windows | Review MV-3, owner decision | Outstanding. Real tools run on Linux only. |
+| `x86_64-apple-darwin` builds executed | Review MV-5, owner decision | Outstanding: built on an arm64 runner, never run. Needs an Intel Mac or Rosetta, recorded as which. |
+| Real Java debugging and stepped Java prediction | Review MV-2, owner decision D2 | **Approved deferral to P4-026.** |
 | macOS IPC fuzz timeout (backlog P2-8) | 036 decision; 039 amendment | **Moved to P4H-014 by the owner**, still unresolved and intermittent. See [P2-8](#p2-8). |
 
 ## Package trace {#trace}
@@ -71,13 +76,13 @@ One row per package. The "Carried" column names what the package's own ledger li
 | 013C Managed installs | 013E checkpoint | Verified acquisition, interrupted installs never healthy, real installs in CI ([013C](./phase-3-validation.md#013c--sorite-managed-tool-installations-with-verified-acquisition)) | Verified with exception | No vendor signature checks; no physical install, repair or remove |
 | 013D Development-environment settings | 013E checkpoint | .NET 8 project with a newer server runtime; providers migrated to the shared service ([013D](./phase-3-validation.md#013d--development-environment-settings-and-migration-of-existing-providers)) | Verified | Desktop-launch run on physical machines |
 | 013E Matrices | Approved 2026-12-10 | Matrices generated and checked (`language_matrix.py --check`); reviewed cell by cell again in 039 ([matrix review](#matrix)) | Verified | — |
-| 014 Java | 018 checkpoint | Real Maven and Gradle, JDT LS, structured results ([014](./phase-3-validation.md#014--java-bundled-vertical-slice)); 039 mixed workspace | Verified with exception | Java debugging refused with java-debug 0.53.1 (all interfaces); Spring Boot not run |
+| 014 Java | 018 checkpoint | Real Maven and Gradle, JDT LS, structured results ([014](./phase-3-validation.md#014--java-bundled-vertical-slice)); 039 mixed workspace | Verified with exception | Real Java debugging: approved deferral to P4-026 ([D2](#review-decisions)); java-debug 0.53.1 is refused (all interfaces); Spring Boot not run |
 | 015 JavaScript and TypeScript | 018 checkpoint | Real pnpm workspace, TypeScript server, Vitest and Jest ([015](./phase-3-validation.md#015--javascript-and-typescript-bundled-vertical-slice)) | Verified | Yarn PnP, Bun and Deno not recognised |
 | 016 C and C++ | 018 checkpoint | Real CMake, compile database, clangd, CTest, Meson and Make ([016](./phase-3-validation.md#016--c-and-c-bundled-vertical-slice)); 039 mixed workspace | Verified with exception | MSVC and Xcode unit-tested only |
 | 017 Rust, .NET, Python | 018 checkpoint | Real Cargo, .NET solutions and test runners, Python environments ([017](./phase-3-validation.md#017--rust-net-and-python-integration-improvements)); 039 mixed workspace | Verified | TUnit and xunit.v3 unit-tested only |
 | 018 Run and debug profiles | Approved 2026-12-11 (ADR 0062) | Persisted profiles, private overrides, compounds, secret redaction ([018](./phase-3-validation.md#018--persistent-rundebug-profiles-and-global-execution-toolbar)) | Verified | Secrets now in the OS credential store (036) |
-| 019 Debugger | Approved 2026-12-11 (ADR 0066) | Fake DAP isolation and real sessions in six ecosystems ([019](./phase-3-validation.md#019--advanced-shared-debugger)) | Verified with exception | Hot reload: approved deferral to P4-026; Java and Node attach, browser debugging: P4-026 |
-| 020 Predictive debugging | 025 checkpoint | Predictions compared with stepped execution ([020](./phase-3-validation.md#020--predictive-debugging-across-six-ecosystems)) | Verified with exception | Java compared with a real JVM, not stepped (java-debug refusal) |
+| 019 Debugger | Approved 2026-12-11 (ADR 0066) | Fake DAP isolation and real sessions in five ecosystems (Rust, C++, Python, C#, Node.js). Java checks only that java-debug 0.53.1 is refused ([019](./phase-3-validation.md#019--advanced-shared-debugger)) | Verified with exception | Real Java debugging: approved deferral to P4-026 ([D2](#review-decisions)). Hot reload: approved deferral to P4-026; Java and Node attach, browser debugging: P4-026 |
+| 020 Predictive debugging | 025 checkpoint | Predictions compared with stepped execution ([020](./phase-3-validation.md#020--predictive-debugging-across-six-ecosystems)) | Verified with exception | Java compared with a real JVM, not stepped: stepped Java prediction is an approved deferral to P4-026 ([D2](#review-decisions)) |
 | 021 Artifact inspection | 025 checkpoint | Malformed archives, traversal, bombs, cancellation, stale artifacts ([021](./phase-3-validation.md#021--shared-compiled-artifact-inspection-and-virtual-documents)) | Verified | — |
 | 022 .NET IL and decompiler | 025 checkpoint | Real managed fixture, IL, ilspycmd ([022](./phase-3-validation.md#022--net-il-viewer-and-c-decompiler)) | Verified | ilspycmd in CI is known issue P2-9 |
 | 023 Java bytecode and decompiler | 025 checkpoint | Real JAR, Vineflower ([023](./phase-3-validation.md#023--java-bytecode-viewer-and-java-decompiler)) | Verified | No line mappings in decompiled Java |
@@ -143,6 +148,8 @@ So all six ecosystems have real evidence. Only five run their tests inside the s
 
 The same session also passed these real suites locally: the three perf tests, `csharp_ls_serves_the_solution`, the debugpy sessions, `supporting_files` and `ide-schemas`.
 
+**Owner decision D1 (2026-12-16).** The separate real per-ecosystem suites are valid 039 evidence for detailed language-specific functionality, alongside the mixed-workspace test. The mixed test is the evidence for shared workspace ownership, trust, service isolation, representative language functionality, resource attribution and cleanup. Representative JS/TS test execution inside the mixed workspace is scheduled in P4-040. Mandatory real-tool suites must fail when a required tool is missing: see [Review corrections](#review-decisions).
+
 ## Capability matrix, checked cell by cell {#matrix}
 
 The per-language matrix is the [language compatibility page](./language-compatibility.md). It is generated from one data file per language and checked by `tools/docs/language_matrix.py --check`. That check makes sure every evidence reference resolves. It does not show whether a cell is still current, so 039 read every cell against the ledger:
@@ -191,7 +198,7 @@ The test now names the command, the payload and the wait when a request gets no 
 
 The native workbench (queue NF, branch `claude/project-thread-i1tcbp`) is the target frontend. Its startup and hardening evidence at `21bb770f`:
 
-- **Inventory.** 316 working, 0 partial, 0 missing. Every registered command, view and setting is reachable from the native workbench ([unified UI inventory](https://github.com/rowan-smith/Sorite/blob/claude/project-thread-i1tcbp/docs/docs/roadmap/unified-ui-inventory.md)).
+- **Inventory.** 316 working, 0 partial, 0 missing, as declared in the [unified UI inventory](https://github.com/rowan-smith/Sorite/blob/claude/project-thread-i1tcbp/docs/docs/roadmap/unified-ui-inventory.md). The states are kept by hand: the test checks that every registered command, view and setting is listed, not that each one works in the native workbench (review AD-4).
 - **038 in the native workbench.** `--version` exits before any window. The splash is conditional (250 ms). It was exercised with the slow-start fixture in real windows on Xvfb at scale 1 and 2 and in both themes. Two defects were found this way and fixed: tabs dropped as busy, and the splash fading in. First launch was checked for these cases: fresh, migrated, interrupted, Done, Skip and unattended. The owner accepted it on 2026-12-16, subject to extended CI.
 - **Startup (advisory, VM).** Warm first visible frame was 96–104 ms; cold was 171–329 ms (release build, Xvfb, software rendering, three runs). With 24 restored tabs of 8 MiB, the workbench was usable at 331–360 ms warm and 448–551 ms cold.
 - **Per-tab memory.** About 0.5 MiB per tab on the VM, recorded as a baseline. The owner decided there is no fixed tab limit. Lifecycle optimisation goes to P4H-007.
@@ -203,7 +210,7 @@ The native workbench (queue NF, branch `claude/project-thread-i1tcbp`) is the ta
 | Area | Evidence | State |
 |---|---|---|
 | Workspace trust across roots | `multi_root.rs`, `nested_trust.rs`, 039 mixed workspace | Verified |
-| Secrets | OS credential store, `MemoryStore` in tests, redaction in logs, previews and HTTP ([036](./phase-3-validation.md#036-credentials)) | Verified on CI runners; physical keychain, DPAPI and Secret Service unlock flows are kit checks |
+| Secrets | OS credential store, `MemoryStore` in tests, redaction in logs, previews and HTTP ([036](./phase-3-validation.md#036-credentials)) | Windows Credential Manager and macOS Keychain verified on CI runners. The Linux Secret Service backend was never exercised there until the real-service leg ([Secret Service](#secret-service)); physical keychain, DPAPI and Secret Service unlock flows are kit checks |
 | No execution on read | Malicious Git config sentinel, Python import sentinel, decompilers only in trusted folders | Verified |
 | Process cleanup | Resource monitor ownership tests; 039 mixed workspace leaves no process; real-tool cancellation tests leave nothing | Verified on Linux; Windows job objects and the macOS walk verified on CI runners |
 | `unsafe` | ADR 0064 register; `unsafe_check.py` in CI; E-06 final approval ([E-06](./phase-3-validation.md#e06-final-approval)) | Verified |
@@ -289,6 +296,24 @@ What blocks a release, beyond the outstanding verification above:
 - The branding cleanup (P2-6) and the preview-channel approval, which the owner gives per build, are still to do.
 
 The owner answered the three questions this page asked; see [Owner decisions](#decision). Only dev-channel builds continue.
+
+## Review corrections (2026-12-16) {#review-decisions}
+
+The owner accepted the [independent review](./phase-3-independent-review.md) and its findings, without granting final Phase 3 or native frontend acceptance. The core corrections:
+
+| Finding | Correction |
+|---|---|
+| CB-1 (mixed test never passed in CI) | Already fixed before the decision: extended run [49815167811](https://github.com/rowan-smith/Sorite/actions/runs/49815167811) on `a2573ab5` passed `acceptance_real` with `ACCEPTANCE_REAL_REQUIRED=1`. The final evidence is the run on the reconciled revision. |
+| CB-2 (no integrated revision) | The native frontend branch is merged into `claude/project-thread-yyz7ay`; full extended CI and the eight dev builds run on that revision ([CI evidence](#ci)). |
+| RC-1 (fixture identity) | Fixed in `31d31ce3`: repository-local synthetic identity, no runner configuration used, assertions and production identity handling unchanged. |
+| RC-2 (silent skips) | `tests_real` now has `TESTS_REAL_REQUIRED=1`, set in CI. The audit of every real-tool suite found more silent legs in `tests_real`: test debugging through lldb-dap and netcoredbg, debugpy and Gradle were skipped without a word, and the CI slice had no debug adapters installed. The adapters are now installed there and every leg is required. `coverage_real`, `dependencies_real`, `packages_real`, `profiling_real`, `project_templates` and `acceptance_real` already had required switches set in CI; the language suites (`*_real.rs`) fail when a tool is missing. `system_store` gained `SYSTEM_STORE_REQUIRED` for the Linux leg. Fixture tests that skip without an incidental tool (for example Python in `artifacts.rs`) are not real-tool acceptance suites. |
+| RC-3 (overstated claims) | Corrected: Java debugging (019 row, ledger, language matrix: real Java debugging deferred to P4-026), the five-repository comment, the inventory wording (declared, not measured: AD-4) and the secrets row. The native trace's accessibility-tree wording is corrected on the native branch. |
+| RC-4 (subsystem isolation) | `no_subsystem_imports_another` checks all 23 subsystems, ignoring only the composition root's `impl Ide` blocks. `every_subsystem_is_checked` fails when a new `impl Subsystem` is not listed. Stateless tool-run helpers moved to the neutral `tool_runs` module. Seven shared-vocabulary allowances are listed with reasons, and an unused allowance fails. Resolving them is the findings register SI-1 to SI-7 in P4-040. |
+| D2 (Java debugging) | Real Java debugging and stepped Java prediction are an approved deferral to P4-026, with the investigation options and unchanged security requirements recorded there. |
+
+### Linux Secret Service {#secret-service}
+
+The real-toolchains `core` slice starts its own D-Bus session with `dbus-run-session`, unlocks a gnome-keyring with a throwaway password and runs `system_store` with `SYSTEM_STORE_REQUIRED=1`. Nothing of the runner's own session is used. Locally (Linux x86_64 VM, gnome-keyring 46) the test kept, read and deleted a secret through the Secret Service; without a session bus it fails, as required.
 
 ## Owner decisions (2026-12-16) {#decision}
 
