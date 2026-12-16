@@ -10,7 +10,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 **Native state:** *working* means the native application reaches it from the model or the core; *partial* means it is reached but drawn by the egui application's own older view or only part of it is there; *missing* means the native application has no entry point yet. Every registered command is also reached from the command palette, which becomes Search Everywhere's actions (UI-005).
 
-Totals: 310 working, 0 partial, 0 missing.
+Totals: 310 working, 0 partial, 6 missing.
 
 ## Commands
 
@@ -316,6 +316,11 @@ Totals: 310 working, 0 partial, 0 missing.
 | Restore Packages | `packages.restore` | Dependencies tool window header (Restore); palette | palette, main menu | working | Right dock: Dependencies tool window header | Phase 3 029 / NF checkpoint C |
 | Search Packages… | `packages.search` | Dependencies tool window (search field) | palette, main menu | working | Right dock: Dependencies tool window (package dialogs) | Phase 3 029 / NF checkpoint C |
 | Update Package… | `packages.update` | Dependencies tool window (row Update) | palette, main menu | working | Right dock: Dependencies tool window (package dialogs) | Phase 3 029 / NF checkpoint C |
+| Version Control: Comment on Pull or Merge Request… | `vcs.commentOnChangeRequest` | palette, section button, patch line menu | palette, main menu | missing | Left bar: Version Control tool window, Pull/Merge Requests section | Phase 3 037 / NF-027 |
+| Version Control: Find Hosted Repositories | `vcs.findHostedRepositories` | palette, section button | palette, main menu | missing | Left bar: Version Control tool window, Pull/Merge Requests section | Phase 3 037 / NF-027 |
+| Version Control: Show Pull and Merge Requests | `vcs.showChangeRequests` | palette | palette, main menu | missing | Left bar: Version Control tool window, Pull/Merge Requests section | Phase 3 037 / NF-027 |
+| Version Control: Sign In to GitHub or GitLab… | `vcs.signInToHost` | palette, section button | palette, main menu | missing | Left bar: Version Control tool window, Pull/Merge Requests section | Phase 3 037 / NF-027 |
+| Version Control: Sign Out of GitHub or GitLab… | `vcs.signOutOfHost` | palette, section button | palette, main menu | missing | Left bar: Version Control tool window, Pull/Merge Requests section | Phase 3 037 / NF-027 |
 | Switch Branch… | `vcs.switchBranch` | palette, status bar | palette, main menu | working | Opens the toolbar branch selector | Phase 3 035 / NF-027 |
 | Add Folder to Workspace… | `workspace.addFolder` | palette | page command (palette) | working | Application menu; project selector | UI-005 |
 | Allow Sharing This Folder with AI | `workspace.allowSharing` | palette, application menu | palette, main menu | working | Status bar: trust and sharing item; project tool window: folder menu | UI-004 |
@@ -344,6 +349,7 @@ Totals: 310 working, 0 partial, 0 missing.
 | Resources | `resources` | View menu (hidden by default) | working | Right dock: Resources tool window | Phase 3 030 | resources_ui.rs on model::resource_monitor; samples only while shown |
 | HTTP Requests | `http` | Right dock tool window | working | Right dock: HTTP Requests tool window | Phase 3 034 / NF-027 | http_ui.rs on model::http_requests (requests, environment, preview, history, response) |
 | Documentation | `documentation` | Right dock tool window; pages in preview tabs | working | Right dock: Documentation tool window; page tabs | Phase 3 034 / NF-027 | documentation_ui.rs on model::documentation_view; pages shown by the isolated preview host |
+| Pull and Merge Requests | `changerequests` | Version Control tool window section | missing | Left bar: Version Control tool window, Pull/Merge Requests section | Phase 3 037 / NF-027 | Phase 3 037 core delivered; native section to follow |
 | Problems | `problems` | left bar, bottom group (bottom dock) | working | Bottom dock: Problems | NF-015 | model::problems, problems_ui.rs (NF-015) |
 | References | `locations` | bottom dock tab; off the bar by default | working | Bottom dock: usages | NF-019 | model::references, references_ui.rs (NF-019): grouped by file on the shared tree rows |
 | Tasks | `tasks` | left bar, bottom group (Run, bottom dock) | working | Bottom dock: Run | NF-016 / NF checkpoint C | Run window on model::tasks; problem and test lists are shared tree rows (result_list) |

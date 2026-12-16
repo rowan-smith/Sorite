@@ -87,3 +87,9 @@ Database provider contract and minimal list; virtual documents; bounded results.
 ## Amendment 2026-12-11: unified UI integration
 
 Requested by the owner on 2026-12-11. The rules for every package (unified-ui.md#rules) apply. Phase 5 is now the **polish phase** of the unified UI. The reference is /docs/docs/roadmap/unified-ui.md and the prototype, which replace the Architect values in this file (colours, sizes, rail contents, settings grouping); the frontend is the native workbench (ADR 0044), so WebView-specific wording here (React, CSS, Vitest, bundle size) reads as its native equivalent. Start from the inventory in unified-ui-validation.md: verify what earlier packages delivered, finish what is missing, polish, and never rebuild a complete area; if nothing remains, record the evidence and close. Delivered earlier, if database tooling was approved: the Database tool window, data-source editor, consoles and result grids (P4-028, P4-029). Remaining here: polish against U12. Still skipped with a recorded dependency if the capability was not approved.
+
+## Amendment (2026-12-16): language extensions and inspectors
+
+Source: [Language extensions and engineering inspectors](../../docs/docs/roadmap/language-extensions-inspectors.md).
+
+- A graphical execution plan diagram (the tree view is delivered through the artifact inspector) and result grids belong here, using shared components; plan nodes navigate to the originating SQL when P4-029 records it.

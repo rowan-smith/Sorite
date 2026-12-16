@@ -1,0 +1,87 @@
+[
+  {
+    "Plan": {
+      "Node Type": "Index Only Scan",
+      "Parallel Aware": false,
+      "Async Capable": false,
+      "Scan Direction": "Forward",
+      "Index Name": "customers_pkey",
+      "Relation Name": "customers",
+      "Alias": "c",
+      "Startup Cost": 0.29,
+      "Total Cost": 2067.44,
+      "Plan Rows": 49,
+      "Plan Width": 8,
+      "Actual Startup Time": 0.091,
+      "Actual Total Time": 1.462,
+      "Actual Rows": 49,
+      "Actual Loops": 1,
+      "Index Cond": "(id < 50)",
+      "Rows Removed by Index Recheck": 0,
+      "Heap Fetches": 49,
+      "Plans": [
+        {
+          "Node Type": "Aggregate",
+          "Strategy": "Plain",
+          "Partial Mode": "Simple",
+          "Parent Relationship": "SubPlan",
+          "Subplan Name": "SubPlan 1",
+          "Parallel Aware": false,
+          "Async Capable": false,
+          "Startup Cost": 42.00,
+          "Total Cost": 42.01,
+          "Plan Rows": 1,
+          "Plan Width": 4,
+          "Actual Startup Time": 0.029,
+          "Actual Total Time": 0.029,
+          "Actual Rows": 1,
+          "Actual Loops": 49,
+          "Plans": [
+            {
+              "Node Type": "Bitmap Heap Scan",
+              "Parent Relationship": "Outer",
+              "Parallel Aware": false,
+              "Async Capable": false,
+              "Relation Name": "orders",
+              "Alias": "o",
+              "Startup Cost": 4.37,
+              "Total Cost": 41.97,
+              "Plan Rows": 10,
+              "Plan Width": 4,
+              "Actual Startup Time": 0.006,
+              "Actual Total Time": 0.028,
+              "Actual Rows": 10,
+              "Actual Loops": 49,
+              "Recheck Cond": "(customer_id = c.id)",
+              "Rows Removed by Index Recheck": 0,
+              "Exact Heap Blocks": 535,
+              "Lossy Heap Blocks": 0,
+              "Plans": [
+                {
+                  "Node Type": "Bitmap Index Scan",
+                  "Parent Relationship": "Outer",
+                  "Parallel Aware": false,
+                  "Async Capable": false,
+                  "Index Name": "orders_customer",
+                  "Startup Cost": 0.00,
+                  "Total Cost": 4.37,
+                  "Plan Rows": 10,
+                  "Plan Width": 0,
+                  "Actual Startup Time": 0.001,
+                  "Actual Total Time": 0.001,
+                  "Actual Rows": 11,
+                  "Actual Loops": 49,
+                  "Index Cond": "(customer_id = c.id)"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "Planning Time": 0.429,
+    "Triggers": [
+    ],
+    "Execution Time": 1.523
+  }
+]

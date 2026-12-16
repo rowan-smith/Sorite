@@ -1,6 +1,6 @@
 # 0092: AI adapters on their own threads; core-run workflows and checked tool schemas
 
-- Status: Proposed (2026-12-15), Phase 3 036
+- Status: Accepted with amendments (2026-12-16), Phase 3 036
 - Date: 2026-12-15
 - Builds on [0056](./0056-ai-platform-and-interoperability.md) (AI platform, interoperability seam) and the Phase 3A checkpoint decision F-2 ([ledger](../roadmap/phase-3a-validation.md#owner-decisions-2026-12-11)); design: [AI platform](../architecture/platform/ai-platform.md), [AI](../architecture/ai.md)
 

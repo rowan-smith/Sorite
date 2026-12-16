@@ -85,3 +85,15 @@ Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundati
 ## Amendment 2026-12-11: appearance and icon packs
 
 Requested by the owner on 2026-12-11; ADR 0065 accepted with conditions the same day (/docs/docs/adr/0065-appearance-packs-and-semantic-icons.md). Specification /docs/docs/architecture/appearance-packs.md; order of work /docs/docs/roadmap/appearance-packs.md#4-order-of-work-in-the-queues. Framework modules publish `framework.*` keys for projects and code roles (`role.controller`, `role.service`, `role.model`, `role.entity`, `role.migration`, `role.route`, `role.view-template`) for files through the NF-R11 contract, from facts they already compute. Packs never detect frameworks.
+
+## Amendment (2026-12-16): language extensions and inspectors
+
+Source: [Language extensions and engineering inspectors](../../docs/docs/roadmap/language-extensions-inspectors.md) (readiness audit, owner request 2026-12-16).
+
+- The framework module contract decides whether .NET inspectors live in `sorite.csharp` or in framework modules (`sorite.efcore`, `sorite.dotnet-linq`).
+- **LINQ Inspector (static):** pipeline of operators with element types between them, query-expression and method-chain forms, `IEnumerable` versus `IQueryable`, deferred versus materialising operators, possible multiple enumeration, premature materialisation, client-evaluation boundaries, navigation between nodes and source. Compiler-backed only; anything textual is labelled approximate. Owner decision D-5 of the plan: a Sorite Roslyn analysis host versus facts through P4-002.
+- **LINQ provider and runtime** (expression trees, EF Core `ToQueryString` translation, executed SQL capture, round trips, N+1, plans, timings and allocations): needs P4-026 evaluation and P4-028/029; never an independent LINQ-to-SQL translator; static analysis, runtime expression trees, provider SQL and observed execution are shown as distinct sources; trust and execution permission apply.
+- **Dependency Injection Inspector:** registrations, dependency graph, lifetimes, missing registrations, cycles, lifetime incompatibilities (captive dependencies), registration-to-consumer navigation.
+- **ORM Inspector (EF Core):** entities, entity-to-table mappings, navigations, tracking behaviour, query composition, migrations; table facts from P4-029 only when connected.
+- **Serialization Inspector (.NET):** System.Text.Json and Newtonsoft attributes, naming policies, required and optional members, contract compatibility; previews that run application code need separate approval.
+- **API contract (.NET):** endpoint discovery for controllers and minimal APIs, request and response types, links to OpenAPI documents (standalone OpenAPI 3.0 validation already delivered by the plan).

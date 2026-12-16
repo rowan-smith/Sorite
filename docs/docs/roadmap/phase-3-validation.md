@@ -54,8 +54,8 @@ Baseline `77b2f9398066446c4978b8052d33bad625fdb9dc`. See [Phase 3 requirements](
 | 033 | Rust, C/C++, Python and JS/TS profiling | Pending |
 | 034 | HTTP development client and documentation viewer | Pending |
 | 035 | Welcome, recent projects, context menus and desktop maturity | Pending |
-| 036 | AI context, tools and workflow expansion | Pending |
-| 037 | Hosted Git integration and outstanding advanced features | Pending |
+| 036 | AI context, tools and workflow expansion | Accepted 2026-12-16 |
+| 037 | Hosted Git integration and outstanding advanced features | Core done; checkpoint, P2 deferrals await the owner ([037](#037)) |
 | 038 | Distribution, branded splash and first launch | Pending |
 | 039 | Independent final acceptance and advisory performance assessment | Pending |
 
@@ -2815,7 +2815,7 @@ Extended runs on this branch from 032 on. Earlier runs on `c53f180`, `706647b` a
 
 ## 036: AI expansion and credentials {#036}
 
-In progress.
+**Result:** done; accepted by the owner on 2026-12-16 with ADRs 0091 and 0092 (accepted with amendments). See the [owner decision](#036-decision) for what stays open.
 
 ### Credential store {#036-credentials}
 
@@ -2939,10 +2939,16 @@ Every requirement of the 036 specification ([roadmap](./phase-3.md#036--ai-conte
 
 ### ADR and CI {#036-ci}
 
-- [ADR 0092](../adr/0092-ai-adapter-isolation-and-workflows.md) (proposed): adapter isolation, checked tool schemas, core-run workflows, bounded diffs in the changes context. Next free ADR: 0093.
+- [ADR 0092](../adr/0092-ai-adapter-isolation-and-workflows.md) (proposed): adapter isolation, checked tool schemas, core-run workflows, bounded diffs in the changes context. Next free ADR: 0093 (now used by the host proposal; 0094 by hosted Git; next free 0095).
 - Extended CI [49610647204](https://github.com/rowan-smith/Sorite/actions/runs/49610647204) on `2de9f747`: every job green on Linux, macOS and Windows, including WebView candidates and all 11 real-toolchain slices, except Rust (windows-latest): `project_templates::cargo_new_runs_only_with_consent_to_the_command_shown` compared a `\\?\` path (fixed in `ab66dbb6`). The profiling slice reported, as designed: "perf: environment unavailable: the kernel refused the provider's recording (`perf record --event cpu-clock --freq 499 --call-graph dwarf,16384 --max-size 256M`); a minimal software event works". A capable Linux runner for the real perf tests is still open before final acceptance.
 - Extended CI [49617882348](https://github.com/rowan-smith/Sorite/actions/runs/49617882348) on `ab66dbb6` stopped at `cargo fmt --check` (fixed in `8e91fe81`). [49626568124](https://github.com/rowan-smith/Sorite/actions/runs/49626568124) on `7a6f173a` found a new `PATH` lookup in `reveal_in_os` (the `path_lookups` lint; fixed in `7e0ae705` by looking only in system folders) and one `cpp_real` timeout waiting for Meson project discovery (passes locally 9 of 9 runs, including 8 runs under 4-way parallel load; it passed on the next run).
 - Extended CI [49634224948](https://github.com/rowan-smith/Sorite/actions/runs/49634224948) on `7e0ae705`: Rust on Linux, macOS and Windows, the WebView candidates on all three, and the real-toolchain slices core, cpp, debug-acceptance, fuzz, java, javascript, profiling (perf reported as environment unavailable, as above) and python all passed. Three slices failed for outside reasons: tests-coverage and dependencies-packages (Maven Central answered `429` for every retry, so the Maven/Gradle tests could not resolve dependencies), and webview-acceptance (`apt-get update` failed because `packages.microsoft.com` answered `403 ... no longer signed`, so the WebKitGTK headers were never installed). Only the failed jobs were re-run: attempt 2 passed all three, so the run is green.
+
+### CI after the 036 review {#036-review-ci}
+
+- Extended [49658124770](https://github.com/rowan-smith/Sorite/actions/runs/49658124770) on `1e168342`: Rust on Linux and Windows, the three WebView candidates, the documentation build, the unsafe boundary check and ten real-toolchain slices passed. Two jobs did not: tests-coverage (Maven Central `429` for the JaCoCo plugin; outside) and Rust on macOS (cancelled with no steps, a runner loss; outside). Superseded by the run below.
+- Extended [49663231857](https://github.com/rowan-smith/Sorite/actions/runs/49663231857) on `e5cc815f`: one real failure on all three platforms, `search_scope::consumers_share_the_ignore_service_with_their_own_policies`, which still expected a file ignored by version control to be shared with AI. The 036 rule ([#036-more](#036-more)) refuses it unless `[ai] include_ignored` names it, so the test now expects the refusal (`473c2c44`). Everything else passed, including all 11 real-toolchain slices.
+- Extended [49671778867](https://github.com/rowan-smith/Sorite/actions/runs/49671778867) on `473c2c44`: **green** (`CI result` passed). Rust on Linux, macOS and Windows, the WebView candidates on all three, documentation, licences, the unsafe boundary check, both .NET legs and all 11 real-toolchain slices passed on the first attempt (profiling reported Linux perf as environment unavailable, as designed). The macOS WebView job needed two re-runs of that job alone: first it never got a runner (cancelled with no steps, outside), then `ipc_fuzz::every_command_answers_malformed_and_hostile_payloads` timed out once waiting 20 s for one request. The same code passed that test on macOS in 49663231857 and on Linux and Windows in this run, and it passed on the second re-run. Recorded as a flaky timeout to watch, not a pass of the first attempt.
 
 ### Core APIs for the native frontend (NF-R26) {#036-nf-r26}
 
@@ -2950,3 +2956,104 @@ Every requirement of the 036 specification ([roadmap](./phase-3.md#036--ai-conte
 - `Ide::reveal_in_os(path)`: shows an item in the system file manager. On macOS it runs `/usr/bin/open -R`. On Windows it runs `%SystemRoot%\explorer.exe /select,` with no console window. On Linux it calls the `org.freedesktop.FileManager1.ShowItems` bus method through `dbus-send` (looked up only in `/usr/bin`, `/bin` and `/usr/local/bin`, never through `PATH`), so the file manager starts by bus activation and not as Sorite's child; without `dbus-send` it falls back to `xdg-open` on the folder. The opener runs supervised, with no shell and a 10 s deadline; at most 4 run at once. The desktop session variables it needs are passed explicitly, and nothing in the item is opened or run.
 - `Ide::open_terminal_at(folder, rows, cols)`: a terminal whose working folder is a folder inside an open root. It needs that root's execution trust (a shell can reach the whole root), and the terminal belongs to the root. A folder outside every root is refused.
 - Tests: `settings_transfer::settings_import_from_a_file_is_bounded`, `recent_projects::reveal_refuses_a_missing_path` (the opener itself needs a desktop session; it is not run in CI), and `multi_root` (a subfolder terminal under a restricted nested folder is refused; one in a granted root belongs to that root; a folder outside every root is refused).
+
+### E-06 corrections before final approval {#e06-corrections}
+
+Asked for in the owner's 036 decision; E-06 stays approved in principle and is in no product build. Details: [E-06 review package, Corrections](../development/e06-review-package.md#corrections-2026-12-16) and the [register](../development/unsafe-exceptions.md#e-06-read-only-process-accounting-ide-sys).
+
+- **Package and code reconciled.** Removed claims the code never met (a null-buffer probe, a changed-parent check, a reported size for every call, an exit-code buffer on Windows, every CI tier); the zombie behaviour is now stated from the xnu source (`PROC_PIDTBSDINFO` with `arg` 0 never looks up zombies).
+- **macOS child listing.** Split into `list_children` (the call inside `with_errno`) and `child_count` (the decision). New unit test `a_failed_child_listing_is_an_error_and_an_empty_one_is_empty`: a real kernel refusal (`ENOMEM` for a buffer smaller than one pid) is `Failed(ENOMEM)`, a fresh childless child is `Ok(0)`, both after a stale `errno` was left. New test `an_ended_child_not_yet_reaped_reads_as_ended` (zombie).
+- **Windows handles.** New `handle_count_is_stable_in_an_isolated_process`: a process of its own, 16,000 calls over four paths including real `OpenProcess` failures; counts printed. The first CI figures are recorded below once run.
+- **Integration requirements kept mandatory:** identity checks after opening (Windows job membership, macOS start time).
+- No operation added; `unsafe_check.py` passes; `ide-sys` clippy is clean for macOS, Windows and Linux targets (cross-checked locally); the macOS and Windows tests run in extended CI.
+
+**Extended CI [49689703705](https://github.com/rowan-smith/Sorite/actions/runs/49689703705) on `9337cfc4`:** every test job passed on Linux, macOS and Windows. macOS: `a_failed_child_listing_is_an_error_and_an_empty_one_is_empty` and `an_ended_child_not_yet_reaped_reads_as_ended` passed; reads median 3.2 µs (p95 4.1 µs); controlled CPU 768.1 of 800 ms. Windows: `handle_count_is_stable_in_an_isolated_process` passed (its bounds: at most 16 handles above the baseline after each 4,000-call round, at most 4 growth from the first to the last round); open-and-read median 2.6 µs; controlled CPU 640.6 of 800 ms. The handle figures themselves were not printed: the advisory step kept only lines starting with `{`, and with tests running in parallel the figure followed another test's name on the same line. The step now matches the figure anywhere on the line (this change); the figures are recorded from the next extended run. One failure, infrastructure: Real toolchains (java), Maven Central answered 429 to the Gradle test's JUnit download.
+
+### Owner decision (2026-12-16) {#036-decision}
+
+Final approval of the completed 036 package. [ADR 0091](../adr/0091-credential-store.md) and [ADR 0092](../adr/0092-ai-adapter-isolation-and-workflows.md) are accepted, including their amendments. The remaining semantic context, configurable budgets, reviewed cross-language edits and the specification reconciliation are accepted. The task file `next-impl/phase-3/036-ai-expansion.md` is deleted with this record. Continue to 037.
+
+Outstanding requirements carried forward (none of them is removed):
+
+- **Linux perf on a capable runner** stays mandatory before final Phase 3 acceptance (039). Hosted runners refuse the provider's recording, which the capability-aware slices report as environment unavailable ([035 amendments](#035-amendments)).
+- **Workspace-wide symbol resolution** (AI answer symbol links that resolve beyond open documents and the current index) moves to [P4-011](https://github.com/rowan-smith/Sorite/blob/claude/project-thread-yyz7ay/next-impl/phase-4/011-solution-wide-navigation.md) and [P4-033](https://github.com/rowan-smith/Sorite/blob/claude/project-thread-yyz7ay/next-impl/phase-4/033-repository-aware-ai-context.md); **advanced semantic cross-language refactoring** moves to [P4-014](https://github.com/rowan-smith/Sorite/blob/claude/project-thread-yyz7ay/next-impl/phase-4/014-refactoring-operations.md) and [P4-015](https://github.com/rowan-smith/Sorite/blob/claude/project-thread-yyz7ay/next-impl/phase-4/015-cross-language-relationships.md). Each package carries an amendment of 2026-12-16. 036 keeps only basic cross-language edits through multi-file reviewed proposals.
+- **Out-of-process AI adapter host:** a separate architecture proposal, [ADR 0093](../adr/0093-out-of-process-ai-adapter-host.md) (proposed). Nothing is implemented and no external agent protocol is selected without approval; production adapters stay unavailable until then (ADR 0092 amendment 1).
+- **macOS IPC fuzz timeout:** `ipc_fuzz::every_command_answers_malformed_and_hostile_payloads` timed out once (20 s for one request) on macOS in extended run 49671778867 and passed on the re-run ([#036-review-ci](#036-review-ci)). The re-run is not proof that it cannot recur. Recorded for investigation as backlog item P2-8 (owner: this queue; destination P4H-014 if it is not resolved in Phase 3).
+- **E-06** stays approved in principle. Before its final approval: correct discrepancies between the [review package](../development/e06-review-package.md) and the implementation, strengthen the macOS child-enumeration error tests (failure versus a genuine empty list), strengthen the Windows handle-leak evidence, and keep process identity and job-membership checks as mandatory integration requirements. The independent soundness review is separate, and there is no product integration before explicit approval.
+
+### Native integration evidence {#036-native}
+
+Built by the native frontend thread on `claude/project-thread-i1tcbp` from the core APIs above (the core APIs alone do not make a native requirement complete):
+
+| Requirement | Native commit |
+|---|---|
+| Credential store named in the run configuration editor | `a11ce5fe` |
+| A locked or unanswering secret store (`CredentialBackend::Inaccessible`) shown as such | `8d324e59` |
+| AI workflows open the native change preview | `3fd200fa` |
+| AI budgets on the AI Assistance settings page, from the settings catalogue, with session spend | `7cb3ff3b` |
+| AI answer links from `Ide::ai_answer_links`; `ai.explainDependencies` and `ai.explainArtifact` listed | `011c12bc` |
+| Context menus and status items from the core command registry (AI status item included) | `e6706d00` |
+
+The native branch merged this branch up to `473c2c44` (`2dc36130`). Its extended run [49674944051](https://github.com/rowan-smith/Sorite/actions/runs/49674944051) on `2dc36130` passed every test job on Linux, macOS and Windows, all 11 real-toolchain legs and the development builds of both frontends.
+
+## 037: Hosted Git integration and outstanding P2 requirements {#037}
+
+**Result:** core done; checkpoint (stop for owner review, no 038). GitHub pull requests and GitLab merge requests are read and commented on through a hosting layer above the Git provider; the P2 audit is below with one P2 item implemented and the rest proposed for deferral. The task file stays until the owner decides the deferrals. Design: [Hosted Git services](../architecture/hosted-git.md); decision: [ADR 0094](../adr/0094-hosted-git-services.md) (proposed).
+
+**Commits:** `3d37f49d` (contract crate `ide-hosting`, GitHub and GitLab providers with hand-written fixtures), `48481a06` (core `hosting` subsystem, settings, commands, view, invalidation), `062c3a22` (V8 heap profiles, comment notifications), then this close-out.
+
+### What was built {#037-built}
+
+| Requirement | Where | Tests |
+|---|---|---|
+| Separate layer above the Git provider; registered providers | `ide-hosting` contract `sorite.vcs.hosting` 1.0 and registry; GitHub and GitLab in `extensions/version-control/{github,gitlab}`; remotes through the Git provider's `git.remote-urls` choices | `ide-hosting` unit tests (8: remotes, patches, paging, registry); core `a_second_provider_registers_through_the_contract` (synthetic provider; newer contract and duplicates refused) |
+| Pull and merge request browsing; changed files and reviewable diffs | `Query::ChangeRequests`, `ChangeRequest`, `Files` (patches parsed into hunks with line numbers, cut at 20,000 lines); `hosting_compare_locally` opens the existing diff when both revisions are local | `github` (5) and `gitlab` (4) fixture tests; core `files_comments_and_checks_are_read_and_bounded`, `a_changed_file_is_compared_locally_without_fetching` |
+| Review comments and status checks where supported | GitHub issue and review comments, check runs; GitLab notes (system notes skipped) and commit statuses; GitLab has no separate review-comment list (refused as unsupported) | as above |
+| Explicitly authorised operations only; no implicit remote change | Comments only: prepared preview (method, URL, body), exact match, single use, signed in; no push, merge, close, approve or delete exists | core `a_comment_is_sent_only_as_described_and_confirmed_once`, `remotes_are_matched_locally_and_nothing_is_sent_until_asked`, `turned_off_nothing_is_detected_or_read` |
+| Shared credential storage and outbound policy | Tokens in the credential store as `hosting/<host>`; every request through `ide-process` outbound (`Purpose::Hosting`); no redirects; 4 MiB answers; providers cannot set credential headers; instances `https` (loopback `http`) on one origin; errors redacted | core `reads_are_anonymous_until_signed_in_and_the_token_is_never_shown`, `only_known_instances_are_contacted_and_tokens_need_one` |
+| Registered commands, views, invalidations, settings | View `changerequests`; commands `vcs.findHostedRepositories`, `vcs.showChangeRequests`, `vcs.signInToHost`, `vcs.signOutOfHost`, `vcs.commentOnChangeRequest`; `Invalidation::Hosting` (1.18); `hosting.enabled`, `hosting.instance`; outcomes through the notification service | `commands`, `presentation`, `access`, `subsystems`, `settings_catalogue` fixtures regenerated |
+| Local API fixtures, no personal credentials | Hand-written JSON fixtures in each provider crate; core tests run a loopback server; the token is a made-up string; tests use the in-memory credential store | all of the above |
+| Native integration in the version-control tool window | Core API ready; the native view is built by the native frontend thread (told with this change) | pending on the native branch |
+
+**Bounds:** 100 items per page, 20 pages, 64 KiB per comment, 4 reads in flight, 32 reads and 16 outcomes kept, 8 previews, 16 configured instances, 64 repositories.
+
+**Limitations:** sign-in by pasted token only (ADR 0094 D1); GitLab "closed" excludes merged (D3); GitHub legacy commit statuses not read (D4); results last for the session; the native view is not built yet.
+
+### P2 coverage matrix {#037-p2}
+
+Every P2 requirement of the Phase 3 specification, and where it stands:
+
+| Package | P2 requirement | State | Evidence or proposal |
+|---|---|---|---|
+| 019 | Native registers, bounded read-only memory, disassembly and mixed view | Done | [019](#019--advanced-shared-debugger), `registers_memory_and_disassembly_are_read_only_bounded_and_of_one_stop` |
+| 019 | Hot reload and hot swap | Deferred, **owner approved 2026-12-11** | P4-026 ([019 decisions](#019--advanced-shared-debugger)) |
+| 019 | Runtime exceptions and async stacks where supported | Done | exception breakpoints and async frames in 019 |
+| 027 | Opt-in continuous testing (file events, debounce, selection, bounded scheduling, cancel; off by default) | Done (experimental) | [027](#027--coverage-and-opt-in-continuous-testing), `continuous_tests` |
+| 031 | Runtime, heap and allocation profiles | **Partly done (037):** V8 sampling heap profiles (Node `--heap-prof`, DevTools allocation sampling) import into the Profiler with byte weights and are never compared with CPU profiles | `ide-profiling` `a_heap_profile_has_byte_weights_and_is_not_compared_with_cpu`, `malformed_and_empty_heap_profiles_are_refused` |
+| 031 | GC, thread contention, counters | Proposed deferral | see below |
+| 032 | .NET and JVM allocation, heap, GC, thread, counters | Proposed deferral | see below |
+| 033 | Allocations, heap retention, native memory, threads | Partly done: Node heap profiles (above); threads as separate roots in speedscope captures ([033](#033--rust-cc-python-and-jsts-profiling)) | rest proposed for deferral |
+| 035 | Optional minimap and customisable toolbar | Proposed deferral | see below |
+| 037 | Hosted Git (this package) | Done in the core | [above](#037-built) |
+| 038 | Distribution P2 options | In 038 | not started (stop at 037) |
+
+### Proposed deferrals (owner decision needed) {#037-deferrals}
+
+In priority order. None is removed; each has a destination package that already names it or is amended to.
+
+| # | Item | Why not now | Depends on | Destination |
+|---|---|---|---|---|
+| 1 | Starting a profile that records allocations (Node `--heap-prof`, Python `memray`) from a run configuration | Needs a profile kind in run configurations and the profiling contract (a new contract minor) and its native editor | Run configuration editor (NF), profiling contract | P4-025 |
+| 2 | JVM allocation and GC from Flight Recorder (`jdk.ObjectAllocationSample`, GC pauses) | The capture already records them, but reading them needs the same profile-kind choice and a GC timeline view | item 1 | P4-025 |
+| 3 | .NET allocations, GC and counters (`dotnet-trace` GC providers, `dotnet-counters`, `dotnet-gcdump`) | New tools to supervise and new views | item 1; a counters view | P4-025 |
+| 4 | Heap retention and snapshots (V8 heap snapshots, Java `hprof`, `.gcdump`) | Needs a retained-object graph viewer, large bounded parsers | P4-025 Memory Inspector | P4-025 |
+| 5 | Native memory diagnostics (`heaptrack`, Valgrind `massif`) | Linux-only tools, separate formats | item 1 | P4-025 |
+| 6 | Thread and contention views (JFR monitor events, per-thread samples) | Needs a timeline view in the native Profiler | P4-025 | P4-025 |
+| 7 | Minimap (optional) | Native editor rendering and decoration budget; no hidden work allowed | ADR 0073 decorations, native editor | P4-023 |
+| 8 | Customisable toolbar (optional) | Needs a toolbar contribution and layout persistence model | Unified UI toolbar | P4-023 |
+| — | Hot reload and hot swap | Already approved (2026-12-11) | — | P4-026 |
+| — | Hosted Git: OAuth sign-in, review submission, resolving threads | Owner decisions D1 and D2 of ADR 0094 | ADR 0094 | P4-032 (code evolution and history) or a new package |
+
+### CI {#037-ci}
+
+Local (Linux): `ide-hosting`, `ide-hosting-github`, `ide-hosting-gitlab`, `ide-profiling`, `ide-contracts`, `ide-process`, `ide-schemas` tests passed; `ide-core` tests `hosting` (8), `commands`, `presentation`, `access`, `subsystems`, `contracts`, `settings_catalogue`, `foundations`, `session`, `vcs_ops`, `settings_transfer` and the library tests passed; `ide-extensions` `source_layout` passed; workspace clippy with `-D warnings` clean; `cargo fmt` clean; `tools/ci` tests and the unsafe boundary check passed. Extended CI is recorded below once run.

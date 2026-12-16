@@ -1,0 +1,20 @@
+[package]
+name = "ide-lang-sql"
+description = "SQL: offline inspection of saved execution plans (PostgreSQL JSON, SQL Server showplan XML). No database is contacted."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+ide-artifacts.workspace = true
+serde_json.workspace = true
+roxmltree.workspace = true
+
+[dev-dependencies]
+ide-contracts.workspace = true
+
+[lints]
+workspace = true

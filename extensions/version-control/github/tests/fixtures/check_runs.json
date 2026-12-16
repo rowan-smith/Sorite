@@ -1,0 +1,9 @@
+{
+  "total_count": 4,
+  "check_runs": [
+    { "name": "build", "status": "completed", "conclusion": "success", "html_url": "https://github.com/octo-org/hello/actions/runs/1", "output": { "title": "Build passed" } },
+    { "name": "test (windows)", "status": "completed", "conclusion": "failure", "html_url": "https://github.com/octo-org/hello/actions/runs/2", "output": { "title": "3 tests failed" } },
+    { "name": "lint", "status": "in_progress", "conclusion": null },
+    { "name": "deploy preview", "status": "completed", "conclusion": "action_required" }
+  ]
+}

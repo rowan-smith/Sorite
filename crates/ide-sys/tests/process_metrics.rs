@@ -244,6 +244,32 @@ mod macos {
         assert_eq!(process_metrics::read(u32::MAX), Err(Unavailable::Exited));
     }
 
+    /// A child that has ended but is not reaped yet (a zombie) keeps its
+    /// pid, so this cannot be a reused pid: it must read as ended, and
+    /// listing its children must fail, never answer an empty list.
+    #[test]
+    fn an_ended_child_not_yet_reaped_reads_as_ended() {
+        let mut child = Command::new("true")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let read = loop {
+            let read = process_metrics::read(pid);
+            if read.is_err() || Instant::now() > deadline {
+                break read;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(read, Err(Unavailable::Exited));
+        assert_eq!(process_metrics::children(pid, 8), Err(Unavailable::Exited));
+        // Still not reaped: the answers did not come from a free pid.
+        assert!(child.try_wait().unwrap().is_some());
+    }
+
     #[test]
     fn the_child_list_is_bounded() {
         let children: Vec<Child> = (0..3).map(|_| sleeper()).collect();
@@ -387,6 +413,106 @@ mod windows {
                 "{e}"
             ),
         }
+    }
+
+    /// Handle-count stability measured in a process of its own, so no
+    /// other test's threads, pipes or children open handles meanwhile.
+    /// The child (this test binary, running only
+    /// `handle_stability_helper`) warms up, takes a baseline, then runs
+    /// four rounds over every path, each of 4,000 calls:
+    ///
+    /// - open and read a running process;
+    /// - open a pid that names no process (`OpenProcess` itself fails
+    ///   with `ERROR_INVALID_PARAMETER`; the pid is a multiple of 4 far
+    ///   above any real pid);
+    /// - open and read a process that has ended while its handle is held
+    ///   (read refused after the handle is open);
+    /// - open the System process (refused, or read, by the system).
+    ///
+    /// One leaked handle per call would add at least 1,000 handles per
+    /// round. The count may move by a few handles the runtime opens
+    /// lazily (thread pool, console, the `powershell` pipes used to read
+    /// the count), so the check is: no round ends more than 16 above the
+    /// baseline, and the last round is at most 4 above the first (no
+    /// growth across 12,000 further calls).
+    #[test]
+    fn handle_count_is_stable_in_an_isolated_process() {
+        let out = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "windows::handle_stability_helper",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env("E06_HANDLES", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        for line in stdout.lines().filter(|l| l.starts_with('{')) {
+            println!("{line}");
+        }
+        assert!(
+            out.status.success() && stdout.contains("handles stable"),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    #[test]
+    #[ignore = "a helper the isolated handle test starts"]
+    fn handle_stability_helper() {
+        if std::env::var_os("E06_HANDLES").is_none() {
+            return;
+        }
+        const ABSENT: u32 = 0xFFFF_FFF0;
+        let running = sleeper();
+        // Ended, but its handle is held by `ended`, so its pid stays.
+        let mut ended = Command::new("cmd")
+            .args(["/C", "exit 0"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        ended.wait().unwrap();
+        let round = |n: usize| {
+            let mut refused = 0;
+            for _ in 0..n {
+                Process::open(running.id()).unwrap().read().unwrap();
+                match Process::open(ABSENT) {
+                    Err(Unavailable::Exited) => refused += 1,
+                    other => panic!("pid {ABSENT} opened: {other:?}"),
+                }
+                let process = Process::open(ended.id()).unwrap();
+                assert_eq!(process.read(), Err(Unavailable::Exited));
+                drop(process);
+                let _ = Process::open(4).and_then(|p| p.read());
+            }
+            refused
+        };
+        round(200); // warm-up: lazily opened runtime handles settle
+        let baseline = handle_count();
+        let mut counts = Vec::new();
+        for _ in 0..4 {
+            assert_eq!(round(1000), 1000, "every absent pid refused by OpenProcess");
+            counts.push(handle_count());
+        }
+        println!(
+            "{{\"metric\":\"e06_windows_handles\",\"baseline\":{baseline},\"after_rounds\":{counts:?},\"calls_per_round\":4000}}"
+        );
+        assert!(
+            counts.iter().all(|c| *c <= baseline + 16),
+            "{baseline} -> {counts:?}"
+        );
+        assert!(
+            counts[3] <= counts[0] + 4,
+            "growth: {baseline} -> {counts:?}"
+        );
+        drop(ended);
+        end(running);
+        println!("handles stable");
     }
 
     #[test]

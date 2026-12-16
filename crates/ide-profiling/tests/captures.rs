@@ -436,3 +436,58 @@ fn perf_script_samples_read_with_sources_inlining_and_rust_names() {
     assert_eq!(p.frame(libc[0]).file.as_deref(), Some("libc-start.c"));
     assert!((0..p.frames.len() as u32).any(|i| !p.frame(i).known));
 }
+
+/// A V8 sampling heap profile as Node `--heap-prof` writes it: `main`
+/// allocates 64 bytes itself and calls `grow` (4096 bytes, and `leaf`
+/// with 1024); an unnamed frame holds 32 bytes.
+const HEAP: &str = r#"{"head": {"callFrame": {"functionName": "(root)", "scriptId": "0", "url": "", "lineNumber": -1, "columnNumber": -1}, "selfSize": 0, "id": 1, "children": [
+  {"callFrame": {"functionName": "main", "scriptId": "1", "url": "file:///w/app.js", "lineNumber": 0, "columnNumber": 0}, "selfSize": 64, "id": 2, "children": [
+    {"callFrame": {"functionName": "grow", "scriptId": "1", "url": "file:///w/app.js", "lineNumber": 4, "columnNumber": 2}, "selfSize": 4096, "id": 3, "children": [
+      {"callFrame": {"functionName": "leaf", "scriptId": "1", "url": "file:///w/app.js", "lineNumber": 8, "columnNumber": 2}, "selfSize": 1024, "id": 4, "children": []}
+    ]}
+  ]},
+  {"callFrame": {"functionName": "", "scriptId": "0", "url": "", "lineNumber": -1, "columnNumber": -1}, "selfSize": 32, "id": 5, "children": []},
+  {"callFrame": {"functionName": "(V8 API)", "scriptId": "0", "url": "", "lineNumber": -1, "columnNumber": -1}, "selfSize": 0, "id": 6, "children": []}
+]}, "samples": [{"size": 64, "nodeId": 2, "ordinal": 1}]}"#;
+
+#[test]
+fn a_heap_profile_has_byte_weights_and_is_not_compared_with_cpu() {
+    let p = read(HEAP.as_bytes(), "Heap.heapprofile").unwrap();
+    assert_eq!((p.format, p.unit), (Format::V8HeapProfile, Unit::Bytes));
+    assert_eq!(p.total(), 64 + 4096 + 1024 + 32);
+    assert_eq!(hot(&p, "grow"), (4096, 4096 + 1024));
+    assert_eq!(hot(&p, "main"), (64, 64 + 4096 + 1024));
+    assert_eq!(hot(&p, UNKNOWN).0, 32);
+    let leaf = p.frames.iter().find(|f| f.name == "leaf").unwrap();
+    assert_eq!(leaf.line, Some(9), "one-based");
+    assert!(!p.frames.iter().any(|f| f.name == "(root)"));
+    // Told apart by content, whatever the file is called.
+    assert_eq!(
+        read(HEAP.as_bytes(), "capture.json").unwrap().format,
+        Format::V8HeapProfile
+    );
+    // Bytes are never compared with time.
+    let cpu = read(CHROME.as_bytes(), "CPU.cpuprofile").unwrap();
+    let why = compare(&p, &cpu).unwrap_err().to_string();
+    assert!(why.contains("bytes"), "{why}");
+    // Comparing two heap profiles works.
+    assert!(compare(&p, &p).is_ok());
+}
+
+#[test]
+fn malformed_and_empty_heap_profiles_are_refused() {
+    let empty = r#"{"head": {"callFrame": {"functionName": "(root)", "url": "", "lineNumber": -1}, "selfSize": 0, "children": []}, "samples": []}"#;
+    let e = read(empty.as_bytes(), "x.heapprofile").unwrap_err().0;
+    assert!(e.contains("no sampled allocations"), "{e}");
+    let e = read(br#"{"head": {"selfSize": 3}}"#, "x.heapprofile")
+        .unwrap_err()
+        .0;
+    assert!(e.contains("not a V8 sampling heap profile"), "{e}");
+    // Nesting deeper than the JSON reader allows is refused, not recursed.
+    let deep = format!(
+        "{{\"head\": {}{}}}",
+        "{\"callFrame\": {\"functionName\": \"f\"}, \"selfSize\": 1, \"children\": [".repeat(300),
+        "]}".repeat(300)
+    );
+    assert!(read(deep.as_bytes(), "x.heapprofile").is_err());
+}

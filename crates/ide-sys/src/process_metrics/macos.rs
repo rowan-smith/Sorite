@@ -24,8 +24,14 @@
 //!   sets this thread's `errno` to 0 just before the call and reads it
 //!   just after, with nothing in between: 0 pids with `errno` still 0 is
 //!   an empty list; 0 pids with `errno` set is a failure. A full buffer
-//!   is reported as possibly cut. The parent must be the same process
-//!   before and after, or the answer is not trusted.
+//!   is reported as possibly cut. A parent that does not exist also gives
+//!   0 with `errno` 0 (the kernel filters its process list by parent), so
+//!   the parent must exist and be the same process before and after, or
+//!   the answer is not trusted.
+//! - **Ended processes.** `PROC_PIDTBSDINFO` is asked with `arg` 0, so the
+//!   kernel does not look up zombies (xnu `proc_pidinfo` looks for them
+//!   only when `arg` is set): a process that has ended but is not yet
+//!   reaped answers `ESRCH` and reads as [`Unavailable::Exited`].
 //! - **errno.** `__error` returns the address of the calling thread's
 //!   `errno`; it is used only inside [`with_errno`], never stored or
 //!   passed on, so it cannot reach another thread.
@@ -232,6 +238,43 @@ fn with_errno<R>(call: impl FnOnce() -> R) -> (R, c_int) {
     (result, left)
 }
 
+/// `proc_listchildpids(p)` into the first `bytes` bytes of `buffer`, told
+/// apart from a failure: the number of pids written, or the error.
+///
+/// libproc returns 0 both for "no children" and for a failed call (it
+/// turns the kernel's `-1` into 0 and leaves the reason in `errno`), so
+/// this thread's `errno` is cleared just before the call and read just
+/// after it: 0 pids with `errno` still 0 is a genuine empty list, 0 pids
+/// with `errno` set is a failure. A parent that does not exist also gives
+/// 0 with `errno` 0 (the kernel only filters its process list by parent),
+/// which is why [`children`] checks the parent before and after.
+///
+/// `bytes` may be less than the buffer (tests use that to make the kernel
+/// refuse a buffer too small for one pid), never more.
+fn list_children(p: c_int, buffer: &mut [c_int], bytes: usize) -> Result<usize, Unavailable> {
+    let bytes = bytes.min(size_of_val(buffer));
+    let size = c_int::try_from(bytes).map_err(|_| Unavailable::Failed(0))?;
+    let ptr = buffer.as_mut_ptr().cast::<c_void>();
+    // SAFETY: `buffer` is borrowed mutably for the call and at least
+    // `size` bytes long; the kernel writes at most `size` bytes of pids.
+    let (count, errno) = with_errno(|| unsafe { libc::proc_listchildpids(p, ptr, size) });
+    child_count(count, errno)
+}
+
+/// The answer of `proc_listchildpids` with the `errno` it left.
+fn child_count(count: c_int, errno: c_int) -> Result<usize, Unavailable> {
+    if count < 0 || (count == 0 && errno != 0) {
+        return Err(match errno {
+            libc::ESRCH => Unavailable::Exited,
+            libc::EPERM | libc::EACCES => Unavailable::AccessDenied,
+            code => Unavailable::Failed(code),
+        });
+    }
+    // `count` is a number of pids (libproc divides the kernel's byte count
+    // by the size of a pid).
+    Ok(usize::try_from(count).unwrap_or(0))
+}
+
 pub(super) fn children(pid: u32, limit: usize) -> Result<(Vec<u32>, bool), Unavailable> {
     let p = pid_arg(pid)?;
     // The parent must exist before and be the same process after, or an
@@ -240,24 +283,12 @@ pub(super) fn children(pid: u32, limit: usize) -> Result<(Vec<u32>, bool), Unava
     // One slot more than asked for tells whether more exist.
     let slots = limit.saturating_add(1).min(64 * 1024);
     let mut buffer: Vec<c_int> = vec![0; slots];
-    let bytes = c_int::try_from(slots * size_of::<c_int>()).map_err(|_| Unavailable::Failed(0))?;
-    let ptr = buffer.as_mut_ptr().cast::<c_void>();
-    // SAFETY: `buffer` is owned here and `bytes` long; the kernel writes at
-    // most that many bytes of pids into it.
-    let (count, errno) = with_errno(|| unsafe { libc::proc_listchildpids(p, ptr, bytes) });
-    if count < 0 || (count == 0 && errno != 0) {
-        return Err(match errno {
-            libc::ESRCH => Unavailable::Exited,
-            libc::EPERM | libc::EACCES => Unavailable::AccessDenied,
-            code => Unavailable::Failed(code),
-        });
-    }
+    let bytes = slots * size_of::<c_int>();
+    let count = list_children(p, &mut buffer, bytes)?;
     if start_of(&bsd_info(p)?) != parent {
         return Err(Unavailable::Exited);
     }
-    // `count` is a number of pids (libproc divides the kernel's byte count
-    // by the size of a pid). A full buffer may have been cut short.
-    let count = usize::try_from(count).unwrap_or(0);
+    // A full buffer may have been cut short.
     let filled = count.min(slots);
     let mut pids: Vec<u32> = buffer[..filled]
         .iter()
@@ -282,16 +313,47 @@ mod tests {
         assert_ne!(errno, 0);
         let (_, errno) = with_errno(|| 0);
         assert_eq!(errno, 0, "cleared before the call");
-        // A failed child listing (an invalid parent) is an error, never an
-        // empty list.
-        let mut buffer = [0 as c_int; 4];
-        let ptr = buffer.as_mut_ptr().cast::<c_void>();
-        let size = c_int::try_from(size_of_val(&buffer)).unwrap();
-        // SAFETY: `buffer` is owned here and `size` bytes long.
-        let (count, _) = with_errno(|| unsafe { libc::proc_listchildpids(1, ptr, size) });
-        assert!(
-            count >= 0,
-            "launchd's children are listed or refused cleanly"
+    }
+
+    /// The failure and the genuine empty list both come back from libproc
+    /// as 0 pids; only `errno` tells them apart, and they must stay apart.
+    #[test]
+    fn a_failed_child_listing_is_an_error_and_an_empty_one_is_empty() {
+        let own = pid_arg(std::process::id()).unwrap();
+        let mut buffer = [0 as c_int; 8];
+        // A real kernel failure: a buffer too small for one pid is refused
+        // with ENOMEM (xnu `proc_listpids`), which libproc returns as 0.
+        // Left `errno` from an earlier failure must not decide it either
+        // way, so leave one first.
+        let _ = bsd_info(-5);
+        assert_eq!(
+            list_children(own, &mut buffer, 2),
+            Err(Unavailable::Failed(libc::ENOMEM)),
+            "a refused listing is a failure, never an empty list"
         );
+        // A genuine empty list, right after that failure: a fresh child
+        // that has started no process of its own.
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let p = pid_arg(child.id()).unwrap();
+        let _ = bsd_info(-5); // errno set before the call again
+        let bytes = size_of_val(&buffer);
+        let empty = list_children(p, &mut buffer, bytes);
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(empty, Ok(0), "no children is an empty list, not an error");
+        // The mapping itself, for each kind of answer.
+        assert_eq!(child_count(0, 0), Ok(0));
+        assert_eq!(child_count(3, 0), Ok(3));
+        assert_eq!(child_count(3, libc::EINTR), Ok(3), "pids came back");
+        assert_eq!(child_count(0, libc::ESRCH), Err(Unavailable::Exited));
+        assert_eq!(child_count(0, libc::EPERM), Err(Unavailable::AccessDenied));
+        assert_eq!(
+            child_count(0, libc::ENOMEM),
+            Err(Unavailable::Failed(libc::ENOMEM))
+        );
+        assert_eq!(child_count(-1, 0), Err(Unavailable::Failed(0)));
     }
 }

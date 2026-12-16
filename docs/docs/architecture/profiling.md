@@ -50,6 +50,8 @@ sequenceDiagram
 
 A capture file can also be imported: folded stacks (`perf script | stackcollapse`, py-spy `--format raw`), Chrome `.cpuprofile`, speedscope JSON (every thread, each under a frame named after it), `jfr print --json` output, or `perf script` output with the fields `comm,tid,ip,sym,srcline` (Rust names are demangled).
 
+V8 sampling heap profiles (`.heapprofile` from Node `--heap-prof` or DevTools allocation sampling) import the same way (Phase 3 037): the weights are bytes of sampled allocations still live when the profile was taken, the flame graph and hotspots show bytes, and a heap profile is never compared with a CPU profile. Starting an allocation profile from a run configuration, and the other memory tools, are proposed for P4-025 ([P2 audit](../roadmap/phase-3-validation.md#037-p2)).
+
 :::note dotnet-trace's own frames
 dotnet-trace puts the time itself under pseudo-frames: `CPU_TIME`, `UNMANAGED_CODE_TIME` and `BLOCKED_TIME` below each method, and the process and thread above. Sorite shows them as written, so in a .NET profile a hot method's time is its **total**, and `CPU_TIME` heads the self-time list.
 :::

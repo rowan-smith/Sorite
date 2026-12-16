@@ -1,0 +1,31 @@
+[
+  {
+    "number": 42,
+    "title": "Add a parser for config files",
+    "user": { "login": "mona" },
+    "state": "open",
+    "draft": false,
+    "merged_at": null,
+    "head": { "ref": "feature/parser", "sha": "1111111111111111111111111111111111111111" },
+    "base": { "ref": "main", "sha": "2222222222222222222222222222222222222222" },
+    "updated_at": "2026-12-01T10:00:00Z",
+    "html_url": "https://github.com/octo-org/hello/pull/42",
+    "body": "Reads `settings.toml`.\n\n<script>alert(1)</script>",
+    "labels": [ { "name": "enhancement" }, { "name": "parser" } ]
+  },
+  {
+    "number": 41,
+    "title": "Fix typo",
+    "user": { "login": "hubot" },
+    "state": "closed",
+    "draft": true,
+    "merged_at": "2026-11-30T09:00:00Z",
+    "head": { "ref": "typo", "sha": "3333333" },
+    "base": { "ref": "main", "sha": "not-a-sha" },
+    "updated_at": "2026-11-30T09:00:00Z",
+    "html_url": "https://github.com/octo-org/hello/pull/41",
+    "body": null,
+    "labels": []
+  },
+  { "title": "no number: skipped" }
+]

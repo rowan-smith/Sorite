@@ -9,6 +9,9 @@
 //!   (dotnet-trace, py-spy, rbspy, many converters). A profile is a call
 //!   tree of weighted samples, with hotspots, a flame-graph layout and
 //!   comparison of two profiles.
+//! - **Heap profiles**: V8 sampling heap profiles (Node `--heap-prof`,
+//!   DevTools allocation sampling), in the same model with byte weights
+//!   (Phase 3 037); never compared with CPU profiles.
 //! - **Benchmarks** ([`bench`]): Google Benchmark JSON, pytest-benchmark
 //!   JSON and Criterion's `estimates.json`, with the workload, environment
 //!   and configuration they ran under; two runs are compared only when
@@ -27,6 +30,7 @@ use std::fmt;
 pub mod bench;
 mod chrome;
 mod folded;
+mod heap;
 mod jfr;
 mod perf;
 mod speedscope;
@@ -56,6 +60,9 @@ pub enum Format {
     JfrJson,
     /// Linux `perf` samples printed by `perf script`.
     PerfScript,
+    /// V8 sampling heap profile (`.heapprofile`, Phase 3 037): weights
+    /// are bytes of sampled allocations.
+    V8HeapProfile,
 }
 
 impl Format {
@@ -66,6 +73,7 @@ impl Format {
             Format::Speedscope => "speedscope",
             Format::JfrJson => "Java Flight Recorder",
             Format::PerfScript => "perf",
+            Format::V8HeapProfile => "V8 sampling heap profile",
         }
     }
 }
@@ -77,6 +85,8 @@ pub enum Unit {
     Samples,
     /// Nanoseconds of CPU or wall time.
     Nanoseconds,
+    /// Bytes of sampled allocations (heap profiles, Phase 3 037).
+    Bytes,
 }
 
 impl Unit {
@@ -84,6 +94,7 @@ impl Unit {
         match self {
             Unit::Samples => "samples",
             Unit::Nanoseconds => "ns",
+            Unit::Bytes => "bytes",
         }
     }
 }
@@ -332,6 +343,9 @@ pub fn read(bytes: &[u8], name: &str) -> Result<Profile, ReadError> {
         }
         if name.ends_with(".speedscope.json") {
             return speedscope::read(text);
+        }
+        if heap::detect(start) || name.ends_with(".heapprofile") {
+            return heap::read(text);
         }
         if jfr::detect(start) {
             return jfr::read(text);

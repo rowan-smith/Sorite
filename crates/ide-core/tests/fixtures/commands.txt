@@ -112,6 +112,11 @@ http.exportExchange | HTTP: Export Exchange… | Run | run | None | None | [] | 
 http.clearHistory | HTTP: Clear History | Run | run | None | None | [] | [Palette, MainMenu] | None | [] | core | core
 documentation.showSymbol | Documentation: Show for Symbol | View | navigate | None | None | [Editor] | [Palette, MainMenu] | None | [] | frontend | frontend
 documentation.fetchPage | Documentation: Fetch Web Page… | View | other | None | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+vcs.showChangeRequests | Version Control: Show Pull and Merge Requests | Workspace | vcs | None | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+vcs.findHostedRepositories | Version Control: Find Hosted Repositories | Workspace | vcs | None | None | [] | [Palette, MainMenu] | None | [] | core | core
+vcs.signInToHost | Version Control: Sign In to GitHub or GitLab… | Workspace | vcs | None | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+vcs.signOutOfHost | Version Control: Sign Out of GitHub or GitLab… | Workspace | vcs | None | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
+vcs.commentOnChangeRequest | Version Control: Comment on Pull or Merge Request… | Workspace | vcs | None | None | [] | [Palette, MainMenu] | None | [] | frontend | frontend
 edit.cut | Cut | Edit | clipboard | Some("copy") | None | [Editor] | [Palette, MainMenu, EditorContext] | None | [] | frontend | frontend
 edit.copy | Copy | Edit | clipboard | Some("copy") | None | [Editor] | [Palette, MainMenu, EditorContext] | None | [] | frontend | frontend
 edit.paste | Paste | Edit | clipboard | Some("copy") | None | [Editor] | [Palette, MainMenu, EditorContext] | None | [] | frontend | frontend

@@ -2199,6 +2199,9 @@ dependencies = [
  "ide-debug",
  "ide-editor-decorations",
  "ide-extensions",
+ "ide-hosting",
+ "ide-hosting-github",
+ "ide-hosting-gitlab",
  "ide-http",
  "ide-languages",
  "ide-process",
@@ -2293,6 +2296,30 @@ dependencies = [
  "thiserror 2.0.21",
  "toml",
  "toml_edit",
+]
+
+[[package]]
+name = "ide-hosting"
+version = "0.1.0"
+dependencies = [
+ "ide-contracts",
+ "serde_json",
+]
+
+[[package]]
+name = "ide-hosting-github"
+version = "0.1.0"
+dependencies = [
+ "ide-hosting",
+ "serde_json",
+]
+
+[[package]]
+name = "ide-hosting-gitlab"
+version = "0.1.0"
+dependencies = [
+ "ide-hosting",
+ "serde_json",
 ]
 
 [[package]]
@@ -2398,6 +2425,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ide-lang-sql"
+version = "0.1.0"
+dependencies = [
+ "ide-artifacts",
+ "ide-contracts",
+ "roxmltree",
+ "serde_json",
+]
+
+[[package]]
 name = "ide-language-api"
 version = "0.1.0"
 dependencies = [
@@ -2421,6 +2458,7 @@ dependencies = [
  "ide-lang-javascript",
  "ide-lang-python",
  "ide-lang-rust",
+ "ide-lang-sql",
  "ide-language-api",
  "ide-process",
  "ide-text",

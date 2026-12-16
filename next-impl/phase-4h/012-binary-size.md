@@ -76,3 +76,9 @@ Cargo profiles; src-tauri bundling; frontend build output; dev-build workflow.
 - Run the checks the queue README lists for every affected crate and for the WebView workbench when it is touched, plus the docs build. Report exact commands, tool versions, operating systems and real outcomes; disclose anything not run.
 - Append a section for P4H-012 to the ledger /docs/docs/roadmap/phase-4h-validation.md: changed files, decisions, requirement-to-evidence trace, measurements with environment, limitations and unverified behaviour.
 - Update the language compatibility matrices and known limitations where this package changes them. Commit as `phase4h(012): …` and delete this file in the same commit. A blocked package keeps its file with a blocker note; stop dependent work.
+
+## Amendment (2026-12-16): language extensions and inspectors
+
+Source: [Language extensions and engineering inspectors](../../docs/docs/roadmap/language-extensions-inspectors.md).
+
+- Owner decision D-2: `tree-sitter-sequel` 0.3.13 adds about 15.3 MB to a stripped release binary (measured in isolation, 2026-12-16). Measure its effect in the product binary if accepted, and evaluate optional grammars or a smaller SQL grammar.

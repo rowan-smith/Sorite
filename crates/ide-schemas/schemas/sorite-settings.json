@@ -115,6 +115,29 @@
         "mode": {"type": "string", "enum": ["welcome", "reopenLast", "restoreSession"], "default": "welcome", "description": "`welcome` shows the welcome page; `reopenLast` opens the most recent project; `restoreSession` also reopens its editor tabs. A folder named on the command line always wins. Running tasks, debug sessions, terminals and agents are never restored."}
       }
     },
+    "hosting": {
+      "type": "object",
+      "description": "Hosted Git services: pull requests on GitHub and merge requests on GitLab (`[hosting]`). Nothing is read until you ask; tokens are kept in the system credential store, never here.",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean", "default": true, "description": "Offer pull and merge requests for repositories whose remotes are on github.com, gitlab.com or an instance listed below."},
+        "instance": {
+          "type": "array",
+          "description": "Self-hosted instances (`[[hosting.instance]]`): GitHub Enterprise Server or self-managed GitLab.",
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["provider", "url"],
+            "properties": {
+              "provider": {"type": "string", "enum": ["github", "gitlab"], "description": "Which service it is."},
+              "url": {"type": "string", "maxLength": 512, "description": "The instance's web address, without a path (`https://git.example.org`). HTTPS, or plain HTTP to this computer only."},
+              "api": {"type": "string", "maxLength": 512, "description": "The API base when it is not the usual one (`/api/v3` for GitHub, `/api/v4` for GitLab). Must be on the same host."}
+            }
+          }
+        }
+      }
+    },
     "history": {"type": "object", "description": "Local history bounds and exclusions (`[history]`)."},
     "language": {
       "type": "object",

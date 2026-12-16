@@ -108,3 +108,13 @@ Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-operation.md, qu
 ## Amendment 2026-12-12: unified agentic workbench (ADRs 0080, 0081, 0082)
 
 Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-workbench.md#owner-decision-2026-12-12, queue /next-impl/agentic-workbench/). Context sources and agent tools are invoked from conversations (conversation tab and its runs) as well as today's entry points, through the same registries; references to symbols, graphs and inspections are typed records the core resolves (AW-008, AW-011). Shared context is labelled with the provenance taxonomy of the agentic workbench specification (section 9).
+
+## Amendment 2026-12-16: workspace-wide symbol resolution from Phase 3 036
+
+Moved here by the owner at the Phase 3 036 final approval. 036 provides definitions/references, symbol documentation and answer links from the active document and language providers on request. Workspace-wide symbol resolution for AI context and answer links (resolving symbols across every open root through the P4-006 index and P4-011 navigation, with provenance, revision and sharing checks per root) is delivered here together with P4-011, with no second symbol resolver.
+
+## Amendment (2026-12-16): language extensions and inspectors
+
+Source: [Language extensions and engineering inspectors](../../docs/docs/roadmap/language-extensions-inspectors.md) (readiness audit, owner request 2026-12-16).
+
+- Inspector findings (plans, LINQ pipelines, DI graphs and similar) become AI context sources only through the existing permission-checked capability queries, as read-only content; no new agent privileges.

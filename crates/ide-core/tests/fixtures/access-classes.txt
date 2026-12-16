@@ -167,6 +167,11 @@ command test.runAll Command
 command test.runAtCursor Command
 command test.runWithCoverage Command
 command test.toggleContinuous Command
+command vcs.commentOnChangeRequest Command
+command vcs.findHostedRepositories Command
+command vcs.showChangeRequests Command
+command vcs.signInToHost Command
+command vcs.signOutOfHost Command
 command vcs.switchBranch Command
 command view.commandPalette Command
 command view.focusEditor Command

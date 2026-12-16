@@ -1688,6 +1688,41 @@
    "package": "Phase 3 035 / NF-027",
    "note": ""
   },
+  "vcs.findHostedRepositories": {
+   "native": "missing",
+   "native_entry": "palette, section button",
+   "place": "Left bar: Version Control tool window, Pull/Merge Requests section",
+   "package": "Phase 3 037 / NF-027",
+   "note": "Phase 3 037 core delivered; native section to follow"
+  },
+  "vcs.showChangeRequests": {
+   "native": "missing",
+   "native_entry": "palette",
+   "place": "Left bar: Version Control tool window, Pull/Merge Requests section",
+   "package": "Phase 3 037 / NF-027",
+   "note": "Phase 3 037 core delivered; native section to follow"
+  },
+  "vcs.signInToHost": {
+   "native": "missing",
+   "native_entry": "palette, section button",
+   "place": "Left bar: Version Control tool window, Pull/Merge Requests section",
+   "package": "Phase 3 037 / NF-027",
+   "note": "Phase 3 037 core delivered; native section to follow"
+  },
+  "vcs.signOutOfHost": {
+   "native": "missing",
+   "native_entry": "palette, section button",
+   "place": "Left bar: Version Control tool window, Pull/Merge Requests section",
+   "package": "Phase 3 037 / NF-027",
+   "note": "Phase 3 037 core delivered; native section to follow"
+  },
+  "vcs.commentOnChangeRequest": {
+   "native": "missing",
+   "native_entry": "palette, section button, patch line menu",
+   "place": "Left bar: Version Control tool window, Pull/Merge Requests section",
+   "package": "Phase 3 037 / NF-027",
+   "note": "Phase 3 037 core delivered; native section to follow"
+  },
   "view.showActivity": {
    "native": "working",
    "native_entry": "palette, status bar",
@@ -1731,6 +1766,13 @@
    "place": "Left bar, registered: Local history",
    "package": "UI-007",
    "note": ""
+  },
+  "changerequests": {
+   "native": "missing",
+   "native_entry": "Version Control tool window section",
+   "place": "Left bar: Version Control tool window, Pull/Merge Requests section",
+   "package": "Phase 3 037 / NF-027",
+   "note": "Phase 3 037 core delivered; native section to follow"
   },
   "outline": {
    "native": "working",

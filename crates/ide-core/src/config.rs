@@ -817,6 +817,9 @@ pub struct Settings {
     pub resources: crate::resource_monitor::ResourceSettings,
     /// What opens when Sorite starts without a folder named (`[startup]`).
     pub startup: crate::recent_projects::StartupSettings,
+    /// Hosted Git services (`[hosting]`): GitHub, GitLab and configured
+    /// instances (Phase 3 037).
+    pub hosting: crate::hosting::HostingSettings,
     /// Icon packs, colour theme, icon size, high contrast and overrides
     /// (`[appearance]`, ADR 0065).
     pub appearance: crate::appearance::AppearanceSettings,
@@ -1075,6 +1078,7 @@ impl Default for Settings {
             tests: crate::test_explorer::TestSettings::default(),
             resources: crate::resource_monitor::ResourceSettings::default(),
             startup: crate::recent_projects::StartupSettings::default(),
+            hosting: crate::hosting::HostingSettings::default(),
             appearance: Default::default(),
             extensions: BTreeMap::new(),
         }

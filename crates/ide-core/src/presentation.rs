@@ -587,6 +587,15 @@ fn builtin_entries() -> Vec<Presentation> {
         view("http", "HTTP Requests", Right, Vec::new()),
         // Project pages, symbol and package documentation (Phase 3 034).
         view("documentation", "Documentation", Right, Vec::new()),
+        // Pull requests (GitHub) and merge requests (GitLab) of the open
+        // repositories (Phase 3 037); shown as a section of the version
+        // control tool window (unified UI U10).
+        view(
+            "changerequests",
+            "Pull and Merge Requests",
+            Left,
+            Vec::new(),
+        ),
         view("problems", "Problems", Bottom, Vec::new()),
         view("locations", "References", Bottom, Vec::new()),
         view("tasks", "Tasks", Bottom, ws()),
@@ -615,6 +624,7 @@ fn builtin_entries() -> Vec<Presentation> {
             "tests",
             "outline",
             "toolchains",
+            "changerequests",
         ],
     ));
     all.push(activity(
