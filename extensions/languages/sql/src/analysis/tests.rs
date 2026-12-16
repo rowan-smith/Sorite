@@ -503,3 +503,157 @@ fn tokens_cover_dialect_specific_forms() {
         ]
     );
 }
+
+/// `verify` on an original and a hand-written "formatted" text.
+fn verified(dialect: Dialect, original: &str, formatted: &str) -> bool {
+    let lexed = lex(original, dialect, LexLimits::DEFAULT, || true).unwrap();
+    let tokens: Vec<_> = lexed.tokens.iter().collect();
+    super::format::verify(original, &tokens, formatted, dialect, LexLimits::DEFAULT).is_ok()
+}
+
+#[test]
+fn whitespace_sensitive_syntax_is_kept_or_refused() {
+    // Blanks and line breaks between ordinary tokens may change.
+    assert!(verified(
+        Dialect::Generic,
+        "select a,b from t",
+        "select\n  a,\n  b\nfrom\n  t"
+    ));
+    // Two operator tokens that touch must keep touching, and the reverse.
+    assert!(!verified(
+        Dialect::SqlServer,
+        "select * from db..t",
+        "select * from db. .t"
+    ));
+    assert!(!verified(
+        Dialect::Generic,
+        "select a . . b",
+        "select a .. b"
+    ));
+    // A charset introducer touches its string.
+    assert!(!verified(
+        Dialect::MySql,
+        "select _utf8mb4'x'",
+        "select _utf8mb4 'x'"
+    ));
+    // A word that would start a line and become a batch separator.
+    assert!(!verified(
+        Dialect::SqlServer,
+        "select a, go from t",
+        "select a,\ngo\nfrom t"
+    ));
+    // A line comment that would swallow what follows it.
+    assert!(!verified(
+        Dialect::Generic,
+        "select 1 -- c\n, 2",
+        "select 1 -- c , 2"
+    ));
+    // Block comments must stay exactly as written.
+    assert!(!verified(
+        Dialect::Generic,
+        "select /* a\n  b */ 1",
+        "select /* a\n b */ 1"
+    ));
+}
+
+#[test]
+fn dialect_tokens_that_must_not_be_split_are_one_token() {
+    let one = |d: Dialect, s: &str| {
+        let l = lex(s, d, LexLimits::DEFAULT, || true).unwrap();
+        l.tokens
+            .iter()
+            .map(|t| (t.kind, s[t.range.clone()].to_owned()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        one(Dialect::PostgreSql, "a @> b #>> c ?| d"),
+        [
+            (Kind::Word, "a".into()),
+            (Kind::Op, "@>".into()),
+            (Kind::Word, "b".into()),
+            (Kind::Op, "#>>".into()),
+            (Kind::Word, "c".into()),
+            (Kind::Op, "?|".into()),
+            (Kind::Word, "d".into()),
+        ]
+    );
+    assert_eq!(
+        one(Dialect::PostgreSql, "x = :'name'")[2],
+        (Kind::Param, ":'name'".into())
+    );
+    assert_eq!(
+        one(Dialect::SqlServer, "select $(Db), #t, ##g"),
+        [
+            (Kind::Word, "select".into()),
+            (Kind::Param, "$(Db)".into()),
+            (Kind::Op, ",".into()),
+            (Kind::Word, "#t".into()),
+            (Kind::Op, ",".into()),
+            (Kind::Word, "##g".into()),
+        ]
+    );
+}
+
+#[test]
+fn client_commands_are_lines_of_their_own_and_left_alone() {
+    let cases = [
+        (
+            "sqlserver",
+            ":setvar Db test\nselect   1\nGO\n!!dir\nselect   2",
+            ":setvar Db test",
+        ),
+        (
+            "sqlite",
+            ".headers on\nselect   1;\n.tables\nselect   2;",
+            ".tables",
+        ),
+        (
+            "postgresql",
+            "\\set x 1\nselect   1;\n\\i other.sql\nselect   2;",
+            "\\i other.sql",
+        ),
+    ];
+    for (dialect, text, command) in cases {
+        let r = analyse(dialect, text);
+        assert!(r.diagnostics.is_empty(), "{dialect}: {:?}", r.diagnostics);
+        assert_eq!(names(&r), ["SELECT", "SELECT"], "{dialect}");
+        let out = format(dialect, text).unwrap();
+        assert!(
+            out.contains(command) && out.contains("select\n    1"),
+            "{dialect}: {out}"
+        );
+        assert_eq!(out.lines().next(), text.lines().next());
+    }
+}
+
+#[test]
+fn executable_comments_and_hints_are_not_formatted() {
+    let refused = |dialect: &str, text: &str| match format(dialect, text) {
+        Err(AnalysisError::Failed(why)) => assert!(why.contains("executable"), "{why}"),
+        other => panic!("{text}: {other:?}"),
+    };
+    refused("mysql", "select /*! STRAIGHT_JOIN */ a from t");
+    refused("mysql", "select /*M! 1, */ a from t");
+    refused("mysql", "select /*+ INDEX(t i) */ a from t");
+    refused("generic", "select a --+ hint\nfrom t");
+    // An ordinary comment is fine.
+    assert!(format("mysql", "select /* note */ a from t").is_ok());
+}
+
+#[test]
+fn a_cut_short_lex_is_never_formatted() {
+    let c = call("generic");
+    let text = "select   1;\nselect   2;";
+    let options = FormatOptions {
+        tab_size: 2,
+        insert_spaces: true,
+    };
+    let limits = LexLimits {
+        max_tokens: 3,
+        ..LexLimits::DEFAULT
+    };
+    match super::format::format_with(&c.request(text), None, options, limits) {
+        Err(AnalysisError::Failed(why)) => assert!(why.contains("too large"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+}
