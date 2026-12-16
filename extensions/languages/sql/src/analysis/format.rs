@@ -5,7 +5,8 @@
 //! lexed again and must have exactly the tokens of the input, in order:
 //! the same literals, comments, parameters, names and operators. If it does
 //! not, or the input has a lexical error, or the input holds something
-//! whitespace changes could alter, formatting is refused with the reason.
+//! whitespace changes could alter, that statement is left as it is; when
+//! no statement can be formatted, formatting is refused with the reason.
 
 use std::ops::Range;
 
@@ -26,63 +27,69 @@ pub(crate) fn format(
     let text = request.text;
     let dialect = dialect(request);
     let lexed = lex_request(request, text, dialect)?;
+    // Statement boundaries are only certain in a clean, complete lex.
     if lexed.truncated {
         return Err(refuse("the file is too large to check"));
     }
     if let Some(e) = lexed.errors.first() {
         return Err(refuse(format!("fix the error first ({})", e.message)));
     }
-    if lexed.statements.is_empty() {
-        return Ok(Vec::new());
+    if dialect.delimiter_command() && lexed.tokens.iter().any(|t| t.kind == Kind::Command) {
+        return Err(refuse("MySQL DELIMITER commands are not formatted"));
     }
-    // What to format: whole statements.
-    let span = match range {
-        None => {
-            let first = &lexed.tokens[0];
-            let last = lexed.tokens.last().expect("not empty");
-            first.range.start..last.range.end
+    let fmt = sqlformat_options(dialect, options);
+    let mut edits = Vec::new();
+    let mut refused = Vec::new();
+    // Each statement on its own: what lies between statements (comments,
+    // blank lines, `GO`) is left as it is, and a statement that cannot be
+    // checked is left unformatted while the others are formatted.
+    for statement in &lexed.statements {
+        if let Some(r) = &range
+            && !(statement.range.start < r.end.max(r.start + 1) && r.start < statement.range.end)
+        {
+            continue;
         }
-        Some(r) => {
-            let touched: Vec<_> = lexed
-                .statements
-                .iter()
-                .filter(|s| s.range.start < r.end.max(r.start + 1) && r.start < s.range.end)
-                .collect();
-            let (Some(a), Some(b)) = (touched.first(), touched.last()) else {
-                return Ok(Vec::new());
-            };
-            // Comments just before the first statement go with it.
-            let mut start = a.range.start;
-            for t in lexed.tokens[..a.tokens.start].iter().rev() {
-                if matches!(t.kind, Kind::LineComment | Kind::BlockComment) {
-                    start = t.range.start;
-                } else {
-                    break;
-                }
-            }
-            let mut end = b.range.end;
-            // The statement's own delimiter is part of it.
-            if let Some(t) = lexed.tokens.get(b.tokens.end)
-                && t.kind == Kind::Delimiter
-            {
-                end = t.range.end;
-            }
-            start..end
+        request.budget.check()?;
+        let tokens: Vec<&Token> = lexed.tokens[statement.tokens.clone()].iter().collect();
+        let original = &text[statement.range.clone()];
+        let formatted = check_formattable(text, &tokens).and_then(|()| {
+            let formatted = sqlformat::format(original, &sqlformat::QueryParams::None, &fmt);
+            let formatted = formatted.trim().to_owned();
+            verify(text, &tokens, &formatted, dialect).map(|()| formatted)
+        });
+        match formatted {
+            Ok(formatted) => edits.extend(minimal_edit(text, statement.range.clone(), &formatted)),
+            Err(why) => refused.push(why),
         }
-    };
-    let tokens: Vec<&Token> = lexed
-        .tokens
-        .iter()
-        .filter(|t| span.start <= t.range.start && t.range.end <= span.end)
-        .collect();
-    check_formattable(text, dialect, &tokens)?;
-    let formatted = format_span(request, text, &span, &tokens, dialect, options)?;
-    request.budget.check()?;
-    Ok(minimal_edit(text, span, &formatted).into_iter().collect())
+    }
+    // Nothing could be formatted: say why rather than "already formatted".
+    if edits.is_empty()
+        && let Some(why) = refused.into_iter().next()
+    {
+        return Err(why);
+    }
+    // More edits than the host takes: one edit over all of them.
+    if edits.len() > request.limits.max_edits
+        && let (Some(first), Some(last)) = (edits.first(), edits.last())
+    {
+        let span = first.range.start..last.range.end;
+        let mut merged = String::with_capacity(span.len());
+        let mut at = span.start;
+        for e in &edits {
+            merged.push_str(&text[at..e.range.start]);
+            merged.push_str(&e.text);
+            at = e.range.end;
+        }
+        return Ok(vec![TextEdit {
+            range: span,
+            text: merged,
+        }]);
+    }
+    Ok(edits)
 }
 
 /// Input that only looks formattable.
-fn check_formattable(text: &str, dialect: Dialect, tokens: &[&Token]) -> Result<(), AnalysisError> {
+fn check_formattable(text: &str, tokens: &[&Token]) -> Result<(), AnalysisError> {
     for pair in tokens.windows(2) {
         // `'a'` newline `'b'` is one string in PostgreSQL and standard
         // SQL; joining the lines would change or break it.
@@ -95,9 +102,6 @@ fn check_formattable(text: &str, dialect: Dialect, tokens: &[&Token]) -> Result<
     for t in tokens {
         let s = &text[t.range.clone()];
         match t.kind {
-            Kind::Command if dialect.delimiter_command() => {
-                return Err(refuse("MySQL DELIMITER commands are not formatted"));
-            }
             // psql meta-commands (`\i file`) are whole lines.
             Kind::Op if s.starts_with('\\') => {
                 return Err(refuse("client commands (`\\…`) are not formatted"));
@@ -122,7 +126,7 @@ fn sqlformat_options(
         // anyway, and case can matter (MySQL names on case-sensitive file
         // systems).
         uppercase: None,
-        lines_between_queries: 2,
+        lines_between_queries: 1,
         dialect: match dialect {
             Dialect::PostgreSql => sqlformat::Dialect::PostgreSql,
             Dialect::SqlServer => sqlformat::Dialect::SQLServer,
@@ -130,56 +134,6 @@ fn sqlformat_options(
         },
         ..sqlformat::FormatOptions::default()
     }
-}
-
-/// Format `span` of `text`. `GO` lines (SQL Server batch separators) are
-/// kept as they are; the batches between them are formatted alone.
-fn format_span(
-    request: &AnalysisRequest<'_>,
-    text: &str,
-    span: &Range<usize>,
-    tokens: &[&Token],
-    dialect: Dialect,
-    options: FormatOptions,
-) -> Result<String, AnalysisError> {
-    let fmt = sqlformat_options(dialect, options);
-    let mut out = String::new();
-    let mut from = span.start;
-    let mut batch: Vec<&Token> = Vec::new();
-    let flush =
-        |out: &mut String, batch: &mut Vec<&Token>, segment: &str| -> Result<(), AnalysisError> {
-            request.budget.check()?;
-            let segment = segment.trim();
-            if segment.is_empty() {
-                batch.clear();
-                return Ok(());
-            }
-            let formatted = sqlformat::format(segment, &sqlformat::QueryParams::None, &fmt);
-            let formatted = formatted.trim();
-            verify(text, batch, formatted, dialect)?;
-            out.push_str(formatted);
-            batch.clear();
-            Ok(())
-        };
-    for t in tokens {
-        if t.kind == Kind::Command {
-            flush(&mut out, &mut batch, &text[from..t.range.start])?;
-            if !out.is_empty() {
-                out.push('\n');
-            }
-            out.push_str(&text[t.range.clone()]);
-            out.push('\n');
-            from = t.range.end;
-        } else {
-            batch.push(t);
-        }
-    }
-    flush(&mut out, &mut batch, &text[from..span.end])?;
-    // The line break pushed after a final `GO`.
-    if out.ends_with('\n') {
-        out.pop();
-    }
-    Ok(out)
 }
 
 /// The formatted text has exactly the tokens of the original.

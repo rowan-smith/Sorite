@@ -330,6 +330,38 @@ fn formatting_is_refused_when_it_cannot_be_checked() {
 }
 
 #[test]
+fn a_statement_that_cannot_be_checked_is_left_and_the_others_formatted() {
+    // sqlformat would split `@@ROWCOUNT` and `0x1F` (seen on SQL Server
+    // 2022 samples): that statement stays as written.
+    let text = "select @@ROWCOUNT, 0x1F;\n-- between\nselect a, b from t;";
+    let out = format("sqlserver", text).unwrap();
+    assert!(
+        out.starts_with("select @@ROWCOUNT, 0x1F;\n-- between\n"),
+        "{out}"
+    );
+    assert!(
+        out.ends_with("select\n    a,\n    b\nfrom\n    t;"),
+        "{out}"
+    );
+}
+
+#[test]
+fn more_edits_than_the_host_takes_become_one() {
+    let text = "select   1;\n".repeat(30);
+    let mut c = call("generic");
+    c.limits.max_edits = 10;
+    let options = FormatOptions {
+        tab_size: 2,
+        insert_spaces: true,
+    };
+    let edits = SqlAnalyser
+        .format(&c.request(&text), None, options)
+        .unwrap();
+    assert_eq!(edits.len(), 1);
+    assert_eq!(apply(&text, &edits), "select\n  1;\n".repeat(30));
+}
+
+#[test]
 fn range_formatting_touches_only_the_statements_in_range() {
     let text = "select   1;\nselect a,b from t;\nselect   3;";
     let c = call("generic");
@@ -383,6 +415,18 @@ fn pathological_input_is_bounded() {
     // One very long line and many statements.
     let long = format!("SELECT '{}';", "x".repeat(2_000_000));
     assert!(analyse("generic", &long).diagnostics.is_empty());
+    // Cut short at the token limit inside a statement: no false error.
+    let cut = lex(
+        "SELECT (1, 2, 3);",
+        Dialect::Generic,
+        LexLimits {
+            max_tokens: 4,
+            ..LexLimits::DEFAULT
+        },
+        || true,
+    )
+    .unwrap();
+    assert!(cut.truncated && cut.errors.is_empty(), "{:?}", cut.errors);
     let statements = "SELECT 1;\n".repeat(50_000);
     let r = analyse("generic", &statements);
     assert_eq!(r.outline.len(), 50_000);
