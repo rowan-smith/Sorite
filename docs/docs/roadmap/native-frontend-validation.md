@@ -2752,7 +2752,7 @@ The two partial lines were `test.runAtCursor` and `test.debugAtCursor`: they ran
 
 ### Owner-run kit
 
-The [owner-run kit](../testing/owner-run-kit.md) lists every check that needs a physical machine, a screen reader or an input method, as 26 checks in four sessions (M measurements, S screen readers, I input methods, W real windows). `tools/native-frontend/owner_results.py` writes the result file, and its summary becomes one section here per machine and tester. A file from a virtual machine or a CI runner clears no row. No owner-run result has been received yet.
+The [owner-run kit](../testing/owner-run-kit.md) lists every check that needs a physical machine, a screen reader or an input method, as 28 checks in four sessions (M4 and W11 added for Phase 3 038: start-up with a slow session, and the splash and first launch in a real window) (M measurements, S screen readers, I input methods, W real windows). `tools/native-frontend/owner_results.py` writes the result file, and its summary becomes one section here per machine and tester. A file from a virtual machine or a CI runner clears no row. No owner-run result has been received yet.
 
 ### CI during NF-027
 

@@ -114,6 +114,10 @@ def run(a) -> int:
 def perf(a) -> int:
     for _ in range(a.runs):
         if a.cold:
+            if not sys.platform.startswith("linux"):
+                print("--cold drops the file cache on Linux only: restart the machine for a cold run",
+                      file=sys.stderr)
+                return 2
             subprocess.run(["sync"], check=True)
             Path("/proc/sys/vm/drop_caches").write_text("3\n", encoding="utf-8")
         r = subprocess.run([a.native, "--perf-startup"], env=env_for(a), capture_output=True, text=True, timeout=120)

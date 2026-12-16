@@ -39,6 +39,12 @@ CHECKS = [
     ("M3", "M", "Measurements, wgpu renderer",
      "Repeat M1 with SORITE_RENDERER=wgpu.",
      "As M1; the result file names the wgpu renderer."),
+    ("M4", "M", "Start-up with a slow session, cold and warm",
+     "slow_start.py make DIR, then slow_start.py perf --native BIN --dir DIR --runs 3, "
+     "once after a restart of the machine (cold) and once straight after (warm); on Linux "
+     "--cold as root drops the file cache instead of a restart.",
+     "Each line has first_visible_frame_ms, usable_ms and splash_shown true; note the drive "
+     "(SSD, HDD, network) and which runs were cold."),
     ("S1", "S", "Editor protocol steps 1-12",
      "Follow docs/docs/testing/screen-reader-protocol.md with this reader.",
      "Each step announces what the protocol names; note anything else."),
@@ -79,7 +85,7 @@ CHECKS = [
      "Compose in the Welcome search, the New Project name field, the Settings search and the HTTP request editor.",
      "Pre-edit shown at the caret, candidates beside it, the commit inserted once."),
     ("W1", "W", "Scales 100, 150 and 200 %",
-     "Run W2-W10 at each scale (move the window between displays once).",
+     "Run W2-W11 at each scale (move the window between displays once).",
      "Text sharp, nothing clipped or overlapping, hit targets where they are drawn."),
     ("W2", "W", "Docks, splitters and tab drag",
      "Resize each dock; drag a tab to another group and back.",
@@ -110,6 +116,12 @@ CHECKS = [
      "The preview shows the page, follows the caret, and returns memory when closed. "
      "Linux: the panel works as the ledger's scripts. Windows and macOS: the preview "
      "opens in its own window; a panel shows its refusal naming WebRTC and loads nothing."),
+    ("W11", "W", "Splash and first launch",
+     "Start BIN with SORITE_CONFIG_DIR=DIR/config after slow_start.py make DIR (and --theme light "
+     "for a second DIR); then start BIN with SORITE_CONFIG_DIR set to a new empty folder.",
+     "The splash appears only while the tabs are still opening, opaque, in the theme's colours "
+     "and sharp at this scale; it never blocks input past 3 s. The empty folder shows Welcome to "
+     "Sorite once; Skip or Done is remembered after a restart."),
 ]
 
 

@@ -84,6 +84,8 @@ python3 tools/native-frontend/kit.py check <machine>-auto.json
   - The WebView app's workloads also need the X11 driver, so outside X11 its start-up, typing and memory figures are the comparison.
 - Pass `--portable` on X11 to run that same procedure there. This lets you compare it with the driver's figures on one machine.
 
+**M4, start-up with a slow session.** `tools/native-frontend/slow_start.py make DIR` writes a project of 24 files of 8 MiB and a last session that reopens them all, so the splash has real work to cover (no delay is added to the app). `slow_start.py perf --native BIN --dir DIR --runs 3` prints one `--perf-startup` line per run. Run it once right after restarting the machine (cold) and once straight after (warm). On Linux, `--cold` run as root drops the file cache instead of a restart. Note the drive type, and which runs were cold, in the check's note.
+
 The figures are advisory (NF-027 condition 6). Mark M1–M3 as `pass` when `check` accepts the file, and attach the JSON.
 
 ### S: screen readers (PV-3, PV-5)
@@ -109,9 +111,10 @@ Follow the [input-method protocol](./input-method-protocol.md). Name every input
 
 ### W: real windows (PV-1, PV-8 to PV-14)
 
-- Run W2–W10 at 100, 150 and 200 % (W1), with one change of display while the app is open.
+- Run W2–W11 at 100, 150 and 200 % (W1), with one change of display while the app is open.
 - W4 to W9 cover the Phase 3 features wired into the native workbench during NF-027: context menus, Welcome and recent projects, New Project and Clone, status-bar pickers, coverage, and settings export and import.
 - W10 on Windows and macOS: the Markdown preview opens in its own window beside the workbench (dev builds ship `axiom-preview-host` next to `axiom`). An extension web panel must show its refusal ("not available on … yet", naming WebRTC) and load nothing; that is a pass for the panel half (PV-12, PV-13).
+- W11: the splash and first launch in a real window. Make two fixtures with `slow_start.py make` (`--theme dark` and `--theme light`) and start the app with `SORITE_CONFIG_DIR` set to each fixture's `config` folder. Then start it with `SORITE_CONFIG_DIR` set to a new empty folder for first launch. The CI screenshots of both are VM evidence only (ledger, Phase 3 038).
 
 ## 4. Return the results
 
