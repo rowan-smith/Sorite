@@ -148,7 +148,8 @@ fn a_hidden_monitor_takes_no_samples() {
     });
     // A status bar reads the monitor's totals; it never samples itself.
     let summary = ide.resource_summary().expect("totals while sampling");
-    if cfg!(any(target_os = "linux", windows)) {
+    if cfg!(any(target_os = "linux", target_os = "macos", windows)) {
+        // macOS reads through E-06 since its integration (2026-12-16).
         assert!(summary.processes >= 1);
     } else {
         // No per-process reader here yet: nothing is counted, and the
