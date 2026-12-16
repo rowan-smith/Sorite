@@ -2024,6 +2024,7 @@ dependencies = [
  "ide-process",
  "ide-profiling",
  "ide-schemas",
+ "ide-sys",
  "ide-terminal",
  "ide-text",
  "ide-toolchains",

@@ -3072,7 +3072,24 @@ Owner decision of 2026-12-16 (Phase 3 037 final approval, item 3). The independe
 
 Recorded in: the [register](../development/unsafe-exceptions.md#e-06-read-only-process-accounting-ide-sys) and `unsafe-exceptions.toml` (status `approved`), the review package status, and the `ide-sys` crate documentation. `tools/ci/unsafe_check.py` now blocks dependants of an approved-in-principle entry only once that entry's code exists, so E-02 (approved in principle, not written) no longer blocks `ide-sys`; test `test_an_entry_without_code_does_not_block_its_crate`.
 
-Integration into the resource monitor is validated separately, under the owner's conditions. Physical-hardware performance evidence remains outstanding.
+Integration into the resource monitor is validated separately, under the owner's conditions: [E-06 integration validation](#e06-integration). Physical-hardware performance evidence remains outstanding.
+
+### E-06 integration validation (resource monitor) {#e06-integration}
+
+Recorded separately from the [wrapper approval](#e06-final-approval). `ide-core` now depends on `ide-sys`; no `unsafe` outside its two modules, no new access rights. Each owner condition and its evidence:
+
+| Condition | Implementation | Evidence |
+|---|---|---|
+| Windows job membership revalidated after opening | `windows_details` opens each member, re-queries the job, keeps only members the job still lists for the same tree serial (`confirmed_members`) | unit `only_members_the_job_still_lists_after_opening_are_read`; Windows `job_trees_are_attributed_with_windows_measures` |
+| macOS identity and start time across listing and sampling | `walk_tree` counts a child only if its parent is the lister and it started no earlier; the reader checks start time before and after | unit `a_walk_counts_only_children_that_are_still_ours`; macOS `child_trees_are_attributed_with_macos_measures` |
+| No unrelated processes | Only job members (Windows) or Sorite's descendants (macOS); everything else reported as changed | as above |
+| Bounded sampling, none while hidden | Walk and opens bounded by the process limit; existing visibility rule | unit `a_walk_is_bounded_and_an_unreadable_root_reads_nothing`; `a_hidden_monitor_takes_no_samples` |
+| Platform metric names, incomplete results | `MemoryMeasure::for_platform` (Windows private commit/working set, macOS footprint/RSS); unread or changed processes listed as limitations | platform tests assert measures and absence of PSS |
+| No double CPU counting | Job CPU on the tree row only; member samples get memory only (`apply_member_memory`) | unit `member_memory_is_added_and_job_cpu_is_counted_once` |
+| No raw handles or pointers | `Process` is an owned wrapper; core sees `ProcessUsage` and `Memory` values | `unsafe_check.py` boundary check |
+| Regression tests on every platform | Linux unchanged tests, Windows and macOS integration tests above | extended CI run recorded below |
+
+Removed limitations: Sorite's own CPU on Windows, and the memory of a tree's other processes on Windows. Terminals on Windows remain unmeasured (their shells are not in a job). Physical-hardware performance evidence remains outstanding.
 
 ### Owner decision (2026-12-16) {#037-decision}
 

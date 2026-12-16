@@ -151,6 +151,148 @@ pub fn samples_from_jobs(
     (out, truncated)
 }
 
+/// What a process-tree walk could not account for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WalkGaps {
+    /// More processes than the limit, or a child list that may be cut.
+    pub truncated: bool,
+    /// Processes or child lists the system refused or failed to read.
+    pub unreadable: usize,
+    /// Listed processes that were no longer the listed child when read
+    /// (pid reused, or moved to another parent): not counted.
+    pub changed: usize,
+}
+
+/// A sample from one E-06 reading (macOS measures and Windows measures
+/// as the platform gives them).
+pub fn sample_from_usage(u: &ide_sys::process_metrics::ProcessUsage) -> ProcessSample {
+    ProcessSample {
+        pid: u.pid,
+        parent: u.parent,
+        name: u.name.clone(),
+        start: Some(u.start),
+        rss_kib: u.memory.resident_kib,
+        phys_footprint_kib: u.memory.phys_footprint_kib,
+        working_set_kib: u.memory.working_set_kib,
+        private_commit_kib: u.memory.private_commit_kib,
+        threads: u.threads,
+        cpu_ns: u.cpu_ns,
+        ..ProcessSample::default()
+    }
+}
+
+/// `root` and its descendants from a reader that lists children and
+/// reads processes (macOS, E-06), root first, at most `limit` processes.
+///
+/// Identity across listing and reading: a listed child counts only if,
+/// when read, its parent is still the process it was listed under and it
+/// started no earlier than that parent (otherwise its pid was reused, or
+/// it moved away, and it is not ours). A process that ended in between is
+/// skipped; a refusal or failure is counted in [`WalkGaps::unreadable`],
+/// never read as "no children". `None` when the root cannot be read.
+pub fn walk_tree(
+    root: u32,
+    limit: usize,
+    read: &mut dyn FnMut(
+        u32,
+    ) -> Result<
+        ide_sys::process_metrics::ProcessUsage,
+        ide_sys::process_metrics::Unavailable,
+    >,
+    children: &mut dyn FnMut(
+        u32,
+        usize,
+    )
+        -> Result<(Vec<u32>, bool), ide_sys::process_metrics::Unavailable>,
+) -> Option<(Vec<ProcessSample>, WalkGaps)> {
+    use ide_sys::process_metrics::Unavailable;
+    let first = read(root).ok()?;
+    let mut out = vec![sample_from_usage(&first)];
+    let mut gaps = WalkGaps::default();
+    let mut seen = std::collections::HashSet::from([root]);
+    let mut queue = std::collections::VecDeque::from([(root, first.start)]);
+    while let Some((parent, parent_start)) = queue.pop_front() {
+        if out.len() >= limit {
+            gaps.truncated = true;
+            break;
+        }
+        let kids = match children(parent, limit) {
+            Ok((kids, cut)) => {
+                gaps.truncated |= cut;
+                kids
+            }
+            Err(Unavailable::Exited) => continue,
+            Err(_) => {
+                gaps.unreadable += 1;
+                continue;
+            }
+        };
+        for pid in kids {
+            if !seen.insert(pid) {
+                continue;
+            }
+            if out.len() >= limit {
+                gaps.truncated = true;
+                break;
+            }
+            match read(pid) {
+                Ok(u) if u.parent == Some(parent) && u.start >= parent_start => {
+                    queue.push_back((pid, u.start));
+                    out.push(sample_from_usage(&u));
+                }
+                Ok(_) => gaps.changed += 1,
+                Err(Unavailable::Exited) => {}
+                Err(_) => gaps.unreadable += 1,
+            }
+        }
+    }
+    Some((out, gaps))
+}
+
+/// Processes opened while listed in a job (Windows, E-06), kept only if
+/// the job still lists them after the handle was opened: the open handle
+/// pins the pid, so a pid still in the same tree (same serial) is the
+/// job's process and not an unrelated one that reused the pid. Returns
+/// the confirmed ones and how many were dropped.
+pub fn confirmed_members<T>(
+    opened: Vec<(u64, u32, T)>,
+    after: &[ide_process::TreeUsage],
+) -> (Vec<(u32, T)>, usize) {
+    let mut kept = Vec::new();
+    let mut dropped = 0;
+    for (serial, pid, handle) in opened {
+        let still = after
+            .iter()
+            .any(|t| t.serial == serial && t.members.as_ref().is_some_and(|m| m.contains(&pid)));
+        if still {
+            kept.push((pid, handle));
+        } else {
+            dropped += 1;
+        }
+    }
+    (kept, dropped)
+}
+
+/// Put each confirmed job member's own memory on its sample. Its CPU time
+/// stays counted with the job's first process (`cpu_counted_with`), so
+/// nothing is counted twice; a tree's first process keeps the memory read
+/// through its supervisor.
+pub fn apply_member_memory(
+    samples: &mut [ProcessSample],
+    readings: &std::collections::HashMap<u32, ide_sys::process_metrics::Memory>,
+) {
+    for s in samples.iter_mut() {
+        // Roots carry their tree's serial as `start`; members carry none.
+        if s.start.is_some() {
+            continue;
+        }
+        if let Some(m) = readings.get(&s.pid) {
+            s.working_set_kib = m.working_set_kib;
+            s.private_commit_kib = m.private_commit_kib;
+        }
+    }
+}
+
 #[cfg(target_os = "linux")]
 mod imp {
     use super::{ProcessMemory, ProcessTreeMemory};
@@ -375,5 +517,158 @@ mod tests {
         let (one, more) = sample_tree(std::process::id(), 1).unwrap();
         assert_eq!(one.len(), 1);
         let _ = more;
+    }
+}
+
+/// The E-06 integration rules, with readers standing in for the system:
+/// identity across listing and reading, refusals kept apart from empty
+/// lists, bounds, and Windows job confirmation.
+#[cfg(test)]
+mod e06_integration {
+    use super::*;
+    use ide_sys::process_metrics::{Memory, ProcessUsage, Unavailable};
+    use std::collections::HashMap;
+
+    fn usage(pid: u32, parent: u32, start: u64) -> ProcessUsage {
+        ProcessUsage {
+            pid,
+            parent: Some(parent),
+            name: format!("p{pid}"),
+            start,
+            cpu_ns: Some(u64::from(pid) * 1000),
+            threads: Some(1),
+            memory: Memory {
+                resident_kib: Some(100),
+                phys_footprint_kib: Some(50),
+                ..Memory::default()
+            },
+        }
+    }
+
+    type Table = HashMap<u32, Result<ProcessUsage, Unavailable>>;
+    type Kids = HashMap<u32, Result<(Vec<u32>, bool), Unavailable>>;
+
+    fn walk(table: &Table, kids: &Kids, limit: usize) -> Option<(Vec<ProcessSample>, WalkGaps)> {
+        let mut read = |pid: u32| table.get(&pid).cloned().unwrap_or(Err(Unavailable::Exited));
+        let mut children =
+            |pid: u32, _: usize| kids.get(&pid).cloned().unwrap_or(Ok((Vec::new(), false)));
+        walk_tree(1, limit, &mut read, &mut children)
+    }
+
+    #[test]
+    fn a_walk_counts_only_children_that_are_still_ours() {
+        let table: Table = HashMap::from([
+            (1, Ok(usage(1, 0, 100))),
+            (2, Ok(usage(2, 1, 200))),
+            // Listed under 1, but read with another parent: moved away.
+            (3, Ok(usage(3, 99, 300))),
+            // Listed under 1 with its parent, but started before it: the
+            // pid was reused by an older process. Impossible for a child.
+            (4, Ok(usage(4, 1, 50))),
+            // Ended between listing and reading.
+            (5, Err(Unavailable::Exited)),
+            // Refused.
+            (6, Err(Unavailable::AccessDenied)),
+            (7, Ok(usage(7, 2, 400))),
+        ]);
+        let kids: Kids = HashMap::from([
+            (1, Ok((vec![2, 3, 4, 5, 6], false))),
+            (2, Ok((vec![7], false))),
+            // A refused child list is a gap, not "no children".
+            (7, Err(Unavailable::Failed(12))),
+        ]);
+        let (samples, gaps) = walk(&table, &kids, 64).unwrap();
+        let pids: Vec<u32> = samples.iter().map(|s| s.pid).collect();
+        assert_eq!(pids, [1, 2, 7]);
+        assert_eq!(
+            gaps,
+            WalkGaps {
+                truncated: false,
+                unreadable: 2,
+                changed: 2
+            }
+        );
+        let seven = &samples[2];
+        assert_eq!(seven.parent, Some(2));
+        assert_eq!(seven.start, Some(400));
+        assert_eq!(seven.phys_footprint_kib, Some(50));
+        assert_eq!(seven.rss_kib, Some(100));
+        assert_eq!(seven.working_set_kib, None, "no Windows measure on macOS");
+        assert_eq!(seven.pss_kib, None, "nothing is labelled PSS");
+    }
+
+    #[test]
+    fn a_walk_is_bounded_and_an_unreadable_root_reads_nothing() {
+        let mut table: Table = HashMap::from([(1, Ok(usage(1, 0, 1)))]);
+        let mut kids: Kids = HashMap::new();
+        kids.insert(1, Ok(((2..40).collect(), true)));
+        for pid in 2..40 {
+            table.insert(pid, Ok(usage(pid, 1, 10)));
+        }
+        let (samples, gaps) = walk(&table, &kids, 8).unwrap();
+        assert_eq!(samples.len(), 8);
+        assert!(gaps.truncated);
+        table.insert(1, Err(Unavailable::AccessDenied));
+        assert!(walk(&table, &kids, 8).is_none());
+    }
+
+    fn tree(serial: u64, pid: u32, members: &[u32]) -> ide_process::TreeUsage {
+        ide_process::TreeUsage {
+            pid,
+            serial,
+            members: Some(members.to_vec()),
+            cpu_ns: Some(5_000),
+            active: Some(u32::try_from(members.len()).unwrap()),
+            ..ide_process::TreeUsage::default()
+        }
+    }
+
+    #[test]
+    fn only_members_the_job_still_lists_after_opening_are_read() {
+        let opened = vec![(1, 11, "a"), (1, 12, "b"), (2, 21, "c"), (1, 13, "d")];
+        let after = [
+            tree(1, 10, &[10, 11, 13]),
+            // Tree 2 was replaced by a new tree reusing pid 20: serial 3.
+            tree(3, 20, &[20, 21]),
+        ];
+        let (kept, dropped) = confirmed_members(opened, &after);
+        assert_eq!(kept, vec![(11, "a"), (13, "d")]);
+        assert_eq!(dropped, 2);
+    }
+
+    #[test]
+    fn member_memory_is_added_and_job_cpu_is_counted_once() {
+        let trees = [tree(1, 10, &[10, 11, 12])];
+        let (mut samples, _) =
+            samples_from_jobs(1, ide_process::ProcessMemory::default(), &trees, 64);
+        let readings = HashMap::from([
+            (
+                11,
+                Memory {
+                    working_set_kib: Some(300),
+                    private_commit_kib: Some(200),
+                    ..Memory::default()
+                },
+            ),
+            // A reading for the tree's first process is ignored: its memory
+            // comes from the supervisor.
+            (
+                10,
+                Memory {
+                    working_set_kib: Some(9),
+                    ..Memory::default()
+                },
+            ),
+        ]);
+        apply_member_memory(&mut samples, &readings);
+        let by = |pid: u32| samples.iter().find(|s| s.pid == pid).unwrap();
+        assert_eq!(by(11).private_commit_kib, Some(200));
+        assert_eq!(by(11).working_set_kib, Some(300));
+        assert_eq!(by(12).private_commit_kib, None, "unread stays unknown");
+        assert_eq!(by(10).working_set_kib, None);
+        // CPU: the job total on its first process only.
+        assert_eq!(by(10).cpu_ns, Some(5_000));
+        assert_eq!(by(11).cpu_ns, None);
+        assert_eq!(by(11).cpu_counted_with, Some(10));
     }
 }

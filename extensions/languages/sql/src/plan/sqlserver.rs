@@ -129,7 +129,10 @@ impl Reader<'_, '_> {
             return Ok(statement);
         };
         if let Some(stats) = child(query_plan, "QueryTimeStats") {
-            for (attribute, label) in [("ElapsedTime", "wall-clock elapsed (ms)"), ("CpuTime", "CPU across workers (ms)")] {
+            for (attribute, label) in [
+                ("ElapsedTime", "wall-clock elapsed (ms)"),
+                ("CpuTime", "CPU across workers (ms)"),
+            ] {
                 if let Some(value) = stats.attribute(attribute) {
                     statement.facts.push((label.into(), clip(value)));
                 }
@@ -218,7 +221,8 @@ impl Reader<'_, '_> {
             // executions, while the estimate covers the whole branch: one
             // execution of the branch is one execution on every thread.
             let (mut rows, mut executions, mut threads) = (0.0, 0.0_f64, 0u32);
-            let (mut slowest, mut summed, mut timed, mut cpu) = (None::<f64>, 0.0, 0u32, None::<f64>);
+            let (mut slowest, mut summed, mut timed, mut cpu) =
+                (None::<f64>, 0.0, 0u32, None::<f64>);
             let mut batch = false;
             for thread in &parts.runtime {
                 let value = |name: &str| {

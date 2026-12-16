@@ -757,9 +757,11 @@ fn sampler_loop(
     }
 }
 
-/// Read the processes: Linux walks `/proc` from this process; Windows
-/// reads each supervised tree through its job object; elsewhere nothing.
-/// Also says, in words, what could not be measured.
+/// Read the processes: Linux walks `/proc` from this process; macOS walks
+/// this process's children through E-06 (`ide-sys`); Windows reads each
+/// supervised tree through its job object, and each member's own memory
+/// through E-06 once the job confirms it after opening. Also says, in
+/// words, what could not be measured.
 fn read_processes(
     own: u32,
     request: &Request,
@@ -767,22 +769,22 @@ fn read_processes(
     if let Some(tree) = metrics::sample_tree(own, MAX_PROCESSES) {
         return (Some(tree), Vec::new());
     }
+    if cfg!(target_os = "macos") {
+        return read_macos(own);
+    }
     if !cfg!(windows) {
-        // macOS: the reader (E-06, ide-sys) waits for its review and final
-        // approval before product builds use it.
         return (
             None,
             vec![
-                "Per-process CPU and memory are not read on this platform yet; only \
-                 Sorite's own work is shown"
+                "Per-process CPU and memory are not read on this platform; only Sorite's own work \
+                 is shown"
                     .to_owned(),
             ],
         );
     }
     let trees: Vec<ide_process::TreeUsage> =
         request.supervisors.iter().flat_map(|s| s.usage()).collect();
-    let mut limitations =
-        vec!["Sorite's own CPU time is not read on Windows yet; totals leave CPU out".to_owned()];
+    let mut limitations = Vec::new();
     let unlisted = trees
         .iter()
         .filter(|t| t.members.is_none() && t.active.unwrap_or(0) > 1)
@@ -803,17 +805,113 @@ fn read_processes(
             "{terminals} terminals are not measured on Windows (their shells are not in a job object)"
         ));
     }
-    if trees
-        .iter()
-        .any(|t| t.members.as_ref().is_some_and(|m| m.len() > 1))
-    {
-        limitations.push(
-            "Memory of processes a tree's first process started is not read on Windows yet; such rows show CPU for the whole tree and memory as unavailable".to_owned(),
-        );
-    }
-    let read =
+    let mut read =
         metrics::samples_from_jobs(own, ide_process::current_memory(), &trees, MAX_PROCESSES);
+    windows_details(request, &trees, &mut read.0, &mut limitations);
     (Some(read), limitations)
+}
+
+/// macOS: this process and its descendants through E-06.
+fn read_macos(own: u32) -> (Option<(Vec<ProcessSample>, bool)>, Vec<String>) {
+    use ide_sys::process_metrics as pm;
+    let mut read = pm::read;
+    let mut children = pm::children;
+    let Some((samples, gaps)) = metrics::walk_tree(own, MAX_PROCESSES, &mut read, &mut children)
+    else {
+        return (
+            None,
+            vec!["This process's figures could not be read".to_owned()],
+        );
+    };
+    let mut limitations = Vec::new();
+    if gaps.unreadable > 0 {
+        limitations.push(format!(
+            "{} processes or child lists could not be read (refused or failed); figures are incomplete",
+            gaps.unreadable
+        ));
+    }
+    if gaps.changed > 0 {
+        limitations.push(format!(
+            "{} listed processes had changed when read (ended and replaced, or moved away) and are not counted",
+            gaps.changed
+        ));
+    }
+    (Some((samples, gaps.truncated)), limitations)
+}
+
+/// Windows, E-06: Sorite's own CPU time, and the memory of each job member
+/// other than a tree's first process. A member's handle is opened, then
+/// the job is asked again; only a pid the same tree still lists is read
+/// (the open handle pins it, so it is the job's process). CPU stays the
+/// job's total on the first process, never added per member.
+#[cfg(windows)]
+fn windows_details(
+    request: &Request,
+    trees: &[ide_process::TreeUsage],
+    samples: &mut [ProcessSample],
+    limitations: &mut Vec<String>,
+) {
+    use ide_sys::process_metrics::{Process, Unavailable};
+    match Process::current().and_then(|p| p.read()) {
+        Ok(own) if own.cpu_ns.is_some() => {
+            if let Some(first) = samples.first_mut() {
+                first.cpu_ns = own.cpu_ns;
+            }
+        }
+        _ => limitations
+            .push("Sorite's own CPU time could not be read; totals leave CPU out".to_owned()),
+    }
+    let mut opened = Vec::new();
+    let mut unopened = 0usize;
+    for tree in trees {
+        for &pid in tree.members.iter().flatten() {
+            if pid == tree.pid || opened.len() >= MAX_PROCESSES {
+                continue;
+            }
+            match Process::open(pid) {
+                Ok(handle) => opened.push((tree.serial, pid, handle)),
+                Err(Unavailable::Exited) => {}
+                Err(_) => unopened += 1,
+            }
+        }
+    }
+    if opened.is_empty() && unopened == 0 {
+        return;
+    }
+    let after: Vec<ide_process::TreeUsage> =
+        request.supervisors.iter().flat_map(|s| s.usage()).collect();
+    let (confirmed, dropped) = metrics::confirmed_members(opened, &after);
+    let mut readings = HashMap::new();
+    let mut unread = unopened;
+    for (pid, handle) in confirmed {
+        match handle.read() {
+            Ok(usage) => {
+                readings.insert(pid, usage.memory);
+            }
+            Err(Unavailable::Exited) => {}
+            Err(_) => unread += 1,
+        }
+    }
+    metrics::apply_member_memory(samples, &readings);
+    if unread > 0 {
+        limitations.push(format!(
+            "{unread} processes in Sorite's jobs could not be read; their memory is not shown"
+        ));
+    }
+    if dropped > 0 {
+        limitations.push(format!(
+            "{dropped} processes left their job while being read; their memory is not shown"
+        ));
+    }
+}
+
+#[cfg(not(windows))]
+fn windows_details(
+    _: &Request,
+    _: &[ide_process::TreeUsage],
+    _: &mut [ProcessSample],
+    _: &mut Vec<String>,
+) {
 }
 
 /// Bytes under `path`, without following links, visiting at most

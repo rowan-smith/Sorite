@@ -81,12 +81,14 @@ A language service that crashes or fails raises a notification that opens the Re
 | Platform | Processes | CPU | Memory |
 |---|---|---|---|
 | Linux | Every process below Sorite, from `/proc` | Per process | PSS, private, RSS |
-| Windows | Each supervised tree, from the job object `ide-process` already holds | Per tree (every process ever in the job, ended ones too) | Private commit and working set of Sorite and of each tree's first process |
-| macOS | None yet | None | None |
+| Windows | Each supervised tree, from the job object `ide-process` already holds | Sorite's own; per tree (every process ever in the job, ended ones too), never also per member | Private commit and working set of Sorite and of every current member of each tree |
+| macOS | Every process below Sorite, walked from Sorite's children | Per process | Footprint, RSS |
 
-:::info Windows and macOS gaps wait for unsafe exception E-06
-Sorite's own CPU on Windows, the memory of a tree's other processes, terminals on Windows (their shells are not in a job), and everything on macOS need operating-system calls with no safe API. They are implemented in `ide-sys` as register entry E-06, approved in principle, and are not used by Sorite until an independent soundness review passes and the owner approves them ([unsafe exception register](../development/unsafe-exceptions.md)). Until then the sample says what is not measured.
-:::
+Windows and macOS figures come from `ide-sys`, unsafe exception E-06 ([register](../development/unsafe-exceptions.md#e-06-read-only-process-accounting-ide-sys)), approved 2026-12-16 with integration conditions:
+
+- **Windows:** a member's memory is read only if, after its handle is opened, the job still lists it (the handle pins the pid, so a reused pid that left the job is dropped and reported). CPU stays the job's total on the tree's row; member rows carry no CPU, so nothing is counted twice. Terminals are still not measured, because their shells are not in a job.
+- **macOS:** a child counts only if, when read, its parent is still the process that listed it and it started no earlier than that parent; anything else is reported as changed, never counted. The reader also checks the start time before and after its figures. An unreadable child list or process makes the result incomplete, said in words.
+- Both: at most the monitor's process limit, sampling only while the view is open (or `resources.sample_when_hidden` is on), and no handle or pointer leaves `ide-sys`.
 
 ### Detached build daemons
 

@@ -1,6 +1,6 @@
 # 0087: Resource monitor attributes process trees to their owners and samples only while shown
 
-- Status: Accepted (2026-12-15) with amendments, at the Phase 3 030 checkpoint. Unsafe exception E-06 is approved in principle only (see [Cross-platform figures](#cross-platform-figures)).
+- Status: Accepted (2026-12-15) with amendments, at the Phase 3 030 checkpoint. Unsafe exception E-06 received final approval on 2026-12-16 and is integrated under the owner's conditions (see [Cross-platform figures](#cross-platform-figures)).
 - Date: 2026-12-15
 - Builds on [0054](./0054-subsystem-ownership.md) (subsystems), [0052](./0052-core-invalidation-events.md) (invalidations), [0064](./0064-unsafe-rust-exception-policy.md) (unsafe exceptions) and the process supervision of PF-011; design: [Resource monitor](../architecture/resource-monitor.md)
 
@@ -31,7 +31,7 @@ Options compared for Windows and macOS (amendment 1):
 | `libproc` 0.15 (macOS) | Runs `bindgen` with `libclang` in every macOS build | MIT, active | Has footprint; CPU stays in Mach units, so Apple-silicon CPU needs an unsafe timebase call anyway | None |
 | Narrow wrapper in `ide-sys` (E-06) | `libc` (already in the tree) and `windows-sys` 0.61 (already in the tree) | First-party | Exactly the measures named above, with identity checks | 10 registered calls |
 
-The decision: job objects on Windows now; E-06 for macOS and for Windows' own CPU and per-process memory, **approved in principle** on 2026-12-15 and built in `ide-sys` with its platform tests. No product crate depends on `ide-sys` until an independent soundness review passes and the owner gives final approval. `sysinfo` and `libproc` were rejected for the reasons in the table.
+The decision: job objects on Windows now; E-06 for macOS and for Windows' own CPU and per-process memory, **approved in principle** on 2026-12-15 and built in `ide-sys` with its platform tests. The independent review passed and the owner gave final approval on 2026-12-16; `ide-core` uses it under the integration conditions recorded in the [validation ledger](../roadmap/phase-3-validation.md#e06-integration). `sysinfo` and `libproc` were rejected for the reasons in the table.
 
 ## Detached daemons
 
@@ -46,5 +46,5 @@ Considered and rejected: tracking daemons by name or command line (a PID heurist
 - The monitor costs nothing while hidden, and what it costs while shown is visible in every sample.
 - Supervised processes carry the package run id as their operation, so a package command's row can be cancelled.
 - Detached daemons on Linux and macOS are not counted; on Windows they count with their task and end with it.
-- Windows shows CPU per supervised tree and memory for each tree's first process and Sorite; terminals, Sorite's own CPU and the memory of a tree's other processes are reported as not measured until E-06 is approved.
-- macOS reports per-process figures as unavailable until E-06 is approved.
+- Windows shows CPU per supervised tree plus Sorite's own, and memory for Sorite and every current member of each tree (membership rechecked after opening); terminals are reported as not measured.
+- macOS walks Sorite's descendants with identity checks and reports footprint, RSS and CPU per process (since 2026-12-16).

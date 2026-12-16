@@ -274,7 +274,11 @@ fn a_sql_server_sort_spill_is_reported_from_the_engine_warning() {
     let nodes = all_nodes(plan.statements[0].root.as_ref().unwrap());
     let sort = nodes.iter().find(|n| n.operation == "Sort").unwrap();
     assert!(sort.warnings.iter().any(|w| w.starts_with("SpillToTempDb")));
-    assert!(sort.warnings.iter().any(|w| w.starts_with("SortSpillDetails")));
+    assert!(
+        sort.warnings
+            .iter()
+            .any(|w| w.starts_with("SortSpillDetails"))
+    );
     // Batch mode: the sort's time is its own, not its subtree's.
     assert_eq!(sort.timing.unwrap().scope, TimeScope::Exclusive);
     let (_, _, findings) = inspect("q.sqlplan", mssql("sort-spill.actual.sqlplan"));
@@ -319,8 +323,7 @@ fn a_parallel_sql_server_plan_keeps_wall_clock_thread_and_worker_time_apart() {
         .unwrap();
     assert_eq!(products.estimated_rows, Some(5000.0));
     assert_eq!(products.actual_rows, Some(5000.0));
-    let (inspection, text, findings) =
-        inspect("q.sqlplan", mssql("join-aggregate.actual.sqlplan"));
+    let (inspection, text, findings) = inspect("q.sqlplan", mssql("join-aggregate.actual.sqlplan"));
     assert!(text.contains("ms own (batch mode)"), "{text}");
     assert!(text.contains("worker time over 4 threads"), "{text}");
     assert!(
@@ -342,7 +345,12 @@ fn a_parallel_sql_server_plan_keeps_wall_clock_thread_and_worker_time_apart() {
 #[test]
 fn estimated_plans_never_show_milliseconds() {
     let mut names: Vec<String> = vec!["pg16-estimated-cte.json".into()];
-    for q in ["join-aggregate", "missing-index", "seek-lookup", "sort-spill"] {
+    for q in [
+        "join-aggregate",
+        "missing-index",
+        "seek-lookup",
+        "sort-spill",
+    ] {
         names.push(format!("{MSSQL}/{q}.estimated.sqlplan"));
     }
     for name in names {
@@ -420,7 +428,10 @@ fn malformed_and_hostile_documents_are_errors_never_panics() {
         assert!(result.is_err(), "{name}: {:?}", result);
     }
     // Every prefix of the real documents: an error or a plan, never a panic.
-    for name in ["pg16-analyze-join.json", "mssql2022/join-aggregate.actual.sqlplan"] {
+    for name in [
+        "pg16-analyze-join.json",
+        "mssql2022/join-aggregate.actual.sqlplan",
+    ] {
         let bytes = fixture(name);
         for end in (0..bytes.len()).step_by(97) {
             let _ = read_plan(name, &bytes[..end]);
@@ -540,10 +551,7 @@ fn self_values(text: &str) -> Vec<f64> {
             let (_, rest) = l
                 .split_once("self cost ")
                 .or_else(|| l.split_once("· self "))?;
-            rest.split([' ', '·'])
-                .next()?
-                .parse::<f64>()
-                .ok()
+            rest.split([' ', '·']).next()?.parse::<f64>().ok()
         })
         .collect()
 }
@@ -572,7 +580,12 @@ fn serial_self_values_partition_the_statement_without_double_counting_ctes() {
     ]
     .map(String::from)
     .to_vec();
-    for q in ["join-aggregate", "missing-index", "seek-lookup", "sort-spill"] {
+    for q in [
+        "join-aggregate",
+        "missing-index",
+        "seek-lookup",
+        "sort-spill",
+    ] {
         names.push(format!("{MSSQL}/{q}.estimated.sqlplan"));
     }
     for name in names {
