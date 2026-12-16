@@ -44,7 +44,9 @@ use crate::task::{TaskAction, TaskPlan};
 /// conversion ([`crate::profiling::ProfilePlan::convert`]) and frame
 /// locations ([`LanguageProvider::locate_profile_frames`]); 3.10 added
 /// `perf script` captures ([`crate::profiling::CaptureFormat::PerfScript`]);
-/// 3.11 added [`crate::task::OutputParser::merged_output`].
+/// 3.11 added [`crate::task::OutputParser::merged_output`]; 3.12 added
+/// in-process analysers ([`ProviderRole::Analysis`],
+/// [`LanguageProvider::analyser`], [`crate::analysis`], ADR 0095).
 pub const PROVIDER_CONTRACT_VERSION: u32 = 3;
 
 /// The contract a language provider registration names in its
@@ -53,7 +55,7 @@ pub const PROVIDER_CONTRACT_ID: &str = "sorite.language.provider";
 
 /// [`PROVIDER_CONTRACT_VERSION`] as a contract version.
 pub const PROVIDER_CONTRACT: ide_contracts::ContractVersion =
-    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 11);
+    ide_contracts::ContractVersion::new(PROVIDER_CONTRACT_VERSION as u16, 12);
 
 /// Stable, qualified provider name: `publisher.extension/local-name`, e.g.
 /// `sorite.rust/project`.
@@ -120,10 +122,14 @@ pub enum ProviderRole {
     Dependencies,
     /// Starting a program under the ecosystem's profiler (Phase 3 031).
     Profiling,
+    /// In-process diagnostics, outline, folding, completion and
+    /// formatting from text alone (ADR 0095). Trusted bundled providers
+    /// only.
+    Analysis,
 }
 
 impl ProviderRole {
-    pub const ALL: [ProviderRole; 10] = [
+    pub const ALL: [ProviderRole; 11] = [
         ProviderRole::Project,
         ProviderRole::Toolchain,
         ProviderRole::Semantic,
@@ -134,6 +140,7 @@ impl ProviderRole {
         ProviderRole::Tests,
         ProviderRole::Dependencies,
         ProviderRole::Profiling,
+        ProviderRole::Analysis,
     ];
 
     pub fn label(self) -> &'static str {
@@ -148,6 +155,7 @@ impl ProviderRole {
             ProviderRole::Tests => "tests",
             ProviderRole::Dependencies => "dependencies",
             ProviderRole::Profiling => "profiling",
+            ProviderRole::Analysis => "analysis",
         }
     }
 }
@@ -725,6 +733,16 @@ pub trait LanguageProvider: Send + Sync + fmt::Debug {
         _folder: &Path,
     ) -> Result<crate::testing::CoverageSetup, ProviderError> {
         Err(ProviderError::unsupported(self.id(), ProviderRole::Tests))
+    }
+
+    // ---- analysis (ADR 0095) --------------------------------------------------
+
+    /// The in-process analyser of a provider with the
+    /// [`ProviderRole::Analysis`] role, built when the host first needs it
+    /// (lazy activation). The host owns the work: its worker, budgets,
+    /// precedence and stale-result removal.
+    fn analyser(&self) -> Option<std::sync::Arc<dyn crate::analysis::Analyser>> {
+        None
     }
 
     // ---- profiling (Phase 3 031) -------------------------------------------

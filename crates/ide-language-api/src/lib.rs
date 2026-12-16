@@ -11,6 +11,7 @@
 //! cancellation token; it never depends on `ide-languages`, `ide-core` or
 //! any ecosystem crate (checked by `tests/dependencies.rs`).
 
+pub mod analysis;
 mod capability;
 pub mod dependencies;
 mod language;
