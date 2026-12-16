@@ -76,7 +76,10 @@ pub struct ComparisonView {
     pub id: u64,
     pub path: PathBuf,
     pub old_path: Option<PathBuf>,
+    /// The VCS provider; empty for an editor-against-disk comparison of
+    /// a file in no repository (NF-R27).
     pub provider: String,
+    /// The repository's root, or the open folder when there is none.
     pub repo_root: PathBuf,
     pub left: SideView,
     pub right: SideView,
@@ -703,6 +706,7 @@ impl Ide {
         let path = entry.path.clone();
         let (left, right) = (entry.left.clone(), entry.right.clone());
         let owner = self.vcs.owner_with(&path, Capability::Content);
+        let folder = self.owner_root(&path).map(|w| w.root().to_path_buf());
         let buffer = self
             .document_for_path(&path)
             .map(|d| (d.text.text(), d.text.revision().0, d.is_dirty()));
@@ -713,21 +717,16 @@ impl Ide {
         let request = entry.request;
         let needs_provider =
             matches!(left, DiffSide::Revision(_)) || matches!(right, DiffSide::Revision(_));
-        let (repo, provider) = match owner {
-            Some(found) => found,
-            None if needs_provider => {
-                entry.state = ComparisonState::Failed(
-                    "no version control repository offers content for this file".into(),
-                );
-                self.vcs.diffs.changed_comparisons.insert(id);
-                return;
-            }
-            None => {
-                entry.state = ComparisonState::Failed("not in a repository".into());
-                self.vcs.diffs.changed_comparisons.insert(id);
-                return;
-            }
-        };
+        // Editor against disk needs no provider (NF-R27): such a comparison
+        // runs outside a repository too, with its own cancel and the same
+        // limits, and offers no provider actions.
+        if owner.is_none() && needs_provider {
+            entry.state = ComparisonState::Failed(
+                "no version control repository offers content for this file".into(),
+            );
+            self.vcs.diffs.changed_comparisons.insert(id);
+            return;
+        }
         if (left == DiffSide::Buffer || right == DiffSide::Buffer) && buffer.is_none() {
             entry.state = ComparisonState::Failed("the file is not open in an editor".into());
             self.vcs.diffs.changed_comparisons.insert(id);
@@ -735,9 +734,12 @@ impl Ide {
         }
         let cancel = Cancel::new();
         entry.cancel = Some(cancel.clone());
-        let ctx = self
-            .vcs
-            .context(self.vcs_workspace_of(&repo.root), cancel.clone());
+        let provided = owner.map(|(repo, provider)| {
+            let ctx = self
+                .vcs
+                .context(self.vcs_workspace_of(&repo.root), cancel.clone());
+            (repo, provider, ctx)
+        });
         let tx = self.vcs.diffs.tx.clone();
         let waker = self.vcs.waker.clone();
         let spawned = self.vcs.pool.spawn(crate::pool::Lane::VcsRead, move || {
@@ -767,11 +769,12 @@ impl Ide {
                         "Nothing (before the first revision)".to_owned(),
                     ),
                     DiffSide::Revision(rev) => {
-                        let mut snapshot = provider.content(&repo, &path, rev, &ctx)?;
+                        let (repo, provider, ctx) = provided.as_ref().expect("checked");
+                        let mut snapshot = provider.content(repo, &path, rev, ctx)?;
                         if snapshot.content == Content::Missing
                             && let Some(old) = &old_path
                         {
-                            snapshot = provider.content(&repo, old, rev, &ctx)?;
+                            snapshot = provider.content(repo, old, rev, ctx)?;
                         }
                         (snapshot, provider.revision_label(rev))
                     }
@@ -795,21 +798,29 @@ impl Ide {
                 }
                 let d = match (text(&l.content), text(&r.content)) {
                     (Some(a), Some(b)) => {
-                        Some(diff::diff_texts(a, b, DiffLimits::default(), &ctx.cancel)?)
+                        Some(diff::diff_texts(a, b, DiffLimits::default(), &cancel)?)
                     }
                     _ => None,
                 };
-                let actions = provider
-                    .change_actions(&repo)
-                    .into_iter()
-                    .filter(|a| l.side.matches(&a.left) && r.side.matches(&a.right))
-                    .collect();
+                let actions = provided
+                    .as_ref()
+                    .map_or_else(Vec::new, |(repo, provider, _)| {
+                        provider
+                            .change_actions(repo)
+                            .into_iter()
+                            .filter(|a| l.side.matches(&a.left) && r.side.matches(&a.right))
+                            .collect()
+                    });
+                let (provider_id, repo_root) = match &provided {
+                    Some((repo, _, _)) => (repo.provider.clone(), repo.root.clone()),
+                    None => (String::new(), folder.clone().unwrap_or_default()),
+                };
                 Ok(Box::new(ComparisonView {
                     id,
                     path: path.clone(),
                     old_path: old_path.clone(),
-                    provider: repo.provider.clone(),
-                    repo_root: repo.root.clone(),
+                    provider: provider_id,
+                    repo_root,
                     left: l,
                     right: r,
                     diff: d,
