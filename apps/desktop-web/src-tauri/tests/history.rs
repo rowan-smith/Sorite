@@ -12,6 +12,7 @@ use sorite_web::history::{WireDeletedFiles, WireHistory, WireHistoryText, WireRe
 use sorite_web::navigation::ReviewOutcome;
 use sorite_web::owner::{Owner, OwnerHandle, OwnerOptions};
 use sorite_web::protocol::{BridgeError, Event};
+use sorite_web::vcs_diff::{WireComparison, WireDiffSide};
 
 struct Session {
     _dir: tempfile::TempDir,
@@ -115,6 +116,31 @@ fn history_is_opt_in_excludes_secrets_and_restores_a_deleted_file_through_review
     });
     assert_eq!(entries[0].label, "Opened");
     assert_eq!(s.text(&entries[0].id), "a\n");
+
+    // The core compares a copy with the editor itself (NF-028): no
+    // repository, no actions; the page draws its hunks.
+    let copy = WireDiffSide::LocalCopy {
+        id: entries[0].id.clone(),
+    };
+    let id = s
+        .call(move |o| o.vcs_compare("a.txt", &copy, &WireDiffSide::Buffer))
+        .unwrap();
+    let ready = s.until("the copy's comparison", |s| {
+        let id = id.clone();
+        match s.call(move |o| o.vcs_comparison(&id)).unwrap() {
+            WireComparison::Loading => None,
+            WireComparison::Ready(r) => Some(r),
+            other => panic!("{other:?}"),
+        }
+    });
+    assert!(matches!(ready.left.side, WireDiffSide::LocalCopy { .. }));
+    assert_eq!(ready.right.side, WireDiffSide::Buffer);
+    assert!(ready.actions.is_empty());
+    assert_eq!(
+        ready.hunks.map(|h| h.len()),
+        Some(0),
+        "the copy is the text"
+    );
 
     // Deleted as a file operation: the open document closes, a copy stays.
     let reply = s

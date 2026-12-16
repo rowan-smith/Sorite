@@ -54,7 +54,7 @@ From the specification's [correctness table](./native-frontend-migration.md#corr
 | Multi-caret | Core typing rules for every selection in one transaction; affinity survives undo, redo and external edits | [NF-013](./native-frontend-validation.md#nf-013-editor-features-and-multi-caret-correctness) | Met (CI) |
 | Input | Real input methods on each platform | Injected-event tests only | Open: PV-6 |
 | Terminal | Colours and attributes from the core's snapshot | [NF-016](./native-frontend-validation.md#nf-016-terminal-and-tasks) | Met (CI) |
-| Comparison | Side by side with aligned scrolling, staging and editing | [NF-019](./native-frontend-validation.md#nf-019-version-control-views) | Met (CI). Compare with Saved shows the core's hunks in both frontends; local history snapshots do not yet (needs a core snapshot side) |
+| Comparison | Side by side with aligned scrolling, staging and editing | [NF-019](./native-frontend-validation.md#nf-019-version-control-views) | Met (CI). Compare with Saved and local history copies show the core's hunks in both frontends |
 | Popups | A popup may leave the window where the platform allows | Deferred by the owner until screen-reader evidence | Open (deferred) |
 
 ## Specification rules, security, accessibility, platforms, budgets
@@ -128,7 +128,6 @@ Two kinds of entry still need wording before the final trace:
 ## What NF-029 still has to do
 
 - Finish the bounds table above for the remaining models (tests tree, settings lists, run targets) and give per-tab state a stated limit or the owner's acceptance.
-- Give local history snapshots the core's hunks (Compare with Saved is done), or record it as accepted.
 - Take in the owner-run kit results, fix what they find and update each row above; never clear a pending row with VM or CI evidence.
 - Final measurements by scope on hardware, and a proposal for steady-state budgets.
 - Hand-over notes for Phase 4H (benchmarks, P4H-004 preview start-up, P4H-016 rendering) and Phase 5 (tokens, visual regression).

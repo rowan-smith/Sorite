@@ -26,7 +26,7 @@ import {
 } from "../bridge/protocol";
 import type { CommandInfo, WireMenu, LocationsReply, ProblemsReply, WireReview, RecentFolder, WireEditorSettings, WireLayout } from "../bridge/generated/contract";
 import type { Transport } from "../bridge/transport";
-import type { WireChangeAction, WireDiffSide, WireHierarchy, WireActionScope, WireSelection } from "../bridge/protocol";
+import type { WireChangeAction, WireDiffSide, WireHierarchy, WireActionScope, WireSelection, WireHistoryEntry } from "../bridge/protocol";
 import { gotoChange } from "../editor/changes";
 import type { AiStart, RootInfo, RootsReply, WireVcsState, AiStateReply, DebugStateReply, WireAiCommand, WireDebugAction, WireTargetOption } from "../bridge/protocol";
 import { type DisplayOptions, Editor, SplitPane, editorLifecycle, type EditorHandle } from "../editor/Editor";
@@ -1614,6 +1614,26 @@ export function App({ transport }: { transport: Transport }) {
     }
   }
 
+  /** A local history copy beside the editor: the core's hunks (NF-028),
+   * or the two texts when the core can't compare them. */
+  async function compareWithCopy(entry: WireHistoryEntry, text: string) {
+    const path = tabs.find((t) => t.doc === active)?.path;
+    if (host && path && active) {
+      await handles.get(active)?.sync.settled();
+      const started = await host.vcsCompare(path, { kind: "localCopy", id: entry.id }, { kind: "buffer" }).catch(() => null);
+      if (started !== null) {
+        await showComparison(started, `${path}: copy “${entry.label}” ↔ editor`).catch((err: unknown) => fail("Could not compare", err));
+        return;
+      }
+    }
+    setDiff({
+      title: `${path ?? "File"}: compare with ${entry.label}`,
+      disk: text,
+      buffer: editor.current?.view.state.doc.toString() ?? "",
+      labels: [`copy “${entry.label}”`, "this editor"],
+    });
+  }
+
   function semanticCommand(
     kind: "completion" | "signatureHelp" | "definition" | "references" | "codeActions" | "implementations",
   ) {
@@ -2040,14 +2060,7 @@ host && id === "ai" && host.has("ai") ? (
             source={host}
             tick={historyTick}
             path={tab?.path ?? null}
-            compare={(entry, text) =>
-              setDiff({
-                title: `${tab?.path ?? "File"}: compare with ${entry.label}`,
-                disk: text,
-                buffer: editor.current?.view.state.doc.toString() ?? "",
-                labels: [`copy “${entry.label}”`, "this editor"],
-              })
-            }
+            compare={(entry, text) => void compareWithCopy(entry, text)}
             fail={fail}
           />
         ) : host && workspace && id === "search" && host.has("searchFiles") ? (

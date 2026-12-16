@@ -8,6 +8,7 @@ use std::time::SystemTime;
 
 use eframe::egui::{self, Role, WidgetInfo};
 use ide_core::Notice;
+use ide_core::vcs::diff::DiffSide;
 use ide_workbench::model::files;
 use ide_workbench::model::history::{self, Copies, Ready, Then};
 
@@ -203,6 +204,24 @@ impl AxiomApp {
                 }
             }
             Some(Ask::Read(id, then)) => {
+                // The core compares a copy with the editor (NF-028); the
+                // copy's text is read for a side-by-side view only when it
+                // can't.
+                if matches!(then, Then::Compare)
+                    && let Some(path) = self
+                        .active()
+                        .and_then(|d| self.ide.document(d))
+                        .map(|d| d.path.clone())
+                    && self.open_core_comparison(
+                        path,
+                        DiffSide::LocalCopy(id.clone()),
+                        DiffSide::Buffer,
+                        "local-copy",
+                        "Copy ↔ editor",
+                    )
+                {
+                    return;
+                }
                 if let Some(ready) = self.history.request(&mut self.ide, &id, then) {
                     self.history_ready(ready);
                 }

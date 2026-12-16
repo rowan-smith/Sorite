@@ -269,11 +269,35 @@ fn local_history_compares_and_restores_through_review() {
     frames(&mut h, 2);
     assert_every_control_named(h.root().accesskit_node());
 
+    // An unsaved line, so every copy differs from the editor.
+    h.state_mut()
+        .ide
+        .edit(doc, ide_core::text::EditCommand::Type("three\n".into()));
+    frames(&mut h, 2);
+    // The core compares the copy with the editor in a comparison tab.
     by_prefix(&h, "Compare with the copy from ").click();
     wait_until(&mut h, "the comparison", |app| {
-        matches!(app.dialog, Some(super::super::Dialog::Compare { .. }))
+        use ide_core::vcs::diff::{ComparisonState, DiffSide};
+        app.shell
+            .active_tab()
+            .and_then(|t| t.comparison())
+            .is_some_and(|id| {
+                matches!(
+                    app.ide.vcs_comparison(id),
+                    Some(ComparisonState::Ready(v))
+                        if v.diff.as_ref().is_some_and(|d| !d.hunks.is_empty())
+                            && matches!(v.left.side, DiffSide::LocalCopy(_))
+                            && matches!(v.right.side, DiffSide::Buffer)
+                            && v.actions.is_empty()
+                )
+            })
     });
-    h.state_mut().dialog = None;
+    assert!(h.state().dialog.is_none(), "a tab, not the old dialog");
+    frames(&mut h, 2);
+    assert_every_control_named(h.root().accesskit_node());
+    // Back to the file for the rest.
+    h.state_mut().open_file(&file);
+    wait_until(&mut h, "notes.md again", |app| app.active() == Some(doc));
     frames(&mut h, 2);
 
     by_prefix(&h, "Restore the copy from ").click();

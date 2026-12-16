@@ -184,13 +184,31 @@ impl AxiomApp {
     /// the core's hunks; false when the core cannot (a file outside the
     /// open folders).
     pub(super) fn open_saved_comparison(&mut self, path: PathBuf) -> bool {
-        let (left, right) = (DiffSide::Disk, DiffSide::Buffer);
+        self.open_core_comparison(
+            path,
+            DiffSide::Disk,
+            DiffSide::Buffer,
+            "saved",
+            "Saved ↔ editor",
+        )
+    }
+
+    /// Open the core's comparison of two sides of `path` in a comparison
+    /// tab; false when the core refuses it.
+    pub(super) fn open_core_comparison(
+        &mut self,
+        path: PathBuf,
+        left: DiffSide,
+        right: DiffSide,
+        choice: &str,
+        label: &str,
+    ) -> bool {
         let Ok(id) = self.ide.vcs_compare(&path, left.clone(), right.clone()) else {
             return false;
         };
         let choice = model::Choice {
-            id: "saved".into(),
-            label: "Saved ↔ editor".into(),
+            id: choice.into(),
+            label: label.into(),
             left: left.clone(),
             right: right.clone(),
         };
