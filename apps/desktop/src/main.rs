@@ -97,7 +97,8 @@ Options:
   -V, --version             Show the version
 
 Environment:
-  AXIOM_CONFIG_DIR          Configuration directory (default: platform config dir/axiom)
+  SORITE_CONFIG_DIR         Configuration directory (default: platform config dir/sorite;
+                            AXIOM_CONFIG_DIR is still accepted)
   SORITE_RENDERER           As --renderer (the command line wins)
   SORITE_PRESENTER          As --presenter
   SORITE_CARET              As --caret
@@ -114,7 +115,8 @@ fn parse_args() -> Result<Args, String> {
                 std::process::exit(0);
             }
             Some("-V" | "--version") => {
-                println!("axiom {}", env!("CARGO_PKG_VERSION"));
+                // What a tester unpacked, without a window or a session.
+                println!("Sorite {}", ide_core::startup::build_info().summary());
                 std::process::exit(0);
             }
             Some("--profile") => {
