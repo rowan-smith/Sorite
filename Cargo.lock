@@ -2100,6 +2100,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "ide-hosting"
+version = "0.1.0"
+dependencies = [
+ "ide-contracts",
+ "serde_json",
+]
+
+[[package]]
+name = "ide-hosting-github"
+version = "0.1.0"
+dependencies = [
+ "ide-hosting",
+ "serde_json",
+]
+
+[[package]]
+name = "ide-hosting-gitlab"
+version = "0.1.0"
+dependencies = [
+ "ide-hosting",
+ "serde_json",
+]
+
+[[package]]
 name = "ide-http"
 version = "0.1.0"
 dependencies = [

@@ -23,6 +23,9 @@ members = [
     "crates/ide-debug",
     "crates/ide-vcs",
     "extensions/version-control/git",
+    "crates/ide-hosting",
+    "extensions/version-control/github",
+    "extensions/version-control/gitlab",
     "crates/ide-artifacts",
     "crates/ide-artifacts-native",
     "crates/ide-coverage",
@@ -55,6 +58,9 @@ default-members = [
     "crates/ide-debug",
     "crates/ide-vcs",
     "extensions/version-control/git",
+    "crates/ide-hosting",
+    "extensions/version-control/github",
+    "extensions/version-control/gitlab",
     "crates/ide-artifacts",
     "crates/ide-artifacts-native",
     "crates/ide-coverage",
@@ -96,6 +102,9 @@ ide-terminal = { path = "crates/ide-terminal" }
 ide-debug = { path = "crates/ide-debug" }
 ide-vcs = { path = "crates/ide-vcs" }
 ide-vcs-git = { path = "extensions/version-control/git" }
+ide-hosting = { path = "crates/ide-hosting" }
+ide-hosting-github = { path = "extensions/version-control/github" }
+ide-hosting-gitlab = { path = "extensions/version-control/gitlab" }
 ide-artifacts = { path = "crates/ide-artifacts" }
 ide-artifacts-native = { path = "crates/ide-artifacts-native" }
 ide-coverage = { path = "crates/ide-coverage" }

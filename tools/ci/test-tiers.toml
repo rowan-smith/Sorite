@@ -32,6 +32,8 @@ ide-schemas = ["real_files"]
 ide-terminal = ["pty"]
 ide-text = ["multi_cursor"]
 ide-toolchains = ["discovery", "path_lookups"]
+ide-hosting-github = ["github"]
+ide-hosting-gitlab = ["gitlab"]
 ide-vcs-git = ["conflicts", "git", "history", "modules", "operations", "staging", "synthetic"]
 
 [deep]

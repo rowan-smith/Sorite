@@ -1,0 +1,6 @@
+[
+  { "old_path": "src/index.rs", "new_path": "src/index.rs", "new_file": false, "renamed_file": false, "deleted_file": false,
+    "diff": "@@ -10,2 +10,3 @@ fn flush\n     write();\n+    batch();\n     done();\n" },
+  { "old_path": "README", "new_path": "README.md", "new_file": false, "renamed_file": true, "deleted_file": false, "diff": "" },
+  { "old_path": "big.bin", "new_path": "big.bin", "new_file": false, "renamed_file": false, "deleted_file": true, "diff": "", "too_large": true }
+]

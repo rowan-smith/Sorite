@@ -1,0 +1,36 @@
+[
+  {
+    "iid": 7,
+    "title": "Draft: Speed up the indexer",
+    "author": { "username": "alex" },
+    "state": "opened",
+    "draft": true,
+    "source_branch": "faster-index",
+    "target_branch": "main",
+    "sha": "4444444444444444444444444444444444444444",
+    "diff_refs": {
+      "base_sha": "5555555555555555555555555555555555555555",
+      "head_sha": "4444444444444444444444444444444444444444",
+      "start_sha": "6666666666666666666666666666666666666666"
+    },
+    "updated_at": "2026-12-02T08:00:00.000Z",
+    "web_url": "https://gitlab.com/group/sub/proj/-/merge_requests/7",
+    "description": "Batches writes.",
+    "labels": ["performance"]
+  },
+  {
+    "iid": 6,
+    "title": "Old idea",
+    "author": { "username": "sam" },
+    "state": "locked",
+    "work_in_progress": false,
+    "source_branch": "idea",
+    "target_branch": "main",
+    "sha": "7777777777777777777777777777777777777777",
+    "diff_refs": null,
+    "updated_at": "2026-11-02T08:00:00.000Z",
+    "web_url": "https://gitlab.com/group/sub/proj/-/merge_requests/6",
+    "description": null,
+    "labels": []
+  }
+]
