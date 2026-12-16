@@ -287,7 +287,10 @@ fn the_languages_page_lists_file_associations() {
         }
         at = now;
     }
-    h.get_by_label("Open Settings File").click();
+    // Pressed through its accessibility action: on the macOS runner a
+    // pointer click after the scroll could still land beside the button
+    // (CI 49744105375); the button's own action is what this test checks.
+    h.get_by_label("Open Settings File").click_accesskit();
     // Opening the file goes through the core, which takes longer on a
     // loaded runner than a fixed number of frames.
     wait_until(&mut h, "the dialog to make way for the file", |app| {
