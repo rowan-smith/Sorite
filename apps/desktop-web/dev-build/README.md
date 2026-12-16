@@ -14,6 +14,20 @@ not publish it as a Sorite release.
   system will warn about it. Only run it if you trust the CI run it came
   from (the run's link is in `BUILD-INFO.json`).
 
+## Check the download
+
+Each archive has a `.sha256` file beside it in the CI run's artifact.
+Check it before running anything:
+
+- Linux: `sha256sum -c sorite-*.tar.gz.sha256`
+- macOS: `shasum -a 256 -c sorite-*.tar.gz.sha256`
+- Windows (PowerShell): `(Get-FileHash sorite-*.zip -Algorithm SHA256).Hash`
+  and compare it with the first word of the `.sha256` file.
+
+A matching checksum shows the file is the one CI built; it is not a
+signature. `BUILD-INFO.json` lists the inputs (commit, toolchain,
+lockfile digests) needed to rebuild it.
+
 ## Run it
 
 Start it from a terminal, with a folder or a file:
@@ -22,7 +36,7 @@ Start it from a terminal, with a folder or a file:
 sorite-web [--config <dir>] [<folder or file>]
 ```
 
-`--config <dir>` keeps its settings, session and recovery files apart from
+`--config <dir>` (or `SORITE_CONFIG_DIR`) keeps its settings, session and recovery files apart from
 any other Sorite installation; use a fresh directory for measurements.
 
 ### Windows 10/11 (x64)
