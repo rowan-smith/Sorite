@@ -210,6 +210,10 @@ enum ProviderKind { Syntax, Semantic }
 - Highlights are queried only for the window around the lines being drawn and reduced to non-overlapping spans of theme-independent classes (`keyword`, `function`, `type`, `string`, …). Themes map classes to colours.
 - Limits protect responsiveness and memory; see [lazy loading and resources](./lazy-loading.md#syntax-analysis-limits).
 
+## SQL and in-process analysers
+
+SQL has no language server. Its diagnostics, outline, folding, keyword completion and formatting come from an in-process analyser in the bundled `sorite.sql` extension, under limits the core enforces. See [language analysers](./language-analysers.md).
+
 ## Crate layout
 
 Since Phase 3 task 013D ([ADR 0042](../adr/0042-ecosystem-language-crates.md)):

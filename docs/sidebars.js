@@ -49,6 +49,7 @@ module.exports = {
         'architecture/debugging',
         'architecture/prediction',
         'architecture/artifact-inspection',
+        'architecture/language-analysers',
         'architecture/testing',
         'architecture/dependencies',
         'architecture/package-operations',

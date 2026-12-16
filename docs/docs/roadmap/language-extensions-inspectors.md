@@ -39,12 +39,13 @@ Categories: **A** implement now; **B** partial now; **C** deferred pending named
 | --- | --- | --- | --- | --- | --- |
 | Recognise `.sql` files as SQL (language id, icon, classification of `migrations/*.sql`) | **A** | manifest format 5 | none | done (ledger) | S |
 | Syntax highlighting (and SQL fences in Markdown for free) | **D** | `GrammarId`, highlight cache | grammar dependency | owner decision D-2 (binary size) | S once approved |
-| Dialect-aware parsing and syntax diagnostics | **D** | diagnostics store, structured-service pattern | in-process analyser contract | D-1 | M |
-| Keyword and function completion (per dialect) | **D** | completion model | same contract | D-1 | M |
-| Formatting | **D** | edit transactions | same contract; formatter dependency | D-1 | M |
-| Statement navigation, document symbols, folding | **D** | outline, folds | same contract | D-1 | M |
+| Dialect-aware lexical diagnostics (unclosed strings, comments, names; unbalanced parentheses) | **A** | analysis subsystem (ADR 0095) | none | done (ledger) | M |
+| Full syntax diagnostics | **D** | the same analyser | a parser | parser decision (ledger, SQL analyser evidence) | M |
+| Keyword completion (per dialect) | **A** | completion model | none | done (ledger) | S |
+| Formatting | **A** | edit transactions | none; checked statement by statement | done (ledger) | M |
+| Statement navigation, document symbols, folding | **A** | outline, folds | none | done (ledger) | M |
 | Commenting and indentation | **C** | none | comment toggle command, comment and indent rules in language contributions | P4-023 | S-M |
-| Dialect selection and configuration | **C** | ADR 0074 declarative settings (EM-004A) | something that consumes the dialect | D-1 then the same package | S |
+| Dialect selection and configuration | **A** | ADR 0074 declarative settings (EM-004A) | none (`sorite.sql.dialect`) | done (ledger) | S |
 | External SQL language servers (Postgres Language Server, sqls, sql-language-server) | **D** | declared adapters | these servers open database connections from their own config, bypassing the P4-028 safeguards | D-3 | M |
 | Schema-aware completion, table/column/relationship resolution, object navigation | **C** | none | P4-028 connections, P4-029 metadata | P4-029 (gated) | L |
 | Query execution, connection-bound consoles, result inspection | **C** | HTTP client bounded results, virtual documents | P4-029; console tab type | P4-029, AW-002 | L |
@@ -197,7 +198,8 @@ Deferred items are recorded in these packages, each in an "Amendment (2026-12-16
 | Offline execution plan inspector (PostgreSQL JSON, SQL Server showplan XML) | accepted, subject to CI | `7f2144b0`, `9afbd84b`, this commit | `extensions/languages/sql/tests/plans.rs` (19 tests); `crates/ide-core/tests/artifacts.rs` `a_saved_execution_plan_is_inspected_by_the_sql_module` | MySQL and SQLite formats; graphical plan (P5-011); live plans (P4-029). Disabling `sorite.sql` does not remove the inspector yet, the same gap as every bundled inspector (EM-008, EM-011) |
 | OpenAPI 3.0 validation | accepted, subject to CI | `15112736` | `crates/ide-core/tests/supporting_files.rs` `openapi_documents_are_checked_by_their_declared_version` | 3.1 needs `$dynamicRef` (P4-023); endpoints and contracts (P4-020/021, P4-030) |
 | SQL highlighting | investigating | | size measurement in D-2 | D-2 not accepted as a static increase; packaged or lazy grammars, lexical highlighting or a smaller grammar (P4-035, P4H-012) |
-| SQL analysis (diagnostics, symbols, folding, completion, formatting, dialects) | in progress | | | ADR 0095 accepted with amendments; contract and SQL analyser next |
+| Analysis contract and core subsystem (ADR 0095) | done, at checkpoint | `0d85f649` | `crates/ide-core/tests/analysis.rs` (8), contract unit tests; [architecture](../architecture/language-analysers.md) | |
+| SQL analyser: lexical diagnostics, outline, folding, keyword completion, checked formatting, five dialects | done, at checkpoint | `6e7ed565`, `059e623a`, `84d7f6e9` | `extensions/languages/sql/src/analysis/tests.rs` (16) on the dialect corpus `tests/fixtures/dialects/`; core end-to-end test; [evidence](#sql-analyser-evidence) | Full syntax diagnostics wait for the parser decision; schema-aware completion on P4-029; MariaDB, Oracle and DuckDB not covered |
 | Embedded languages | accepted, not started | | | ADR 0096 accepted with amendments, P4-023: Markdown migration first, then SQL and regex; after the next checkpoint |
 | Inspectors (LINQ, regex, DI, ORM, async, concurrency, serialization, memory) | deferred | | | section 2.4; D-5 investigation in P4-020; D-6 regex phases in P4-023; D-7 research only |
 | ADRs 0095 and 0096 | accepted with amendments | `e628a591`, this commit | `docs/docs/adr/` | |
@@ -213,6 +215,80 @@ The owner accepted ADRs 0095 and 0096 with amendments, recorded in each ADR's "A
 - **Boundaries:** no database execution client, no executable extension runtime and no independent language-server framework.
 
 **Next validation checkpoint:** after the ADR 0095 contract, the core `analysis` subsystem and the SQL analyser, with their tests and measurements. ADR 0096 work starts after that review.
+
+### SQL analyser evidence
+
+The owner chose option 3 on 2026-12-16: a lightweight dialect-aware lexer plus sqlformat as the first slice, with the lexer limited to lexical diagnostics, statement boundaries, outline, folding and keyword completion, and a comparison with sqlparser 0.64 before the checkpoint. The figures come from a scratch harness in this container (4 cores, release builds, `strip = true`). It is not part of the repository, and the figures are one machine's, not benchmarks.
+
+:::warning The lexer is not a syntax checker
+It reports none of the eight syntax errors in the comparison set (`SELEC 1`, `SELECT FROM WHERE`, `SELECT a b c FROM t`, ...). That is by design. Full syntax analysis stays an outstanding requirement until the parser decision.
+:::
+
+**Binary size** (stripped, one binary that reads a file):
+
+| Variant | Size | Added |
+| --- | --- | --- |
+| Base | 0.43 MB | |
+| Lexer and keywords | 0.47 MB | +0.04 MB |
+| Lexer and sqlformat | 0.64 MB | +0.21 MB |
+| sqlparser 0.64 (`std` only, any dialect) | 6.69 MB | +6.25 MB |
+| Tree-sitter 0.27 and tree-sitter-sequel 0.3.13 | 13.90 MB | +13.47 MB |
+
+**Start-up and idle memory** (the same binaries, doing nothing):
+
+| Variant | Warm start, median of 300 | Cold start, median of 15 (page cache dropped) | Idle RSS |
+| --- | --- | --- | --- |
+| Base | 1.36 ms | 3.60 ms | 2,132 KiB |
+| Lexer and sqlformat | 1.35 ms | 3.75 ms | 2,288 KiB |
+| sqlparser | 1.53 ms | 5.43 ms | 2,696 KiB |
+
+In the IDE the analyser adds no start-up work: it is built when the first SQL document opens, and its worker stops when the last one closes.
+
+**Analysis cost** (one call on a 2 MiB-stack worker, as in the IDE; median of 5; peak memory is the rise in the process's high-water mark):
+
+| Input | Lexer (whole analyser) | sqlparser, whole file | sqlparser, per statement |
+| --- | --- | --- | --- |
+| Dialect sample (1.5 KB) | 0.15 ms, 0.5 MiB | 0.4 ms, 3 MiB | 0.7 ms, 3.3 MiB |
+| 2,000 statements (276 KiB) | 6.5 ms, 2.5 MiB | 71 ms, 57 MiB | 51 ms, 7.7 MiB |
+| 4 MiB (the input limit, 29,929 statements) | 104 ms, 31 MiB | 1,061 ms, 803 MiB | 730 ms, 75 MiB |
+| 500,000 one-line statements (4.8 MiB, over the input limit, run directly) | 192 ms, 107 MiB | 6,018 ms, 6.7 GiB | 1,370 ms, 101 MiB |
+| One 2 MB string | 6.7 ms | 12 ms | 18 ms |
+| 100,000 nested parentheses | 4.8 ms, no diagnostic | "recursion limit exceeded" | the same |
+
+Per statement means each statement the lexer found is parsed alone, which is what an analyser would need in order to report more than the first error. Formatting a 4 MiB file takes about 1.1 s, mostly in sqlformat, inside the 2 s deadline on this machine. Fixes made because of these runs: block tracking no longer allocates per word (the lexer's peak on 4 MiB fell from 73 to 27 MiB), and a lex cut short at its token limit no longer reports the statement it stopped in.
+
+**Diagnostics on valid SQL** (the dialect corpus `tests/fixtures/dialects/`, 35 statements that each dialect accepts):
+
+| Dialect | Lexer | sqlparser 0.64 (that dialect) | tree-sitter-sequel (error nodes) |
+| --- | --- | --- | --- |
+| PostgreSQL | 0 | 1 (`DO $$ ... $$`) | 8 |
+| SQL Server | 0 | 2 (`CLUSTERED` in a column, procedure parameters) | 7 |
+| SQLite | 0 | 1 (`PRAGMA foreign_keys = ON`) | 6 |
+| MySQL | 0 | 2 (`COMMENT "..."`, `CREATE PROCEDURE ... BEGIN`) | 1 |
+
+The lexer's misses are every syntax error, by design. One gap is known: inside a T-SQL procedure without `BEGIN ... END`, the body's statements are listed as statements of their own. On these samples sqlparser would show 6 errors in valid code, and Tree-sitter 22, so neither is fit to report syntax errors in these dialects unchecked.
+
+**Pathological input** is bounded in all three: nesting is counted, not recursed (depth cap 256, then counted), errors stop at 200, tokens at 2 million, and cancellation is checked every 4,096 steps. sqlformat is not bounded on its own: its output grows with the square of the nesting, and 100,000 nested parentheses exhausted the container's memory in the harness. Formatting now leaves out statements nested deeper than 32 levels or over 256 KiB.
+
+**Formatting checks.** On the dialect samples sqlformat would have changed more than whitespace in 8 of 35 statements: it split `@@ROWCOUNT`, `@@TRANCOUNT`, `0x1F`, `U&'...'` and `E'...'`, padded `[body]` and the string `'\'`, and reflowed two dollar-quoted bodies. Each was caught by re-lexing, and that statement was left as written. MySQL files with `DELIMITER` are refused whole.
+
+**Overlap with a Tree-sitter SQL grammar.** Both would supply statement ranges, outline and folding. A grammar adds highlighting and error-tolerant trees, but on these samples its error nodes are not usable as diagnostics, and it costs 13.5 MB in the binary. The lexer already classifies every token (keyword or name, string, number, parameter, comment, operator), which is the input that lightweight lexical highlighting would need (one of the D-2 options, P4-035/P4H-012). Not built: highlighting stays a D-2 decision.
+
+**Dependency review** (ADR 0095 amendment 10):
+
+| Crate | Licence | Maintenance | Malformed input | Size | Resources |
+| --- | --- | --- | --- | --- | --- |
+| `sqlformat` 0.5.1 (with `winnow`, `unicode_categories`) | MIT OR Apache-2.0 | 0.5.1 released 2026-11-30, 0.5.0 2025-10, 0.4.0 2025-09 | never fails; can change tokens, so every result is re-lexed and checked | +0.17 MB | quadratic in nesting; bounded by the caps above |
+| `sqlparser` 0.64 (not added) | Apache-2.0 | 0.64 released 2026-11-09; about one release every two to four months | returns the first error; recursion limit 50 by default | +6.25 MB | about 200 bytes of AST per input byte on these files |
+
+**Recommendation for the parser decision.** Keep the lexer as the always-on layer, and do not add sqlparser as a default dependency now. On this evidence it would:
+
+- add 6.25 MB to the binary;
+- use 10 to 30 times the lexer's time and memory per file;
+- report errors in valid code in every dialect tested;
+- stop at the first error unless it is run per statement.
+
+If syntax diagnostics are wanted, the option to evaluate is sqlparser run per statement, only for the dialect the user chose, labelled as "sqlparser (dialect)" and off by default. It should be packaged or loaded lazily under the D-2 work rather than linked statically. Full syntax analysis is recorded as outstanding until that decision.
 
 ### Evidence notes
 
