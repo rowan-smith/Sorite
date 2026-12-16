@@ -296,6 +296,7 @@ const META: &[Meta] = &[
     ),
     meta("tests.continuous", "Continuous testing", C::Build, Live),
     meta("startup.mode", "On startup", C::General, Live),
+    meta("startup.splash", "Splash screen", C::General, NeedsRestart),
     meta(
         "hosting.enabled",
         "Pull and merge requests (GitHub, GitLab)",

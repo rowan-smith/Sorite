@@ -82,7 +82,7 @@ See [tasks and terminal](../architecture/tasks.md) for the limits and safety rul
 
 ## Configuration
 
-Settings live in the user config directory (`~/.config/axiom` on Linux; override with `AXIOM_CONFIG_DIR`):
+Settings live in the user config directory (`~/.config/sorite` on Linux, copied once from an older `~/.config/axiom`; override with `SORITE_CONFIG_DIR`, or the older `AXIOM_CONFIG_DIR`):
 
 | File | Purpose |
 |---|---|

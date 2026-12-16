@@ -23,13 +23,13 @@ import platform
 import shutil
 import subprocess
 import sys
-import tarfile
+import importlib.util
 import tempfile
-import zipfile
-from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools/packaging"))
+import devarchive  # noqa: E402
 PACKAGE = "axiom-desktop"
 HOST_PACKAGE = "axiom-preview-host"
 
@@ -39,8 +39,8 @@ This is an **unsigned, experimental** build of the native workbench
 (ADR 0044), made by CI for testing on real hardware. It is not a release.
 The WebView workbench (`sorite-web`) stays the default application.
 
-Run `sorite-native` (or `sorite-native.exe`) with a folder or file. It uses
-its own configuration folder; set `AXIOM_CONFIG_DIR` to choose another.
+Run `sorite-native` (or `sorite-native.exe`) with a folder or file. Set
+`SORITE_CONFIG_DIR` to choose a separate configuration folder when testing.
 
 - macOS: the binary is not signed or notarised. Clear the quarantine flag
   first: `xattr -d com.apple.quarantine sorite-native`.
@@ -62,6 +62,12 @@ engine itself.
 To measure it: `python3 tools/native-frontend/kit.py run --native PATH --out result.json`
 from a checkout of the same commit (see the native benchmarks page of the
 documentation). BUILD-INFO.json says which commit this is.
+
+Check the archive first with its `.sha256` file: `sha256sum -c` (Linux),
+`shasum -a 256 -c` (macOS) or `Get-FileHash` (Windows). A matching checksum
+is not a signature. BUILD-INFO.json identifies the source commit and the
+inputs needed to rebuild it. The native migration is
+being developed separately; feature coverage depends on this source.
 """
 
 
@@ -72,8 +78,19 @@ def run(*cmd: str) -> str:
         return "unknown"
 
 
+def licence_policy():
+    """The licence policy check of the WebView notices (deny.toml)."""
+    spec = importlib.util.spec_from_file_location(
+        "web_notices", ROOT / "apps/desktop-web/scripts/notices.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    allowed, exceptions = module.policy()
+    return lambda name, expr: module.satisfied(expr, allowed | exceptions.get(name, set()))
+
+
 def linked(target: str, manifest: Path, package: str) -> set:
-    """(name, version, licence, source) of every crate `package` links on `target`."""
+    """(name, version, licence, source) of every third-party crate `package`
+    links on `target`."""
     meta = json.loads(subprocess.run(
         ["cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", target,
          "--manifest-path", str(manifest)],
@@ -81,6 +98,8 @@ def linked(target: str, manifest: Path, package: str) -> set:
     packages = {p["id"]: p for p in meta["packages"]}
     nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
     start = next(p["id"] for p in meta["packages"] if p["name"] == package)
+    # Sorite's own crates are not third-party.
+    first_party = set(meta["workspace_members"])
     seen, stack = set(), [start]
     while stack:
         pid = stack.pop()
@@ -92,24 +111,30 @@ def linked(target: str, manifest: Path, package: str) -> set:
             if any(k["kind"] in (None, "build") for k in dep["dep_kinds"]):
                 stack.append(dep["pkg"])
     return {(packages[p]["name"], packages[p]["version"], packages[p].get("license") or "see crate",
-             packages[p].get("repository") or "") for p in seen if p != start}
+             packages[p].get("repository") or "") for p in seen
+            if p not in first_party and not packages[p]["name"].startswith("ide-")}
 
 
 def notices(target: str, preview_host: bool) -> str:
-    """Every crate the binaries link on `target`, with its licence."""
+    """Every third-party crate the binaries link on `target`, with its
+    licence. Fails if a crate has no licence or one outside the policy."""
     found = linked(target, ROOT / "Cargo.toml", PACKAGE)
     what = "The native workbench links"
     if preview_host:
-        host = linked(target, ROOT / "apps" / "preview-host" / "Cargo.toml", HOST_PACKAGE)
-        # The workspace's own crates are not third-party.
-        found |= {row for row in host if not row[0].startswith("ide-")}
+        # The preview host is a workspace of its own: Sorite's crates there
+        # are first-party too.
+        found |= linked(target, ROOT / "apps" / "preview-host" / "Cargo.toml", HOST_PACKAGE)
         what = "The native workbench and its preview host link"
     rows = sorted(found)
+    allowed = licence_policy()
+    bad = [f"{n} {v}: {lic}" for n, v, lic, _ in rows if lic == "see crate" or not allowed(n, lic)]
+    if bad:
+        raise SystemExit("licences outside the policy (deny.toml):\n  " + "\n  ".join(bad))
     lines = ["# Third-party notices", "",
              f"{what} these {len(rows)} crates. Their licence texts are in each crate's source.",
              "", "| Crate | Version | Licence | Source |", "|---|---|---|---|"]
     lines += [f"| {n} | {v} | {lic} | {repo} |" for n, v, lic, repo in rows]
-    return "\n".join(lines) + "\n"
+    return "\n".join(lines) + "\n" + devarchive.bundled_data_notices()
 
 
 def main() -> int:
@@ -140,13 +165,14 @@ def main() -> int:
         "ref": os.environ.get("GITHUB_REF_NAME") or run("git", "rev-parse", "--abbrev-ref", "HEAD"),
         "target": a.target,
         "profile": "release",
-        "built_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "reproducibility": devarchive.reproducibility([ROOT / "Cargo.lock"]),
         "ci_run": run_url,
         "build_host": f"{platform.system()} {platform.machine()}",
         "rustc": run("rustc", "--version"),
         "renderer": "automatic: glow (OpenGL) on Linux, wgpu (Direct3D 12 or Metal) on Windows and macOS, with fallback",
         "preview_host": "included (separate process, ADR 0084)" if a.preview_host else "not included",
         "signed": False,
+        "executable": "sorite-native.exe" if "windows" in a.target else "sorite-native",
         "smoke_test": {"result": a.smoke, "note": a.smoke_note},
     }
     stem = f"sorite-native-{version}-{sha[:9]}-{a.target}-experimental"
@@ -164,15 +190,11 @@ def main() -> int:
         shutil.copy2(ROOT / "LICENSE", root / "LICENSE")
         (root / "THIRD_PARTY_NOTICES.md").write_text(notices(a.target, bool(a.preview_host)), encoding="utf-8")
         (root / "BUILD-INFO.json").write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
-        if "windows" in a.target:
-            archive = out / f"{stem}.zip"
-            with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
-                for f in sorted(root.rglob("*")):
-                    z.write(f, f.relative_to(root.parent))
-        else:
-            archive = out / f"{stem}.tar.gz"
-            with tarfile.open(archive, "w:gz") as t:
-                t.add(root, arcname=stem)
+        executables = [exe]
+        if a.preview_host:
+            executables.append(host)
+        archive = devarchive.write_archive(root, out, "windows" in a.target, executables)
+        devarchive.write_checksum(archive)
     print(archive)
     return 0
 

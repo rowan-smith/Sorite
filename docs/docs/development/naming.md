@@ -21,12 +21,15 @@ Window title, UI text, tool guidance ("Sorite never installs SDKs"), the label o
 | Identifier | Where it is used | Why it stays |
 |---|---|---|
 | `axiom` binary, `axiom-desktop`, `axiom-perf` packages, Linux app id `axiom` | Command line, scripts, desktop files, CI | Renaming breaks launchers and scripts |
-| Config directory `<platform config dir>/axiom`, `.axiom-config` fallback, `AXIOM_CONFIG_DIR` | Settings, trust, toolchains, recovery records | Renaming loses existing settings and trust decisions |
 | Debug adapter `clientID` `axiom`, language server `clientInfo.name` `axiom` | Sent to adapters and servers | Some tools key behaviour on the client id |
 | Temporary file prefix `.axiom-` | Short-lived files next to saved files | Harmless; changing it needs no migration but brings no benefit |
 | Test-only variables (`AXIOM_DEBUG_REPAINT`, …) and the `AxiomApp` type | Development only | Internal |
 
 Saved files and recovery records already use `sorite-save` and `sorite-recovery`.
+
+## Renamed with a migration: the settings folder (038)
+
+The settings folder is `<platform config dir>/sorite` (fallback `.sorite-config`), overridden by `SORITE_CONFIG_DIR`. `AXIOM_CONFIG_DIR` is still accepted after it. The first time Sorite starts without a `sorite` folder and an `axiom` folder exists, that folder is copied (through a temporary folder renamed at the end, keeping each file's and folder's permissions) and `migrated-from.toml` records where from and what was left out: lock files, the schema and language-server caches (rebuilt when needed), and links. The old folder is never changed, so an older build keeps working with it; the two then diverge. A folder over 256 MiB is not copied: Sorite uses the old one where it is. Secrets are in the operating system's credential store under the same profile id, so both folders see the same secrets.
 
 ## Renamed: extension, provider and AI tool ids
 

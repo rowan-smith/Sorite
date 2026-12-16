@@ -1193,6 +1193,10 @@ jobs:
       - run: npm run build
       - name: Release build
         working-directory: apps/desktop-web/src-tauri
+        # The commit is built in (About, splash); the archive's times come
+        # from the commit too (reproducible packaging, 038).
+        env:
+          SORITE_COMMIT: ${{ github.sha }}
         run: cargo build --release --locked --target ${{ matrix.target }}
       - name: Smoke test (bridge self-test in the real WebView)
         id: smoke
@@ -1229,6 +1233,10 @@ jobs:
           "$py" scripts/package_dev_build.py --binary "$BIN" --target ${{ matrix.target }} \
             --out "$RUNNER_TEMP/dev-build" --smoke "${{ steps.smoke.outputs.result }}" \
             --smoke-note "${{ steps.smoke.outputs.note }}"
+      - name: Verify the archive (SHA-256, licence, notices, honest build info)
+        run: |
+          py="$(command -v python3 || command -v python)"
+          "$py" "$GITHUB_WORKSPACE/tools/packaging/devarchive.py" verify-dir "$RUNNER_TEMP/dev-build"
       - uses: actions/upload-artifact@v4
         with:
           name: sorite-web-experimental-${{ matrix.target }}
@@ -1281,6 +1289,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends xvfb libxkbcommon-x11-0 libgl1 libegl1 libgl1-mesa-dri libwebkit2gtk-4.1-dev
       - name: Release build (the workbench and its preview host, ADR 0084)
+        env:
+          SORITE_COMMIT: ${{ github.sha }}
         run: |
           cargo build --release --locked -p axiom-desktop --target ${{ matrix.target }}
           cargo build --release --locked --manifest-path apps/preview-host/Cargo.toml --target ${{ matrix.target }}
@@ -1313,6 +1323,10 @@ jobs:
             --preview-host "$host" \
             --out "$RUNNER_TEMP/dev-build" --smoke "${{ steps.smoke.outputs.result }}" \
             --smoke-note "${{ steps.smoke.outputs.note }}"
+      - name: Verify the archive (SHA-256, licence, notices, honest build info)
+        run: |
+          py="$(command -v python3 || command -v python)"
+          "$py" "$GITHUB_WORKSPACE/tools/packaging/devarchive.py" verify-dir "$RUNNER_TEMP/dev-build"
       - uses: actions/upload-artifact@v4
         with:
           name: sorite-native-experimental-${{ matrix.target }}

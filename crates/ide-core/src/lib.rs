@@ -44,6 +44,7 @@ pub mod run_configs;
 pub mod run_sessions;
 pub mod runconfig;
 mod session;
+pub mod startup;
 mod subsystem;
 pub mod targets;
 #[cfg(any(test, feature = "testing"))]

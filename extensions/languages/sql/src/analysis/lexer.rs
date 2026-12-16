@@ -524,17 +524,15 @@ fn statements_and_parens(text: &str, dialect: Dialect, out: &mut Lexed, limits: 
     let mut blocks: Vec<u8> = Vec::new();
     let mut first: Option<usize> = None;
     let mut statements = Vec::new();
-    let words: Vec<Option<String>> = out
-        .tokens
-        .iter()
-        .map(|t| (t.kind == Kind::Word).then(|| text[t.range.clone()].to_ascii_uppercase()))
-        .collect();
-    let next_word = |i: usize| -> Option<&str> {
-        out.tokens[i + 1..]
+    // Keywords that matter here are short: compared upper-cased on the
+    // stack, so no word costs an allocation.
+    let tokens = &out.tokens;
+    let word = |i: usize| -> Option<Upper> { Upper::of(text, &tokens[i]) };
+    let next_word = |i: usize| -> Option<Upper> {
+        let next = tokens[i + 1..]
             .iter()
-            .zip(&words[i + 1..])
-            .find(|(t, _)| !matches!(t.kind, Kind::LineComment | Kind::BlockComment))
-            .and_then(|(_, w)| w.as_deref())
+            .position(|t| !matches!(t.kind, Kind::LineComment | Kind::BlockComment))?;
+        word(i + 1 + next)
     };
     let mut errors = Vec::new();
     let end_statement =
@@ -599,10 +597,10 @@ fn statements_and_parens(text: &str, dialect: Dialect, out: &mut Lexed, limits: 
                     });
                 }
             }
-            Kind::Word if dialect.compound_blocks() => match words[i].as_deref() {
+            Kind::Word if dialect.compound_blocks() => match word(i).as_ref().map(Upper::as_str) {
                 Some("BEGIN") => {
                     let transaction = matches!(
-                        next_word(i),
+                        next_word(i).as_ref().map(Upper::as_str),
                         Some(
                             "TRANSACTION"
                                 | "TRAN"
@@ -627,22 +625,21 @@ fn statements_and_parens(text: &str, dialect: Dialect, out: &mut Lexed, limits: 
                     }
                 }
                 Some("CASE") if blocks.len() < limits.max_depth as usize => blocks.push(b'C'),
-                Some("END") => {
-                    let follows = next_word(i);
-                    match follows {
-                        Some("IF" | "LOOP" | "WHILE" | "REPEAT" | "FOR") => {}
-                        Some("TRY" | "CATCH") => {}
-                        _ => {
-                            blocks.pop();
-                        }
+                Some("END") => match next_word(i).as_ref().map(Upper::as_str) {
+                    Some("IF" | "LOOP" | "WHILE" | "REPEAT" | "FOR") => {}
+                    Some("TRY" | "CATCH") => {}
+                    _ => {
+                        blocks.pop();
                     }
-                }
+                },
                 _ => {}
             },
             Kind::Word => {
-                if words[i].as_deref() == Some("CASE") && blocks.len() < limits.max_depth as usize {
+                let w = word(i);
+                let w = w.as_ref().map(Upper::as_str);
+                if w == Some("CASE") && blocks.len() < limits.max_depth as usize {
                     blocks.push(b'C');
-                } else if words[i].as_deref() == Some("END") {
+                } else if w == Some("END") {
                     blocks.pop();
                 }
             }
@@ -652,8 +649,12 @@ fn statements_and_parens(text: &str, dialect: Dialect, out: &mut Lexed, limits: 
     if !out.tokens.is_empty() {
         end_statement(&mut first, last_code, &mut statements);
     }
-    for open in parens {
-        errors.push(unclosed(open));
+    // A lex cut short at a limit ends mid-statement: what that statement
+    // left open is not an error.
+    if !out.truncated {
+        for open in parens {
+            errors.push(unclosed(open));
+        }
     }
     for e in errors {
         if out.errors.len() < limits.max_errors {
@@ -662,6 +663,27 @@ fn statements_and_parens(text: &str, dialect: Dialect, out: &mut Lexed, limits: 
     }
     out.errors.sort_by_key(|e| e.range.start);
     out.statements = statements;
+}
+
+/// A word of at most 16 ASCII bytes, upper-cased on the stack.
+struct Upper([u8; 16], usize);
+
+impl Upper {
+    fn of(text: &str, token: &Token) -> Option<Upper> {
+        let bytes = text[token.range.clone()].as_bytes();
+        if token.kind != Kind::Word || bytes.len() > 16 || !bytes.is_ascii() {
+            return None;
+        }
+        let mut buf = [0; 16];
+        for (b, c) in buf.iter_mut().zip(bytes) {
+            *b = c.to_ascii_uppercase();
+        }
+        Some(Upper(buf, bytes.len()))
+    }
+
+    fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.0[..self.1]).unwrap_or("")
+    }
 }
 
 fn unclosed(at: usize) -> LexError {

@@ -3093,7 +3093,7 @@ Removed limitations: Sorite's own CPU on Windows, and the memory of a tree's oth
 
 ### Follow-ups requested by the native frontend thread (2026-12-16) {#037-followups}
 
-- **Local history in the comparison tab (NF-028 audit):** `DiffSide::LocalCopy(id)` names a local history copy as a side of the ordinary comparison. It is checked on the owner thread to be a copy of the compared file (another file's copy is refused), read on the pool with the history reader's bounds, labelled "Copy from <label>", needs no repository and offers no actions. The WebView wire side `localCopy { id }` maps it; the generated contract was regenerated. Test `history::a_copy_is_compared_with_the_editor_and_the_disk`.
+- **Local history in the comparison tab (NF-028 audit):** `DiffSide::LocalCopy(id)` names a local history copy as a side of the ordinary comparison. It is checked on the owner thread to be a copy of the compared file (another file's copy is refused), read on the pool with the history reader's bounds, labelled "Copy from &lt;label&gt;", needs no repository and offers no actions. The WebView wire side `localCopy { id }` maps it; the generated contract was regenerated. Test `history::a_copy_is_compared_with_the_editor_and_the_disk`.
 - **Windows `targets` failure (run 49744105375 on `i1tcbp`):** `a_lost_reply_is_reported_and_not_replayed` timed out. The fault was not aimed at an operation, and a folder listing still in flight on the slow runner took it ("listing a folder failed: the connection was lost"). The test target can now aim a fault at a reply kind (`drop_replies_of` / `fail_replies_of` with `ReplyKind`), and both fault tests aim at the save and the open. The race was in the test, not the product: a lost listing reply is reported the same way. Recorded as intermittent until it has passed on Windows CI.
 
 ### Owner decision (2026-12-16) {#037-decision}
@@ -3104,3 +3104,33 @@ The owner accepted the completed 037 package, the native integration and the ext
 - **[ADR 0094](../adr/0094-hosted-git-services.md) accepted with decisions:** D1 personal access tokens for Phase 3, OAuth in Phase 4 after a separate authentication design; D2 review submission, approve, request changes and thread resolution in Phase 4 through single-use previews bound to repository, account, change request and revision (merge, close and push separately governed); D3 provider-neutral filters Open, Merged, Closed without merge, All; D4 legacy GitHub commit statuses and check runs, no polling. The follow-up is an amendment of [P4-032](https://github.com/rowan-smith/Sorite/blob/claude/project-thread-yyz7ay/next-impl/phase-4/032-code-evolution-context.md).
 - **E-06** received its final approval in the same decision (see [E-06 final approval](#e06-final-approval)).
 - Next: 038 (distribution and first launch), stopping at its checkpoint before 039. Real Linux perf on a capable runner remains mandatory for final acceptance.
+
+## 038: Distribution, branded splash and first launch {#038}
+
+Started 2026-12-16 after the owner's 037 approval: "Prioritise Sorite branding, splash screen, development packaging, installation and launch reliability, third-party notices and reproducible build metadata." Nothing is published, tagged or signed, and the default frontend is unchanged. Decision record: [ADR 0097](../adr/0097-distribution-and-first-launch.md) (proposed).
+
+### Built {#038-built}
+
+| Requirement | Implementation | Evidence |
+|---|---|---|
+| Build identity (version, channel, commit, unsigned) | `ide_core::startup::build_info()`; CI builds with `SORITE_COMMIT` | `startup::build_identity_is_fixed_and_honest` |
+| Splash: real stages, disable option, CLI precedence, skip when ready, no delay | `splash_decision` (CLI > `startup.splash` > on), `StartupTracker` (`current`, `splash_due` after 250 ms, never once interactive) | `the_command_line_wins_over_the_setting_over_the_default`, `stages_are_reported_as_they_run_and_the_splash_is_skipped_when_ready` |
+| First visible frame and usable interaction measured separately | `StartupReport.first_visible_frame` / `usable` | same test; frontend figures pending |
+| First launch: setup, toolchain guidance, config migration; choices are real settings | `Ide::first_launch` / `finish_first_launch`, `first_launch_detect_toolchains` (shared toolchain service, no downloads), catalogued keys | `first_launch_is_offered_once_with_real_settings_and_the_migration` |
+| Branding: settings folder `sorite` | `ConfigPaths::discover`, one-time copy from `axiom` (staged, permissions kept, locks/caches/links skipped, old folder untouched) | `the_old_folder_is_copied_once_and_left_as_it_was` |
+| Development packaging with architecture labels and SHA-256 | Both frontends' archives through `tools/packaging/devarchive.py`; `.sha256` beside each; CI `verify-dir` before upload | `tools/ci/test_devarchive.py` (4); local: two packagings of one binary gave the same SHA-256 (`.tar.gz` and `.zip`) |
+| Reproducible build metadata | `BUILD-INFO.json` `reproducibility` (commit time, toolchain file, rustc, cargo, RUSTFLAGS, lockfile digests); no packaging time | `verify` refuses an archive without lockfile digests |
+| Third-party notices and redistribution | Notices of crates, npm packages and the 20 bundled schemas; native notices now drop first-party crates and fail outside `deny.toml` | `test_every_bundled_schema_is_in_the_notices` |
+| Install, uninstall, limitations, release notes, packaging plan | [Installing a development build](../getting-started/installing.md), [Packaging and reproducible builds](../development/packaging.md) (draft notes for 0.1.0-alpha.1), [Startup and first launch](../architecture/startup-and-first-launch.md) | docs build |
+
+**Unified UI.** Splash and first launch are built once, natively, on the shared tokens with the Sorite mark and "Intelligence by design" (U3), by the native frontend thread on the core API above; first-launch choices are ordinary catalogued settings shown later in the settings dialog. The WebView workbench is not extended.
+
+### Owner decisions needed {#038-decisions}
+
+Version `0.1.0-alpha.1`; channels; native binary name `sorite`; installers, signing, notarisation, publishing and tags (ADR 0029); bundled tools (none proposed); opt-in update notifications and crash reporting (P2). See [ADR 0097](../adr/0097-distribution-and-first-launch.md#open-decisions).
+
+### Not verified {#038-limitations}
+
+- Binary reproducibility across independent builds (needs path remapping and a second builder; P4H-012).
+- Packaging smoke on physical machines of each OS; CI runners only.
+- Real Linux `perf` on a capable runner and physical-hardware performance remain mandatory for Phase 3 final acceptance.

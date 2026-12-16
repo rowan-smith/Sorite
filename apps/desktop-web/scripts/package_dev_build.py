@@ -9,7 +9,8 @@ lose). Nothing is signed; the archive name and BUILD-INFO say so.
 Usage: package_dev_build.py --binary PATH --target TRIPLE --out DIR
                             [--smoke passed|failed|not-run] [--smoke-note TEXT]
 Writes DIR/sorite-web-<version>-<short sha>-<target>-experimental.(zip|tar.gz)
-and prints its path.
+and its .sha256 (reproducible: tools/packaging/devarchive.py), and prints
+the archive's path.
 """
 import argparse
 import json
@@ -18,14 +19,13 @@ import platform
 import shutil
 import subprocess
 import sys
-import tarfile
 import tempfile
-import zipfile
-from datetime import datetime, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
 REPO = HERE.parent.parent
+sys.path.insert(0, str(REPO / "tools/packaging"))
+import devarchive  # noqa: E402
 
 
 def run(*cmd: str, cwd: Path = HERE) -> str:
@@ -65,7 +65,8 @@ def main() -> int:
         "ref": os.environ.get("GITHUB_REF_NAME") or run("git", "rev-parse", "--abbrev-ref", "HEAD"),
         "target": a.target,
         "profile": "release (thin LTO, codegen-units 1, line tables)",
-        "built_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "reproducibility": devarchive.reproducibility([
+            HERE / "src-tauri/Cargo.lock", HERE / "session-host/Cargo.lock", HERE / "package-lock.json"]),
         "ci_run": run_url,
         "build_host": f"{platform.system()} {platform.machine()}",
         "rustc": run("rustc", "--version"),
@@ -75,6 +76,7 @@ def main() -> int:
                     "x86_64-apple-darwin": "WKWebView (system WebKit)"}.get(
             a.target, "WebKitGTK 4.1 (system library), web content sandbox on by default"),
         "signed": False,
+        "executable": "sorite-web.exe" if a.target.endswith("windows-msvc") else "sorite-web",
         "smoke_test": {"result": a.smoke, "note": a.smoke_note},
     }
     stem = f"sorite-web-{info['version']}-{sha[:9]}-{a.target}-experimental"
@@ -90,16 +92,11 @@ def main() -> int:
         notices = root / "THIRD_PARTY_NOTICES.md"
         subprocess.run([sys.executable, str(HERE / "scripts/notices.py"), "--check", "--out", str(notices)],
                        cwd=HERE, check=True)
+        with open(notices, "a", encoding="utf-8") as f:
+            f.write(devarchive.bundled_data_notices())
         (root / "BUILD-INFO.json").write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
-        if a.target.endswith("windows-msvc"):
-            archive = out / f"{stem}.zip"
-            with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
-                for f in sorted(root.rglob("*")):
-                    z.write(f, f.relative_to(root.parent))
-        else:
-            archive = out / f"{stem}.tar.gz"
-            with tarfile.open(archive, "w:gz") as t:
-                t.add(root, arcname=stem)
+        archive = devarchive.write_archive(root, out, a.target.endswith("windows-msvc"), exe)
+        devarchive.write_checksum(archive)
     print(archive)
     return 0
 

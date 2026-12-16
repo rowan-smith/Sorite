@@ -112,7 +112,8 @@
       "description": "What opens when Sorite starts without a folder named on the command line (`[startup]`).",
       "additionalProperties": false,
       "properties": {
-        "mode": {"type": "string", "enum": ["welcome", "reopenLast", "restoreSession"], "default": "welcome", "description": "`welcome` shows the welcome page; `reopenLast` opens the most recent project; `restoreSession` also reopens its editor tabs. A folder named on the command line always wins. Running tasks, debug sessions, terminals and agents are never restored."}
+        "mode": {"type": "string", "enum": ["welcome", "reopenLast", "restoreSession"], "default": "welcome", "description": "`welcome` shows the welcome page; `reopenLast` opens the most recent project; `restoreSession` also reopens its editor tabs. A folder named on the command line always wins. Running tasks, debug sessions, terminals and agents are never restored."},
+        "splash": {"type": "boolean", "default": true, "description": "Show the Sorite splash while starting, with the stages actually running. It is skipped when Sorite is ready before it would appear, and `--no-splash` or `--splash` on the command line wins. Applies from the next start."}
       }
     },
     "hosting": {

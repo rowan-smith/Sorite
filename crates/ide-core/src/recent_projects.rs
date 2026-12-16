@@ -860,10 +860,22 @@ pub enum StartupMode {
 }
 
 /// `[startup]` settings.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct StartupSettings {
     pub mode: StartupMode,
+    /// Show the splash while starting (038); read before the session by
+    /// [`crate::startup::splash_decision`].
+    pub splash: bool,
+}
+
+impl Default for StartupSettings {
+    fn default() -> Self {
+        Self {
+            mode: StartupMode::default(),
+            splash: true,
+        }
+    }
 }
 
 /// What a frontend opens at startup. Only places and editor tabs:
