@@ -82,7 +82,9 @@ fn rust_annotations_name_regions() {
     let virt = sql.text.find("FROM").unwrap();
     assert_eq!(sql.map.to_host(virt, Affinity::Start), Mapped::Exact(from));
 
-    // Bounds: one region kept, one reported dropped.
+    // Bounds: one region kept. Past the count, annotations are counted
+    // without decoding: the regex and the byte string (which would have
+    // been skipped as undecodable), not `language=none`.
     let (found, dropped) = regions(
         GrammarId::Rust,
         RUST,
@@ -92,7 +94,7 @@ fn rust_annotations_name_regions() {
             ..EmbeddedLimits::DEFAULT
         },
     );
-    assert_eq!((found.len(), dropped.over_limit), (1, 1));
+    assert_eq!((found.len(), dropped.over_limit), (1, 2));
 }
 
 #[test]
@@ -239,4 +241,18 @@ fn python_concatenations_are_one_region() {
         Mapped::Exact(10)
     );
     assert_eq!(&python[found[0].literal.clone()].chars().next(), &Some('"'));
+}
+
+/// Annotation text in a string or after the literal is not an annotation.
+#[test]
+fn only_comments_before_a_literal_annotate_it() {
+    let rust = "fn f() {\n    let a = \"language=sql\"; // language=sql\n    let b = \"SELECT 1\";\n    let c = \"SELECT 2\"; /* language=sql */\n}\n";
+    let (found, _) = regions(
+        GrammarId::Rust,
+        rust,
+        &ide_lang_rust::literals::RustLiterals,
+        &EmbeddedLimits::DEFAULT,
+    );
+    let texts: Vec<&str> = found.iter().map(|r| r.text.as_str()).collect();
+    assert_eq!(texts, ["SELECT 1"]);
 }

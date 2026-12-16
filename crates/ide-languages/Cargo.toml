@@ -78,3 +78,7 @@ regex = ["dep:ide-lang-regex"]
 
 [lints]
 workspace = true
+
+[[example]]
+name = "embedded_cost"
+required-features = ["rust"]

@@ -290,6 +290,19 @@ Before ADR 0096, the owner approved a small provider-neutral amendment to format
   - Hidden runs: an edit that only ends at one now stays on its own side and is allowed; an edit that spans one is still refused (`SourceMap::crosses_opaque`).
   - Tests: `ide-lang-python` unit tests `concatenated_strings_are_one_region_with_hidden_joins` and `edits_into_concatenations_need_one_spelling`; `crates/ide-languages/tests/embedded_regions.rs` `python_concatenations_are_one_region`; `crates/ide-core/tests/analysis.rs` `a_python_concatenation_is_checked_as_one_statement`.
   - Concatenation with `+` or across variables is not followed. That needs the semantic fact model (P4-002).
+- **Measurements (advisory).** Produced by `cargo run --release -p ide-languages --example embedded_cost` on the cloud container (4 vCPU Xeon at 2.1 GHz, a VM, not owner hardware). The input is a 10,000-line Rust file with 0 to 2,000 annotated literals, alternately SQL and JSON. Times are medians of 41 runs.
+
+  | Annotated | Keystroke parse | Region scan | Regions | Retained | 100-line highlight | With regions |
+  |---|---|---|---|---|---|---|
+  | 0 | 1.13 ms | 0.06 ms | 0 | 0 | 233 µs | 242 µs |
+  | 64 | 1.15 ms | 0.36 ms | 64 | 29 KB | 187 µs | 192 µs |
+  | 512 | 1.33 ms | 2.38 ms | 512 | 234 KB | 190 µs | 215 µs |
+  | 2,000 | 1.99 ms | 3.80 ms | 512 (limit) | 234 KB | 188 µs | 195 µs |
+
+  - The first measurement found the region scan walking the whole tree on every keystroke: about 15 ms even with no annotations. It now searches the text for `language=` first and looks at the tree only around each hit, finding children by byte. Past the region limit, annotations are counted without being decoded.
+  - Typing still parses as before. The region scan runs on the syntax worker after the parse, never on the UI thread.
+  - Highlighting with regions is measured warm, with snippets cached by content.
+  - Analysis of the regions (at most 64 per document) runs on the analyser's own worker, as documented for SQL. A new test, `only_comments_before_a_literal_annotate_it`, keeps annotation text inside strings and after literals from counting.
 - **Next** (not started):
   - outline inside regions;
   - Python concatenated literals;
