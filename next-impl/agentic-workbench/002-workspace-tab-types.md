@@ -81,3 +81,9 @@ Plan: /docs/docs/roadmap/agentic-workbench.md. Specification: /docs/docs/archite
 - Run the checks the CI strategy selects for every affected crate, plus the docs build. Report exact commands and real outcomes; disclose anything not run.
 - Append a section for this package to /docs/docs/roadmap/agentic-workbench-validation.md (created by AW-001).
 - Commit as `workbench(AW-002): …` and delete this file and its README line in the same commit. A blocked package keeps its file with a blocker note.
+
+## Amendment (2026-12-16): language extensions and inspectors
+
+Source: [Language extensions and engineering inspectors](../../docs/docs/roadmap/language-extensions-inspectors.md).
+
+- Inspector tabs are tab types too: Regex Inspector (`sorite.regex`), LINQ pipeline, syntax tree viewer, SQL consoles. Validate the descriptors against at least one non-AI inspector before AW-010. Inspectors get no permanent activity bar icon; they open from editor context actions (ADR 0080 subject contexts), the command palette and workspace tabs.

@@ -81,3 +81,10 @@ Profiling core and providers; capture storage.
 ## Amendment 2026-12-11: unified UI integration
 
 Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. User-interface parts are built natively on the unified shell. **Place: profiling sessions in the bottom dock; views as editor-workspace tabs (U14).**
+
+## Amendment (2026-12-16): language extensions and inspectors
+
+Source: [Language extensions and engineering inspectors](../../docs/docs/roadmap/language-extensions-inspectors.md) (readiness audit, owner request 2026-12-16).
+
+- **Memory Inspector:** snapshots, retained object graphs, allocation hotspots and GC information through the ecosystems' own tools (dotnet-gcdump/dotnet-counters, JFR, heaptrack/massif, tracemalloc), observed only; follows ADR 0088's P2 memory, allocation, GC and contention profiles.
+- Contention profiles feed the **Concurrency Inspector** (observed contention).

@@ -136,6 +136,7 @@ module.exports = {
         'roadmap/agentic-operation-security',
         'roadmap/agentic-workbench',
         'roadmap/agentic-workbench-assessment',
+        'roadmap/language-extensions-inspectors',
         'roadmap/phase-4h',
         'roadmap/phase-5',
         'roadmap/unified-ui',

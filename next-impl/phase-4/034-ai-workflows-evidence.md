@@ -94,3 +94,9 @@ Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-operation.md, qu
 ## Amendment 2026-12-12: unified agentic workbench (ADRs 0080, 0081, 0082)
 
 Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-workbench.md#owner-decision-2026-12-12, queue /next-impl/agentic-workbench/). Workflows run from conversations and report plans, progress (ADR 0080 step progress) and results into the conversation and the Agents window. Answers render claims as observed, authoritative, derived or hypothesis (specification section 9); hypotheses cite evidence ids the core resolves.
+
+## Amendment (2026-12-16): language extensions and inspectors
+
+Source: [Language extensions and engineering inspectors](../../docs/docs/roadmap/language-extensions-inspectors.md) (readiness audit, owner request 2026-12-16).
+
+- Deterministic evidence may cite inspector findings with their certainty (compiler-backed, heuristic, observed at runtime) and source; agents never trigger execution-backed inspection (provider translation, actual plans) without the user's approval through existing grants.

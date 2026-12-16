@@ -103,3 +103,10 @@ Approved by the owner at the Phase 3 019 checkpoint. These were left out of 019 
 ## Amendment 2026-12-12: agentic operation (ADRs 0076, 0077)
 
 Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-operation.md, queue /next-impl/agentic/). This package runs after AG-012. Build on the session-addressed debugger operations, ownership tags and agent breakpoint layer (AG-002, AG-007) rather than the focused-session API; new debugger features (tracepoints, multi-process and remote attach, visualisers) declare whether agents may use them. None is agent-reachable without its own class in ADR 0077's vocabulary and the owner's approval; attach, expression and function evaluation and memory reads stay person-only. The person's debugging behaviour must not change for agent support.
+
+## Amendment (2026-12-16): language extensions and inspectors
+
+Source: [Language extensions and engineering inspectors](../../docs/docs/roadmap/language-extensions-inspectors.md) (readiness audit, owner request 2026-12-16).
+
+- **Async Inspector (runtime):** tasks and awaiter chains, blocking waits and starvation from debug adapters that expose them (for example .NET parallel tasks), separate from P4-016 static findings.
+- **Concurrency Inspector (runtime):** threads, held and awaited locks, channels and observed contention, built on the existing debugger and profiler; no independent instrumentation. Static lock-ordering and deadlock prediction is research only (owner decision D-7).
