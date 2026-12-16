@@ -762,3 +762,56 @@ fn an_annotated_rust_string_is_checked_by_the_sql_analyser() {
         ide.document(id).unwrap().diagnostics
     );
 }
+
+/// Formatting an embedded region (ADR 0096 decision 4): the analyser's
+/// edits are encoded for the host literal, validated by decoding the
+/// rebuilt literal, and applied as one undo step; a refusal changes
+/// nothing and is reported.
+#[test]
+fn an_embedded_region_is_formatted_through_its_literal() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("w");
+    fs::create_dir_all(&root).unwrap();
+    let root = ide_core::workspace::canonicalize(&root).unwrap();
+    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(dir.path().join("config"))));
+    ide.open_workspace(&root).unwrap();
+    let path = root.join("lib.rs");
+    let source = "fn f() {\n    // language=sql\n    let q = \"select a,b from \\\"t\\\" where x=1\";\n    // language=sql\n    let bad = \"select 'open\";\n}\n";
+    fs::write(&path, source).unwrap();
+    let id = ide.open_file(&path).unwrap();
+    let settle_all = |ide: &mut Ide| {
+        for _ in 0..4 {
+            assert!(ide.wait_for_syntax(Duration::from_secs(10)));
+            ide.poll(Instant::now());
+            settle(ide);
+        }
+    };
+    settle_all(&mut ide);
+    let at = source.find("select a").unwrap() + 3;
+    ide.format_embedded_region(id, at).unwrap();
+    settle_all(&mut ide);
+    let report = ide.embedded_format_report(id).cloned().expect("a report");
+    assert_eq!(report.kind, FormatReportKind::Complete, "{report:?}");
+    let text = ide.document(id).unwrap().text.text();
+    assert_ne!(text, source);
+    // Still one Rust string, quotes still escaped, and the region decodes
+    // to formatted SQL with the same tokens.
+    let status = ide.embedded_status(id).unwrap();
+    let regions = status.regions.unwrap();
+    let sql = &regions.regions[0].text;
+    assert!(sql.contains("\"t\"") && sql.contains('\n'), "{sql:?}");
+    assert!(text.contains("\\\"t\\\""), "{text}");
+    ide.undo(id);
+    assert_eq!(ide.document(id).unwrap().text.text(), source, "one undo step");
+
+    // A region with a lexical error is refused whole.
+    settle_all(&mut ide);
+    let at = source.find("select 'open").unwrap() + 2;
+    ide.format_embedded_region(id, at).unwrap();
+    settle_all(&mut ide);
+    let report = ide.embedded_format_report(id).cloned().unwrap();
+    assert_eq!(report.kind, FormatReportKind::Refused, "{report:?}");
+    assert_eq!(ide.document(id).unwrap().text.text(), source);
+    // Nowhere near a region.
+    assert!(ide.format_embedded_region(id, 0).is_err());
+}

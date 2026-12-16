@@ -89,6 +89,11 @@ pub enum Call {
     AnalyseRegion {
         index: u32,
     },
+    /// Format embedded region `index` (all of its text).
+    FormatRegion {
+        index: u32,
+        options: FormatOptions,
+    },
 }
 
 impl Call {
@@ -96,6 +101,7 @@ impl Call {
         match self {
             Call::Analyse => CallKind::Analyse,
             Call::AnalyseRegion { index } => CallKind::Region(*index),
+            Call::FormatRegion { index, .. } => CallKind::RegionFormat(*index),
             Call::Complete { .. } => CallKind::Complete,
             Call::Format { .. } => CallKind::Format,
         }
@@ -108,6 +114,18 @@ pub enum CallKind {
     Complete,
     Format,
     Region(u32),
+    RegionFormat(u32),
+}
+
+impl CallKind {
+    /// A formatting call, and the region it formats (if any).
+    fn formats(self) -> Option<Option<u32>> {
+        match self {
+            CallKind::Format => Some(None),
+            CallKind::RegionFormat(index) => Some(Some(index)),
+            _ => None,
+        }
+    }
 }
 
 /// A job as the root posts it.
@@ -134,6 +152,8 @@ pub enum Answer {
     Format {
         doc: DocumentId,
         stamp: Stamp,
+        /// The embedded region formatted, or `None` for the document.
+        region: Option<u32>,
         outcome: Result<FormatOutcome, FormatFailure>,
     },
 }
@@ -294,6 +314,9 @@ fn run(analyser: &dyn Analyser, work: Work, limits: &AnalysisLimits) -> Done {
             Call::Format { range, options } => analyser
                 .format(&request, range.clone(), *options)
                 .map(Output::Format),
+            Call::FormatRegion { options, .. } => analyser
+                .format(&request, None, *options)
+                .map(Output::Format),
         }
     }));
     Done {
@@ -327,8 +350,6 @@ pub struct DocState {
     pub published: Serving,
     /// The last formatting call's outcome that was used.
     pub format_report: Option<FormatReport>,
-    /// The notification that reports it, if one is live.
-    format_notice: Option<crate::notifications::NotificationId>,
 }
 
 /// How the last formatting call for a document ended, for frontends
@@ -389,6 +410,8 @@ pub(crate) struct AnalysisState {
     notices: Vec<String>,
     /// Embedded regions of host documents (ADR 0096).
     pub(crate) embedded: embedded::EmbeddedState,
+    /// The live notification reporting each document's last formatting.
+    format_notices: HashMap<DocumentId, crate::notifications::NotificationId>,
 }
 
 impl std::fmt::Debug for AnalysisState {
@@ -424,6 +447,7 @@ impl AnalysisState {
             answers: Vec::new(),
             notices: Vec::new(),
             embedded: embedded::EmbeddedState::default(),
+            format_notices: HashMap::new(),
         }
     }
 
@@ -495,7 +519,6 @@ impl AnalysisState {
                 fresh: false,
                 published: Serving::default(),
                 format_report: None,
-                format_notice: None,
             },
         );
     }
@@ -628,10 +651,13 @@ impl AnalysisState {
             while let Ok(done) = slot.done.try_recv() {
                 let overran = slot.running.take().is_some_and(|r| r.overran);
                 let current = !overran && done.stamp.activation == slot.activation;
-                let format = matches!(done.call, Call::Format { .. });
+                let formats = done.call.kind().formats();
+                let format = formats.is_some();
+                let region = formats.flatten();
                 let failed = |why: String| Answer::Format {
                     doc: done.doc,
                     stamp: done.stamp,
+                    region,
                     outcome: Err(FormatFailure::Failed(why)),
                 };
                 match done.outcome {
@@ -655,11 +681,13 @@ impl AnalysisState {
                                 AnalysisError::Cancelled => Answer::Format {
                                     doc: done.doc,
                                     stamp: done.stamp,
+                                    region,
                                     outcome: Err(FormatFailure::Cancelled),
                                 },
                                 AnalysisError::TimedOut => Answer::Format {
                                     doc: done.doc,
                                     stamp: done.stamp,
+                                    region,
                                     outcome: Err(FormatFailure::TimedOut),
                                 },
                                 other => failed(other.to_string()),
@@ -724,6 +752,7 @@ impl AnalysisState {
                         self.answers.push(Answer::Format {
                             doc: done.doc,
                             stamp: done.stamp,
+                            region,
                             outcome,
                         });
                     }
@@ -737,10 +766,11 @@ impl AnalysisState {
             {
                 running.overran = true;
                 running.cancel.cancel();
-                if running.kind == CallKind::Format {
+                if let Some(region) = running.kind.formats() {
                     self.answers.push(Answer::Format {
                         doc: running.doc,
                         stamp: running.stamp,
+                        region,
                         outcome: Err(FormatFailure::TimedOut),
                     });
                 }
@@ -1460,8 +1490,15 @@ impl Ide {
                 Answer::Format {
                     doc: id,
                     stamp,
+                    region: None,
                     outcome,
                 } => self.analysis_format_answer(id, stamp, outcome),
+                Answer::Format {
+                    doc: id,
+                    stamp,
+                    region: Some(index),
+                    outcome,
+                } => self.embedded_format_answer(id, index, stamp, outcome),
             }
         }
     }
@@ -1557,14 +1594,9 @@ impl Ide {
     /// outcome replaces the previous entry, and a complete format removes
     /// it. Skipped regions are counted, not notified one by one; the
     /// notification opens the first.
-    fn analysis_format_notify(&mut self, id: DocumentId, report: &FormatReport) {
+    pub(super) fn analysis_format_notify(&mut self, id: DocumentId, report: &FormatReport) {
         use crate::notifications as n;
-        if let Some(old) = self
-            .analysis
-            .docs
-            .get_mut(&id)
-            .and_then(|d| d.format_notice.take())
-        {
+        if let Some(old) = self.analysis.format_notices.remove(&id) {
             self.dismiss_notification(old);
         }
         let reason = report.reason.as_deref().unwrap_or("");
@@ -1637,9 +1669,7 @@ impl Ide {
             },
         });
         let notice = self.notify(spec);
-        if let Some(state) = self.analysis.docs.get_mut(&id) {
-            state.format_notice = Some(notice);
-        }
+        self.analysis.format_notices.insert(id, notice);
     }
 
     /// The outcome of the last formatting call by an analyser for `id`

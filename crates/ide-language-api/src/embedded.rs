@@ -332,6 +332,9 @@ impl SourceMapBuilder {
 pub struct EmbeddedRegion {
     /// The host bytes the region covers (the map's host range).
     pub host: Range<usize>,
+    /// The whole literal or block holding it, delimiters included (equal
+    /// to `host` when there are none, as for a Markdown fence's content).
+    pub literal: Range<usize>,
     pub target: Target,
     /// The decoded text the target language's providers see.
     pub text: String,
@@ -595,6 +598,19 @@ pub fn edit_to_host(
     virt: Range<usize>,
     new_text: &str,
 ) -> Result<(Range<usize>, String), EditRefusal> {
+    let mut mapped = edits_to_host(host, region, &[(virt, new_text.to_owned())])?;
+    Ok(mapped.remove(0))
+}
+
+/// Several edits of one region's virtual text (non-overlapping, any
+/// order), mapped and validated together as [`edit_to_host`] does for
+/// one: the rebuilt literal must decode to the text with every edit
+/// applied. Returns host edits in text order; all or nothing.
+pub fn edits_to_host(
+    host: &HostLiteral<'_>,
+    region: &EmbeddedRegion,
+    edits: &[(Range<usize>, String)],
+) -> Result<Vec<(Range<usize>, String)>, EditRefusal> {
     let HostLiteral {
         text: host,
         revision: host_revision,
@@ -606,23 +622,38 @@ pub fn edit_to_host(
     if region.provenance.host_revision != host_revision {
         return Err(EditRefusal::Stale);
     }
-    if virt.start > virt.end
-        || virt.end > region.text.len()
-        || !region.text.is_char_boundary(virt.start)
-        || !region.text.is_char_boundary(virt.end)
-    {
+    let mut edits: Vec<(Range<usize>, String)> = edits.to_vec();
+    edits.sort_by_key(|(r, _)| (r.start, r.end));
+    if edits.windows(2).any(|w| w[0].0.end > w[1].0.start) {
         return Err(EditRefusal::Unmapped);
     }
-    if region.map.crosses_opaque(virt.clone()) {
-        return Err(EditRefusal::Opaque);
+    let mut mapped = Vec::with_capacity(edits.len());
+    for (virt, new_text) in &edits {
+        if virt.start > virt.end
+            || virt.end > region.text.len()
+            || !region.text.is_char_boundary(virt.start)
+            || !region.text.is_char_boundary(virt.end)
+        {
+            return Err(EditRefusal::Unmapped);
+        }
+        if region.map.crosses_opaque(virt.clone()) {
+            return Err(EditRefusal::Opaque);
+        }
+        let range = region
+            .map
+            .range_to_host(virt.clone())
+            .ok_or(EditRefusal::Unmapped)?;
+        if range.start < literal.start || range.end > literal.end {
+            return Err(EditRefusal::Unmapped);
+        }
+        let encoded = codec
+            .encode(host, literal.clone(), new_text)
+            .map_err(EditRefusal::Encode)?;
+        mapped.push((range, encoded));
     }
-    let range = region
-        .map
-        .range_to_host(virt.clone())
-        .ok_or(EditRefusal::Unmapped)?;
-    let encoded = codec
-        .encode(host, literal.clone(), new_text)
-        .map_err(EditRefusal::Encode)?;
+    if mapped.windows(2).any(|w| w[0].0.end > w[1].0.start) {
+        return Err(EditRefusal::Unmapped);
+    }
     let before = codec
         .decode(host, literal.clone(), placeholder)
         .map_err(EditRefusal::Invalid)?;
@@ -630,20 +661,28 @@ pub fn edit_to_host(
         return Err(EditRefusal::Stale);
     }
     // The edited literal, decoded again.
-    let mut edited = String::with_capacity(literal.len() + encoded.len());
-    edited.push_str(&host[literal.start..range.start]);
-    edited.push_str(&encoded);
-    edited.push_str(&host[range.end..literal.end]);
-    let end = literal.end + edited.len() - literal.len();
-    let mut whole = String::with_capacity(host.len() + encoded.len());
-    whole.push_str(&host[..literal.start]);
-    whole.push_str(&edited);
-    whole.push_str(&host[literal.end..]);
+    let mut whole = String::with_capacity(host.len());
+    let mut at = 0;
+    for (range, encoded) in &mapped {
+        whole.push_str(&host[at..range.start]);
+        whole.push_str(encoded);
+        at = range.end;
+    }
+    whole.push_str(&host[at..]);
+    let end = (literal.end + whole.len())
+        .checked_sub(host.len())
+        .ok_or_else(|| EditRefusal::Invalid("the literal would vanish".into()))?;
     let after = codec
         .decode(&whole, literal.start..end, placeholder)
         .map_err(EditRefusal::Invalid)?;
-    let mut expected = region.text.clone();
-    expected.replace_range(virt, new_text);
+    let mut expected = String::with_capacity(region.text.len());
+    let mut at = 0;
+    for (virt, new_text) in &edits {
+        expected.push_str(&region.text[at..virt.start]);
+        expected.push_str(new_text);
+        at = virt.end;
+    }
+    expected.push_str(&region.text[at..]);
     if after.text != expected {
         return Err(EditRefusal::Invalid(
             "it would not decode to the edited text".into(),
@@ -652,7 +691,7 @@ pub fn edit_to_host(
     if after.holes != before.holes {
         return Err(EditRefusal::Invalid("an interpolation would change".into()));
     }
-    Ok((range, encoded))
+    Ok(mapped)
 }
 
 #[cfg(test)]
@@ -757,6 +796,7 @@ mod tests {
     fn region(source: RegionSource, host: Range<usize>, depth: u8) -> EmbeddedRegion {
         EmbeddedRegion {
             host: host.clone(),
+            literal: host.clone(),
             target: Target {
                 language: LanguageId::new("sql"),
                 dialect: None,

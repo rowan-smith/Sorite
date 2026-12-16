@@ -306,6 +306,7 @@ mod tests {
         let d = decode(host).unwrap();
         EmbeddedRegion {
             host: d.map.host(),
+            literal: 0..host.len(),
             target: Target {
                 language: LanguageId::new("sql"),
                 dialect: None,

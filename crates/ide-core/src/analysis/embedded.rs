@@ -21,10 +21,14 @@ use ide_languages::embedded::EmbeddedRegion;
 use ide_languages::provider::{ProviderId, ProviderRole};
 use ide_languages::{LanguageId, LiteralsSpec, RegionSet};
 
-use super::{Call, Job, Stamp, settings_hash};
+use super::{
+    Call, FormatFailure, FormatReport, FormatReportKind, Job, SkippedSpan, Stamp, settings_hash,
+};
 use crate::Ide;
 use crate::config::AnalysisPreference;
 use crate::documents::{DiagnosticsFreshness, DocumentDiagnostic, DocumentId, Severity};
+use ide_languages::analysis::{FormatOptions, FormatOutcome};
+use ide_languages::embedded::{HostLiteral, default_placeholder, edits_to_host};
 
 /// Regions analysed per host document; the rest are only listed.
 pub const MAX_ANALYSED_REGIONS: usize = 64;
@@ -65,6 +69,8 @@ struct Host {
     unanalysed: usize,
     /// Analysers the posted regions use.
     analysers: Vec<ProviderId>,
+    /// The last region formatting that was used.
+    format_report: Option<FormatReport>,
 }
 
 #[derive(Debug, Default)]
@@ -159,6 +165,16 @@ impl Ide {
     /// Bind literals providers to open documents, and post regions that
     /// changed. Called by the analysis tick before the subsystem steps.
     pub(super) fn embedded_tick(&mut self) {
+        let closed: Vec<DocumentId> = self
+            .analysis
+            .format_notices
+            .keys()
+            .filter(|id| !self.documents.contains_key(id))
+            .copied()
+            .collect();
+        for id in closed {
+            self.analysis.format_notices.remove(&id);
+        }
         // Hosts that closed or lost their binding.
         let hosts: Vec<(DocumentId, ProviderId)> = self
             .analysis
@@ -202,6 +218,7 @@ impl Ide {
                     published: Vec::new(),
                     unanalysed: 0,
                     analysers: Vec::new(),
+                    format_report: None,
                 },
             );
             self.syntax.set_literals(
@@ -443,6 +460,224 @@ impl Ide {
             host.results.clear();
         }
         self.embedded_publish(id);
+    }
+
+    /// The region of `id` at char offset `at`, for the current text.
+    fn region_at(&self, id: DocumentId, at: usize) -> Option<(u32, EmbeddedRegion)> {
+        let doc = self.documents.get(&id)?;
+        let byte = doc.text.char_to_byte(at.min(doc.text.len_chars()));
+        let set = self
+            .analysis
+            .embedded
+            .hosts
+            .get(&id)?
+            .set
+            .clone()
+            .filter(|s| s.revision == doc.revision().0)?;
+        let index = set
+            .regions
+            .iter()
+            .position(|r| r.host.start <= byte && byte <= r.host.end)?;
+        Some((u32::try_from(index).ok()?, set.regions[index].clone()))
+    }
+
+    /// Format the embedded region at char offset `at` of `id` with its
+    /// language's analyser (ADR 0096 decision 4). The answer is written
+    /// back through the host's literal codec, validated, as one undo
+    /// step, and reported like document formatting.
+    pub fn format_embedded_region(&mut self, id: DocumentId, at: usize) -> Result<(), String> {
+        let (index, region) = self
+            .region_at(id, at)
+            .ok_or("there is no embedded region here")?;
+        let provider = self
+            .region_analyser(&region.target.language)
+            .ok_or_else(|| format!("nothing formats {}", region.target.language.as_str()))?;
+        let providers = &self.providers;
+        if !self.analysis.activate(
+            &provider,
+            || providers.get(&provider).and_then(|p| p.analyser()),
+            &self.waker,
+        ) || !self.analysis.info(&provider).is_some_and(|i| i.formatting)
+        {
+            return Err(format!(
+                "nothing formats {}",
+                region.target.language.as_str()
+            ));
+        }
+        let f = self.formatting_of(id)?;
+        let job = Job {
+            doc: id,
+            revision: region.provenance.host_revision,
+            language: region.target.language.clone(),
+            text: Arc::from(region.text.as_str()),
+            settings: self.region_settings(&provider, &region),
+            call: Call::FormatRegion {
+                index,
+                options: FormatOptions {
+                    tab_size: f.tab_size,
+                    insert_spaces: f.insert_spaces,
+                },
+            },
+        };
+        if let Some(host) = self.analysis.embedded.hosts.get_mut(&id)
+            && !host.analysers.contains(&provider)
+        {
+            host.analysers.push(provider.clone());
+        }
+        self.analysis.post(&provider, job)?;
+        self.analysis.step(std::time::Instant::now());
+        Ok(())
+    }
+
+    /// Use one region formatting answer: dropped with no notice unless the
+    /// host text, the region and the analyser's stamp still hold; edits
+    /// mapped into the literal and validated, all or nothing.
+    pub(super) fn embedded_format_answer(
+        &mut self,
+        id: DocumentId,
+        index: u32,
+        stamp: Stamp,
+        outcome: Result<FormatOutcome, FormatFailure>,
+    ) {
+        let Some(doc) = self.documents.get(&id) else {
+            return;
+        };
+        let revision = doc.revision().0;
+        let Some(region) = self
+            .analysis
+            .embedded
+            .hosts
+            .get(&id)
+            .and_then(|h| h.set.clone())
+            .filter(|s| s.revision == revision && stamp.revision == revision)
+            .and_then(|s| s.regions.get(index as usize).cloned())
+        else {
+            return;
+        };
+        let Some(provider) = self.region_analyser(&region.target.language) else {
+            return;
+        };
+        let settings = settings_hash(&self.region_settings(&provider, &region));
+        if self.analysis.stamp(&provider, revision, settings) != Some(stamp) {
+            return;
+        }
+        let Some((_, codec)) = self.literals_binding(id) else {
+            return;
+        };
+        let mut report = FormatReport {
+            provider: provider.to_string(),
+            kind: FormatReportKind::Unchanged,
+            revision,
+            edits: 0,
+            skipped: Vec::new(),
+            skipped_total: 0,
+            reason: None,
+        };
+        let mut virtual_edits = Vec::new();
+        let mut skipped = None;
+        match outcome {
+            Ok(FormatOutcome::Unchanged) => {}
+            Ok(FormatOutcome::Complete { edits }) => {
+                report.kind = FormatReportKind::Complete;
+                virtual_edits = edits;
+            }
+            Ok(FormatOutcome::Partial { edits, skipped: s }) => {
+                report.kind = FormatReportKind::Partial;
+                virtual_edits = edits;
+                skipped = Some(s);
+            }
+            Ok(FormatOutcome::Refused { reason, skipped: s }) => {
+                report.kind = FormatReportKind::Refused;
+                report.reason = Some(reason);
+                skipped = Some(s);
+            }
+            Err(FormatFailure::Cancelled) => report.kind = FormatReportKind::Cancelled,
+            Err(FormatFailure::TimedOut) => report.kind = FormatReportKind::TimedOut,
+            Err(FormatFailure::Failed(why)) => {
+                report.kind = FormatReportKind::Failed;
+                report.reason = Some(why);
+            }
+        }
+        let text = &self.documents[&id].text;
+        if let Some(s) = &skipped {
+            report.skipped_total = s.total;
+            report.skipped = s
+                .regions
+                .iter()
+                .filter_map(|r| {
+                    let bytes = region.map.range_to_host_display(r.range.clone())?;
+                    Some(SkippedSpan {
+                        range: text.byte_to_char(bytes.start)..text.byte_to_char(bytes.end),
+                        reason: r.reason.clone(),
+                    })
+                })
+                .collect();
+        }
+        let mut host_edits: Vec<(std::ops::Range<usize>, String)> = Vec::new();
+        if !virtual_edits.is_empty() {
+            let whole: String = text.rope().to_string();
+            let literal = HostLiteral {
+                text: &whole,
+                revision,
+                literal: &region.literal,
+                codec: &*codec,
+                placeholder: &default_placeholder,
+            };
+            let edits: Vec<(std::ops::Range<usize>, String)> = virtual_edits
+                .into_iter()
+                .map(|e| (e.range, e.text))
+                .collect();
+            match edits_to_host(&literal, &region, &edits) {
+                Ok(mapped) => {
+                    host_edits = mapped
+                        .into_iter()
+                        .map(|(r, t)| (text.byte_to_char(r.start)..text.byte_to_char(r.end), t))
+                        .collect();
+                }
+                Err(why) => {
+                    report.kind = FormatReportKind::Failed;
+                    report.reason = Some(format!("the edits could not be written back: {why}"));
+                    report.skipped.clear();
+                    report.skipped_total = 0;
+                }
+            }
+        }
+        if !host_edits.is_empty() {
+            for span in &mut report.skipped {
+                let shift: isize = host_edits
+                    .iter()
+                    .filter(|(r, _)| r.end <= span.range.start)
+                    .map(|(r, t)| t.chars().count() as isize - r.len() as isize)
+                    .sum();
+                span.range = span.range.start.saturating_add_signed(shift)
+                    ..span.range.end.saturating_add_signed(shift);
+            }
+            report.edits = host_edits.len();
+            match self.replace_ranges(id, host_edits, "Format Embedded Code") {
+                Ok(()) => report.revision = self.documents[&id].revision().0,
+                Err(why) => {
+                    report.kind = FormatReportKind::Failed;
+                    report.reason = Some(why);
+                    report.edits = 0;
+                    report.skipped.clear();
+                    report.skipped_total = 0;
+                }
+            }
+        }
+        self.analysis_format_notify(id, &report);
+        if let Some(host) = self.analysis.embedded.hosts.get_mut(&id) {
+            host.format_report = Some(report);
+        }
+    }
+
+    /// The last region formatting of `id` that was used.
+    pub fn embedded_format_report(&self, id: DocumentId) -> Option<&FormatReport> {
+        self.analysis
+            .embedded
+            .hosts
+            .get(&id)?
+            .format_report
+            .as_ref()
     }
 
     /// How embedded regions stand for `id` (tests and status).

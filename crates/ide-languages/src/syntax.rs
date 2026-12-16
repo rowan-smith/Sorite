@@ -744,6 +744,7 @@ impl SyntaxTree {
                 Some((grammar, source)) => Piece::Region(EmbeddedRegion {
                     text: rope.byte_slice(range.clone()).chunks().collect(),
                     map: SourceMap::identity(range.clone()),
+                    literal: range.clone(),
                     host: range,
                     target: Target {
                         language: crate::LanguageId::new(grammar.name()),
@@ -862,6 +863,7 @@ impl SyntaxTree {
             };
             regions.push(EmbeddedRegion {
                 host: decoded.map.host(),
+                literal: literal.clone(),
                 target,
                 text: decoded.text,
                 map: decoded.map,

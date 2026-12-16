@@ -240,6 +240,7 @@ mod tests {
         let d = decode(host);
         EmbeddedRegion {
             host: d.map.host(),
+            literal: 0..host.len(),
             target: Target {
                 language: LanguageId::new("sql"),
                 dialect: None,
@@ -317,5 +318,32 @@ mod tests {
         )
         .unwrap();
         assert_eq!((range, text.as_str()), (3..4, "\"x\""));
+    }
+
+    #[test]
+    fn several_edits_are_validated_together() {
+        use ide_language_api::embedded::edits_to_host;
+        let host = "\"select a,\\tb from t\"";
+        let r = region(host, 1);
+        assert_eq!(r.text, "select a,\tb from t");
+        let lit = HostLiteral {
+            text: host,
+            revision: 1,
+            literal: &(0..host.len()),
+            codec: &RustLiterals,
+            placeholder: &none,
+        };
+        let edits = [(0..6, "SELECT".to_owned()), (12..16, "FROM".to_owned())];
+        let mapped = edits_to_host(&lit, &r, &edits).unwrap();
+        assert_eq!(
+            mapped,
+            [(1..7, "SELECT".to_owned()), (14..18, "FROM".to_owned())]
+        );
+        // Overlapping edits are refused whole.
+        let overlapping = [(0..6, "x".to_owned()), (5..8, "y".to_owned())];
+        assert_eq!(
+            edits_to_host(&lit, &r, &overlapping),
+            Err(EditRefusal::Unmapped)
+        );
     }
 }

@@ -260,8 +260,14 @@ Before ADR 0096, the owner approved a small provider-neutral amendment to format
   - Limits: 64 analysed regions per document and 256 across open documents. The rest are counted as not analysed.
   - A virtual document has no id and never goes to a language server, an AI provider or a share, so it inherits its host's restrictions.
   - Test: `crates/ide-core/tests/analysis.rs`, `an_annotated_rust_string_is_checked_by_the_sql_analyser`. It covers the dialect from the annotation, mapping through an escape, an unannotated literal left alone, and an edit that clears the diagnostic.
+- **Slice 2d: formatting inside a region.** `Ide::format_embedded_region(id, at)` runs the region analyser's formatter on the decoded text.
+  - `edits_to_host` maps the edits into the literal. It encodes them with the host codec and validates them together by decoding the rebuilt literal, so the edits are applied all or nothing, as one undo step ("Format Embedded Code").
+  - The outcome is reported like document formatting: one notification per document, and `Ide::embedded_format_report`. A stale answer is dropped.
+  - Regions record the whole literal (`EmbeddedRegion::literal`). An edit that would touch a placeholder refuses the whole outcome.
+  - Test: `an_embedded_region_is_formatted_through_its_literal`. It covers a complete format with escaped quotes, one undo step, a refused region with a lexical error, and a request away from any region.
+  - Not yet a command. A palette entry and native UI need the NF queue.
 - **Next** (not started):
-  - outline, completion and formatting inside regions, with formatting edits applied through `edit_to_host` as one undo step;
+  - outline and completion inside regions;
   - a regex analyser (D-6) and highlighting inside regions;
   - Python concatenated literals;
   - measurements of typing latency and memory with regions.
