@@ -85,7 +85,12 @@ fn the_resources_window_samples_only_while_shown() {
                 use ide_workbench::model::resource_monitor as model;
                 let shown = model::measures(None, &sample.total, sample.measures);
                 let summing: Vec<_> = sample.measures.iter().filter(|m| m.sums()).collect();
-                assert!(!summing.is_empty(), "{:?}", sample.measures);
+                // Linux reads PSS, which sums. macOS reads physical
+                // footprint and RSS, neither of which sums (shared pages),
+                // so there is no total to check there.
+                if cfg!(target_os = "linux") {
+                    assert!(!summing.is_empty(), "{:?}", sample.measures);
+                }
                 for m in summing {
                     let v = shown.iter().find(|(k, _)| *k == m.label()).map(|(_, v)| v);
                     assert_eq!(v.map(String::as_str), Some(model::UNAVAILABLE), "{shown:?}");
