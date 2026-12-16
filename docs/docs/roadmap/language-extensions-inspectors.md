@@ -272,9 +272,14 @@ Before ADR 0096, the owner approved a small provider-neutral amendment to format
   - A language with no extensions or file names is now accepted only when it names an analysis provider (it can only be embedded). Test: `crates/ide-extensions/tests/metadata.rs`, `a_language_without_files_needs_an_analyser_for_embedded_use`.
   - Test: `crates/ide-core/tests/analysis.rs`, `embedded_regexes_are_checked_only_by_their_own_engine`: an unclosed group in a Rust raw string is reported as "Rust regex: ..."; a Python pattern with the same mistake is found as a region but not checked.
   - Still to come in D-6: dialect-specific static analysis for other engines, and authoritative matching through runtimes or verified ports (P4-023, AW-002).
+- **Slice 2f: highlighting inside regions.** The syntax worker now finds a document's annotated regions before highlighting, and `SyntaxTree::highlights_with_regions` highlights each region in its own language where a grammar is built in (JSON, YAML, TOML, JavaScript, TypeScript, Python, Rust and the others; annotation names use the fence spellings, such as `csharp`).
+  - Spans map to the host through the source map, so an escaped quote is coloured as its escape sequence. A span that overlaps a placeholder is left out, so host code in an f-string keeps the literal's colour.
+  - Markdown fences use the same code path, and the golden test is unchanged.
+  - The bounds are those of Markdown's injections: regions in the visible window only, at most 512, 64 KiB each, cached by content.
+  - SQL and regex have no grammar, so their literals look as before. Lexical highlighting for SQL stays in P4-035 (decision D-2).
+  - Tests: `crates/ide-languages/tests/embedded_regions.rs`, `annotated_regions_are_highlighted_in_their_own_language` and `placeholders_keep_the_literal_colour`.
 - **Next** (not started):
   - outline and completion inside regions;
-  - highlighting inside regions;
   - Python concatenated literals;
   - measurements of typing latency and memory with regions.
 

@@ -477,9 +477,6 @@ fn run_job(
     }
     let window = job.window.start.min(job.snapshot.len_bytes())
         ..job.window.end.min(job.snapshot.len_bytes());
-    let mut spans = entry.tree.highlights(&job.snapshot, window.clone());
-    let truncated = spans.len() > shared.limits.max_spans;
-    spans.truncate(shared.limits.max_spans);
     let regions = job.literals.as_ref().map(|spec| {
         let fresh = entry
             .regions
@@ -517,6 +514,13 @@ fn run_job(
     if job.literals.is_none() {
         entry.regions = None;
     }
+    // Annotated regions are highlighted in their own language (ADR 0096).
+    let embedded = regions.as_ref().map_or(&[][..], |set| &set.regions[..]);
+    let mut spans = entry
+        .tree
+        .highlights_with_regions(&job.snapshot, window.clone(), embedded);
+    let truncated = spans.len() > shared.limits.max_spans;
+    spans.truncate(shared.limits.max_spans);
     Some(SyntaxUpdate::Highlights {
         highlights: Highlights {
             revision: job.revision,
