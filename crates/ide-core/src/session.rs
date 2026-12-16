@@ -98,6 +98,9 @@ pub mod coverage;
 #[path = "dependencies.rs"]
 pub mod dependencies;
 
+#[path = "analysis.rs"]
+pub mod analysis;
+
 #[path = "package_ops.rs"]
 pub mod package_ops;
 
@@ -584,6 +587,8 @@ pub struct Ide {
     pub(crate) test_explorer: crate::test_explorer::TestExplorer,
     pub(crate) coverage: crate::coverage::CoverageState,
     pub(crate) dependencies: crate::dependencies::DependencyState,
+    /// In-process language analysers (ADR 0095).
+    pub(crate) analysis: analysis::AnalysisState,
     /// The resource monitor (Phase 3 030).
     pub(crate) resource_monitor: resource_monitor::ResourceMonitor,
     pub(crate) profiling: profiling::ProfilingState,
@@ -839,6 +844,7 @@ impl Ide {
             http: http_client::HttpClientState::new(),
             documentation: documentation::DocumentationState::new(),
             hosting: hosting::HostingState::new(),
+            analysis: analysis::AnalysisState::new(),
             recent: recent_projects::RecentProjectsState::new(&paths),
             scaffolds: project_templates::ProjectTemplatesState::new(),
             credentials: credentials::CredentialState::new(
@@ -2868,6 +2874,7 @@ impl Ide {
         self.start_queued_tasks_if_any();
         self.debug_tick(now, &mut events);
         self.flush_structured();
+        self.analysis_tick(now);
         self.schema_download_tick(&mut events);
         if self.apply_syntax_updates() | self.apply_structured_results() | self.search_progressed()
         {
@@ -3430,6 +3437,19 @@ impl Ide {
                 key.server_id
             );
         }
+        let id = self
+            .documents
+            .iter()
+            .find(|(_, d)| d.uri.as_ref() == Some(uri) && d.service.as_ref() == Some(key))
+            .map(|(id, _)| *id);
+        let mut converted = converted;
+        if let Some(id) = id {
+            // An analyser's diagnostics stay when they are merged.
+            self.analysis_merge_into(id, &mut converted);
+        }
+        let Some(doc) = id.and_then(|id| self.documents.get_mut(&id)) else {
+            return false;
+        };
         doc.diagnostics = converted;
         doc.diagnostics_freshness = freshness;
         self.mark(crate::invalidations::Invalidation::Diagnostics { doc: None });
@@ -4587,6 +4607,7 @@ pub(crate) struct Parts<'a> {
     pub(crate) test_explorer: &'a mut crate::test_explorer::TestExplorer,
     pub(crate) coverage: &'a mut crate::coverage::CoverageState,
     pub(crate) dependencies: &'a mut crate::dependencies::DependencyState,
+    pub(crate) analysis: &'a mut analysis::AnalysisState,
     pub(crate) resource_monitor: &'a mut resource_monitor::ResourceMonitor,
     pub(crate) profiling: &'a mut profiling::ProfilingState,
     pub(crate) http: &'a mut http_client::HttpClientState,
@@ -4626,6 +4647,7 @@ impl Ide {
             test_explorer: &mut self.test_explorer,
             coverage: &mut self.coverage,
             dependencies: &mut self.dependencies,
+            analysis: &mut self.analysis,
             resource_monitor: &mut self.resource_monitor,
             profiling: &mut self.profiling,
             http: &mut self.http,
@@ -4660,6 +4682,7 @@ impl Ide {
             test_explorer,
             coverage,
             dependencies,
+            analysis,
             resource_monitor,
             profiling,
             http,
@@ -4669,7 +4692,7 @@ impl Ide {
             scaffolds,
             credentials,
         } = self.parts(now);
-        let all: [&mut dyn Subsystem; 22] = [
+        let all: [&mut dyn Subsystem; 23] = [
             tasks,
             terminals,
             vcs,
@@ -4684,6 +4707,7 @@ impl Ide {
             test_explorer,
             coverage,
             dependencies,
+            analysis,
             resource_monitor,
             profiling,
             http,

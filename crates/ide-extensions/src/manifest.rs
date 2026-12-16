@@ -498,6 +498,7 @@ pub struct ProviderRefs {
     pub tests: Option<String>,
     pub dependencies: Option<String>,
     pub profiling: Option<String>,
+    pub analysis: Option<String>,
 }
 
 impl ProviderRefs {
@@ -514,6 +515,7 @@ impl ProviderRefs {
             ("tests", &self.tests),
             ("dependencies", &self.dependencies),
             ("profiling", &self.profiling),
+            ("analysis", &self.analysis),
         ]
         .into_iter()
         .filter_map(|(role, id)| id.as_deref().map(|id| (role, id)))
@@ -1149,6 +1151,7 @@ impl RawManifest {
                 ("tests", &mut language.providers.tests),
                 ("dependencies", &mut language.providers.dependencies),
                 ("profiling", &mut language.providers.profiling),
+                ("analysis", &mut language.providers.analysis),
             ] {
                 if let Some(old) = slot.as_deref() {
                     let path = format!("contributes.languages.{i}.providers.{role}");

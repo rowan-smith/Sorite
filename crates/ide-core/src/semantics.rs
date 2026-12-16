@@ -1050,6 +1050,9 @@ impl Ide {
             self.start_structured_completion(id, typed, after_quote, items);
             return Ok(());
         }
+        if self.request_analysis_completion(id) {
+            return Ok(());
+        }
         self.semantic_target(id, SemanticOp::Completion)?;
         let doc = &self.documents[&id];
         let caret = doc.selection.head;
@@ -1102,7 +1105,7 @@ impl Ide {
     }
 
     /// Open the popup with proposals the core made (no server request).
-    fn start_structured_completion(
+    pub(crate) fn start_structured_completion(
         &mut self,
         id: DocumentId,
         typed: usize,
@@ -1574,7 +1577,7 @@ impl Ide {
     /// Ask for the document's outline. Kept until the document changes;
     /// asking again for the same revision is free.
     pub fn request_outline(&mut self, id: DocumentId) -> Result<(), String> {
-        if self.request_structured_outline(id) {
+        if self.request_structured_outline(id) || self.request_analysis_outline(id) {
             return Ok(());
         }
         let doc = self.documents.get(&id).ok_or("no document")?;
@@ -1608,6 +1611,28 @@ impl Ide {
     pub(crate) fn semantic_set_folds(&mut self, folds: Folds) {
         self.semantic.touched = true;
         self.semantic.folds = Some(folds);
+    }
+
+    /// Whether the stored outline (`outline`) or folds belong to `id`.
+    pub(crate) fn semantic_holds(&self, id: DocumentId, outline: bool) -> bool {
+        if outline {
+            self.semantic.outline.as_ref().is_some_and(|o| o.doc == id)
+        } else {
+            self.semantic.folds.as_ref().is_some_and(|f| f.doc == id)
+        }
+    }
+
+    /// Drop the stored outline (`outline`) or folds of `id`, so the next
+    /// request asks whoever serves them now.
+    pub(crate) fn semantic_forget(&mut self, id: DocumentId, outline: bool) {
+        if self.semantic_holds(id, outline) {
+            if outline {
+                self.semantic.outline = None;
+            } else {
+                self.semantic.folds = None;
+            }
+            self.semantic.touched = true;
+        }
     }
 
     /// The latest outline for `id`, if it matches the document's revision.
@@ -1663,7 +1688,7 @@ impl Ide {
 
     /// Ask for the server's folding ranges (kept per revision).
     pub fn request_folds(&mut self, id: DocumentId) -> Result<(), String> {
-        if self.request_structured_folds(id) {
+        if self.request_structured_folds(id) || self.request_analysis_folds(id) {
             return Ok(());
         }
         let doc = self.documents.get(&id).ok_or("no document")?;
@@ -2266,6 +2291,9 @@ impl Ide {
         {
             return result;
         }
+        if let Some(result) = self.request_analysis_format(id, None) {
+            return result;
+        }
         let f = self.formatting_of(id)?;
         self.send_semantic(
             id,
@@ -2297,6 +2325,9 @@ impl Ide {
 
     /// Format a char range (the selection) with the server.
     pub fn format_range(&mut self, id: DocumentId, range: Range<usize>) -> Result<(), String> {
+        if let Some(result) = self.request_analysis_format(id, Some(range.clone())) {
+            return result;
+        }
         let f = self.formatting_of(id)?;
         let doc = self.documents.get(&id).ok_or("no document")?;
         let len = doc.text.len_chars();

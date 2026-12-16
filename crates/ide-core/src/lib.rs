@@ -61,8 +61,8 @@ pub use session::{
     SemanticStatus,
 };
 pub use session::{
-    ai_models, coverage, credentials, debug, dependencies, documentation, fileops, history,
-    hosting, http_client, package_ops, prediction, profiling, project_requirements,
+    ai_models, analysis, coverage, credentials, debug, dependencies, documentation, fileops,
+    history, hosting, http_client, package_ops, prediction, profiling, project_requirements,
     project_templates, recent_projects, recovery, replica, resource_monitor, resources, roots,
     search, semantics, settings_catalogue, settings_transfer, symbols, tasks, templates, terminals,
     test_explorer, tool_discovery, toolchain_install, transaction, vcs, watch,
