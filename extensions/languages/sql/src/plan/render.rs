@@ -13,7 +13,7 @@ use ide_artifacts::{
     Provenance, VirtualDocument,
 };
 
-use super::model::{Engine, Plan, PlanNode};
+use super::model::{Engine, Plan, PlanNode, TimeScope};
 
 pub const PLAN_KEY: &str = "plan";
 pub const FINDINGS_KEY: &str = "findings";
@@ -63,8 +63,25 @@ impl Metric {
 
     fn value(self, node: &PlanNode) -> Option<f64> {
         match self {
-            Metric::Time => node.time_ms,
+            Metric::Time => node.timing.map(|t| t.elapsed_ms),
             Metric::Cost => node.cost,
+        }
+    }
+
+    /// The node's figure for everything at and below it. Exclusive
+    /// (batch mode) times are added up over the subtree; inclusive ones
+    /// already cover it.
+    fn inclusive(self, node: &PlanNode) -> Option<f64> {
+        match (self, node.timing) {
+            (Metric::Time, Some(t)) if t.scope == TimeScope::Exclusive => Some(
+                t.elapsed_ms
+                    + node
+                        .children
+                        .iter()
+                        .filter_map(|c| self.inclusive(c))
+                        .sum::<f64>(),
+            ),
+            _ => self.value(node),
         }
     }
 
@@ -75,6 +92,11 @@ impl Metric {
     /// under; each scan of the CTE gives up an equal share of the CTE's
     /// figure instead (exact for one scan, approximate for several).
     fn own(self, node: &PlanNode, ctes: &Ctes) -> Option<f64> {
+        if let (Metric::Time, Some(t)) = (self, node.timing)
+            && t.scope == TimeScope::Exclusive
+        {
+            return Some(t.elapsed_ms);
+        }
         let total = self.value(node)?;
         // Estimated cost works the other way: the operator a CTE hangs
         // under includes the CTE's cost, and a CTE scan does not.
@@ -83,7 +105,7 @@ impl Metric {
             .children
             .iter()
             .filter(|c| !timed || c.defines_cte.is_none())
-            .filter_map(|c| self.value(c))
+            .filter_map(|c| self.inclusive(c))
             .sum();
         let cte = node
             .scans_cte
@@ -234,7 +256,7 @@ pub fn build(plan: &Plan, name: &str, limits: &Limits) -> Built {
             let mut stack: Vec<(&PlanNode, usize)> = vec![(root, 0)];
             while let Some((node, depth)) = stack.pop() {
                 let title = node.title();
-                let metrics = metrics(node, metric, &ctes[index]);
+                let metrics = metrics(node, metric, &ctes[index], plan.engine);
                 let indent = "  ".repeat(depth + 1);
                 let node_line = push(&mut text, &format!("{indent}-> {title}   {metrics}"));
                 for (key, value) in &node.details {
@@ -331,6 +353,14 @@ pub fn build(plan: &Plan, name: &str, limits: &Limits) -> Built {
         ("operators".into(), plan.nodes.to_string()),
         ("findings".into(), finding_count.to_string()),
         (
+            "times".into(),
+            match (plan.actual, plan.engine) {
+                (false, _) => "none: the plan was not executed, so its costs are estimates in the engine's own unit, not milliseconds".into(),
+                (true, Engine::PostgreSql) => "operator times include everything below the operator; below a Gather they are averaged over the processes, and worker time is the sum over all of them; wall-clock time is the statement's execution time".into(),
+                (true, Engine::SqlServer) => "row mode times include everything below the operator and batch mode times are the operator's own; the slowest thread is shown, worker time is the sum over threads; wall-clock time is the statement's elapsed time".into(),
+            },
+        ),
+        (
             "ranked by".into(),
             match metric {
                 Metric::Time => "self time: an operator's time minus its children's (derived; approximate for parallel workers and repeated subplans)".into(),
@@ -361,7 +391,36 @@ pub fn build(plan: &Plan, name: &str, limits: &Limits) -> Built {
     }
 }
 
-fn metrics(node: &PlanNode, metric: Metric, ctes: &Ctes<'_>) -> String {
+/// An operator's measured time in words that say what it covers.
+fn timing_text(timing: &super::model::Timing, engine: Engine) -> String {
+    let elapsed = number(timing.elapsed_ms);
+    let mut text = match (timing.scope, timing.workers, engine) {
+        (TimeScope::Exclusive, _, _) => format!("{elapsed} ms own (batch mode)"),
+        (TimeScope::Inclusive, Some(_), Engine::PostgreSql) => {
+            format!("{elapsed} ms incl. (average per process)")
+        }
+        (TimeScope::Inclusive, Some(_), Engine::SqlServer) => {
+            format!("{elapsed} ms incl. (slowest thread)")
+        }
+        (TimeScope::Inclusive, None, _) => format!("{elapsed} ms incl."),
+    };
+    if let (Some(worker), Some(workers)) = (timing.worker_ms, timing.workers) {
+        text.push_str(&format!(
+            " · {} ms worker time over {workers} {}",
+            number(worker),
+            match engine {
+                Engine::PostgreSql => "processes",
+                Engine::SqlServer => "threads",
+            }
+        ));
+    }
+    if let Some(cpu) = timing.cpu_ms {
+        text.push_str(&format!(" · CPU {} ms", number(cpu)));
+    }
+    text
+}
+
+fn metrics(node: &PlanNode, metric: Metric, ctes: &Ctes<'_>, engine: Engine) -> String {
     let mut parts = Vec::new();
     if let Some(cost) = node.cost {
         parts.push(format!("cost {}", number(cost)));
@@ -378,14 +437,14 @@ fn metrics(node: &PlanNode, metric: Metric, ctes: &Ctes<'_>) -> String {
         }
         parts.push(actual);
     }
-    if let Some(time) = node.time_ms {
-        let mut shown = format!("{} ms", number(time));
+    if let Some(timing) = node.timing {
+        parts.push(timing_text(&timing, engine));
         if metric == Metric::Time
             && let Some(own) = metric.own(node, ctes)
+            && timing.scope == TimeScope::Inclusive
         {
-            shown.push_str(&format!(" (self {} ms)", number(own)));
+            parts.push(format!("self {} ms", number(own)));
         }
-        parts.push(shown);
     }
     if metric == Metric::Cost
         && let Some(own) = metric.own(node, ctes)
@@ -443,17 +502,25 @@ fn findings(
         .filter(|(v, _)| *v > 0.0)
         .collect();
     ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let parallel = placed
+        .iter()
+        .any(|p| p.node.timing.is_some_and(|t| t.workers.is_some()));
     if !ranked.is_empty() {
         push(
             &mut text,
             match metric {
+                Metric::Time if parallel => {
+                    "Most self time (approximate: parallel workers overlap, so these are not shares of the statement):"
+                }
                 Metric::Time => "Most self time:",
                 Metric::Cost => "Most self cost (estimated):",
             },
             None,
         );
         for (value, p) in ranked.iter().take(HOTSPOTS) {
-            let share = if total > 0.0 {
+            // Parallel operators overlap in time, so a share of the
+            // statement would not mean anything there.
+            let share = if total > 0.0 && (metric == Metric::Cost || !parallel) {
                 format!(", {}% of the total", number(value / total * 100.0))
             } else {
                 String::new()

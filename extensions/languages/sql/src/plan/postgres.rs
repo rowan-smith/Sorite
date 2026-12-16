@@ -8,7 +8,7 @@
 use serde_json::{Map, Value};
 
 use super::Budgeted;
-use super::model::{Engine, Plan, PlanNode, ReadLimits, Statement};
+use super::model::{Engine, Plan, PlanNode, ReadLimits, Statement, TimeScope, Timing};
 
 /// Properties shown as details when present, in this order.
 const DETAIL_KEYS: &[&str] = &[
@@ -136,7 +136,7 @@ impl Reader<'_, '_> {
         };
         for (key, label) in [
             ("Planning Time", "planning time (ms)"),
-            ("Execution Time", "execution time (ms)"),
+            ("Execution Time", "wall-clock execution time (ms)"),
             ("Total Runtime", "total runtime (ms)"),
         ] {
             if let Some(v) = map.get(key).and_then(Value::as_f64) {
@@ -225,7 +225,19 @@ impl Reader<'_, '_> {
             actual_rows,
             executions: loops,
             cost: num("Total Cost"),
-            time_ms: per_loop_time.map(|t| t * loops.unwrap_or(1.0) / processes),
+            timing: per_loop_time.map(|t| {
+                // Loops include every worker's, so per-loop time × loops is
+                // the time accumulated over all processes.
+                let accumulated = t * loops.unwrap_or(1.0);
+                let parallel = processes > 1.0;
+                Timing {
+                    elapsed_ms: accumulated / processes,
+                    scope: TimeScope::Inclusive,
+                    worker_ms: parallel.then_some(accumulated),
+                    workers: parallel.then_some(processes as u32),
+                    cpu_ms: None,
+                }
+            }),
             ..PlanNode::default()
         };
         if text("Parent Relationship").as_deref() == Some("InitPlan") {

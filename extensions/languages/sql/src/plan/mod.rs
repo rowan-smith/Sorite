@@ -18,7 +18,7 @@ pub mod postgres;
 pub mod render;
 pub mod sqlserver;
 
-pub use model::{Engine, Plan, PlanNode, ReadLimits, Statement};
+pub use model::{Engine, Plan, PlanNode, ReadLimits, Statement, TimeScope, Timing};
 pub use render::{FINDINGS_KEY, MISESTIMATE_RATIO, PLAN_KEY};
 
 /// The artifact budget seen by the readers: a check that turns
