@@ -246,7 +246,11 @@ Before ADR 0096, the owner approved a small provider-neutral amendment to format
   - deterministic selection: precedence, then earlier start, then longer span; region size, count, decoded bytes and nesting bounds, with the dropped counts reported.
 - **Markdown on the contract.** The fences (annotation: the info string) and front matter (built-in syntactic rule) are regions with identity maps. Highlighting maps region spans back through the map. Inline runs stay Markdown's own second grammar. `SyntaxTree::embedded_regions` lists the regions for a range.
 - **Same behaviour.** `crates/ide-languages/tests/markdown_injections.rs` compares highlighting of a sample against a golden file that was recorded before the change. The existing syntax and supporting-file tests are unchanged and pass.
-- **Next slices** (not started): host literal decoders with escapes and placeholders, SQL and regex regions from annotations, virtual documents served by analysers, and mapped edits with literal validation. Semantic recognition waits for the P4-002 fact model. There are no language servers on virtual documents.
+- **Slice 2a: literal codecs and edit write-back.** `LiteralCodec` in the contract. A host extension decodes its literals (text, source map, interpolation holes) and encodes text for an edit.
+  - `edit_to_host` maps an edit back only at the region's revision. It refuses edits into a placeholder or hidden run, encodes the text with the codec, then decodes the rebuilt literal and checks it before anything is applied: the same delimiters, the expected text, and the same holes.
+  - Rust (`extensions/languages/rust/src/literals.rs`) handles escaped strings and raw strings; byte and C strings are refused.
+  - Python (`extensions/languages/python/src/literals.rs`) handles plain, raw, triple-quoted and f-strings. Each replacement field becomes an opaque placeholder and is never evaluated. Target parameters such as `$1` stay as written. Unknown escapes keep their backslash; named escapes are refused.
+- **Next** (not started): finding SQL and regex regions from annotations, virtual documents served by analysers with diagnostics mapped to the host, applying mapped edits through the core, aggregate budgets, and inherited privacy. Semantic recognition waits for the P4-002 fact model. There are no language servers on virtual documents.
 
 ### SQL analyser evidence
 

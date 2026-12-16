@@ -208,9 +208,11 @@ impl SourceMap {
         affinity: Affinity,
         sides: impl Fn(&Segment) -> (Range<usize>, Range<usize>),
     ) -> Mapped {
-        // Segments are contiguous: the first whose `from` side ends at or
-        // after `at` holds it, unless `at` is exactly its end and a later
-        // segment starts there (a boundary maps exactly either way).
+        // Segments are contiguous. At a boundary every touching segment
+        // agrees, except around a run that is empty on the `from` side (a
+        // hidden run seen from the virtual text), where the position is
+        // before or after the run: the affinity chooses.
+        let mut edge: Option<(usize, usize)> = None;
         for segment in &self.segments {
             let (from, to) = sides(segment);
             if at < from.start {
@@ -219,11 +221,11 @@ impl SourceMap {
             if at > from.end {
                 continue;
             }
-            if at == from.start {
-                return Mapped::Exact(to.start);
-            }
-            if at == from.end {
-                return Mapped::Exact(to.end);
+            if at == from.start || at == from.end {
+                let here = if at == from.start { to.start } else { to.end };
+                let (lo, hi) = edge.unwrap_or((here, here));
+                edge = Some((lo.min(here), hi.max(here)));
+                continue;
             }
             return match segment.kind {
                 SegmentKind::Verbatim => Mapped::Exact(to.start + (at - from.start)),
@@ -234,14 +236,26 @@ impl SourceMap {
                 }),
             };
         }
-        Mapped::Unmappable
+        match (edge, affinity) {
+            (Some((lo, _)), Affinity::Start) => Mapped::Exact(lo),
+            (Some((_, hi)), Affinity::End) => Mapped::Exact(hi),
+            (None, _) => Mapped::Unmappable,
+        }
     }
 
     /// A virtual range in the host, when both ends map exactly and no
     /// placeholder is cut. A range that covers a placeholder whole maps.
+    /// Ends next to a hidden run stay on the range's side of it.
     pub fn range_to_host(&self, virt: Range<usize>) -> Option<Range<usize>> {
-        let start = self.to_host(virt.start, Affinity::Start).exact()?;
-        let end = self.to_host(virt.end, Affinity::End).exact()?;
+        // Inward at a hidden run, so an edit leaves it alone; an insertion
+        // goes before it.
+        let (first, last) = if virt.is_empty() {
+            (Affinity::Start, Affinity::Start)
+        } else {
+            (Affinity::End, Affinity::Start)
+        };
+        let start = self.to_host(virt.start, first).exact()?;
+        let end = self.to_host(virt.end, last).exact()?;
         (start <= end).then_some(start..end)
     }
 
@@ -415,6 +429,151 @@ pub fn select(
     (kept, dropped)
 }
 
+/// A literal decoded: its virtual text and the map from the literal's
+/// content (between its delimiters) to that text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Decoded {
+    pub text: String,
+    pub map: SourceMap,
+    /// The host spelling of each interpolation hole, in order.
+    pub holes: Vec<String>,
+}
+
+/// The spelling of the placeholder for the `n`th hole (from 0) in the
+/// target language: opaque, never a target-language parameter.
+pub type PlaceholderSpelling<'a> = &'a dyn Fn(usize) -> String;
+
+/// A host language's string literals (ADR 0096 decision 3): decoding
+/// with a source map, and encoding text for an edit. Owned by the host
+/// language's extension; pure, bounded by the literal's size.
+pub trait LiteralCodec: Send + Sync + std::fmt::Debug {
+    /// Decode the literal at `host[literal]` (delimiters and prefixes
+    /// included). The map's host side is in `host` offsets. `Err` for a
+    /// literal kind this codec does not support, which is then not a
+    /// region.
+    fn decode(
+        &self,
+        host: &str,
+        literal: Range<usize>,
+        placeholder: PlaceholderSpelling<'_>,
+    ) -> Result<Decoded, String>;
+
+    /// The host spelling of `text` inserted into the content of the
+    /// literal at `host[literal]`. `Err` when the literal's kind cannot
+    /// hold it (a raw string that would be closed early).
+    fn encode(&self, host: &str, literal: Range<usize>, text: &str) -> Result<String, String>;
+}
+
+/// Why an edit to a region's text was not written back.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum EditRefusal {
+    #[error("the file changed since the region was taken")]
+    Stale,
+    #[error("the edit touches an interpolation or the text between literals")]
+    Opaque,
+    #[error("the edit's range does not map into the literal exactly")]
+    Unmapped,
+    #[error("the literal cannot hold the new text: {0}")]
+    Encode(String),
+    #[error("the edited literal would not be valid: {0}")]
+    Invalid(String),
+}
+
+/// The literal a region was decoded from, in the host as it is now.
+#[derive(Clone, Copy)]
+pub struct HostLiteral<'a> {
+    /// The whole host text.
+    pub text: &'a str,
+    /// The host's current revision.
+    pub revision: u64,
+    /// The literal, delimiters included.
+    pub literal: &'a Range<usize>,
+    pub codec: &'a dyn LiteralCodec,
+    pub placeholder: PlaceholderSpelling<'a>,
+}
+
+impl std::fmt::Debug for HostLiteral<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HostLiteral")
+            .field("revision", &self.revision)
+            .field("literal", &self.literal)
+            .field("codec", &self.codec)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Map an edit of `region`'s virtual text back into the host (ADR 0096
+/// decision 4, amendment 7): only at the revision the region was taken
+/// from, never across a placeholder or hidden run, encoded by the host
+/// codec, and validated by decoding the reconstructed literal again:
+/// the same delimiters, the expected virtual text, every hole intact.
+/// Returns the host range and replacement.
+pub fn edit_to_host(
+    host: &HostLiteral<'_>,
+    region: &EmbeddedRegion,
+    virt: Range<usize>,
+    new_text: &str,
+) -> Result<(Range<usize>, String), EditRefusal> {
+    let HostLiteral {
+        text: host,
+        revision: host_revision,
+        literal,
+        codec,
+        placeholder,
+    } = *host;
+    let literal = literal.clone();
+    if region.provenance.host_revision != host_revision {
+        return Err(EditRefusal::Stale);
+    }
+    if virt.start > virt.end
+        || virt.end > region.text.len()
+        || !region.text.is_char_boundary(virt.start)
+        || !region.text.is_char_boundary(virt.end)
+    {
+        return Err(EditRefusal::Unmapped);
+    }
+    if region.map.crosses_opaque(virt.clone()) {
+        return Err(EditRefusal::Opaque);
+    }
+    let range = region
+        .map
+        .range_to_host(virt.clone())
+        .ok_or(EditRefusal::Unmapped)?;
+    let encoded = codec
+        .encode(host, literal.clone(), new_text)
+        .map_err(EditRefusal::Encode)?;
+    let before = codec
+        .decode(host, literal.clone(), placeholder)
+        .map_err(EditRefusal::Invalid)?;
+    if before.text != region.text {
+        return Err(EditRefusal::Stale);
+    }
+    // The edited literal, decoded again.
+    let mut edited = String::with_capacity(literal.len() + encoded.len());
+    edited.push_str(&host[literal.start..range.start]);
+    edited.push_str(&encoded);
+    edited.push_str(&host[range.end..literal.end]);
+    let end = literal.end + edited.len() - literal.len();
+    let mut whole = String::with_capacity(host.len() + encoded.len());
+    whole.push_str(&host[..literal.start]);
+    whole.push_str(&edited);
+    whole.push_str(&host[literal.end..]);
+    let after = codec
+        .decode(&whole, literal.start..end, placeholder)
+        .map_err(EditRefusal::Invalid)?;
+    let mut expected = region.text.clone();
+    expected.replace_range(virt, new_text);
+    if after.text != expected {
+        return Err(EditRefusal::Invalid(
+            "it would not decode to the edited text".into(),
+        ));
+    }
+    if after.holes != before.holes {
+        return Err(EditRefusal::Invalid("an interpolation would change".into()));
+    }
+    Ok((range, encoded))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -469,6 +628,12 @@ mod tests {
         assert_eq!(map.to_host(4, Affinity::End), Mapped::Unmappable);
         // Inside the hidden run.
         assert_eq!(map.to_virtual(20, Affinity::Start), Mapped::Snapped(6));
+        // The virtual position at the hidden run is before or after it.
+        assert_eq!(map.to_host(6, Affinity::Start), Mapped::Exact(18));
+        assert_eq!(map.to_host(6, Affinity::End), Mapped::Exact(23));
+        assert_eq!(map.range_to_host(5..6), Some(17..18));
+        assert_eq!(map.range_to_host(6..7), Some(23..24));
+        assert_eq!(map.range_to_host(6..6), Some(18..18));
         // Outside the region.
         assert_eq!(map.to_virtual(9, Affinity::Start), Mapped::Unmappable);
         assert_eq!(map.to_host(8, Affinity::Start), Mapped::Unmappable);
