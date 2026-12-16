@@ -122,7 +122,10 @@ CI never calls a hosted model. Adapter tests use local fixture servers. To smoke
 ### How packages are selected
 
 - A changed file belongs to the workspace member whose folder contains it. That package and everything that depends on it, through normal, dev, build or target-specific dependencies, are tested.
-- Root `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `deny.toml`, workflows, `tools/ci/`, `extensions/` and any path the script does not recognise select **every** package.
+- A branch push is compared with the last commit of the branch whose push run passed, so commits whose runs were skipped, cancelled or failed are tested again. Without such a commit it is compared with the previous push.
+- `Cargo.lock` selects the workspace members whose resolved dependencies changed (added, removed, new version or checksum, anywhere below them), and their dependants. `tools/ci/test-tiers.toml` selects the packages whose entries changed. Both still audit dependencies, and both select **every** package when the old and new versions cannot be compared.
+- The CI tooling's own unit tests (`tools/ci/test_*.py`) select no package: the **Plan** job runs them.
+- Root `Cargo.toml`, `rust-toolchain.toml`, `deny.toml`, workflows, the rest of `tools/ci/`, `extensions/` and any path the script does not recognise select **every** package.
 - `docs/` selects the docs build only.
 - `apps/desktop-web/` (the Phase 2.5 WebView candidate, a separate Cargo workspace) selects only the **WebView candidate (Linux)** job: type check, Vitest, production build, `cargo fmt`, Clippy and tests of its host. A change to `ide-core` or anything it depends on selects that job too, because the candidate runs on the real core.
 - Root README, legal and contributor files, `next-impl/` and `.skills/` select nothing.
@@ -175,6 +178,7 @@ What the workflow does about it:
 - **Rust (Linux)**, **Rust (macOS/Windows)** and the **WebView candidate** jobs build tests with `line-tables-only` debug info (file and line in panics and backtraces are kept). The Real toolchains legs, which debug real programs, keep full debug info.
 - The Real toolchains legs and the .NET SDK jobs share one Rust cache, which the `core` leg saves.
 - Dev builds cache the Cargo registry only, and run at checkpoints or on request rather than after every push.
+- Lockfile and test-tier changes select only the packages they affect (see [How packages are selected](#how-packages-are-selected)). On the last 150 commits of the Phase 3 branch this cut the commits that tested every package from 53 to 33.
 
 No test, assertion or tier changed. The real-toolchain, other-platform and performance coverage is the same; it runs when a manual or scheduled run asks for it.
 
