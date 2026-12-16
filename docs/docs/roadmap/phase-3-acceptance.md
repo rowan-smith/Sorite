@@ -6,6 +6,12 @@ title: Phase 3 acceptance trace
 
 The requirements-to-evidence trace of Phase 3 package 039. It maps each package's acceptance requirement in the [Phase 3 requirements](./phase-3.md) to its evidence in the [Phase 3 validation ledger](./phase-3-validation.md), and lists everything that is still unverified.
 
+:::info[Owner decision (2026-12-16, 13:06Z)]
+
+The owner accepted the 039 report as the implementation queue's completed acceptance submission, **not** as final Phase 3 acceptance. 039 stays open until the independent reconciliation and the outstanding mandatory verification are complete. The individual decisions are in [Owner decisions](#decision).
+
+:::
+
 :::warning[Phase 3 is not finally accepted]
 
 This trace was prepared by the queue's own worker. It is not the independent requirements-to-evidence reconciliation that the owner asked for. Several mandatory items are still open ([outstanding verification](#outstanding)). Phase 3 is not accepted until the owner says so after an independent review. Nothing in this page starts Phase 4, switches the production frontend, merges into `main` or publishes a release.
@@ -35,11 +41,11 @@ These items are mandatory and open. Each one was carried from an owner decision.
 | Verify all eight development archives: checksums, build metadata, notices, version and launch smoke | 038 decision | **Done** for the CI-built archives. See [development archives](#archives). Physical install-and-launch on each system is a kit check. |
 | Archive reproducibility kept apart from binary reproducibility | 038 decision | Archive reproducibility is verified locally: two packagings of the same binaries give the same SHA-256. Independent binary reproducibility (building twice from source and comparing) is **not verified**. |
 | Physical-hardware performance | 2.5H, NF-027, 038 | Outstanding. It is part of the [owner-run kit](https://github.com/rowan-smith/Sorite/blob/claude/project-thread-i1tcbp/docs/docs/testing/owner-run-kit.md). Every figure in this page is advisory and comes from a VM. |
-| Real Linux perf on a capable machine | 035 and 036 decisions; 039 amendment | The three perf tests passed on the development VM with `PERF_CAPABLE_REQUIRED=1` (kernel 6.18, perf 6.8.12, software `cpu-clock` event). **The owner decides whether a VM counts as the capable machine.** Hosted runners refuse perf events and report "environment unavailable". |
+| Real Linux perf on a capable machine | 035 and 036 decisions; 039 amendment | **Done for functional verification (owner decision).** The three perf tests passed on the development VM with `PERF_CAPABLE_REQUIRED=1`; conditions in [Owner decisions](#decision). This does not cover physical-hardware performance or hardware counters. |
 | Cross-platform integration and correctness | 038 decision | Fixture suites pass on the three CI runner systems. Real tools on macOS and Windows, and every physical-machine check (IME, screen readers, DPI, multi-monitor, GPU), are outstanding. |
 | Security and resource lifecycle verification | 038 decision | Partly verified. See [Security and resource lifecycle](#security). The open parts are the hostile-panel containment on Windows and macOS (PV-13, deliberately disabled) and the physical Windows console check of the P0 fix. |
-| Independent requirements-to-evidence reconciliation | 038 decision | Outstanding. This trace is input for it, not a substitute. |
-| macOS IPC fuzz timeout (backlog P2-8) | 036 decision; 039 amendment | See [P2-8](#p2-8). |
+| Independent requirements-to-evidence reconciliation | 038 decision | Outstanding. A separate review thread performs it for Phase 3, Phase 3A and the native frontend. This trace is input for it, not a substitute. |
+| macOS IPC fuzz timeout (backlog P2-8) | 036 decision; 039 amendment | **Moved to P4H-014 by the owner**, still unresolved and intermittent. See [P2-8](#p2-8). |
 
 ## Package trace {#trace}
 
@@ -101,21 +107,39 @@ The Phase 3A platform foundations have their own ledger, [Phase 3A validation](.
 - a linked worktree of that repository;
 - an untrusted folder.
 
-It runs in CI in the `tests-coverage` slice and fails if a tool it needs is missing when `ACCEPTANCE_REAL_REQUIRED=1`.
+It runs in CI in the `tests-coverage` slice with `ACCEPTANCE_REAL_REQUIRED=1`. That slice installs every tool the test uses, so a missing tool fails the run instead of skipping. Each check prints its result as soon as it is known, so a failed run still shows what ran before the failure.
 
-Result on the development VM (`cargo test -p ide-core --test acceptance_real -- --ignored --nocapture`, warm caches, 29 s):
+Result on the development VM (`GIT_CONFIG_GLOBAL=/dev/null ACCEPTANCE_REAL_REQUIRED=1 cargo test -p ide-core --test acceptance_real -- --ignored --nocapture`, warm caches, 45 s):
 
 | Check | Result |
 |---|---|
 | Discovery | 13 projects in six languages; no language service started |
 | Trust | The untrusted root refused execution; the worktree was trusted on its own |
 | Tests | Cargo, VSTest, pytest, Maven and CTest each reported 2 passed and 1 failed, as written |
-| Language services | rust-analyzer reported E0308 in 1.6 s and Pyright the assignment error in 1.3 s, both started only when a file opened |
+| Language services | rust-analyzer reported E0308, Pyright the assignment error, and typescript-language-server TS2322 (with the workspace's own TypeScript 5.9.3), each started only when a file opened |
 | Supporting files | The local schema problem was found offline, JSONC comments were accepted, and EditorConfig applied 3 and 4 spaces |
 | Git | Five repositories (the repository, the nested one, the submodule, the worktree and the worktree's submodule); a commit in the nested repository left the parent repository untouched |
 | History | A copy was kept on save and the edit was undone |
-| Resource monitor | Attributed csharp-ls, Pyright and rust-analyzer |
+| Resource monitor | Attributed csharp-ls, Pyright, rust-analyzer and typescript-language-server |
 | Shutdown | No process left |
+
+### Fixture identity defect (run 49798933166) {#identity-fix}
+
+Extended run 49798933166 failed at `acceptance_real.rs:738`. The commit in the nested repository was refused with `fatal: empty ident name`.
+
+**This was a fixture defect.** The test's `git` helper passes `-c user.name` and `-c user.email` to the commands the test runs itself. The commit under test is made by Sorite through the shared operation framework, and Git takes its identity from the repository's configuration. This machine has a global identity, so the local runs passed. The CI runner has none, so Git refused. Git's refusal is correct behaviour, and production identity handling is unchanged.
+
+The fix gives the nested fixture repository an explicit synthetic identity in its own configuration (`user.name t`, `user.email t@example.invalid`). The test now passes with the global configuration hidden (`GIT_CONFIG_GLOBAL=/dev/null`). The commit assertions are unchanged: the commit must finish as done, its subject must be the one requested, and the parent repository must stay untouched.
+
+### Six ecosystems {#six-ecosystems}
+
+The 039 requirement names six ecosystems.
+
+- **In one workspace:** the mixed workspace runs real tests for five of them (Cargo, VSTest, pytest, Maven, CTest). It runs real language-service diagnostics for Rust, Python and TypeScript, and starts csharp-ls for C#.
+- **JavaScript and TypeScript tests:** not run in the mixed workspace. The supported runners, Jest and Vitest, need a package install from the registry for each fixture. They run against real projects in `tests_real.rs` (`javascript_tests_through_jest_and_vitest`) and `javascript_real.rs` in the same extended tier.
+- **Separate per-ecosystem suites:** the other capabilities the requirement lists run in their own real-tool suites in the same extended tier: `tests_real`, `coverage_real`, `debug_real`, `dependencies_real`, `packages_real`, `profiling_real`, the `*_real` language suites, the bytecode suites and the prediction suites.
+
+So all six ecosystems have real evidence. Only five run their tests inside the single mixed workspace.
 
 The same session also passed these real suites locally: the three perf tests, `csharp_ls_serves_the_solution`, the debugpy sessions, `supporting_files` and `ide-schemas`.
 
@@ -161,7 +185,7 @@ Evidence gathered in 039:
 
 The test now names the command, the payload and the wait when a request gets no answer. It also prints the five slowest commands when run with `--nocapture`. A recurrence will therefore say which command waited. The 20 s limit and every assertion are unchanged.
 
-**Proposal for the owner.** Move P2-8 to P4H-014 (reliability) with this evidence. The alternative is to keep investigating in Phase 3 on a physical Mac. This needs the owner's decision.
+**Owner decision (2026-12-16).** Moved to P4H-014 (reliability). It keeps its unresolved, intermittent status, the evidence above, the instrumentation, the 20 s limit and every assertion. Recorded in the P4H-014 package and in the backlog.
 
 ## Native frontend evidence {#native}
 
@@ -261,8 +285,18 @@ What blocks a release, beyond the outstanding verification above:
 - Installers, signing, notarisation and update notifications are not built. They are Phase 4H, per ADR 0097.
 - The branding cleanup (P2-6) and the preview-channel approval, which the owner gives per build, are still to do.
 
-Owner decisions this page asks for:
+The owner answered the three questions this page asked; see [Owner decisions](#decision). Only dev-channel builds continue.
 
-1. Whether the development VM's perf recording counts as the "capable machine" for the perf requirement, or whether a physical Linux machine is required.
-2. Whether P2-8 moves to P4H-014 with the evidence above.
-3. Who performs the independent requirements-to-evidence reconciliation, and when the owner-run kit is run.
+## Owner decisions (2026-12-16) {#decision}
+
+1. **Perf on Linux.** The development VM is accepted as a capable Linux machine for **functional** perf verification. The three real perf tests passing with `PERF_CAPABLE_REQUIRED=1` satisfy that specific requirement. This does not waive physical-hardware performance verification, and does not establish hardware-counter support. Conditions of the passing run:
+   - Machine: development VM, Firecracker guest, kernel `6.18.44-fc-v2641`, 4 vCPU, running as root.
+   - Kernel setting: `perf_event_paranoid` = 2.
+   - Tool: perf 6.8.12.
+   - Event: the software `cpu-clock` event; no hardware counters were used.
+   - Tests: `a_rust_binary_is_sampled_by_perf_and_its_hot_function_opens_at_its_line`, `a_c_program_is_sampled_by_perf_and_its_hot_function_opens_at_its_line` and `a_cancelled_perf_recording_leaves_nothing`. All three passed in 16 s (`cargo test -p ide-core --test profiling_real -- --ignored --test-threads=1 perf`).
+2. **P2-8** moved to P4H-014 ([above](#p2-8)).
+3. **Independent reconciliation.** A separate review thread reconciles requirements and evidence across Phase 3, Phase 3A and the native frontend. The owner-run kit is exercised separately on available physical hardware.
+4. **Performance.** The regression findings are accepted as accurately reported. They are not accepted as permanent outcomes. The startup, resident-memory and binary-size attribution requirements are recorded as amendments in P4H-001, P4H-004, P4H-007 and P4H-012. Those amendments keep the two builds as comparable baselines and report executable footprint apart from resident memory.
+5. **Fixture defect** in the mixed workspace test: see [the next section](#identity-fix).
+6. **Not authorised.** Phase 4, a switch of the production frontend, a merge into `main`, tags and publication each need separate owner approval.

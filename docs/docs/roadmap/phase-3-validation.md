@@ -3157,11 +3157,13 @@ The owner accepted the 038 implementation checkpoint and ADR 0097 with the decis
 
 ## 039: Independent final acceptance {#039}
 
-**State: prepared for the owner's review; not accepted.** The trace, matrices, archive checks, advisory comparison and release-readiness recommendation are in the [Phase 3 acceptance trace](./phase-3-acceptance.md).
+**State: accepted by the owner as the queue's completed submission; not final Phase 3 acceptance; open.** The trace, matrices, archive checks, advisory comparison and release-readiness recommendation are in the [Phase 3 acceptance trace](./phase-3-acceptance.md).
 
 - **CI:** extended run [49787961323](https://github.com/rowan-smith/Sorite/actions/runs/49787961323) on `2bbe6e47` passed completely. This includes the java leg that hit HTTP 429 at 038, run with the same pinned dependencies and assertions, and all eight dev builds. The 038 intermediate exception is resolved by this run.
 - **New test:** `acceptance_real.rs`, one mixed multi-root workspace with the real tools (`tests-coverage` slice).
 - **Matrices:** 16 stale language cells were corrected with evidence; a supporting-format matrix was added.
 - **Perf on Linux:** the three perf tests pass on the development VM with `PERF_CAPABLE_REQUIRED=1`. Whether a VM satisfies the requirement is the owner's decision.
-- **P2-8:** not reproduced; the test now names a command that gets no answer. Proposed move to P4H-014.
+- **P2-8:** not reproduced; the test now names a command that gets no answer. Moved to P4H-014 by the owner, still unresolved.
 - **Advisory comparison with 2.5H:** the WebView build starts 16–30% slower and uses about 24 MiB more in its main process on the VM; typing is unchanged.
+- **Owner decision (2026-12-16, 13:06Z):** the report is accepted as the queue's completed acceptance submission, not as final Phase 3 acceptance. The VM counts as a capable Linux machine for functional perf verification only. P2-8 moves to P4H-014. An independent review thread performs the reconciliation. The regressions are recorded in P4H-001, P4H-004, P4H-007 and P4H-012. 039 stays open. See [Owner decisions](./phase-3-acceptance.md#decision).
+- **Run 49798933166:** failed only on a fixture defect in `acceptance_real.rs` (no Git identity on the runner for a commit made through Sorite). The repository-local identity was fixed, and CI now sets `ACCEPTANCE_REAL_REQUIRED=1` ([details](./phase-3-acceptance.md#identity-fix)).

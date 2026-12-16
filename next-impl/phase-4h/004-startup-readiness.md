@@ -77,3 +77,15 @@ startup_breakdown.py; src-tauri setup; frontend bundle and lazy modules; store o
 - Run the checks the queue README lists for every affected crate and for the WebView workbench when it is touched, plus the docs build. Report exact commands, tool versions, operating systems and real outcomes; disclose anything not run.
 - Append a section for P4H-004 to the ledger /docs/docs/roadmap/phase-4h-validation.md: changed files, decisions, requirement-to-evidence trace, measurements with environment, limitations and unverified behaviour.
 - Update the language compatibility matrices and known limitations where this package changes them. Commit as `phase4h(004): …` and delete this file in the same commit. A blocked package keeps its file with a blocker note; stop dependent work.
+
+## Amendment 2026-12-16: Phase 3 039 advisory regressions (owner decision)
+
+The owner accepted the 039 findings as accurately reported, and not as acceptable permanent outcomes. Measured on the development VM, CI builds of `sorite-web` at 2.5H (`4afa07d6`) and at the 039 checkpoint (`2bbe6e47`) showed: startup 16–30% slower to ready (482 → 560 ms for an empty folder, 781 → 1,012 ms for a 10 MB file); main-process idle PSS 104 → 128 MiB, with the WebKit processes unchanged; stripped binary 33.5 → 61.9 MB. Typing was unchanged. Data: `docs/docs/roadmap/data/phase-3-039-ab.json`; method: `docs/docs/roadmap/phase-3-acceptance.md#ab`.
+
+Rules for every package named below:
+
+- Keep both builds as comparable baselines (same profile, workloads, run counts and machine class) and report against them, and also against physical hardware.
+- Report executable footprint (file size on disk, stripped and unstripped, per section and per crate) separately from resident memory (PSS, RSS and private memory of each process, idle and after workloads). Never use one as evidence for the other.
+- Assessment stays advisory: no numerical gate.
+
+**This package:** attribute the startup regression per stage and per subsystem: core construction, registries, bundled extensions (13 at 039), schemas, language analysers, session restore and the WebView bridge. Do this for the WebView build and for the native workbench (warm first frame 96–104 ms at 039, same VM). Each saving is claimed only with before and after measurements on the same baselines.

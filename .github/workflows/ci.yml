@@ -531,8 +531,10 @@ jobs:
         # diagnostics, nested Git repository, submodule and worktree,
         # offline schema, local history, resource monitor and a clean
         # shutdown, all in one workspace and one core.
+        # Every tool it uses is installed in this slice: a missing one fails.
         if: ${{ !cancelled() && matrix.slice == 'tests-coverage' }}
         env:
+          ACCEPTANCE_REAL_REQUIRED: "1"
           DOTNET_CLI_TELEMETRY_OPTOUT: "1"
           DOTNET_NOLOGO: "1"
         run: cargo test --locked -p ide-core --test acceptance_real -- --ignored --nocapture

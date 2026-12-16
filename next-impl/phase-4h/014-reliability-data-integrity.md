@@ -76,3 +76,13 @@ Fault-injection hooks; soak scripts; recovery paths.
 - Append a section for P4H-014 to the ledger /docs/docs/roadmap/phase-4h-validation.md: changed files, decisions, requirement-to-evidence trace, measurements with environment, limitations and unverified behaviour.
 - Update the language compatibility matrices and known limitations where this package changes them. Commit as `phase4h(014): …` and delete this file in the same commit. A blocked package keeps its file with a blocker note; stop dependent work.
 - **Review checkpoint: stop after this package.** System-level hardening (009–014): security and data-integrity findings resolved or explicitly accepted by the owner. Follow the checkpoint protocol in /next-impl/README.md and wait for the owner's approval before the next package.
+
+## Amendment 2026-12-16: backlog P2-8 moved here (owner decision)
+
+The owner approved moving backlog P2-8, the intermittent macOS IPC fuzz timeout, to this package at the Phase 3 039 review. Its status stays **unresolved and intermittent**. It is not fixed and not shown to be the runner.
+
+- Occurrence: extended run 49671778867. One request to the WebView session host waited the full 20 s on macOS. The re-run passed. The cancelled attempt's logs have expired.
+- Phase 3 039 investigation: on the macOS CI runners the whole `ipc_fuzz` binary took 1.5–4.1 s in seven runs. On the Linux development VM the slowest answer was 8–16 ms over ten runs, and 28–40 ms on one CPU shared with three busy loops. Details: `docs/docs/roadmap/phase-3-acceptance.md#p2-8`.
+- Instrumentation (kept): `every_command_answers_malformed_and_hostile_payloads` names the command, the payload and the wait when a request gets no answer, and prints the five slowest commands with `--nocapture`.
+- Unchanged: the 20 s limit and every assertion. Do not relax them to close this item.
+- To close: reproduce on macOS (runner or physical) with the instrumentation, name the slow command and fix its cause. Alternatively, show with evidence that the runner caused it.

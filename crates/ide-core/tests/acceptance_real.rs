@@ -59,18 +59,22 @@ fn required() -> bool {
     std::env::var_os("ACCEPTANCE_REAL_REQUIRED").is_some_and(|v| v == "1")
 }
 
-/// What ran and what was skipped, printed at the end.
+/// What ran and what was skipped: each line is printed when it is known
+/// (so a failure still shows what ran before it) and again at the end.
 #[derive(Default)]
 struct Summary(BTreeMap<String, String>);
 
 impl Summary {
     fn ran(&mut self, what: &str, outcome: impl Into<String>) {
-        self.0.insert(what.into(), outcome.into());
+        let outcome = outcome.into();
+        eprintln!("acceptance: {what}: {outcome}");
+        self.0.insert(what.into(), outcome);
     }
 
     /// A missing tool: skipped, or a failure when the run requires it.
     fn missing(&mut self, what: &str, tool: &str) {
         assert!(!required(), "{what}: {tool} is required but missing");
+        eprintln!("acceptance: {what}: skipped ({tool} not found)");
         self.0
             .insert(what.into(), format!("skipped ({tool} not found)"));
     }
@@ -226,12 +230,17 @@ fn build(base: &Path) -> (PathBuf, PathBuf, PathBuf) {
     write(
         &mono,
         "web/package.json",
-        "{\n  \"name\": \"web\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": { \"check\": \"node --version\" }\n}\n",
+        "{\n  \"name\": \"web\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": { \"check\": \"node --version\" },\n  \"devDependencies\": { \"typescript\": \"5.9.3\" }\n}\n",
     );
     write(
         &mono,
         "web/tsconfig.json",
         "{\n  // JSONC: comments are allowed here.\n  \"compilerOptions\": { \"strict\": true, \"noEmit\": true },\n  \"include\": [\"src\"]\n}\n",
+    );
+    write(
+        &mono,
+        "web/src/typed.ts",
+        "export const count: number = \"three\";\n",
     );
     write(
         &mono,
@@ -435,6 +444,10 @@ fn one_mixed_multi_root_workspace_works_end_to_end() {
     // submodule, `mono-wt` a linked worktree.
     let native = mono.join("native");
     git(&native, &["init", "-q"]);
+    // Commits made through Sorite use the repository's own identity; CI
+    // runners have no global one.
+    git(&native, &["config", "user.name", "t"]);
+    git(&native, &["config", "user.email", "t@example.invalid"]);
     git(&native, &["add", "."]);
     git(&native, &["commit", "-qm", "native"]);
     git(&mono, &["init", "-q"]);
@@ -597,7 +610,7 @@ fn one_mixed_multi_root_workspace_works_end_to_end() {
     }
 
     // ---- language services start on open and report real diagnostics ----
-    let servers: [(&str, &str, PathBuf, &str); 2] = [
+    let servers: [(&str, &str, PathBuf, &str); 3] = [
         (
             "rust-analyzer diagnostics",
             "rust-analyzer",
@@ -610,6 +623,12 @@ fn one_mixed_multi_root_workspace_works_end_to_end() {
             mono.join("python/src/shop/typed.py"),
             "not assignable",
         ),
+        (
+            "typescript-language-server diagnostics",
+            "typescript-language-server",
+            mono.join("web/src/typed.ts"),
+            "not assignable",
+        ),
     ];
     for (what, tool, path, expect) in servers {
         let present = if tool == "pyright-langserver" {
@@ -620,6 +639,16 @@ fn one_mixed_multi_root_workspace_works_end_to_end() {
         if !present {
             summary.missing(what, tool);
             continue;
+        }
+        if tool == "typescript-language-server" {
+            // The workspace's own TypeScript, as the server prefers it.
+            let npm = if cfg!(windows) { "npm.cmd" } else { "npm" };
+            let status = Command::new(npm)
+                .current_dir(mono.join("web"))
+                .args(["install", "--no-audit", "--no-fund", "--ignore-scripts"])
+                .status()
+                .expect("npm runs");
+            assert!(status.success(), "npm install of the pinned TypeScript");
         }
         if tool == "rust-analyzer" {
             // A module with a type error, on disk before it is opened (the
