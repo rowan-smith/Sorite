@@ -55,7 +55,7 @@ Baseline `77b2f9398066446c4978b8052d33bad625fdb9dc`. See [Phase 3 requirements](
 | 034 | HTTP development client and documentation viewer | Pending |
 | 035 | Welcome, recent projects, context menus and desktop maturity | Pending |
 | 036 | AI context, tools and workflow expansion | Accepted 2026-12-16 |
-| 037 | Hosted Git integration and outstanding advanced features | Core done; checkpoint, P2 deferrals await the owner ([037](#037)) |
+| 037 | Hosted Git integration and outstanding advanced features | Accepted 2026-12-16 ([037](#037-decision)) |
 | 038 | Distribution, branded splash and first launch | Pending |
 | 039 | Independent final acceptance and advisory performance assessment | Pending |
 
@@ -2998,7 +2998,7 @@ The native branch merged this branch up to `473c2c44` (`2dc36130`). Its extended
 
 ## 037: Hosted Git integration and outstanding P2 requirements {#037}
 
-**Result:** core done; checkpoint (stop for owner review, no 038). GitHub pull requests and GitLab merge requests are read and commented on through a hosting layer above the Git provider; the P2 audit is below with one P2 item implemented and the rest proposed for deferral. The task file stays until the owner decides the deferrals. Design: [Hosted Git services](../architecture/hosted-git.md); decision: [ADR 0094](../adr/0094-hosted-git-services.md) (proposed).
+**Result:** done; accepted by the owner on 2026-12-16 with ADR 0094 (accepted with decisions) and every proposed deferral approved ([owner decision](#037-decision)). GitHub pull requests and GitLab merge requests are read and commented on through a hosting layer above the Git provider; the P2 audit is below with one P2 item implemented and the rest deferred with the owner's approval. The task file is deleted with the owner's decision. Design: [Hosted Git services](../architecture/hosted-git.md); decision: [ADR 0094](../adr/0094-hosted-git-services.md) (accepted with decisions).
 
 **Commits:** `3d37f49d` (contract crate `ide-hosting`, GitHub and GitLab providers with hand-written fixtures), `48481a06` (core `hosting` subsystem, settings, commands, view, invalidation), `062c3a22` (V8 heap profiles, comment notifications), then this close-out.
 
@@ -3037,9 +3037,9 @@ Every P2 requirement of the Phase 3 specification, and where it stands:
 | 037 | Hosted Git (this package) | Done in the core | [above](#037-built) |
 | 038 | Distribution P2 options | In 038 | not started (stop at 037) |
 
-### Proposed deferrals (owner decision needed) {#037-deferrals}
+### Deferrals (owner approved 2026-12-16) {#037-deferrals}
 
-In priority order. None is removed; each has a destination package that already names it or is amended to.
+In priority order. None is removed; each destination package carries an amendment with requirements, dependencies and acceptance criteria.
 
 | # | Item | Why not now | Depends on | Destination |
 |---|---|---|---|---|
@@ -3065,3 +3065,37 @@ Local (Linux): `ide-hosting`, `ide-hosting-github`, `ide-hosting-gitlab`, `ide-p
 - **E-06 Windows handle figures still not printed:** the isolated helper's own harness put the figure after "test name ... " on the same line, and the parent test kept only lines starting with `{`. The parent now takes the figure from wherever it starts. Windows open-and-read median 2.8 µs, controlled CPU 640.6 of 800 ms.
 
 **Extended [49700886506](https://github.com/rowan-smith/Sorite/actions/runs/49700886506) on `cffec9d7`:** every job passed on Linux, macOS and Windows, including the WebView candidates, the Windows `hosting` tests and all real-toolchain legs. E-06 Windows handle figures: baseline 95 handles, 95 after each of four 4,000-call rounds (no growth); open-and-read median 2.9 µs.
+
+### E-06 final approval (wrapper) {#e06-final-approval}
+
+Owner decision of 2026-12-16 (Phase 3 037 final approval, item 3). The independent source review of the exact implementation in the [final review package](../development/e06-review-package.md) inspected all 18 `unsafe` blocks, the private `unsafe fn`, the safe public interface and the lint boundaries, and found no blocking memory-soundness issue. The corrected platform tests and the isolated Windows handle evidence ([#e06-corrections](#e06-corrections); 95 handles before and after 16,000 calls) are accepted. E-06 is **approved** under [ADR 0064](../adr/0064-unsafe-rust-exception-policy.md), restricted to its modules and exact operation allowlist: no wider exception, no `unsafe` elsewhere, no further process access rights.
+
+Recorded in: the [register](../development/unsafe-exceptions.md#e-06-read-only-process-accounting-ide-sys) and `unsafe-exceptions.toml` (status `approved`), the review package status, and the `ide-sys` crate documentation. `tools/ci/unsafe_check.py` now blocks dependants of an approved-in-principle entry only once that entry's code exists, so E-02 (approved in principle, not written) no longer blocks `ide-sys`; test `test_an_entry_without_code_does_not_block_its_crate`.
+
+Integration into the resource monitor is validated separately, under the owner's conditions: [E-06 integration validation](#e06-integration). Physical-hardware performance evidence remains outstanding.
+
+### E-06 integration validation (resource monitor) {#e06-integration}
+
+Recorded separately from the [wrapper approval](#e06-final-approval). `ide-core` now depends on `ide-sys`; no `unsafe` outside its two modules, no new access rights. Each owner condition and its evidence:
+
+| Condition | Implementation | Evidence |
+|---|---|---|
+| Windows job membership revalidated after opening | `windows_details` opens each member, re-queries the job, keeps only members the job still lists for the same tree serial (`confirmed_members`) | unit `only_members_the_job_still_lists_after_opening_are_read`; Windows `job_trees_are_attributed_with_windows_measures` |
+| macOS identity and start time across listing and sampling | `walk_tree` counts a child only if its parent is the lister and it started no earlier; the reader checks start time before and after | unit `a_walk_counts_only_children_that_are_still_ours`; macOS `child_trees_are_attributed_with_macos_measures` |
+| No unrelated processes | Only job members (Windows) or Sorite's descendants (macOS); everything else reported as changed | as above |
+| Bounded sampling, none while hidden | Walk and opens bounded by the process limit; existing visibility rule | unit `a_walk_is_bounded_and_an_unreadable_root_reads_nothing`; `a_hidden_monitor_takes_no_samples` |
+| Platform metric names, incomplete results | `MemoryMeasure::for_platform` (Windows private commit/working set, macOS footprint/RSS); unread or changed processes listed as limitations | platform tests assert measures and absence of PSS |
+| No double CPU counting | Job CPU on the tree row only; member samples get memory only (`apply_member_memory`) | unit `member_memory_is_added_and_job_cpu_is_counted_once` |
+| No raw handles or pointers | `Process` is an owned wrapper; core sees `ProcessUsage` and `Memory` values | `unsafe_check.py` boundary check |
+| Regression tests on every platform | Linux unchanged tests, Windows and macOS integration tests above | extended CI run recorded below |
+
+Removed limitations: Sorite's own CPU on Windows, and the memory of a tree's other processes on Windows. Terminals on Windows remain unmeasured (their shells are not in a job). Physical-hardware performance evidence remains outstanding.
+
+### Owner decision (2026-12-16) {#037-decision}
+
+The owner accepted the completed 037 package, the native integration and the extended CI evidence.
+
+- **P2 deferrals approved:** allocation profiling, JVM and .NET GC, runtime counters, heap retention, native memory diagnostics, thread and contention profiling to [P4-025](https://github.com/rowan-smith/Sorite/blob/claude/project-thread-yyz7ay/next-impl/phase-4/025-profiling-maturity.md); optional minimap and customisable toolbar to [P4-023](https://github.com/rowan-smith/Sorite/blob/claude/project-thread-yyz7ay/next-impl/phase-4/023-advanced-editor-capabilities.md); hot reload and hot swap stay in [P4-026](https://github.com/rowan-smith/Sorite/blob/claude/project-thread-yyz7ay/next-impl/phase-4/026-debugging-maturity.md). Each package has a dated amendment with requirements, dependencies and acceptance criteria.
+- **[ADR 0094](../adr/0094-hosted-git-services.md) accepted with decisions:** D1 personal access tokens for Phase 3, OAuth in Phase 4 after a separate authentication design; D2 review submission, approve, request changes and thread resolution in Phase 4 through single-use previews bound to repository, account, change request and revision (merge, close and push separately governed); D3 provider-neutral filters Open, Merged, Closed without merge, All; D4 legacy GitHub commit statuses and check runs, no polling. The follow-up is an amendment of [P4-032](https://github.com/rowan-smith/Sorite/blob/claude/project-thread-yyz7ay/next-impl/phase-4/032-code-evolution-context.md).
+- **E-06** received its final approval in the same decision (see [E-06 final approval](#e06-final-approval)).
+- Next: 038 (distribution and first launch), stopping at its checkpoint before 039. Real Linux perf on a capable runner remains mandatory for final acceptance.

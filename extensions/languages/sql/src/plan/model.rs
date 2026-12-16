@@ -34,16 +34,16 @@ pub struct PlanNode {
     /// Estimated rows per execution.
     pub estimated_rows: Option<f64>,
     /// Actual rows per execution (PostgreSQL reports rows per loop; SQL
-    /// Server's total is divided by its executions).
+    /// Server's total over all threads is divided by its executions).
     pub actual_rows: Option<f64>,
-    /// Executions (PostgreSQL loops, SQL Server actual executions).
+    /// Executions: PostgreSQL loops (every process's), SQL Server
+    /// executions of the operator's branch (one per thread at most).
     pub executions: Option<f64>,
     /// Estimated cost of this operator and everything below it, in the
     /// engine's own unit.
     pub cost: Option<f64>,
-    /// Actual elapsed milliseconds of this operator and everything below it
-    /// (PostgreSQL: per-loop time × loops).
-    pub time_ms: Option<f64>,
+    /// Measured time, when the plan is an actual plan.
+    pub timing: Option<Timing>,
     /// Warnings the engine recorded on this operator.
     pub warnings: Vec<String>,
     /// This operator is the plan of a common table expression (a
@@ -69,6 +69,42 @@ impl PlanNode {
         }
         title
     }
+}
+
+/// What an operator's elapsed figure covers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TimeScope {
+    /// The operator and everything below it (PostgreSQL; SQL Server row
+    /// mode).
+    Inclusive,
+    /// The operator's own work only (SQL Server batch mode).
+    Exclusive,
+}
+
+/// An operator's measured time, kept in the engine's terms.
+///
+/// Four different quantities are in play and are never mixed: the
+/// statement's wall-clock time (a statement fact), an operator's elapsed
+/// time ([`Timing::elapsed_ms`], inclusive or exclusive by
+/// [`Timing::scope`]), its self time (derived in the renderer, only for
+/// inclusive figures), and accumulated worker time
+/// ([`Timing::worker_ms`]), which counts parallel work once per worker and
+/// so can exceed the wall-clock time.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Timing {
+    /// Elapsed milliseconds as one process or thread saw them.
+    /// PostgreSQL: per-loop time × loops, divided by the processes below a
+    /// Gather (their average, an approximation). SQL Server: the slowest
+    /// thread.
+    pub elapsed_ms: f64,
+    pub scope: TimeScope,
+    /// Time summed over every worker that ran the operator, when more than
+    /// one did.
+    pub worker_ms: Option<f64>,
+    /// How many processes or threads ran it, when more than one did.
+    pub workers: Option<u32>,
+    /// CPU milliseconds summed over threads (SQL Server, when recorded).
+    pub cpu_ms: Option<f64>,
 }
 
 /// One statement's plan.

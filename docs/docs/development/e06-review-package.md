@@ -1,6 +1,6 @@
 # E-06 final review package
 
-**For the independent soundness review and the owner's final approval of [E-06](./unsafe-exceptions.md#e-06-read-only-process-accounting-ide-sys).** Status: approved in principle under [ADR 0064](../adr/0064-unsafe-rust-exception-policy.md); not used by any product build. Nothing here enables it. Prepared 2026-12-15 for the Phase 3 036 checkpoint; corrected on 2026-12-16 after the owner's review of the package (see [Corrections](#corrections-2026-12-16)).
+**For the independent soundness review and the owner's final approval of [E-06](./unsafe-exceptions.md#e-06-read-only-process-accounting-ide-sys).** Status: **approved** on 2026-12-16 under [ADR 0064](../adr/0064-unsafe-rust-exception-policy.md), after the independent source review of the exact implementation recorded here (all 18 `unsafe` blocks, the private `unsafe fn`, the safe interface and the lint boundaries; no blocking memory-soundness issue). Integration into the resource monitor is approved subject to the conditions in the [register](./unsafe-exceptions.md#e-06-read-only-process-accounting-ide-sys) and validated separately. Prepared 2026-12-15 for the Phase 3 036 checkpoint; corrected on 2026-12-16 after the owner's review of the package (see [Corrections](#corrections-2026-12-16)).
 
 ## Exact source
 

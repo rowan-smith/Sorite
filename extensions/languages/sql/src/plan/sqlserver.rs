@@ -8,7 +8,7 @@
 use roxmltree::{Document, Node, ParsingOptions};
 
 use super::Budgeted;
-use super::model::{Engine, Plan, PlanNode, ReadLimits, Statement};
+use super::model::{Engine, Plan, PlanNode, ReadLimits, Statement, TimeScope, Timing};
 
 /// Most XML nodes parsed.
 const MAX_XML_NODES: u32 = 2_000_000;
@@ -129,7 +129,10 @@ impl Reader<'_, '_> {
             return Ok(statement);
         };
         if let Some(stats) = child(query_plan, "QueryTimeStats") {
-            for (attribute, label) in [("ElapsedTime", "elapsed (ms)"), ("CpuTime", "CPU (ms)")] {
+            for (attribute, label) in [
+                ("ElapsedTime", "wall-clock elapsed (ms)"),
+                ("CpuTime", "CPU across workers (ms)"),
+            ] {
                 if let Some(value) = stats.attribute(attribute) {
                     statement.facts.push((label.into(), clip(value)));
                 }
@@ -214,7 +217,13 @@ impl Reader<'_, '_> {
         }
         node.details.extend(parts.predicates);
         if !parts.runtime.is_empty() {
-            let (mut rows, mut executions, mut elapsed) = (0.0, 0.0, None::<f64>);
+            // In a parallel branch every thread reports its own
+            // executions, while the estimate covers the whole branch: one
+            // execution of the branch is one execution on every thread.
+            let (mut rows, mut executions, mut threads) = (0.0, 0.0_f64, 0u32);
+            let (mut slowest, mut summed, mut timed, mut cpu) =
+                (None::<f64>, 0.0, 0u32, None::<f64>);
+            let mut batch = false;
             for thread in &parts.runtime {
                 let value = |name: &str| {
                     thread
@@ -222,11 +231,24 @@ impl Reader<'_, '_> {
                         .and_then(|v| v.parse::<f64>().ok())
                         .filter(|v| v.is_finite())
                 };
+                let ran = value("ActualExecutions").unwrap_or(0.0);
                 rows += value("ActualRows").unwrap_or(0.0);
-                executions += value("ActualExecutions").unwrap_or(0.0);
-                if let Some(ms) = value("ActualElapsedms") {
-                    elapsed = Some(elapsed.map_or(ms, |e: f64| e.max(ms)));
+                executions = executions.max(ran);
+                if ran == 0.0 {
+                    // The coordinator thread of a parallel branch reports
+                    // itself without taking part.
+                    continue;
                 }
+                threads += 1;
+                if let Some(ms) = value("ActualElapsedms") {
+                    slowest = Some(slowest.map_or(ms, |e: f64| e.max(ms)));
+                    summed += ms;
+                    timed += 1;
+                }
+                if let Some(ms) = value("ActualCPUms") {
+                    cpu = Some(cpu.unwrap_or(0.0) + ms);
+                }
+                batch |= thread.attribute("ActualExecutionMode") == Some("Batch");
             }
             self.actual = true;
             node.executions = Some(executions);
@@ -235,7 +257,19 @@ impl Reader<'_, '_> {
             } else {
                 0.0
             });
-            node.time_ms = elapsed;
+            // Row mode times include the operators below; batch mode
+            // times are the operator's own.
+            node.timing = slowest.map(|elapsed_ms| Timing {
+                elapsed_ms,
+                scope: if batch {
+                    TimeScope::Exclusive
+                } else {
+                    TimeScope::Inclusive
+                },
+                worker_ms: (timed > 1).then_some(summed),
+                workers: (threads > 1).then_some(threads),
+                cpu_ms: cpu,
+            });
             if executions == 0.0 {
                 node.warnings.push("never executed".into());
             }

@@ -2005,6 +2005,7 @@ dependencies = [
  "ide-process",
  "ide-profiling",
  "ide-schemas",
+ "ide-sys",
  "ide-terminal",
  "ide-text",
  "ide-toolchains",
@@ -2294,6 +2295,14 @@ dependencies = [
  "log",
  "regex",
  "serde_json",
+]
+
+[[package]]
+name = "ide-sys"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -116,3 +116,7 @@ Source: [Language extensions and engineering inspectors](../../docs/docs/roadmap
 Source: [Language extensions and engineering inspectors, section 6a](../../docs/docs/roadmap/language-extensions-inspectors.md#6a-owner-decisions-2026-12-16).
 
 - **D-7:** runtime concurrency views report what the debugger and profiler observed. General deadlock prediction is research only.
+
+## Amendment 2026-12-16: hot reload destination confirmed
+
+At the Phase 3 037 final approval the owner retained this package as the destination of hot reload and hot swap (the 2026-12-11 amendment above, unchanged). **Dependencies:** each runtime's debug provider (Phase 3 019). **Acceptance:** for each runtime that supports it, a real session applies a source change without restarting and the change is observed; unsupported runtimes and adapters say so; a refused or partial apply is reported as such, never as applied.

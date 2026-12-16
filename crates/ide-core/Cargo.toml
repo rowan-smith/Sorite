@@ -16,6 +16,8 @@ ide-schemas.workspace = true
 ide-toolchains.workspace = true
 serde_json.workspace = true
 ide-process = { workspace = true, features = ["outbound"] }
+# E-06: per-process figures on macOS and Windows for the resource monitor.
+ide-sys.workspace = true
 # Owner-only secrets file (ADR 0063; the one crate allowed unsafe, Windows).
 ide-credentials.workspace = true
 ide-vcs.workspace = true

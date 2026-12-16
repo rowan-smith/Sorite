@@ -1,6 +1,6 @@
 # 0095: In-process language analysers for trusted bundled extensions
 
-- Status: Proposed (2026-12-16). The owner approved the direction (decision D-1) on 2026-12-16 and asked for this record before any implementation. Nothing is implemented.
+- Status: Accepted with amendments (2026-12-16). The owner approved the direction (decision D-1) and then accepted this record with the amendments below, which take precedence over the decision text where they differ. SQL is the first implementation.
 - Date: 2026-12-16
 - Builds on [0043](./0043-supporting-files-in-the-core.md) (supporting files in the core), [0051](./0051-contribution-registries.md) (contribution registries), [0052](./0052-core-invalidation-events.md) (invalidations), [0053](./0053-caller-identity-and-access-classes.md) (access classes), [0054](./0054-subsystem-ownership.md) (subsystems), [0055](./0055-extension-platform.md) (extension platform), [0071](./0071-first-party-functionality-as-bundled-extensions.md), [0072](./0072-extension-deactivation-enablement-and-resource-attribution.md) (deactivation) and [0078](./0078-extension-source-layout.md) (source layout); plan: [Language extensions and engineering inspectors](../roadmap/language-extensions-inspectors.md)
 
@@ -49,6 +49,26 @@ flowchart LR
   LSP[language server] -->|wins per capability| Pub
 ```
 
+## Amendments on acceptance (2026-12-16)
+
+These are binding and are implemented before or with the first analyser.
+
+1. **Scope.** The role is for trusted, compiled-in bundled extensions only. The core stays generic and language-independent, and the existing provider architecture is kept: the role is one more `ProviderRole`, bound through the manifest.
+2. **Cancellation and explicit limits.** Cancellation is cooperative: every request carries a cancel token and a budget, and an analyser checks them between units of work (statements, lines). The host sets explicit limits and enforces them on every result:
+   - input: the largest document text an analyser is given (larger documents are not analysed, and the status says so);
+   - output: the most diagnostics, outline entries, folding ranges, completion items and edits per result (a longer result is cut and marked truncated);
+   - retained state: see 4;
+   - concurrency: at most one job per analyser runs at a time, and at most one newer snapshot per document waits behind it.
+3. **Deadlines do not stop code.** A deadline means the host stops waiting and discards the result when it arrives. It does not terminate an in-process computation: a call that ignores its budget keeps its thread until it returns. Nothing in the code or the documentation claims otherwise.
+4. **A stalled analyser cannot exhaust the workers.** Each active analyser runs on its own host-owned worker, so it can occupy at most one thread, and a fixed, compiled-in set of analysers bounds the total. A job still running past its deadline marks the analyser **unhealthy**: no further job is scheduled for it until that job returns. Three failures in a session (overruns or panics) disable it for the session, with a notification that names it, until it is re-enabled or the session restarts.
+5. **Retained state is host-owned and bounded.** Analysers are stateless between calls apart from immutable configuration. Anything carried from one call to the next is a byte buffer that the analyser returns and the host stores per document and passes back on the next call. The host caps it at the analyser's declared size and drops it when the document closes, the extension is disabled or the cap is exceeded, so the accounting is exact.
+6. **Every result is stamped.** The host records the document revision, the settings generation and the analyser's activation generation on each job, and applies a result only if all three are still current.
+7. **Deterministic precedence per capability.** For each of diagnostics, outline, folding, completion and formatting, the order is: the user's per-language setting, then a running language server that offers the capability, then the analyser. Diagnostics follow an explicit setting with the values `auto` (server when it offers diagnostics, else analyser), `merge` (both), `server` and `analyser`. Every diagnostic names its source. Outline, folding, completion and formatting come from exactly one provider.
+8. **Stale results are removed.** When a language server starts serving a capability, or registers it later, the analyser's published results for that capability are removed. When a server stops or withdraws a capability, the analyser is scheduled again. When the extension is disabled, all of its results, pending jobs and state are dropped (decision 7).
+9. **Panic handling is not a sandbox.** A panic in an analyser is caught on its worker and recorded as that call's failure. This is not a security boundary and does not protect against everything a process can suffer: an abort, a stack overflow, memory exhaustion or a call that never returns still affect the whole process. Trust in an analyser comes from review of compiled-in code.
+10. **SQL first, and its language stays in its extension.** SQL parsing, dialects, formatting and semantic rules live in `extensions/languages/sql`; the core knows only the contract. Each parser dependency is reviewed before it is added: maintenance, licence, behaviour on malformed input, binary size and resource use, recorded in the plan.
+11. **Structured services are not migrated now.** Moving JSON, YAML, TOML and Markdown behind this contract is a separate, measured change that keeps schema validation, previews and current behaviour.
+
 ## Alternatives considered
 
 - **Put SQL into the core's structured service.** Fastest, but language-specific intelligence would live in the core, against ADR 0071, and SQL could not be disabled.
@@ -71,4 +91,4 @@ flowchart LR
 
 ## Owner decision
 
-Direction approved in principle on 2026-12-16 (D-1). This record waits for review; nothing is implemented until it is accepted.
+Direction approved in principle on 2026-12-16 (D-1). Accepted with the amendments above on 2026-12-16; proceed with SQL as the first implementation. No executable extension runtime, no independent language-server framework and no database execution client follow from this record.

@@ -205,6 +205,19 @@ class BoundaryCheck(unittest.TestCase):
         self.repo.crate("app", "", extra='[dependencies]\nsys = { path = "../sys" }\n')
         self.assertOne("depends on sys, whose exception E-02 is not approved yet")
 
+    def test_an_entry_without_code_does_not_block_its_crate(self):
+        # E-02 is approved in principle but its module is not written: the
+        # crate may be depended on for an approved entry's code.
+        self.repo.add(
+            "unsafe-exceptions.toml",
+            REGISTER.replace("crates/sys/src/lib.rs#", "crates/sys/src/windows/job.rs#"),
+        )
+        self.repo.crate("sys", "", lints=EXCEPTION_LINTS)
+        self.repo.crate("app", "", extra='[dependencies]\nsys = { path = "../sys" }\n')
+        self.assertEqual(self.repo.errors(), [])
+        self.repo.add("crates/sys/src/windows/job.rs", "")
+        self.assertOne("depends on sys, whose exception E-02 is not approved yet")
+
     def test_registered_files_must_exist_and_entries_be_on_the_page(self):
         self.repo.add(
             "unsafe-exceptions.toml",

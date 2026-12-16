@@ -1,8 +1,8 @@
 # 0096: Embedded languages: regions, virtual documents and source mappings
 
-- Status: Proposed (2026-12-16), within P4-023. The owner approved the direction (decision D-4) on 2026-12-16 and asked for this record before any implementation. Nothing is implemented.
+- Status: Accepted with amendments (2026-12-16), within P4-023. The owner approved the direction (decision D-4) and then accepted this record with the amendments below, which take precedence over the decision text where they differ.
 - Date: 2026-12-16
-- Builds on [0043](./0043-supporting-files-in-the-core.md) (supporting files and Markdown fences), [0052](./0052-core-invalidation-events.md) (invalidations), [0055](./0055-extension-platform.md) (extension platform), [0071](./0071-first-party-functionality-as-bundled-extensions.md), [0072](./0072-extension-deactivation-enablement-and-resource-attribution.md) (deactivation) and [0095](./0095-in-process-language-analysers.md) (in-process analysers, proposed); plan: [Language extensions and engineering inspectors](../roadmap/language-extensions-inspectors.md)
+- Builds on [0043](./0043-supporting-files-in-the-core.md) (supporting files and Markdown fences), [0052](./0052-core-invalidation-events.md) (invalidations), [0055](./0055-extension-platform.md) (extension platform), [0071](./0071-first-party-functionality-as-bundled-extensions.md), [0072](./0072-extension-deactivation-enablement-and-resource-attribution.md) (deactivation) and [0095](./0095-in-process-language-analysers.md) (in-process analysers); plan: [Language extensions and engineering inspectors](../roadmap/language-extensions-inspectors.md)
 
 ## Context
 
@@ -44,6 +44,19 @@ flowchart LR
   Prov -->|results mapped back| Host
 ```
 
+## Amendments on acceptance (2026-12-16)
+
+1. **Canonical positions.** Region spans, source maps and edits use UTF-8 byte offsets into the host and the virtual text. Conversions to characters, UTF-16 units or line and column happen only at provider boundaries (language servers, frontends), through the core's existing conversion functions, never inside a decoder.
+2. **Source maps are not bijective.** Escapes and placeholders make some positions ambiguous or unmappable. Each mapping has an **affinity** (toward the start or the end of a span) and can answer "no position". Tests check round-trips at valid span boundaries, affinity at the edges of escapes and placeholders, and that ambiguous or unmappable positions are reported as such. They do not assert that every byte offset round-trips.
+3. **Host interpolation is not a target parameter.** A placeholder stands only for the host language's interpolation (`{name}`, `${x}`, `%s` in a format call). Parameters that belong to the target language, such as PostgreSQL `$1`, `?`, `@name` or `:name` bind markers in SQL, stay in the virtual text as written and are analysed as SQL.
+4. **Interpolation is never evaluated.** Holes are replaced by placeholders without reading, running or constant-folding the expression inside them.
+5. **Provenance on every region:** how it was recognised (annotation, semantic API recognition or a host syntactic rule, the last labelled as syntactic wherever it is shown), the target language and dialect, the host document revision and the contributing provider's activation generation. A region is never inferred from its content alone.
+6. **Overlap and nesting are deterministic.** When regions overlap, the higher-precedence source wins (decision 1); on a tie the earlier start, then the longer span. Nesting (a region inside a region's virtual document) is allowed to a fixed depth of 2, after which inner regions are ignored and the status says so.
+7. **Edits that cannot keep the literal valid are refused.** Before an edit is committed, the host decoder re-encodes the changed text and the host validates the reconstructed literal: the same delimiters, escaping valid for the literal kind, every interpolation hole intact and in place. If any check fails, nothing is applied. Accepted edits go through one reviewed transaction and one undo step.
+8. **Aggregate budgets.** Besides per-region limits there are limits on regions and decoded bytes per host document and on virtual documents across the workspace. When a limit is reached, further regions are not created and the status says so.
+9. **No bypass of sharing or privacy.** A virtual document inherits its host's workspace sharing, trust and AI privacy restrictions. If the host may not be sent to an AI provider or shared, neither may any of its regions.
+10. **Order of work.** Markdown fences move onto this contract first, with their current behaviour kept and tested. Then SQL and regular expressions. Semantic API recognition is preferred wherever the host's analysis offers it; syntactic recognition is labelled. External language servers for virtual documents remain a separately reviewed follow-up.
+
 ## Alternatives considered
 
 - **Keep injections hard-coded per host in the syntax layer.** Fine for Markdown, but it duplicates rules and gives no route for diagnostics or edits.
@@ -66,4 +79,4 @@ flowchart LR
 
 ## Owner decision
 
-Direction approved in principle on 2026-12-16 (D-4). This record waits for review; nothing is implemented until it is accepted.
+Direction approved in principle on 2026-12-16 (D-4). Accepted with the amendments above on 2026-12-16, within P4-023. Language servers for virtual documents need a separate review.

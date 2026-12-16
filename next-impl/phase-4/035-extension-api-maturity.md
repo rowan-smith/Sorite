@@ -121,3 +121,7 @@ Source: [Language extensions and engineering inspectors, section 6a](../../docs/
 
 - **D-1:** the in-process analyser contract is [ADR 0095](../../docs/docs/adr/0095-in-process-language-analysers.md) (proposed; review before implementation). Migrating the core's structured-language services to it is considered there but not undertaken.
 - **D-2:** the SQL grammar is not accepted as a permanent static increase (+15.3 MB). Evaluate separately packaged, lazily loaded grammars (data or a constrained loading mechanism; **no unrestricted native plugin ABI**), lightweight lexical highlighting and smaller grammars. Measure with P4H-012.
+
+## Amendment (2026-12-16): ADR 0095 accepted
+
+ADR 0095 (in-process analysers for trusted, compiled-in bundled extensions) was accepted with amendments and is being implemented ahead of this package, with SQL first ([plan](../../docs/docs/roadmap/language-extensions-inspectors.md)). This package keeps the parts that need a runtime decision: analysers from non-bundled extensions are out of scope until P4-036, and moving the core structured services onto the contract is a separate, measured change.

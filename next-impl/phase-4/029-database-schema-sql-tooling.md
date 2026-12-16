@@ -108,3 +108,7 @@ Source: [Language extensions and engineering inspectors, section 6a](../../docs/
 
 - **D-3 approved:** SQL language servers that open database connections on their own are refused. A server whose offline-only operation Sorite can enforce may be reconsidered. Connection-bound features stay here, gated with P4-028.
 - **Plan inspector acceptance:** missing-index suggestions from saved plans are advisory and never executed. Live plans reuse the offline model. Getting an actual plan runs the statement under this package's confirmation rules.
+
+## Amendment (2026-12-16): genuine SQL Server plan fixtures
+
+The offline plan inspector's SQL Server fixtures are now genuine SQL Server 2022 showplans, captured from a temporary, network-less Developer Edition container on synthetic data (`extensions/languages/sql/tests/fixtures/mssql2022/README.md`). That container was for fixtures only. It is not a database client, and live plans from a connection remain in this package, behind its approval.

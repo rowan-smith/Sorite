@@ -1,6 +1,7 @@
 //! The plan inspector on real PostgreSQL 16 plans (captured with psql
-//! from a local server, `tests/fixtures/pg16-*.json`), a SQL Server
-//! showplan assembled from the documented schema, and malformed or hostile
+//! from a local server, `tests/fixtures/pg16-*.json`), real SQL Server 2022
+//! showplans (captured from a temporary Developer Edition container,
+//! `tests/fixtures/mssql2022/`, see its README), and malformed or hostile
 //! documents.
 
 use std::sync::Arc;
@@ -10,7 +11,9 @@ use ide_artifacts::{
     ArtifactError, ArtifactInput, ArtifactProvider, Budget, Limits, MappingTarget, Probe,
 };
 use ide_contracts::runtime::CancelToken;
-use ide_lang_sql::plan::{Engine, FINDINGS_KEY, PLAN_KEY, PlanNode, PlanProvider, read_plan};
+use ide_lang_sql::plan::{
+    Engine, FINDINGS_KEY, PLAN_KEY, PlanNode, PlanProvider, TimeScope, read_plan,
+};
 
 fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(format!(
@@ -86,19 +89,19 @@ fn a_postgresql_analyze_plan_reads_with_actual_figures_and_parallel_workers() {
             .iter()
             .any(|(k, v)| k.ends_with("Blocks") && v == "0")
     );
-    // Below a Gather the leader and one worker run at once: elapsed time is
-    // per-loop time × loops ÷ 2, so no operator exceeds the statement.
-    let total = root.time_ms.unwrap();
-    for node in &nodes {
-        if let Some(t) = node.time_ms {
-            assert!(t <= total * 1.05, "{} {t} > {total}", node.operation);
-        }
-    }
+    // Below a Gather the leader and one worker run at once: the operator's
+    // elapsed time is their average, and its worker time is their sum.
+    let timing = scan.timing.unwrap();
+    assert_eq!(timing.scope, TimeScope::Inclusive);
+    assert_eq!(timing.workers, Some(2));
+    assert!((timing.worker_ms.unwrap() - timing.elapsed_ms * 2.0).abs() < 1e-9);
+    // Above the Gather one process runs it.
+    assert_eq!(root.timing.unwrap().workers, None);
     assert!(
         plan.statements[0]
             .facts
             .iter()
-            .any(|(k, _)| k == "execution time (ms)")
+            .any(|(k, _)| k == "wall-clock execution time (ms)")
     );
 }
 
@@ -107,7 +110,7 @@ fn findings_rank_self_time_and_report_misestimates_from_the_plan() {
     let (inspection, plan, findings) =
         inspect("misestimate.json", fixture("pg16-analyze-misestimate.json"));
     assert_eq!(inspection.kind, "PostgreSQL execution plan");
-    assert!(findings.contains("Most self time:"), "{findings}");
+    assert!(findings.contains("Most self time"), "{findings}");
     assert!(findings.contains("Row estimates off by 10×"), "{findings}");
     assert!(
         findings.contains("Seq Scan on orders o (statement 1): estimated 588, actual 50000"),
@@ -151,6 +154,30 @@ fn loops_multiply_time_for_a_subplan_run_per_row() {
                 .iter()
                 .any(|(k, v)| k == "Parent Relationship" && v == "SubPlan"))
     );
+    // Its time is the per-loop time PostgreSQL reports × its loops.
+    let raw: serde_json::Value =
+        serde_json::from_slice(&fixture("pg16-analyze-subplan.json")).unwrap();
+    let mut stack = vec![&raw[0]["Plan"]];
+    let mut checked = 0;
+    while let Some(node) = stack.pop() {
+        let loops = node["Actual Loops"].as_f64().unwrap();
+        if loops > 1.0 {
+            let per_loop = node["Actual Total Time"].as_f64().unwrap();
+            let read = nodes
+                .iter()
+                .find(|n| {
+                    n.operation == node["Node Type"].as_str().unwrap()
+                        && n.executions == Some(loops)
+                })
+                .unwrap();
+            assert!((read.timing.unwrap().elapsed_ms - per_loop * loops).abs() < 1e-6);
+            checked += 1;
+        }
+        if let Some(children) = node["Plans"].as_array() {
+            stack.extend(children);
+        }
+    }
+    assert!(checked > 0);
 }
 
 #[test]
@@ -177,28 +204,26 @@ fn a_query_plan_column_export_is_unwrapped() {
     assert!(plan.statements[0].root.is_some());
 }
 
+const MSSQL: &str = "mssql2022";
+
+fn mssql(name: &str) -> Vec<u8> {
+    fixture(&format!("{MSSQL}/{name}"))
+}
+
 #[test]
-fn a_sql_server_actual_plan_reads_objects_runtime_warnings_and_missing_indexes() {
-    let plan = read_plan("q.sqlplan", &fixture("mssql-actual-join.sqlplan")).unwrap();
+fn a_sql_server_scan_plan_reads_objects_predicates_and_an_advisory_missing_index() {
+    let plan = read_plan("q.sqlplan", &mssql("missing-index.actual.sqlplan")).unwrap();
     assert_eq!(plan.engine, Engine::SqlServer);
     assert!(plan.actual);
-    assert_eq!(plan.nodes, 4);
     let statement = &plan.statements[0];
     assert!(
         statement
-            .text
-            .as_deref()
-            .unwrap()
-            .contains("GROUP BY c.Region")
-    );
-    assert!(
-        statement
             .facts
-            .contains(&("elapsed (ms)".into(), "44".into()))
+            .contains(&("wall-clock elapsed (ms)".into(), "46".into()))
     );
     assert!(
         statement.notes[0].starts_with(
-            "missing index suggested by SQL Server (advisory; SQL Server estimates 71.3% impact; Sorite never creates it)"
+            "missing index suggested by SQL Server (advisory; SQL Server estimates 89.7694% impact; Sorite never creates it)"
         ),
         "{:?}",
         statement.notes
@@ -206,26 +231,110 @@ fn a_sql_server_actual_plan_reads_objects_runtime_warnings_and_missing_indexes()
     let nodes = all_nodes(statement.root.as_ref().unwrap());
     let orders = nodes
         .iter()
-        .find(|n| n.target.as_deref() == Some("[Shop].[dbo].[Orders] [o]"))
+        .find(|n| n.operation == "Clustered Index Scan")
         .unwrap();
-    assert_eq!(orders.index.as_deref(), Some("[PK_Orders]"));
-    assert_eq!(orders.estimated_rows, Some(400.0));
-    assert_eq!(orders.actual_rows, Some(61840.0));
+    assert_eq!(
+        orders.target.as_deref(),
+        Some("[PlanFixtures].[dbo].[Orders] [o]")
+    );
+    assert_eq!(orders.estimated_rows, Some(7919.43));
+    assert_eq!(orders.actual_rows, Some(3456.0));
     assert!(
         orders
             .details
             .iter()
-            .any(|(k, v)| k == "predicate" && v.contains("N'refunded'"))
+            .any(|(k, v)| k == "predicate" && v.contains("[Status]=(3)"))
     );
-    assert!(nodes[0].warnings[0].starts_with("SpillToTempDb"));
-
-    let (inspection, _, findings) = inspect("q.sqlplan", fixture("mssql-actual-join.sqlplan"));
+    let (inspection, _, findings) = inspect("q.sqlplan", mssql("missing-index.actual.sqlplan"));
     assert_eq!(inspection.kind, "SQL Server execution plan");
     assert!(findings.contains("Most self cost (estimated):"));
-    assert!(findings.contains("estimated 400, actual 61840"));
-    assert!(findings.contains("SpillToTempDb"));
+    assert!(findings.contains("advisory"), "{findings}");
+}
+
+#[test]
+fn a_sql_server_key_lookup_counts_rows_per_execution() {
+    let plan = read_plan("q.sqlplan", &mssql("seek-lookup.actual.sqlplan")).unwrap();
+    let nodes = all_nodes(plan.statements[0].root.as_ref().unwrap());
+    let seek = nodes.iter().find(|n| n.operation == "Index Seek").unwrap();
+    assert_eq!(seek.index.as_deref(), Some("[IX_Orders_Customer]"));
+    assert_eq!(seek.actual_rows, Some(12.0));
+    // The lookup into the clustered index runs once per row the seek found.
+    let lookup = nodes
+        .iter()
+        .find(|n| n.operation == "Clustered Index Seek")
+        .unwrap();
+    assert_eq!(lookup.executions, Some(12.0));
+    assert_eq!(lookup.actual_rows, Some(1.0));
+    assert!(nodes.iter().any(|n| n.operation == "Nested Loops"));
+}
+
+#[test]
+fn a_sql_server_sort_spill_is_reported_from_the_engine_warning() {
+    let plan = read_plan("q.sqlplan", &mssql("sort-spill.actual.sqlplan")).unwrap();
+    let nodes = all_nodes(plan.statements[0].root.as_ref().unwrap());
+    let sort = nodes.iter().find(|n| n.operation == "Sort").unwrap();
+    assert!(sort.warnings.iter().any(|w| w.starts_with("SpillToTempDb")));
+    assert!(
+        sort.warnings
+            .iter()
+            .any(|w| w.starts_with("SortSpillDetails"))
+    );
+    // Batch mode: the sort's time is its own, not its subtree's.
+    assert_eq!(sort.timing.unwrap().scope, TimeScope::Exclusive);
+    let (_, _, findings) = inspect("q.sqlplan", mssql("sort-spill.actual.sqlplan"));
+    assert!(findings.contains("SpillToTempDb"), "{findings}");
+    assert!(findings.contains("MemoryGrantWarning"), "{findings}");
+}
+
+#[test]
+fn a_parallel_sql_server_plan_keeps_wall_clock_thread_and_worker_time_apart() {
+    let plan = read_plan("q.sqlplan", &mssql("join-aggregate.actual.sqlplan")).unwrap();
+    let statement = &plan.statements[0];
+    let fact = |key: &str| -> f64 {
+        statement
+            .facts
+            .iter()
+            .find(|(k, _)| k == key)
+            .unwrap()
+            .1
+            .parse()
+            .unwrap()
+    };
+    // CPU summed over four threads legitimately exceeds the wall clock.
+    assert_eq!(fact("wall-clock elapsed (ms)"), 80.0);
+    assert_eq!(fact("CPU across workers (ms)"), 268.0);
+    let root = statement.root.as_ref().unwrap();
+    assert_eq!(root.operation, "Parallelism");
+    assert_eq!(root.timing.unwrap().scope, TimeScope::Inclusive);
+    let nodes = all_nodes(root);
+    let scan = nodes
+        .iter()
+        .find(|n| n.target.as_deref() == Some("[PlanFixtures].[dbo].[OrderLines] [l]"))
+        .unwrap();
+    let timing = scan.timing.unwrap();
+    assert_eq!(timing.scope, TimeScope::Exclusive);
+    assert_eq!(timing.workers, Some(4));
+    assert!(timing.worker_ms.unwrap() >= timing.elapsed_ms);
+    // The estimate covers the whole branch, so the actual rows of all four
+    // threads are compared with it, not one thread's.
+    let products = nodes
+        .iter()
+        .find(|n| n.target.as_deref() == Some("[PlanFixtures].[dbo].[Products] [p]"))
+        .unwrap();
+    assert_eq!(products.estimated_rows, Some(5000.0));
+    assert_eq!(products.actual_rows, Some(5000.0));
+    let (inspection, text, findings) = inspect("q.sqlplan", mssql("join-aggregate.actual.sqlplan"));
+    assert!(text.contains("ms own (batch mode)"), "{text}");
+    assert!(text.contains("worker time over 4 threads"), "{text}");
+    assert!(
+        inspection
+            .summary
+            .iter()
+            .any(|(k, v)| k == "times" && v.starts_with("row mode times include"))
+    );
+    assert!(!findings.contains("Products"), "{findings}");
     // The statement text is its own SQL document.
-    let input = ArtifactInput::new("q.sqlplan", fixture("mssql-actual-join.sqlplan"));
+    let input = ArtifactInput::new("q.sqlplan", mssql("join-aggregate.actual.sqlplan"));
     let sql = PlanProvider::new()
         .document(&input, "statement-1", &budget())
         .unwrap();
@@ -234,8 +343,44 @@ fn a_sql_server_actual_plan_reads_objects_runtime_warnings_and_missing_indexes()
 }
 
 #[test]
+fn estimated_plans_never_show_milliseconds() {
+    let mut names: Vec<String> = vec!["pg16-estimated-cte.json".into()];
+    for q in [
+        "join-aggregate",
+        "missing-index",
+        "seek-lookup",
+        "sort-spill",
+    ] {
+        names.push(format!("{MSSQL}/{q}.estimated.sqlplan"));
+    }
+    for name in names {
+        let bytes = fixture(&name);
+        let plan = read_plan(&name, &bytes).unwrap();
+        assert!(!plan.actual, "{name}");
+        let (inspection, text, findings) = inspect(&name, bytes);
+        for document in [&text, &findings] {
+            assert!(
+                !document
+                    .split(|c: char| !c.is_ascii_alphanumeric() && c != '.')
+                    .collect::<Vec<_>>()
+                    .windows(2)
+                    .any(|w| w[0].parse::<f64>().is_ok() && w[1] == "ms"),
+                "{name}: {document}"
+            );
+        }
+        assert!(
+            inspection
+                .summary
+                .iter()
+                .any(|(k, v)| k == "times" && v.starts_with("none"))
+        );
+        assert!(findings.contains("Most self cost (estimated):"), "{name}");
+    }
+}
+
+#[test]
 fn a_utf16_showplan_as_ssms_saves_it_reads_the_same() {
-    let text = String::from_utf8(fixture("mssql-actual-join.sqlplan")).unwrap();
+    let text = String::from_utf8(mssql("join-aggregate.actual.sqlplan")).unwrap();
     let mut bytes = vec![0xFF, 0xFE];
     for unit in text.encode_utf16() {
         bytes.extend_from_slice(&unit.to_le_bytes());
@@ -283,7 +428,10 @@ fn malformed_and_hostile_documents_are_errors_never_panics() {
         assert!(result.is_err(), "{name}: {:?}", result);
     }
     // Every prefix of the real documents: an error or a plan, never a panic.
-    for name in ["pg16-analyze-join.json", "mssql-actual-join.sqlplan"] {
+    for name in [
+        "pg16-analyze-join.json",
+        "mssql2022/join-aggregate.actual.sqlplan",
+    ] {
         let bytes = fixture(name);
         for end in (0..bytes.len()).step_by(97) {
             let _ = read_plan(name, &bytes[..end]);
@@ -395,44 +543,62 @@ fn the_provider_is_registered_for_sorite_sql() {
     assert_eq!(provider.id(), "plan");
 }
 
-/// Self values ("(self N ms)" or "self cost N") read back from the plan text.
+/// Self values ("self N ms" or "self cost N") read back from the plan text.
 fn self_values(text: &str) -> Vec<f64> {
     text.lines()
         .filter(|l| l.trim_start().starts_with("-> "))
         .filter_map(|l| {
             let (_, rest) = l
-                .split_once("(self ")
-                .or_else(|| l.split_once("self cost "))?;
-            rest.trim_end_matches([')', ' '])
-                .trim_end_matches(" ms")
-                .parse::<f64>()
-                .ok()
+                .split_once("self cost ")
+                .or_else(|| l.split_once("· self "))?;
+            rest.split([' ', '·']).next()?.parse::<f64>().ok()
         })
         .collect()
 }
 
+fn parallel(plan: &ide_lang_sql::plan::Plan) -> bool {
+    plan.statements
+        .iter()
+        .filter_map(|s| s.root.as_ref())
+        .flat_map(all_nodes)
+        .any(|n| n.timing.is_some_and(|t| t.workers.is_some()))
+}
+
 #[test]
-fn self_values_partition_the_statement_without_double_counting_ctes() {
+fn serial_self_values_partition_the_statement_without_double_counting_ctes() {
+    // Only where the figures cannot overlap: serial timed plans, and
+    // estimated costs, which the engines build up additively. Parallel
+    // times overlap and are checked separately.
+    //
     // Timed CTE: the CTE's plan runs inside the CTE scan, so it is not
     // subtracted from the operator it hangs under, and the scan gives up
-    // the CTE's time. Self times add up to the statement's time.
-    for (name, total) in [
-        ("pg16-analyze-cte.json", None),
-        ("pg16-analyze-subplan.json", None),
-        ("pg16-estimated-cte.json", None),
-        ("mssql-actual-join.sqlplan", Some(12.4871)),
+    // the CTE's time.
+    let mut names: Vec<String> = [
+        "pg16-analyze-cte.json",
+        "pg16-analyze-subplan.json",
+        "pg16-estimated-cte.json",
+    ]
+    .map(String::from)
+    .to_vec();
+    for q in [
+        "join-aggregate",
+        "missing-index",
+        "seek-lookup",
+        "sort-spill",
     ] {
-        let bytes = fixture(name);
-        let plan = read_plan(name, &bytes).unwrap();
+        names.push(format!("{MSSQL}/{q}.estimated.sqlplan"));
+    }
+    for name in names {
+        let bytes = fixture(&name);
+        let plan = read_plan(&name, &bytes).unwrap();
+        assert!(!parallel(&plan), "{name}");
         let root = plan.statements[0].root.as_ref().unwrap();
-        let total = total.unwrap_or_else(|| {
-            if plan.actual && plan.engine == Engine::PostgreSql {
-                root.time_ms.unwrap()
-            } else {
-                root.cost.unwrap()
-            }
-        });
-        let (_, text, _) = inspect(name, bytes);
+        let total = if plan.actual && plan.engine == Engine::PostgreSql {
+            root.timing.unwrap().elapsed_ms
+        } else {
+            root.cost.unwrap()
+        };
+        let (_, text, _) = inspect(&name, bytes);
         let sum: f64 = self_values(&text).iter().sum();
         // Each shown value is rounded to 0.01.
         let slack = 0.01 * plan.nodes as f64 + total * 0.001;
@@ -451,35 +617,28 @@ fn self_values_partition_the_statement_without_double_counting_ctes() {
         !findings.lines().nth(2).unwrap().contains("CTE Scan"),
         "{findings}"
     );
-    assert!(scan.contains("(self "), "{scan}");
+    assert!(scan.contains("· self "), "{scan}");
     assert!(definition > 0);
 }
 
 #[test]
-fn parallel_workers_do_not_inflate_times_beyond_the_statement() {
+fn parallel_times_are_labelled_as_overlapping_and_never_shown_as_shares() {
     for name in ["pg16-analyze-join.json", "pg16-analyze-misestimate.json"] {
         let plan = read_plan(name, &fixture(name)).unwrap();
-        let root = plan.statements[0].root.as_ref().unwrap();
-        let total = root.time_ms.unwrap();
-        for node in all_nodes(root) {
-            if let Some(t) = node.time_ms {
-                assert!(
-                    t <= total * 1.05,
-                    "{name}: {} {t} > {total}",
-                    node.operation
-                );
+        assert!(parallel(&plan), "{name}");
+        for node in all_nodes(plan.statements[0].root.as_ref().unwrap()) {
+            if let Some(t) = node.timing
+                && let (Some(worker), Some(n)) = (t.worker_ms, t.workers)
+            {
+                assert!((worker - t.elapsed_ms * f64::from(n)).abs() < 1e-6);
             }
         }
-        let (_, _, findings) = inspect(name, fixture(name));
-        for line in findings.lines().filter(|l| l.contains("% of the total")) {
-            let share: f64 = line
-                .rsplit(", ")
-                .next()
-                .unwrap()
-                .trim_end_matches("% of the total")
-                .parse()
-                .unwrap();
-            assert!(share <= 100.0, "{name}: {line}");
-        }
+        let (_, text, findings) = inspect(name, fixture(name));
+        assert!(text.contains("(average per process)"), "{text}");
+        assert!(
+            findings.contains("approximate: parallel workers overlap"),
+            "{findings}"
+        );
+        assert!(!findings.contains("% of the total"), "{findings}");
     }
 }

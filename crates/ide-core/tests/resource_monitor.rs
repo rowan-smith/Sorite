@@ -2,9 +2,9 @@
 //! no sampler, a shown one attributes a task's whole tree and a terminal's
 //! shell to their owners, controls go through the owners and touch nothing
 //! else, and a stale control is refused. Linux reads every process from
-//! `/proc`; Windows reads each supervised tree through its job object
-//! (Phase 3 030 amendment 1); macOS has no per-process figures in product
-//! builds until unsafe exception E-06 is approved.
+//! `/proc`; Windows reads each supervised tree through its job object and
+//! each confirmed member's memory through E-06; macOS walks this
+//! process's children through E-06 (approved 2026-12-16).
 #![cfg_attr(not(target_os = "linux"), allow(dead_code, unused_imports))]
 
 use std::fs;
@@ -225,7 +225,8 @@ fn job_trees_are_attributed_with_windows_measures() {
         sorite.memory.working_set_kib.is_some_and(|k| k > 0),
         "{sorite:?}"
     );
-    assert_eq!(sorite.cpu_percent, None, "own CPU has no safe source yet");
+    // Own CPU time through E-06 (the first sample has no earlier one to
+    // compare with, so a later sample carries the figure).
     let task = sample
         .rows
         .iter()
@@ -233,13 +234,25 @@ fn job_trees_are_attributed_with_windows_measures() {
         .unwrap();
     assert_eq!(task.actions, vec![ResourceAction::CancelTask(run)]);
     assert_eq!(task.memory.working_set_kib, None, "no working-set sum");
-    assert_eq!(task.memory.private_commit_kib, None, "members unmeasured");
+    // Every member's private commit is read (E-06, confirmed in the job
+    // after opening), so the row sums it.
+    assert!(
+        task.memory.private_commit_kib.is_some_and(|k| k > 0),
+        "{task:?} {:?}",
+        sample.limitations
+    );
     for row in &sample.rows {
         assert_eq!(row.memory.pss_kib, None, "nothing is labelled PSS");
         assert_eq!(row.memory.private_kib, None);
     }
-    assert_eq!(sample.total_cpu_percent, None);
+    // The terminal's shell is not in a job: its row is unmeasured, so no
+    // total claims to be complete.
     assert_eq!(sample.total.private_commit_kib, None, "no partial total");
+    assert!(
+        !sample.limitations.iter().any(|l| l.contains("own CPU")),
+        "{:?}",
+        sample.limitations
+    );
     assert!(
         sample.limitations.iter().any(|l| l.contains("terminals")),
         "{:?}",
@@ -247,6 +260,22 @@ fn job_trees_are_attributed_with_windows_measures() {
     );
     let counted: usize = sample.rows.iter().map(|r| r.processes).sum();
     assert_eq!(counted, sample.processes);
+    // A later sample carries Sorite's own CPU, and the task's CPU is the
+    // job's total, counted once on its first process.
+    let later = Instant::now();
+    let view = sample_where(&mut ide, "own CPU", later, |v| {
+        let s = v.sample.as_ref().unwrap();
+        s.rows
+            .iter()
+            .any(|r| r.kind == ResourceKind::Sorite && r.cpu_percent.is_some())
+    });
+    let sample = view.sample.unwrap();
+    let task = sample
+        .rows
+        .iter()
+        .find(|r| r.kind == ResourceKind::Task)
+        .unwrap();
+    assert!(task.cpu_percent.is_some(), "{task:?}");
 
     ide.resource_action(&ResourceAction::CancelTask(run))
         .unwrap();
@@ -262,6 +291,92 @@ fn job_trees_are_attributed_with_windows_measures() {
             .iter()
             .any(|r| r.kind == ResourceKind::Task)
     });
+}
+
+/// macOS through E-06: this process and its children are walked, each
+/// child confirmed as still the listed process when read; macOS measures
+/// only; a task's tree and a terminal's shell are attributed to their
+/// owners; nothing unrelated is counted.
+#[cfg(target_os = "macos")]
+#[test]
+fn child_trees_are_attributed_with_macos_measures() {
+    let f = fixture();
+    let mut ide = trusted(&f);
+    let terminal = ide.open_terminal(24, 80).unwrap();
+    let shell = ide.terminal(terminal).unwrap().pid().unwrap();
+    let run = tree_task(&mut ide);
+    let started = Instant::now();
+    ide.set_resource_monitor_visible(true);
+    let view = sample_where(&mut ide, "a task tree and a terminal", started, |v| {
+        let rows = &v.sample.as_ref().unwrap().rows;
+        rows.iter()
+            .any(|r| r.kind == ResourceKind::Task && r.processes >= 2)
+            && rows.iter().any(|r| r.kind == ResourceKind::Terminal)
+    });
+    let sample = view.sample.unwrap();
+    assert!(sample.unavailable.is_none(), "{:?}", sample.unavailable);
+    assert_eq!(
+        sample.measures,
+        [MemoryMeasure::PhysFootprint, MemoryMeasure::Rss]
+    );
+    let sorite = sample
+        .rows
+        .iter()
+        .find(|r| r.kind == ResourceKind::Sorite)
+        .unwrap();
+    assert_eq!(sorite.pids, vec![std::process::id()]);
+    assert!(
+        sorite.memory.phys_footprint_kib.is_some_and(|k| k > 0),
+        "{sorite:?}"
+    );
+    for row in &sample.rows {
+        assert_eq!(row.memory.pss_kib, None, "nothing is labelled PSS");
+        assert_eq!(row.memory.working_set_kib, None);
+        assert_eq!(row.memory.private_commit_kib, None);
+    }
+    let task = sample
+        .rows
+        .iter()
+        .find(|r| r.kind == ResourceKind::Task)
+        .unwrap();
+    assert_eq!(task.actions, vec![ResourceAction::CancelTask(run)]);
+    assert_eq!(task.memory.rss_kib, None, "no RSS sum over a tree");
+    let term = sample
+        .rows
+        .iter()
+        .find(|r| r.kind == ResourceKind::Terminal)
+        .unwrap();
+    assert_eq!(term.pids[0], shell);
+    // Every process is ours: in exactly one row, and none is "Other".
+    let counted: usize = sample.rows.iter().map(|r| r.processes).sum();
+    assert_eq!(counted, sample.processes);
+    assert!(sample.cost.processes_read >= 4);
+    // A later sample carries CPU for this process.
+    let later = Instant::now();
+    sample_where(&mut ide, "own CPU", later, |v| {
+        v.sample
+            .as_ref()
+            .unwrap()
+            .rows
+            .iter()
+            .any(|r| r.kind == ResourceKind::Sorite && r.cpu_percent.is_some())
+    });
+    // After the task ends, its processes leave the walk.
+    ide.resource_action(&ResourceAction::CancelTask(run))
+        .unwrap();
+    wait(&mut ide, "the task to end", |ide| {
+        !ide.task_run(run).unwrap().state.is_active()
+    });
+    let after = Instant::now();
+    sample_where(&mut ide, "a sample without the task", after, |v| {
+        !v.sample
+            .as_ref()
+            .unwrap()
+            .rows
+            .iter()
+            .any(|r| r.kind == ResourceKind::Task)
+    });
+    ide.shutdown();
 }
 
 #[cfg(target_os = "linux")]
