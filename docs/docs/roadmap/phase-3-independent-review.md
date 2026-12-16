@@ -5,7 +5,7 @@ sidebar_label: Independent acceptance review
 
 # Independent acceptance review: Phase 3, Phase 3A, Unified UI and the native frontend
 
-:::danger[Recommendation: do not grant final acceptance yet]
+:::danger[Recommendation: do not grant final acceptance yet (see the follow-up below)]
 
 No critical defect was found in product code. But two things block a final acceptance decision. First, the Phase 3 039 mixed-workspace acceptance test has **never passed in CI**. Second, **no single revision** carries both the Phase 3 and the native frontend work with green extended CI. Mandatory physical verification is also still open. Phase 3A and the Unified UI queue can stay accepted as already decided by the owner, with the corrections below. 039, NF-027, NF-028 and NF-029 stay open.
 
@@ -26,6 +26,36 @@ The owner accepted this report and its findings on 2026-12-16 (16:56Z). Phase 3 
 | Integration (CB-2) | Reconcile the core and native branches into one acceptance revision on `yyz7ay`, keeping all accepted work (including the ADR 0095 and 0096 slices and the native embedded formatting). Review conflicts and dependency changes explicitly. No merge into `main`. Run full extended CI and all eight dev builds on that revision, and point both acceptance traces at it. |
 | Outstanding verification | The owner-run kit and every hardware, accessibility, input-method, real-window and cross-platform check stay mandatory. Added: Linux Secret Service with a real service in an isolated session (MV-9); real-tool workflows on macOS and Windows (MV-3); Intel macOS execution on compatible hardware or Rosetta, with the distinction recorded (MV-5). Approved deferrals and performance investigations are kept. |
 | Close-out | This reviewer does a focused follow-up review of the reconciled revision and the corrective work. 039, NF-027, NF-028 and NF-029 stay open until their requirements are met. No Phase 4, frontend switch, merge into `main`, tag or publication without separate approval. |
+
+## Follow-up review of the reconciled revision (2026-12-16) {#follow-up}
+
+**Result: the corrective work is accepted. `18d34f33` is a valid single acceptance revision for the engineering evidence.** Final acceptance of Phase 3 and the native frontend still waits on the mandatory physical and cross-platform verification below, as the owner decided. 039, NF-027, NF-028 and NF-029 stay open.
+
+Reviewed: `claude/project-thread-yyz7ay` at `18d34f33` (the trace commit `a06a724a` adds docs only), extended run [49898027119](https://github.com/rowan-smith/Sorite/actions/runs/49898027119), attempt 3.
+
+| Finding | Status | What was checked |
+|---|---|---|
+| CB-1 mixed test never green in CI | **Resolved** | `one_mixed_multi_root_workspace_works_end_to_end` passed in the tests-coverage job of 49898027119 with `ACCEPTANCE_REAL_REQUIRED=1`. Run 49815167811 had already shown every leg running, the TypeScript server included |
+| CB-2 no integrated revision | **Resolved** | `i1tcbp` head `2afd8843` and every earlier `yyz7ay` commit checked (`aba9bf18`, `307afb05`, `952d797b`, `61ab943a`, `4df928c5`) are ancestors of `18d34f33`. The only conflicts were in the merges `3d548902` (two P4H task files, both amendments kept; CI workflow; `analysis.rs`) and `460bad61` (CI workflow). Their recorded dependency review matches. Every file that still differs from the `i1tcbp` head is a later core correction |
+| RC-1 fixture identity | **Resolved** | `acceptance_real.rs` sets `user.name` and `user.email` in the nested repository's own config. Production Git code is unchanged |
+| RC-2 silent skips | **Resolved** | `TESTS_REAL_REQUIRED=1` is set and asserted in `tests_real`. The audit found silent debug and Gradle legs, which are now required. The other real suites have no skip path: a missing tool fails them. A source sweep of all 22 `*_real.rs` files found no early return guarded by a tool check |
+| RC-3 overstated claims | **Resolved in the Phase 3 trace, matrix and ledger**; one native item open (FU-1) | 019 now says five ecosystems; the Java matrix cell names P4-026. The native trace separates the in-process name check from the platform-tree check, and inventory states are labelled as declared |
+| RC-4 subsystem isolation | **Resolved** | `no_subsystem_imports_another` covers all 23 subsystems. `every_subsystem_is_checked` fails on any unlisted `impl Subsystem`. Seven allowances are listed with reasons, and an unused one fails. Cross-references left in `hosting.rs` and `credentials.rs` are inside `impl Ide` (the composition root), which is allowed. Re-run here: `subsystems` 5 passed. Restructuring SI-1 to SI-7 is in P4-040 |
+| D1 | **Recorded** | Acceptance trace and P4-040 (mixed-workspace JS/TS tests) |
+| D2 / MV-2 | **Recorded** | Approved deferral to P4-026 in the trace, ledger, matrix and P4-026. Containment requirements are unchanged |
+| D3 / MV-8 | **Met on Linux CI** | `acceptance_tools::{java,typescript,cpp}_through_the_desktop_app` passed in the debug-acceptance job. They cover opening the project, diagnostics, completion, build and tests, and debugging for TypeScript and C++. Java does not debug, per D2 |
+| MV-9 Linux Secret Service | **Met on Linux CI** | `the_system_store_keeps_reads_and_deletes_a_secret` passed against gnome-keyring with `SYSTEM_STORE_REQUIRED=1` |
+| CI | **Green** | 35 of 36 jobs succeeded; the manual real-tools matrix was skipped, as designed. Attempt 1 failures were infrastructure only: Docker Hub 401 on the licence job's image pull, Maven Central 429 on the java leg, and two cancelled macOS jobs. Attempt 2 cancelled one macOS dev build. No test was changed between attempts |
+| Dev archives | **Sampled** | The Windows native archive was downloaded and checked here: SHA-256 matches, `verify-dir` ok, `BUILD-INFO.json` commit `18d34f33`, unsigned, "not a release". The Phase 3 trace records all eight |
+
+**Still required (unchanged by this follow-up):** MV-3 (real tools on macOS and Windows), MV-4 (owner-run kit, PV and UV rows), MV-5 (`x86_64-apple-darwin` run on Intel or Rosetta), MV-6 (binary reproducibility), MV-7 (unmeasured 039 metrics, now in P4H). The Phase 3 trace lists each as outstanding.
+
+### New items from the follow-up
+
+| Id | Class | Finding | Action |
+|---|---|---|---|
+| FU-1 | Required correction (small, native queue) | The native acceptance trace still says the D3 workflows are "open until a green Linux CI run on the reconciled revision". It does not cite `18d34f33` or run 49898027119, although the owner asked for both traces to reference them | Point the native trace and ledger at `18d34f33` and 49898027119. Mark D3 as met on Linux CI |
+| FU-2 | Advisory (owner) | The merge commits `460bad61` and `18d34f33`, and several older `i1tcbp` merges, are authored as `Claude <noreply@anthropic.com>`. The owner's standing rule is the Rono identity with no Claude attribution | Use the Rono identity for future merges. Rewriting published history needs the owner's approval, so nothing was changed |
 
 ## Scope and method
 
