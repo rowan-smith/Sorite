@@ -196,6 +196,8 @@ fn the_page_reads_the_core_list() {
             // native only.
             "http",
             "documentation",
+            // Pull and merge requests (Phase 3 037): native only.
+            "changerequests",
             "problems",
             "locations",
             "tasks",

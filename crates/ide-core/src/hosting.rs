@@ -823,11 +823,17 @@ impl Ide {
         let fetch = self
             .hosting
             .fetches
-            .iter()
+            .iter_mut()
             .find(|f| f.view.id == id)
             .ok_or("no such read")?;
-        let (cancel, _) = fetch.running.as_ref().ok_or("the read has finished")?;
+        let (cancel, _) = fetch.running.take().ok_or("the read has finished")?;
+        // Stop the connection, and settle the read now rather than when its
+        // thread notices: on Windows a blocked socket read can outlive the
+        // cancel until its timeout (at most 2 minutes, `global` above), and
+        // whatever it answers then goes to a closed channel.
         cancel.cancel();
+        fetch.view.state = HostingFetchState::Cancelled;
+        self.mark(Invalidation::Hosting);
         Ok(())
     }
 

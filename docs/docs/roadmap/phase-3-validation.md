@@ -3057,3 +3057,9 @@ In priority order. None is removed; each has a destination package that already 
 ### CI {#037-ci}
 
 Local (Linux): `ide-hosting`, `ide-hosting-github`, `ide-hosting-gitlab`, `ide-profiling`, `ide-contracts`, `ide-process`, `ide-schemas` tests passed; `ide-core` tests `hosting` (8), `commands`, `presentation`, `access`, `subsystems`, `contracts`, `settings_catalogue`, `foundations`, `session`, `vcs_ops`, `settings_transfer` and the library tests passed; `ide-extensions` `source_layout` passed; workspace clippy with `-D warnings` clean; `cargo fmt` clean; `tools/ci` tests and the unsafe boundary check passed. Extended CI is recorded below once run.
+
+**Extended [49696490218](https://github.com/rowan-smith/Sorite/actions/runs/49696490218) on `8588af63`:** every other job passed on Linux, macOS and Windows, including all real-toolchain legs. Three real failures, fixed in the next change:
+
+- **WebView page list (3 OSes):** `src-tauri` `the_page_reads_the_core_list` still expected the views without `changerequests`. The list now has it (native only; the page never places it).
+- **Windows, `hosting` `files_comments_and_checks_are_read_and_bounded`:** a cancelled read of a stalled answer stayed Loading for over 20 s, because a blocked socket read on Windows outlives the cancel until its timeout. `cancel_hosting_fetch` now settles the read as Cancelled at once after stopping the connection; the thread's late answer goes to a closed channel, and the outbound timeouts bound it (2 minutes at most).
+- **E-06 Windows handle figures still not printed:** the isolated helper's own harness put the figure after "test name ... " on the same line, and the parent test kept only lines starting with `{`. The parent now takes the figure from wherever it starts. Windows open-and-read median 2.8 µs, controlled CPU 640.6 of 800 ms.
