@@ -129,6 +129,7 @@ module.exports = {
         'roadmap/phase-3',
         'roadmap/phase-3-validation',
         'roadmap/phase-3-acceptance',
+        'roadmap/phase-3-independent-review',
         'roadmap/remaining-roadmap',
         'roadmap/phase-3a',
         'roadmap/phase-3a-validation',
