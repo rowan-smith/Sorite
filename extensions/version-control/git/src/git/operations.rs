@@ -1731,6 +1731,17 @@ impl GitProvider {
             }
             "git.tags" => refs(&["refs/tags"], false)?,
             "git.revisions" => refs(&["refs/heads", "refs/remotes", "refs/tags"], false)?,
+            // Each remote with its fetch address, credentials removed
+            // (hosted services above Git match these, Phase 3 037).
+            "git.remote-urls" => run(&["remote", "-v"])?
+                .lines()
+                .filter_map(|l| {
+                    let (name, rest) = l.split_once('\t')?;
+                    let url = rest.strip_suffix(" (fetch)")?;
+                    valid_remote_name(name)
+                        .then(|| Choice::new(name, name).detail(ide_process::redact(url)))
+                })
+                .collect(),
             "git.remotes" => run(&["remote"])?
                 .lines()
                 .filter(|l| valid_remote_name(l))

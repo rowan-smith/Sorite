@@ -121,6 +121,8 @@ pub mod http_client;
 
 #[path = "documentation.rs"]
 pub mod documentation;
+#[path = "hosting.rs"]
+pub mod hosting;
 #[path = "project_templates.rs"]
 pub mod project_templates;
 #[path = "recent_projects.rs"]
@@ -586,6 +588,8 @@ pub struct Ide {
     pub(crate) profiling: profiling::ProfilingState,
     pub(crate) http: http_client::HttpClientState,
     pub(crate) documentation: documentation::DocumentationState,
+    /// Hosted Git services: GitHub and GitLab over Git (037).
+    pub(crate) hosting: hosting::HostingState,
     pub(crate) recent: recent_projects::RecentProjectsState,
     pub(crate) scaffolds: project_templates::ProjectTemplatesState,
     /// The shared credential service (036).
@@ -833,6 +837,7 @@ impl Ide {
             profiling: profiling::ProfilingState::new(),
             http: http_client::HttpClientState::new(),
             documentation: documentation::DocumentationState::new(),
+            hosting: hosting::HostingState::new(),
             recent: recent_projects::RecentProjectsState::new(&paths),
             scaffolds: project_templates::ProjectTemplatesState::new(),
             credentials: credentials::CredentialState::new(
@@ -2852,6 +2857,7 @@ impl Ide {
         self.semantics_tick(now);
         self.subsystems_poll(now);
         self.credentials_tick();
+        self.hosting_tick();
         self.resources_tick();
         self.decorations_tick();
         self.tests_tick(now);
@@ -4584,6 +4590,7 @@ pub(crate) struct Parts<'a> {
     pub(crate) profiling: &'a mut profiling::ProfilingState,
     pub(crate) http: &'a mut http_client::HttpClientState,
     pub(crate) documentation: &'a mut documentation::DocumentationState,
+    pub(crate) hosting: &'a mut hosting::HostingState,
     pub(crate) recent: &'a mut recent_projects::RecentProjectsState,
     pub(crate) scaffolds: &'a mut project_templates::ProjectTemplatesState,
     pub(crate) credentials: &'a mut credentials::CredentialState,
@@ -4622,6 +4629,7 @@ impl Ide {
             profiling: &mut self.profiling,
             http: &mut self.http,
             documentation: &mut self.documentation,
+            hosting: &mut self.hosting,
             recent: &mut self.recent,
             scaffolds: &mut self.scaffolds,
             credentials: &mut self.credentials,
@@ -4655,11 +4663,12 @@ impl Ide {
             profiling,
             http,
             documentation,
+            hosting,
             recent,
             scaffolds,
             credentials,
         } = self.parts(now);
-        let all: [&mut dyn Subsystem; 21] = [
+        let all: [&mut dyn Subsystem; 22] = [
             tasks,
             terminals,
             vcs,
@@ -4678,6 +4687,7 @@ impl Ide {
             profiling,
             http,
             documentation,
+            hosting,
             recent,
             scaffolds,
             credentials,

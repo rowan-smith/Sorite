@@ -62,6 +62,9 @@ const NATIVE: &[(&str, &str, NativeFn)] = &[
     (ids::RECENT_CLEAR, "recent", |ide, _| {
         ide.clear_recent_projects()
     }),
+    (ids::HOSTING_DETECT, "hosting", |ide, _| {
+        ide.hosting_detect()
+    }),
     (ids::HTTP_CLEAR_HISTORY, "http", |ide, _| {
         ide.clear_http_history();
         Ok(())

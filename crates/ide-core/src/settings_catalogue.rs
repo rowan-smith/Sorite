@@ -297,6 +297,12 @@ const META: &[Meta] = &[
     meta("tests.continuous", "Continuous testing", C::Build, Live),
     meta("startup.mode", "On startup", C::General, Live),
     meta(
+        "hosting.enabled",
+        "Pull and merge requests (GitHub, GitLab)",
+        C::VersionControl,
+        Live,
+    ),
+    meta(
         "resources.sample_when_hidden",
         "Sample resources while the view is hidden",
         C::Performance,

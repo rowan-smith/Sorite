@@ -227,6 +227,20 @@ pub mod ids {
     /// Fetch a documentation page from the web (a frontend asks for the
     /// address).
     pub const DOCUMENTATION_FETCH: &str = "documentation.fetchPage";
+    /// Show pull and merge requests in the version control tool window
+    /// (a frontend opens the view; Phase 3 037).
+    pub const HOSTING_SHOW: &str = "vcs.showChangeRequests";
+    /// Find which open repositories GitHub, GitLab or a configured
+    /// instance hosts (local: reads the remotes).
+    pub const HOSTING_DETECT: &str = "vcs.findHostedRepositories";
+    /// Save a token for an instance in the credential store (a frontend
+    /// asks for the instance and the token).
+    pub const HOSTING_SIGN_IN: &str = "vcs.signInToHost";
+    /// Remove an instance's token (a frontend picks the instance).
+    pub const HOSTING_SIGN_OUT: &str = "vcs.signOutOfHost";
+    /// Comment on the selected pull or merge request (a frontend takes
+    /// the text and shows exactly what will be sent first).
+    pub const HOSTING_COMMENT: &str = "vcs.commentOnChangeRequest";
 
     // Phase 3 035: clipboard, Explorer, tab, project and recent-project
     // commands. A frontend carries them out (it owns the clipboard, the
@@ -1159,6 +1173,26 @@ impl CommandRegistry {
             (ids::HTTP_CLEAR_HISTORY, "HTTP: Clear History"),
             (ids::DOCUMENTATION_SYMBOL, "Documentation: Show for Symbol"),
             (ids::DOCUMENTATION_FETCH, "Documentation: Fetch Web Page…"),
+            (
+                ids::HOSTING_SHOW,
+                "Version Control: Show Pull and Merge Requests",
+            ),
+            (
+                ids::HOSTING_DETECT,
+                "Version Control: Find Hosted Repositories",
+            ),
+            (
+                ids::HOSTING_SIGN_IN,
+                "Version Control: Sign In to GitHub or GitLab…",
+            ),
+            (
+                ids::HOSTING_SIGN_OUT,
+                "Version Control: Sign Out of GitHub or GitLab…",
+            ),
+            (
+                ids::HOSTING_COMMENT,
+                "Version Control: Comment on Pull or Merge Request…",
+            ),
             (ids::CUT, "Cut"),
             (ids::COPY, "Copy"),
             (ids::PASTE, "Paste"),

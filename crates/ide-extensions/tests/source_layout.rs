@@ -39,6 +39,8 @@ const SHARED: &[&str] = &[
     "ide-process",
     "ide-text",
     "ide-artifacts",
+    // The hosted Git service contract (Phase 3 037, ADR 0094).
+    "ide-hosting",
 ];
 
 /// Workspace crates that may depend on extension crates, and which.
@@ -54,7 +56,15 @@ const HOSTS: &[(&str, &[&str])] = &[
             "ide-lang-cpp",
         ],
     ),
-    ("ide-core", &["ide-vcs-git", "ide-editor-decorations"]),
+    (
+        "ide-core",
+        &[
+            "ide-vcs-git",
+            "ide-editor-decorations",
+            "ide-hosting-github",
+            "ide-hosting-gitlab",
+        ],
+    ),
 ];
 
 #[derive(Debug, Clone)]

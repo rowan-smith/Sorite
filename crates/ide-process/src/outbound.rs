@@ -3,7 +3,8 @@
 //! Every network request of the IDE goes through [`prepare`] and
 //! [`Call::send`]: AI provider calls, schema downloads, toolchain
 //! downloads, requests the person sends from an `.http` file and
-//! documentation they ask to fetch (Phase 3 034). A request names its purpose and caller; the module applies
+//! documentation they ask to fetch (Phase 3 034), and pull and merge
+//! requests they ask to read or comment on (Phase 3 037). A request names its purpose and caller; the module applies
 //! one policy:
 //!
 //! - HTTPS only; plain HTTP only to a loopback host and only when the
@@ -46,6 +47,9 @@ pub enum Purpose {
     HttpClient,
     /// Documentation the person asked to fetch (Phase 3 034).
     Documentation,
+    /// A hosted Git service the person asked to read or comment on
+    /// (Phase 3 037).
+    Hosting,
 }
 
 impl Purpose {
@@ -56,6 +60,7 @@ impl Purpose {
             Purpose::ToolchainDownload => "toolchain download",
             Purpose::HttpClient => "HTTP client",
             Purpose::Documentation => "documentation",
+            Purpose::Hosting => "hosted Git service",
         }
     }
 }

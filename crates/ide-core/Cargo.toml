@@ -20,6 +20,9 @@ ide-process = { workspace = true, features = ["outbound"] }
 ide-credentials.workspace = true
 ide-vcs.workspace = true
 ide-vcs-git.workspace = true
+ide-hosting.workspace = true
+ide-hosting-github.workspace = true
+ide-hosting-gitlab.workspace = true
 ide-terminal.workspace = true
 ide-debug.workspace = true
 ide-extensions.workspace = true
