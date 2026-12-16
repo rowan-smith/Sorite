@@ -1,3 +1,4 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
 //! The isolated preview host (ADR 0044 section 5).
 //!
 //! One process, one WebView, started by the workbench when a preview is
@@ -22,6 +23,8 @@
 //!   runs, but it can fetch, frame or open nothing, and reaches the
 //!   workbench only through `window.sorite.post`. One process per
 //!   extension; the preview's scheme is not registered.
+//! * Windows: a GUI-subsystem program, so no console host (`conhost.exe`)
+//!   is started beside it; the channel uses the pipes it inherits.
 
 #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 mod host;
