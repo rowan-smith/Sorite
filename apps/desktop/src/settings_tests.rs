@@ -218,14 +218,29 @@ fn the_development_environment_pages_read_only_while_shown() {
         !app.ide.toolchains_discovering()
     });
     frames(&mut h, 3);
-    let after = reads(&h);
-    assert!(after > 0);
-    frames(&mut h, 5);
-    assert_eq!(
-        reads(&h),
-        after,
-        "read again only when the core's versions move"
-    );
+    assert!(reads(&h) > 0);
+    // Background work (a requirements probe, the managed list) can still
+    // move a version after discovery settles; a read then is right. What
+    // must hold: five frames in which neither version moves read nothing.
+    let versions = |h: &Harness<'static, AxiomApp>| {
+        let ide = &h.state().ide;
+        (ide.toolchains_version(), ide.managed_version())
+    };
+    let mut quiet = false;
+    for _ in 0..20 {
+        let (before, after) = (versions(&h), reads(&h));
+        frames(&mut h, 5);
+        if versions(&h) == before {
+            assert_eq!(
+                reads(&h),
+                after,
+                "read again only when the core's versions move"
+            );
+            quiet = true;
+            break;
+        }
+    }
+    assert!(quiet, "the core's versions kept moving");
     assert_every_control_named(h.root().accesskit_node());
     press(&mut h, Modifiers::NONE, Key::Escape);
     frames(&mut h, 3);
