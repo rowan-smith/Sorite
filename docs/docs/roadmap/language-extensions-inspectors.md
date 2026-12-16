@@ -144,6 +144,30 @@ All are **C**, owned by the language or framework extension named, presented wit
 
 Nothing in this plan grants agents new privileges. Inspector findings reach agents later through the existing permission-checked capability queries (P4-033/034, AG-015), as read-only content queries.
 
+## 6a. Owner decisions (2026-12-16)
+
+The owner approved the audit on 2026-12-16 with these decisions. They bind the roadmap packages named.
+
+| Id | Decision | Where it lands |
+| --- | --- | --- |
+| D-1 | **Approved in principle.** Prepare a proposed ADR for a generic, language-independent analysis contract for trusted bundled extensions, covering capability registration, lazy activation, cancellation, revision tracking, resource budgets, provider precedence, LSP coexistence and extension deactivation. Consider an eventual migration of the core's structured-language services to it, but do not do that migration yet. | [ADR 0095](../adr/0095-in-process-language-analysers.md) (proposed); P4-035 |
+| D-2 | **Not accepted as a permanent 15.3 MB static increase.** Investigate separately packaged, lazily loaded grammars, lightweight lexical highlighting and smaller grammars. Measure installed footprint, executable size, start-up, resident memory, first-activation latency and editing performance separately. No unrestricted native plugin ABI. | P4-035, P4H-012 |
+| D-3 | **Approved.** Refuse SQL servers that open database connections on their own. Reconsider servers whose offline-only operation can be enforced. Connection-bound features stay gated on P4-028/029. | P4-029 |
+| D-4 | **Approved in principle.** Prepare a proposed ADR within P4-023 for a reusable embedded-language contract: host-language contributions, explicit annotations, semantic API recognition, virtual documents, source mappings, escaping, interpolation and revision-safe edits. Reuse existing language providers. SQL and regex are the first vertical slices. | [ADR 0096](../adr/0096-embedded-languages.md) (proposed); P4-023 |
+| D-5 | **Investigation within P4-020, not implementation.** Compare reusing or extending csharp-ls, a shared Roslyn host and a dedicated helper. The semantic fact model stays the language-independent consumer interface, and compiler-backed analysis supplies facts to it. Load each solution, compilation state and index only once. Measure total resources, subprocesses included. A new executable, process boundary or workspace-code execution needs separate approval. | P4-020 |
+| D-6 | **Phased, within the existing roadmap.** First Rust regex matching and dialect-specific static analysis. Then investigate authoritative matching through each language's runtime or verified compatible implementations. Matching is bounded (time, input, cancellation), isolated and names its engine. Approximate matching is never presented as authoritative. | P4-023, AW-002 |
+| D-7 | **Research only.** Prefer narrow concurrency inspections whose correctness can be shown. No commitment to general deadlock prediction. | P4-016, P4-026 |
+
+**Implementation acceptance** (2026-12-16): the SQL extension, offline plan inspector and OpenAPI 3.0 support are accepted, subject to normal CI and integration gates, with these conditions.
+
+- Genuine SQL Server actual and estimated plan fixtures replace the hand-assembled one.
+- Findings are verified against parallel execution, repeated operators, and inclusive versus exclusive timing. Heuristic findings are never presented as definitive diagnoses.
+- Missing-index suggestions are advisory and never executed.
+- The deactivation gap stays in EM-008/011, which gain SQL-specific acceptance coverage.
+- The extension-boundary regression is fixed with the Phase 3 thread without weakening the test (done in `48481a06`: `ide-hosting` became a shared contract crate).
+- The full core, frontend and documentation suites pass in CI.
+- Deferred work stays in the existing roadmap packages. Workspace trust, database connection, agent permission and debugger restrictions are unchanged.
+
 ## 7. Validation and performance requirements
 
 - Lazy: the plan inspector runs only on an explicit inspect request; nothing runs at start-up or while unused; `sorite.sql` adds one manifest and no activation work.
@@ -167,15 +191,16 @@ Deferred items are recorded in these packages, each in an "Amendment (2026-12-16
 
 | Item | State | Commit | Evidence | What remains and what unblocks it |
 | --- | --- | --- | --- | --- |
-| Audit and plan | done | `b9f6f82f` | this page | owner review of D-1 to D-7 |
+| Audit and plan | approved 2026-12-16 | `b9f6f82f` | this page, section 6a | — |
 | Roadmap amendments | done | `b9f6f82f` | section 9 packages | — |
-| `sorite.sql` language registration | done | `7f2144b0` | `crates/ide-extensions` registry, query and view tests (bundled manifests clean, `.sql` in the `languages` category) | Highlighting (D-2), analysis (D-1), comments (P4-023) |
-| Offline execution plan inspector (PostgreSQL JSON, SQL Server showplan XML) | done | `7f2144b0` | `extensions/languages/sql/tests/plans.rs` (13 tests); `crates/ide-core/tests/artifacts.rs` `a_saved_execution_plan_is_inspected_by_the_sql_module` | MySQL and SQLite formats; graphical plan (P5-011); live plans (P4-029). Disabling `sorite.sql` does not remove the inspector yet, the same gap as every bundled inspector (EM-008, EM-011) |
-| OpenAPI 3.0 validation | done | `15112736` | `crates/ide-core/tests/supporting_files.rs` `openapi_documents_are_checked_by_their_declared_version` | 3.1 needs `$dynamicRef` (P4-023); endpoints and contracts (P4-020/021, P4-030) |
-| SQL highlighting | waiting | | size measurement in D-2 | D-2 |
-| SQL analysis (diagnostics, symbols, folding, completion, formatting, dialects) | waiting | | | D-1 |
-| Embedded languages | deferred | | | D-4, P4-023 |
-| Inspectors (LINQ, regex, DI, ORM, async, concurrency, serialization, memory) | deferred | | | section 2.4 |
+| `sorite.sql` language registration | accepted, subject to CI | `7f2144b0` | `crates/ide-extensions` registry, query and view tests (bundled manifests clean, `.sql` in the `languages` category) | Highlighting (D-2), analysis (D-1), comments (P4-023) |
+| Offline execution plan inspector (PostgreSQL JSON, SQL Server showplan XML) | accepted, subject to CI and genuine SQL Server fixtures | `7f2144b0` | `extensions/languages/sql/tests/plans.rs` (13 tests); `crates/ide-core/tests/artifacts.rs` `a_saved_execution_plan_is_inspected_by_the_sql_module` | MySQL and SQLite formats; graphical plan (P5-011); live plans (P4-029). Disabling `sorite.sql` does not remove the inspector yet, the same gap as every bundled inspector (EM-008, EM-011) |
+| OpenAPI 3.0 validation | accepted, subject to CI | `15112736` | `crates/ide-core/tests/supporting_files.rs` `openapi_documents_are_checked_by_their_declared_version` | 3.1 needs `$dynamicRef` (P4-023); endpoints and contracts (P4-020/021, P4-030) |
+| SQL highlighting | investigating | | size measurement in D-2 | D-2 not accepted as a static increase; packaged or lazy grammars, lexical highlighting or a smaller grammar (P4-035, P4H-012) |
+| SQL analysis (diagnostics, symbols, folding, completion, formatting, dialects) | waiting | | | ADR 0095 review (D-1 approved in principle) |
+| Embedded languages | deferred | | | ADR 0096 review (D-4 approved in principle), P4-023 |
+| Inspectors (LINQ, regex, DI, ORM, async, concurrency, serialization, memory) | deferred | | | section 2.4; D-5 investigation in P4-020; D-6 regex phases in P4-023; D-7 research only |
+| Proposed ADRs 0095 and 0096 | awaiting review | this commit | `docs/docs/adr/` | owner review |
 
 ### Evidence notes
 

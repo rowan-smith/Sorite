@@ -97,3 +97,9 @@ Source: [Language extensions and engineering inspectors](../../docs/docs/roadmap
 - **ORM Inspector (EF Core):** entities, entity-to-table mappings, navigations, tracking behaviour, query composition, migrations; table facts from P4-029 only when connected.
 - **Serialization Inspector (.NET):** System.Text.Json and Newtonsoft attributes, naming policies, required and optional members, contract compatibility; previews that run application code need separate approval.
 - **API contract (.NET):** endpoint discovery for controllers and minimal APIs, request and response types, links to OpenAPI documents (standalone OpenAPI 3.0 validation already delivered by the plan).
+
+## Amendment (2026-12-16): owner decisions on language extensions and inspectors
+
+Source: [Language extensions and engineering inspectors, section 6a](../../docs/docs/roadmap/language-extensions-inspectors.md#6a-owner-decisions-2026-12-16).
+
+- **D-5 (investigation only):** compare extending or reusing csharp-ls, a shared Roslyn host and a dedicated helper process for compiler-backed facts (LINQ, DI, async, operation trees). The P4-002 semantic fact model stays the language-independent consumer interface. Do not load a solution, compilation state or index twice. Measure total resource use, subprocesses included. Any new executable, process boundary or workspace-code execution needs separate owner approval before implementation.
