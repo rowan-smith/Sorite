@@ -69,6 +69,24 @@ These are binding and are implemented before or with the first analyser.
 10. **SQL first, and its language stays in its extension.** SQL parsing, dialects, formatting and semantic rules live in `extensions/languages/sql`; the core knows only the contract. Each parser dependency is reviewed before it is added: maintenance, licence, behaviour on malformed input, binary size and resource use, recorded in the plan.
 11. **Structured services are not migrated now.** Moving JSON, YAML, TOML and Markdown behind this contract is a separate, measured change that keeps schema validation, previews and current behaviour.
 
+## Amendment: formatting outcome (2026-12-16, contract 3.13)
+
+Approved by the owner after the SQL analyser checkpoint, before the ADR 0096 work. The language provider contract goes from 3.12 to 3.13 because `format` changes signature; only compiled-in bundled analysers implement the role, so no outside implementer breaks.
+
+1. **`format` returns a `FormatOutcome`**, not a list of edits:
+   - `Complete { edits }`: everything asked for was formatted;
+   - `Partial { edits, skipped }`: some regions were formatted (or were already formatted) and the others left as written; `edits` may be empty;
+   - `Unchanged`: already formatted;
+   - `Refused { reason, skipped }`: nothing was formatted.
+
+   Cancellation, timeouts and failures stay `AnalysisError`s; the host reports them as outcomes of the call (cancelled, timed out, failed).
+2. **Skipped regions are generic and bounded.** A `SkippedRegion` is a byte range and a reason in plain words. `Skipped` lists at most `AnalysisLimits::max_skipped` (100) of them and counts all. No language-specific field enters the shared types; SQL's "statement" is only its reason text.
+3. **The host checks every outcome.** Edits as before (no overlap, nothing outside the text, at most `max_edits`). Skipped regions with invalid ranges are dropped from the list, the list is sorted and cut, reasons are clipped. An edit that touches a skipped region refuses the whole outcome, so skipped text stays byte for byte.
+4. **Stale outcomes are dropped silently.** An outcome is used only if the document revision, the settings and the activation generation are all unchanged since the call started. A stale outcome, and any notice it would have produced, is dropped. A running call whose text or settings move on is cancelled, since its answer would be dropped anyway; the user can also cancel it (`Ide::cancel_analysis_format`).
+5. **One transaction, one notification.** Accepted edits are applied as one undoable transaction ("Format Document"). The outcome is reported through the shared notification service, source `analysis`, one entry per document: a new outcome replaces the previous entry, a complete format removes it, and skipped regions are counted in the entry rather than notified one by one. The entry opens the first skipped region.
+6. **Discoverable outcome.** `Ide::analysis_format_report` keeps the last used outcome per document: kind, edits applied, skipped regions as char ranges of the text after the edits, the total, the reason and the revision the ranges hold for. Frontends list skipped regions from it, and later consumers such as AI tools read the same structure (no frontend or AI wiring is part of this amendment).
+7. **Regression tests** in `crates/ide-core/tests/analysis.rs` cover complete, partial (byte-for-byte skipped text, one undo step, one notification), unchanged, refused, cancelled, timed out and stale outcomes (an analyser that ignores cancellation, and one that honours it); the contract checks are unit-tested in `ide-language-api`, and SQL's per-statement outcomes in `extensions/languages/sql`.
+
 ## Alternatives considered
 
 - **Put SQL into the core's structured service.** Fastest, but language-specific intelligence would live in the core, against ADR 0071, and SQL could not be disabled.

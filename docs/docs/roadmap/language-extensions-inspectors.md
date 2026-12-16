@@ -226,6 +226,18 @@ The owner accepted the lexer and checked-sqlformat approach as the default SQL i
 - **Formatting.** The conservative refusals and the statement size and depth limits are accepted. Verification also covers whitespace-sensitive syntax, executable comments, client commands and a cut-short lex (see the evidence below). A result that cannot be verified is never applied, and the existing regression cases stay.
 - **Harness.** The comparison harness is in the repository with reproduction steps, and its parser dependencies stay outside the product's dependency graph. The measurements are advisory.
 
+### SQL analyser checkpoint and formatting outcome (2026-12-16)
+
+The owner accepted the SQL analyser checkpoint, subject to the unsafe-policy correction (8688e1d3, lint table for the harness crate) passing in CI: the push runs 49777671676 (b3f6c9b5) and 49778454380 passed with the unsafe check green. The documented limitations and the existing Phase 4 deferrals are accepted, and their placement is unchanged: lexical highlighting and full parser evaluation in P4-035, parser footprint in P4H-012, schema-aware intelligence in gated P4-029, SQL deactivation coverage in EM-008/011, embedded languages in P4-023. The lexer stays the default; no mandatory full parser or large statically linked grammar.
+
+Before ADR 0096, the owner approved a small provider-neutral amendment to formatting, recorded in [ADR 0095](../adr/0095-in-process-language-analysers.md#amendment-formatting-outcome-2026-12-16-contract-313) (contract 3.13):
+
+- `format` returns `FormatOutcome` (complete, partial with bounded skipped regions, unchanged, refused); the host adds cancelled, timed out and failed.
+- The host checks skipped regions (bounded, valid, never touched by an edit), drops stale outcomes and their notices on the full stamp, cancels a running call whose text or settings moved on, applies edits as one undo step, and reports through one shared notification per document; `Ide::analysis_format_report` keeps the outcome for frontends and later AI consumers.
+- SQL reports each unverifiable statement as a skipped region with its reason; whole-file refusals (lexical error, `DELIMITER`, cut-short lex) stay refusals.
+- Tests: `ide-language-api` unit test for checks and normalisation; `ide-core` `tests/analysis.rs` (complete, partial, unchanged, refused, cancelled, timed out, stale with and without cooperative cancellation); `ide-lang-sql` outcome tests.
+- Not covered by a dedicated test: a stale outcome caused by a settings change alone (the same stamp comparison as the revision case; the test analyser has no settings).
+
 ### SQL analyser evidence
 
 The owner chose option 3 on 2026-12-16: a lightweight dialect-aware lexer plus sqlformat as the first slice, with the lexer limited to lexical diagnostics, statement boundaries, outline, folding and keyword completion, and a comparison with sqlparser 0.64 before the checkpoint. The figures come from the harness in `tools/perf/sql-analysis/` (run `./run.sh`), in a 4-core cloud container, from release builds with `strip = true`. They are one machine's figures, not benchmarks. The harness is its own Cargo workspace, excluded from the product's, so its parser dependencies never reach a product build. A re-run after the verification changes gave the same picture. sqlparser on the 500,000-statement input varied most between runs (median 6.0 s and 7.3 s), and its idle RSS read 2,696 and 3,008 KiB.

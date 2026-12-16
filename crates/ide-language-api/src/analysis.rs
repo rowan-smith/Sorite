@@ -1,5 +1,6 @@
 //! In-process analysers (ADR 0095): the [`crate::provider::ProviderRole::Analysis`]
-//! role, contract `sorite.language.analysis` (provider contract 3.12).
+//! role, contract `sorite.language.analysis` (provider contract 3.12;
+//! 3.13 made formatting return a [`FormatOutcome`]).
 //!
 //! An analyser answers diagnostics, outline and folding (and optionally
 //! completion and formatting) for a language that has no language server,
@@ -47,6 +48,9 @@ pub struct AnalysisLimits {
     pub max_state_bytes: usize,
     /// Longest message, name or detail text, in bytes.
     pub max_text_bytes: usize,
+    /// Most skipped regions listed in one [`FormatOutcome`]; the total is
+    /// still counted.
+    pub max_skipped: usize,
 }
 
 impl AnalysisLimits {
@@ -59,6 +63,7 @@ impl AnalysisLimits {
         max_edits: 10_000,
         max_state_bytes: 256 * 1024,
         max_text_bytes: 1024,
+        max_skipped: 100,
     };
 }
 
@@ -206,6 +211,138 @@ pub struct TextEdit {
     pub text: String,
 }
 
+/// A part of the text the formatter left exactly as written, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkippedRegion {
+    pub range: Range<usize>,
+    pub reason: String,
+}
+
+/// The regions a formatter left as written: some listed, all counted.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Skipped {
+    /// At most [`AnalysisLimits::max_skipped`], in text order.
+    pub regions: Vec<SkippedRegion>,
+    /// How many there were, listed or not.
+    pub total: usize,
+}
+
+impl Skipped {
+    /// Add one, listing it while there is room.
+    pub fn push(&mut self, region: SkippedRegion, limits: &AnalysisLimits) {
+        self.total += 1;
+        if self.regions.len() < limits.max_skipped {
+            self.regions.push(region);
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.total == 0
+    }
+}
+
+/// What a formatting call produced. Cancellation, timeouts and failures
+/// are [`AnalysisError`]s, not outcomes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FormatOutcome {
+    /// Everything asked for was formatted. `edits` is not empty.
+    Complete { edits: Vec<TextEdit> },
+    /// Some regions were formatted (or were already formatted) and the
+    /// others left as written. `skipped` is not empty, `edits` may be,
+    /// and no edit touches a skipped region.
+    Partial {
+        edits: Vec<TextEdit>,
+        skipped: Skipped,
+    },
+    /// The text is already formatted.
+    Unchanged,
+    /// Nothing was formatted. `skipped` lists the regions that could not
+    /// be, when the refusal is per region.
+    Refused { reason: String, skipped: Skipped },
+}
+
+impl FormatOutcome {
+    /// The outcome for `edits` and `skipped`. `checked`: some region was
+    /// formatted or found already formatted; when none was and some were
+    /// skipped, the outcome is a refusal with `refusal` as the reason.
+    pub fn from_parts(
+        edits: Vec<TextEdit>,
+        skipped: Skipped,
+        checked: bool,
+        refusal: impl FnOnce() -> String,
+    ) -> Self {
+        match (edits.is_empty(), skipped.is_empty()) {
+            (true, true) => FormatOutcome::Unchanged,
+            (false, true) => FormatOutcome::Complete { edits },
+            (true, false) if !checked => FormatOutcome::Refused {
+                reason: refusal(),
+                skipped,
+            },
+            (_, false) => FormatOutcome::Partial { edits, skipped },
+        }
+    }
+
+    /// Check and bound an outcome from an analyser:
+    ///
+    /// - edits as [`check_edits`] (a bad edit refuses the outcome);
+    /// - skipped regions with invalid ranges dropped from the list, the
+    ///   list cut to the limit, reasons clipped;
+    /// - a skipped region that an edit touches refuses the outcome, since
+    ///   skipped text must stay byte for byte;
+    /// - `Complete` with no edits becomes `Unchanged`, and `Partial` with
+    ///   no skipped region `Complete` or `Unchanged`.
+    pub fn check(self, text: &str, limits: &AnalysisLimits) -> Result<FormatOutcome, String> {
+        let bound = |mut skipped: Skipped| {
+            skipped.regions.retain(|r| valid_range(text, &r.range));
+            skipped
+                .regions
+                .sort_by_key(|r| (r.range.start, r.range.end));
+            skipped.regions.truncate(limits.max_skipped);
+            for r in &mut skipped.regions {
+                clip(&mut r.reason, limits.max_text_bytes);
+            }
+            skipped.total = skipped.total.max(skipped.regions.len());
+            skipped
+        };
+        let checked =
+            |mut edits: Vec<TextEdit>, skipped: &Skipped| -> Result<Vec<TextEdit>, String> {
+                check_edits(&mut edits, text, limits)?;
+                let touches = |r: &Range<usize>| {
+                    edits.iter().any(|e| {
+                        e.range.start < r.end.max(r.start + 1)
+                            && r.start < e.range.end.max(e.range.start + 1)
+                    })
+                };
+                if skipped.regions.iter().any(|r| touches(&r.range)) {
+                    return Err("an edit touches a region the formatter said it skipped".into());
+                }
+                Ok(edits)
+            };
+        Ok(match self {
+            FormatOutcome::Unchanged => FormatOutcome::Unchanged,
+            FormatOutcome::Complete { edits } => {
+                let edits = checked(edits, &Skipped::default())?;
+                FormatOutcome::from_parts(edits, Skipped::default(), true, String::new)
+            }
+            FormatOutcome::Partial { edits, skipped } => {
+                let skipped = bound(skipped);
+                let edits = checked(edits, &skipped)?;
+                FormatOutcome::from_parts(edits, skipped, true, String::new)
+            }
+            FormatOutcome::Refused {
+                mut reason,
+                skipped,
+            } => {
+                clip(&mut reason, limits.max_text_bytes);
+                FormatOutcome::Refused {
+                    reason,
+                    skipped: bound(skipped),
+                }
+            }
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FormatOptions {
     pub tab_size: u32,
@@ -242,13 +379,14 @@ pub trait Analyser: Send + Sync + fmt::Debug {
         Err(AnalysisError::Unsupported)
     }
 
-    /// Edits that format `range` (the whole text when `None`).
+    /// Format `range` (the whole text when `None`): the edits, and what
+    /// was left as written and why.
     fn format(
         &self,
         _request: &AnalysisRequest<'_>,
         _range: Option<Range<usize>>,
         _options: FormatOptions,
-    ) -> Result<Vec<TextEdit>, AnalysisError> {
+    ) -> Result<FormatOutcome, AnalysisError> {
         Err(AnalysisError::Unsupported)
     }
 }
@@ -386,6 +524,76 @@ mod tests {
         assert!(result.diagnostics[0].message.len() <= limits.max_text_bytes + 3);
         assert!(result.state.is_none());
         assert!(result.truncated);
+    }
+
+    #[test]
+    fn format_outcomes_are_checked_and_normalised() {
+        let limits = AnalysisLimits {
+            max_skipped: 1,
+            ..AnalysisLimits::DEFAULT
+        };
+        let text = "aaa bbb ccc";
+        let edit = |r: Range<usize>| TextEdit {
+            range: r,
+            text: "x".into(),
+        };
+        let region = |r: Range<usize>| SkippedRegion {
+            range: r,
+            reason: "why".into(),
+        };
+        // Complete with no edits is Unchanged.
+        assert_eq!(
+            FormatOutcome::Complete { edits: vec![] }.check(text, &limits),
+            Ok(FormatOutcome::Unchanged)
+        );
+        // Partial: the list is bounded, the total kept.
+        let mut skipped = Skipped::default();
+        skipped.push(region(4..7), &AnalysisLimits::DEFAULT);
+        skipped.push(region(8..11), &AnalysisLimits::DEFAULT);
+        let partial = FormatOutcome::Partial {
+            edits: vec![edit(0..3)],
+            skipped,
+        }
+        .check(text, &limits)
+        .unwrap();
+        let FormatOutcome::Partial { skipped, .. } = partial else {
+            panic!("{partial:?}");
+        };
+        assert_eq!((skipped.regions.len(), skipped.total), (1, 2));
+        // An edit inside a skipped region refuses the outcome.
+        let mut skipped = Skipped::default();
+        skipped.push(region(4..7), &limits);
+        assert!(
+            FormatOutcome::Partial {
+                edits: vec![edit(5..6)],
+                skipped,
+            }
+            .check(text, &limits)
+            .is_err()
+        );
+        // Partial without edits stays partial (the rest was already
+        // formatted); without skipped regions it is not partial.
+        let mut skipped = Skipped::default();
+        skipped.push(region(4..7), &limits);
+        assert!(matches!(
+            FormatOutcome::Partial { edits: vec![], skipped }.check(text, &limits),
+            Ok(FormatOutcome::Partial { skipped, .. }) if skipped.total == 1
+        ));
+        assert_eq!(
+            FormatOutcome::Partial {
+                edits: vec![],
+                skipped: Skipped::default()
+            }
+            .check(text, &limits),
+            Ok(FormatOutcome::Unchanged)
+        );
+        // Nothing checked and everything skipped is a refusal.
+        let mut skipped = Skipped::default();
+        skipped.push(region(4..7), &limits);
+        assert!(matches!(
+            FormatOutcome::from_parts(vec![], skipped, false, || "no".into()),
+            FormatOutcome::Refused { reason, .. } if reason == "no"
+        ));
     }
 
     #[test]

@@ -14,13 +14,16 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use ide_core::analysis::{FormatReport, FormatReportKind};
 use ide_core::config::ConfigPaths;
 use ide_core::documents::DocumentId;
 use ide_core::languages::analysis::{
     Analyser, AnalyserInfo, AnalysisDiagnostic, AnalysisError, AnalysisRequest, AnalysisResult,
-    CompletionItem, DiagnosticSeverity, FoldKind, FoldRange, FormatOptions, OutlineItem, TextEdit,
+    CompletionItem, DiagnosticSeverity, FoldKind, FoldRange, FormatOptions, FormatOutcome,
+    OutlineItem, Skipped, SkippedRegion, TextEdit,
 };
 use ide_core::languages::provider::{LanguageProvider, ProviderId, ProviderRole};
+use ide_core::notifications::{Notification, NotificationSource, NotificationTarget};
 use ide_core::{Ide, IdeOptions};
 use ide_text::EditCommand;
 
@@ -32,8 +35,12 @@ static CALLS: AtomicUsize = AtomicUsize::new(0);
 
 /// `!` lines are errors, `# ` lines are outline entries, `{` ... `}` fold.
 /// `STALL` ignores its budget until released, `PANIC` panics, `HUGE`
-/// returns more state than declared, `OVERLAP` formats with overlapping
-/// edits.
+/// returns more state than declared.
+///
+/// Formatting upper-cases each line, except: lines starting `KEEP` are
+/// skipped (a partial outcome), `REFUSE` refuses, `OVERLAP` answers with
+/// overlapping edits, `slowfmt` waits until cancelled or past its
+/// deadline, and `slowignore` ignores its budget for 300 ms.
 #[derive(Debug)]
 struct Lines;
 
@@ -130,23 +137,63 @@ impl Analyser for Lines {
         request: &AnalysisRequest<'_>,
         _range: Option<Range<usize>>,
         _options: FormatOptions,
-    ) -> Result<Vec<TextEdit>, AnalysisError> {
-        if request.text.contains("OVERLAP") {
-            return Ok(vec![
-                TextEdit {
-                    range: 0..3,
-                    text: "x".into(),
-                },
-                TextEdit {
-                    range: 1..2,
-                    text: "y".into(),
-                },
-            ]);
+    ) -> Result<FormatOutcome, AnalysisError> {
+        let text = request.text;
+        if text.contains("OVERLAP") {
+            return Ok(FormatOutcome::Complete {
+                edits: vec![
+                    TextEdit {
+                        range: 0..3,
+                        text: "x".into(),
+                    },
+                    TextEdit {
+                        range: 1..2,
+                        text: "y".into(),
+                    },
+                ],
+            });
         }
-        Ok(vec![TextEdit {
-            range: 0..request.text.len(),
-            text: request.text.to_uppercase(),
-        }])
+        if text.contains("REFUSE") {
+            return Ok(FormatOutcome::Refused {
+                reason: "asked to refuse".into(),
+                skipped: Skipped::default(),
+            });
+        }
+        if text.contains("slowfmt") {
+            loop {
+                request.budget.check()?;
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+        if text.contains("slowignore") {
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        let mut edits = Vec::new();
+        let mut skipped = Skipped::default();
+        let mut offset = 0;
+        for line in text.split_inclusive('\n') {
+            let body = line.trim_end_matches('\n');
+            let range = offset..offset + body.len();
+            if body.starts_with("KEEP") {
+                skipped.push(
+                    SkippedRegion {
+                        range,
+                        reason: format!("kept: {}", body.len()),
+                    },
+                    request.limits,
+                );
+            } else if body.to_uppercase() != body {
+                edits.push(TextEdit {
+                    range,
+                    text: body.to_uppercase(),
+                });
+            }
+            offset += line.len();
+        }
+        let checked = text.lines().any(|l| !l.starts_with("KEEP"));
+        Ok(FormatOutcome::from_parts(edits, skipped, checked, || {
+            "every line was kept".into()
+        }))
     }
 }
 
@@ -415,12 +462,189 @@ fn completion_and_formatting_answer_for_the_text_they_were_asked_at() {
     f.ide.format_document(id).unwrap();
     settle(&mut f.ide);
     assert_eq!(f.ide.document(id).unwrap().text.text(), before);
+    let report = f.ide.analysis_format_report(id).unwrap();
+    assert_eq!(report.kind, FormatReportKind::Failed);
     assert!(
-        f.ide
+        report
+            .reason
+            .as_deref()
+            .is_some_and(|r| r.contains("edits were refused")),
+        "{report:?}"
+    );
+}
+
+/// The analysis notifications for formatting (one per document).
+fn format_notices(ide: &Ide) -> Vec<Notification> {
+    ide.notifications_since(0)
+        .changed
+        .into_iter()
+        .filter(|n| n.source == NotificationSource::Subsystem("analysis"))
+        .collect()
+}
+
+fn format(f: &mut Fixture, id: DocumentId) -> FormatReport {
+    f.ide.format_document(id).unwrap();
+    settle(&mut f.ide);
+    f.ide.analysis_format_report(id).cloned().expect("a report")
+}
+
+/// Wait until `id`'s formatting call is running (it can be cancelled).
+fn running_format(f: &mut Fixture, id: DocumentId) {
+    let start = Instant::now();
+    loop {
+        f.ide.poll(Instant::now());
+        if f.ide.analysis_format_running(id) {
+            return;
+        }
+        assert!(start.elapsed() < Duration::from_secs(10), "never ran");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[test]
+fn formatting_outcomes_complete_partial_unchanged_and_refused() {
+    let mut f = fixture("");
+    // Partial: the kept line stays byte for byte, the rest is formatted
+    // as one undo step, and one notification points at the kept line.
+    let original = "aa\nKEEP ß  \t x\ncc\n";
+    let id = open(&mut f, "a.lin", original);
+    settle(&mut f.ide);
+    let report = format(&mut f, id);
+    assert_eq!(report.kind, FormatReportKind::Partial, "{report:?}");
+    let text = f.ide.document(id).unwrap().text.text();
+    assert_eq!(text, "AA\nKEEP ß  \t x\nCC\n");
+    assert_eq!((report.edits, report.skipped_total), (2, 1));
+    let kept: String = text
+        .chars()
+        .skip(report.skipped[0].range.start)
+        .take(report.skipped[0].range.len())
+        .collect();
+    assert_eq!(kept, "KEEP ß  \t x", "skipped ranges are of the new text");
+    assert_eq!(report.revision, f.ide.document(id).unwrap().revision().0);
+    let notices = format_notices(&f.ide);
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert_eq!(notices[0].title, "Partly formatted");
+    assert!(notices[0].text.contains("1 region"), "{}", notices[0].text);
+    assert!(matches!(
+        &notices[0].target,
+        Some(NotificationTarget::File {
+            line: 2,
+            column: 1,
+            ..
+        })
+    ));
+    f.ide.undo(id);
+    assert_eq!(
+        f.ide.document(id).unwrap().text.text(),
+        original,
+        "one undo step"
+    );
+
+    // Again: still one notification for the document, not one per call
+    // or per region.
+    let _ = format(&mut f, id);
+    let _ = format(&mut f, id);
+    assert_eq!(format_notices(&f.ide).len(), 1);
+
+    // Formatted already apart from the kept line: partial, no edits.
+    let report = format(&mut f, id);
+    assert_eq!((report.kind, report.edits), (FormatReportKind::Partial, 0));
+
+    // Complete: applied, and the document's notification goes.
+    let mut all = f.ide.document(id).unwrap().selection;
+    all.anchor = 0;
+    all.head = f.ide.document(id).unwrap().text.len_chars();
+    f.ide.set_selection(id, all);
+    f.ide.edit(id, EditCommand::Insert("one\ntwo\n".into()));
+    let report = format(&mut f, id);
+    assert_eq!(report.kind, FormatReportKind::Complete, "{report:?}");
+    assert_eq!(f.ide.document(id).unwrap().text.text(), "ONE\nTWO\n");
+    assert!(format_notices(&f.ide).is_empty());
+
+    // Unchanged: nothing applied, "Already formatted".
+    let report = format(&mut f, id);
+    assert_eq!(report.kind, FormatReportKind::Unchanged, "{report:?}");
+    let notices = format_notices(&f.ide);
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].title, "Already formatted");
+
+    // Refused: nothing applied, with the reason.
+    let id = open(&mut f, "b.lin", "REFUSE\nx\n");
+    settle(&mut f.ide);
+    let report = format(&mut f, id);
+    assert_eq!(report.kind, FormatReportKind::Refused);
+    assert_eq!(report.reason.as_deref(), Some("asked to refuse"));
+    assert_eq!(f.ide.document(id).unwrap().text.text(), "REFUSE\nx\n");
+    // Every line kept: refused, with the regions listed.
+    let id = open(&mut f, "c.lin", "KEEP a\nKEEP b\n");
+    settle(&mut f.ide);
+    let report = format(&mut f, id);
+    assert_eq!(report.kind, FormatReportKind::Refused);
+    assert_eq!((report.skipped.len(), report.skipped_total), (2, 2));
+    let titles: Vec<String> = format_notices(&f.ide)
+        .into_iter()
+        .map(|n| n.title)
+        .collect();
+    assert_eq!(
+        titles,
+        ["Already formatted", "Not formatted", "Not formatted"],
+        "one per document"
+    );
+}
+
+#[test]
+fn a_cancelled_or_timed_out_format_changes_nothing() {
+    let mut f = fixture("");
+    let id = open(&mut f, "a.lin", "slowfmt\n");
+    settle(&mut f.ide);
+    f.ide.format_document(id).unwrap();
+    running_format(&mut f, id);
+    assert!(f.ide.cancel_analysis_format(id));
+    settle(&mut f.ide);
+    assert_eq!(f.ide.document(id).unwrap().text.text(), "slowfmt\n");
+    let report = f.ide.analysis_format_report(id).unwrap();
+    assert_eq!(report.kind, FormatReportKind::Cancelled);
+    assert_eq!(format_notices(&f.ide)[0].title, "Formatting cancelled");
+
+    f.ide.set_analysis_deadline(Duration::from_millis(50));
+    let report = format(&mut f, id);
+    assert_eq!(report.kind, FormatReportKind::TimedOut, "{report:?}");
+    assert_eq!(f.ide.document(id).unwrap().text.text(), "slowfmt\n");
+    assert_eq!(format_notices(&f.ide)[0].title, "Formatting took too long");
+}
+
+#[test]
+fn a_stale_format_is_dropped_with_no_notice() {
+    let mut f = fixture("");
+    // The analyser ignores cancellation: its answer comes, for a text
+    // that has moved on, and is dropped.
+    let id = open(&mut f, "a.lin", "slowignore\n");
+    settle(&mut f.ide);
+    f.ide.format_document(id).unwrap();
+    running_format(&mut f, id);
+    f.ide.edit(id, EditCommand::Insert("x".into()));
+    settle(&mut f.ide);
+    assert_eq!(f.ide.document(id).unwrap().text.text(), "xslowignore\n");
+    assert!(f.ide.analysis_format_report(id).is_none());
+    assert!(format_notices(&f.ide).is_empty());
+    assert!(
+        !f.ide
             .take_notices()
             .iter()
-            .any(|n| format!("{n:?}").contains("edits were refused")),
+            .any(|n| format!("{n:?}").to_lowercase().contains("format")),
     );
+
+    // A cooperative analyser is cancelled when the text moves on, and
+    // that cancellation is not reported either.
+    let id = open(&mut f, "b.lin", "slowfmt\n");
+    settle(&mut f.ide);
+    f.ide.format_document(id).unwrap();
+    running_format(&mut f, id);
+    f.ide.edit(id, EditCommand::Insert("y".into()));
+    settle(&mut f.ide);
+    assert_eq!(f.ide.document(id).unwrap().text.text(), "yslowfmt\n");
+    assert!(f.ide.analysis_format_report(id).is_none());
+    assert!(format_notices(&f.ide).is_empty());
 }
 
 #[test]

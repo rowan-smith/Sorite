@@ -15,7 +15,8 @@ use std::sync::Arc;
 
 use ide_language_api::analysis::{
     Analyser, AnalyserInfo, AnalysisDiagnostic, AnalysisError, AnalysisRequest, AnalysisResult,
-    CompletionItem, DiagnosticSeverity, FoldKind, FoldRange, FormatOptions, OutlineItem, TextEdit,
+    CompletionItem, DiagnosticSeverity, FoldKind, FoldRange, FormatOptions, FormatOutcome,
+    OutlineItem,
 };
 use ide_language_api::provider::LanguageProvider;
 use ide_language_api::provider::{ProviderId, ProviderRole};
@@ -210,7 +211,7 @@ impl Analyser for SqlAnalyser {
         request: &AnalysisRequest<'_>,
         range: Option<Range<usize>>,
         options: FormatOptions,
-    ) -> Result<Vec<TextEdit>, AnalysisError> {
+    ) -> Result<FormatOutcome, AnalysisError> {
         format::format(request, range, options)
     }
 }
