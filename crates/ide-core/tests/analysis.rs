@@ -818,6 +818,36 @@ fn an_embedded_region_is_formatted_through_its_literal() {
     assert_eq!(ide.document(id).unwrap().text.text(), source);
     // Nowhere near a region.
     assert!(ide.format_embedded_region(id, 0).is_err());
+
+    // The registered command formats the region at the caret.
+    let descriptor = ide
+        .commands()
+        .get(ide_core::commands::ids::FORMAT_EMBEDDED)
+        .expect("registered");
+    assert_eq!(descriptor.title, "Format Embedded Code");
+    assert!(
+        descriptor
+            .meta
+            .menus
+            .contains(&ide_core::commands::MenuLocation::EditorContext)
+    );
+    let at = source.find("select a").unwrap() + 3;
+    ide.set_selection(id, ide_text::Selection::caret(at));
+    ide.execute_command(ide_core::commands::ids::FORMAT_EMBEDDED, Some(id))
+        .unwrap();
+    settle_all(&mut ide);
+    assert_eq!(
+        ide.embedded_format_report(id).unwrap().kind,
+        FormatReportKind::Complete
+    );
+    assert_ne!(ide.document(id).unwrap().text.text(), source);
+    // With the caret outside every region the command says so.
+    ide.undo(id);
+    ide.set_selection(id, ide_text::Selection::caret(0));
+    assert!(
+        ide.execute_command(ide_core::commands::ids::FORMAT_EMBEDDED, Some(id))
+            .is_err()
+    );
 }
 
 /// A regex in a Rust string is checked by the Rust engine's own parser

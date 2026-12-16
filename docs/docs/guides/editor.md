@@ -83,6 +83,8 @@ languages = ["rust", "typescript"]   # leave out for every language
 
 **Format Document** and **Format Selection** ask the language server to format. With `format_on_save = true` under `[editor]` (or under a language's own section, such as `[language.rust]`), **Ctrl+S** formats first and then saves. The file is saved even if the server does not answer.
 
+**Format Embedded Code** formats the embedded code at the caret, such as SQL in a string under a `// language=sql` comment, with that language's own formatter. The result is written back through the string's escaping, checked, and applied as one undo step. A notification says how it went, including any part that was left unchanged.
+
 ## Gutter
 
 From left to right, the gutter shows:
@@ -112,7 +114,7 @@ The breadcrumbs under the tabs end with the symbols around the caret, such as *i
 
 ### Context menu
 
-Right-click in the editor, or press **Shift+F10** or the menu key, for the language commands (Go to Definition, Find References, Go to Implementations, the call and type hierarchies, Rename Symbol, the refactorings, Quick Fix, Organize Imports and the other source actions, Format Document and Format Selection), the AI commands, and Cut, Copy, Paste, Surround With Template… and Code Lens Actions…. A right-click outside the selection moves the caret there first. The keyboard opens the menu below the caret. Commands that extensions add to the editor's context menu appear here too.
+Right-click in the editor, or press **Shift+F10** or the menu key, for the language commands (Go to Definition, Find References, Go to Implementations, the call and type hierarchies, Rename Symbol, the refactorings, Quick Fix, Organize Imports and the other source actions, Format Document, Format Selection and Format Embedded Code), the AI commands, and Cut, Copy, Paste, Surround With Template… and Code Lens Actions…. A right-click outside the selection moves the caret there first. The keyboard opens the menu below the caret. Commands that extensions add to the editor's context menu appear here too.
 
 ### Links and schemas
 

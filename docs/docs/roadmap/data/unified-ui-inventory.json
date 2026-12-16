@@ -617,6 +617,13 @@
    "package": "NF-014",
    "note": ""
   },
+  "language.formatEmbeddedCode": {
+   "native": "working",
+   "native_entry": "palette, editor context menu",
+   "place": "Editor: context menu and keys",
+   "package": "ADR 0096",
+   "note": "Formats the embedded region at the caret through the core"
+  },
   "language.formatSelection": {
    "native": "working",
    "native_entry": "palette, editor context menu",

@@ -333,6 +333,15 @@ const NATIVE: &[(&str, &str, NativeFn)] = &[
         ide.format_document(need(c)?)
     }),
     (ids::FORMAT_SELECTION, "semantics", format_selection),
+    (ids::FORMAT_EMBEDDED, "semantics", |ide, c| {
+        let id = need(c)?;
+        let caret = ide
+            .document(id)
+            .ok_or("open a document first")?
+            .selection
+            .head;
+        ide.format_embedded_region(id, caret)
+    }),
     (ids::QUICK_FIX, "semantics", |ide, c| {
         ide.request_code_actions(need(c)?)
     }),

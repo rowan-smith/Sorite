@@ -10,7 +10,7 @@ Every command, view, status item, settings section and WebView component, where 
 
 **Native state:** *working* means the native application reaches it from the model or the core; *partial* means it is reached but drawn by the egui application's own older view or only part of it is there; *missing* means the native application has no entry point yet. Every registered command is also reached from the command palette, which becomes Search Everywhere's actions (UI-005).
 
-Totals: 316 working, 0 partial, 0 missing.
+Totals: 317 working, 0 partial, 0 missing.
 
 ## Commands
 
@@ -146,6 +146,7 @@ Totals: 316 working, 0 partial, 0 missing.
 | Find References | `language.findReferences` | palette, application menu, key, editor context menu | palette, main menu, editor menu, key | working | Editor: context menu and keys | NF-014 |
 | Fix All | `language.fixAll` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
 | Format Document | `language.formatDocument` | palette, application menu, key, editor context menu | palette, main menu, editor menu, key | working | Editor: context menu and keys | NF-014 |
+| Format Embedded Code | `language.formatEmbeddedCode` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | ADR 0096 |
 | Format Selection | `language.formatSelection` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
 | Go to Implementations | `language.goToImplementations` | palette, editor context menu | palette, main menu, editor menu | working | Editor: context menu and keys | NF-014 |
 | Go to Definition | `language.gotoDefinition` | palette, application menu, key, editor context menu | palette, main menu, editor menu, key | working | Editor: context menu and keys | NF-014 |

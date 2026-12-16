@@ -877,6 +877,49 @@ fn the_editor_context_menu_runs_language_and_clipboard_commands() {
     assert_eq!(h.state().ide.document(id).unwrap().text.len_chars(), 0);
 }
 
+/// Format Embedded Code (ADR 0096) comes from the core's registry into
+/// the editor's context menu and formats the region at the caret through
+/// the core, as one undo step.
+#[test]
+fn format_embedded_code_runs_from_the_editor_context_menu() {
+    let f = fixture();
+    let source = "fn f() {\n    // language=sql\n    let q = \"select a,b from t where x=1\";\n}\n";
+    fs::write(f.root.join("src/main.rs"), source).unwrap();
+    let mut h = launch(&f);
+    open_from_explorer(&mut h, &f, "src/main.rs");
+    let id = h.state().active().unwrap();
+    wait_until(&mut h, "the embedded SQL region", |app| {
+        app.ide
+            .embedded_status(id)
+            .and_then(|s| s.regions)
+            .is_some_and(|r| !r.regions.is_empty())
+    });
+    h.get_by_label("Editor: main.rs").click();
+    h.step();
+    let at = source.find("select a").unwrap() + 3;
+    h.state_mut()
+        .ide
+        .set_selection(id, ide_core::text::Selection::caret(at));
+    h.step();
+    h.key_press_modifiers(Modifiers::SHIFT, Key::F10);
+    h.step();
+    h.step();
+    h.get_by_label("Format Embedded Code").click();
+    h.step();
+    wait_until(&mut h, "the region formatted", |app| {
+        app.ide.embedded_format_report(id).is_some()
+    });
+    let report = h.state().ide.embedded_format_report(id).cloned().unwrap();
+    assert_eq!(
+        report.kind,
+        ide_core::analysis::FormatReportKind::Complete,
+        "{report:?}"
+    );
+    assert_ne!(h.state().ide.document(id).unwrap().text.text(), source);
+    h.state_mut().ide.undo(id);
+    assert_eq!(h.state().ide.document(id).unwrap().text.text(), source);
+}
+
 #[test]
 fn a_remote_schema_downloads_only_after_the_person_agrees() {
     let f = fixture();
