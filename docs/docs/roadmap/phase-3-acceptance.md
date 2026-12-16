@@ -1,0 +1,207 @@
+---
+title: Phase 3 acceptance trace
+---
+
+# Phase 3 acceptance trace
+
+The requirements-to-evidence trace of Phase 3 package 039. It maps each package's acceptance requirement in the [Phase 3 requirements](./phase-3.md) to its evidence in the [Phase 3 validation ledger](./phase-3-validation.md), and lists everything that is still unverified.
+
+:::warning[Phase 3 is not finally accepted]
+
+This trace was prepared by the queue's own worker. It is not the independent requirements-to-evidence reconciliation that the owner asked for. Several mandatory items are still open ([outstanding verification](#outstanding)). Phase 3 is not accepted until the owner says so after an independent review. Nothing in this page starts Phase 4, switches the production frontend, merges into `main` or publishes a release.
+
+:::
+
+## How to read this page
+
+Each requirement gets one of these statuses:
+
+| Status | Meaning |
+|---|---|
+| Verified | Checked by tests or real tools, with the platform named. CI runner and development-VM results are named as such. |
+| Verified with exception | Verified, except for a recorded exception the owner accepted. The exception is named. |
+| Approved deferral | Moved to a later package with the owner's approval. The decision is linked. |
+| Outstanding | Required and not yet verified. It blocks final acceptance. |
+
+**Platforms.** No result in this page comes from a physical machine. "CI runner" means GitHub-hosted Linux x86_64, macOS arm64 or Windows x64 runners. The development VM is Linux x86_64 with 4 vCPU, kernel 6.18 and no GPU (Xvfb with software rendering). Real language tools run on Linux only, on CI runners and the development VM. The macOS and Windows runners run the fixture suites.
+
+## Outstanding verification {#outstanding}
+
+These items are mandatory and open. Each one was carried from an owner decision.
+
+| Item | Source | State |
+|---|---|---|
+| Successful extended CI on the reconciled checkpoint revision | 038 decision | Run 49787961323 on `2bbe6e47`: every test job passed, including the java leg (no HTTP 429 this time). Dev builds were pending when this was written. See [CI evidence](#ci). |
+| Verify all eight development archives: checksums, build metadata, notices, version and launch smoke | 038 decision | Outstanding until the run's dev builds finish. The CI step `devarchive.py verify-dir` checks each archive before upload. The archives are then downloaded and checked again by hand. |
+| Archive reproducibility kept apart from binary reproducibility | 038 decision | Archive reproducibility is verified locally: two packagings of the same binaries give the same SHA-256. Independent binary reproducibility (building twice from source and comparing) is **not verified**. |
+| Physical-hardware performance | 2.5H, NF-027, 038 | Outstanding. It is part of the [owner-run kit](https://github.com/rowan-smith/Sorite/blob/claude/project-thread-i1tcbp/docs/docs/testing/owner-run-kit.md). Every figure in this page is advisory and comes from a VM. |
+| Real Linux perf on a capable machine | 035 and 036 decisions; 039 amendment | The three perf tests passed on the development VM with `PERF_CAPABLE_REQUIRED=1` (kernel 6.18, perf 6.8.12, software `cpu-clock` event). **The owner decides whether a VM counts as the capable machine.** Hosted runners refuse perf events and report "environment unavailable". |
+| Cross-platform integration and correctness | 038 decision | Fixture suites pass on the three CI runner systems. Real tools on macOS and Windows, and every physical-machine check (IME, screen readers, DPI, multi-monitor, GPU), are outstanding. |
+| Security and resource lifecycle verification | 038 decision | Partly verified. See [Security and resource lifecycle](#security). The open parts are the hostile-panel containment on Windows and macOS (PV-13, deliberately disabled) and the physical Windows console check of the P0 fix. |
+| Independent requirements-to-evidence reconciliation | 038 decision | Outstanding. This trace is input for it, not a substitute. |
+| macOS IPC fuzz timeout (backlog P2-8) | 036 decision; 039 amendment | See [P2-8](#p2-8). |
+
+## Package trace {#trace}
+
+One row per package. The "Carried" column names what the package's own ledger lists as not verified; general platform limits (above) apply to every row and are not repeated.
+
+| Package | Owner decision | Acceptance evidence | Status | Carried |
+|---|---|---|---|---|
+| 001 Handoff review | 005 checkpoint | Audit findings traced to code and tests; P1 fixes with regression tests ([001](./phase-3-validation.md#001--phase-2-and-25-handoff-review)) | Verified | Native validation was still outstanding (now NF-027 kit) |
+| 002 Multi-root workspaces and trust | 005 checkpoint | `multi_root.rs`: overlapping, aliased and unrelated roots, nested deny, removal in flight, damaged saved workspace ([002](./phase-3-validation.md#002--multi-root-workspace-ownership-and-trust)); 039 mixed workspace | Verified | Case-insensitive file systems checked on Linux only |
+| 003 Watching, exclusions, search | 005 checkpoint | Nested ignore, negation, overflow, rename and delete, root removal; ignore decisions compared with real Git in 006 ([003](./phase-3-validation.md#003--shared-filesystem-monitoring-exclusions-and-incremental-search)) | Verified | — |
+| 004 Local history and transactions | 005 checkpoint | `history.rs`, `transactions.rs`: restore without a repository, secret exclusion, conflicting disk edit, reviewed multi-file change and undo ([004](./phase-3-validation.md#004--local-history-and-extended-document-transactions)); 039 mixed workspace | Verified | File operations are reported, not rolled back, across steps (documented limit) |
+| 005 Contracts | 005 checkpoint | `contracts.rs`, contract generation and version skew ([005](./phase-3-validation.md#005--versioned-capability-schema-and-command-contracts)) | Verified | — |
+| 006 VCS foundation and Git status | 010 checkpoint | Real Git fixtures (nested, bare, submodule, worktree), `git check-ignore` comparison, malicious-config sentinel, synthetic provider ([006](./phase-3-validation.md#006--version-control-foundation-git-discovery-status-and-ignore-integration)) | Verified | — |
+| 007 Diffs and staging | 010 checkpoint | Partial hunk and line staging with exact index checks; synthetic provider diffs ([007](./phase-3-validation.md#007--shared-diffs-and-change-decorations-git-staging)) | Verified | Paths with `filter` attributes refused for partial staging |
+| 008 VCS operations | 010 checkpoint | Bare remote, branch, stash, rebase, cherry-pick, bisect, refusals and dirty-buffer protection; synthetic operation ([008](./phase-3-validation.md#008--vcs-operation-framework-git-repository-and-branch-operations)); 039 nested-repository commit | Verified | No credential prompts (helpers and agents only) |
+| 009 History and annotations | 010 checkpoint | Merge DAG, paging, renames, detached HEAD, blame against Git ([009](./phase-3-validation.md#009--shared-history-and-annotations-git-commit-graph)) | Verified | Accessibility keyboard checks on physical machines (kit) |
+| 010 Merge, submodules, worktrees | 010 checkpoint ([review](./phase-3-validation.md#checkpoint-review-after-010)) | Nested submodules, recursive update refused until approved, worktree conflicts, shared merge editor ([010](./phase-3-validation.md#010--shared-three-way-merge-git-submodules-and-worktrees)) | Verified | — |
+| 011 Shell, commands, groups, docking | 013E checkpoint | WebView interaction tests; native shell in NF-011 ([011](./phase-3-validation.md#011--desktop-shell-shared-commands-editor-groups-and-docking)) | Verified | WebView frozen; native shell is the target |
+| 012 Advanced semantics | 013E checkpoint | Fake-server capability tests; real servers in the language suites ([012](./phase-3-validation.md#012--advanced-semantic-intelligence-refactoring-and-inspections)) | Verified with exception | Outline, tokens, hints, lenses checked with the fake server only ([matrix](./language-compatibility.md)) |
+| 013 Supporting files | 013E checkpoint | [Supporting formats](#supporting-formats) below | Verified | YAML and TOML are not reformatted |
+| 013A Toolchain model | 013E checkpoint | Discovery with `PATH` reduced to system folders ([013A](./phase-3-validation.md#013a--shared-toolchain-model-discovery-and-launch-environment)) | Verified with exception | macOS and Windows probes by synthetic trees; desktop-launch check on physical machines outstanding |
+| 013B Requirements and versions | 013E checkpoint | Resolution tests on three CI systems ([013B](./phase-3-validation.md#013b--project-requirement-detection-and-version-resolution)) | Verified | Documented unresolved cases (Node `lts`, computed frameworks) |
+| 013C Managed installs | 013E checkpoint | Verified acquisition, interrupted installs never healthy, real installs in CI ([013C](./phase-3-validation.md#013c--sorite-managed-tool-installations-with-verified-acquisition)) | Verified with exception | No vendor signature checks; no physical install, repair or remove |
+| 013D Development-environment settings | 013E checkpoint | .NET 8 project with a newer server runtime; providers migrated to the shared service ([013D](./phase-3-validation.md#013d--development-environment-settings-and-migration-of-existing-providers)) | Verified | Desktop-launch run on physical machines |
+| 013E Matrices | Approved 2026-12-10 | Matrices generated and checked (`language_matrix.py --check`); reviewed cell by cell again in 039 ([matrix review](#matrix)) | Verified | — |
+| 014 Java | 018 checkpoint | Real Maven and Gradle, JDT LS, structured results ([014](./phase-3-validation.md#014--java-bundled-vertical-slice)); 039 mixed workspace | Verified with exception | Java debugging refused with java-debug 0.53.1 (all interfaces); Spring Boot not run |
+| 015 JavaScript and TypeScript | 018 checkpoint | Real pnpm workspace, TypeScript server, Vitest and Jest ([015](./phase-3-validation.md#015--javascript-and-typescript-bundled-vertical-slice)) | Verified | Yarn PnP, Bun and Deno not recognised |
+| 016 C and C++ | 018 checkpoint | Real CMake, compile database, clangd, CTest, Meson and Make ([016](./phase-3-validation.md#016--c-and-c-bundled-vertical-slice)); 039 mixed workspace | Verified with exception | MSVC and Xcode unit-tested only |
+| 017 Rust, .NET, Python | 018 checkpoint | Real Cargo, .NET solutions and test runners, Python environments ([017](./phase-3-validation.md#017--rust-net-and-python-integration-improvements)); 039 mixed workspace | Verified | TUnit and xunit.v3 unit-tested only |
+| 018 Run and debug profiles | Approved 2026-12-11 (ADR 0062) | Persisted profiles, private overrides, compounds, secret redaction ([018](./phase-3-validation.md#018--persistent-rundebug-profiles-and-global-execution-toolbar)) | Verified | Secrets now in the OS credential store (036) |
+| 019 Debugger | Approved 2026-12-11 (ADR 0066) | Fake DAP isolation and real sessions in six ecosystems ([019](./phase-3-validation.md#019--advanced-shared-debugger)) | Verified with exception | Hot reload: approved deferral to P4-026; Java and Node attach, browser debugging: P4-026 |
+| 020 Predictive debugging | 025 checkpoint | Predictions compared with stepped execution ([020](./phase-3-validation.md#020--predictive-debugging-across-six-ecosystems)) | Verified with exception | Java compared with a real JVM, not stepped (java-debug refusal) |
+| 021 Artifact inspection | 025 checkpoint | Malformed archives, traversal, bombs, cancellation, stale artifacts ([021](./phase-3-validation.md#021--shared-compiled-artifact-inspection-and-virtual-documents)) | Verified | — |
+| 022 .NET IL and decompiler | 025 checkpoint | Real managed fixture, IL, ilspycmd ([022](./phase-3-validation.md#022--net-il-viewer-and-c-decompiler)) | Verified | ilspycmd in CI is known issue P2-9 |
+| 023 Java bytecode and decompiler | 025 checkpoint | Real JAR, Vineflower ([023](./phase-3-validation.md#023--java-bytecode-viewer-and-java-decompiler)) | Verified | No line mappings in decompiled Java |
+| 024 Native assembly and IR | 025 checkpoint | Real Rust, C and C++ artifacts, DWARF mappings ([024](./phase-3-validation.md#024--rust-and-cc-assembly-disassembly-and-ir)) | Verified | MSVC PDB lines not read |
+| 025 Python bytecode and generated JS | Approved 2026-12-12 with one exception | Import sentinel never executed, source maps ([025](./phase-3-validation.md#025--python-bytecode-and-generated-javascript-viewers)) | Verified with exception | macOS WebView runner cancellation (recorded exception) |
+| 026 Test explorer | 030 checkpoint | Real tests per ecosystem: pass, fail, skip, single, rerun, cancel, stale, trust ([026](./phase-3-validation.md#026--shared-test-discovery-and-explorer)); 039 mixed workspace | Verified | Debugging refused for VSTest, Java and CTest (reasons shown) |
+| 027 Coverage and continuous testing | 030 checkpoint | Real coverage in six ecosystems, CI with `COVERAGE_REAL_REQUIRED=1` ([027](./phase-3-validation.md#027--coverage-and-opt-in-continuous-testing)) | Verified | Continuous testing is P2, experimental |
+| 028 Dependencies | 030 checkpoint | Each ecosystem's resolver against its lockfile, no project file changed ([028](./phase-3-validation.md#028--dependency-discovery-manifestlockfile-navigation-and-graphs)) | Verified | Gradle scripts and `conanfile.py` read as text |
+| 029 Packages | Approved 2026-12-15 (ADR 0086) | Changes in a copy, consented restores, audits; CI with `PACKAGES_REAL_REQUIRED=1` ([029](./phase-3-validation.md#029--package-management-version-browsing-and-vulnerability-information)) | Verified | Maven and Gradle audits only where configured |
+| 030 Resource monitor | Approved 2026-12-15 (ADR 0087) | Owned-tree accounting, no unrelated kill, hidden monitor samples nothing ([030](./phase-3-validation.md#030--ide-resource-monitor-and-service-controls)); E-06 integration ([E-06](./phase-3-validation.md#e06-integration)) | Verified | Hardware overhead figures (kit) |
+| 031 Profiling infrastructure | 035 checkpoint (ADR 0088) | Synthetic weights, malformed and huge captures, V8 capture ([031](./phase-3-validation.md#031--shared-profiling-flame-graphs-and-benchmark-infrastructure)) | Verified | — |
+| 032 .NET and JVM profiling | 035 checkpoint | dotnet-trace and JFR real captures ([032](./phase-3-validation.md#032--net-and-jvm-profiling)) | Verified | Memory, GC, threads: approved deferral to P4-025 |
+| 033 Rust, C/C++, Python, JS/TS profiling | 035 checkpoint | py-spy and V8 in CI; perf on the development VM ([033](./phase-3-validation.md#033--rust-cc-python-and-jsts-profiling)) | Verified with exception | perf on a capable machine: see [outstanding](#outstanding) |
+| 034 HTTP client and documentation | 035 checkpoint | Local HTTP fixture, redaction, inert previews ([034](./phase-3-validation.md#034--http-development-client-and-documentation-viewer)) | Verified | — |
+| 035 Welcome and desktop maturity | Approved 2026-12-15 | Recent projects, settings migration, context actions, templates ([035](./phase-3-validation.md#035)) | Verified with exception | Native DPI, IME and screen-reader evidence: kit |
+| 036 AI and credentials | Accepted 2026-12-16 (ADRs 0091, 0092) | Mock and local HTTP AI tests, credential store, adapter isolation ([036](./phase-3-validation.md#036)) | Verified | Production adapters need an approved out-of-process host |
+| 037 Hosted Git and P2 audit | Accepted 2026-12-16 (ADR 0094) | GitHub and GitLab fixtures, P2 coverage matrix ([037](./phase-3-validation.md#037)) | Verified | Deferrals approved ([037 deferrals](./phase-3-validation.md#037-deferrals)) |
+| 038 Distribution and first launch | Accepted 2026-12-16 (ADR 0097) | Splash, migration, first launch, reproducible archives ([038](./phase-3-validation.md#038)) | Verified with exception | Maven 429 exception; archive verification and binary reproducibility above |
+
+The Phase 3A platform foundations have their own ledger, [Phase 3A validation](./phase-3a-validation.md), approved at PF-016 on 2026-12-11.
+
+## End-to-end: one mixed workspace {#mixed-workspace}
+
+`crates/ide-core/tests/acceptance_real.rs` drives a single core over three roots:
+
+- a Git repository holding a Cargo workspace, a .NET solution, a Python project with its own virtual environment, a Maven project, a TypeScript package, a CMake C++ project that is a nested repository, a submodule and supporting files;
+- a linked worktree of that repository;
+- an untrusted folder.
+
+It runs in CI in the `tests-coverage` slice and fails if a tool it needs is missing when `ACCEPTANCE_REAL_REQUIRED=1`.
+
+Result on the development VM (`cargo test -p ide-core --test acceptance_real -- --ignored --nocapture`, warm caches, 29 s):
+
+| Check | Result |
+|---|---|
+| Discovery | 13 projects in six languages; no language service started |
+| Trust | The untrusted root refused execution; the worktree was trusted on its own |
+| Tests | Cargo, VSTest, pytest, Maven and CTest each reported 2 passed and 1 failed, as written |
+| Language services | rust-analyzer reported E0308 in 1.6 s and Pyright the assignment error in 1.3 s, both started only when a file opened |
+| Supporting files | The local schema problem was found offline, JSONC comments were accepted, and EditorConfig applied 3 and 4 spaces |
+| Git | Five repositories (the repository, the nested one, the submodule, the worktree and the worktree's submodule); a commit in the nested repository left the parent repository untouched |
+| History | A copy was kept on save and the edit was undone |
+| Resource monitor | Attributed csharp-ls, Pyright and rust-analyzer |
+| Shutdown | No process left |
+
+The same session also passed these real suites locally: the three perf tests, `csharp_ls_serves_the_solution`, the debugpy sessions, `supporting_files` and `ide-schemas`.
+
+## Capability matrix, checked cell by cell {#matrix}
+
+The per-language matrix is the [language compatibility page](./language-compatibility.md). It is generated from one data file per language and checked by `tools/docs/language_matrix.py --check`. That check makes sure every evidence reference resolves. It does not show whether a cell is still current, so 039 read every cell against the ledger:
+
+| Cells | Finding | Change |
+|---|---|---|
+| Profiling and coverage (6) | Still said "Planned (027, 033)" although 027 and 031–033 are done | Five Verified on CI runners. Rust and C/C++ are Verified with coverage on CI and perf on the development VM. Evidence: the real coverage and profiling tests. |
+| Package management (6) | Still said "Planned (028, 029)" | Four Verified. Java is Partial (audits only where configured). C/C++ is Partial (vcpkg constraints only, `conanfile.py` as text). |
+| Syntax, JavaScript and C/C++ (2) | "Implemented", although their highlighting tests run on all three CI systems like the other languages | Verified on the three CI runner systems |
+| .NET semantic, Python debugging (2) | Said the development VM lacked .NET and debugpy | Both passed on the development VM in 039; the platform was added |
+| The other 62 cells | Still current | None |
+
+### Supporting formats {#supporting-formats}
+
+This matrix is new in 039. Every row is checked by the fast suites on the three CI runner systems and was run again on the development VM in 039: `supporting_files` passed 13, `ide-schemas` passed 9.
+
+| Format | Detection and syntax | Diagnostics | Schema | Completion and hover | Outline and folding | Formatting | Navigation and preview | Evidence |
+|---|---|---|---|---|---|---|---|---|
+| JSON | Verified | Verified (duplicates) | Verified (bundled, local, user, authorised download) | Verified | Verified | Verified | — | `schemas_validate_complete_describe_and_download_only_when_asked`, `yaml_anchors_navigate_and_json_formats_in_the_core` |
+| JSONC | Verified | Verified (comments and trailing commas allowed) | Verified | Verified | Verified | Verified | — | `strict_json_and_jsonc_differ_on_comments_and_trailing_commas`, 039 mixed workspace |
+| YAML | Verified | Verified (alias bombs bounded) | Verified (GitHub Actions bundled) | Verified | Verified | Unsupported (no lossless formatter) | Anchors and aliases | `github_actions_completion_offers_job_keys_and_values`, `yaml_errors_duplicates_and_alias_bombs_are_bounded` |
+| TOML | Verified | Verified (conflicts) | Verified (Cargo, pyproject) | Verified | Verified | Unsupported (no lossless formatter) | — | `toml_types_tables_and_conflicts` |
+| Markdown | Verified (fenced-code injection) | Verified (broken links, lint) | Front matter by schema | Path completion | Verified | — | Links, inert preview with source sync | `markdown_links_outline_front_matter_and_preview_without_a_server` |
+| Lockfiles (10 dialects) | Verified | Verified | — | — | Verified | Never regenerated | Package at caret; dependency navigation (028) | `lockfiles_and_line_formats_without_a_server` |
+| Git files (`.gitignore`, `.gitattributes`, `.gitmodules`) | Verified | No false invalid or redundant | — | Verified | — | — | Match explanation agrees with real Git | `git_files_explain_document_and_complete`, `nested_ignore_patterns_agree_with_git` |
+| EditorConfig | Verified | Unsupported keys reported | — | Verified | Verified | Applied on typing, formatting and save | — | `editorconfig_is_applied_to_typing_formatting_and_saving` |
+| OpenAPI | Verified | By declared version | Verified | Verified | Verified | — | — | `openapi_documents_are_checked_by_their_declared_version` |
+
+No supporting format starts a language server, and none needs AI.
+
+## macOS IPC fuzz timeout (backlog P2-8) {#p2-8}
+
+**Finding: not reproduced, cause not found.** The one failure was extended run 49671778867: one request on macOS waited the full 20 s. The logs of that cancelled attempt have expired.
+
+Evidence gathered in 039:
+
+- **macOS CI runners.** The whole `ipc_fuzz` binary took 1.5 to 4.1 s in the seven recent runs whose logs are kept (49749536861 to 49769656209).
+- **Linux, development VM.** Ten runs, about 9,350 payloads each. The slowest answer was 8 to 16 ms (`terminal_input`, `semantic_tokens`, `sync_document`, `debug_expand`, `document_digest`).
+- **Linux under contention.** The test was pinned to one CPU shared with three busy loops, three runs. The slowest answer was 28 to 40 ms.
+
+The test now names the command, the payload and the wait when a request gets no answer. It also prints the five slowest commands when run with `--nocapture`. A recurrence will therefore say which command waited. The 20 s limit and every assertion are unchanged.
+
+**Proposal for the owner.** Move P2-8 to P4H-014 (reliability) with this evidence. The alternative is to keep investigating in Phase 3 on a physical Mac. This needs the owner's decision.
+
+## Native frontend evidence {#native}
+
+The native workbench (queue NF, branch `claude/project-thread-i1tcbp`) is the target frontend. Its startup and hardening evidence at `21bb770f`:
+
+- **Inventory.** 316 working, 0 partial, 0 missing. Every registered command, view and setting is reachable from the native workbench ([unified UI inventory](https://github.com/rowan-smith/Sorite/blob/claude/project-thread-i1tcbp/docs/docs/roadmap/unified-ui-inventory.md)).
+- **038 in the native workbench.** `--version` exits before any window. The splash is conditional (250 ms). It was exercised with the slow-start fixture in real windows on Xvfb at scale 1 and 2 and in both themes. Two defects were found this way and fixed: tabs dropped as busy, and the splash fading in. First launch was checked for these cases: fresh, migrated, interrupted, Done, Skip and unattended. The owner accepted it on 2026-12-16, subject to extended CI.
+- **Startup (advisory, VM).** Warm first visible frame was 96–104 ms; cold was 171–329 ms (release build, Xvfb, software rendering, three runs). With 24 restored tabs of 8 MiB, the workbench was usable at 331–360 ms warm and 448–551 ms cold.
+- **Per-tab memory.** About 0.5 MiB per tab on the VM, recorded as a baseline. The owner decided there is no fixed tab limit. Lifecycle optimisation goes to P4H-007.
+- **Preview host.** Real-host tests passed on all three CI systems. Panels are refused on Windows and macOS until containment passes hostile tests (accepted limitation, PV-13 open).
+- **Owner-run kit.** 28 checks need a physical machine, a screen reader or an input method. None has a result yet.
+
+## Security and resource lifecycle {#security}
+
+| Area | Evidence | State |
+|---|---|---|
+| Workspace trust across roots | `multi_root.rs`, `nested_trust.rs`, 039 mixed workspace | Verified |
+| Secrets | OS credential store, `MemoryStore` in tests, redaction in logs, previews and HTTP ([036](./phase-3-validation.md#036-credentials)) | Verified on CI runners; physical keychain, DPAPI and Secret Service unlock flows are kit checks |
+| No execution on read | Malicious Git config sentinel, Python import sentinel, decompilers only in trusted folders | Verified |
+| Process cleanup | Resource monitor ownership tests; 039 mixed workspace leaves no process; real-tool cancellation tests leave nothing | Verified on Linux; Windows job objects and the macOS walk verified on CI runners |
+| `unsafe` | ADR 0064 register; `unsafe_check.py` in CI; E-06 final approval ([E-06](./phase-3-validation.md#e06-final-approval)) | Verified |
+| Supply chain | `cargo deny` licences and advisories in CI; bundled schema provenance | Verified; Dependabot alerts in the record-only reference hosts are an owner decision |
+| Hostile preview panels (Windows, macOS) | Refused by design ([ADR 0084](https://github.com/rowan-smith/Sorite/blob/claude/project-thread-i1tcbp/docs/docs/adr/0084-preview-host-arrangement-per-platform.md)) | Accepted limitation; PV-13 open |
+| Windows console windows (P0 fix) | Regression test of the condition ([P0 fix](./phase-3-validation.md#p0-fix--windows-console-windows-and-background-launch-storms)) | Physical Windows check outstanding |
+
+## Advisory performance {#performance}
+
+The comparison with Phase 2.5H is measured with `apps/desktop-web/scripts/compare.py`. Both binaries are CI development builds: the 2.5H build `4afa07d6` (the state merged as Phase 2.5) and the 039 checkpoint build. They run on the same VM, with the same workloads and the same number of runs. Results and conditions are in [Advisory comparison with 2.5H](#ab). No figure here is a gate.
+
+### Advisory comparison with 2.5H {#ab}
+
+Pending the 039 checkpoint's development build.
+
+## CI evidence {#ci}
+
+| Run | Commit | Result |
+|---|---|---|
+| [49765747541](https://github.com/rowan-smith/Sorite/actions/runs/49765747541) | `2f4e19b2` (038 checkpoint) | Every job passed except the java leg (Maven Central HTTP 429 twice, an infrastructure exception). Dev builds were not made. |
+| [49787961323](https://github.com/rowan-smith/Sorite/actions/runs/49787961323) | `2bbe6e47` (038 closed) | Every test job passed, including the java leg, the three Rust jobs, the WebView candidates on Linux and macOS, and all eleven real-toolchain legs. WebView on Windows and the dev builds were pending when this was written. |
+
+## Release readiness {#readiness}
+
+To be completed when the outstanding items above have results.

@@ -44,20 +44,20 @@ Baseline `77b2f9398066446c4978b8052d33bad625fdb9dc`. See [Phase 3 requirements](
 | 023 | Java bytecode viewer and Java decompiler | Done (limits listed) |
 | 024 | Rust and C/C++ assembly, disassembly and IR | Done (limits listed) |
 | 025 | Python bytecode and generated JavaScript viewers | Done (limits listed); checkpoint approved 2026-12-12 with one recorded verification exception |
-| 026 | Shared test discovery and explorer | Pending |
-| 027 | Coverage and opt-in continuous testing | Pending |
-| 028 | Dependency discovery, manifest/lockfile navigation and graphs | Pending |
-| 029 | Package management, version browsing and vulnerability information | Pending |
-| 030 | IDE resource monitor and service controls | Pending |
-| 031 | Shared profiling, flame graphs and benchmark infrastructure | Pending |
-| 032 | .NET and JVM profiling | Pending |
-| 033 | Rust, C/C++, Python and JS/TS profiling | Pending |
-| 034 | HTTP development client and documentation viewer | Pending |
-| 035 | Welcome, recent projects, context menus and desktop maturity | Pending |
+| 026 | Shared test discovery and explorer | Done (limits listed); approved at the 030 checkpoint |
+| 027 | Coverage and opt-in continuous testing | Done (limits listed); approved at the 030 checkpoint |
+| 028 | Dependency discovery, manifest/lockfile navigation and graphs | Done (limits listed); approved at the 030 checkpoint |
+| 029 | Package management, version browsing and vulnerability information | Done (limits listed); ADR 0086 approved 2026-12-15 |
+| 030 | IDE resource monitor and service controls | Done; checkpoint approved 2026-12-15 |
+| 031 | Shared profiling, flame graphs and benchmark infrastructure | Done; ADR 0088 approved 2026-12-15 |
+| 032 | .NET and JVM profiling | Done (P2 deferrals approved); approved at the 035 checkpoint |
+| 033 | Rust, C/C++, Python and JS/TS profiling | Done; approved at the 035 checkpoint |
+| 034 | HTTP development client and documentation viewer | Done; approved at the 035 checkpoint |
+| 035 | Welcome, recent projects, context menus and desktop maturity | Done; checkpoint approved 2026-12-15 |
 | 036 | AI context, tools and workflow expansion | Accepted 2026-12-16 |
 | 037 | Hosted Git integration and outstanding advanced features | Accepted 2026-12-16 ([037](#037-decision)) |
-| 038 | Distribution, branded splash and first launch | Pending |
-| 039 | Independent final acceptance and advisory performance assessment | Pending |
+| 038 | Distribution, branded splash and first launch | Accepted 2026-12-16 with an intermediate verification exception ([038](#038-decision)) |
+| 039 | Independent final acceptance and advisory performance assessment | In progress: [acceptance trace](./phase-3-acceptance.md); not accepted |
 
 ## Evidence log
 
@@ -1934,6 +1934,8 @@ Requests from the native frontend thread after NF-014.
 ## Final acceptance
 
 Record per-language and supporting-file capability matrix, native platform results, functional/build/security checks, approved distribution decisions, advisory performance assessment relative to Phase 2.5H, and independent review. No hard performance gates.
+
+Package 039 keeps this record in the [Phase 3 acceptance trace](./phase-3-acceptance.md).
 
 ## IntelliJ keymap (EM-010 keymaps brought forward)
 
