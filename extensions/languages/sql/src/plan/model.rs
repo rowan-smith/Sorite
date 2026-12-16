@@ -46,6 +46,12 @@ pub struct PlanNode {
     pub time_ms: Option<f64>,
     /// Warnings the engine recorded on this operator.
     pub warnings: Vec<String>,
+    /// This operator is the plan of a common table expression (a
+    /// PostgreSQL `InitPlan` named `CTE x`). Its work is counted inside
+    /// the scans that read the CTE, not by the operator it hangs under.
+    pub defines_cte: Option<String>,
+    /// This operator reads the named common table expression.
+    pub scans_cte: Option<String>,
     pub children: Vec<PlanNode>,
 }
 

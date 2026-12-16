@@ -114,3 +114,10 @@ Source: [Language extensions and engineering inspectors](../../docs/docs/roadmap
 
 - Owner decision D-1 (proposed ADR): a contract for **in-process analysers contributed by bundled extensions** (diagnostics, outline, folding, completion, formatting without a language server), modelled on the core's structured service. Needed by `sorite.sql`. If approved before this package, it is delivered as its own package and this one only documents it.
 - A grammar contribution point remains here; SQL is compiled in until then.
+
+## Amendment (2026-12-16): owner decisions on language extensions and inspectors
+
+Source: [Language extensions and engineering inspectors, section 6a](../../docs/docs/roadmap/language-extensions-inspectors.md#6a-owner-decisions-2026-12-16).
+
+- **D-1:** the in-process analyser contract is [ADR 0095](../../docs/docs/adr/0095-in-process-language-analysers.md) (proposed; review before implementation). Migrating the core's structured-language services to it is considered there but not undertaken.
+- **D-2:** the SQL grammar is not accepted as a permanent static increase (+15.3 MB). Evaluate separately packaged, lazily loaded grammars (data or a constrained loading mechanism; **no unrestricted native plugin ABI**), lightweight lexical highlighting and smaller grammars. Measure with P4H-012.

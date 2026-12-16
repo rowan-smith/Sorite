@@ -93,3 +93,9 @@ Source: [Language extensions and engineering inspectors](../../docs/docs/roadmap
 
 - Host the async and threading analysers that already exist (for example the Roslyn threading analysers, Clippy's async lints, ESLint promise rules) as the static half of the **Async Inspector**; findings keep the confirmed or heuristic certainty.
 - Findings must be addressable as stable ids so inspector views and agents (P4-033/034) consume them without re-running analysis.
+
+## Amendment (2026-12-16): owner decisions on language extensions and inspectors
+
+Source: [Language extensions and engineering inspectors, section 6a](../../docs/docs/roadmap/language-extensions-inspectors.md#6a-owner-decisions-2026-12-16).
+
+- **D-7:** static deadlock prediction is research only. Prefer narrow concurrency inspections with demonstrable correctness (for example a blocking call inside an async method that the analyser confirms).

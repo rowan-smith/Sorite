@@ -80,3 +80,9 @@ Plan and audit: /docs/docs/roadmap/extension-management.md (approved 2026-12-11 
 ## Amendment 2026-12-12: agentic operation (ADRs 0076, 0077)
 
 Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-operation.md, queue /next-impl/agentic/). Agent-owned resources (debug sessions, temporary breakpoints, runs, captures, process trees) are owned operations like any other: a disable plan that affects them stops or waits for them through the agent session cleanup (AG-005), never by a separate path. Applies once the agentic queue exists; no change to this package's order.
+
+## Amendment (2026-12-16): owner decisions on language extensions and inspectors
+
+Source: [Language extensions and engineering inspectors, section 6a](../../docs/docs/roadmap/language-extensions-inspectors.md#6a-owner-decisions-2026-12-16).
+
+- **SQL acceptance:** disabling `sorite.sql` unregisters `sorite.sql/plan` and the `sql` language contribution. An open plan inspection becomes inert and says the extension is disabled. Re-enabling restores both without a restart. Include it in the "disabled is dead" tests.

@@ -450,8 +450,12 @@ mod windows {
             .output()
             .unwrap();
         let stdout = String::from_utf8_lossy(&out.stdout);
-        for line in stdout.lines().filter(|l| l.starts_with('{')) {
-            println!("{line}");
+        // The helper's figure can follow the harness's "test name ... " on
+        // the same line, so it is taken from wherever it starts.
+        for line in stdout.lines() {
+            if let Some(at) = line.find("{\"metric\"") {
+                println!("{}", &line[at..]);
+            }
         }
         assert!(
             out.status.success() && stdout.contains("handles stable"),

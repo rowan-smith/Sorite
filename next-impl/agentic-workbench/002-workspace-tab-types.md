@@ -87,3 +87,9 @@ Plan: /docs/docs/roadmap/agentic-workbench.md. Specification: /docs/docs/archite
 Source: [Language extensions and engineering inspectors](../../docs/docs/roadmap/language-extensions-inspectors.md).
 
 - Inspector tabs are tab types too: Regex Inspector (`sorite.regex`), LINQ pipeline, syntax tree viewer, SQL consoles. Validate the descriptors against at least one non-AI inspector before AW-010. Inspectors get no permanent activity bar icon; they open from editor context actions (ADR 0080 subject contexts), the command palette and workspace tabs.
+
+## Amendment (2026-12-16): owner decisions on language extensions and inspectors
+
+Source: [Language extensions and engineering inspectors, section 6a](../../docs/docs/roadmap/language-extensions-inspectors.md#6a-owner-decisions-2026-12-16).
+
+- **D-6:** the Regex Inspector tab names its engine, and labels anything approximate.

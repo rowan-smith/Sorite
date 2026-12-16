@@ -197,7 +197,9 @@ fn a_sql_server_actual_plan_reads_objects_runtime_warnings_and_missing_indexes()
             .contains(&("elapsed (ms)".into(), "44".into()))
     );
     assert!(
-        statement.notes[0].starts_with("missing index suggested by SQL Server (impact 71.3%)"),
+        statement.notes[0].starts_with(
+            "missing index suggested by SQL Server (advisory; SQL Server estimates 71.3% impact; Sorite never creates it)"
+        ),
         "{:?}",
         statement.notes
     );
@@ -391,4 +393,93 @@ fn the_provider_is_registered_for_sorite_sql() {
     assert_eq!(providers.len(), 1);
     let provider: &Arc<dyn ArtifactProvider> = &providers[0];
     assert_eq!(provider.id(), "plan");
+}
+
+/// Self values ("(self N ms)" or "self cost N") read back from the plan text.
+fn self_values(text: &str) -> Vec<f64> {
+    text.lines()
+        .filter(|l| l.trim_start().starts_with("-> "))
+        .filter_map(|l| {
+            let (_, rest) = l
+                .split_once("(self ")
+                .or_else(|| l.split_once("self cost "))?;
+            rest.trim_end_matches([')', ' '])
+                .trim_end_matches(" ms")
+                .parse::<f64>()
+                .ok()
+        })
+        .collect()
+}
+
+#[test]
+fn self_values_partition_the_statement_without_double_counting_ctes() {
+    // Timed CTE: the CTE's plan runs inside the CTE scan, so it is not
+    // subtracted from the operator it hangs under, and the scan gives up
+    // the CTE's time. Self times add up to the statement's time.
+    for (name, total) in [
+        ("pg16-analyze-cte.json", None),
+        ("pg16-analyze-subplan.json", None),
+        ("pg16-estimated-cte.json", None),
+        ("mssql-actual-join.sqlplan", Some(12.4871)),
+    ] {
+        let bytes = fixture(name);
+        let plan = read_plan(name, &bytes).unwrap();
+        let root = plan.statements[0].root.as_ref().unwrap();
+        let total = total.unwrap_or_else(|| {
+            if plan.actual && plan.engine == Engine::PostgreSql {
+                root.time_ms.unwrap()
+            } else {
+                root.cost.unwrap()
+            }
+        });
+        let (_, text, _) = inspect(name, bytes);
+        let sum: f64 = self_values(&text).iter().sum();
+        // Each shown value is rounded to 0.01.
+        let slack = 0.01 * plan.nodes as f64 + total * 0.001;
+        assert!(
+            (sum - total).abs() <= slack,
+            "{name}: self values add up to {sum}, the statement to {total}\n{text}"
+        );
+    }
+    let (_, text, findings) = inspect("cte.json", fixture("pg16-analyze-cte.json"));
+    let scan = text.lines().find(|l| l.contains("-> CTE Scan")).unwrap();
+    let definition = text
+        .lines()
+        .position(|l| l.contains("Subplan Name: CTE big"))
+        .unwrap();
+    assert!(
+        !findings.lines().nth(2).unwrap().contains("CTE Scan"),
+        "{findings}"
+    );
+    assert!(scan.contains("(self "), "{scan}");
+    assert!(definition > 0);
+}
+
+#[test]
+fn parallel_workers_do_not_inflate_times_beyond_the_statement() {
+    for name in ["pg16-analyze-join.json", "pg16-analyze-misestimate.json"] {
+        let plan = read_plan(name, &fixture(name)).unwrap();
+        let root = plan.statements[0].root.as_ref().unwrap();
+        let total = root.time_ms.unwrap();
+        for node in all_nodes(root) {
+            if let Some(t) = node.time_ms {
+                assert!(
+                    t <= total * 1.05,
+                    "{name}: {} {t} > {total}",
+                    node.operation
+                );
+            }
+        }
+        let (_, _, findings) = inspect(name, fixture(name));
+        for line in findings.lines().filter(|l| l.contains("% of the total")) {
+            let share: f64 = line
+                .rsplit(", ")
+                .next()
+                .unwrap()
+                .trim_end_matches("% of the total")
+                .parse()
+                .unwrap();
+            assert!(share <= 100.0, "{name}: {line}");
+        }
+    }
 }

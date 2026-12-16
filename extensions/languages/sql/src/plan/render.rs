@@ -69,10 +69,33 @@ impl Metric {
     }
 
     /// The node's own share: its value minus its children's, never below 0.
-    fn own(self, node: &PlanNode) -> Option<f64> {
+    ///
+    /// Timed plans: a CTE's plan hangs under some operator but runs inside the scans
+    /// that read it, so it is not subtracted from the operator it hangs
+    /// under; each scan of the CTE gives up an equal share of the CTE's
+    /// figure instead (exact for one scan, approximate for several).
+    fn own(self, node: &PlanNode, ctes: &Ctes) -> Option<f64> {
         let total = self.value(node)?;
-        let children: f64 = node.children.iter().filter_map(|c| self.value(c)).sum();
-        Some((total - children).max(0.0))
+        // Estimated cost works the other way: the operator a CTE hangs
+        // under includes the CTE's cost, and a CTE scan does not.
+        let timed = self == Metric::Time;
+        let children: f64 = node
+            .children
+            .iter()
+            .filter(|c| !timed || c.defines_cte.is_none())
+            .filter_map(|c| self.value(c))
+            .sum();
+        let cte = node
+            .scans_cte
+            .as_ref()
+            .filter(|_| timed)
+            .and_then(|name| ctes.get(name))
+            .and_then(|(definition, scans)| {
+                let value = self.value(definition)?;
+                Some(value / (*scans).max(1) as f64)
+            })
+            .unwrap_or(0.0);
+        Some((total - children - cte).max(0.0))
     }
 
     fn describe(self, value: f64) -> String {
@@ -81,6 +104,28 @@ impl Metric {
             Metric::Cost => format!("cost {}", number(value)),
         }
     }
+}
+
+/// Per statement: each CTE's plan and how many scans read it.
+type Ctes<'p> = std::collections::HashMap<String, (&'p PlanNode, usize)>;
+
+fn ctes_of(root: &PlanNode) -> Ctes<'_> {
+    let mut found: Ctes<'_> = std::collections::HashMap::new();
+    let mut scans: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        if let Some(name) = &node.defines_cte {
+            found.insert(name.clone(), (node, 0));
+        }
+        if let Some(name) = &node.scans_cte {
+            *scans.entry(name.as_str()).or_default() += 1;
+        }
+        stack.extend(node.children.iter());
+    }
+    for (name, entry) in found.iter_mut() {
+        entry.1 = scans.get(name.as_str()).copied().unwrap_or(0);
+    }
+    found
 }
 
 /// One operator as rendered, for symbols and findings.
@@ -101,6 +146,11 @@ pub struct Built {
 
 pub fn build(plan: &Plan, name: &str, limits: &Limits) -> Built {
     let metric = Metric::of(plan);
+    let ctes: Vec<Ctes<'_>> = plan
+        .statements
+        .iter()
+        .map(|s| s.root.as_ref().map(ctes_of).unwrap_or_default())
+        .collect();
     let mut text = String::new();
     let mut line: u32 = 0;
     let mut push = |text: &mut String, s: &str| {
@@ -184,7 +234,7 @@ pub fn build(plan: &Plan, name: &str, limits: &Limits) -> Built {
             let mut stack: Vec<(&PlanNode, usize)> = vec![(root, 0)];
             while let Some((node, depth)) = stack.pop() {
                 let title = node.title();
-                let metrics = metrics(node, metric);
+                let metrics = metrics(node, metric, &ctes[index]);
                 let indent = "  ".repeat(depth + 1);
                 let node_line = push(&mut text, &format!("{indent}-> {title}   {metrics}"));
                 for (key, value) in &node.details {
@@ -235,7 +285,7 @@ pub fn build(plan: &Plan, name: &str, limits: &Limits) -> Built {
         push(&mut text, "");
     }
 
-    let (findings_text, findings_mappings, finding_count) = findings(plan, metric, &placed);
+    let (findings_text, findings_mappings, finding_count) = findings(plan, metric, &placed, &ctes);
     entries.insert(
         0,
         DocumentEntry {
@@ -311,7 +361,7 @@ pub fn build(plan: &Plan, name: &str, limits: &Limits) -> Built {
     }
 }
 
-fn metrics(node: &PlanNode, metric: Metric) -> String {
+fn metrics(node: &PlanNode, metric: Metric, ctes: &Ctes<'_>) -> String {
     let mut parts = Vec::new();
     if let Some(cost) = node.cost {
         parts.push(format!("cost {}", number(cost)));
@@ -331,13 +381,14 @@ fn metrics(node: &PlanNode, metric: Metric) -> String {
     if let Some(time) = node.time_ms {
         let mut shown = format!("{} ms", number(time));
         if metric == Metric::Time
-            && let Some(own) = metric.own(node)
+            && let Some(own) = metric.own(node, ctes)
         {
             shown.push_str(&format!(" (self {} ms)", number(own)));
         }
         parts.push(shown);
-    } else if metric == Metric::Cost
-        && let Some(own) = metric.own(node)
+    }
+    if metric == Metric::Cost
+        && let Some(own) = metric.own(node, ctes)
     {
         parts.push(format!("self cost {}", number(own)));
     }
@@ -346,7 +397,12 @@ fn metrics(node: &PlanNode, metric: Metric) -> String {
 
 /// The findings document, its mappings to plan lines, and how many
 /// findings there are.
-fn findings(plan: &Plan, metric: Metric, placed: &[Placed<'_>]) -> (String, Vec<Mapping>, usize) {
+fn findings(
+    plan: &Plan,
+    metric: Metric,
+    placed: &[Placed<'_>],
+    ctes: &[Ctes<'_>],
+) -> (String, Vec<Mapping>, usize) {
     let mut text = String::new();
     let mut mappings = Vec::new();
     let mut line: u32 = 0;
@@ -383,7 +439,7 @@ fn findings(plan: &Plan, metric: Metric, placed: &[Placed<'_>]) -> (String, Vec<
         .sum();
     let mut ranked: Vec<(f64, &Placed<'_>)> = placed
         .iter()
-        .filter_map(|p| metric.own(p.node).map(|v| (v, p)))
+        .filter_map(|p| metric.own(p.node, &ctes[p.statement - 1]).map(|v| (v, p)))
         .filter(|(v, _)| *v > 0.0)
         .collect();
     ranked.sort_by(|a, b| b.0.total_cmp(&a.0));

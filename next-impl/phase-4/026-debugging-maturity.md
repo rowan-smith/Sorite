@@ -110,3 +110,9 @@ Source: [Language extensions and engineering inspectors](../../docs/docs/roadmap
 
 - **Async Inspector (runtime):** tasks and awaiter chains, blocking waits and starvation from debug adapters that expose them (for example .NET parallel tasks), separate from P4-016 static findings.
 - **Concurrency Inspector (runtime):** threads, held and awaited locks, channels and observed contention, built on the existing debugger and profiler; no independent instrumentation. Static lock-ordering and deadlock prediction is research only (owner decision D-7).
+
+## Amendment (2026-12-16): owner decisions on language extensions and inspectors
+
+Source: [Language extensions and engineering inspectors, section 6a](../../docs/docs/roadmap/language-extensions-inspectors.md#6a-owner-decisions-2026-12-16).
+
+- **D-7:** runtime concurrency views report what the debugger and profiler observed. General deadlock prediction is research only.
