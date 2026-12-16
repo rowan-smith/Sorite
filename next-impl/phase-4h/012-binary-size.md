@@ -88,3 +88,7 @@ Source: [Language extensions and engineering inspectors](../../docs/docs/roadmap
 Source: [Language extensions and engineering inspectors, section 6a](../../docs/docs/roadmap/language-extensions-inspectors.md#6a-owner-decisions-2026-12-16).
 
 - **D-2 measurements:** for each SQL highlighting option (static grammar, separately packaged lazy grammar, lexical highlighter, smaller grammar), measure separately: installed footprint, executable size, cold and warm start, resident memory before and after first SQL file, first-activation latency, and typing latency in a large `.sql` file.
+
+## Amendment (2026-12-16): SQL parser decision
+
+Source: [Language extensions and engineering inspectors, parser decision](../../docs/docs/roadmap/language-extensions-inspectors.md#parser-decision-2026-12-16). The default SQL support adds about 0.21 MB (the lexer and sqlformat). sqlparser (+6.25 MB) and tree-sitter-sequel (+13.5 MB) are not default dependencies. Any later SQL parser or grammar is measured here as a lazily loaded or separately packaged component, with installed footprint, start-up, idle memory and first-activation latency reported separately. The harness is `tools/perf/sql-analysis/`.

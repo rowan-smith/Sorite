@@ -82,6 +82,17 @@ impl Dialect {
         self == Dialect::MySql
     }
 
+    /// psql variables `:name`, `:'name'`, `:"name"`.
+    fn psql_variables(self) -> bool {
+        matches!(self, Dialect::PostgreSql | Dialect::Generic)
+    }
+
+    /// Characters that continue an operator (`::`, `<>`, `->>`, `@>`,
+    /// `#>>`, `?|`). PostgreSQL also builds operators from `@`, `#`, `?`.
+    fn operator_char(self, c: char) -> bool {
+        "<>=!|&~^*/%+-:".contains(c) || (self == Dialect::PostgreSql && "@#?".contains(c))
+    }
+
     /// `BEGIN` ... `END` blocks hold statements of their own (procedures,
     /// triggers), so `;` inside them does not end the outer statement.
     fn compound_blocks(self) -> bool {
@@ -265,6 +276,14 @@ pub fn lex(
                 c.pos = end;
                 continue;
             }
+            if client_command(dialect, line) {
+                out.tokens.push(Token {
+                    kind: Kind::Command,
+                    range: start..start + line.len(),
+                });
+                c.pos = end;
+                continue;
+            }
             if dialect.delimiter_command() && upper.starts_with("DELIMITER ") {
                 let new = line["DELIMITER ".len()..].trim();
                 if !new.is_empty() {
@@ -375,11 +394,39 @@ pub fn lex(
             c.bump();
             c.eat_while(|d| d.is_ascii_digit());
             Kind::Param
-        } else if ch == '?' {
+        } else if ch == '$' && dialect == Dialect::SqlServer && c.peek_at(1) == Some('(') {
+            // sqlcmd scripting variable `$(name)`: one token, no blanks.
+            match text[c.pos..].find(')') {
+                Some(n) if text[c.pos..c.pos + n].chars().skip(2).all(is_word) => c.pos += n + 1,
+                _ => {
+                    c.bump();
+                }
+            }
+            Kind::Param
+        } else if ch == ':'
+            && dialect.psql_variables()
+            && matches!(c.peek_at(1), Some('\'' | '"'))
+            && !c.text[..start].ends_with(':')
+        {
+            // psql `:'name'` and `:"name"`: the quote must follow at once.
+            let quote = c.peek_at(1).expect("checked");
+            c.bump();
+            string(&mut c, &mut out, start, quote, false, &error);
+            Kind::Param
+        } else if ch == '?' && dialect != Dialect::PostgreSql {
             c.bump();
             c.eat_while(|d| d.is_ascii_digit());
             Kind::Param
-        } else if (ch == '@' || ch == '$' || ch == ':')
+        } else if ch == '#'
+            && dialect == Dialect::SqlServer
+            && c.peek_at(1).is_some_and(|d| d == '#' || is_word(d))
+        {
+            // T-SQL temporary tables `#t` and `##t` are names.
+            c.bump();
+            c.eat_while(|d| d == '#');
+            c.eat_while(is_word);
+            Kind::Word
+        } else if (ch == '$' || ch == ':' || (ch == '@' && dialect != Dialect::PostgreSql))
             && (c.peek_at(1).is_some_and(is_word_start)
                 || (ch == '@'
                     && c.peek_at(1) == Some('@')
@@ -436,7 +483,7 @@ pub fn lex(
             c.bump();
             // Operator runs stay together (`::`, `<>`, `->>`, `||`), up to
             // a comment.
-            while c.peek().is_some_and(|o| "<>=!|&~^*/%+-:".contains(o))
+            while c.peek().is_some_and(|o| dialect.operator_char(o))
                 && !line_comment(&c, dialect)
                 && !c.starts_with("/*")
             {
@@ -451,6 +498,46 @@ pub fn lex(
     }
     statements_and_parens(text, dialect, &mut out, limits);
     Some(out)
+}
+
+/// A whole line that is a command of the dialect's client, not SQL:
+/// psql and mysql backslash commands, sqlcmd `:setvar`-style commands and
+/// `!!`, and SQLite shell dot-commands.
+fn client_command(dialect: Dialect, line: &str) -> bool {
+    let word = |rest: &str| rest.chars().next().is_some_and(|c| c.is_ascii_alphabetic());
+    match dialect {
+        Dialect::PostgreSql | Dialect::Generic | Dialect::MySql => line.starts_with('\\'),
+        Dialect::SqlServer => {
+            line.starts_with("!!")
+                || line.strip_prefix(':').is_some_and(|rest| {
+                    let name = rest
+                        .split_whitespace()
+                        .next()
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+                    matches!(
+                        name.as_str(),
+                        "setvar"
+                            | "r"
+                            | "on"
+                            | "connect"
+                            | "out"
+                            | "error"
+                            | "exit"
+                            | "quit"
+                            | "reset"
+                            | "list"
+                            | "listvar"
+                            | "serverlist"
+                            | "help"
+                            | "ed"
+                            | "perftrace"
+                            | "xml"
+                    )
+                })
+        }
+        Dialect::Sqlite => line.strip_prefix('.').is_some_and(word),
+    }
 }
 
 /// `--` starts a comment; in MySQL only when a blank or the end of the

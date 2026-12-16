@@ -125,3 +125,11 @@ Source: [Language extensions and engineering inspectors, section 6a](../../docs/
 ## Amendment (2026-12-16): ADR 0095 accepted
 
 ADR 0095 (in-process analysers for trusted, compiled-in bundled extensions) was accepted with amendments and is being implemented ahead of this package, with SQL first ([plan](../../docs/docs/roadmap/language-extensions-inspectors.md)). This package keeps the parts that need a runtime decision: analysers from non-bundled extensions are out of scope until P4-036, and moving the core structured services onto the contract is a separate, measured change.
+
+## Amendment (2026-12-16): SQL parser decision
+
+Source: [Language extensions and engineering inspectors, parser decision](../../docs/docs/roadmap/language-extensions-inspectors.md#parser-decision-2026-12-16).
+
+- **Outstanding requirement: full dialect-aware SQL syntax analysis.** `sorite.sql` ships a lexer, which reports lexical problems only, plus checked sqlformat formatting. Syntax analysis for PostgreSQL, SQL Server, SQLite and MySQL is still required. It comes from an advanced parser behind the same Analysis contract (ADR 0095), loaded lazily or isolated, never a static default dependency. Do not build a bespoke full SQL parser. Before choosing one, measure size, start-up, memory and false positives on the dialect corpus `extensions/languages/sql/tests/fixtures/dialects/` with the harness in `tools/perf/sql-analysis/`. On 2026-12-16, sqlparser 0.64 reported 6 errors in 35 valid statements, and tree-sitter-sequel 22.
+- **Lexical highlighting first (D-2).** The first SQL highlighting step uses the lexer's token kinds through the existing decoration architecture (ADR 0073), measured against the shared decoration budget. Grammar-based highlighting stays with the packaged or lazy grammar work above and in P4H-012.
+- Lexical diagnostics are always labelled as lexical, and never presented as syntax validation.
