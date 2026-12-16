@@ -25,8 +25,9 @@ const ALLOWED_FILES: &[(&str, &str)] = &[
         "the shared WebKit sandbox preflight checks system prerequisites before either host starts",
     ),
     (
-        "crates/ide-core/src/tasks.rs",
-        "a task's own command is looked up on the PATH the service built for that task",
+        "crates/ide-core/src/tool_runs.rs",
+        "a task's or provider's own command is looked up on the PATH the service built for it \
+         (moved here from tasks.rs, independent review RC-4)",
     ),
 ];
 

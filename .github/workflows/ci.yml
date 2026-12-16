@@ -733,7 +733,8 @@ jobs:
         env:
           SYSTEM_STORE_REQUIRED: "1"
         run: |
-          sudo apt-get install --yes gnome-keyring dbus
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends gnome-keyring dbus
           dbus-run-session -- bash -c '
             set -e
             echo -n "ci-throwaway-keyring" | gnome-keyring-daemon --unlock --components=secrets > /dev/null
