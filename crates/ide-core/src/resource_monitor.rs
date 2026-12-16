@@ -693,7 +693,7 @@ fn sampler_loop(
             return;
         }
         let began = Instant::now();
-        let (read, limitations) = read_processes(own, &request);
+        let (read, limitations, missing) = read_processes(own, &request);
         let taken = Instant::now();
         let (rows, ticks, total, cpu, processes, truncated, unavailable) = match &read {
             Some((tree, truncated)) => {
@@ -701,7 +701,14 @@ fn sampler_loop(
                     .as_ref()
                     .map(|(t, at)| (t, taken.saturating_duration_since(*at)));
                 let (rows, ticks) = attribute(own, tree, &request.owned, before);
-                let (total, cpu) = totals(tree, &rows);
+                // No total claims to be complete when processes are
+                // missing from the samples (cut at the limit, unreadable,
+                // or unmeasured terminals on Windows).
+                let (total, cpu) = if missing || *truncated {
+                    (Memory::default(), None)
+                } else {
+                    totals(tree, &rows)
+                };
                 (rows, Some(ticks), total, cpu, tree.len(), *truncated, None)
             }
             None => (
@@ -757,17 +764,20 @@ fn sampler_loop(
     }
 }
 
+/// What [`read_processes`] read: the samples and whether the process
+/// limit cut them short, what could not be measured (in words), and
+/// whether processes are missing from the samples altogether (so no total
+/// may claim to be complete).
+type Read = (Option<(Vec<ProcessSample>, bool)>, Vec<String>, bool);
+
 /// Read the processes: Linux walks `/proc` from this process; macOS walks
 /// this process's children through E-06 (`ide-sys`); Windows reads each
 /// supervised tree through its job object, and each member's own memory
 /// through E-06 once the job confirms it after opening. Also says, in
 /// words, what could not be measured.
-fn read_processes(
-    own: u32,
-    request: &Request,
-) -> (Option<(Vec<ProcessSample>, bool)>, Vec<String>) {
+fn read_processes(own: u32, request: &Request) -> Read {
     if let Some(tree) = metrics::sample_tree(own, MAX_PROCESSES) {
-        return (Some(tree), Vec::new());
+        return (Some(tree), Vec::new(), false);
     }
     if cfg!(target_os = "macos") {
         return read_macos(own);
@@ -780,6 +790,7 @@ fn read_processes(
                  is shown"
                     .to_owned(),
             ],
+            true,
         );
     }
     let trees: Vec<ide_process::TreeUsage> =
@@ -808,11 +819,13 @@ fn read_processes(
     let mut read =
         metrics::samples_from_jobs(own, ide_process::current_memory(), &trees, MAX_PROCESSES);
     windows_details(request, &trees, &mut read.0, &mut limitations);
-    (Some(read), limitations)
+    // Terminals and unlisted trees have no samples at all: a sum would
+    // leave them out without showing it.
+    (Some(read), limitations, terminals > 0 || unlisted > 0)
 }
 
 /// macOS: this process and its descendants through E-06.
-fn read_macos(own: u32) -> (Option<(Vec<ProcessSample>, bool)>, Vec<String>) {
+fn read_macos(own: u32) -> Read {
     use ide_sys::process_metrics as pm;
     let mut read = pm::read;
     let mut children = pm::children;
@@ -821,6 +834,7 @@ fn read_macos(own: u32) -> (Option<(Vec<ProcessSample>, bool)>, Vec<String>) {
         return (
             None,
             vec!["This process's figures could not be read".to_owned()],
+            true,
         );
     };
     let mut limitations = Vec::new();
@@ -836,7 +850,13 @@ fn read_macos(own: u32) -> (Option<(Vec<ProcessSample>, bool)>, Vec<String>) {
             gaps.changed
         ));
     }
-    (Some((samples, gaps.truncated)), limitations)
+    // An unreadable child list hides processes; an unreadable process has
+    // no sample. Changed ones are no longer Sorite's and are not missing.
+    (
+        Some((samples, gaps.truncated)),
+        limitations,
+        gaps.unreadable > 0,
+    )
 }
 
 /// Windows, E-06: Sorite's own CPU time, and the memory of each job member

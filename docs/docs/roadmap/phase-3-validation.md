@@ -3089,6 +3089,8 @@ Recorded separately from the [wrapper approval](#e06-final-approval). `ide-core`
 | No raw handles or pointers | `Process` is an owned wrapper; core sees `ProcessUsage` and `Memory` values | `unsafe_check.py` boundary check |
 | Regression tests on every platform | Linux unchanged tests, Windows and macOS integration tests above | extended CI run recorded below |
 
+**CI finding, fixed:** extended [49750218933](https://github.com/rowan-smith/Sorite/actions/runs/49750218933) on Windows showed a total private commit although a terminal was unmeasured: once every job member was read, the sum covered every sample but not the terminal, which has no sample. Totals (memory and CPU) are now withheld whenever processes are missing from the samples: unmeasured terminals or unlisted trees on Windows, unreadable processes or child lists on macOS, or a walk cut at the process limit on any platform. The Windows test `job_trees_are_attributed_with_windows_measures` asserts it. The same run's macOS jobs were cancelled with the run, so macOS evidence comes from the next run.
+
 Removed limitations: Sorite's own CPU on Windows, and the memory of a tree's other processes on Windows. Terminals on Windows remain unmeasured (their shells are not in a job). Physical-hardware performance evidence remains outstanding.
 
 ### Follow-ups requested by the native frontend thread (2026-12-16) {#037-followups}

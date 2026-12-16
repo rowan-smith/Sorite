@@ -14,6 +14,10 @@
 # copy of an inspected artifact for an external tool (022); never the
 # workspace file. coverage: a coverage run's helper files (027; plain file
 # names, bounded) in its own private temporary folder; never the workspace.
+# analysis.rs applies an in-process analyser's formatting edits to an open
+# document as one undoable "Format Document" change (ADR 0095), for a
+# format the person asked for; it is not an agent or extension operation.
+analysis.rs text
 artifacts.rs disk
 breakpoints.rs disk
 config.rs disk
@@ -53,6 +57,10 @@ search.rs text
 # the person picked (035); it never replaces a file and is not an agent
 # or extension operation.
 settings_transfer.rs disk
+# startup.rs writes <config>/first-launch.toml when the person finishes or
+# skips first launch (038); it never writes a project and is not an agent
+# or extension operation.
+startup.rs disk
 transaction.rs text
 trust.rs disk
 vcs_merge.rs text
