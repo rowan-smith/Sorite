@@ -2963,7 +2963,7 @@ Asked for in the owner's 036 decision; E-06 stays approved in principle and is i
 
 - **Package and code reconciled.** Removed claims the code never met (a null-buffer probe, a changed-parent check, a reported size for every call, an exit-code buffer on Windows, every CI tier); the zombie behaviour is now stated from the xnu source (`PROC_PIDTBSDINFO` with `arg` 0 never looks up zombies).
 - **macOS child listing.** Split into `list_children` (the call inside `with_errno`) and `child_count` (the decision). New unit test `a_failed_child_listing_is_an_error_and_an_empty_one_is_empty`: a real kernel refusal (`ENOMEM` for a buffer smaller than one pid) is `Failed(ENOMEM)`, a fresh childless child is `Ok(0)`, both after a stale `errno` was left. New test `an_ended_child_not_yet_reaped_reads_as_ended` (zombie).
-- **Windows handles.** New `handle_count_is_stable_in_an_isolated_process`: a process of its own, 16,000 calls over four paths including real `OpenProcess` failures; counts printed. The first CI figures are recorded below once run.
+- **Windows handles.** New `handle_count_is_stable_in_an_isolated_process`: a process of its own, 16,000 calls over four paths including real `OpenProcess` failures; counts printed. Figures from extended run 49700886506: baseline 95 handles and 95 after every round ([037 CI](#037-ci)).
 - **Integration requirements kept mandatory:** identity checks after opening (Windows job membership, macOS start time).
 - No operation added; `unsafe_check.py` passes; `ide-sys` clippy is clean for macOS, Windows and Linux targets (cross-checked locally); the macOS and Windows tests run in extended CI.
 
@@ -3013,11 +3013,11 @@ The native branch merged this branch up to `473c2c44` (`2dc36130`). Its extended
 | Shared credential storage and outbound policy | Tokens in the credential store as `hosting/<host>`; every request through `ide-process` outbound (`Purpose::Hosting`); no redirects; 4 MiB answers; providers cannot set credential headers; instances `https` (loopback `http`) on one origin; errors redacted | core `reads_are_anonymous_until_signed_in_and_the_token_is_never_shown`, `only_known_instances_are_contacted_and_tokens_need_one` |
 | Registered commands, views, invalidations, settings | View `changerequests`; commands `vcs.findHostedRepositories`, `vcs.showChangeRequests`, `vcs.signInToHost`, `vcs.signOutOfHost`, `vcs.commentOnChangeRequest`; `Invalidation::Hosting` (1.18); `hosting.enabled`, `hosting.instance`; outcomes through the notification service | `commands`, `presentation`, `access`, `subsystems`, `settings_catalogue` fixtures regenerated |
 | Local API fixtures, no personal credentials | Hand-written JSON fixtures in each provider crate; core tests run a loopback server; the token is a made-up string; tests use the in-memory credential store | all of the above |
-| Native integration in the version-control tool window | Core API ready; the native view is built by the native frontend thread (told with this change) | pending on the native branch |
+| Native integration in the version-control tool window | Pull/Merge Requests section of the native Version Control window on `claude/project-thread-i1tcbp` (`b496fc5`): detection, repository picker, sign in and out, filter, paged list, details, files with per-line comments, checks, comments, Compare Locally, a Send dialog showing the prepared method, URL and body (Cancel focused); the five commands and the view are in the native inventory (316 done) | native `change_requests_tests.rs` against a loopback server with the GitLab fixtures |
 
 **Bounds:** 100 items per page, 20 pages, 64 KiB per comment, 4 reads in flight, 32 reads and 16 outcomes kept, 8 previews, 16 configured instances, 64 repositories.
 
-**Limitations:** sign-in by pasted token only (ADR 0094 D1); GitLab "closed" excludes merged (D3); GitHub legacy commit statuses not read (D4); results last for the session; the native view is not built yet.
+**Limitations:** sign-in by pasted token only (ADR 0094 D1); GitLab "closed" excludes merged (D3); GitHub legacy commit statuses not read (D4); results last for the session; reads made before the credential store has loaded are refused with a reason (the native view opens the store and retries).
 
 ### P2 coverage matrix {#037-p2}
 
@@ -3063,3 +3063,5 @@ Local (Linux): `ide-hosting`, `ide-hosting-github`, `ide-hosting-gitlab`, `ide-p
 - **WebView page list (3 OSes):** `src-tauri` `the_page_reads_the_core_list` still expected the views without `changerequests`. The list now has it (native only; the page never places it).
 - **Windows, `hosting` `files_comments_and_checks_are_read_and_bounded`:** a cancelled read of a stalled answer stayed Loading for over 20 s, because a blocked socket read on Windows outlives the cancel until its timeout. `cancel_hosting_fetch` now settles the read as Cancelled at once after stopping the connection; the thread's late answer goes to a closed channel, and the outbound timeouts bound it (2 minutes at most).
 - **E-06 Windows handle figures still not printed:** the isolated helper's own harness put the figure after "test name ... " on the same line, and the parent test kept only lines starting with `{`. The parent now takes the figure from wherever it starts. Windows open-and-read median 2.8 µs, controlled CPU 640.6 of 800 ms.
+
+**Extended [49700886506](https://github.com/rowan-smith/Sorite/actions/runs/49700886506) on `cffec9d7`:** every job passed on Linux, macOS and Windows, including the WebView candidates, the Windows `hosting` tests and all real-toolchain legs. E-06 Windows handle figures: baseline 95 handles, 95 after each of four 4,000-call rounds (no growth); open-and-read median 2.9 µs.

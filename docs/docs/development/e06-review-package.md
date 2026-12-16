@@ -12,7 +12,7 @@ The code under review is the revision that carries this version of the package (
 | `crates/ide-sys/src/process_metrics/windows.rs` | `4956a282742c9c64dcca6c3a2eb6810e681bef84` | 224 | 6 blocks |
 | `crates/ide-sys/src/process_metrics/mod.rs` (safe interface) | `7403deb4ad101c1cf218ec66a5f246e9f698c0ac` | 187 | none |
 | `crates/ide-sys/src/lib.rs` (lint gates) | `39a8e6bbcba3e72b24a1b15c0b1fd76c462d675d` | 15 | none |
-| `crates/ide-sys/tests/process_metrics.rs` | `19601d35ad07d36ac5c74e4fb933d466fba588bd` | 584 | none |
+| `crates/ide-sys/tests/process_metrics.rs` | `19f9309cca39ab5013bfcf1216f89b613e302c2c` | 588 | none |
 | `crates/ide-sys/Cargo.toml` | `b6d67be31eff6a6f5d5f4659339fe5852667206c` | 41 | — |
 
 History: `80f38985` (first implementation), `5bf25f9f` (preliminary review corrections), `35b0f586` (follow-up corrections), then the 2026-12-16 corrections. Review with `git diff 80f38985~1 HEAD -- crates/ide-sys` at that revision.
@@ -87,7 +87,7 @@ Every call returns `Result<ProcessUsage, Unavailable>`:
 | [49504550793](https://github.com/rowan-smith/Sorite/actions/runs/49504550793) | `35b0f58` | Rust jobs passed: Windows 620 tests, macOS 628, none failed; the three new tests passed on both |
 | Every later extended run on this branch (latest recorded green: [49634224948](https://github.com/rowan-smith/Sorite/actions/runs/49634224948) attempt 2, `7e0ae705`) | source unchanged | E-06 tests passed on macOS and Windows |
 
-**Cleanup.** Windows: handle counts measured in a process of their own over every path, including real `OpenProcess` failures (`handle_count_is_stable_in_an_isolated_process`; first results in the [ledger](../roadmap/phase-3-validation.md#e06-corrections)); every test child is killed and reaped by the test. A failed `OpenProcess` returns before a `Handle` exists (`raw.is_null()`), so nothing can leak there; the isolated test now also shows it. macOS opens nothing that needs closing.
+**Cleanup.** Windows: handle counts measured in a process of their own over every path, including real `OpenProcess` failures (`handle_count_is_stable_in_an_isolated_process`; extended run 49700886506: baseline 95 handles, 95 after each of the four rounds of 4,000 calls; [ledger](../roadmap/phase-3-validation.md#e06-corrections)); every test child is killed and reaped by the test. A failed `OpenProcess` returns before a `Handle` exists (`raw.is_null()`), so nothing can leak there; the isolated test now also shows it. macOS opens nothing that needs closing.
 
 **Sampling costs** (GitHub-hosted virtual runners, debug builds; advisory, not gates):
 
