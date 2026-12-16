@@ -103,6 +103,7 @@ Since the Phase 3 013E checkpoint (2026-12-10) every ADR listed here is accepted
 | [0091](./0091-credential-store.md) | One credential service over the operating system's store | Accepted with amendments 2026-12-16 |
 | [0092](./0092-ai-adapter-isolation-and-workflows.md) | AI adapters on their own threads; core-run workflows and checked tool schemas | Accepted with amendments 2026-12-16 |
 | [0093](./0093-out-of-process-ai-adapter-host.md) | An out-of-process host for production AI adapters (proposal; no implementation, no protocol selected) | Proposed 2026-12-16 |
+| [0094](./0094-hosted-git-services.md) | Hosted Git services (GitHub, GitLab) as a layer above version control providers; comments only, previewed | Proposed 2026-12-16 |
 
 ## Template
 

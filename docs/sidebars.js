@@ -56,6 +56,7 @@ module.exports = {
         'architecture/http-client-documentation',
         'architecture/welcome-and-projects',
         'architecture/credentials',
+        'architecture/hosted-git',
         'architecture/lazy-loading',
         'architecture/profiles',
         'architecture/extensions',

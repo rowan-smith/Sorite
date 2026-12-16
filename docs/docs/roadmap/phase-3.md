@@ -415,6 +415,8 @@ Mock/local HTTP tests for scope/revision/epoch, ignored and secret files, hostil
 
 **Priority:** P2. **Dependencies:** 008, 009, 010, 019, 027, 031, 035, 036.
 
+**Status:** core done 2026-12-16, at the checkpoint for owner review: hosted GitHub and GitLab layer ([ADR 0094](../adr/0094-hosted-git-services.md), proposed; [Hosted Git services](../architecture/hosted-git.md)), V8 heap profiles as the P2 item implemented now, and a [P2 coverage matrix with proposed deferrals](./phase-3-validation.md#037-p2) awaiting the owner. The native view is built by the native frontend thread.
+
 Hosted services are a separate layer over a VCS provider (GitHub/GitLab over the Git provider), not part of the provider contract. Initial GitHub/GitLab pull/merge request browsing, diffs and explicitly authorised interactions, no full hosting client; secure credential storage, endpoint validation, no implicit remote publishing. Audit every P2 item in this spec (native debugger, hot reload, continuous testing, advanced profiler, optional desktop/distribution features) and implement applicable outstanding items or retain explicit maintainer-approved deferral with rationale, dependency and follow-up. Never silently treat P2 as removed; do not rework completed tasks unnecessarily. Distribution-specific options in 038.
 
 ### Acceptance evidence

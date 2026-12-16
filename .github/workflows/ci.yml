@@ -203,8 +203,10 @@ jobs:
       - name: Process metric costs (advisory, printed)
         if: ${{ !cancelled() && needs.plan.outputs.other_os_tests == 'true' }}
         run: |
-          cargo test --locked -p ide-sys --test process_metrics -- --nocapture 2>&1 | grep -E '^\{|test result' || true
-          cargo test --locked -p ide-core --test resource_monitor sample_cost -- --nocapture 2>&1 | grep -E '^\{|test result' || true
+          # Tests run in parallel, so a figure can follow another test's
+          # "test name ... " on the same line: match it anywhere.
+          cargo test --locked -p ide-sys --test process_metrics -- --nocapture 2>&1 | grep -oE '\{"metric"[^}]*\}|test result.*' || true
+          cargo test --locked -p ide-core --test resource_monitor sample_cost -- --nocapture 2>&1 | grep -oE '\{"metric"[^}]*\}|test result.*' || true
 
   # Split into independent legs (owner, NF-027): each installs only what
   # its tests need, keeps its own cache, and can be re-run alone. Every leg
