@@ -229,6 +229,17 @@ fn merge_requests_are_read_when_asked_and_a_comment_is_sent_once_as_shown() {
     wait_for_label(&mut h, "Comment");
     h.get_by_label("Comment").type_text("Measured: 12% faster.");
     frames(&mut h, 1);
+    // Read again while writing (a late sign-in or service change does
+    // this): the dialog and its draft stay open.
+    let state = h.state_mut();
+    state.change_requests.reread(&mut state.ide);
+    frames(&mut h, 2);
+    assert_eq!(h.state().change_requests.draft, "Measured: 12% faster.");
+    h.get_by_label("Comment");
+    wait_until(&mut h, "the details read again", |app| {
+        app.change_requests.read(&app.ide).request.is_some()
+    });
+    frames(&mut h, 1);
     h.get_by_label("Review…").click();
     frames(&mut h, 2);
     wait_until(&mut h, "the comment as it would be sent", |app| {

@@ -659,14 +659,21 @@ impl AxiomApp {
         escape: bool,
     ) -> Option<Dialog> {
         let view = self.change_requests.view(&mut self.ide);
-        let request = view.request.clone()?;
+        // While the request is read again (after signing in, or when the
+        // service changes), the dialog and its draft stay; only a request
+        // that is no longer selected, or could not be read, closes it.
+        let number = view.request.as_ref().map(|r| r.number).or(view.selected)?;
+        if view.request.is_none() && view.request_failed.is_some() {
+            return None;
+        }
+        let request = view.request.clone();
         let title = match &line {
             Some((path, n)) => format!("Comment on Line {n} of {path}"),
-            None => format!("Comment on {} {}", view.noun, request.number),
+            None => format!("Comment on {} {number}", view.noun),
         };
         let (mut review, mut cancel) = (false, escape);
         let draft = &mut self.change_requests.draft;
-        let ready = !draft.trim().is_empty();
+        let ready = !draft.trim().is_empty() && request.is_some();
         let shown = components::dialog(
             ctx,
             egui::Id::unique("host-comment"),
@@ -687,7 +694,11 @@ impl AxiomApp {
             |ui| {
                 if ui
                     .add_enabled(ready, egui::Button::new("Review…"))
-                    .on_disabled_hover_text("Write the comment first")
+                    .on_disabled_hover_text(if request.is_some() {
+                        "Write the comment first"
+                    } else {
+                        "Reading the request again"
+                    })
                     .clicked()
                 {
                     review = true;
@@ -697,7 +708,7 @@ impl AxiomApp {
                 }
             },
         );
-        if review {
+        if review && let Some(request) = request {
             let repo = view.repositories.get(view.chosen)?;
             let action = self
                 .change_requests
