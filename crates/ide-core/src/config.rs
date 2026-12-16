@@ -13,7 +13,18 @@ use serde::{Deserialize, Serialize};
 
 /// Environment variable overriding the configuration directory (tests,
 /// portable installs, benchmarks).
-pub const CONFIG_DIR_ENV: &str = "AXIOM_CONFIG_DIR";
+pub const CONFIG_DIR_ENV: &str = "SORITE_CONFIG_DIR";
+/// The working name's variable, still accepted (after [`CONFIG_DIR_ENV`]).
+pub const LEGACY_CONFIG_DIR_ENV: &str = "AXIOM_CONFIG_DIR";
+/// The configuration folder's name under the platform config directory.
+pub const CONFIG_DIR_NAME: &str = "sorite";
+/// Its name before 038, copied from on first start.
+pub const LEGACY_CONFIG_DIR_NAME: &str = "axiom";
+/// A copy of the old folder larger than this is not made: the old folder
+/// is used where it is instead (and still accepted).
+pub const MAX_MIGRATED_BYTES: u64 = 256 * 1024 * 1024;
+/// Written in the new folder after a copy: where it came from.
+pub const MIGRATION_RECORD: &str = "migrated-from.toml";
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
@@ -32,14 +43,30 @@ pub struct ConfigPaths {
 }
 
 impl ConfigPaths {
-    /// `$AXIOM_CONFIG_DIR`, else the platform config dir + `axiom`, else a
-    /// relative `.axiom-config` as a last resort.
+    /// `$SORITE_CONFIG_DIR`, else `$AXIOM_CONFIG_DIR`, else the platform
+    /// config dir + `sorite`, else a relative `.sorite-config` as a last
+    /// resort. The first time the platform folder is used and the working
+    /// name's folder (`axiom`) exists, that folder is copied (see
+    /// [`migrate_config_dir`]); the old one is left as it was.
     pub fn discover() -> Self {
-        let dir = std::env::var_os(CONFIG_DIR_ENV)
-            .map(PathBuf::from)
-            .or_else(|| dirs::config_dir().map(|d| d.join("axiom")))
-            .unwrap_or_else(|| PathBuf::from(".axiom-config"));
-        Self { dir }
+        if let Some(dir) = std::env::var_os(CONFIG_DIR_ENV)
+            .or_else(|| std::env::var_os(LEGACY_CONFIG_DIR_ENV))
+            .filter(|d| !d.is_empty())
+        {
+            return Self { dir: dir.into() };
+        }
+        match dirs::config_dir() {
+            Some(base) => {
+                let dir = migrate_config_dir(
+                    &base.join(LEGACY_CONFIG_DIR_NAME),
+                    &base.join(CONFIG_DIR_NAME),
+                );
+                Self { dir }
+            }
+            None => Self {
+                dir: PathBuf::from(".sorite-config"),
+            },
+        }
     }
 
     pub fn at(dir: impl Into<PathBuf>) -> Self {
@@ -139,6 +166,177 @@ impl ConfigPaths {
 
     pub fn workbench_state(&self) -> PathBuf {
         self.dir.join("workbench.toml")
+    }
+
+    /// Where this folder was copied from on first start, if it was.
+    pub fn migration_record(&self) -> PathBuf {
+        self.dir.join(MIGRATION_RECORD)
+    }
+
+    /// The first-launch record: written when the person finishes or skips
+    /// first-launch setup (038).
+    pub fn first_launch_record(&self) -> PathBuf {
+        self.dir.join("first-launch.toml")
+    }
+}
+
+/// What a configuration folder copy did, as recorded in
+/// [`MIGRATION_RECORD`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfigMigration {
+    pub from: PathBuf,
+    /// Seconds since the Unix epoch.
+    pub at: u64,
+    pub files: u64,
+    pub bytes: u64,
+    /// What was left out and why (caches, locks, links).
+    #[serde(default)]
+    pub skipped: Vec<String>,
+}
+
+impl ConfigMigration {
+    /// The record in `paths`, if its folder was copied from an older one.
+    pub fn read(paths: &ConfigPaths) -> Option<Self> {
+        let text = fs::read_to_string(paths.migration_record()).ok()?;
+        toml::from_str(&text).ok()
+    }
+}
+
+/// Entries of the old folder that are not copied: lock files (a running
+/// older build owns them), and caches that are rebuilt on demand.
+fn skipped_on_migration(name: &str, top: bool) -> Option<&'static str> {
+    if name.ends_with(".lock") {
+        return Some("lock files");
+    }
+    if top && (name == "schemas" || name == "server-data") {
+        return Some("caches (rebuilt when needed)");
+    }
+    None
+}
+
+/// The folder to use: `new` if it exists; otherwise a copy of `legacy`
+/// made into `new` (through a temporary sibling renamed at the end, so a
+/// half copy is never used); `legacy` itself if the copy fails or would be
+/// larger than [`MAX_MIGRATED_BYTES`]; `new` (created later, empty) if
+/// there is no `legacy` either. Symbolic links are not followed or copied.
+/// Never deletes or changes `legacy`.
+pub fn migrate_config_dir(legacy: &Path, new: &Path) -> PathBuf {
+    if new.exists() || !legacy.is_dir() {
+        return new.to_path_buf();
+    }
+    match copy_config_dir(legacy, new) {
+        Ok(()) => new.to_path_buf(),
+        Err(e) => {
+            log::warn!(
+                "settings were not copied from {} ({e}); using that folder",
+                legacy.display()
+            );
+            legacy.to_path_buf()
+        }
+    }
+}
+
+fn copy_config_dir(legacy: &Path, new: &Path) -> Result<(), String> {
+    // Measure first: nothing is written for a folder too large to copy.
+    let mut skipped = BTreeSet::new();
+    let mut files = Vec::new();
+    let mut folders = Vec::new();
+    let mut bytes = 0u64;
+    let mut pending = vec![(legacy.to_path_buf(), true)];
+    while let Some((dir, top)) = pending.pop() {
+        let entries = fs::read_dir(&dir).map_err(|e| e.to_string())?;
+        for entry in entries {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else {
+                skipped.insert("names that are not text".to_owned());
+                continue;
+            };
+            if let Some(why) = skipped_on_migration(name, top) {
+                skipped.insert(why.to_owned());
+                continue;
+            }
+            let kind = entry.file_type().map_err(|e| e.to_string())?;
+            let path = entry.path();
+            if kind.is_dir() {
+                folders.push(path.clone());
+                pending.push((path, false));
+            } else if kind.is_file() {
+                bytes += entry.metadata().map_err(|e| e.to_string())?.len();
+                if bytes > MAX_MIGRATED_BYTES {
+                    return Err(format!(
+                        "it holds more than {} MiB",
+                        MAX_MIGRATED_BYTES >> 20
+                    ));
+                }
+                files.push(path);
+            } else {
+                skipped.insert("links and special files".to_owned());
+            }
+        }
+    }
+    let parent = new.parent().ok_or("no parent folder")?;
+    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let staging = parent.join(format!(
+        ".{}.migrating-{}",
+        new.file_name().and_then(|n| n.to_str()).unwrap_or("config"),
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&staging);
+    let copied = (|| -> io::Result<()> {
+        create_private_dir(&staging)?;
+        for folder in &folders {
+            let relative = folder.strip_prefix(legacy).expect("walked below legacy");
+            fs::create_dir_all(staging.join(relative))?;
+        }
+        for file in &files {
+            let relative = file.strip_prefix(legacy).expect("walked below legacy");
+            let to = staging.join(relative);
+            if let Some(dir) = to.parent() {
+                fs::create_dir_all(dir)?;
+            }
+            // Copies permissions too (private files stay 0600).
+            fs::copy(file, &to)?;
+        }
+        // Each folder keeps its mode (the history store is 0700), set
+        // after its files are in, children first.
+        for folder in folders.iter().rev() {
+            let relative = folder.strip_prefix(legacy).expect("walked below legacy");
+            fs::set_permissions(staging.join(relative), fs::metadata(folder)?.permissions())?;
+        }
+        let record = ConfigMigration {
+            from: legacy.to_path_buf(),
+            at: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs()),
+            files: files.len() as u64,
+            bytes,
+            skipped: skipped.into_iter().collect(),
+        };
+        let text = toml::to_string(&record).map_err(io::Error::other)?;
+        fs::write(staging.join(MIGRATION_RECORD), text)?;
+        fs::rename(&staging, new)
+    })();
+    if let Err(e) = copied {
+        let _ = fs::remove_dir_all(&staging);
+        // Another instance may have made the folder meanwhile: use it.
+        if new.is_dir() {
+            return Ok(());
+        }
+        return Err(e.to_string());
+    }
+    Ok(())
+}
+
+fn create_private_dir(dir: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new().mode(0o700).create(dir)
+    }
+    #[cfg(not(unix))]
+    {
+        fs::create_dir(dir)
     }
 }
 
