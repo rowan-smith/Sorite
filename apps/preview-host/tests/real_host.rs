@@ -5,7 +5,7 @@
 //! namespaces. Windows: the WebView2 Runtime. macOS: a logged-in session.
 #![cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 // Windows refuses extension panels, so the hostile-page helpers are unused there.
-#![cfg_attr(target_os = "windows", allow(dead_code, unused_imports))]
+#![cfg_attr(not(target_os = "linux"), allow(dead_code, unused_imports))]
 
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
@@ -377,13 +377,13 @@ fn panel_host(
     (child, stdin, rx)
 }
 
-/// Windows refuses extension panels (WebRTC cannot be stopped); the
-/// refusal is said in the greeting, nothing loads, and the host ends with
-/// its input.
-#[cfg(target_os = "windows")]
+/// Windows and macOS refuse extension panels (WebRTC cannot be stopped);
+/// the refusal is said in the greeting, nothing loads, and the host ends
+/// with its input.
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 #[test]
 #[ignore = "needs the platform's engine and a display"]
-fn windows_refuses_extension_panels_with_a_reason() {
+fn extension_panels_are_refused_with_a_reason_where_webrtc_escapes() {
     let mut child = Command::new(env!("CARGO_BIN_EXE_axiom-preview-host"))
         .args(["--panel", "acme.one"])
         .stdin(Stdio::piped())
@@ -401,6 +401,9 @@ fn windows_refuses_extension_panels_with_a_reason() {
         matches!(&sandbox, Sandbox::Refused { reason } if reason.contains("WebRTC")),
         "{sandbox:?}"
     );
+    // macOS starts WebKit's processes as system services, not children;
+    // the other test's may run at the same time, so only Windows counts.
+    #[cfg(target_os = "windows")]
     assert!(descendants(child.id()).is_empty(), "nothing started");
     drop(stdin);
     assert!(child.wait().unwrap().success());
@@ -486,7 +489,7 @@ Promise.all(tries).then(function () {
 });
 </script></body></html>"#;
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "linux")]
 #[test]
 #[ignore = "needs the platform's engine (WebKitGTK and bubblewrap on Linux) and a display"]
 fn an_extension_panel_reaches_nothing_but_its_channel_and_keeps_its_data_to_itself() {
@@ -530,7 +533,8 @@ fn an_extension_panel_reaches_nothing_but_its_channel_and_keeps_its_data_to_itse
     // The page's report, after its flood; the page is ready on the way
     // (its script runs before the load has finished).
     let report = |rx: &mpsc::Receiver<FromHost>| -> serde_json::Value {
-        let (mut floods, mut ready, mut first_flood) = (0, false, None::<Instant>);
+        let (mut floods, mut ready) = (0, false);
+        let (mut first_flood, mut last_flood) = (None::<Instant>, None::<Instant>);
         loop {
             let data = match next(rx, "the page's report") {
                 FromHost::Ready { generation: 1 } => {
@@ -544,15 +548,19 @@ fn an_extension_panel_reaches_nothing_but_its_channel_and_keeps_its_data_to_itse
             if data == "flood" {
                 floods += 1;
                 first_flood.get_or_insert_with(Instant::now);
+                last_flood = Some(Instant::now());
                 continue;
             }
             assert!(ready, "the panel said it was shown");
             // The bucket lets BURST through at once and refills at
             // MESSAGES_PER_SECOND while the flood is being delivered, so
             // the bound grows with the time the flood took to arrive (a
-            // slow runner takes longer), plus a small margin for the
-            // time before the first flood reached this side.
-            let spread = first_flood.map_or(0.0, |t| t.elapsed().as_secs_f64());
+            // slow runner takes longer), from the first flood to the last
+            // as seen here, plus a small margin.
+            let spread = match (first_flood, last_flood) {
+                (Some(first), Some(last)) => (last - first).as_secs_f64(),
+                _ => 0.0,
+            };
             let allowed = Limits::BURST as usize
                 + (Limits::MESSAGES_PER_SECOND as f64 * spread).ceil() as usize
                 + 10;

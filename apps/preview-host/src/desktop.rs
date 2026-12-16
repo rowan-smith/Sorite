@@ -100,6 +100,14 @@ fn engine_overrides(vars: impl Iterator<Item = String>) -> Vec<String> {
 pub(crate) const PANELS_REFUSED: &str = "Extension panels are not available on Windows yet: \
      WebView2 lets a page's script send network traffic (WebRTC) that Sorite cannot stop.";
 
+/// macOS: the same finding with WKWebView. WebKit has no public switch
+/// that turns WebRTC off, the content policy does not cover it, and on a
+/// hosted runner the hostile page's STUN request reached a loopback
+/// listener. The preview runs no page script, so it is unaffected.
+#[cfg(target_os = "macos")]
+pub(crate) const PANELS_REFUSED: &str = "Extension panels are not available on macOS yet: \
+     WebKit lets a page's script send network traffic (WebRTC) that Sorite cannot stop.";
+
 #[cfg(target_os = "windows")]
 fn sandbox_state(mode: &Mode) -> Sandbox {
     if matches!(mode, Mode::Panel(_)) {
@@ -131,7 +139,12 @@ fn sandbox_state(mode: &Mode) -> Sandbox {
 }
 
 #[cfg(target_os = "macos")]
-fn sandbox_state(_mode: &Mode) -> Sandbox {
+fn sandbox_state(mode: &Mode) -> Sandbox {
+    if matches!(mode, Mode::Panel(_)) {
+        return Sandbox::Refused {
+            reason: PANELS_REFUSED.into(),
+        };
+    }
     match wry::webview_version() {
         Ok(version) => Sandbox::Enforced {
             how: format!("WebKit {version}: the WebContent sandbox for every web process"),
