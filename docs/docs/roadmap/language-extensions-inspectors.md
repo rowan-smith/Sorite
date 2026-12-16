@@ -329,7 +329,11 @@ The owner accepted the contract, the Markdown migration and the SQL and regex sl
 
 - **Performance.** The region-discovery measurements above are accepted as an advisory baseline. The architecture and resource bounds stay as they are, and further optimisation needs measured evidence first.
 - **Rules.** Unsupported regex engines are told apart from validated expressions. SQL diagnostics stay explicitly lexical until full syntax analysis exists. External language servers for virtual documents stay separately gated.
-- **Native frontend.** The NF thread may add the "Format Embedded Code" command using `Ide::format_embedded_region` and the shared command registry.
+- **Native frontend.** The NF thread may add the "Format Embedded Code" command using `Ide::format_embedded_region` and the shared command registry. Delivered on the native frontend branch in 307afb0 (not yet merged here):
+  - command `language.formatEmbeddedCode` in the palette, the main menu and the editor context menu, formatting at the caret;
+  - the core test `an_embedded_region_is_formatted_through_its_literal` also runs the command;
+  - native test `format_embedded_code_runs_from_the_editor_context_menu`;
+  - the WebView gets the command from the shared registry.
 - **Remaining requirements**, kept in existing packages. P4-023 and the embedded-language specification are not complete.
 
   | Requirement | Package |

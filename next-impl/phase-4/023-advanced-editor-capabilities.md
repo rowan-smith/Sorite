@@ -165,6 +165,8 @@ Requirements kept here:
 - more regex engines: dialect-specific analysis, and authoritative matching through runtimes or verified ports (D-6; bounded, isolated, engine named);
 - aggregate workspace resource and lifecycle verification (with P4H-010).
 
+Delivered since: the "Format Embedded Code" command (`language.formatEmbeddedCode`), in native frontend 307afb0 on the native frontend branch.
+
 Requirements kept elsewhere:
 - SQL and regex highlighting: P4-035.
 - Database-aware SQL: gated P4-029.
