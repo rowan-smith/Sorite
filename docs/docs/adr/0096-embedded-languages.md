@@ -61,6 +61,8 @@ flowchart LR
 
 - The contract lives in `ide_language_api::embedded`. Host literal codecs are a provider role, `literals` (contract `sorite.language.literals`, provider contract 3.14), bound in each language's manifest like the other roles.
 - A language may be contributed with no files of its own when it names an analysis provider; it is then only ever embedded (`regex`, from `sorite.regex`). Region analysers receive the host document's language as the `host_language` setting.
+- An edit that only ends at a hidden run (such as the join between two pieces of a Python implicit concatenation) stays within its own piece; an edit that spans a hidden run is refused.
+- Codecs read nothing outside the literal, so an edit is validated by decoding the rebuilt literal on its own.
 - Progress and evidence are kept in the [plan's ledger](../roadmap/language-extensions-inspectors.md#adr-0096-slice-1-contract-and-markdown-2026-12-16).
 
 ## Alternatives considered
@@ -86,3 +88,18 @@ flowchart LR
 ## Owner decision
 
 Direction approved in principle on 2026-12-16 (D-4). Accepted with the amendments above on 2026-12-16, within P4-023. Language servers for virtual documents need a separate review.
+
+**Implementation slices accepted (2026-12-16)**, subject to the final reconciled extended CI evidence:
+- the contract and the Markdown migration;
+- Rust and Python literal codecs;
+- annotation regions;
+- SQL analysis, formatting and completion in regions;
+- highlighting for languages with built-in grammars;
+- Python implicit concatenation;
+- the `sorite.regex` analyser (Rust engine only; other engines are reported as not checked).
+
+Two implementation amendments were approved:
+- A language without file types may be registered when it provides an analyser for embedded use.
+- An edit ending at a hidden concatenation boundary stays within its own piece; crossing a hidden join stays refused.
+
+The decision is not complete. Semantic recognition, more codecs, embedded outlines, expression concatenation, SQL and regex highlighting, more regex engines and aggregate workspace verification remain (see the [acceptance record](../roadmap/language-extensions-inspectors.md#adr-0096-acceptance)).

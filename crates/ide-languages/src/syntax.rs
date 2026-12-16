@@ -882,49 +882,89 @@ impl SyntaxTree {
             return Default::default();
         };
         let kinds = codec.literal_kinds();
-        let mut comments = Vec::new();
-        let mut literals = Vec::new();
-        let mut stack = vec![tree.root_node()];
-        let mut visited = 0usize;
-        while let Some(node) = stack.pop() {
-            visited += 1;
-            if visited > MAX_ANNOTATION_NODES {
+        let host: String = rope.chunks().collect();
+        let root = tree.root_node();
+        // Annotations are rare: find their text first and look at the tree
+        // only around each one, so a file without any costs one scan of
+        // its text.
+        let mut comments: Vec<(usize, Range<usize>, Option<Target>)> = Vec::new();
+        let mut from = 0;
+        let mut candidates = 0usize;
+        while let Some(found) = host[from..].find(ANNOTATION) {
+            let at = from + found;
+            from = at + ANNOTATION.len();
+            candidates += 1;
+            if candidates > MAX_ANNOTATION_CANDIDATES {
                 break;
             }
-            if kinds.contains(&node.kind()) {
-                literals.push((node.start_position().row, node.byte_range()));
+            let Some(mut node) = root.descendant_for_byte_range(at, from) else {
                 continue;
-            }
-            if node.kind().contains("comment") {
-                let range = node.byte_range();
-                if range.len() <= 512 {
-                    let text: String = rope.byte_slice(range.clone()).chunks().collect();
-                    if let Some(target) = embedded::parse_annotation(&text) {
-                        comments.push((node.end_position().row, range.end, target));
-                    }
+            };
+            while !node.kind().contains("comment") {
+                match node.parent() {
+                    Some(parent) => node = parent,
+                    None => break,
                 }
+            }
+            let range = node.byte_range();
+            if !node.kind().contains("comment")
+                || range.len() > 512
+                || comments.last().is_some_and(|(_, r, _)| *r == range)
+            {
                 continue;
             }
-            let mut cursor = node.walk();
-            stack.extend(node.children(&mut cursor));
+            if let Some(target) = embedded::parse_annotation(&host[range.clone()]) {
+                comments.push((node.end_position().row, range, target));
+            }
         }
         if comments.is_empty() {
             return Default::default();
         }
-        literals.sort_by_key(|(_, r)| r.start);
-        let host: String = rope.chunks().collect();
         let mut regions = Vec::new();
         let mut dropped = embedded::Dropped::default();
-        for (row, end, target) in comments {
-            let Some((_, literal)) = literals
-                .iter()
-                .find(|(r, l)| l.start >= end && (*r == row || *r == row + 1))
-            else {
+        let mut visited = 0usize;
+        let total = comments.len();
+        // `language=none` annotations among the rest: never regions.
+        let none_total = comments.iter().filter(|(_, _, t)| t.is_none()).count();
+        let mut skipped_none = 0usize;
+        for (n, (row, comment, target)) in comments.into_iter().enumerate() {
+            // Regions are kept in document order, so once the count is
+            // reached the rest are counted, not decoded.
+            if regions.len() == limits.max_regions {
+                dropped.over_limit += (total - n) - (none_total - skipped_none);
+                break;
+            }
+            if target.is_none() {
+                skipped_none += 1;
+            }
+            // The literal starts after the comment, on its line or the next.
+            let end = comment.end;
+            let limit = host[end..]
+                .match_indices('\n')
+                .nth(1)
+                .map_or(host.len(), |(i, _)| end + i);
+            let Some(literal) = first_node_of(root, kinds, end..limit, &mut visited) else {
                 continue;
             };
+            if visited > MAX_ANNOTATION_NODES {
+                break;
+            }
+            let literal_row = literal.start_position().row;
+            if literal_row != row && literal_row != row + 1 {
+                continue;
+            }
+            let literal = literal.byte_range();
             let Some(target) = target else {
                 continue;
             };
+            // Two annotations naming one literal: the first wins.
+            if regions
+                .last()
+                .is_some_and(|r: &EmbeddedRegion| r.literal == literal)
+            {
+                dropped.overlapping += 1;
+                continue;
+            }
             if literal.len() > limits.max_region_bytes {
                 dropped.over_limit += 1;
                 continue;
@@ -1012,8 +1052,54 @@ impl SyntaxTree {
 pub const MAX_INJECTION_BYTES: usize = 64 * 1024;
 /// Most snippets highlighted for one visible range.
 const MAX_INJECTIONS: usize = 512;
-/// Syntax nodes visited when looking for annotations in one document.
+/// Syntax nodes visited when looking for annotated literals in one
+/// document.
 const MAX_ANNOTATION_NODES: usize = 1_000_000;
+/// The text every annotation holds.
+const ANNOTATION: &str = "language=";
+/// Occurrences of [`ANNOTATION`] looked at in one document.
+const MAX_ANNOTATION_CANDIDATES: usize = 4096;
+
+/// The first node of one of `kinds` starting inside `within`, not
+/// descending into such nodes. Only children overlapping `within` are
+/// visited (found by byte, not by walking every sibling); `visited`
+/// counts them against [`MAX_ANNOTATION_NODES`].
+fn first_node_of<'t>(
+    root: Node<'t>,
+    kinds: &[&str],
+    within: Range<usize>,
+    visited: &mut usize,
+) -> Option<Node<'t>> {
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        *visited += 1;
+        if *visited > MAX_ANNOTATION_NODES {
+            return None;
+        }
+        if kinds.contains(&node.kind()) {
+            if node.start_byte() >= within.start && node.start_byte() < within.end {
+                return Some(node);
+            }
+            continue;
+        }
+        // Children overlapping `within`, pushed last first so the
+        // earliest is looked at first.
+        let mut children = Vec::new();
+        let mut child = node.first_child_for_byte(within.start);
+        while let Some(c) = child {
+            if c.start_byte() >= within.end {
+                break;
+            }
+            *visited += 1;
+            if c.end_byte() > within.start {
+                children.push(c);
+            }
+            child = c.next_sibling();
+        }
+        stack.extend(children.into_iter().rev());
+    }
+    None
+}
 /// The contributor named in the provenance of Markdown's regions.
 pub const MARKDOWN_CONTRIBUTOR: &str = "builtin:markdown";
 /// Region bounds for one visible range (the snippet bounds above).

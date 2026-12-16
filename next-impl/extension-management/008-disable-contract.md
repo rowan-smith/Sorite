@@ -86,3 +86,11 @@ Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-operation.md, qu
 Source: [Language extensions and engineering inspectors, section 6a](../../docs/docs/roadmap/language-extensions-inspectors.md#6a-owner-decisions-2026-12-16).
 
 - **SQL acceptance:** disabling `sorite.sql` unregisters `sorite.sql/plan` and the `sql` language contribution. An open plan inspection becomes inert and says the extension is disabled. Re-enabling restores both without a restart. Include it in the "disabled is dead" tests.
+
+## Amendment (2026-12-16): embedded-language deactivation (ADR 0096)
+
+The "disabled is dead" tests also cover embedded languages:
+- Disabling `sorite.sql` or `sorite.regex` removes their `(embedded)` diagnostics from host documents and stops region jobs on their analysers.
+- Disabling a host's literals provider (`sorite.rust/literals`, `sorite.python/literals`) removes that host's regions, region diagnostics, highlighting and completion.
+- Re-enabling restores them without a restart.
+- Stale region results and their notices are dropped by the activation generation.

@@ -373,7 +373,9 @@ impl EmbeddedLimits {
 pub struct Dropped {
     /// Lost to an overlapping region of higher precedence.
     pub overlapping: usize,
-    /// Over a size, count or nesting limit.
+    /// Over a size, count or nesting limit. Past the count limit, a
+    /// finder may count annotations it did not decode, some of which
+    /// would not have made a region.
     pub over_limit: usize,
 }
 

@@ -92,3 +92,13 @@ Approved by the owner at the Phase 3 019 checkpoint. Four live debug sessions at
 ## Amendment 2026-12-12: unified agentic workbench (ADRs 0080, 0081, 0082)
 
 Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-workbench.md#owner-decision-2026-12-12, queue /next-impl/agentic-workbench/). Agent-owned process trees, the conversation store and the AI run set are governed resources with stated bounds; Sorite AI disabled must leave no AI thread, timer, cache or process.
+
+## Amendment (2026-12-16): embedded regions (ADR 0096)
+
+Include embedded regions in the aggregate workspace resource and lifecycle verification:
+- the region sets the syntax worker keeps (about 234 KB for 512 regions in the advisory baseline);
+- region analysis results (64 per document, 256 in total);
+- region jobs on analyser workers;
+- clean-up when documents close or extensions are disabled.
+
+The ledger's region-discovery figures are the advisory baseline.

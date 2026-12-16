@@ -346,4 +346,37 @@ mod tests {
             Err(EditRefusal::Unmapped)
         );
     }
+
+    /// Multi-byte characters: positions inside one never map an edit, and
+    /// the bytes after them map exactly (a regression guard for byte
+    /// offsets as the canonical unit).
+    #[test]
+    fn edits_respect_unicode_boundaries() {
+        let host = "\"é😀 \\u{e9}x\"";
+        let r = region(host, 1);
+        assert_eq!(r.text, "é😀 éx");
+        let edit = |virt: Range<usize>, text: &str| {
+            edit_to_host(
+                &HostLiteral {
+                    text: host,
+                    revision: 1,
+                    literal: &(0..host.len()),
+                    codec: &RustLiterals,
+                    placeholder: &none,
+                },
+                &r,
+                virt,
+                text,
+            )
+        };
+        // Inside é (2 bytes) and inside 😀 (4 bytes): refused.
+        assert_eq!(edit(1..1, "x"), Err(EditRefusal::Unmapped));
+        assert_eq!(edit(3..5, ""), Err(EditRefusal::Unmapped));
+        // Replacing the emoji maps to its four host bytes.
+        assert_eq!(edit(2..6, "ü"), Ok((3..7, "ü".into())));
+        // The escaped é is a whole escape; the x after it is exact.
+        let x = r.text.find('x').unwrap();
+        let host_x = host.find('x').unwrap();
+        assert_eq!(edit(x..x + 1, "y"), Ok((host_x..host_x + 1, "y".into())));
+    }
 }

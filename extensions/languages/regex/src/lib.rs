@@ -91,10 +91,29 @@ impl Analyser for RegexAnalyser {
     fn analyse(&self, request: &AnalysisRequest<'_>) -> Result<AnalysisResult, AnalysisError> {
         request.budget.check()?;
         let mut result = AnalysisResult::default();
+        let text = request.text;
         let Some(Engine::Rust) = engine(request) else {
+            // Say so, so an unchecked pattern never looks like a checked
+            // one: a hint over the whole pattern, not an error.
+            let named = request
+                .setting("dialect")
+                .map(str::to_owned)
+                .or_else(|| {
+                    request
+                        .setting("host_language")
+                        .map(|h| format!("{h} (assumed)"))
+                })
+                .unwrap_or_else(|| "unknown".into());
+            result.diagnostics.push(AnalysisDiagnostic {
+                range: 0..text.len(),
+                severity: DiagnosticSeverity::Hint,
+                message: format!(
+                    "Not checked: the {named} regex engine is not supported. Only the Rust engine is checked."
+                ),
+                code: Some("unchecked-engine".into()),
+            });
             return Ok(result);
         };
-        let text = request.text;
         let mut parser = regex_syntax::ast::parse::ParserBuilder::new()
             .nest_limit(NEST_LIMIT)
             .build();
@@ -177,13 +196,29 @@ mod tests {
     }
 
     #[test]
-    fn other_engines_are_not_checked() {
-        // Valid Python and PCRE that Rust would reject: no guesses.
-        assert!(analyse(r"(?=x)", &[("dialect", "python")]).is_empty());
-        assert!(analyse(r"(?=x)", &[("dialect", "pcre")]).is_empty());
-        assert!(analyse(r"a(b", &[("host_language", "python")]).is_empty());
-        assert!(analyse(r"a(b", &[]).is_empty());
-        // A Rust host defaults to the Rust engine.
+    fn other_engines_are_not_checked_and_say_so() {
+        // Valid Python and PCRE that Rust would reject: no guesses, only
+        // a hint that the pattern was not checked.
+        for (text, settings, named) in [
+            (r"(?=x)", vec![("dialect", "python")], "python"),
+            (r"(?=x)", vec![("dialect", "pcre")], "pcre"),
+            (
+                r"a(b",
+                vec![("host_language", "python")],
+                "python (assumed)",
+            ),
+            (r"a(b", vec![], "unknown"),
+        ] {
+            let d = analyse(text, &settings);
+            assert_eq!(d.len(), 1, "{d:?}");
+            assert_eq!(d[0].severity, DiagnosticSeverity::Hint);
+            assert_eq!(d[0].code.as_deref(), Some("unchecked-engine"));
+            assert_eq!(d[0].range, 0..text.len());
+            assert!(d[0].message.contains(named), "{d:?}");
+        }
+        // A Rust host defaults to the Rust engine; a valid pattern there
+        // has no diagnostics at all, so the two cases differ.
         assert_eq!(analyse(r"a(b", &[("host_language", "rust")]).len(), 1);
+        assert!(analyse(r"ab", &[("host_language", "rust")]).is_empty());
     }
 }

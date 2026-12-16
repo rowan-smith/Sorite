@@ -125,3 +125,55 @@ Approved by the owner at the Phase 3 037 final approval (Phase 3 035 optional it
 **Dependencies:** native editor rendering and decorations (ADR 0073), the unified UI toolbar and layout persistence (Phase 3 035), the command registry.
 
 **Acceptance:** minimap off by default and costing nothing while off (measured, advisory); markers match the editor's decorations; keyboard and screen-reader access for the toolbar editor; layout reset restores the default toolbar; both items native only.
+
+## Progress (2026-12-16): ADR 0096 SQL and regex slices
+
+Done on the contract:
+- Rust and Python literal codecs, including Python implicit concatenation.
+- Regions from annotations only.
+- SQL regions analysed as virtual documents (64 per document, 256 in total), with diagnostics mapped to the host.
+- Formatting and completion inside regions, written back through the codec and validated, as one undo step.
+- Highlighting of regions in languages with built-in grammars.
+- The bundled `sorite.regex` analyser, Rust engine only.
+
+Virtual documents never reach language servers, AI providers or shares.
+
+Still to do in this package:
+- Outline inside regions. How embedded symbols nest under host symbols is a frontend decision.
+- A command and native UI for formatting a region (NF queue).
+- Semantic recognition without annotations (needs the P4-002 fact model).
+- Lexical highlighting for SQL and regex (P4-035).
+- The other D-6 phases: dialect-specific analysis and authoritative matching for engines other than Rust.
+- `+` concatenation and other host languages' codecs (JavaScript, Java, C#, C++).
+- Language servers for virtual documents (separate review).
+
+Evidence and measurements are in [the ledger](../../docs/docs/roadmap/language-extensions-inspectors.md#adr-0096-slice-1-contract-and-markdown-2026-12-16).
+
+## Amendment (2026-12-16): ADR 0096 slices accepted
+
+The owner accepted the contract, the Markdown migration and the SQL and regex slices, subject to the final reconciled extended CI. This package is **not** complete.
+
+Two amendments were approved:
+- Languages without file types may register when they provide an analyser for embedded use.
+- An edit ending at a hidden join stays in its own piece; crossing a join stays refused.
+
+Requirements kept here:
+- semantic API recognition (with P4-002);
+- literal codecs for JavaScript, Java, C# and C++;
+- embedded outlines and nested symbols;
+- expression concatenation (with P4-002);
+- more regex engines: dialect-specific analysis, and authoritative matching through runtimes or verified ports (D-6; bounded, isolated, engine named);
+- aggregate workspace resource and lifecycle verification (with P4H-010).
+
+Requirements kept elsewhere:
+- SQL and regex highlighting: P4-035.
+- Database-aware SQL: gated P4-029.
+- Deactivation coverage: EM-008 and EM-011.
+- External language servers for virtual documents: separately gated.
+
+Rules that stay in force:
+- Unsupported regex engines must stay distinguishable from validated expressions.
+- SQL diagnostics stay explicitly lexical until full syntax analysis exists.
+- Do not add optimisation complexity to region discovery without measured evidence. The measurements in the ledger are the advisory baseline.
+
+The record is in [the ledger](../../docs/docs/roadmap/language-extensions-inspectors.md#adr-0096-acceptance).
