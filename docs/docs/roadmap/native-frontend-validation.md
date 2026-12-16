@@ -2905,7 +2905,7 @@ The independent review found that the native app's real-tool acceptance covered 
 | Build and tests | Build and Test commands; `MainTest.addsVat` passed, shown as "Tests (1 passed" | `tsc:build` and the Vitest task picked in Run Task; one test passed | `cmake:build:Debug` and `cmake:test:Debug` picked in Run Task; `Ops.Adds` and `Ops.Subtracts` passed |
 | Debugging | not run: Java debugging is deferred to P4-026 (owner decision D2) | breakpoint by F9 in `tools/cli.js`, F5, stop at the line, the local `count = 1` shown in the variables tree, F5 to the end, "answer 42" in the console | the same with the `calc` executable the build reported: `value = 5`, "calc 5" |
 
-Run locally on 2026-12-16 (Linux VM, Xvfb): all three passed (Java 17 s with JDK 25 and jdtls 1.64.0; TypeScript 8 s; C++ 5 s once clangd had indexed). CI runs them in the `debug-acceptance` real-toolchain leg, which now also installs the Java tools; a missing tool fails the workflow, never skips it.
+Run locally on 2026-12-16 (Linux VM, Xvfb): all three passed (Java 17 s with JDK 25 and jdtls 1.64.0; TypeScript 8 s; C++ 5 s once clangd had indexed). CI runs them in the `debug-acceptance` real-toolchain leg, which now also installs the Java tools; a missing tool fails the workflow, never skips it. **CI:** all three passed in that leg of extended run 49898027119 on the reconciled revision 18d34f33 (Linux).
 
 What the workflows found:
 
