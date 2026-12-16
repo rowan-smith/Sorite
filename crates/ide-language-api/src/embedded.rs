@@ -268,14 +268,14 @@ impl SourceMap {
         (start <= end).then_some(start..end)
     }
 
-    /// Whether `virt` overlaps a placeholder's inside, or touches a
-    /// hidden run (an edit there could not be written back).
+    /// Whether `virt` overlaps a placeholder's inside, or spans a hidden
+    /// run (an edit there could not be written back). A range that only
+    /// ends at a hidden run stays on its own side of it
+    /// ([`Self::range_to_host`]), so it does not count.
     pub fn crosses_opaque(&self, virt: Range<usize>) -> bool {
         self.segments.iter().any(|s| match s.kind {
             SegmentKind::Placeholder => virt.start < s.virt.end && s.virt.start < virt.end,
-            SegmentKind::Hidden => {
-                virt.start <= s.virt.start && s.virt.start <= virt.end && !virt.is_empty()
-            }
+            SegmentKind::Hidden => virt.start < s.virt.start && s.virt.start < virt.end,
             _ => false,
         })
     }
@@ -448,7 +448,9 @@ pub type PlaceholderSpelling<'a> = &'a dyn Fn(usize) -> String;
 
 /// A host language's string literals (ADR 0096 decision 3): decoding
 /// with a source map, and encoding text for an edit. Owned by the host
-/// language's extension; pure, bounded by the literal's size.
+/// language's extension; pure, bounded by the literal's size, and reading
+/// nothing outside `literal` (edits are checked by decoding the literal
+/// on its own).
 pub trait LiteralCodec: Send + Sync + std::fmt::Debug {
     /// The host grammar's node kinds of the string literals this codec
     /// reads (Tree-sitter names, such as `string_literal`).
@@ -654,26 +656,31 @@ pub fn edits_to_host(
     if mapped.windows(2).any(|w| w[0].0.end > w[1].0.start) {
         return Err(EditRefusal::Unmapped);
     }
+    // Codecs read only the literal itself, so the check decodes the
+    // literal on its own: its cost follows the literal, not the file.
+    let original = host
+        .get(literal.clone())
+        .ok_or_else(|| EditRefusal::Invalid("the literal is not in the text".into()))?;
     let before = codec
-        .decode(host, literal.clone(), placeholder)
+        .decode(original, 0..original.len(), placeholder)
         .map_err(EditRefusal::Invalid)?;
     if before.text != region.text {
         return Err(EditRefusal::Stale);
     }
     // The edited literal, decoded again.
-    let mut whole = String::with_capacity(host.len());
-    let mut at = 0;
+    let mut rebuilt = String::with_capacity(original.len());
+    let mut at = literal.start;
     for (range, encoded) in &mapped {
-        whole.push_str(&host[at..range.start]);
-        whole.push_str(encoded);
+        rebuilt.push_str(&host[at..range.start]);
+        rebuilt.push_str(encoded);
         at = range.end;
     }
-    whole.push_str(&host[at..]);
-    let end = (literal.end + whole.len())
-        .checked_sub(host.len())
-        .ok_or_else(|| EditRefusal::Invalid("the literal would vanish".into()))?;
+    rebuilt.push_str(&host[at..literal.end]);
+    if rebuilt.is_empty() {
+        return Err(EditRefusal::Invalid("the literal would vanish".into()));
+    }
     let after = codec
-        .decode(&whole, literal.start..end, placeholder)
+        .decode(&rebuilt, 0..rebuilt.len(), placeholder)
         .map_err(EditRefusal::Invalid)?;
     let mut expected = String::with_capacity(region.text.len());
     let mut at = 0;
@@ -764,6 +771,10 @@ mod tests {
         assert!(map.crosses_opaque(4..5));
         assert!(map.crosses_opaque(5..7), "an edit over the hidden run");
         assert!(!map.crosses_opaque(0..3));
+        // Ranges that only end at the hidden run stay on their side.
+        assert!(!map.crosses_opaque(5..6));
+        assert!(!map.crosses_opaque(6..7));
+        assert!(!map.crosses_opaque(6..6));
     }
 
     #[test]

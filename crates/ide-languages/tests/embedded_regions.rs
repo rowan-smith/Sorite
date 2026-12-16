@@ -126,3 +126,117 @@ fn documents_without_annotations_cost_no_decoding() {
     );
     assert!(found.is_empty(), "content alone never makes a region");
 }
+
+/// Classes of the host spans that cover exactly `needle` (its first
+/// occurrence after `after`).
+fn classes_at(
+    spans: &[ide_languages::HighlightSpan],
+    source: &str,
+    after: &str,
+    needle: &str,
+) -> Vec<ide_languages::HighlightClass> {
+    let base = source.find(after).unwrap();
+    let start = base + source[base..].find(needle).unwrap();
+    let range = start..start + needle.len();
+    spans
+        .iter()
+        .filter(|s| s.bytes.start < range.end && range.start < s.bytes.end)
+        .map(|s| s.class)
+        .collect()
+}
+
+/// Annotated regions are highlighted in their own grammar through the
+/// source map: an escaped quote maps to its host escape, a placeholder
+/// keeps the literal's colour, and SQL (no grammar) adds nothing.
+#[test]
+fn annotated_regions_are_highlighted_in_their_own_language() {
+    use ide_languages::HighlightClass;
+    let rust = "fn f() {\n    // language=json\n    let j = \"{\\\"key\\\": true}\";\n    // language=sql\n    let q = \"SELECT true\";\n}\n";
+    let doc = Document::from_text(rust);
+    let mut tree = SyntaxTree::new(GrammarId::Rust).unwrap();
+    tree.parse(doc.rope());
+    let (found, _) = tree.annotated_regions(
+        doc.rope(),
+        &ide_lang_rust::literals::RustLiterals,
+        &provenance(),
+        &EmbeddedLimits::DEFAULT,
+    );
+    assert_eq!(found.len(), 2);
+    let plain = tree.highlights(doc.rope(), 0..rust.len());
+    let spans = tree.highlights_with_regions(doc.rope(), 0..rust.len(), &found);
+    // Without regions the whole literal is a string.
+    assert_eq!(
+        classes_at(&plain, rust, "let j", "true"),
+        [HighlightClass::String]
+    );
+    // With them, JSON's `true` is a constant; the key keeps a string
+    // colour from JSON's own grammar, across the escaped quotes.
+    let json_true = classes_at(&spans, rust, "let j", "true");
+    assert!(
+        !json_true.contains(&HighlightClass::String),
+        "{json_true:?} {spans:?}"
+    );
+    // SQL has no grammar: its literal is unchanged.
+    assert_eq!(
+        classes_at(&spans, rust, "let q", "true"),
+        classes_at(&plain, rust, "let q", "true")
+    );
+    // Spans stay sorted, disjoint and inside the window.
+    for pair in spans.windows(2) {
+        assert!(pair[0].bytes.end <= pair[1].bytes.start);
+    }
+    let window = rust.find("let j").unwrap()..rust.find("// language=sql").unwrap();
+    let clipped = tree.highlights_with_regions(doc.rope(), window.clone(), &found);
+    assert!(
+        clipped
+            .iter()
+            .all(|s| window.start <= s.bytes.start && s.bytes.end <= window.end)
+    );
+}
+
+#[test]
+fn placeholders_keep_the_literal_colour() {
+    let python = "# language=javascript\nX = f'let a = {value} + 1'\n";
+    let doc = Document::from_text(python);
+    let mut tree = SyntaxTree::new(GrammarId::Python).unwrap();
+    tree.parse(doc.rope());
+    let (found, _) = tree.annotated_regions(
+        doc.rope(),
+        &ide_lang_python::literals::PythonLiterals,
+        &provenance(),
+        &EmbeddedLimits::DEFAULT,
+    );
+    assert_eq!(found.len(), 1);
+    let plain = tree.highlights(doc.rope(), 0..python.len());
+    let spans = tree.highlights_with_regions(doc.rope(), 0..python.len(), &found);
+    // `let` is a JavaScript keyword now.
+    assert_ne!(
+        classes_at(&spans, python, "X =", "let"),
+        classes_at(&plain, python, "X =", "let")
+    );
+    // The replacement field is host code: no JavaScript class lands on it.
+    assert_eq!(
+        classes_at(&spans, python, "X =", "value"),
+        classes_at(&plain, python, "X =", "value")
+    );
+}
+
+/// Implicit concatenation in Python is one region; the joins are hidden.
+#[test]
+fn python_concatenations_are_one_region() {
+    let python = "# language=sql\nQ = (\"SELECT id \"  # columns\n     f'FROM {t}')\n";
+    let (found, _) = regions(
+        GrammarId::Python,
+        python,
+        &ide_lang_python::literals::PythonLiterals,
+        &EmbeddedLimits::DEFAULT,
+    );
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].text, "SELECT id FROM __hole0__");
+    let from = python.find("FROM").unwrap();
+    assert_eq!(
+        found[0].map.to_virtual(from, Affinity::Start),
+        Mapped::Exact(10)
+    );
+    assert_eq!(&python[found[0].literal.clone()].chars().next(), &Some('"'));
+}

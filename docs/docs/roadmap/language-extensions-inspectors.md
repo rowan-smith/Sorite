@@ -272,9 +272,26 @@ Before ADR 0096, the owner approved a small provider-neutral amendment to format
   - A language with no extensions or file names is now accepted only when it names an analysis provider (it can only be embedded). Test: `crates/ide-extensions/tests/metadata.rs`, `a_language_without_files_needs_an_analyser_for_embedded_use`.
   - Test: `crates/ide-core/tests/analysis.rs`, `embedded_regexes_are_checked_only_by_their_own_engine`: an unclosed group in a Rust raw string is reported as "Rust regex: ..."; a Python pattern with the same mistake is found as a region but not checked.
   - Still to come in D-6: dialect-specific static analysis for other engines, and authoritative matching through runtimes or verified ports (P4-023, AW-002).
+- **Slice 2f: highlighting inside regions.** The syntax worker now finds a document's annotated regions before highlighting, and `SyntaxTree::highlights_with_regions` highlights each region in its own language where a grammar is built in (JSON, YAML, TOML, JavaScript, TypeScript, Python, Rust and the others; annotation names use the fence spellings, such as `csharp`).
+  - Spans map to the host through the source map, so an escaped quote is coloured as its escape sequence. A span that overlaps a placeholder is left out, so host code in an f-string keeps the literal's colour.
+  - Markdown fences use the same code path, and the golden test is unchanged.
+  - The bounds are those of Markdown's injections: regions in the visible window only, at most 512, 64 KiB each, cached by content.
+  - SQL and regex have no grammar, so their literals look as before. Lexical highlighting for SQL stays in P4-035 (decision D-2).
+  - Tests: `crates/ide-languages/tests/embedded_regions.rs`, `annotated_regions_are_highlighted_in_their_own_language` and `placeholders_keep_the_literal_colour`.
+- **Slice 2g: completion inside regions.** With the caret inside an annotated literal, completion asks the region's analyser (SQL keywords today) instead of the host's.
+  - The word being completed is taken in the decoded text, so an escape such as `\n` just before it is not part of it.
+  - Each item's insertion is written into the literal through the host codec and validated like any region edit, by decoding the rebuilt literal. Items the literal cannot hold are left out. At most 200 items are checked.
+  - The answer is used only for the same host revision, region and caret, under the analyser's current stamp. A caret inside an escape or an interpolation, or a region whose analyser offers no completion (regex), falls back to the host's own completion.
+  - Edit validation now decodes only the literal, not the whole file, so its cost follows the literal's size. Codecs are documented as reading nothing outside the literal.
+  - Test: `crates/ide-core/tests/analysis.rs`, `completion_inside_an_annotated_literal_comes_from_its_language`.
+- **Slice 2h: Python implicit concatenation.** An annotation before `("SELECT id " "FROM t")` (adjacent strings, possibly across lines in brackets, with comments or line continuations between them) now names one region: the parts' texts joined, f-string fields still placeholders.
+  - What lies between two parts (the closing quote, blanks, comments, the next prefix and opening quote) is a hidden run in the source map, so nothing maps into it and no edit lands there.
+  - An insertion must be spelled the same way in every part, or it is refused. A part with a quote inside an f-string field is refused rather than guessed at. At most 256 parts are decoded.
+  - Hidden runs: an edit that only ends at one now stays on its own side and is allowed; an edit that spans one is still refused (`SourceMap::crosses_opaque`).
+  - Tests: `ide-lang-python` unit tests `concatenated_strings_are_one_region_with_hidden_joins` and `edits_into_concatenations_need_one_spelling`; `crates/ide-languages/tests/embedded_regions.rs` `python_concatenations_are_one_region`; `crates/ide-core/tests/analysis.rs` `a_python_concatenation_is_checked_as_one_statement`.
+  - Concatenation with `+` or across variables is not followed. That needs the semantic fact model (P4-002).
 - **Next** (not started):
-  - outline and completion inside regions;
-  - highlighting inside regions;
+  - outline inside regions;
   - Python concatenated literals;
   - measurements of typing latency and memory with regions.
 

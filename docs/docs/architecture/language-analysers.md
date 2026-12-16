@@ -38,6 +38,10 @@ let q = "SELECT id FROM users WHERE name = $1";
 
 The host language's `literals` provider decodes the literal (escapes, and f-string fields as opaque placeholders). The analyser then sees the decoded text as a virtual document, and its diagnostics come back to the right characters of the host, with source `sql (embedded)`. Content alone never makes a region, and `language=none` turns a literal off.
 
+A region whose language has a built-in grammar (for example `// language=json`) is also highlighted in that language, through the same source map. Host code inside an f-string keeps the literal's colour. SQL and regex have no grammar, so their literals are not highlighted yet (lexical highlighting is P4-035).
+
+Completion inside an annotated literal comes from the region's analyser. Each insertion is written through the host's literal codec and checked before it is offered, so accepting an item never breaks the literal.
+
 ## Limits
 
 The host enforces these on every call (`AnalysisLimits::DEFAULT`):

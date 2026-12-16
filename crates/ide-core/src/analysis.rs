@@ -77,8 +77,11 @@ pub struct Stamp {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Call {
     Analyse,
+    /// Completion at byte `offset` of the job's text: the document's, or
+    /// embedded region `region`'s.
     Complete {
         offset: usize,
+        region: Option<u32>,
     },
     Format {
         range: Option<Range<usize>>,
@@ -139,6 +142,21 @@ pub struct Job {
     pub call: Call,
 }
 
+/// An analyser's completion item as the core's completion list takes it.
+pub(super) fn structured_completion(
+    c: CompletionItem,
+) -> crate::session::supporting::StructuredCompletion {
+    crate::session::supporting::StructuredCompletion {
+        label: c.label,
+        insert: c.insert,
+        kind: serde_json::from_value(serde_json::json!(c.kind))
+            .unwrap_or(ide_languages::lsp::lsp_types::CompletionItemKind::TEXT),
+        detail: c.detail,
+        documentation: None,
+        deprecated: false,
+    }
+}
+
 /// A finished completion or formatting call, for the root to use if the
 /// document has not moved on.
 #[derive(Debug, Clone)]
@@ -146,7 +164,9 @@ pub enum Answer {
     Completions {
         doc: DocumentId,
         stamp: Stamp,
+        /// Byte offset in the document, or in region `region`'s text.
         offset: usize,
+        region: Option<u32>,
         items: Vec<CompletionItem>,
     },
     Format {
@@ -308,7 +328,7 @@ fn run(analyser: &dyn Analyser, work: Work, limits: &AnalysisLimits) -> Done {
             Call::Analyse | Call::AnalyseRegion { .. } => {
                 analyser.analyse(&request).map(Output::Analysis)
             }
-            Call::Complete { offset } => analyser
+            Call::Complete { offset, .. } => analyser
                 .complete(&request, *offset)
                 .map(Output::Completions),
             Call::Format { range, options } => analyser
@@ -732,7 +752,7 @@ impl AnalysisState {
                         doc.fresh = true;
                     }
                     Ok(Output::Completions(mut items)) => {
-                        let Call::Complete { offset } = done.call else {
+                        let Call::Complete { offset, region } = done.call else {
                             continue;
                         };
                         ide_languages::analysis::bound_completions(&mut items, &limits);
@@ -740,6 +760,7 @@ impl AnalysisState {
                             doc: done.doc,
                             stamp: done.stamp,
                             offset,
+                            region,
                             items,
                         });
                     }
@@ -1400,7 +1421,14 @@ impl Ide {
         };
         let doc = &self.documents[&id];
         let offset = doc.text.char_to_byte(doc.selection.head);
-        let Some(job) = self.analysis_job(id, &provider, Call::Complete { offset }) else {
+        let Some(job) = self.analysis_job(
+            id,
+            &provider,
+            Call::Complete {
+                offset,
+                region: None,
+            },
+        ) else {
             return false;
         };
         if let Err(why) = self.analysis.post(&provider, job) {
@@ -1451,6 +1479,14 @@ impl Ide {
                     doc: id,
                     stamp,
                     offset,
+                    region: Some(index),
+                    items,
+                } => self.embedded_completion_answer(id, index, stamp, offset, items),
+                Answer::Completions {
+                    doc: id,
+                    stamp,
+                    offset,
+                    region: None,
                     items,
                 } => {
                     let Some(doc) = self.documents.get(&id) else {
@@ -1473,18 +1509,7 @@ impl Ide {
                     {
                         anchor -= 1;
                     }
-                    let items = items
-                        .into_iter()
-                        .map(|c| crate::session::supporting::StructuredCompletion {
-                            label: c.label,
-                            insert: c.insert,
-                            kind: serde_json::from_value(serde_json::json!(c.kind))
-                                .unwrap_or(ide_languages::lsp::lsp_types::CompletionItemKind::TEXT),
-                            detail: c.detail,
-                            documentation: None,
-                            deprecated: false,
-                        })
-                        .collect();
+                    let items = items.into_iter().map(structured_completion).collect();
                     self.start_structured_completion(id, caret - anchor, false, items);
                 }
                 Answer::Format {

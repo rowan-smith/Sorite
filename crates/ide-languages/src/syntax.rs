@@ -11,7 +11,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use ide_language_api::embedded::{
-    self, EmbeddedLimits, EmbeddedRegion, LiteralCodec, Provenance, RegionSource, SourceMap, Target,
+    self, EmbeddedLimits, EmbeddedRegion, LiteralCodec, Provenance, RegionSource, SegmentKind,
+    SourceMap, Target,
 };
 use ide_text::{AppliedChange, ByteTextPosition, Rope};
 use tree_sitter::{
@@ -674,6 +675,23 @@ impl SyntaxTree {
 
     /// Classified, non-overlapping spans intersecting `byte_range`.
     pub fn highlights(&self, rope: &Rope, byte_range: Range<usize>) -> Vec<HighlightSpan> {
+        self.highlights_with_regions(rope, byte_range, &[])
+    }
+
+    /// [`Self::highlights`], with annotated embedded regions (ADR 0096)
+    /// highlighted in their own language where it has a built-in grammar.
+    /// Region spans map to the host through each region's source map;
+    /// spans that overlap an interpolation placeholder are left out, so
+    /// host code inside a literal keeps the literal's colour. Regions for
+    /// languages without a grammar (SQL, regex) add nothing: their
+    /// lexical highlighting is Phase 4 work (P4-035). Bounded like
+    /// Markdown's injections and cached by content.
+    pub fn highlights_with_regions(
+        &self,
+        rope: &Rope,
+        byte_range: Range<usize>,
+        regions: &[EmbeddedRegion],
+    ) -> Vec<HighlightSpan> {
         let Some(tree) = &self.tree else {
             return Vec::new();
         };
@@ -701,7 +719,61 @@ impl SyntaxTree {
         if self.grammar_id == GrammarId::Markdown {
             self.markdown_injections(tree, rope, start..end, &mut raw);
         }
+        let visible: Vec<&EmbeddedRegion> = regions
+            .iter()
+            .filter(|r| r.host.start < end && start < r.host.end)
+            .take(MAX_INJECTIONS)
+            .collect();
+        for region in visible {
+            self.region_spans(region, start..end, &mut raw);
+        }
         flatten(raw)
+    }
+
+    /// Spans of one region in its own grammar, mapped to the host and
+    /// clipped to `visible`. Nothing for a language without a grammar,
+    /// a region over the snippet bound, or a span over a placeholder.
+    fn region_spans(
+        &self,
+        region: &EmbeddedRegion,
+        visible: Range<usize>,
+        raw: &mut Vec<HighlightSpan>,
+    ) {
+        // Language ids and fence tags share their spellings (`csharp`).
+        let Some(grammar) = grammar_for_fence(region.target.language.as_str()) else {
+            return;
+        };
+        if region.text.len() > MAX_INJECTION_BYTES {
+            return;
+        }
+        let placeholders: Vec<Range<usize>> = region
+            .map
+            .segments()
+            .iter()
+            .filter(|s| s.kind == SegmentKind::Placeholder)
+            .map(|s| s.virt.clone())
+            .collect();
+        for span in self
+            .injected_spans(Injected::Grammar(grammar), &region.text)
+            .iter()
+        {
+            if placeholders
+                .iter()
+                .any(|p| span.bytes.start < p.end && p.start < span.bytes.end)
+            {
+                continue;
+            }
+            let Some(bytes) = region.map.range_to_host_display(span.bytes.clone()) else {
+                continue;
+            };
+            let bytes = bytes.start.max(visible.start)..bytes.end.min(visible.end);
+            if bytes.start < bytes.end {
+                raw.push(HighlightSpan {
+                    bytes,
+                    class: span.class,
+                });
+            }
+        }
     }
 
     /// What Markdown embeds that intersects `visible`, in document order
@@ -912,17 +984,7 @@ impl SyntaxTree {
         }
         let (regions, _) = embedded::select(regions, &HIGHLIGHT_REGION_LIMITS);
         for region in regions {
-            let Some(grammar) = GrammarId::from_name(region.target.language.as_str()) else {
-                continue;
-            };
-            for span in self
-                .injected_spans(Injected::Grammar(grammar), &region.text)
-                .iter()
-            {
-                if let Some(bytes) = region.map.range_to_host_display(span.bytes.clone()) {
-                    push(raw, bytes, span.class);
-                }
-            }
+            self.region_spans(&region, visible.clone(), raw);
         }
     }
 
