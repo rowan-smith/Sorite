@@ -674,7 +674,10 @@ fn the_bundled_sql_analyser_follows_the_dialect_setting() {
     fs::write(&path, "CREATE TABLE app.t (a int);\nSELECT 'it\\'s';\n").unwrap();
     let id = ide.open_file(&path).unwrap();
     settle(&mut ide);
-    assert_eq!(messages(&ide, id), ["sql|Lexical: This string is never closed"]);
+    assert_eq!(
+        messages(&ide, id),
+        ["sql|Lexical: This string is never closed"]
+    );
     ide.request_outline(id).unwrap();
     let names: Vec<String> = ide
         .outline(id)
