@@ -143,13 +143,13 @@ class Impact(unittest.TestCase):
         # The shared contract crate is a leaf under most of the workspace.
         self.assertEqual(sorted(ci.dependants(WS, {"ide-contracts"})),
                          ["axiom-desktop", "axiom-perf", "ide-ai", "ide-artifacts", "ide-artifacts-native", "ide-contracts", "ide-core", "ide-debug",
-                          "ide-editor-decorations", "ide-extensions", "ide-hosting", "ide-hosting-github", "ide-hosting-gitlab", "ide-http", "ide-lang-cpp", "ide-lang-dotnet", "ide-lang-java", "ide-lang-javascript", "ide-lang-python", "ide-lang-rust", "ide-lang-sql",
+                          "ide-editor-decorations", "ide-extensions", "ide-hosting", "ide-hosting-github", "ide-hosting-gitlab", "ide-http", "ide-lang-cpp", "ide-lang-dotnet", "ide-lang-java", "ide-lang-javascript", "ide-lang-python", "ide-lang-regex", "ide-lang-rust", "ide-lang-sql",
                           "ide-language-api", "ide-languages", "ide-process", "ide-schemas", "ide-terminal",
                           "ide-toolchains", "ide-vcs", "ide-vcs-git"])
         # The language provider contract sits under the language registry.
         self.assertEqual(sorted(ci.dependants(WS, {"ide-language-api"})),
                          ["axiom-desktop", "axiom-perf", "ide-core", "ide-lang-cpp", "ide-lang-dotnet",
-                          "ide-lang-java", "ide-lang-javascript", "ide-lang-python", "ide-lang-rust", "ide-lang-sql",
+                          "ide-lang-java", "ide-lang-javascript", "ide-lang-python", "ide-lang-regex", "ide-lang-rust", "ide-lang-sql",
                           "ide-language-api", "ide-languages", "ide-schemas"])
         # The artifact contract sits under the .NET, Java, JavaScript, Python and
         # SQL modules (their inspectors and listings), the native inspector, the

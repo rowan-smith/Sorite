@@ -180,6 +180,7 @@ pub const BUNDLED_EXTENSIONS: &[&str] = &[
     include_str!("../../../extensions/languages/javascript/extension.toml"),
     include_str!("../../../extensions/languages/cpp/extension.toml"),
     include_str!("../../../extensions/languages/sql/extension.toml"),
+    include_str!("../../../extensions/languages/regex/extension.toml"),
     include_str!("../../../extensions/editor/rainbow/brackets/extension.toml"),
     include_str!("../../../extensions/editor/rainbow/indents/extension.toml"),
 ];

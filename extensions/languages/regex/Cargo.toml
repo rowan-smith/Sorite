@@ -1,0 +1,16 @@
+[package]
+name = "ide-lang-regex"
+description = "Regular expressions in strings of other languages (ADR 0096, decision D-6): syntax checks for the Rust regex dialect, with the engine named. Nothing is matched or run."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+ide-language-api.workspace = true
+regex-syntax.workspace = true
+
+[lints]
+workspace = true

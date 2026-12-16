@@ -266,9 +266,15 @@ Before ADR 0096, the owner approved a small provider-neutral amendment to format
   - Regions record the whole literal (`EmbeddedRegion::literal`). An edit that would touch a placeholder refuses the whole outcome.
   - Test: `an_embedded_region_is_formatted_through_its_literal`. It covers a complete format with escaped quotes, one undo step, a refused region with a lexical error, and a request away from any region.
   - Not yet a command. A palette entry and native UI need the NF queue.
+- **Slice 2e: regular expressions (D-6, first phase).** A new bundled extension, `sorite.regex` (crate `ide-lang-regex`), contributes the language `regex` and an analyser.
+  - It checks only the Rust `regex` engine, with `regex-syntax` (already in the product graph through `regex`, so no size is added). The engine comes from the annotation's `dialect=rust`, or from a Rust host when there is no dialect. The core now passes the host's language to region analysers as the `host_language` setting.
+  - Other engines are not checked and get no diagnostics: approximating them would present guesses as facts. Nothing is matched or run.
+  - A language with no extensions or file names is now accepted only when it names an analysis provider (it can only be embedded). Test: `crates/ide-extensions/tests/metadata.rs`, `a_language_without_files_needs_an_analyser_for_embedded_use`.
+  - Test: `crates/ide-core/tests/analysis.rs`, `embedded_regexes_are_checked_only_by_their_own_engine`: an unclosed group in a Rust raw string is reported as "Rust regex: ..."; a Python pattern with the same mistake is found as a region but not checked.
+  - Still to come in D-6: dialect-specific static analysis for other engines, and authoritative matching through runtimes or verified ports (P4-023, AW-002).
 - **Next** (not started):
   - outline and completion inside regions;
-  - a regex analyser (D-6) and highlighting inside regions;
+  - highlighting inside regions;
   - Python concatenated literals;
   - measurements of typing latency and memory with regions.
 

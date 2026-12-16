@@ -66,6 +66,14 @@ Per language, `[language.<id>] analysis` decides who answers when a language ser
 
 When a server starts or stops, or the extension is disabled, the analyser's results are removed or computed again within one tick.
 
+## Regular expressions
+
+`sorite.regex/analysis` (`extensions/languages/regex`) checks patterns in annotated strings (`// language=regex`). The language `regex` has no files of its own, so it is only ever embedded.
+
+- **One engine, named.** Only the Rust `regex` engine is checked, with `regex-syntax`: the parser that engine itself uses, already in the build through `regex`. A pattern is checked when the annotation says `dialect=rust`, or when it has no dialect and sits in a Rust file. Diagnostics start with "Rust regex:".
+- **No guesses.** Patterns for Python `re`, JavaScript, PCRE, Java or .NET are not checked at all. Their rules differ (look-behind, named groups, escapes), so another engine's verdict would be a guess shown as a fact. Checking them needs each runtime or a verified port (decision D-6, P4-023).
+- **Never run.** Nothing is matched or executed. Nesting is bounded (128 levels), and the core's region limits apply as for any analyser.
+
 ## SQL
 
 `sorite.sql/analysis` lives in `extensions/languages/sql/src/analysis/`. The setting `sorite.sql.dialect` chooses `generic`, `postgresql`, `sqlserver`, `sqlite` or `mysql`.

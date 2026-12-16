@@ -60,6 +60,7 @@ flowchart LR
 ## Implementation notes
 
 - The contract lives in `ide_language_api::embedded`. Host literal codecs are a provider role, `literals` (contract `sorite.language.literals`, provider contract 3.14), bound in each language's manifest like the other roles.
+- A language may be contributed with no files of its own when it names an analysis provider; it is then only ever embedded (`regex`, from `sorite.regex`). Region analysers receive the host document's language as the `host_language` setting.
 - Progress and evidence are kept in the [plan's ledger](../roadmap/language-extensions-inspectors.md#adr-0096-slice-1-contract-and-markdown-2026-12-16).
 
 ## Alternatives considered

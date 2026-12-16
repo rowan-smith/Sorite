@@ -802,7 +802,11 @@ fn an_embedded_region_is_formatted_through_its_literal() {
     assert!(sql.contains("\"t\"") && sql.contains('\n'), "{sql:?}");
     assert!(text.contains("\\\"t\\\""), "{text}");
     ide.undo(id);
-    assert_eq!(ide.document(id).unwrap().text.text(), source, "one undo step");
+    assert_eq!(
+        ide.document(id).unwrap().text.text(),
+        source,
+        "one undo step"
+    );
 
     // A region with a lexical error is refused whole.
     settle_all(&mut ide);
@@ -814,4 +818,51 @@ fn an_embedded_region_is_formatted_through_its_literal() {
     assert_eq!(ide.document(id).unwrap().text.text(), source);
     // Nowhere near a region.
     assert!(ide.format_embedded_region(id, 0).is_err());
+}
+
+/// A regex in a Rust string is checked by the Rust engine's own parser
+/// (decision D-6); one in Python is not checked, since no Python-engine
+/// validator exists yet.
+#[test]
+fn embedded_regexes_are_checked_only_by_their_own_engine() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("w");
+    fs::create_dir_all(&root).unwrap();
+    let root = ide_core::workspace::canonicalize(&root).unwrap();
+    let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(dir.path().join("config"))));
+    ide.open_workspace(&root).unwrap();
+    let rust = root.join("lib.rs");
+    let rust_source = "fn f() {\n    // language=regex\n    let re = r\"^\\d+(a\";\n}\n";
+    fs::write(&rust, rust_source).unwrap();
+    let python = root.join("m.py");
+    fs::write(&python, "# language=regex\nPATTERN = r'(?<=x)(a'\n").unwrap();
+    let rust = ide.open_file(&rust).unwrap();
+    let python = ide.open_file(&python).unwrap();
+    for _ in 0..4 {
+        assert!(ide.wait_for_syntax(Duration::from_secs(10)));
+        ide.poll(Instant::now());
+        settle(&mut ide);
+    }
+    let embedded = |ide: &Ide, id| -> Vec<String> {
+        ide.document(id)
+            .unwrap()
+            .diagnostics
+            .iter()
+            .filter(|d| d.source.as_deref() == Some("regex (embedded)"))
+            .map(|d| d.message.clone())
+            .collect()
+    };
+    let found = embedded(&ide, rust);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].starts_with("Rust regex:"), "{found:?}");
+    assert!(embedded(&ide, python).is_empty());
+    assert_eq!(
+        ide.embedded_status(python)
+            .unwrap()
+            .regions
+            .unwrap()
+            .regions
+            .len(),
+        1
+    );
 }

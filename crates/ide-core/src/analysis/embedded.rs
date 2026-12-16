@@ -147,18 +147,24 @@ impl Ide {
     }
 
     /// The analyser's settings for a region: its language's, with the
-    /// region's dialect (from its annotation) as the `dialect` setting.
+    /// region's dialect (from its annotation) as the `dialect` setting and
+    /// the host document's language as `host_language`.
     fn region_settings(
         &self,
+        host: DocumentId,
         provider: &ProviderId,
         region: &EmbeddedRegion,
     ) -> Vec<(String, String)> {
         let mut settings = self.analysis_settings(provider, &region.target.language);
+        if let Some(doc) = self.documents.get(&host) {
+            settings.retain(|(k, _)| k != "host_language");
+            settings.push(("host_language".into(), doc.language.as_str().to_owned()));
+        }
         if let Some(dialect) = &region.target.dialect {
             settings.retain(|(k, _)| k != "dialect");
             settings.push(("dialect".into(), dialect.clone()));
-            settings.sort();
         }
+        settings.sort();
         settings
     }
 
@@ -270,7 +276,7 @@ impl Ide {
                     revision,
                     language: region.target.language.clone(),
                     text: Arc::from(region.text.as_str()),
-                    settings: self.region_settings(&provider, region),
+                    settings: self.region_settings(id, &provider, region),
                     call: Call::AnalyseRegion {
                         index: u32::try_from(index).unwrap_or(u32::MAX),
                     },
@@ -339,7 +345,8 @@ impl Ide {
             {
                 continue;
             }
-            let settings = settings_hash(&self.region_settings(&answer.provider, region));
+            let settings =
+                settings_hash(&self.region_settings(answer.doc, &answer.provider, region));
             if self.analysis.stamp(&answer.provider, revision, settings) != Some(answer.stamp) {
                 continue;
             }
@@ -510,7 +517,7 @@ impl Ide {
             revision: region.provenance.host_revision,
             language: region.target.language.clone(),
             text: Arc::from(region.text.as_str()),
-            settings: self.region_settings(&provider, &region),
+            settings: self.region_settings(id, &provider, &region),
             call: Call::FormatRegion {
                 index,
                 options: FormatOptions {
@@ -557,7 +564,7 @@ impl Ide {
         let Some(provider) = self.region_analyser(&region.target.language) else {
             return;
         };
-        let settings = settings_hash(&self.region_settings(&provider, &region));
+        let settings = settings_hash(&self.region_settings(id, &provider, &region));
         if self.analysis.stamp(&provider, revision, settings) != Some(stamp) {
             return;
         }

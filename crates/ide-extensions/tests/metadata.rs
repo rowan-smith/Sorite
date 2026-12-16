@@ -376,3 +376,24 @@ fn format_4_bundled_manifests_load_like_their_format_5_successors() {
     }
     assert!(seen >= 9);
 }
+
+#[test]
+fn a_language_without_files_needs_an_analyser_for_embedded_use() {
+    let bare = v5(
+        "",
+        "[[contributes.languages]]\nid = \"re\"\nname = \"Re\"\n",
+    );
+    assert!(
+        errors(&bare)
+            .iter()
+            .any(|e| e.to_string().contains("analysis provider for embedded use")),
+        "{:?}",
+        errors(&bare)
+    );
+    let embedded = v5(
+        "",
+        "[[contributes.languages]]\nid = \"re\"\nname = \"Re\"\n\
+         [contributes.languages.providers]\nanalysis = \"acme.go/analysis\"\n",
+    );
+    assert!(errors(&embedded).is_empty(), "{:?}", errors(&embedded));
+}
