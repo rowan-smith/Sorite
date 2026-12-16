@@ -1,0 +1,142 @@
+[
+  {
+    "Plan": {
+      "Node Type": "Aggregate",
+      "Strategy": "Hashed",
+      "Partial Mode": "Simple",
+      "Parallel Aware": false,
+      "Async Capable": false,
+      "Startup Cost": 5767.06,
+      "Total Cost": 5767.11,
+      "Plan Rows": 4,
+      "Plan Width": 37,
+      "Actual Startup Time": 755.942,
+      "Actual Total Time": 755.946,
+      "Actual Rows": 4,
+      "Actual Loops": 1,
+      "Group Key": ["c.region"],
+      "Planned Partitions": 0,
+      "HashAgg Batches": 1,
+      "Peak Memory Usage": 24,
+      "Disk Usage": 0,
+      "Plans": [
+        {
+          "Node Type": "Aggregate",
+          "Strategy": "Hashed",
+          "Partial Mode": "Simple",
+          "Parent Relationship": "InitPlan",
+          "Subplan Name": "CTE big",
+          "Parallel Aware": false,
+          "Async Capable": false,
+          "Startup Cost": 4410.00,
+          "Total Cost": 4658.61,
+          "Plan Rows": 19889,
+          "Plan Width": 36,
+          "Actual Startup Time": 565.404,
+          "Actual Total Time": 575.863,
+          "Actual Rows": 20000,
+          "Actual Loops": 1,
+          "Group Key": ["orders.customer_id"],
+          "Planned Partitions": 0,
+          "HashAgg Batches": 5,
+          "Peak Memory Usage": 8241,
+          "Disk Usage": 224,
+          "Plans": [
+            {
+              "Node Type": "Seq Scan",
+              "Parent Relationship": "Outer",
+              "Parallel Aware": false,
+              "Async Capable": false,
+              "Relation Name": "orders",
+              "Alias": "orders",
+              "Startup Cost": 0.00,
+              "Total Cost": 3410.00,
+              "Plan Rows": 200000,
+              "Plan Width": 10,
+              "Actual Startup Time": 174.849,
+              "Actual Total Time": 481.680,
+              "Actual Rows": 200000,
+              "Actual Loops": 1
+            }
+          ]
+        },
+        {
+          "Node Type": "Hash Join",
+          "Parent Relationship": "Outer",
+          "Parallel Aware": false,
+          "Async Capable": false,
+          "Join Type": "Inner",
+          "Startup Cost": 559.00,
+          "Total Cost": 1009.00,
+          "Plan Rows": 19889,
+          "Plan Width": 37,
+          "Actual Startup Time": 735.396,
+          "Actual Total Time": 753.373,
+          "Actual Rows": 20000,
+          "Actual Loops": 1,
+          "Inner Unique": true,
+          "Hash Cond": "(b.customer_id = c.id)",
+          "Plans": [
+            {
+              "Node Type": "CTE Scan",
+              "Parent Relationship": "Outer",
+              "Parallel Aware": false,
+              "Async Capable": false,
+              "CTE Name": "big",
+              "Alias": "b",
+              "Startup Cost": 0.00,
+              "Total Cost": 397.78,
+              "Plan Rows": 19889,
+              "Plan Width": 36,
+              "Actual Startup Time": 565.409,
+              "Actual Total Time": 578.769,
+              "Actual Rows": 20000,
+              "Actual Loops": 1
+            },
+            {
+              "Node Type": "Hash",
+              "Parent Relationship": "Inner",
+              "Parallel Aware": false,
+              "Async Capable": false,
+              "Startup Cost": 309.00,
+              "Total Cost": 309.00,
+              "Plan Rows": 20000,
+              "Plan Width": 9,
+              "Actual Startup Time": 169.850,
+              "Actual Total Time": 169.851,
+              "Actual Rows": 20000,
+              "Actual Loops": 1,
+              "Hash Buckets": 32768,
+              "Original Hash Buckets": 32768,
+              "Hash Batches": 1,
+              "Original Hash Batches": 1,
+              "Peak Memory Usage": 1116,
+              "Plans": [
+                {
+                  "Node Type": "Seq Scan",
+                  "Parent Relationship": "Outer",
+                  "Parallel Aware": false,
+                  "Async Capable": false,
+                  "Relation Name": "customers",
+                  "Alias": "c",
+                  "Startup Cost": 0.00,
+                  "Total Cost": 309.00,
+                  "Plan Rows": 20000,
+                  "Plan Width": 9,
+                  "Actual Startup Time": 164.613,
+                  "Actual Total Time": 167.404,
+                  "Actual Rows": 20000,
+                  "Actual Loops": 1
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "Planning Time": 349.884,
+    "Triggers": [
+    ],
+    "Execution Time": 756.963
+  }
+]

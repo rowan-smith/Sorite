@@ -228,6 +228,13 @@ impl Reader<'_, '_> {
             time_ms: per_loop_time.map(|t| t * loops.unwrap_or(1.0) / processes),
             ..PlanNode::default()
         };
+        if text("Parent Relationship").as_deref() == Some("InitPlan") {
+            node.defines_cte =
+                text("Subplan Name").and_then(|n| n.strip_prefix("CTE ").map(str::to_owned));
+        }
+        if node.operation == "CTE Scan" {
+            node.scans_cte = text("CTE Name");
+        }
         if loops == Some(0.0) {
             node.warnings.push("never executed".into());
         }
