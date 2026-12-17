@@ -34,7 +34,7 @@ The owner accepted the follow-up review and the corrective work. **`18d34f33` is
 | Item | Decision |
 |---|---|
 | FU-1 | Resolved by `593f02e0` (native trace points at `18d34f33` and run 49898027119), integrated into `yyz7ay` in `beb9a5bf` |
-| FU-2 | No history rewrite; existing hashes and evidence are kept. Every future commit and merge uses the Rono identity |
+| FU-2 | No history rewrite; existing hashes and evidence are kept. Every future commit and merge uses the Rono identity. Superseded on 2026-12-17 by a one-time owner-authorised rewrite: see the [acceptance trace](./phase-3-acceptance.md#history-rewrite) |
 | MV-3, MV-4, MV-5 | Required. The owner's later message the same day defers every mandatory owner-run and hardware check to **the end of Phase 5** (not waived), and makes the native workbench the default with the WebView build as the browser and cloud version. Consolidated list: [remaining manual verification](../testing/remaining-verification.md) |
 | MV-6 | Independent binary reproducibility deferred to P4H-012 |
 | MV-7 | Outstanding advisory performance measurements deferred to the existing Phase 4H packages; hardware verification is not waived |

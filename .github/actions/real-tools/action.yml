@@ -203,10 +203,17 @@ runs:
         # no UBSan; MinGW GCC, first on PATH as c++, ships no runtime).
         echo "PREDICT_CC=$LLVM_22\\bin\\clang.exe" >> "$GITHUB_ENV"
         echo "PREDICT_CXX=$LLVM_22\\bin\\clang++.exe" >> "$GITHUB_ENV"
-        # Its own UBSan runtime: the MSVC library folder on LIB holds
-        # Visual Studio's build of the same file name, which does not link.
-        echo "PREDICT_FLAGS=-Wl,/libpath:$LLVM_22\\lib\\clang\\22\\lib\\windows" >> "$GITHUB_ENV"
-        ls "$(cygpath -u "$LLVM_22")/lib/clang/22/lib/windows" | grep -i ubsan || echo "no UBSan runtime in LLVM 22.1.8"
+        # Its own UBSan runtime, named by full path: the MSVC library folder
+        # on LIB holds Visual Studio's build of the same file name, which
+        # does not link, and a /libpath flag does not outrank it. The C
+        # runtime flavour (static or DLL) follows what the library was built
+        # for, read from its /FAILIFMISMATCH record.
+        rt="$(cygpath -u "$LLVM_22")/lib/clang/22/lib/windows"
+        ls "$rt" | grep -i ubsan
+        ubsan="$LLVM_22\\lib\\clang\\22\\lib\\windows"
+        if grep -aq "RuntimeLibrary=MD_DynamicRelease" "$rt/clang_rt.ubsan_standalone-x86_64.lib"; then crt=dll; else crt=static; fi
+        echo "UBSan runtime C runtime: $crt"
+        echo "PREDICT_FLAGS=-fno-sanitize-link-runtime -fms-runtime-lib=$crt $ubsan\\clang_rt.ubsan_standalone-x86_64.lib $ubsan\\clang_rt.ubsan_standalone_cxx-x86_64.lib" >> "$GITHUB_ENV"
 
     # Debug adapters
     - name: Debug adapters available on this platform

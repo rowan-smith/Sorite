@@ -64,7 +64,7 @@ On 2026-12-17 the owner removed every mandatory owner-run or physical-hardware c
 
 The deferred checks are collected, with the machines, tools, artifacts and commands each needs, in FINAL-000 (`next-impl/phase-5-final/000-deferred-owner-hardware-verification.md`) and the [remaining verification](../testing/remaining-verification.md) page. The standing decisions (verification policy and frontend roles) are recorded in [ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md).
 
-The same day the owner also approved **`18d34f33`** with run [49898027119](https://github.com/rowan-smith/Sorite/actions/runs/49898027119) and its eight development builds as the authoritative reconciled engineering acceptance baseline, accepted the follow-up review (FU-1 integrated in `beb9a5bf`; FU-2: no history rewrite, existing hashes and evidence kept, Rono identity for every future commit and merge), moved independent binary reproducibility to P4H-012 (MV-6) and the outstanding advisory performance measurements to the Phase 4H packages (MV-7: P4H-001, 004, 009, 010 and 011 amended). Real-tool runs on macOS and Windows (MV-3) are not a hardware check: they can run on CI runners and stay open for 039. The Java debugging exception (P4-026) and every earlier approved deferral are unchanged.
+The same day the owner also approved **`18d34f33`** with run [49898027119](https://github.com/rowan-smith/Sorite/actions/runs/49898027119) and its eight development builds as the authoritative reconciled engineering acceptance baseline, accepted the follow-up review (FU-1 integrated in `beb9a5bf`; FU-2: no history rewrite, existing hashes and evidence kept, Rono identity for every future commit and merge). FU-2 was later superseded by the one-time [history rewrite](#history-rewrite), moved independent binary reproducibility to P4H-012 (MV-6) and the outstanding advisory performance measurements to the Phase 4H packages (MV-7: P4H-001, 004, 009, 010 and 011 amended). Real-tool runs on macOS and Windows (MV-3) are not a hardware check: they can run on CI runners and stay open for 039. The Java debugging exception (P4-026) and every earlier approved deferral are unchanged.
 
 ## Package trace {#trace}
 
@@ -457,6 +457,22 @@ The owner accepted the [independent review](./phase-3-independent-review.md) and
 ### Linux Secret Service {#secret-service}
 
 The real-toolchains `core` slice starts its own D-Bus session with `dbus-run-session`, unlocks a gnome-keyring with a throwaway password and runs `system_store` with `SYSTEM_STORE_REQUIRED=1`. Nothing of the runner's own session is used. Locally (Linux x86_64 VM, gnome-keyring 46) the test kept, read and deleted a secret through the Secret Service; without a session bus it fails, as required.
+
+## History rewrite (2026-12-17) {#history-rewrite}
+
+On 2026-12-17 (18:08Z) the owner authorised a one-time history rewrite. It supersedes the FU-2 decision ("no history rewrite") for this branch only. Every commit on `claude/project-thread-yyz7ay` after `main` now has the owner's Rono identity as author and committer. The procedure:
+
+1. All workers stopped. The only refs were `main` and `claude/project-thread-yyz7ay`; there were no tags.
+2. Verified Git bundles of the old history were made before the rewrite, and the heads recorded: branch `25db74b9`, `main` `77b2f939`.
+3. `git filter-repo` ran on `main..claude/project-thread-yyz7ay` only, with a mailmap and `--preserve-commit-hashes`. `main` and its GitHub-signed merges were not touched.
+4. Checks on the result:
+   - 1,026 commits, all with Rono as author and committer.
+   - The same 134 merges, and every commit has the same parents (mapped through the rewrite).
+   - Every commit's tree is identical to the original, so no file changed.
+   - Every commit message is byte-identical, including hashes quoted in messages. No AI attribution or co-author trailers were found, and third-party attribution is unchanged.
+5. The branch was force-pushed with a lease on `25db74b9`. The new head is `c079b37e`.
+
+**Old evidence keeps its original revisions.** Every commit hash on this page and in the ledgers before this section names the pre-rewrite commit that CI ran, for example `18d34f33` (now `6a3b01b8`), `2bbe6e47` (now `caeb54a0`) and the rename revision `f0dab02f` (now `492eb0c9`). The trees are identical, so each result applies unchanged to the mapped commit. The full map is in [`history-rewrite-2026-12-17.txt`](pathname:///evidence/history-rewrite-2026-12-17.txt). Archives built before the rewrite still name the old commit in `BUILD-INFO.json`.
 
 ## Owner decisions (2026-12-16) {#decision}
 
