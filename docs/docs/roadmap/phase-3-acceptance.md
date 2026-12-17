@@ -56,7 +56,7 @@ These items were carried from owner decisions. Mandatory owner-run and hardware 
 
 On 2026-12-17 the owner removed every mandatory owner-run or physical-hardware check from the acceptance path until the end of Phase 5: the owner-run kit, physical-hardware performance and hardware counters, screen readers, input methods, real-window, DPI, multi-monitor and GPU checks, physical keychain, DPAPI and Secret Service unlock flows, the physical Windows console check, and execution on Intel macOS hardware. The checks are **deferred, not waived**: they remain requirements of the final acceptance at the end of Phase 5. Results that come from CI runners or the development VM stay labelled as such and are never reported as hardware results. The same decision makes the native workbench the default frontend, with the WebView build kept as the browser and cloud version; that switch is recorded by the native frontend queue.
 
-The deferred checks are collected, with the machines, tools, artifacts and commands each needs, in `next-impl/phase-5-final/000-deferred-owner-hardware-verification.md` (FINAL-000, kept by the native frontend queue).
+The deferred checks are collected, with the machines, tools, artifacts and commands each needs, in FINAL-000 (`next-impl/phase-5-final/000-deferred-owner-hardware-verification.md`) and the [remaining verification](../testing/remaining-verification.md) page. The standing decisions (verification policy and frontend roles) are recorded in [ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md).
 
 The same day the owner also approved **`18d34f33`** with run [49898027119](https://github.com/rowan-smith/Sorite/actions/runs/49898027119) and its eight development builds as the authoritative reconciled engineering acceptance baseline, accepted the follow-up review (FU-1 integrated in `beb9a5bf`; FU-2: no history rewrite, existing hashes and evidence kept, Rono identity for every future commit and merge), moved independent binary reproducibility to P4H-012 (MV-6) and the outstanding advisory performance measurements to the Phase 4H packages (MV-7: P4H-001, 004, 009, 010 and 011 amended). Real-tool runs on macOS and Windows (MV-3) are not a hardware check: they can run on CI runners and stay open for 039. The Java debugging exception (P4-026) and every earlier approved deferral are unchanged.
 
@@ -304,7 +304,7 @@ What holds:
 What blocks a release, beyond the outstanding verification above:
 
 - No physical-hardware results: performance, IME, screen readers, DPI, GPU, keychains and console windows on Windows.
-- The WebView build, still the production default under ADR 0029, starts 16–30% slower and uses about 24 MiB more than at 2.5H on the VM.
+- The WebView build (the production default under ADR 0029 at the time; the native workbench is the default desktop IDE since 2026-12-17, ADR 0098) starts 16–30% slower and uses about 24 MiB more than at 2.5H on the VM.
 - Installers, signing, notarisation and update notifications are not built. They are Phase 4H, per ADR 0097.
 - The branding cleanup (P2-6) and the preview-channel approval, which the owner gives per build, are still to do.
 
