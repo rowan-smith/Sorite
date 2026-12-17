@@ -80,7 +80,7 @@ python3 tools/native-frontend/owner_results.py new --platform <windows|macos|lin
 
 ### Real tools on macOS and Windows (MV-3)
 
-Real tools have only run on Linux. Deferred to the end of Phase 5 with the rest; R1 needs no physical machine and can be run on CI at any time if wanted. Results are needed on both systems.
+**R1 is done:** run [50027591970](https://github.com/rowan-smith/Sorite/actions/runs/50027591970) on `56aa82d5` passed on both systems ([Phase 3 acceptance, MV-3](../roadmap/phase-3-acceptance.md#mv-3)). R2 on physical machines stays deferred to the end of Phase 5 with the rest.
 
 | Route | Covers | How |
 |---|---|---|

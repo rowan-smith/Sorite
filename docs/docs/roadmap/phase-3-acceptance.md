@@ -12,9 +12,15 @@ The owner accepted the 039 report as the implementation queue's completed accept
 
 :::
 
-:::warning[Phase 3 is not finally accepted]
+:::tip[039 closed (2026-12-17)]
 
-This trace was prepared by the queue's own worker. It is not the independent requirements-to-evidence reconciliation that the owner asked for. Several mandatory items are still open ([outstanding verification](#outstanding)). Phase 3 is not accepted until the owner says so after an independent review. Nothing in this page starts Phase 4, switches the production frontend, merges into `main` or publishes a release.
+With real-tool runs on macOS and Windows passing ([MV-3](#mv-3)), every remaining 039 item is either done, an approved deferral (P4-026, P4H-012, P4H-014, Phase 4H) or an owner-run or hardware check deferred, not waived, to the end of Phase 5 ([ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md), FINAL-000). Under the owner's standing decision of 2026-12-17 the package is closed. Declaring Phase 3 finally accepted remains the owner's statement.
+
+:::
+
+:::warning[Phase 3 final acceptance is the owner's]
+
+This trace was prepared by the queue's own worker; the independent review and its follow-up are in the [independent review](./phase-3-independent-review.md). Deferred items remain required ([outstanding verification](#outstanding)). Phase 3 is not accepted until the owner says so after an independent review. Nothing in this page starts Phase 4, switches the production frontend, merges into `main` or publishes a release.
 
 :::
 
@@ -29,7 +35,7 @@ Each requirement gets one of these statuses:
 | Approved deferral | Moved to a later package with the owner's approval. The decision is linked. |
 | Outstanding | Required and not yet verified. It blocks final acceptance. |
 
-**Platforms.** No result in this page comes from a physical machine. "CI runner" means GitHub-hosted Linux x86_64, macOS arm64 or Windows x64 runners. The development VM is Linux x86_64 with 4 vCPU, kernel 6.18 and no GPU (Xvfb with software rendering). Real language tools run on Linux only, on CI runners and the development VM. The macOS and Windows runners run the fixture suites.
+**Platforms.** No result in this page comes from a physical machine. "CI runner" means GitHub-hosted Linux x86_64, macOS arm64 or Windows x64 runners. The development VM is Linux x86_64 with 4 vCPU, kernel 6.18 and no GPU (Xvfb with software rendering). Real language tools run on Linux CI runners and the development VM; Rust, .NET, Python and their debug adapters also run on macOS and Windows CI runners ([MV-3](#mv-3)). The macOS and Windows runners run the fixture suites.
 
 ## Outstanding verification {#outstanding}
 
@@ -44,10 +50,10 @@ These items were carried from owner decisions. Mandatory owner-run and hardware 
 | Real Linux perf on a capable machine | 035 and 036 decisions; 039 amendment | **Done for functional verification (owner decision).** The three perf tests passed on the development VM with `PERF_CAPABLE_REQUIRED=1`; conditions in [Owner decisions](#decision). This does not cover physical-hardware performance or hardware counters. |
 | Cross-platform integration and correctness | 038 decision | Fixture suites pass on the three CI runner systems. Physical-machine checks (IME, screen readers, DPI, multi-monitor, GPU): **Deferred to the end of Phase 5 (owner decision 2026-12-17)** ([below](#hardware-deferral)). |
 | Security and resource lifecycle verification | 038 decision | Verified on CI (see [Security and resource lifecycle](#security)). Hostile-panel containment on Windows and macOS stays disabled (PV-13, approved limitation). The physical Windows console check of the P0 fix: **Deferred to the end of Phase 5 (owner decision 2026-12-17)** ([below](#hardware-deferral)). |
-| Independent requirements-to-evidence reconciliation | 038 decision | **Report accepted 2026-12-16** ([review](./phase-3-independent-review.md)); corrections in [Review corrections](#review-decisions). A focused follow-up review of the reconciled revision is outstanding. |
+| Independent requirements-to-evidence reconciliation | 038 decision | **Report accepted 2026-12-16** ([review](./phase-3-independent-review.md)); corrections in [Review corrections](#review-decisions). The focused follow-up review of `18d34f33` was done and accepted by the owner on 2026-12-17. |
 | One reconciled revision (core and native frontend) with full extended CI and all eight dev builds | Review CB-2, owner decision | **Done.** `18d34f33`, run [49898027119](https://github.com/rowan-smith/Sorite/actions/runs/49898027119), all eight dev builds verified ([CI evidence](#ci)); follow-up review accepted the corrections. |
 | Linux Secret Service against a real service | Review MV-9, owner decision | **Done on CI:** passed in run 49898027119 with `SYSTEM_STORE_REQUIRED=1` ([Secret Service](#secret-service)). Physical unlock flows: **Deferred to the end of Phase 5 (owner decision 2026-12-17)** ([below](#hardware-deferral)). |
-| Real-tool workflows on macOS and Windows | Review MV-3, owner decision | Outstanding. Real tools run on Linux only. |
+| Real-tool workflows on macOS and Windows | Review MV-3, owner decision | **Done on CI runners.** Run [50027591970](https://github.com/rowan-smith/Sorite/actions/runs/50027591970) on `56aa82d5`: Rust, .NET and Python against their real tools, debugpy, lldb-dap (Rust and C++, macOS), netcoredbg (Windows), managed installs (macOS) and the desktop first frame all passed ([details](#mv-3)). |
 | `x86_64-apple-darwin` builds executed | Review MV-5, owner decision | Not executed (built on arm64 runners). Running on Intel hardware: **Deferred to the end of Phase 5 (owner decision 2026-12-17)** ([below](#hardware-deferral)). A Rosetta run on a CI runner, if added earlier, would be recorded as Rosetta, not hardware. |
 | Real Java debugging and stepped Java prediction | Review MV-2, owner decision D2 | **Approved deferral to P4-026.** |
 | macOS IPC fuzz timeout (backlog P2-8) | 036 decision; 039 amendment | **Moved to P4H-014 by the owner**, still unresolved and intermittent. See [P2-8](#p2-8). |
@@ -269,6 +275,26 @@ Not measured in 039: cold start with the page cache dropped, six-language activa
 | [49867035341](https://github.com/rowan-smith/Sorite/actions/runs/49867035341) | `460bad61` (first reconciled revision: core and native frontend) | Failed: `path_lookups` on three systems (its exception still named `tasks.rs` after the RC-4 move to `tool_runs.rs`) and the new Secret Service step's package install (stale apt index, HTTP 404). Both fixed in `ec1374c8`. |
 | [49878130822](https://github.com/rowan-smith/Sorite/actions/runs/49878130822) | `ec1374c8` | Failed: the native test `merge_requests_are_read_when_asked_and_a_comment_is_sent_once_as_shown` on Linux. The native thread found a **real defect**: re-reading the selected change request closed the comment dialog and dropped the draft. Fixed in i1tcbp `2afd884` with a regression test that forces the re-read. The Java leg hit Maven Central HTTP 429 twice; macOS jobs got no runner. |
 | [49898027119](https://github.com/rowan-smith/Sorite/actions/runs/49898027119) | **`18d34f33` (reconciled acceptance revision)** | **All 34 test and check jobs passed** on Linux, Windows and macOS, including `acceptance_real`, `tests_real` with `TESTS_REAL_REQUIRED=1`, the Linux Secret Service leg, the native Java, TypeScript and C++ workflows and the Java leg. Attempt 1 failed only on infrastructure: Docker Hub 401 in the licence check's action image, Maven Central HTTP 429 in the Java Gradle test (the third run in a row), and macOS jobs cancelled after waiting about 20 minutes with no runner. The failed jobs passed on attempt 2, unchanged. These are recorded as infrastructure exceptions, not as proof against intermittency. All eight dev builds succeeded and were verified: see [archives](#archives). |
+| [50016253779](https://github.com/rowan-smith/Sorite/actions/runs/50016253779) | `f01edb13` (real tools on macOS and Windows, manual job) | Failed on test and job setup, no product defect: on macOS the .NET test's stand-in home hid the runner's own `~/.dotnet`; the C++ step test stepped over a function's last line, where Apple clang lands back in `main`; Sorite (by toolchain precedence) chose Homebrew's Python, which had no debugpy. On Windows the runner has no `unzip`, so netcoredbg was not installed. Fixed in `56aa82d5` ([MV-3](#mv-3)). |
+| [50027591970](https://github.com/rowan-smith/Sorite/actions/runs/50027591970) | `56aa82d5` (manual job) | **Real tools passed on macOS and Windows** on attempt 2. Attempt 1: the macOS job got no runner (GitHub capacity), and on Windows `csharp_ls_serves_the_solution` failed once with csharp-ls not initialising within Sorite's 60-second limit (it passed in run 50016253779 and on attempt 2). Recorded as intermittent, not disproved by the rerun. |
+
+## Real tools on macOS and Windows {#mv-3}
+
+Review MV-3 asked for the real-tool workflows on the other two systems. The manual CI job `Real tools (…, manual)` (dispatch input `real_tools_other_os`) runs them on hosted macOS arm64 and Windows x64 runners.
+
+| Leg | macOS | Windows |
+|---|---|---|
+| Rust: Cargo and rust-analyzer (`rust_real`) | Passed | Passed |
+| .NET: SDK, csharp-ls, ilspycmd (`dotnet_real`) | Passed | Passed (one intermittent csharp-ls start timeout, see the CI table) |
+| Python: interpreter, pytest, Pyright (`python_real`) | Passed | Passed |
+| Managed installs from the bundled catalogue | Passed | Not run (Unix-only test) |
+| Debugging: debugpy | Passed | Passed |
+| Debugging: lldb-dap (Rust and CMake C++) | Passed | Not run (no pinned lldb-dap package) |
+| Debugging: netcoredbg | Not run (no arm64 macOS build) | Passed |
+| Desktop app first frame | Passed | Passed |
+
+The fixes in `56aa82d5` change tests and CI setup only, not product code: the .NET fixture names the real installation through `DOTNET_ROOT`, the C++ step stays between two statements of one function, debugpy is installed into Homebrew's Pythons, and netcoredbg is unpacked with 7-Zip against a pinned SHA-256. Java, JS/TS and C/C++ language servers on these systems were not part of MV-3 and remain Linux CI evidence.
+
 
 ## Development archives {#archives}
 

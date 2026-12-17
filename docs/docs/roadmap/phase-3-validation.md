@@ -57,7 +57,7 @@ Baseline `77b2f9398066446c4978b8052d33bad625fdb9dc`. See [Phase 3 requirements](
 | 036 | AI context, tools and workflow expansion | Accepted 2026-12-16 |
 | 037 | Hosted Git integration and outstanding advanced features | Accepted 2026-12-16 ([037](#037-decision)) |
 | 038 | Distribution, branded splash and first launch | Accepted 2026-12-16 with an intermediate verification exception ([038](#038-decision)) |
-| 039 | Independent final acceptance and advisory performance assessment | In progress: [acceptance trace](./phase-3-acceptance.md); not accepted |
+| 039 | Independent final acceptance and advisory performance assessment | Closed 2026-12-17 ([acceptance trace](./phase-3-acceptance.md)); deferred checks in FINAL-000; final Phase 3 acceptance is the owner's |
 
 ## Evidence log
 
@@ -3157,7 +3157,7 @@ The owner accepted the 038 implementation checkpoint and ADR 0097 with the decis
 
 ## 039: Independent final acceptance {#039}
 
-**State: accepted by the owner as the queue's completed submission; not final Phase 3 acceptance; open.** The trace, matrices, archive checks, advisory comparison and release-readiness recommendation are in the [Phase 3 acceptance trace](./phase-3-acceptance.md).
+**State: closed 2026-12-17** under the owner's standing decision (ADR 0098): every remaining item is done, an approved deferral or a deferred owner-run or hardware check (FINAL-000). Final Phase 3 acceptance is the owner's statement. The trace, matrices, archive checks, advisory comparison and release-readiness recommendation are in the [Phase 3 acceptance trace](./phase-3-acceptance.md).
 
 - **CI:** extended run [49787961323](https://github.com/rowan-smith/Sorite/actions/runs/49787961323) on `2bbe6e47` passed completely. This includes the java leg that hit HTTP 429 at 038, run with the same pinned dependencies and assertions, and all eight dev builds. The 038 intermediate exception is resolved by this run.
 - **New test:** `acceptance_real.rs`, one mixed multi-root workspace with the real tools (`tests-coverage` slice).
@@ -3173,3 +3173,4 @@ The owner accepted the 038 implementation checkpoint and ADR 0097 with the decis
 - **Reconciled acceptance revision `18d34f33`** (core plus the native frontend through i1tcbp `2afd884`). Runs: 49867035341 on `460bad61` (fixed: stale PATH-lookup exception, apt index), 49878130822 on `ec1374c8` (a real native defect, the comment dialog closing on a change-request re-read, fixed by the native thread), and 49898027119 on `18d34f33`: all 34 test and check jobs passed after the infrastructure failures of attempt 1 (Docker Hub 401, Maven Central 429, no macOS runner) were rerun unchanged. Dev archives: [acceptance trace](./phase-3-acceptance.md#archives).
 - **Owner decision 2026-12-17:** mandatory owner-run and hardware checks deferred (not waived) to the end of Phase 5; native workbench becomes the default frontend, WebView as the browser and cloud version (switch recorded by the native queue). Outstanding table updated: [acceptance trace](./phase-3-acceptance.md#hardware-deferral).
 - **Core follow-ups reported by the native thread (not changed before the final run):** `run_task_action_for` takes the first task of a kind, so Build picks the CMake ASan preset (refused until configured) and Test picks npm's plain `test` script instead of a structured test task. Eclipse JDT LS 1.64.0 on JDK 21 prints the JVM's incubator-module warning to stdout before the first LSP header, so the server is read as malformed (JDK 25, as in CI, works). Both go to the P4 toolchain and task packages for a fix.
+- **Real tools on macOS and Windows (review MV-3):** run 50016253779 on `f01edb13` failed on test and job setup only; fixed in `56aa82d5` (tests and CI only). Run 50027591970 on `56aa82d5` passed on both systems on attempt 2 (attempt 1: no macOS runner; one Windows csharp-ls start timeout, recorded as intermittent). [Details](./phase-3-acceptance.md#mv-3). 039 closed.
