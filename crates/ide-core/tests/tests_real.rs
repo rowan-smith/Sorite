@@ -86,6 +86,30 @@ fn finish(ide: &mut Ide, run: TestRunId, seconds: u64) -> ide_core::test_explore
     ide.test_run(run).unwrap()
 }
 
+/// The run with its task: the command and the tail of its output, so a
+/// failure on a CI system says what the tool did.
+fn explain(ide: &Ide, run: &ide_core::test_explorer::TestRun) -> String {
+    use ide_core::languages::provider::OutputStream;
+    let mut text = format!("{run:?}");
+    if let Some(task) = run.task {
+        let tail = |stream| {
+            let out = ide.task_output(task, stream).unwrap_or_default();
+            let start = out.len().saturating_sub(4000);
+            let start = (start..out.len())
+                .find(|&i| out.is_char_boundary(i))
+                .unwrap_or(out.len());
+            out[start..].to_owned()
+        };
+        let view = ide.task_runs().into_iter().find(|r| r.id == task);
+        text.push_str(&format!(
+            "\ntask: {view:?}\nstdout:\n{}\nstderr:\n{}",
+            tail(OutputStream::Stdout),
+            tail(OutputStream::Stderr)
+        ));
+    }
+    text
+}
+
 fn status(ide: &Ide, project: &str, id: &str) -> TestStatus {
     ide.test_node(project, id)
         .unwrap_or_else(|| {
@@ -194,7 +218,7 @@ fn shared_checks(slice: Slice<'_>) -> (Ide, String) {
         )
         .unwrap();
     let one = finish(&mut ide, run, slice.seconds);
-    assert_eq!((one.passed, one.failed), (1, 0), "{one:?}");
+    assert_eq!((one.passed, one.failed), (1, 0), "{}", explain(&ide, &one));
     assert_eq!(status(&ide, &project, slice.single), TestStatus::Passed);
     assert_eq!(
         ide.test_node(&project, failed.0).unwrap().history.len(),
@@ -226,7 +250,12 @@ fn shared_checks(slice: Slice<'_>) -> (Ide, String) {
         std::thread::sleep(Duration::from_millis(500));
         ide.cancel_test_run(run);
         let cancelled = finish(&mut ide, run, 30);
-        assert_eq!(cancelled.state, TestRunState::Cancelled, "{cancelled:?}");
+        assert_eq!(
+            cancelled.state,
+            TestRunState::Cancelled,
+            "{}",
+            explain(&ide, &cancelled)
+        );
         assert_eq!(status(&ide, &project, slow), TestStatus::Unknown);
         fs::remove_file(slice.fixture.root.join(slice.slow_flag)).unwrap();
     }
@@ -1075,7 +1104,8 @@ TEST(Cart, Slow) {{
   }}
 }}
 "#,
-            flag.display()
+            // A C string: backslashes would be escapes.
+            flag.display().to_string().replace('\\', "/")
         ),
     );
     f.write(
