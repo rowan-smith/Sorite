@@ -987,12 +987,23 @@ jobs:
           echo "image lldb-dap without Sorite: exit $code"
           # The newest stable LLVM release (diagnosis only; pinned in the
           # real-tools action if it is used for verification).
-          tag=$(curl -sSf --retry 4 -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/repos/llvm/llvm-project/releases/latest | python -c "import json,sys; print(json.load(sys.stdin)['tag_name'])")
+          # The newest stable release that has a Windows x64 archive (the
+          # latest tag can be published before its Windows build).
+          curl -sSf --retry 4 -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/llvm/llvm-project/releases?per_page=20" > "$RUNNER_TEMP/llvm-releases.json"
+          read -r tag url < <(python -I -c "
+          import json, re, sys
+          for r in json.load(open(sys.argv[1])):
+              if r['prerelease'] or r['draft']:
+                  continue
+              for a in r['assets']:
+                  if re.fullmatch(r'clang\+llvm-[0-9.]+-x86_64-pc-windows-msvc\.tar\.xz', a['name']):
+                      print(r['tag_name'], a['browser_download_url']); sys.exit()
+          " "$RUNNER_TEMP/llvm-releases.json")
           ver=${tag#llvmorg-}
-          echo "== newest stable LLVM: $ver"
+          echo "== newest stable LLVM with a Windows x64 archive: $ver ($url)"
           new="$RUNNER_TEMP/llvm-new"; mkdir -p "$new"
-          curl -sSfL --retry 6 --retry-delay 20 --retry-all-errors -o "$RUNNER_TEMP/llvm-new.tar.xz" \
-            "https://github.com/llvm/llvm-project/releases/download/$tag/clang+llvm-$ver-x86_64-pc-windows-msvc.tar.xz"
+          curl -sSfL --retry 6 --retry-delay 20 --retry-all-errors -o "$RUNNER_TEMP/llvm-new.tar.xz" "$url"
           sha256sum "$RUNNER_TEMP/llvm-new.tar.xz"
           (cd "$RUNNER_TEMP" && tar -xJf llvm-new.tar.xz -C llvm-new --strip-components=1 --wildcards '*/bin/lldb*' '*/bin/liblldb.dll')
           bin="$new/bin"; ls "$bin"
