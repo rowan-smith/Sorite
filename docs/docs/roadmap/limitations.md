@@ -102,6 +102,7 @@ The native workbench ([ADR 0044](../adr/0044-native-workbench-and-editor.md)) is
 - Semantic features are verified against real rust-analyzer, csharp-ls and Pyright (Linux) and the fake server. Server commands are never run, so code actions that need one are unavailable, and edits that create, rename or delete files are refused.
 - Completion uses insert mode only. In the WebView workbench, range formatting, format on save, code lenses, inlay hints and semantic tokens are implemented. In the native editor, formatting, snippet tab stops, code lenses, inlay hints, semantic tokens and the Structure tool window are implemented ([editing guide](../guides/editor.md#language-features)).
 - TypeScript has syntax highlighting but no server.
+- SQL files have no syntax colouring yet: the bundled SQL analyser gives diagnostics, keyword completion and plan views, but no highlighting grammar is registered for SQL, so the editor shows SQL as plain text.
 - Parsing runs on the syntax worker (opening a 900 KB file takes about 2 ms on the UI thread; [measured](../performance.md#hardening-spot-check-2026-12-06)) and predictions on their own worker. One parse remains on the UI thread: the AI's symbol context parses documents up to 256 KiB afresh (larger ones share the lines around the caret instead). Its time is not measured separately.
 
 ## Tasks and terminal

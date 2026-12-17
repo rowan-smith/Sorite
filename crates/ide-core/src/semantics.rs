@@ -523,14 +523,33 @@ fn truncate(mut text: String) -> String {
 /// Markdown or marked strings as readable plain text: code fences are
 /// dropped (their content kept), emphasis and inline-code markers removed.
 pub fn markdown_to_text(markdown: &str) -> String {
-    let mut out = Vec::new();
+    let mut out: Vec<String> = Vec::new();
     for line in markdown.lines() {
-        if line.trim_start().starts_with("```") {
+        let trimmed = line.trim();
+        if trimmed.starts_with("```") {
             continue;
         }
-        out.push(line.replace("**", "").replace('`', ""));
+        // A thematic break (`---`, `***`, `___`) separates sections; plain
+        // text shows it as a blank line rather than literal punctuation.
+        let text = if is_thematic_break(trimmed) {
+            String::new()
+        } else {
+            line.replace("**", "").replace('`', "")
+        };
+        if text.trim().is_empty() && out.last().is_some_and(|l| l.trim().is_empty()) {
+            continue;
+        }
+        out.push(text);
     }
     truncate(out.join("\n").trim().to_owned())
+}
+
+fn is_thematic_break(line: &str) -> bool {
+    let compact: String = line.chars().filter(|c| !c.is_whitespace()).collect();
+    compact.len() >= 3
+        && ['-', '*', '_']
+            .iter()
+            .any(|&mark| compact.chars().all(|c| c == mark))
 }
 
 fn documentation_text(doc: &Option<Documentation>) -> Option<String> {
@@ -3511,4 +3530,26 @@ fn snippet_session(
         fields.push(vec![exit]);
     }
     fields
+}
+
+#[cfg(test)]
+mod markdown_tests {
+    use super::markdown_to_text;
+
+    #[test]
+    fn thematic_breaks_become_one_blank_line() {
+        let hover = "```rust\npub fn with_vat(net: u64) -> u64\n```\n\n---\n\nAdds VAT.\n\n* * *\n\n___\nMore.";
+        assert_eq!(
+            markdown_to_text(hover),
+            "pub fn with_vat(net: u64) -> u64\n\nAdds VAT.\n\nMore."
+        );
+    }
+
+    #[test]
+    fn short_dashes_and_lists_are_kept() {
+        assert_eq!(
+            markdown_to_text("a -- b\n- item\n**bold** `code`"),
+            "a -- b\n- item\nbold code"
+        );
+    }
 }

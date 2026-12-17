@@ -187,7 +187,8 @@ impl Analyser for SqlAnalyser {
         }
         let lower = !prefix.is_empty() && !prefix.chars().any(|c| c.is_uppercase());
         let upper_prefix = prefix.to_uppercase();
-        let detail = format!("keyword ({})", dialect.label());
+        // The kind already says "keyword"; the detail names the dialect.
+        let detail = dialect.label().to_owned();
         Ok(keywords::keywords(dialect)
             .into_iter()
             .filter(|k| k.starts_with(&upper_prefix) && *k != upper_prefix)

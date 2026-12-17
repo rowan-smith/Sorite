@@ -188,7 +188,7 @@ fn sql_problems(theme: &str) {
     });
     h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::M);
     frames(&mut h, 3);
-    shoot(&mut h, "guides/sql/problems", theme);
+    shoot(&mut h, "languages/sql/problems", theme);
 }
 
 /// SQL: keyword completion after "ord".
@@ -206,7 +206,7 @@ fn sql_completion(theme: &str) {
             .completion()
             .is_some_and(|c| !c.loading && !c.entries.is_empty())
     });
-    shoot(&mut h, "guides/sql/completion", theme);
+    shoot(&mut h, "languages/sql/completion", theme);
 }
 
 /// The command palette over a project.
@@ -218,11 +218,7 @@ fn command_palette(theme: &str) {
     frames(&mut h, 2);
     h.event(egui::Event::Text("format".into()));
     frames(&mut h, 3);
-    shoot(
-        &mut h,
-        "guides/navigation-and-search/command-palette",
-        theme,
-    );
+    shoot(&mut h, "guides/search-and-problems/command-palette", theme);
 }
 
 /// Rust: hover over a call, served by rust-analyzer.
@@ -312,7 +308,7 @@ fn rust_debug(theme: &str) {
         })
     });
     h.state_mut().toasts.clear();
-    shoot(&mut h, "guides/run-and-debug/stopped-debugger", theme);
+    shoot(&mut h, "guides/debugging/stopped-debugger", theme);
     h.key_press_modifiers(Modifiers::SHIFT, Key::F5);
     frames(&mut h, 10);
 }
@@ -411,7 +407,7 @@ fn settings(theme: &str) {
     open_file(&mut h, &ws.path("src/main.rs"));
     command(&mut h, ide_workbench::model::toolbar::SETTINGS);
     frames(&mut h, 4);
-    shoot(&mut h, "customisation/settings/settings-dialog", theme);
+    shoot(&mut h, "guides/settings/settings-dialog", theme);
 }
 
 /// The Extensions view: the bundled extensions.
@@ -421,7 +417,7 @@ fn extensions(theme: &str) {
     open_file(&mut h, &ws.path("src/main.rs"));
     command(&mut h, ids::MANAGE_EXTENSIONS);
     frames(&mut h, 4);
-    shoot(&mut h, "customisation/extensions/extensions-view", theme);
+    shoot(&mut h, "guides/extensions/extensions-view", theme);
 }
 
 /// The welcome page, with no folder open.
@@ -439,7 +435,7 @@ fn welcome(theme: &str) {
         .wgpu()
         .build_eframe(move |cc| AxiomApp::new(cc, args, Instant::now()));
     frames(&mut h, 6);
-    shoot(&mut h, "getting-started/first-steps/welcome", theme);
+    shoot(&mut h, "getting-started/running/welcome", theme);
 }
 
 fn git(root: &Path, args: &[&str]) {
@@ -472,17 +468,17 @@ const BOTH: &[&str] = &["dark", "light"];
 const DARK: &[&str] = &["dark"];
 
 const SCENES: &[(&str, Scene, &[&str])] = &[
-    ("getting-started/first-steps/welcome", welcome, BOTH),
-    ("guides/sql/problems", sql_problems, DARK),
-    ("guides/sql/completion", sql_completion, DARK),
+    ("getting-started/running/welcome", welcome, BOTH),
+    ("languages/sql/problems", sql_problems, DARK),
+    ("languages/sql/completion", sql_completion, DARK),
     (
-        "guides/navigation-and-search/command-palette",
+        "guides/search-and-problems/command-palette",
         command_palette,
         DARK,
     ),
     ("guides/editor/hover", rust_hover, BOTH),
     ("guides/testing/test-results", rust_tests, DARK),
-    ("guides/run-and-debug/stopped-debugger", rust_debug, DARK),
+    ("guides/debugging/stopped-debugger", rust_debug, DARK),
     ("guides/version-control/changes", vcs_changes, DARK),
     (
         "guides/search-and-problems/find-in-files",
@@ -490,8 +486,8 @@ const SCENES: &[(&str, Scene, &[&str])] = &[
         DARK,
     ),
     ("guides/terminal/terminal", terminal, DARK),
-    ("customisation/settings/settings-dialog", settings, DARK),
-    ("customisation/extensions/extensions-view", extensions, DARK),
+    ("guides/settings/settings-dialog", settings, DARK),
+    ("guides/extensions/extensions-view", extensions, DARK),
 ];
 
 #[test]
