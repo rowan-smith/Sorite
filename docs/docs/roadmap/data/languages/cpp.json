@@ -137,10 +137,11 @@
     },
     "os-architecture": {
       "status": "partial",
-      "summary": "Linux is verified in the container. macOS and Windows run the real tools on CI runners ([MV-3](phase-3-acceptance.md#mv-3-matrix)).",
-      "detail": "On Windows, MSVC gets the environment a Developer Command Prompt would give it (2026-12-17, MV-3): `cl` and its `INCLUDE` and `LIB` folders, plus the Windows SDK's headers, libraries, `rc` and `mt`. These are found from the files Visual Studio and the Windows SDK install; nothing such as `vcvarsall`, `vswhere` or the registry is run. A fresh CMake build folder uses Visual Studio's own Ninja, so CMake writes the compile database that clangd reads; an existing build folder keeps its generator. Visual Studio installed outside its standard folders works through a selected compiler. Physical hardware validation is deferred (ADR 0098).",
+      "summary": "Real tools verified on Linux x86_64, macOS arm64 and Windows x64 CI runners ([MV-3](phase-3-acceptance.md#mv-3-matrix)).",
+      "detail": "Checked through the core and the native workbench. UBSan is unsupported with MSVC. x86_64 macOS and physical hardware are not run (MV-5, ADR 0098). On Windows, MSVC gets the environment a Developer Command Prompt would give it (2026-12-17, MV-3): `cl` and its `INCLUDE` and `LIB` folders, plus the Windows SDK's headers, libraries, `rc` and `mt`. These are found from the files Visual Studio and the Windows SDK install; nothing such as `vcvarsall`, `vswhere` or the registry is run. A fresh CMake build folder uses Visual Studio's own Ninja, so CMake writes the compile database that clangd reads; an existing build folder keeps its generator. Visual Studio installed outside its standard folders works through a selected compiler. Physical hardware validation is deferred (ADR 0098).",
       "evidence": [
-        "test:extensions/languages/cpp/src/tasks/tests.rs::gcc_clang_and_msvc_problems_are_read"
+        "test:extensions/languages/cpp/src/tasks/tests.rs::gcc_clang_and_msvc_problems_are_read",
+        "doc:docs/docs/roadmap/phase-3-acceptance.md#mv-3-matrix"
       ]
     },
     "toolchain": {

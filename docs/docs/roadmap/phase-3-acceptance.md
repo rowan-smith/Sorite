@@ -280,7 +280,7 @@ Not measured in 039: cold start with the page cache dropped, six-language activa
 
 ## Real tools on macOS and Windows {#mv-3}
 
-Review MV-3 asks for every ecosystem's real-tool workflows on macOS and Windows, both through the core and through the native workbench. The owner reopened it on 2026-12-17 (11:16Z) for all six ecosystems plus SQL. **Status: Partially verified.** Most cells pass on both systems. Three Windows items fail: Rust debugging (an upstream lldb-dap defect), the C/C++ build environment and MSVC name listings. One is a known limitation: the .NET language server's start when builds run beside it. These are listed under [Limits and outstanding items](#mv-3-limits).
+Review MV-3 asks for every ecosystem's real-tool workflows on macOS and Windows, both through the core and through the native workbench. The owner reopened it on 2026-12-17 (11:16Z) for all six ecosystems plus SQL. **Status: Partially verified.** Most cells pass on both systems. Every supported cell passes on both systems. The limits are named in the matrix: UBSan with MSVC, .NET debugging on arm64 macOS, Rust debugging with lldb-dap older than LLVM 22 on Windows, and the .NET language server's start when builds run beside it. These are listed under [Limits and outstanding items](#mv-3-limits).
 
 Two manual CI jobs run with the dispatch input `real_tools_other_os` on hosted macOS arm64 and Windows x64 runners:
 
@@ -307,8 +307,8 @@ Each cell covers both the core suite and the native workbench, unless the cell s
 | Rust | Language server, diagnostics | Pass ([R5]) | Pass ([R5]) |
 | Rust | Build, run (Cargo) | Pass ([R5]) | Pass ([R5]) |
 | Rust | Tests (cargo test) | Pass ([R6]) | Pass ([R6]) |
-| Rust | Debugging (lldb-dap) | Pass ([R6]) | **Fail (upstream)**: LLVM 20.1.8's lldb-dap stops at the breakpoint, answers threads and stack trace, then exits on its first `scopes` request for a Rust frame. The same LLDB in batch mode reads locals, globals and registers of that program ([R7]). C++ (MSVC) frames work |
-| Rust | Native workbench | Pass ([R7]) | Pass, except debugging (same upstream failure) ([R7]) |
+| Rust | Debugging (lldb-dap) | Pass ([R6]) | Pass with lldb-dap from LLVM 22.1.8 ([R8], [R9]). **Limitation:** LLVM 20.1.8's lldb-dap exits on its first `scopes` request for a Rust frame, also without Sorite ([R7], [R8]); see [limits](#mv-3-limits) |
+| Rust | Native workbench | Pass ([R7]) | Pass, debugging included ([R9]) |
 | .NET | Language server (csharp-ls), diagnostics | Pass ([R6]) | Pass, with the test run on its own (owner decision 2026-12-17): about 13 s to start. **Known limitation:** beside concurrent .NET builds csharp-ls missed the unchanged 60 s limit in 4 of 7 runs. Not verified under contention; follow-up in P4H-010 |
 | .NET | Build, run, decompile (SDK, ilspycmd) | Pass ([R5]) | Pass ([R5]) |
 | .NET | Tests (VSTest, testing platform) | Pass, test debugging named unsupported ([R6]) | Pass ([R6]) |
@@ -329,12 +329,13 @@ Each cell covers both the core suite and the native workbench, unless the cell s
 | JS/TS | Tests (Jest, Vitest) | Pass ([R6]) | Pass ([R6]), after two fixes: Jest single-test selection (`3525d447`) and the Vitest failure line (`66a78029`) |
 | JS/TS | Debugging (js-debug) | Pass ([R4b]) | Pass ([R6]) |
 | JS/TS | Native workbench (TypeScript with js-debug) | Pass ([R4]) | Pass ([R4]) |
-| C/C++ | Language server (clangd), diagnostics | Pass ([R5]) | **Fail** for CMake: the Visual Studio generator writes no `compile_commands.json`, so clangd lacks the project's flags |
-| C/C++ | Build, run (CMake, Meson, Make, single file) | Pass ([R5]) | CMake (Visual Studio generator), Meson and Make pass; **Fail**: single-file builds and sanitizers need `cl` in an MSVC developer environment, which Sorite does not set up |
+| C/C++ | Language server (clangd), diagnostics | Pass ([R5]) | Pass ([R9]): CMake builds use Visual Studio's Ninja, which writes the compile database clangd reads. MSVC errors carry columns in CMake and single-file builds; Meson builds keep `cl`'s default (line only) |
+| C/C++ | Build, run (CMake, Meson, Make, single file) | Pass ([R5]) | Pass ([R9]), with the MSVC environment Sorite sets up (`cl`, headers, libraries, Windows SDK tools) |
+| C/C++ | Sanitizers | Pass: AddressSanitizer and UBSan ([R5]) | AddressSanitizer passes ([R9]). **Unsupported:** UBSan, which MSVC does not have |
 | C/C++ | Tests (CTest with GoogleTest, Catch2) | Pass ([R6]) | Pass ([R6]), after the MSVC GoogleTest failure-line fix (`3525d447`) |
-| C/C++ | Debugging (lldb-dap) | Pass ([R6]) | Pass ([R6]) |
-| C/C++ | Native artifacts (listings) | Pass ([R5]) | **Fail**: MSVC-decorated names are listed undemangled |
-| C/C++ | Native workbench (with debugging) | Pass ([R4]) | Pass ([R4]) |
+| C/C++ | Debugging (lldb-dap), predictions | Pass ([R6]) | Pass ([R8], [R9]), including the stepped predictions checked against the running program. The separate compiled ground truth (`predict_real`, needs UBSan, so Clang rather than MSVC) is still being set up on Windows ([R10]) |
+| C/C++ | Native artifacts (listings) | Pass ([R5]) | Pass ([R9]): MSVC-decorated names are demangled (`msvc-demangler`) |
+| C/C++ | Native workbench (with debugging) | Pass ([R4]) | Pass ([R9]) |
 | SQL | Language intelligence (sorite.sql: diagnostics, outline, folding, keyword completion, formatting) | Pass (workspace tests on every run; native `ui_tests::sql` [R4]) | Pass (same) |
 | SQL | Saved plans (PostgreSQL `EXPLAIN` JSON, `.sqlplan`) | Pass (workspace tests) | Pass (workspace tests) |
 | SQL | Connections, introspection, query execution, cancellation, results | **Not implemented**: P4-028/P4-029, gated | Same |
@@ -344,6 +345,9 @@ Each cell covers both the core suite and the native workbench, unless the cell s
 [R5]: https://github.com/rowan-smith/Sorite/actions/runs/50077361411
 [R6]: https://github.com/rowan-smith/Sorite/actions/runs/50086624973
 [R7]: https://github.com/rowan-smith/Sorite/actions/runs/50099513817
+[R8]: https://github.com/rowan-smith/Sorite/actions/runs/50142973092
+[R9]: https://github.com/rowan-smith/Sorite/actions/runs/50147504744
+[R10]: https://github.com/rowan-smith/Sorite/actions/runs/50153251851
 [R4b]: https://github.com/rowan-smith/Sorite/actions/runs/50068430834
 
 **Runs:**
@@ -369,11 +373,13 @@ An earlier pass is not rerun to prove the same thing. A failure is closed only b
 
 ### Limits and outstanding items {#mv-3-limits}
 
-**Outstanding failures (Windows).** MV-3 stays partially verified until these pass or the owner decides otherwise.
+**Outstanding.** One Windows test-environment item: the C/C++ prediction ground truth (`predict_real`) needs a UBSan toolchain, which MSVC lacks. Clang 20 on the image is older than its MSVC library accepts, and Clang 22 first linked Visual Studio's own build of the UBSan runtime ([R10]). The stepped prediction checks through lldb-dap pass on Windows ([R8], [R9]).
 
-1. **Rust debugging.** lldb-dap's own log (`LLDBDAP_LOG`) shows the cause: LLVM 20.1.8's lldb-dap exits on the first `scopes` request for a Rust (MSVC, PDB) frame. LLDB itself reads the same frame. This is an upstream lldb-dap defect, not a Sorite launch problem. Sorite reports "the debug adapter stopped unexpectedly". The next step is to retry with a newer LLVM's lldb-dap, then report it upstream; Sorite has no workaround that would not weaken debugging.
-2. **C/C++ build environment.** Sorite runs `cl` without an MSVC developer environment. Single-file builds and sanitizers fail. CMake picks the Visual Studio generator, which writes no compile database for clangd. The owner's decision is pending: set up the MSVC environment and Ninja now, or record this as a Windows limitation.
-3. **MSVC name listings.** Assembly listings show MSVC-decorated names, such as `?area@shapes@@…`. Demangling them needs a new dependency (`msvc-demangler`, MIT or Apache-2.0), which awaits approval.
+**Limitations found and handled (Windows).**
+
+1. **Rust debugging needs lldb-dap from LLVM 22 or later.** LLVM 20.1.8's lldb-dap (the version on the hosted Windows image) stops at the breakpoint and answers `threads` and `stackTrace`. Then it exits (code `0xC0000409`) on its first `scopes` request for a Rust (MSVC, PDB) frame. `tools/ci/dap_scopes_repro.py` sends the same requests without Sorite and gets the same exit ([R8]). LLDB in batch mode reads the same frame. LLVM 22.1.8's lldb-dap answers the request, so no upstream report was needed. CI pins it by version and SHA-256 (`.github/actions/real-tools`). The newest stable release with a Windows installer was 22.1.8; the `clang+llvm` archives carry no lldb. C++ frames worked with both versions.
+2. **C/C++ build environment (fixed).** Sorite now gives `cl` the environment a Developer Command Prompt would: `INCLUDE`, `LIB`, the Windows SDK's tools, and Visual Studio's Ninja for new CMake build folders, so CMake writes the compile database. On a run's `PATH`, `cl`'s own folder comes first, because the AddressSanitizer runtime DLL lives there. CMake paths are passed with forward slashes. MSVC has no UBSan, so that sanitizer is unsupported with MSVC.
+3. **MSVC name listings (fixed).** Listings demangle MSVC-decorated names with `msvc-demangler` (approved 2026-12-17).
 4. **.NET language server start under contention (known limitation, decided).** On Windows, csharp-ls missed Sorite's 60 s start limit in 4 of 7 runs while other .NET builds ran beside it. Run alone, it started and the test passed in about 13 s ([run 50092706818](https://github.com/rowan-smith/Sorite/actions/runs/50092706818)). The owner approved running this test on its own for MV-3 (2026-12-17). The 60 s limit and production behaviour are unchanged, and nothing is claimed about verification under contention. Startup priority, bounded background concurrency, adaptive initialisation, editing that never waits for a server, and a separate contention benchmark are follow-ups in P4H-010 and P4H-009. Running the test on its own is not the permanent fix.
 
 **Unsupported.**
@@ -389,7 +395,7 @@ An earlier pass is not rerun to prove the same thing. A failure is closed only b
 **Environment.**
 
 - The jobs run on hosted `macos-latest` (arm64) and `windows-latest` (x64) runners.
-- LLVM's Windows lldb needs `python310.dll`. CI installs the pinned official embeddable Python 3.10 beside it.
+- CI's Windows lldb-dap comes from LLVM 22.1.8's installer, unpacked with 7-Zip and pinned by SHA-256. Its `liblldb.dll` needs `python311.dll`, so CI puts the pinned official embeddable Python 3.11.9 beside it. The C/C++ prediction ground truth compiles with the same release's Clang, because the image's Clang 20 is older than its MSVC library accepts.
 - No physical-hardware result is claimed. Hardware checks are deferred to FINAL-000 (ADR 0098).
 - The macOS runners were often unavailable for 20 minutes or more. Those jobs were cancelled without running and are not counted as results.
 - x86_64 macOS is not run (MV-5).

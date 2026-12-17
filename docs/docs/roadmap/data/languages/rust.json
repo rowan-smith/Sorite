@@ -134,10 +134,12 @@
     },
     "os-architecture": {
       "status": "partial",
-      "summary": "Real tools checked on Linux x86_64 only; fixture suites pass on macOS and Windows CI runners; no physical machine.",
+      "summary": "Real tools verified on Linux x86_64, macOS arm64 and Windows x64 CI runners ([MV-3](phase-3-acceptance.md#mv-3-matrix)).",
       "evidence": [
-        "doc:docs/docs/roadmap/phase-3-validation.md#013d--development-environment-settings-and-migration-of-existing-providers"
-      ]
+        "doc:docs/docs/roadmap/phase-3-validation.md#013d--development-environment-settings-and-migration-of-existing-providers",
+        "doc:docs/docs/roadmap/phase-3-acceptance.md#mv-3-matrix"
+      ],
+      "detail": "Checked through the core and the native workbench. Rust debugging on Windows needs lldb-dap from LLVM 22 or later. x86_64 macOS and physical hardware are not run (MV-5, ADR 0098)."
     },
     "toolchain": {
       "status": "verified",

@@ -126,10 +126,12 @@
     },
     "os-architecture": {
       "status": "partial",
-      "summary": "Real tools checked on Linux x86_64 CI runners only; fixture suites pass on macOS and Windows CI runners.",
+      "summary": "Real tools verified on Linux x86_64, macOS arm64 and Windows x64 CI runners ([MV-3](phase-3-acceptance.md#mv-3-matrix)).",
       "evidence": [
-        "doc:docs/docs/roadmap/phase-3-validation.md#013d--development-environment-settings-and-migration-of-existing-providers"
-      ]
+        "doc:docs/docs/roadmap/phase-3-validation.md#013d--development-environment-settings-and-migration-of-existing-providers",
+        "doc:docs/docs/roadmap/phase-3-acceptance.md#mv-3-matrix"
+      ],
+      "detail": "Checked through the core and the native workbench. .NET debugging is unsupported on arm64 macOS (no netcoredbg build). x86_64 macOS and physical hardware are not run (MV-5, ADR 0098)."
     },
     "toolchain": {
       "status": "verified",
