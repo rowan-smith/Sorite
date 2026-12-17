@@ -116,6 +116,15 @@ locator = { command = { program = "${ProgramFiles(x86)}/Microsoft Visual Studio/
 bin = "VC/Tools/MSVC/*/bin/Hostx64/x64"
 os = ["windows"]
 
+# The same toolsets found from files alone (no vswhere), so the quick
+# discovery that runs nothing finds them too: the standard Visual Studio
+# folders, any year and edition.
+[[tool.location]]
+origin = "system"
+roots = ["${ProgramFiles}/Microsoft Visual Studio/*/*", "${ProgramFiles(x86)}/Microsoft Visual Studio/*/*"]
+bin = "VC/Tools/MSVC/*/bin/Hostx64/x64"
+os = ["windows"]
+
 [[tool.version]]
 from = "path"
 pattern = 'MSVC/([0-9][0-9.]*)/'

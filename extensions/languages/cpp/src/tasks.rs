@@ -17,6 +17,7 @@ use std::time::SystemTime;
 use regex::Regex;
 
 use crate::model;
+use crate::msvc;
 use crate::providers::{CONFIGURATIONS, System, build_dir, cxx_for, id, makefile};
 use crate::read_small;
 use ide_language_api::prelude::{
@@ -285,6 +286,14 @@ impl LanguageProvider for CppTasks {
         let mut env = BTreeMap::new();
         let tests: Vec<String> = targets_of(project, &[TargetKind::Test]);
         let selected = project.toolchain.clone();
+        // Windows: MSVC (the default compiler there, or the selected one)
+        // with the environment a Developer Command Prompt would give it.
+        let msvc = if cfg!(windows) {
+            let (program_files, kits) = msvc::system_folders();
+            msvc::find(selected.as_deref(), &program_files, &kits)
+        } else {
+            None
+        };
         let (program, args, cwd) = if let Some(config) = task.id.strip_prefix("cmake:configure:") {
             let dir = build_dir(config).ok_or_else(unknown)?;
             let build = root.join(dir);
@@ -304,11 +313,37 @@ impl LanguageProvider for CppTasks {
                 format!("-DCMAKE_BUILD_TYPE={}", cmake_build_type(config)),
                 "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON".into(),
             ];
-            if let Some(c) = &selected {
+            let fresh = !build.join("CMakeCache.txt").is_file();
+            if let Some(m) = msvc.as_ref().filter(|_| fresh) {
+                // Ninja (Visual Studio's own) rather than the Visual Studio
+                // generator, so CMake writes the compile database clangd
+                // reads; cl named, so a GCC on PATH is not picked instead.
+                // An existing build folder keeps its generator.
+                if let Some(ninja) = &m.ninja {
+                    args.push("-G".into());
+                    args.push("Ninja".into());
+                    args.push(format!("-DCMAKE_MAKE_PROGRAM={}", ninja.display()));
+                }
+                args.push(format!("-DCMAKE_C_COMPILER={}", m.cl.display()));
+                args.push(format!("-DCMAKE_CXX_COMPILER={}", m.cl.display()));
+                if let Some(rc) = &m.rc {
+                    args.push(format!("-DCMAKE_RC_COMPILER={}", rc.display()));
+                }
+                if let Some(mt) = &m.mt {
+                    args.push(format!("-DCMAKE_MT={}", mt.display()));
+                }
+            } else if let Some(c) = &selected {
                 args.push(format!("-DCMAKE_C_COMPILER={}", c.display()));
                 args.push(format!("-DCMAKE_CXX_COMPILER={}", cxx_for(c).display()));
             }
-            if config == "ASan" {
+            if config == "ASan" && msvc.is_some() {
+                // MSVC's AddressSanitizer: no UBSan, and not with /RTC1,
+                // which CMake's Debug flags have.
+                for lang in ["C", "CXX"] {
+                    args.push(format!("-DCMAKE_{lang}_FLAGS=/fsanitize=address"));
+                    args.push(format!("-DCMAKE_{lang}_FLAGS_DEBUG=/Zi /Ob0 /Od"));
+                }
+            } else if config == "ASan" {
                 let flags = format!("{SANITIZE} -fno-omit-frame-pointer");
                 args.push(format!("-DCMAKE_C_FLAGS={flags}"));
                 args.push(format!("-DCMAKE_CXX_FLAGS={flags}"));
@@ -543,9 +578,11 @@ impl LanguageProvider for CppTasks {
                 None if cpp => PathBuf::from("c++"),
                 None => PathBuf::from("cc"),
             };
-            let msvc = compiler
-                .file_stem()
-                .is_some_and(|n| n.eq_ignore_ascii_case("cl"));
+            let compiler = match &msvc {
+                Some(m) if msvc::is_cl(&compiler) => m.cl.clone(),
+                _ => compiler,
+            };
+            let msvc = msvc::is_cl(&compiler);
             let mut args: Vec<String> = if msvc {
                 vec!["/nologo".into(), "/Zi".into(), "/EHsc".into(), "/W4".into()]
             } else {
@@ -603,6 +640,13 @@ impl LanguageProvider for CppTasks {
         } else {
             return Err(unknown());
         };
+        if let Some(m) = &msvc {
+            // What the compiler, CMake, Meson and the linker read; a run
+            // of a sanitized program finds its runtime next to cl.
+            for (name, value) in m.variables() {
+                env.entry(name).or_insert(value);
+            }
+        }
         if cfg!(target_os = "macos")
             && std::env::var_os("SDKROOT").is_none()
             && let Some(sdk) = macos_sdk(
