@@ -2,12 +2,12 @@
 title: Owner-run verification kit
 ---
 
-# Owner-run verification kit (NF-027)
+# Owner-run verification kit
 
 This page is for a person verifying the native workbench on a physical machine. It covers measurements, screen readers, input methods, and real windows at different scales. CI and the development container can't do these checks: they have no physical machine, no GPU, no screen reader and no input method. [Production verification](./production-verification.md) explains why each check is needed. This page explains how to run it and how to return the results.
 
-:::warning[Physical machines only]
-A virtual machine or a CI runner can be recorded with `--machine virtual` or `--machine ci-runner`. Such a file never clears a pending row (NF-027 condition 2). Passing every check does not switch the default either: the WebView workbench stays the default until the owner approves the switch separately.
+:::warning[Physical machines only, at the end of Phase 5]
+The kit is run in the final Phase 5 production qualification checkpoint ([FINAL-000](https://github.com/rowan-smith/Sorite/blob/claude/project-thread-yyz7ay/next-impl/phase-5-final/000-deferred-owner-hardware-verification.md)); by the owner's decision of 2026-12-17 it gates nothing before then ([ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md)). It can be run earlier, and its results are kept. A virtual machine or a CI runner can be recorded with `--machine virtual` or `--machine ci-runner`; such a file never clears a pending row.
 :::
 
 ## 1. Get one build of both frontends

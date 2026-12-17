@@ -6,7 +6,7 @@ title: Native frontend structure
 
 :::info[In progress]
 
-The native workbench and editor ([ADR 0044](../adr/0044-native-workbench-and-editor.md)) are being built by the [native frontend migration](../roadmap/native-frontend-migration.md); evidence is in the [validation ledger](../roadmap/native-frontend-validation.md). The WebView workbench ([desktop-web](./desktop-web.md)) stays the production default until the owner approves the switch.
+The native workbench and editor ([ADR 0044](../adr/0044-native-workbench-and-editor.md)) are being built by the [native frontend migration](../roadmap/native-frontend-migration.md); evidence is in the [validation ledger](../roadmap/native-frontend-validation.md). Since 2026-12-17 the native workbench is Sorite's default desktop IDE; the WebView workbench ([desktop-web](./desktop-web.md)) is the foundation for the browser and cloud IDE ([ADR 0029 amendment](../adr/0029-frontend-roles-after-phase-2-5h.md#amendment-2026-12-17-native-default)).
 
 :::
 

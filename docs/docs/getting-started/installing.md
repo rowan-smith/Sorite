@@ -16,8 +16,8 @@ Open a successful CI run on the branch, then its artifacts:
 
 | Artifact | Frontend |
 |---|---|
-| `sorite-web-experimental-<target>` | WebView workbench, the default |
-| `sorite-native-experimental-<target>` | Native workbench, in verification |
+| `sorite-native-experimental-<target>` | Native workbench, the default |
+| `sorite-web-experimental-<target>` | WebView workbench (the browser and cloud version, built as a desktop app for now) |
 
 Targets: `x86_64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`, `aarch64-apple-darwin` (Apple Silicon), `x86_64-apple-darwin` (Intel Mac). Each artifact holds the archive and its `.sha256`.
 

@@ -4,7 +4,7 @@ title: WebView development builds
 
 # WebView development builds
 
-Experimental builds of the WebView workbench (Tauri 2 + Wry) and native desktop (egui) for testing on real hardware. They are **not releases**: unsigned, not notarised, with no installer or updates. The WebView workbench is the default frontend ([ADR 0029](../adr/0029-frontend-roles-after-phase-2-5h.md)), but there are no published builds yet.
+Experimental builds of the WebView workbench (Tauri 2 + Wry) and native desktop (egui) for testing on real hardware. They are **not releases**: unsigned, not notarised, with no installer or updates. The native workbench is the default desktop frontend and the WebView workbench is the foundation for the browser and cloud IDE ([ADR 0029 amendment](../adr/0029-frontend-roles-after-phase-2-5h.md#amendment-2026-12-17-native-default)); there are no published builds yet.
 
 :::warning[Unsigned and experimental]
 

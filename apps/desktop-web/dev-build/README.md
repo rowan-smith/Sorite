@@ -2,8 +2,9 @@
 
 **This is not a release.** It is an unsigned, experimental build of the
 WebView (Tauri 2 + Wry) workbench, made by CI for testing on real hardware
-during Phase 2.5H. The WebView workbench is Sorite's default frontend, but
-there are no published releases yet.
+during development. Sorite's default desktop frontend is the native
+workbench; the WebView workbench is the foundation for the browser and
+cloud version. There are no published releases yet.
 Do not use this build for work you cannot afford to lose, and please do
 not publish it as a Sorite release.
 

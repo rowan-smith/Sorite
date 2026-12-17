@@ -407,3 +407,13 @@ The owner's NF-027 checkpoint review (2026-12-16, item 4) asked for this specifi
 - **Business logic lives in the core.** Duplicated logic found in either frontend is moved to the core or a shared crate, not maintained twice.
 
 NF-028's task file was rewritten to state this; its original options are kept struck through. Dependent acceptance packages (NF-027, NF-028, NF-029) stay open until the owner accepts them.
+
+## Amendment 2026-12-17: native default, checks deferred
+
+The owner made the native workbench Sorite's default desktop IDE and the WebView workbench the foundation for the future browser and cloud IDE. All owner-run and physical-machine checks moved out of the migration's packages into the final Phase 5 production qualification checkpoint ([FINAL-000](https://github.com/rowan-smith/Sorite/blob/claude/project-thread-yyz7ay/next-impl/phase-5-final/000-deferred-owner-hardware-verification.md)); they are deferred, not waived ([ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md)).
+
+- **NF-027** is closed. The default switch is made without the hardware, screen-reader and input-method results, and its pending rows PV-1 to PV-15 stay open for FINAL-000.
+- **NF-028** keeps both frontends. The WebView's role is now the browser and cloud foundation; its desktop host is not assumed to be cloud-ready.
+- **NF-029** closes on automated, CI and VM evidence.
+- Automated correctness, security, integration and CI checks stay mandatory, and no test is weakened.
+

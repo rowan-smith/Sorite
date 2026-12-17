@@ -47,7 +47,7 @@ Each package section records changed files, decisions, a requirement-to-evidence
 
 ## Pending verification
 
-One row per claim that could not be verified where it should have been. Every row blocks the default switch (NF-027) and nothing else unless the owner says so.
+One row per claim that could not be verified where it should have been. Since 2026-12-17 no row blocks anything before the end of Phase 5: the owner switched the default without them and moved them to the final Phase 5 production qualification checkpoint ([FINAL-000](https://github.com/rowan-smith/Sorite/blob/claude/project-thread-yyz7ay/next-impl/phase-5-final/000-deferred-owner-hardware-verification.md), [ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md)). They stay open, deferred and not waived; VM and CI evidence never clears them. The "Blocks" column below records what each row blocked before that decision.
 
 | Id | What | Why pending | Evidence so far | Needed | Blocks |
 |---|---|---|---|---|---|
@@ -2913,6 +2913,35 @@ What the workflows found:
 - **The Build and Test commands take the first task of their kind** (`run_task_action_for`). In a CMake project that is the ASan build, which is refused until ASan is configured; in an npm package with a `test` script it is the script, whose output is not read as test results. The C++ and TypeScript workflows therefore pick their tasks in Run Task. Reported to Phase 3 (the core owns the choice).
 - **clangd prefixes completion labels with a space** (its header-insertion marker); the workflow matches the trimmed label.
 - **jdtls 1.64.0 on JDK 21** fails to start: the JVM's "Using incubator modules" warning reaches its standard output before the first LSP header. CI and the local run use JDK 25. Reported to Phase 3.
+
+### NF-027 closed: native default, checks deferred (2026-12-17) {#nf-027-switch}
+
+Owner decision, quoted (Rowan, 2026-12-17 08:52Z, repeated 08:55Z, thread "Implement native frontend migration"):
+
+> Remove any mandatory owner or hardware check until end of phase 5.
+>
+> Make native default, and webview as browser / cloud version
+
+The fuller standing decision the same day is recorded in [ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md).
+
+- **Default switched.** The native workbench (`apps/desktop`) is the default desktop IDE in the README, getting started (building, installing), the architecture overview, the frontend architecture pages, limitations and the dev-build docs. ADRs 0029, 0044 and 0084 are amended.
+- **Names unchanged.** The dev artifacts keep their names (`sorite-native-experimental-<target>`, `sorite-web-experimental-<target>`) and the executable stays `axiom`, until the branding cleanup before the first public release (P2-6).
+- **WebView workbench.** It is now the foundation for the browser and cloud IDE. It is still built, tested and shipped as a dev artifact; its desktop host is not cloud-ready.
+- **Pending verification.** PV-1 to PV-15, the owner-run kit (28 checks) and the popup and accessibility reassessment move to [FINAL-000](https://github.com/rowan-smith/Sorite/blob/claude/project-thread-yyz7ay/next-impl/phase-5-final/000-deferred-owner-hardware-verification.md). They are deferred, not waived, and none is cleared.
+- **Evidence for the switch.** The reconciled acceptance revision 18d34f33, extended run 49898027119, with every test job green on Linux, Windows and macOS and all 8 dev builds verified.
+- **No release.** Nothing is merged to main, tagged or published.
+
+### NF-028 and NF-029 closed (2026-12-17) {#nf-028-029-closed}
+
+Closed under the owner's decision to close packages whose only remaining blockers were deferred manual or hardware checks ([ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md)).
+
+- **NF-028, two maintained frontends.** Its acceptance criteria are met:
+  - Both applications build and test on three systems, and CI produces dev artifacts for both (run 49898027119).
+  - The documentation names one default, the native workbench, and the WebView's role as the browser and cloud foundation (README, getting started, architecture overview, `desktop-web.md`, `native-frontend.md`, limitations).
+  - The duplicated-logic audit is complete ([NF-028 work](#nf-028-work)): the TypeScript rainbow brackets are removed, and the structure rules are tied by shared vectors.
+  - ADRs 0029 and 0044 record both frontends; 0027 and 0028 stay in force for the WebView workbench and the preview host.
+- **NF-029, hardening and final acceptance.** The [acceptance trace](./native-frontend-acceptance.md) is final at revision 18d34f33 with run 49898027119. Every uncertainty is resolved or handed to a named package, and the hand-over notes to Phase 4H and Phase 5 are final. Hardware measurements, the owner-run kit and the steady-state budget proposal move to FINAL-000.
+- **Still open, not waived:** PV-1 to PV-15 and the 28 kit checks (FINAL-000). Extension web panels on Windows and macOS stay refused until a reviewed containment passes the hostile-page test (P4-036). That is a security requirement, not a hardware check.
 
 ## Test inventory
 

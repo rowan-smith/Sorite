@@ -1,13 +1,13 @@
 ---
-title: Production verification (NF-027)
+title: Production verification (final Phase 5 qualification)
 ---
 
-# Production verification (NF-027)
+# Production verification (final Phase 5 qualification)
 
-This is the plan for verifying the native workbench before it may become the default local desktop frontend. It brings together the measurements, manual protocols and real-window checks that the [pending verification table](../roadmap/native-frontend-validation.md#pending-verification) still holds open.
+This is the plan for verifying the native workbench, the default desktop frontend, on physical machines at the end of Phase 5. It brings together the measurements, manual protocols and real-window checks that the [pending verification table](../roadmap/native-frontend-validation.md#pending-verification) still holds open.
 
-:::warning[No switch without the owner]
-Passing every item here does not switch the default. The switch is a separate commit, made only after the owner's written approval (NF-027). Until then the WebView workbench is the default, and after the switch it stays maintained ([amendment](../roadmap/native-frontend-migration.md#amendment-2026-12-15-both-frontends-are-kept)).
+:::info[Deferred to the end of Phase 5]
+The owner made the native workbench the default desktop frontend on 2026-12-17 without these results, and moved every item here to the final Phase 5 production qualification checkpoint ([FINAL-000](https://github.com/rowan-smith/Sorite/blob/claude/project-thread-yyz7ay/next-impl/phase-5-final/000-deferred-owner-hardware-verification.md); [ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md)). They are deferred, not waived: nothing here gates a phase or package before then, and a run in CI or a virtual machine still never counts in its place.
 :::
 
 ## What is needed, and what is missing
