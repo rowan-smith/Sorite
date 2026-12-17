@@ -475,6 +475,24 @@ fn predicted(h: &mut H, line: u32) -> std::sync::Arc<PredictResult> {
 }
 
 /// Every workflow of one language through the desktop application.
+/// The debug adapter of `lang` when the job names it as having no build
+/// for this platform (`TESTS_REAL_UNSUPPORTED`, as in the core's
+/// `tests_real`): the platform matrix records that debugging as
+/// unsupported, and this test checks the refusal instead.
+fn unsupported_adapter(lang: &Lang) -> Option<&'static str> {
+    let adapter = match lang.name {
+        "csharp" => "netcoredbg",
+        "rust" => "lldb-dap",
+        "python" => "debugpy",
+        _ => return None,
+    };
+    std::env::var("TESTS_REAL_UNSUPPORTED")
+        .unwrap_or_default()
+        .split_whitespace()
+        .any(|t| t == adapter)
+        .then_some(adapter)
+}
+
 fn language_acceptance(lang: &'static Lang) {
     eprintln!(
         "tools: {} | {} | {} | {} | {} | {}",
@@ -919,212 +937,241 @@ fn language_acceptance(lang: &'static Lang) {
     .clone();
     h.state_mut().debug.model.target = Some(target);
     h.key_press(Key::F5);
-    let main_line = lang.main_call as u32;
-    wait_for(&mut h, "the first breakpoint", SLOW, |app| {
-        paused_at(app, &main, main_line)
-    });
-    frames(&mut h, 2);
-    assert!(
-        h.state()
-            .ide
-            .breakpoint_status(&main, main_line)
-            .unwrap()
-            .verified
-    );
-    wait_for(&mut h, "source evidence", STEP, |app| {
-        app.ide.debug_source_match(&main) != SourceMatch::Unknown
-    });
-    assert_eq!(
-        h.state().ide.debug_source_match(&main),
-        SourceMatch::Verified
-    );
+    'debug: {
+        if let Some(adapter) = unsupported_adapter(lang) {
+            // The platform has no build of the adapter (netcoredbg on arm64
+            // macOS): the job names it, and the workbench must say it is
+            // missing and start nothing, rather than hang or fail obscurely.
+            wait_for(&mut h, "the missing adapter notice", STEP, |app| {
+                app.notifications
+                    .rows()
+                    .any(|e| e.title.contains(&format!("{adapter} was not found")))
+            });
+            assert!(
+                h.state()
+                    .ide
+                    .debug_session()
+                    .is_none_or(|s| !s.state().is_live()),
+                "no session starts without {adapter}"
+            );
+            eprintln!(
+                "{adapter}: unsupported on this platform (TESTS_REAL_UNSUPPORTED); its debugging was not run"
+            );
+            for (file, set) in h.state().ide.breakpoints().clone() {
+                for line in set {
+                    h.state_mut().ide.toggle_breakpoint(&file, line).unwrap();
+                }
+            }
+            break 'debug;
+        }
+        let main_line = lang.main_call as u32;
+        wait_for(&mut h, "the first breakpoint", SLOW, |app| {
+            paused_at(app, &main, main_line)
+        });
+        frames(&mut h, 2);
+        assert!(
+            h.state()
+                .ide
+                .breakpoint_status(&main, main_line)
+                .unwrap()
+                .verified
+        );
+        wait_for(&mut h, "source evidence", STEP, |app| {
+            app.ide.debug_source_match(&main) != SourceMatch::Unknown
+        });
+        assert_eq!(
+            h.state().ide.debug_source_match(&main),
+            SourceMatch::Verified
+        );
 
-    // 1. At the call: the prediction stops there and says why.
-    if matches!(h.state().ide.prediction(), PredictionView::Unavailable(why) if why.contains("Open Locals"))
-        || lang.name != "rust"
-    {
-        open_locals(&mut h);
-    }
-    let result = predicted(&mut h, main_line);
-    assert!(
-        matches!(&result.end, PredictEnd::Unknown { line, reason } if *line == main_line && reason.contains("calls")),
-        "{result:?}"
-    );
+        // 1. At the call: the prediction stops there and says why.
+        if matches!(h.state().ide.prediction(), PredictionView::Unavailable(why) if why.contains("Open Locals"))
+            || lang.name != "rust"
+        {
+            open_locals(&mut h);
+        }
+        let result = predicted(&mut h, main_line);
+        assert!(
+            matches!(&result.end, PredictEnd::Unknown { line, reason } if *line == main_line && reason.contains("calls")),
+            "{result:?}"
+        );
 
-    // 2. In classify: assignment, branch and return, predicted.
-    h.key_press(Key::F5);
-    frames(&mut h, 1);
-    assert!(
-        !matches!(h.state().ide.prediction(), PredictionView::Ready { .. }),
-        "hidden on resume"
-    );
-    let classify = lang.classify as u32;
-    wait_for(&mut h, "classify", STEP, |app| {
-        paused_at(app, &library, classify)
-    });
-    if lang.name != "rust" {
-        open_locals(&mut h);
-    }
-    let result = predicted(&mut h, classify);
-    let assigned: Vec<_> = result
-        .items
-        .iter()
-        .filter_map(|i| match &i.kind {
-            PredictKind::Assigned { name, value } => Some((name.as_str(), value.as_str())),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(assigned, [("c", "16")], "{result:?}");
-    assert!(
-        result
+        // 2. In classify: assignment, branch and return, predicted.
+        h.key_press(Key::F5);
+        frames(&mut h, 1);
+        assert!(
+            !matches!(h.state().ide.prediction(), PredictionView::Ready { .. }),
+            "hidden on resume"
+        );
+        let classify = lang.classify as u32;
+        wait_for(&mut h, "classify", STEP, |app| {
+            paused_at(app, &library, classify)
+        });
+        if lang.name != "rust" {
+            open_locals(&mut h);
+        }
+        let result = predicted(&mut h, classify);
+        let assigned: Vec<_> = result
             .items
             .iter()
-            .any(|i| i.line == lang.condition as u32 && i.kind == PredictKind::Condition(true))
-    );
-    assert_eq!(
-        result.path,
-        [classify, lang.condition as u32, lang.ret as u32],
-        "{result:?}"
-    );
-    assert!(
-        matches!(&result.end, PredictEnd::Returns { line, value: Some(v) } if *line == lang.ret as u32 && v == "5"),
-        "{result:?}"
-    );
-    // Shown in the debug panel.
-    h.get_by_label_contains(&format!("predicted return 5 at line {}", lang.ret));
-    // The observed value, in the variables tree.
-    open_locals(&mut h);
-    if h.query_by_label_contains("a = 9").is_none() {
-        // Loaded for the prediction, but not yet opened in the panel.
-        let name = h.state().ide.debug_session().unwrap().scopes()[0]
-            .name
-            .clone();
-        h.get_by_label(&name).click();
-        frames(&mut h, 3);
-    }
-    h.get_by_label_contains("a = 9");
-
-    // Ask AI about the paused state: its own permission first.
-    let suspend = h.state().ide.debug_session().unwrap().suspend_generation();
-    command(&mut h, ids::AI_EXPLAIN_PREDICTION);
-    frames(&mut h, 2);
-    assert!(matches!(h.state().dialog, Some(Dialog::AiApproval { .. })));
-    h.get_by_label("Allow").click();
-    send_preview(&mut h);
-    wait_for(&mut h, "the debugger explanation", STEP, |app| {
-        chat_status(app) == "Done"
-    });
-    let sent = ai.requests.lock().unwrap().last().unwrap().clone();
-    assert!(
-        sent.contains("Observed (reported by the debug adapter"),
-        "{sent}"
-    );
-    assert!(sent.contains("Predicted (computed by Sorite"), "{sent}");
-    // The observed local, as `name[: type] = value`.
-    assert!(
-        sent.split("\\n")
-            .any(|l| l.trim_start().starts_with("a") && l.trim_end().ends_with("= 9")),
-        "{sent}"
-    );
-    // Predicting and asking moved nothing.
-    let session = h.state().ide.debug_session().unwrap();
-    assert_eq!(session.suspend_generation(), suspend);
-    assert!(paused_at(h.state(), &library, classify));
-
-    // Now step for real with F10: the lines run are the predicted ones.
-    let mut visited = vec![classify];
-    for _ in 0..8 {
-        let before = h.state().ide.debug_session().unwrap().suspend_generation();
-        h.key_press(Key::F10);
-        wait_for(&mut h, "a step", STEP, |app| {
-            app.ide.debug_session().is_some_and(|s| {
-                *s.state() == SessionState::Stopped && s.suspend_generation() > before
-            }) && app.ide.debug_position().is_some()
-        });
-        let (path, line) = h.state().ide.debug_position().unwrap();
-        if path != library || !(classify..=lang.classify_end as u32).contains(&line) {
-            break;
-        }
-        visited.push(line);
-    }
-    let mut expected = result.path.iter().peekable();
-    for line in &visited {
-        if expected.peek() == Some(&line) {
-            expected.next();
-        }
-    }
-    assert!(
-        expected.next().is_none(),
-        "predicted {:?}, ran {visited:?}",
-        result.path
-    );
-    assert!(!visited.contains(&(lang.not_run as u32)), "ran {visited:?}");
-
-    // 3. A certain failure, predicted, then observed.
-    h.key_press(Key::F5);
-    let divide = lang.divide as u32;
-    wait_for(&mut h, "divide", STEP, |app| {
-        paused_at(app, &library, divide)
-    });
-    if lang.name != "rust" {
+            .filter_map(|i| match &i.kind {
+                PredictKind::Assigned { name, value } => Some((name.as_str(), value.as_str())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(assigned, [("c", "16")], "{result:?}");
+        assert!(
+            result
+                .items
+                .iter()
+                .any(|i| i.line == lang.condition as u32 && i.kind == PredictKind::Condition(true))
+        );
+        assert_eq!(
+            result.path,
+            [classify, lang.condition as u32, lang.ret as u32],
+            "{result:?}"
+        );
+        assert!(
+            matches!(&result.end, PredictEnd::Returns { line, value: Some(v) } if *line == lang.ret as u32 && v == "5"),
+            "{result:?}"
+        );
+        // Shown in the debug panel.
+        h.get_by_label_contains(&format!("predicted return 5 at line {}", lang.ret));
+        // The observed value, in the variables tree.
         open_locals(&mut h);
-    }
-    let result = predicted(&mut h, divide);
-    assert!(
-        matches!(&result.end, PredictEnd::Fails { line, message } if *line == divide && message.contains(lang.failure)),
-        "{result:?}"
-    );
-    for (file, set) in h.state().ide.breakpoints().clone() {
-        for line in set {
-            h.state_mut().ide.toggle_breakpoint(&file, line).unwrap();
+        if h.query_by_label_contains("a = 9").is_none() {
+            // Loaded for the prediction, but not yet opened in the panel.
+            let name = h.state().ide.debug_session().unwrap().scopes()[0]
+                .name
+                .clone();
+            h.get_by_label(&name).click();
+            frames(&mut h, 3);
         }
-    }
-    h.key_press(Key::F5);
-    wait_for(&mut h, "the failure", STEP, |app| {
-        app.ide.debug_session().is_some_and(|s| {
-            !s.state().is_live()
-                || (*s.state() == SessionState::Stopped
-                    && s.stop_info().is_some_and(|i| i.reason == "exception"))
-        })
-    });
-    let session = h.state().ide.debug_session().unwrap();
-    let mut seen: Vec<String> = session.console().map(|l| l.text.clone()).collect();
-    if let Some(e) = session.exception() {
-        seen.push(format!(
-            "{} {}",
-            e.id,
-            e.description.clone().unwrap_or_default()
-        ));
-    }
-    if let Some(stop) = session.stop_info() {
-        seen.extend(stop.text.clone());
-        seen.extend(stop.description.clone());
-    }
-    let text = seen.join("\n");
-    assert!(text.contains("r=5"), "{text}");
-    assert!(text.contains("n=5"), "label ran: {text}");
-    assert!(text.contains(lang.failure), "{text}");
-    assert!(!text.contains("s="), "{text}");
-    let pids: Vec<u32> = std::iter::once(session.adapter_pid())
-        .chain(session.debuggee_pid())
-        .collect();
-    h.key_press_modifiers(Modifiers::SHIFT, Key::F5);
-    wait_for(&mut h, "the end", STEP, |app| {
-        app.ide
-            .debug_session()
-            .is_some_and(|s| !s.state().is_live())
-    });
-    assert_eq!(*h.state().ide.prediction(), PredictionView::Hidden);
-    if cfg!(target_os = "linux") {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let gone = |pid: &u32| {
-            fs::read_to_string(format!("/proc/{pid}/status")).map_or(true, |s| s.contains("zombie"))
-        };
-        while !pids.iter().all(gone) && Instant::now() < deadline {
-            h.step();
-            std::thread::sleep(Duration::from_millis(20));
+        h.get_by_label_contains("a = 9");
+
+        // Ask AI about the paused state: its own permission first.
+        let suspend = h.state().ide.debug_session().unwrap().suspend_generation();
+        command(&mut h, ids::AI_EXPLAIN_PREDICTION);
+        frames(&mut h, 2);
+        assert!(matches!(h.state().dialog, Some(Dialog::AiApproval { .. })));
+        h.get_by_label("Allow").click();
+        send_preview(&mut h);
+        wait_for(&mut h, "the debugger explanation", STEP, |app| {
+            chat_status(app) == "Done"
+        });
+        let sent = ai.requests.lock().unwrap().last().unwrap().clone();
+        assert!(
+            sent.contains("Observed (reported by the debug adapter"),
+            "{sent}"
+        );
+        assert!(sent.contains("Predicted (computed by Sorite"), "{sent}");
+        // The observed local, as `name[: type] = value`.
+        assert!(
+            sent.split("\\n")
+                .any(|l| l.trim_start().starts_with("a") && l.trim_end().ends_with("= 9")),
+            "{sent}"
+        );
+        // Predicting and asking moved nothing.
+        let session = h.state().ide.debug_session().unwrap();
+        assert_eq!(session.suspend_generation(), suspend);
+        assert!(paused_at(h.state(), &library, classify));
+
+        // Now step for real with F10: the lines run are the predicted ones.
+        let mut visited = vec![classify];
+        for _ in 0..8 {
+            let before = h.state().ide.debug_session().unwrap().suspend_generation();
+            h.key_press(Key::F10);
+            wait_for(&mut h, "a step", STEP, |app| {
+                app.ide.debug_session().is_some_and(|s| {
+                    *s.state() == SessionState::Stopped && s.suspend_generation() > before
+                }) && app.ide.debug_position().is_some()
+            });
+            let (path, line) = h.state().ide.debug_position().unwrap();
+            if path != library || !(classify..=lang.classify_end as u32).contains(&line) {
+                break;
+            }
+            visited.push(line);
         }
-        assert!(pids.iter().all(gone), "left running: {pids:?}");
+        let mut expected = result.path.iter().peekable();
+        for line in &visited {
+            if expected.peek() == Some(&line) {
+                expected.next();
+            }
+        }
+        assert!(
+            expected.next().is_none(),
+            "predicted {:?}, ran {visited:?}",
+            result.path
+        );
+        assert!(!visited.contains(&(lang.not_run as u32)), "ran {visited:?}");
+
+        // 3. A certain failure, predicted, then observed.
+        h.key_press(Key::F5);
+        let divide = lang.divide as u32;
+        wait_for(&mut h, "divide", STEP, |app| {
+            paused_at(app, &library, divide)
+        });
+        if lang.name != "rust" {
+            open_locals(&mut h);
+        }
+        let result = predicted(&mut h, divide);
+        assert!(
+            matches!(&result.end, PredictEnd::Fails { line, message } if *line == divide && message.contains(lang.failure)),
+            "{result:?}"
+        );
+        for (file, set) in h.state().ide.breakpoints().clone() {
+            for line in set {
+                h.state_mut().ide.toggle_breakpoint(&file, line).unwrap();
+            }
+        }
+        h.key_press(Key::F5);
+        wait_for(&mut h, "the failure", STEP, |app| {
+            app.ide.debug_session().is_some_and(|s| {
+                !s.state().is_live()
+                    || (*s.state() == SessionState::Stopped
+                        && s.stop_info().is_some_and(|i| i.reason == "exception"))
+            })
+        });
+        let session = h.state().ide.debug_session().unwrap();
+        let mut seen: Vec<String> = session.console().map(|l| l.text.clone()).collect();
+        if let Some(e) = session.exception() {
+            seen.push(format!(
+                "{} {}",
+                e.id,
+                e.description.clone().unwrap_or_default()
+            ));
+        }
+        if let Some(stop) = session.stop_info() {
+            seen.extend(stop.text.clone());
+            seen.extend(stop.description.clone());
+        }
+        let text = seen.join("\n");
+        assert!(text.contains("r=5"), "{text}");
+        assert!(text.contains("n=5"), "label ran: {text}");
+        assert!(text.contains(lang.failure), "{text}");
+        assert!(!text.contains("s="), "{text}");
+        let pids: Vec<u32> = std::iter::once(session.adapter_pid())
+            .chain(session.debuggee_pid())
+            .collect();
+        h.key_press_modifiers(Modifiers::SHIFT, Key::F5);
+        wait_for(&mut h, "the end", STEP, |app| {
+            app.ide
+                .debug_session()
+                .is_some_and(|s| !s.state().is_live())
+        });
+        assert_eq!(*h.state().ide.prediction(), PredictionView::Hidden);
+        if cfg!(target_os = "linux") {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let gone = |pid: &u32| {
+                fs::read_to_string(format!("/proc/{pid}/status"))
+                    .map_or(true, |s| s.contains("zombie"))
+            };
+            while !pids.iter().all(gone) && Instant::now() < deadline {
+                h.step();
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert!(pids.iter().all(gone), "left running: {pids:?}");
+        }
     }
 
     // ---- AI off: no request, and the normal workflows still work --------

@@ -2930,7 +2930,7 @@ The owner reopened MV-3 (2026-12-17 11:16Z): real-tool workflows for six ecosyst
 | Rust: LS, diagnostics, completion, build, tests | Pass up to debugging | Pass |
 | Rust: debugging (lldb-dap) | **Fail**: the adapter stops at start (the image's lldb-dap needs `python310.dll`; Phase 3 is fixing the tool set-up) | Pass |
 | .NET (C#): LS, diagnostics, completion, build, tests | Pass | Pass up to debugging |
-| .NET (C#): debugging (netcoredbg) | Pass | **Fail, unsupported**: netcoredbg publishes no arm64 macOS build, and Sorite reports that it is missing and does not download it |
+| .NET (C#): debugging (netcoredbg) | Pass | **Unsupported**: netcoredbg publishes no arm64 macOS build. The job names it (`TESTS_REAL_UNSUPPORTED=netcoredbg`, as the core's `tests_real` does), and the test checks the refusal instead: F5 shows "netcoredbg was not found" and starts no session. In 50063973224, before that change, the test failed waiting for the breakpoint |
 | Python full workflow | Pass | Pass |
 | Mixed workspace | Pass | Pass |
 | Java (no debugging: P4-026, D2) | Pass | Pass |
