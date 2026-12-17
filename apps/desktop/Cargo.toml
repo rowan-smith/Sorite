@@ -51,7 +51,7 @@ muda = { version = "0.22.2", default-features = false }
 eframe = { workspace = true, features = ["wgpu"] }
 
 [dev-dependencies]
-egui_kittest.workspace = true
+egui_kittest = { workspace = true, features = ["wgpu"] }
 # The synthetic execution target (PF-006A) for the shell's slow and
 # disconnected workspace tests (NF-011).
 ide-core = { workspace = true, features = ["testing"] }
