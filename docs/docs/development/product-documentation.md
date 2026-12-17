@@ -36,6 +36,21 @@ Mark planned and unimplemented features as such. Never describe a feature as wor
 - Light and dark theme where the difference matters; annotate (numbered callouts) where it helps.
 - Stored under `docs/static/img/` in a folder per feature, with descriptive alt text on every image.
 
+### Regenerating them
+
+The native pictures come from one ignored test, `docs_screenshots` (`apps/desktop/src/docs_screenshots.rs`). It opens copies of the example workspaces in `fixtures/docs-workspaces/` in the real application, drives it with the keyboard and the accessibility tree, and renders each scene offscreen with wgpu at 2x scale. A scene writes `docs/static/img/docs/<page id>/<shot>-<theme>.png`.
+
+```bash
+xvfb-run -a cargo test -p sorite-desktop --bin sorite docs_screenshots -- --ignored --test-threads=1
+oxipng -q -o 4 --strip safe -r docs/static/img/docs    # lossless only
+```
+
+- `DOC_SHOTS=a,b` runs only the scenes whose path contains `a` or `b`, for example `DOC_SHOTS=languages/,version-control`.
+- No GPU is needed: wgpu falls back to software rendering. On Linux, `xvfb-run` provides the display that eframe expects.
+- Scenes use the real tools, so those tools must be on `PATH`: rust-analyzer and Cargo; csharp-ls and the .NET SDK; Pyright; jdtls with JDK 25 (`JAVA_HOME`); typescript-language-server and Node.js; clangd and CMake; git. A scene waits up to five minutes for a tool and fails rather than taking a picture without it.
+- The scene `reference/data` writes `docs/docs/reference/data/commands.json` and `settings.json` from the running application. `tools/docs/reference.py` turns them into the reference pages.
+- A run takes a few minutes. Review every changed picture before committing it: the harness takes what the application shows.
+
 ## Organisation
 
 Organise by developer workflow, not by implementation:
