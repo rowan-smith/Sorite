@@ -20,6 +20,16 @@ use ide_language_api::predict::testing::input;
 use ide_language_api::predict::{PredictEnd, Value};
 use ide_language_api::prelude::{CancelToken, LanguageProvider, ProviderRole};
 
+/// Extra flags for the platform: on Windows, Clang's UBSan runtime is
+/// built for the DLL C runtime, so the program links that one too.
+fn platform_flags() -> &'static [&'static str] {
+    if cfg!(windows) {
+        &["-fms-runtime-lib=dll"]
+    } else {
+        &[]
+    }
+}
+
 /// The compiler named by `var`, else `default` from PATH.
 fn compiler(var: &str, default: &str) -> String {
     std::env::var(var)
@@ -198,6 +208,7 @@ fn predictions_match_the_compiled_program() {
             "-fsanitize=undefined",
             "-fno-sanitize-recover=all",
         ])
+        .args(platform_flags())
         .arg(&file)
         .arg("-o")
         .arg(&exe)
@@ -253,6 +264,7 @@ fn c_comparisons_are_ints() {
             "-fsanitize=undefined",
             "-fno-sanitize-recover=all",
         ])
+        .args(platform_flags())
         .arg(&file)
         .arg("-o")
         .arg(&exe)
