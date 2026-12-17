@@ -12,6 +12,8 @@ Recorded in [ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md).
 
 **Frontend roles.** The native frontend is the default desktop IDE. The WebView frontend is the foundation for the future browser and cloud IDE (its desktop host is not assumed cloud-ready). Both stay maintained, buildable and tested on the same shared core and contracts. No public release is authorised.
 
+**Final Phase 3 sequence (2026-12-17).** Before final acceptance: finish MV-3, the hard rename to Sorite everywhere (ADR 0097 amendment), a retrospective [phase-end product documentation](../development/product-documentation.md) pass over Phases 1 to 3 including the native workbench, branch reconciliation, a one-time history rewrite to the owner's identity, a new acceptance revision with full extended CI and the 8 dev builds, verification of docs, archives, metadata and checksums, and a focused independent review. Then work stops for the owner's final approval.
+
 :::
 
 Status: scope requested by the owner on 2026-12-09; implementation not yet verified. Baseline: `77b2f9398066446c4978b8052d33bad625fdb9dc` (main after Phase 2.5H). This specification consolidates the original Phase 3 scope, supporting-file amendment and application-shell addendum; all prior requirements remain represented. Numbering is normalised to 001–039. Requirements are not claims of implemented functionality.

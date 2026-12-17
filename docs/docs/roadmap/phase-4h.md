@@ -69,4 +69,4 @@ Measure Sorite with its full feature set on representative workloads, remove the
 
 ## Completion
 
-Phase 4H ends with the performance assessment and acceptance (P4H-017), then stops for owner review. Production distribution, signing, major architectural change and any rendering replacement need separate explicit approval.
+Phase 4H ends with the performance assessment and acceptance (P4H-017), including [phase-end product documentation](../development/product-documentation.md) for any user-facing change, then stops for owner review. Production distribution, signing, major architectural change and any rendering replacement need separate explicit approval.

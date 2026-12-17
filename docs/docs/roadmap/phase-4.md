@@ -115,7 +115,7 @@ Phase 4 does not authorise a frontend migration, a replacement rendering archite
 
 ## Completion
 
-Phase 4 is complete when every approved requirement is implemented, independently reviewed and verified, or deferred with the owner's approval (P4-043). Work then stops for owner review before Phase 4H.
+Phase 4 is complete when every approved requirement is implemented, independently reviewed and verified, or deferred with the owner's approval (P4-043), and its features have [phase-end product documentation](../development/product-documentation.md). Work then stops for owner review before Phase 4H.
 
 ## Docker services (owner approval 2026-12-11)
 

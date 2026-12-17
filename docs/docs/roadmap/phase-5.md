@@ -88,6 +88,10 @@ P5-002 completes the first-party icon family and high contrast, P5-003 provides 
 | P5-019 | Daily-driver dogfooding and experimental artefacts | P0 | Use Sorite for real work across the corpus and on real machines, and keep experimental archives flowing for hands-on testing. |
 | P5-020 | Independent Phase 5 acceptance **(checkpoint)** | P0 | Trace every Phase 5 requirement to evidence, publish the unified Architect reference and stop for owner review. |
 
+## Completion
+
+Phase 5 acceptance (P5-020) includes [phase-end product documentation](../development/product-documentation.md): the redesigned workbench means the screenshots of every feature guide are regenerated.
+
 ## After Phase 5
 
 | Package | Title | Priority | Outcome |

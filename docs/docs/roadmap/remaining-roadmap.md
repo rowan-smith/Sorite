@@ -107,7 +107,7 @@ flowchart TD
 
 ## Mandatory review checkpoints
 
-The protocol is in `/next-impl/README.md`. Work stops at each of these until the owner approves.
+The protocol is in `/next-impl/README.md`. Work stops at each of these until the owner approves. Every phase acceptance (039, P4-043, P4H-017, P5-020, FINAL-001) also requires the phase-end product documentation of [Phase-end product documentation](../development/product-documentation.md) (owner requirement, 2026-12-17).
 
 | Phase | After package | Reviewed |
 |---|---|---|
