@@ -2923,14 +2923,14 @@ The owner reopened MV-3 (2026-12-17 11:16Z): real-tool workflows for six ecosyst
 - **Bug found and fixed.** After a completion was accepted with Enter or Tab, the next key typed in the same session went to the caret's old place. The core had moved the caret past the inserted word, but the view kept its own caret: the native editor recorded the core's selections as agreed without taking them. The view now takes the core's caret when a popup key changes it. `sql_tests.rs` fails without the fix (`ord by a;er`).
 
 - **Windows CRLF.** A Windows checkout has CRLF files. The AI-edit step checked that the disk was unchanged by comparing it with the LF buffer text; it now compares the file with its earlier self (`1b75611`, also run locally on CRLF fixtures).
-- **Results so far (interim; the row stays partial until both systems pass).** Latest run [50063973224](https://github.com/rowan-smith/Sorite/actions/runs/50063973224) on `0335bd33`.
+- **Results so far (interim; the row stays partial until both systems pass).** macOS: the whole native job passed in [50099513817](https://github.com/rowan-smith/Sorite/actions/runs/50099513817) (every "Pass" below, and the C# refusal check). Windows: the same run passes everything but Rust debugging.
 
 | Workflow (native workbench) | Windows | macOS (arm64) |
 |---|---|---|
 | Rust: LS, diagnostics, completion, build, tests | Pass up to debugging | Pass |
-| Rust: debugging (lldb-dap) | **Fail**: in [50068430834](https://github.com/rowan-smith/Sorite/actions/runs/50068430834), with lldb-dap starting (`--help` exits 0 once Python 3.10 is beside liblldb), the adapter still stops before the first breakpoint of the MSVC-built program, with nothing on stderr. Under investigation | Pass |
+| Rust: debugging (lldb-dap) | **Fail (LLDB defect)**: with lldb-dap's own log ([50092706818](https://github.com/rowan-smith/Sorite/actions/runs/50092706818)), lldb-dap verifies the breakpoint, stops, answers `threads` and `stackTrace`, then exits on the first `scopes` request for the Rust frame of the MSVC (PDB) build. LLDB 20.1.8 in batch prints the same frame's locals; a cl-built C++ program (also PDB) debugs fine. So the defect is lldb-dap's handling of Rust PDB frames, not Sorite's launch; Phase 3 is narrowing it | Pass |
 | .NET (C#): LS, diagnostics, completion, build, tests | Pass | Pass up to debugging |
-| .NET (C#): debugging (netcoredbg) | Pass | **Unsupported**: netcoredbg publishes no arm64 macOS build. The job names it (`TESTS_REAL_UNSUPPORTED=netcoredbg`, as the core's `tests_real` does), and the test checks the refusal instead: F5 shows "netcoredbg was not found" and starts no session. In 50063973224, before that change, the test failed waiting for the breakpoint |
+| .NET (C#): debugging (netcoredbg) | Pass | **Unsupported**: netcoredbg publishes no arm64 macOS build. The job names it (`TESTS_REAL_UNSUPPORTED=netcoredbg`, as the core's `tests_real` does), and the test checks the refusal instead: F5 shows "netcoredbg was not found" and starts no session. Passed in [50099513817](https://github.com/rowan-smith/Sorite/actions/runs/50099513817); in 50063973224, before that change, the test failed waiting for the breakpoint |
 | Python full workflow | Pass | Pass |
 | Mixed workspace | Pass | Pass |
 | Java (no debugging: P4-026, D2) | Pass | Pass |
