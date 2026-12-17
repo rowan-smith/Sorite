@@ -461,8 +461,17 @@ fn loose_sources_run_with_the_projects_jdk_cancel_and_need_trust() {
     let (run_id, state) = run(&mut ide, "java:run:.:Hello");
     assert!(failed(&state), "{state:?}\n{}", output(&ide, run_id));
     let text = output(&ide, run_id);
-    // JAVA_HOME names the JDK the project resolved, and that JDK runs.
-    let home = jdk_home();
+    // JAVA_HOME names the JDK Sorite resolved, and that JDK runs. With no
+    // project requirement that is the best installation by precedence:
+    // the one on PATH on Linux, Homebrew's before JAVA_HOME's on macOS.
+    let java = ide
+        .resolved_tools(&ide_core::languages::LanguageId::new("java"), None)
+        .get("java")
+        .expect("a JDK")
+        .to_path_buf();
+    // Links followed (`/usr/bin/java` -> `/usr/lib/jvm/<jdk>/bin/java`).
+    let java = std::fs::canonicalize(java).unwrap();
+    let home = java.parent().unwrap().parent().unwrap().to_path_buf();
     let named = text
         .lines()
         .find_map(|l| l.strip_prefix("home="))
@@ -525,16 +534,18 @@ fn a_jre_is_refused_and_a_vanished_jdk_is_reported_missing() {
     let project = "sorite.java/project#.";
     let jre = f.config.parent().unwrap().join("jre");
     fs::create_dir_all(jre.join("bin")).unwrap();
-    fs::copy(jdk_home().join("bin/java"), jre.join("bin/java")).unwrap();
+    let java = format!("bin/java{}", std::env::consts::EXE_SUFFIX);
+    let javac = format!("bin/javac{}", std::env::consts::EXE_SUFFIX);
+    fs::copy(jdk_home().join(&java), jre.join(&java)).unwrap();
     let err = ide.select_toolchain(project, Some(&jre)).unwrap_err();
     assert!(err.contains("without javac"), "{err}");
 
     // A JDK that is chosen and then removed.
     let jdk = f.config.parent().unwrap().join("gone-jdk");
     fs::create_dir_all(jdk.join("bin")).unwrap();
-    fs::copy(jdk_home().join("bin/java"), jdk.join("bin/java")).unwrap();
-    fs::write(jdk.join("bin/javac"), "").unwrap();
-    ide.select_toolchain(project, Some(&jdk.join("bin/java")))
+    fs::copy(jdk_home().join(&java), jdk.join(&java)).unwrap();
+    fs::write(jdk.join(&javac), "").unwrap();
+    ide.select_toolchain(project, Some(&jdk.join(&java)))
         .unwrap();
     fs::remove_dir_all(&jdk).unwrap();
     match ide.toolchain_status(project).unwrap() {
