@@ -4,7 +4,7 @@ title: Toolbar and Search Everywhere
 
 # Toolbar and Search Everywhere
 
-The native workbench (the new interface; the WebView workbench stays the default until it is ready) has one toolbar along the top of the window. Every item on it is a command, so you can also reach each one with its key or from Search Everywhere. Keys below are the Windows and Linux defaults; macOS uses ⌘ for Ctrl.
+The native workbench, Sorite's default desktop IDE, has one toolbar along the top of the window. Every item on it is a command, so you can also reach each one with its key or from Search Everywhere. Keys below are the Windows and Linux defaults; macOS uses ⌘ for Ctrl.
 
 ## The toolbar
 

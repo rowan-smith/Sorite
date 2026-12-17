@@ -2,9 +2,20 @@
 title: Editor appearance extensions
 ---
 
+import ThemedImage from '@theme/ThemedImage';
+import useBaseUrl from '@docusaurus/useBaseUrl';
+
 # Editor appearance extensions
 
 Two bundled extensions colour code by nesting: **Rainbow Brackets** (`sorite.rainbow-brackets`) and **Rainbow Indents** (`sorite.rainbow-indents`). Both are off by default, and each is turned on or off on its own in the Extensions view (`@category:editor` lists them).
+
+<ThemedImage
+  alt="The Appearance page of Settings: colour theme Sorite Dark, icon size, high-contrast icons, the icon packs and the caret style."
+  sources={{
+    light: useBaseUrl('/img/docs/guides/editor-appearance/appearance-light.png'),
+    dark: useBaseUrl('/img/docs/guides/editor-appearance/appearance-dark.png'),
+  }}
+/>
 
 ## Rainbow Brackets
 
@@ -36,6 +47,14 @@ Indentation guides take the colour of their level. Guides follow the visual colu
 With Rainbow Indents off, the ordinary single-colour guides return if `[editor] indent_guides` is on.
 
 The WebView workbench draws Rainbow Brackets from the same core provider as the native workbench, but not yet Rainbow Indents' coloured guides: it keeps its ordinary guides.
+
+<ThemedImage
+  alt="A Rust file with Rainbow Brackets on: nested brackets drawn in different colours."
+  sources={{
+    light: useBaseUrl('/img/docs/guides/editor-appearance/rainbow-light.png'),
+    dark: useBaseUrl('/img/docs/guides/editor-appearance/rainbow-dark.png'),
+  }}
+/>
 
 ## Colours
 

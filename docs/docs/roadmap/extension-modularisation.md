@@ -138,7 +138,7 @@ Each step is its own commit, builds on its own, and runs the checks listed in it
 - **Functional:** the full workspace suite, the `ide-vcs` and `ide-vcs-git` suites, the WebView workspaces' checks, the docs build, and extended CI (Rust and WebView on three OSes, real toolchains, dev builds).
 - **Disabling:** the existing tests that disable bundled extensions (the rainbow extensions, the extension host's enablement tests) must still pass after the move. Git's own test arrives with EM-009.
 - **Measurements:** these are advisory and use the same harness and machine before (M0) and after (M7):
-  - startup: `axiom-perf --extension-baseline`, cold and warm;
+  - startup: `sorite-perf --extension-baseline`, cold and warm;
   - idle process-tree PSS and idle CPU;
   - typing latency: the decorations workload;
   - clean and incremental build times: `tools/perf/build_times.sh`.

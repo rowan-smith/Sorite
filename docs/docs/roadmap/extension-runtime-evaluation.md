@@ -63,7 +63,7 @@ The requirements X-1 to X-12 are in the [extension platform](../architecture/pla
 **What it is.** The host interprets data from the manifest. Formats 1 to 3 exist today: themes, language mappings, regex decorations, commands with fixed actions, contract capabilities and menus. Toolchain probes became data with 013A.
 
 - **Security.** No extension code runs. The risks are in the host's interpreters: regex cost (bounded today), large files, and paths that escape a root. **It does not protect** against a host interpreter bug that a crafted data file triggers; that is ordinary input validation.
-- **Performance.** Registration costs a manifest parse and table inserts. Measure registration time and memory with 0, 10 and 100 installed extensions (the PF-001 driver already has `axiom-perf --extensions N`).
+- **Performance.** Registration costs a manifest parse and table inserts. Measure registration time and memory with 0, 10 and 100 installed extensions (the PF-001 driver already has `sorite-perf --extensions N`).
 - **Start-up and idle.** Only the parsed data stays in memory.
 - **Portability.** Everywhere the host runs.
 - **Author reach.** Anyone who can write TOML or JSON. There is no logic.
@@ -317,7 +317,7 @@ The two prototypes are:
 
 An optional **A′** hosts the component runtime in a separate process, to measure the two-layer variant.
 
-**Environment.** Use physical hardware where available, and otherwise the PF-001 VM class with the environment recorded as the ledger requires. Use the existing drivers: `axiom-perf --extensions N`, `session-host/examples/owner_turns.rs` and the WebView workloads.
+**Environment.** Use physical hardware where available, and otherwise the PF-001 VM class with the environment recorded as the ledger requires. Use the existing drivers: `sorite-perf --extensions N`, `session-host/examples/owner_turns.rs` and the WebView workloads.
 
 | # | Workload | Metric | Samples |
 |---|---|---|---|

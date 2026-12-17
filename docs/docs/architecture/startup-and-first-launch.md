@@ -8,7 +8,7 @@ How Sorite starts: which settings folder it uses, when the splash shows, what fi
 
 ```mermaid
 flowchart LR
-  A[Process starts] --> B[Settings folder chosen<br/>copied once from axiom]
+  A[Process starts] --> B[Settings folder chosen]
   B --> C{Splash?<br/>CLI > setting > on}
   C --> D[Session: read settings]
   D --> E[Startup plan:<br/>welcome, project, tabs]
@@ -23,11 +23,10 @@ flowchart LR
 | Order | Source |
 |---|---|
 | 1 | `SORITE_CONFIG_DIR` |
-| 2 | `AXIOM_CONFIG_DIR` (the working name's variable, still accepted) |
-| 3 | `<platform config dir>/sorite` (Linux `~/.config/sorite`, macOS `~/Library/Application Support/sorite`, Windows `%APPDATA%\sorite`) |
-| 4 | `.sorite-config` in the current folder, if the platform has no config directory |
+| 2 | `<platform config dir>/sorite` (Linux `~/.config/sorite`, macOS `~/Library/Application Support/sorite`, Windows `%APPDATA%\sorite`) |
+| 3 | `.sorite-config` in the current folder, if the platform has no config directory |
 
-The first time `<config>/sorite` does not exist and `<config>/axiom` does, Sorite copies it (details in [Names and identifiers](../development/naming.md#renamed-with-a-migration-the-settings-folder-038)). `migrated-from.toml` records the copy; first launch shows it.
+Folders and variables of the earlier working name are not read, copied or changed (hard rename, 2026-12-17). Settings from a pre-rename build are moved by hand: see [Moving from a pre-rename build](../development/naming.md#moving-from-a-pre-rename-build).
 
 ## Splash
 
@@ -45,7 +44,6 @@ The first time `<config>/sorite` does not exist and `<config>/axiom` does, Sorit
 
 Shown once, after the workbench is interactive, until the person finishes or skips it (`first-launch.toml`):
 
-- a note when settings were copied from an older folder;
 - the theme, what opens on startup, and the splash: ordinary settings, saved through the settings API and shown later in the settings dialog;
 - toolchain guidance on request: discovery through the shared toolchain service, which only probes what is installed. Nothing is downloaded or installed; managed downloads keep their own consent.
 

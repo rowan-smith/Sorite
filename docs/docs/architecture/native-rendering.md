@@ -37,14 +37,14 @@ egui repaints the whole window on any change. So the retained surface saves no C
 
 ## Window renderer and how it is chosen
 
-eframe draws the window with `glow` (OpenGL) or `wgpu`. Both are built in (`axiom-desktop` feature `wgpu`, on by default). The choice is made before the first window (`apps/desktop/src/renderer.rs`). The first source that gives a valid value wins:
+eframe draws the window with `glow` (OpenGL) or `wgpu`. Both are built in (`sorite-desktop` feature `wgpu`, on by default). The choice is made before the first window (`apps/desktop/src/renderer.rs`). The first source that gives a valid value wins:
 
 1. `--renderer auto|glow|wgpu` and `--presenter mesh|retained` on the command line.
 2. The `SORITE_RENDERER` and `SORITE_PRESENTER` environment variables.
 3. `[native] renderer` in `settings.toml`.
 4. The automatic choice: glow on Linux, wgpu on Windows and macOS.
 
-Unknown values are ignored, and the reason line says so. If the chosen renderer cannot start (no OpenGL context, no wgpu adapter), the application tries the other one once. One line records the decision, for example `renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]`. It is logged at `RUST_LOG=axiom=info` and included in the `--perf-*` reports.
+Unknown values are ignored, and the reason line says so. If the chosen renderer cannot start (no OpenGL context, no wgpu adapter), the application tries the other one once. One line records the decision, for example `renderer glow (auto: Linux, no GPU device (software rendering)), presenter mesh (default), caret Steady [running: glow]`. It is logged at `RUST_LOG=sorite=info` and included in the `--perf-*` reports.
 
 On Linux the host checks for a GPU device without opening a window. It looks for a DRM render node this user can open, ignoring software-only drivers, or for WSL's `/dev/dxg`. Without one, OpenGL and Vulkan are software rasterisers.
 

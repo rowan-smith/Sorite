@@ -7,11 +7,11 @@ title: Building
 Sorite's default frontend is the native workbench, `apps/desktop` ([ADR 0029 amendment](../adr/0029-frontend-roles-after-phase-2-5h.md#amendment-2026-12-17-native-default)). From the repository root:
 
 ```sh
-cargo build --release -p axiom-desktop     # native workbench: target/release/axiom
+cargo build --release -p sorite-desktop     # native workbench: target/release/sorite
 cargo build --release --workspace --bins   # native workbench, benchmark tool and fake language server
 ```
 
-The executable is still called `axiom` until the branding cleanup before the first public release.
+The executable is `sorite` (`sorite.exe` on Windows); dev-build archives name it `sorite-native`.
 
 The WebView workbench (`apps/desktop-web`) is the browser and cloud version. Today it builds as a desktop app; it has its own Cargo workspace and npm package:
 
@@ -30,14 +30,14 @@ Use release builds for anything you measure. Debug builds optimise dependencies 
 
 | Path | Contents |
 |---|---|
-| `apps/desktop` | The default IDE: the `axiom` binary, the native workbench (egui shell, Sorite's editor view). Previews and extension panels open in `apps/preview-host`. |
+| `apps/desktop` | The default IDE: the `sorite` binary, the native workbench (egui shell, Sorite's editor view). Previews and extension panels open in `apps/preview-host`. |
 | `apps/desktop-web` | The browser and cloud version, `sorite-web`: React + CodeMirror 6, today in Tauri 2 + Wry, over `sorite-session-host` (separate workspace). |
 | `crates/ide-core` | Session, workspace, documents, trust, profiles, themes, decorations, commands. |
 | `crates/ide-text` | Rope documents, coordinates, undo/redo. |
 | `crates/ide-languages` | Language registry, Tree-sitter, LSP client and lifecycle, fake server. |
 | `crates/ide-extensions` | Extension manifests and registry. |
 | `crates/ide-ai` | AI request model and providers. |
-| `tools/perf` | `axiom-perf` benchmark tool. |
+| `tools/perf` | `sorite-perf` benchmark tool. |
 | `extensions/<category>/<name>` | First-party extensions bundled into the app: each manifest with its crate, resources and tests (`languages/rust`, `version-control/git`, `editor/rainbow`, `themes/solarized`, ...). |
 
 See [components](../architecture/components.md) for ownership and dependency rules.

@@ -8,7 +8,7 @@ AI in Sorite is optional and off until you configure a provider. Every request i
 
 ## Set up a provider
 
-Add an `[ai]` section to `settings.toml` in your config folder (`~/.config/axiom` on Linux). For a local model server:
+Add an `[ai]` section to `settings.toml` in your config folder (`~/.config/sorite` on Linux). For a local model server:
 
 ```toml
 [ai]
@@ -17,6 +17,8 @@ model = "qwen2.5-coder"
 ```
 
 For hosted providers, several models and a route per purpose (chat, inline, edit, agent), see [providers and routing](../architecture/ai.md#providers-and-routing). API keys are read from an environment variable you name (`api_key_env`), or kept in your operating system's credential store (`api_key_store = true`), never in a file. A folder you open cannot configure or enable AI.
+
+![The AI Assistant panel before a provider is set up: "AI is not set up", where to add the ai section, and that the rest of the editor works without it.](/img/docs/guides/ai/no-provider-dark.png)
 
 ## What you can do
 

@@ -8,15 +8,15 @@ The Phase 2.5 measurements ([feasibility evidence](../roadmap/phase-2-5-feasibil
 
 ## Native application and the measurement kit
 
-The native application (`axiom`, [ADR 0044](../adr/0044-native-workbench-and-editor.md)) is measured with one command, the kit. It runs the same workloads on the native app and, when given, the WebView app, and writes one result file with the machine's conditions.
+The native application (`sorite`, [ADR 0044](../adr/0044-native-workbench-and-editor.md)) is measured with one command, the kit. It runs the same workloads on the native app and, when given, the WebView app, and writes one result file with the machine's conditions.
 
 ```sh
 # Release builds of the app and of the external tools (X11 only)
-cargo build --release -p axiom-desktop
+cargo build --release -p sorite-desktop
 (cd experiments/native-frontend && cargo build --release -p xlatency)
 
 python3 tools/native-frontend/kit.py run \
-  --native target/release/axiom \
+  --native target/release/sorite \
   --web path/to/sorite-web \
   --tools experiments/native-frontend/target/release \
   --machine physical --runs 3 --out result.json
@@ -76,7 +76,7 @@ The same workloads as 004G and 004K, on the same commit, on each machine:
 | Idle memory of the whole process tree, 5 s and 60 s after start | OS tools below | Per OS |
 | Idle CPU over 10 s and 60 s, editor focused | OS tools below | Per OS |
 | Memory after 20, 100 and 500 open/close cycles | `--perf-cycles 500` plus OS tools below | Per OS |
-| The egui app, same machine: `axiom --perf-startup FILE`, `--perf-idle-memory 5 FILE`, `--perf-typing 300 FILE` | [Benchmarking](benchmarking.md) | The baseline |
+| The egui app, same machine: `sorite --perf-startup FILE`, `--perf-idle-memory 5 FILE`, `--perf-typing 300 FILE` | [Benchmarking](benchmarking.md) | The baseline |
 
 `apps/desktop-web/scripts/native_bench.py` uses only the Python standard library and works on all three platforms. The other scripts in that folder (`compare.py`, `idle_cpu.py`, `memory_cycles.py`, `startup_breakdown.py`, `sandbox_check.py`) read `/proc` and are Linux only.
 
@@ -91,7 +91,7 @@ cd src-tauri
 cargo build --release                         # target/release/sorite-web(.exe)
 cargo build --release --example bare_wry      # target/release/examples/bare_wry(.exe)
 cd ../../..
-cargo build --release -p axiom-desktop        # egui baseline: target/release/axiom(.exe)
+cargo build --release -p sorite-desktop        # egui baseline: target/release/sorite(.exe)
 ```
 
 Prerequisites, beyond Rust (see `rust-toolchain.toml`) and Node 22:

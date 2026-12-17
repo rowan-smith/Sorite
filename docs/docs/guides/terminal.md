@@ -17,6 +17,8 @@ The terminal runs your shell in the open folder. It needs the folder's [executio
 
 Hiding the Terminal tool window never stops a shell.
 
+![The Terminal tab with a bash session after cargo run, showing a compiler warning and the program output "Total: 39.41".](/img/docs/guides/terminal/terminal-dark.png)
+
 ## Native workbench
 
 The native workbench draws the terminal with the editor's renderer, font and colours:

@@ -3,6 +3,9 @@ title: Version control
 description: See changes, compare, stage and commit, read history and line annotations, merge conflicts and run repository operations in the native workbench.
 ---
 
+import ThemedImage from '@theme/ThemedImage';
+import useBaseUrl from '@docusaurus/useBaseUrl';
+
 # Version control
 
 Sorite shows the version control of every repository in your workspace folders. **Git** is the first provider. Everything here comes from the provider: a provider offers only what it supports, and Sorite shows only what it offers. A repository nested in another (a submodule, or a folder of another provider) owns its own files.
@@ -18,6 +21,8 @@ Open it from the third button of the left bar. With several repositories, pick o
 - **History** opens the repository's history in the editor area.
 
 The status bar shows the same repository summary. The Project tool window marks changed files and folders.
+
+![The Version Control tool window on branch main: one changed file (src/lib.rs) and one untracked file, with a change mark in the editor gutter at line 5.](/img/docs/guides/version-control/changes-dark.png)
 
 ## Operations: plan, review and run
 
@@ -41,6 +46,14 @@ Operations never ask for passwords. HTTPS remotes need a credential helper and S
 
 **Compare with Revision…** (palette) asks for a revision, branch or tag and compares it with the file as it is now. These comparisons are read-only.
 
+<ThemedImage
+  alt="Unstaged changes of lib.rs side by side: line 5 changed from “net * 12 / 10” to “net * 6 / 5”, with Stage Selection and Stage File."
+  sources={{
+    light: useBaseUrl('/img/docs/guides/version-control/diff-light.png'),
+    dark: useBaseUrl('/img/docs/guides/version-control/diff-dark.png'),
+  }}
+/>
+
 ## Change marks in the editor
 
 The editor's gutter marks lines added, changed or deleted since the version control base (for Git, the index):
@@ -57,9 +70,13 @@ The editor's gutter marks lines added, changed or deleted since the version cont
 - **Filter by message** and **Filter by author** narrow the list, and **All branches** includes every branch. A filtered list has no graph.
 - Select a revision, with the mouse or the arrow keys, to see its details: the full id, author and time, branches and tags, the message and the changed files. For a changed file, **Show Change** compares it with its parent, **Compare with Current** compares it with the file now, and **Annotate** shows the file at that revision with line annotations.
 
+![The History of the project: five commits with a merge of the readme branch, and the details of the selected commit and changed file.](/img/docs/guides/version-control/history-dark.png)
+
 ## Line annotations
 
 **Toggle Line Annotations (Blame)** (editor context menu) adds a column beside the editor. The first line of each run of lines from one revision shows who changed it and when. Hover for the revision's message. Click to open the repository's history at that revision. Lines you have edited and not committed say *Unsaved* or *Uncommitted*. Toggle the command again to hide the column.
+
+![Line annotations beside a Rust file: the commit, author and time of each line.](/img/docs/guides/version-control/blame-dark.png)
 
 ## Merging conflicts
 
@@ -69,9 +86,22 @@ A file with conflicts shows as a conflict in the Version Control tool window and
 - **Previous Conflict** and **Next Conflict** move between conflicts, and the counter says which one you are on. **Accept Ours**, **Accept Theirs**, **Accept Both** and **Accept Base** replace the current conflict. **Merge Automatically** merges every conflict that can be merged line by line.
 - **Mark Resolved** is enabled once no conflict marker lines are left; until then its tooltip says how many remain. It saves nothing for you: save the file first. **Close Merge** closes the pane and leaves the file as it is.
 
+![The merge editor for a conflict in lib.rs: Ours, Base and Theirs side by side with Accept Ours, Accept Theirs, Accept Both and Merge Automatically, and the result below.](/img/docs/guides/version-control/merge-dark.png)
+
 ## Ignored files, submodules and worktrees
 
 - A file's menu in the Project tool window offers **Why Is This Ignored?** (the rule, its file and line, and the folder it was inherited from) and **Ignore in Version Control**, which proposes the rule as a change for you to review.
 - **List Submodules** and **List Worktrees** (the tool window's operation menus) open the results dialog. From there, open a submodule's history or add a worktree to the workspace.
+
+## Pull and merge requests
+
+The **Pull and Merge Requests** section of the version-control tool window works with GitHub and GitLab repositories, found from your remotes without any network access.
+
+1. Sign in by pasting a personal access token. It is kept in your operating system's credential store and sent only to the service it belongs to. Without a token, public repositories can still be read.
+2. List open, closed or all requests; open one to see its changed files and patches, comments, review comments and checks.
+3. Compare a changed file locally when both revisions are in your clone.
+4. Comment on the request or on a diff line: Sorite shows the exact request it will send and sends it only after you confirm.
+
+Sorite does not push, merge, close, approve or label anything here, and nothing refreshes in the background. Self-hosted GitLab or GitHub Enterprise instances are added under `[[hosting.instance]]` in `settings.toml` (`https` only); `hosting.enabled = false` turns the feature off. Details: [Hosted Git services](../architecture/hosted-git.md).
 
 See also the [limitations](../roadmap/limitations.md#version-control) and, for the design, [version control](../architecture/version-control.md).

@@ -14,6 +14,8 @@ The **Extensions** tool window lists every installed extension, shows what each 
 - **Clear filters** (the cross) drops every filter and the sort and keeps what you typed.
 - Arrow keys move through the list; the details of the selected extension are shown below it.
 
+![The Extensions view with filter chips (Bundled 13, Enabled 11, Languages 8 and others) and the details of the C and C++ extension.](/img/docs/guides/extensions/extensions-view-dark.png)
+
 ## Turning an extension on or off
 
 Select it and press **Enable** or **Disable**. Disabling stops what the extension contributed at once.

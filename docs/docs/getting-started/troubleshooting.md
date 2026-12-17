@@ -34,7 +34,7 @@ Another program modified the file while you had unsaved edits. Choose **Reload f
 
 ## The window repaints when nothing changes
 
-Set `AXIOM_DEBUG_REPAINT=1` to print each frame's repaint causes to stderr. An idle window should draw no frames after the first ~0.5 s.
+Set `SORITE_DEBUG_REPAINT=1` to print each frame's repaint causes to stderr. An idle window should draw no frames after the first ~0.5 s.
 
 ## The documentation build fails
 

@@ -25,8 +25,8 @@ The kit is run in the final Phase 5 production qualification checkpoint ([FINAL-
 3. Unpack each archive into its own new folder. Each one holds `BUILD-INFO.json` with the commit, and you pass that file to the results tool.
 4. macOS only: the builds are unsigned, so clear the quarantine flag first: `xattr -d com.apple.quarantine sorite-native`.
 5. Start each app once with an empty configuration folder, so earlier settings don't affect the run:
-   - Linux and macOS: `AXIOM_CONFIG_DIR=$(mktemp -d) ./sorite-native`
-   - Windows (PowerShell): `$env:AXIOM_CONFIG_DIR = New-Item -ItemType Directory "$env:TEMP\sorite-check"; .\sorite-native.exe`
+   - Linux and macOS: `SORITE_CONFIG_DIR=$(mktemp -d) ./sorite-native`
+   - Windows (PowerShell): `$env:SORITE_CONFIG_DIR = New-Item -ItemType Directory "$env:TEMP\sorite-check"; .\sorite-native.exe`
 
 Prerequisites on every machine:
 - Python 3.10 or later;
@@ -113,7 +113,7 @@ Follow the [input-method protocol](./input-method-protocol.md). Name every input
 
 - Run W2–W11 at 100, 150 and 200 % (W1), with one change of display while the app is open.
 - W4 to W9 cover the Phase 3 features wired into the native workbench during NF-027: context menus, Welcome and recent projects, New Project and Clone, status-bar pickers, coverage, and settings export and import.
-- W10 on Windows and macOS: the Markdown preview opens in its own window beside the workbench (dev builds ship `axiom-preview-host` next to `axiom`). An extension web panel must show its refusal ("not available on … yet", naming WebRTC) and load nothing; that is a pass for the panel half (PV-12, PV-13).
+- W10 on Windows and macOS: the Markdown preview opens in its own window beside the workbench (dev builds ship `sorite-preview-host` next to `sorite`). An extension web panel must show its refusal ("not available on … yet", naming WebRTC) and load nothing; that is a pass for the panel half (PV-12, PV-13).
 - W11: the splash and first launch in a real window. Make two fixtures with `slow_start.py make` (`--theme dark` and `--theme light`) and start the app with `SORITE_CONFIG_DIR` set to each fixture's `config` folder. Then start it with `SORITE_CONFIG_DIR` set to a new empty folder for first launch. The CI screenshots of both are VM evidence only (ledger, Phase 3 038).
 
 ## 4. Return the results

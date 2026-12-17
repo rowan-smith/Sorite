@@ -7,6 +7,8 @@ description: Find and replace across the workspace, and work through errors, war
 
 **Search** finds text in every file of the workspace and replaces it after you review the change. **Problems** lists what the language servers report and lets you change how loudly each rule is shown. Both are in the native workbench. Workspace symbols are in [Search Everywhere](toolbar.md).
 
+![The search popup on its Actions tab, filtered by "format": Format Document (Alt+Shift+F), Format Embedded Code, Format on save, and Find in Files.](/img/docs/guides/search-and-problems/command-palette-dark.png)
+
 ## Find in Files
 
 Open it from the second button of the left bar, or with **Ctrl+Shift+F** (**Alt+3** with the IntelliJ keymap). The keyboard goes to the search field.
@@ -35,6 +37,8 @@ Type the replacement and choose **Replace All…**, or **Replace in This File…
 | **Up**, **Down** | Previous or next row |
 | **Left**, **Right** | Fold or unfold a file (Left on a match goes to its file) |
 | **Enter** | Opens the match, or folds the file |
+
+![Find in Files for "basket" in the Search tool window: 7 matches in 3 files, grouped by file, with the matched text highlighted.](/img/docs/guides/search-and-problems/find-in-files-dark.png)
 
 ## Problems
 

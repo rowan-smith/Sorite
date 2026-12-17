@@ -1,29 +1,44 @@
 ---
-title: Running the MVP
+title: First steps
 ---
 
-# Running the MVP
+import ThemedImage from '@theme/ThemedImage';
+import useBaseUrl from '@docusaurus/useBaseUrl';
+
+# First steps
+
+Start Sorite with a folder or a file, or with nothing to see the welcome page:
 
 ```sh
-apps/desktop-web/src-tauri/target/release/sorite-web path/to/folder    # open a folder
-apps/desktop-web/src-tauri/target/release/sorite-web path/to/file.rs   # open a file and its project folder
-sorite-web --config /tmp/sorite-cfg .                                  # separate settings and session
+sorite path/to/folder          # open a folder
+sorite path/to/file.rs         # open a file and its project folder
+sorite --profile rust .        # pick a profile
 ```
 
-The native workbench takes the same paths: `target/release/axiom path/to/folder`, plus `--profile rust` to pick a profile.
+(From a dev-build archive the program is `sorite-native`; built from source it is `target/release/sorite`.) Opening a file opens the nearest folder above it that holds `.git`, `Cargo.toml`, `package.json`, `tsconfig.json`, `pyproject.toml` or `go.mod` (up to eight levels), else the file's own folder.
 
-Opening a file opens the nearest ancestor containing `.git`, `Cargo.toml`, `package.json`, `tsconfig.json`, `pyproject.toml` or `go.mod` (searching up to eight levels), else the file's directory.
+<ThemedImage
+  alt="The Sorite welcome page with New Project, Clone, Open Folder and Open Workspace, an empty Recent Projects list, and the Local History panel on the left."
+  sources={{
+    light: useBaseUrl('/img/docs/getting-started/running/welcome-light.png'),
+    dark: useBaseUrl('/img/docs/getting-started/running/welcome-dark.png'),
+  }}
+/>
 
 ## A first session
 
-1. Open a folder. It starts in **restricted mode**: everything is editable, but no language server runs.
-2. Click files in the explorer to open them in tabs. A `•` marks unsaved changes.
-3. Edit, then save with **Ctrl+S**. Undo and redo with **Ctrl+Z** and **Ctrl+Shift+Z** (or **Ctrl+Y**).
-4. To get Rust diagnostics, click **Trust this folder** (or **Workspace → Trust This Folder**). rust-analyzer starts when a Rust file is open; errors appear as squiggles and in **Problems** (**Ctrl+Shift+M**).
-5. Put the caret on a symbol and press **F12** (or **Ctrl+click**) to go to its definition.
-6. Switch themes in **View → Theme** or with **Toggle Light/Dark Theme** in the command palette (**Ctrl+Shift+P**).
+1. Open a folder (**Ctrl+O**, or from the [welcome page](../guides/welcome-and-projects.md)). It opens in **restricted mode**: everything is editable, but no language server, build or debugger runs.
+2. Open files from the Project tool window; a dot on a tab marks unsaved changes. Save with **Ctrl+S**; undo and redo with **Ctrl+Z** and **Ctrl+Shift+Z**.
+3. When you have checked the folder, **trust** it from the status bar's trust item (**Workspace Trust…**). Language servers then start for the files you open, and problems appear as squiggles and in **Problems** (**Ctrl+Shift+M**).
+4. Put the caret on a symbol and press **F12** (or **Ctrl+click**) to go to its definition; **Shift+F12** finds references.
+5. Build with **Ctrl+Shift+B**, run with **Ctrl+F5**, debug with **F5**; see the [language guide](../languages/index.md) for your language.
+6. Open the **Development Environment** view to see which tools Sorite found ([setup](../guides/setup-and-capabilities.md)).
 
-The status bar shows the language, the syntax provider (Tree-sitter) and the semantic provider (language server) separately, plus the memory of the IDE and all its child processes.
+The status bar shows the language, the syntax and language-service state, trust, the branch and, if you turn it on, Sorite's memory use.
+
+The WebView workbench (`sorite-web`), the foundation for a future browser version, takes the same paths.
+
+![A folder opened in Restricted mode: the banner says files are editable but language servers and other tools that can run code are off, with a Trust this folder button.](/img/docs/getting-started/running/trust-dark.png)
 
 ## Keyboard shortcuts
 
@@ -82,7 +97,7 @@ See [tasks and terminal](../architecture/tasks.md) for the limits and safety rul
 
 ## Configuration
 
-Settings live in the user config directory (`~/.config/sorite` on Linux, copied once from an older `~/.config/axiom`; override with `SORITE_CONFIG_DIR`, or the older `AXIOM_CONFIG_DIR`):
+Settings live in the user config directory (`~/.config/sorite` on Linux; override with `SORITE_CONFIG_DIR`):
 
 | File | Purpose |
 |---|---|

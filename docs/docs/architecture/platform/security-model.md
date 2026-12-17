@@ -77,7 +77,7 @@ Rules:
 | Concern | Requirement | Status |
 |---|---|---|
 | Identity | One id format, `publisher.name`. An id is a security principal: permissions and grants attach to it. | Existing (PF-013): grants attach to the installation (`InstallId`) |
-| Namespace | Built-in ids move to `sorite.*`; that prefix is reserved and refused for third-party packages | Existing (PF-013), with an alias table for old `axiom.*` ids |
+| Namespace | Built-in ids move to `sorite.*`; that prefix is reserved and refused for third-party packages | Existing (PF-013); no aliases since the 2026-12-17 hard rename |
 | Integrity | A package lists a hash for every file; verified on install and on load; a mismatch disables the extension and says why | Proposed (P4-035) |
 | Authenticity | A signature field exists in the package format from the first version; verification needs publisher keys and a trust list | Open; needs the owner's approval |
 | Updates | Explicit; an update that adds permissions or changes the publisher needs consent again; versions are pinned in settings | Partly existing: an update keeps grants only for unchanged permissions (PF-013). Pinning and the update flow: P4-035 |

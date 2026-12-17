@@ -50,7 +50,7 @@ Tests compare pieces with the unbroken line: `crates/ide-editor-view/tests/text_
 
 ## Editor in the application
 
-Since NF-003 the egui application (`axiom`) edits through the editor view. Its own editor widget is gone.
+Since NF-003 the egui application (`sorite`) edits through the editor view. Its own editor widget is gone.
 
 ```mermaid
 sequenceDiagram
@@ -215,7 +215,7 @@ Views are assembled from shared components (UI-003) instead of drawing their own
 | Virtualised list, tree and grid | `visible`, `GridWindow` | Only what is in view is built, at most 512 rows or columns a frame, at any size (tested at a million rows); the grid's current cell moves with the arrows |
 | Context menu | | Secondary click at the pointer; Shift+F10 and the menu key below the focused control |
 
-The interaction rules are listed at the top of `components.rs` and in the [keyboard reference](../guides/keyboard.md#moving-around-the-native-workbench). A developer build shows every component in both themes with `axiom --gallery`; the gallery's snapshots (both themes, 100 and 200 per cent) and component tests are in `apps/desktop/src/components_tests.rs`.
+The interaction rules are listed at the top of `components.rs` and in the [keyboard reference](../guides/keyboard.md#moving-around-the-native-workbench). A developer build shows every component in both themes with `sorite --gallery`; the gallery's snapshots (both themes, 100 and 200 per cent) and component tests are in `apps/desktop/src/components_tests.rs`.
 
 ## Explorer, file operations and local history
 

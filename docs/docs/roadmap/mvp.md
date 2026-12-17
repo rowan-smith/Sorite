@@ -38,7 +38,7 @@ The MVP proves the architecture with a usable editor: one core, lazy language se
 
 | Criterion | Status | Notes |
 |---|---|---|
-| Editor core independent of the GUI | ✅ | `ide-core` has no UI dependency; `axiom-perf` drives it headlessly |
+| Editor core independent of the GUI | ✅ | `ide-core` has no UI dependency; `sorite-perf` drives it headlessly |
 | Explicit language capability contract | ✅ | `Capability`, `DocumentCapabilities`, `ProviderKind` |
 | Working LSP integration | ✅ | rust-analyzer diagnostics and go-to-definition, verified manually and by an opt-in test |
 | Missing/crashing servers handled | ✅ | Tests with missing binary and crashing fake server |

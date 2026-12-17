@@ -19,7 +19,7 @@ Sorite's default frontend is the native workbench (`apps/desktop`, [ADR 0029 ame
 ## Platform
 
 - No result on this page comes from a physical machine. The WebView workbench runs under Xvfb with software rendering on Linux in development and CI; Windows and macOS run its bridge self-test and in-page checks on CI runners only. GPU compositing, WebView2 and WKWebView behaviour, IME candidate windows, screen readers, DPI changes and multiple monitors are unverified ([Phase 2.5H](./phase-2-5h.md#hardware-validation-still-outstanding)).
-- The real Rust, C# and Python tools are verified on Linux x86_64 only (C# debugging in CI only).
+- The real tools of all six ecosystems are verified on Linux x86_64, macOS arm64 and Windows x64 CI runners, through the core and the native workbench ([MV-3](phase-3-acceptance.md#mv-3-matrix)). x86_64 macOS is not run. Platform gaps are listed in the [MV-3 limits](phase-3-acceptance.md#mv-3-limits): .NET debugging on arm64 macOS, UBSan with MSVC, and Rust debugging on Windows with lldb-dap older than LLVM 22.
 - On Linux the WebView needs bubblewrap and xdg-dbus-proxy for its sandbox; without them it exits with a message instead of running unsandboxed.
 - No installers, signed packages or releases; build from source or use an unsigned [development build](../development/web-dev-builds.md).
 
@@ -101,9 +101,18 @@ The native workbench ([ADR 0044](../adr/0044-native-workbench-and-editor.md)) is
 
 - Semantic features are verified against real rust-analyzer, csharp-ls and Pyright (Linux) and the fake server. Server commands are never run, so code actions that need one are unavailable, and edits that create, rename or delete files are refused.
 - Completion uses insert mode only. In the WebView workbench, range formatting, format on save, code lenses, inlay hints and semantic tokens are implemented. In the native editor, formatting, snippet tab stops, code lenses, inlay hints, semantic tokens and the Structure tool window are implemented ([editing guide](../guides/editor.md#language-features)).
-- TypeScript has syntax highlighting but no server.
+- JavaScript and TypeScript use typescript-language-server when it is installed ([language guide](../languages/javascript.md)).
 - SQL files have no syntax colouring yet: the bundled SQL analyser gives diagnostics, keyword completion and plan views, but no highlighting grammar is registered for SQL, so the editor shows SQL as plain text.
 - Parsing runs on the syntax worker (opening a 900 KB file takes about 2 ms on the UI thread; [measured](../performance.md#hardening-spot-check-2026-12-06)) and predictions on their own worker. One parse remains on the UI thread: the AI's symbol context parses documents up to 256 KiB afresh (larger ones share the lines around the caret instead). Its time is not measured separately.
+
+## Found while documenting (2026-12-17)
+
+Seen in the native app while taking the documentation's screenshots; not yet fixed.
+
+- The status bar shows "Spaces: 4" for a TypeScript file indented with two spaces.
+- On macOS, Next and Previous Editor are bound to ⌘⇥ and ⌘⇧⇥, which the system's app switcher takes first.
+- In the narrow HTTP Requests panel, the response's Preview tab is partly hidden behind Copy and Export.
+- The merge editor counted "2 conflict marker lines left" with three marker lines on screen; to be checked.
 
 ## Tasks and terminal
 

@@ -1,0 +1,45 @@
+---
+title: C# and .NET
+---
+
+# C# and .NET
+
+Edit, build, run, test and debug .NET solutions with csharp-ls, the `dotnet` SDK and netcoredbg.
+
+## Install
+
+| Tool | Needed for | How Sorite finds it |
+|---|---|---|
+| .NET SDK | building, running, testing | the .NET install folders and your `dotnet`; `global.json` (version, `rollForward`, `allowPrerelease`) chooses the SDK |
+| csharp-ls (`dotnet tool install -g csharp-ls`) | completion, diagnostics, navigation | .NET tools folder and PATH; its own .NET runtime is resolved separately from the project's SDK |
+| netcoredbg | debugging | PATH and install folders |
+| ilspycmd | decompiling to C# (optional) | .NET tools folder and PATH |
+| coverlet, dotnet-trace | coverage, CPU profiling (optional) | the project's packages and .NET tools |
+
+When the managed `dotnet` source is turned on in settings, Sorite can install .NET SDK 10.0 from Microsoft, with checksum verification, after you confirm.
+
+## Work with a solution
+
+1. Open the folder with the `.sln`, `.slnx` or project files and trust it. Projects and target frameworks are read from the files; properties that MSBuild computes stay unresolved until you run the **MSBuild evaluation** task.
+2. Open a `.cs` file: csharp-ls serves the whole solution.
+3. **Build** with **Ctrl+Shift+B**; each target framework gets its own task.
+4. **Run** with **Ctrl+F5**.
+5. **Test** from the Testing view: VSTest and Microsoft.Testing.Platform projects (MSTest.Sdk, xunit.v3, TUnit) report each test from their TRX results.
+6. **Debug** with **F9** for breakpoints and **F5** to start.
+
+![A C# file with csharp-ls running: reference counts above members and the CS0219 unused-variable warning in Problems.](/img/docs/languages/csharp/editor-dark.png)
+
+## More
+
+- **Coverage** through coverlet, **CPU profiles** through `dotnet-trace` with hot methods opened through the PDB.
+- **Packages:** the dependency view reads the restore lock files and `dotnet list`; NuGet changes are made to a copy of the project file and previewed first; audits come from the restore.
+- **IL and decompiled C#:** open a compiled assembly's types ([Compiled artifacts](../guides/artifacts.md)).
+
+## Limits
+
+- `LangVersion` is not tracked; the SDK default applies.
+- No project model per target framework.
+- **macOS on Apple silicon: no debugging.** netcoredbg publishes no arm64 macOS build; Sorite says so when you start a .NET debug session there.
+- On Windows CI, csharp-ls takes about 13 s to start on its own; under heavy parallel builds it can miss the 60 s start limit ([known limitation](../roadmap/phase-3-acceptance.md#mv-3-limits)).
+
+Detail: [Language compatibility](../roadmap/language-compatibility.md), [platform matrix](../roadmap/phase-3-acceptance.md#mv-3-matrix).

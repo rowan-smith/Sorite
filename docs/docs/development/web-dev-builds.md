@@ -14,7 +14,7 @@ Windows SmartScreen and macOS Gatekeeper will warn about these binaries. Run one
 
 ## Getting a build
 
-Builds are made at each checkpoint by a manual run with `dev_builds` ticked (below), and after a push whose head commit message ends with `[dev-build]`, once its **CI result** passes and when the push affects either desktop frontend (the plan's `web` scope or `axiom-desktop` package). Both frontends are built from the same commit. Other pushes get no builds: eight archives after every push held up the test jobs ([CI time](../testing/ci-strategy.md#ci-time)).
+Builds are made at each checkpoint by a manual run with `dev_builds` ticked (below), and after a push whose head commit message ends with `[dev-build]`, once its **CI result** passes and when the push affects either desktop frontend (the plan's `web` scope or `sorite-desktop` package). Both frontends are built from the same commit. Other pushes get no builds: eight archives after every push held up the test jobs ([CI time](../testing/ci-strategy.md#ci-time)).
 
 1. Open the run in **Actions** and wait for the **WebView dev build** and **Native dev build** jobs, which start once **CI result** has passed.
 2. Download the artifact for your platform from the run's summary page. Artifacts are kept for 14 days.

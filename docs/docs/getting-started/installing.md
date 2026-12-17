@@ -42,7 +42,7 @@ Unpack the archive anywhere you can run programs from; there is no installer.
 ## Uninstall
 
 1. Delete the unpacked folder.
-2. To remove settings too, delete the settings folder (`~/.config/sorite`, `~/Library/Application Support/sorite` or `%APPDATA%\sorite`; also `…/axiom` from older builds).
+2. To remove settings too, delete the settings folder (`~/.config/sorite`, `~/Library/Application Support/sorite` or `%APPDATA%\sorite`). Builds from before the rename (2026-12-17) used a folder named after the earlier working name; see [Moving from a pre-rename build](../development/naming.md#moving-from-a-pre-rename-build).
 3. Secrets are in the operating system's credential store under the service `dev.sorite`. Remove them in Settings first, or with the system's keychain tool.
 
 Sorite installs nothing else: no services, file associations, update agents or PATH entries.

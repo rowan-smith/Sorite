@@ -188,7 +188,7 @@ Unknown fields are rejected, so a manifest written for a future runtime (for exa
 
 ### Validation and the schema
 
-`ide_extensions::validate(text)` returns **every** problem with its key path, line and column (the entry point for a future `sorite-ext validate`). The editor also checks `extension.toml` against the bundled JSON Schema `sorite-extension` (completion and hover included). Old `axiom.*` ids are accepted with a warning ([names](../development/naming.md#renamed-extension-provider-and-ai-tool-ids)).
+`ide_extensions::validate(text)` returns **every** problem with its key path, line and column (the entry point for a future `sorite-ext validate`). The editor also checks `extension.toml` against the bundled JSON Schema `sorite-extension` (completion and hover included).
 
 ### Providers
 

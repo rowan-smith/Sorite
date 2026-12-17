@@ -41,7 +41,7 @@ flowchart LR
 2. **Measurements.** On each machine, run the kit for both frontends in one session ([native benchmarks](../development/native-benchmarks.md)):
 
    ```sh
-   python3 tools/native-frontend/kit.py run --native <axiom> --web <sorite-web> \
+   python3 tools/native-frontend/kit.py run --native <sorite> --web <sorite-web> \
      --tools <xready, xlatency> --machine physical --runs 3 \
      --workloads open50,tabs,scroll,large,longline,split,multiselect,idle,terminal,panels,search,notifications \
      --out <machine>.json

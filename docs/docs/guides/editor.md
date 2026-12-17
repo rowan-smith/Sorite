@@ -2,9 +2,20 @@
 title: Editing in the native editor
 ---
 
+import ThemedImage from '@theme/ThemedImage';
+import useBaseUrl from '@docusaurus/useBaseUrl';
+
 # Editing in the native editor
 
-This page covers the editing features of the native editor: the editor of the native workbench and of the egui app. The WebView workbench stays the default until the native one is ready, and its editor has the same features. Keys are the Windows and Linux defaults; macOS uses ⌘ for Ctrl and ⌥ for Alt. Every command is also in the command palette (**Ctrl+Shift+P**), and you can rebind it in the key map ([keyboard](./keyboard.md)).
+This page covers the editing features of the native workbench's editor, Sorite's default. The WebView workbench's editor has the same features. Keys are the Windows and Linux defaults; macOS uses ⌘ for Ctrl and ⌥ for Alt. Every command is also in the command palette (**Ctrl+Shift+P**), and you can rebind it in the key map ([keyboard](./keyboard.md)).
+
+<ThemedImage
+  alt="A hover in a Rust file showing the signature of shop::basket_total and its documentation, with inlay type hints in the editor."
+  sources={{
+    light: useBaseUrl('/img/docs/guides/editor/hover-light.png'),
+    dark: useBaseUrl('/img/docs/guides/editor/hover-dark.png'),
+  }}
+/>
 
 ## Several carets and selections
 
@@ -20,6 +31,8 @@ Typing, Enter, Backspace, Delete, Tab and paste act at every caret. Each action 
 :::note
 The core applies its typing rules (auto-indent, closing brackets and quotes, deleting a bracket pair) at every caret, as one undo step. Two cases differ from the WebView editor, which lets the main caret decide for all carets; the [limitations](../roadmap/limitations.md) list them.
 :::
+
+![Three carets at the ends of three lines, each typing the same "// in cents" comment.](/img/docs/guides/editor/multi-caret-dark.png)
 
 ## Lines
 
@@ -42,6 +55,14 @@ The fold markers in the gutter show which blocks can fold: **v** for an open blo
 | Fold All, Unfold All | **Ctrl+Alt+[** / **Ctrl+Alt+]** |
 
 Blocks come from the language server's folding ranges when it provides them, and from indentation otherwise. A fold stays on its block while you edit above or inside it. Folding hides lines only; the text is unchanged.
+
+<ThemedImage
+  alt="Completion in a Rust file after “shop::w”: with_vat, a function fn(i64) -> i64, with its documentation “Adds 20% VAT to a net price in cents.”"
+  sources={{
+    light: useBaseUrl('/img/docs/guides/editor/completion-light.png'),
+    dark: useBaseUrl('/img/docs/guides/editor/completion-dark.png'),
+  }}
+/>
 
 ## Guides, brackets and sticky scroll
 

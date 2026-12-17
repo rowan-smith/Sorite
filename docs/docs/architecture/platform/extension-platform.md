@@ -123,7 +123,7 @@ Reserved and rejected until the runtime is decided: a `[runtime]` table naming a
 ### Identity
 
 - An extension id is `publisher.name`. One validator, in `ide-contracts`.
-- Built-in ids moved from `axiom.*` to `sorite.*` (PF-013) with an alias table, the way formats 1 and 2 were migrated, so saved settings keep working; each old id in use produces one warning.
+- Built-in ids moved to `sorite.*` (PF-013). The alias table for the working name's ids was removed by the 2026-12-17 hard rename ([Names and identifiers](../../development/naming.md)).
 - Ids become security principals once permissions attach to them, so a publisher is verified before any distribution channel exists ([security model](./security-model.md#extension-identity-and-package-integrity)).
 
 ## Lifecycle

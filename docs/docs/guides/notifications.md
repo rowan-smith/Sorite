@@ -13,6 +13,8 @@ The native workbench collects everything worth knowing in one place, the **Notif
 - A card that points somewhere opens it: click it or press **Enter** to go to the file and line, or to the tool window, it names.
 - A card's buttons run its actions. A running operation shows its progress, with **Cancel** when the operation can stop.
 
+![The Notifications panel with nothing new: "You're all caught up."](/img/docs/guides/notifications/notifications-dark.png)
+
 ## While something runs
 
 The status bar shows running operations at its left end, for example *cargo build 40%*, or *2 operations running*. Click it to open the notification centre.

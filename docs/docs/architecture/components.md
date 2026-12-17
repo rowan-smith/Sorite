@@ -27,10 +27,10 @@ The root workspace holds the library crates below, three applications and one be
 | `ide-core` | The session: workspace roots and file tree, trust, open documents and their files, settings, profiles, themes, decorations, commands, history, tasks, version control, toolchains, and the bridge to language, debug and AI services. | Depend on a UI toolkit or on the WebView. |
 | `sorite-session-host` (`apps/desktop-web/session-host`) | The owner thread, wire types and change reporting shared by every WebView host. Own Cargo workspace. | Depend on Tauri or a WebView. |
 | `sorite-desktop-web` (`apps/desktop-web/src-tauri`, binary `sorite-web`) | The default desktop app: Tauri 2 + Wry host, typed bridge commands, native dialogs and confirmations. Own Cargo workspace. | Implement editing, file or language logic itself. |
-| `axiom-desktop` (`apps/desktop`, binary `axiom`) | The native workbench, Sorite's default desktop IDE: window, layout, input, painting, tabs, dialogs. | Implement editing, file or language logic itself. |
-| `axiom-perf` (`tools/perf`) | Benchmarks of the core. | Ship to users. |
+| `sorite-desktop` (`apps/desktop`, binary `sorite`) | The native workbench, Sorite's default desktop IDE: window, layout, input, painting, tabs, dialogs. | Implement editing, file or language logic itself. |
+| `sorite-perf` (`tools/perf`) | Benchmarks of the core. | Ship to users. |
 
-The `axiom` names are historical (the project was renamed Sorite) and are kept until the native frontend queue renames application crates and binaries (NF-001).
+Every project-owned name uses Sorite since the hard rename of 2026-12-17 ([Names and identifiers](../development/naming.md)).
 
 ```mermaid
 flowchart LR
@@ -39,9 +39,9 @@ flowchart LR
   host --> core[ide-core]
   host --> vcs
   host --> ai
-  desktop[axiom-desktop] --> core
+  desktop[sorite-desktop] --> core
   desktop --> ai[ide-ai]
-  perf[axiom-perf] --> core
+  perf[sorite-perf] --> core
   core --> text[ide-text]
   core --> languages[ide-languages]
   core --> schemas[ide-schemas]

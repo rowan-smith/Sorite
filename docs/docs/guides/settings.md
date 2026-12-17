@@ -7,7 +7,7 @@ title: Settings and appearance
 The native workbench has a Settings dialog. Open it with the cog at the right of the toolbar, **Settings…** in Search Everywhere, or the application menu. Everything it changes is written to `settings.toml`, which you can still edit by hand (**Open Settings File**).
 
 :::note
-This page describes the native workbench. The WebView workbench, the current default, edits `settings.toml` with schema completion and has its own theme picker.
+This page describes the native workbench, Sorite's default desktop IDE. The WebView workbench (the foundation for a browser version) edits `settings.toml` with schema completion and has its own theme picker.
 :::
 
 ## The dialog
@@ -25,6 +25,8 @@ Settings are also found by Search Everywhere: type at least two characters of a 
 ### Scopes
 
 Editor settings that differ per language (tab size, insert spaces, format on save) have a scope selector: **All languages** writes the application value, and choosing a language writes `[language.<id>]` for that language only. Other settings have the application scope only.
+
+![The Settings dialog on General: profile, On startup set to Welcome, Splash screen and Notifications shown briefly, with each setting showing where its value comes from.](/img/docs/guides/settings/settings-dialog-dark.png)
 
 ## Appearance
 

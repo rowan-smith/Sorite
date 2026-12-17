@@ -4,7 +4,7 @@ title: Preview host
 
 # Preview host
 
-The native workbench draws no web content itself. Content that needs a browser engine, starting with the Markdown preview, is shown by a **preview host**: a separate Sorite process (`axiom-preview-host`) that owns one WebView, talks to the workbench over a small typed channel, and is ended when its tab closes. Design: [ADR 0044 §5](../adr/0044-native-workbench-and-editor.md#5-webviews-on-demand) and, per platform, [ADR 0084](../adr/0084-preview-host-arrangement-per-platform.md) (proposed).
+The native workbench draws no web content itself. Content that needs a browser engine, starting with the Markdown preview, is shown by a **preview host**: a separate Sorite process (`sorite-preview-host`) that owns one WebView, talks to the workbench over a small typed channel, and is ended when its tab closes. Design: [ADR 0044 §5](../adr/0044-native-workbench-and-editor.md#5-webviews-on-demand) and, per platform, [ADR 0084](../adr/0084-preview-host-arrangement-per-platform.md) (proposed).
 
 ## Four different things
 
@@ -12,9 +12,9 @@ The code and these pages keep four terms apart. Only the last one limits what ho
 
 | Term | In Sorite | Gives | Does not give |
 |---|---|---|---|
-| In-process WebView control | Not used by the native workbench. WebKitGTK is never loaded into the `axiom` process | | |
+| In-process WebView control | Not used by the native workbench. WebKitGTK is never loaded into the `sorite` process | | |
 | Browser subprocess | WebKitGTK's `WebKitWebProcess` and `WebKitNetworkProcess`, children of the preview host | Crash containment for page content | A boundary by itself |
-| Isolated preview host | `axiom-preview-host`, started by the workbench through the process supervisor without secrets in its environment | All of the engine's memory back when it ends; the engine's embedding code out of the workbench process | A sandbox: it runs as the user |
+| Isolated preview host | `sorite-preview-host`, started by the workbench through the process supervisor without secrets in its environment | All of the engine's memory back when it ends; the engine's embedding code out of the workbench process | A sandbox: it runs as the user |
 | Enforceable sandbox | bubblewrap and seccomp around every web process (the pinned Wry patch), or the Flatpak portal's sub-sandbox | The only limit on compromised page content | Anything when it is missing: the host then refuses and loads nothing |
 
 ## Lifecycle

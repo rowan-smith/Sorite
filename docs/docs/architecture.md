@@ -49,7 +49,7 @@ Arrows are compile-time dependencies (and, for the two external boxes, runtime c
 |---|---|
 | Lazy resource use | Folders load one directory at a time; grammars compile on first use; language servers start when a document needs them and stop after an idle grace period. |
 | Bounded work | Syntax analysis runs on a worker, is limited to files up to 1 MiB and to a bounded window of highlights; file work runs on a small bounded pool; decorations are computed for visible lines only and capped per provider. |
-| No hidden cost | The status bar and the benchmark tool (`axiom-perf`, a historical name) report memory for the whole process tree, language servers included. |
+| No hidden cost | The status bar and the benchmark tool (`sorite-perf`) report memory for the whole process tree, language servers included. |
 | No data loss | Saves refuse to overwrite files changed on disk; closing or quitting with unsaved changes asks first. |
 | Least privilege | Untrusted folders never start language servers; extensions are declarative; AI requests are previewed and user-initiated. |
 

@@ -22,7 +22,7 @@ Built-in profiles:
 Select one with `--profile rust` or `profile = "rust"` in `settings.toml`. A file in `<config>/profiles/` with the same `id` replaces a built-in; invalid files are reported and skipped.
 
 ```toml
-# ~/.config/axiom/profiles/quiet.toml — editing only, no language servers
+# ~/.config/sorite/profiles/quiet.toml — editing only, no language servers
 id = "quiet"
 name = "Quiet"
 theme = "builtin.light"

@@ -18,7 +18,7 @@ At every checkpoint where a tester and machine are available, and mandatory befo
 | macOS (current and previous) | VoiceOver | Accessibility permission is not needed for VoiceOver itself |
 | Linux (GNOME on Wayland and X11) | Orca | `gsettings set org.gnome.desktop.a11y.applications screen-reader-enabled true` |
 
-Build: the checkpoint's artifact, or `cargo build --release -p axiom-desktop`. Record the build, the operating system version, the screen reader version, the display scale and whether the machine is physical.
+Build: the checkpoint's artifact, or `cargo build --release -p sorite-desktop`. Record the build, the operating system version, the screen reader version, the display scale and whether the machine is physical.
 
 Files: a small source file with tabs, a line of Hebrew or Arabic, an emoji sequence and an inlay hint (any Rust file with rust-analyzer installed); a file of 20,000 lines; a file with one line of 300 KB.
 

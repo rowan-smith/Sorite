@@ -4,21 +4,35 @@ title: Debug and predict
 
 # Debug and predict
 
-Sorite debugs Rust (lldb-dap), C# (netcoredbg) and Python (debugpy) through the Debug Adapter Protocol. Install the adapter yourself; see [setup](./setup-and-capabilities.md).
+Sorite debugs through the Debug Adapter Protocol with the adapter you install:
+
+| Language | Adapter |
+|---|---|
+| Rust, C and C++ | lldb-dap (GDB 14+ for C and C++ as a fallback) |
+| C# and .NET | netcoredbg (none for macOS on Apple silicon) |
+| Python | debugpy, in the chosen environment |
+| JavaScript and TypeScript (Node.js) | js-debug |
+| Java | not yet: planned in Phase 4 ([why](../languages/java.md)) |
+
+Which adapters were found is shown in [Setup and capabilities](./setup-and-capabilities.md). Platform results: [platform matrix](../roadmap/phase-3-acceptance.md#mv-3-matrix).
+
+![A Rust program paused at a breakpoint on line 11. The Debug tab shows the call stack, local variables and the prediction "prediction stops at line 11: calls are not followed".](/img/docs/guides/debugging/stopped-debugger-dark.png)
 
 ## Start
 
 1. Set breakpoints: click the gutter or press **F9** on a line.
-2. Rust and C#: build first (**Ctrl+Shift+B**). The executable becomes a target. Python: open the file to run.
-3. Open the Debug panel (**Ctrl+Shift+D**), check the **Target** and press **F5**.
+2. Compiled languages: build first (**Ctrl+Shift+B**); each executable the build reports becomes a target. Python and JavaScript: open the file or pick the run configuration.
+3. Pick the run configuration on the [toolbar](./toolbar.md) and press **F5**. The Debugger opens in the bottom dock (**Ctrl+Shift+D**).
 
-While paused: **F5** continue, **F10** step over, **F11** step into, **Shift+F11** step out, **F6** pause, **Shift+F5** stop. Open **Locals** to see variables; watch expressions run only when you press **Evaluate**.
+While paused: **F5** continue, **F10** step over, **F11** step into, **Shift+F11** step out, **F6** pause, **Shift+F5** stop. Open **Variables** to see values; watch expressions run only when you press **Evaluate**.
 
 :::warning
 
 Evaluating a watch runs code in your program and can change it. Opening a value marked "opening runs code" calls a getter.
 
 :::
+
+![The Run/Debug Configurations dialog for "cargo run --bin shop": name, where it is stored, project, target, program, arguments, working folder, environment, debug adapter and console.](/img/docs/guides/debugging/run-configurations-dark.png)
 
 ## Predictions
 
@@ -38,6 +52,8 @@ flowchart LR
 - Turn it off with **Predict next steps** in the Debug panel, or per language in `settings.toml` under `[prediction]`.
 
 Details and the subset each language models: [predictive debugging](../architecture/prediction.md).
+
+![Paused in discounted() at line 16: the editor shows "predicted: rounding = 50" and "predicted return: 3941", and the Debug tab says the prediction stops at line 17.](/img/docs/guides/debugging/predictions-dark.png)
 
 ## The native Debugger
 

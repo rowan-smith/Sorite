@@ -18,8 +18,8 @@ The proposal adds one small crate (`ide-contracts`), applies the ecosystem split
 ```mermaid
 flowchart TD
   web[sorite-desktop-web + sorite-session-host] --> core[ide-core]
-  egui[axiom-desktop] --> core
-  perf[axiom-perf] --> core
+  egui[sorite-desktop] --> core
+  perf[sorite-perf] --> core
   core --> lang[ide-languages]
   core --> schemas[ide-schemas] --> lang
   core --> vcs[ide-vcs]
@@ -104,7 +104,7 @@ Arrows point down only. A crate may depend on its own layer only where an arrow 
 | `ide-vcs`, `ide-debug`, `ide-ai`, `ide-extensions`, `ide-toolchains` gain `ide-contracts` | **Dependency change** | Each drops its private cancellation, id validation or version type. `ide-extensions::contracts` keeps the contract table; shared types move down. | PF-002 |
 | `ide-core` stops exposing `lsp_types` in its public types | **Dependency change** (visibility) | The proposal model becomes plain data in `ide-contracts`; LSP conversion stays at the LSP edge (audit D-6). | PF-008 |
 | `ide-workbench`, `ide-editor-view`, a preview host | **Addition by the native frontend queue** (ADR 0044) | A toolkit-independent workbench model and editor view over the core. They consume the registries, invalidations and contract types defined here; the core never depends on them. | NF-001 onward |
-| `axiom-desktop`, `axiom-perf` renamed | **Rename** | One product namespace before ids become public (audit A-6). `apps/desktop` becomes the native application under ADR 0044, so its rename belongs to the native frontend queue; contribution and tool ids are renamed here. | PF-013 (ids); NF queue (application) |
+| Application and tool packages renamed (`sorite-desktop`, `sorite-perf`) | **Rename** (done) | One product namespace before ids become public (audit A-6). Contribution and tool ids moved in PF-013; packages, executables and every other project-owned name in the 2026-12-17 hard rename. | PF-013 (ids); hard rename (rest) |
 | Fake servers (`ide-fake-lsp`, `ide-fake-dap`, `ide-fake-proc`) | **Unchanged** | They stay beside the code they test (ADR 0042). | |
 | No crate is removed | | | |
 

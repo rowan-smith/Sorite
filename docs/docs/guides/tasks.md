@@ -4,7 +4,7 @@ title: Build, run and test
 
 # Build, run and test
 
-Tasks run the project's own tools (Cargo, `dotnet`, Python) in a [trusted folder](../architecture/security.md). Sorite finds them by reading project files; it never runs project code to discover them.
+Tasks run the project's own tools (Cargo, `dotnet`, Python, Maven or Gradle, npm, CMake and the rest; see the [language guides](../languages/index.md)) in a [trusted folder](../architecture/security.md). Sorite finds them by reading project files; it never runs project code to discover them.
 
 ## Run something
 
@@ -20,6 +20,8 @@ Tasks run the project's own tools (Cargo, `dotnet`, Python) in a [trusted folder
 
 In a folder with several projects, Build and Test pick the task of the innermost project that contains the active file; with no file open they use the first one listed.
 
+![The Run tab with the task picker on "cargo build" and its toolchain, cargo.](/img/docs/guides/tasks/tasks-dark.png)
+
 ## Read the results
 
 The Tasks panel shows each run with four tabs: **Output**, **Errors**, **Problems** and **Tests**.
@@ -30,11 +32,9 @@ The Tasks panel shows each run with four tabs: **Output**, **Errors**, **Problem
 
 In the native workbench the output is drawn like the editor: select text with the mouse, copy with **Ctrl+C**, and **Ctrl+click** a `path:line` to open it (relative paths are under the open folder) or a web address to open it in the browser. The view follows new output until you scroll up, and follows again once you scroll back to the end. A run's start and outcome appear in [notifications](./notifications.md).
 
-## Choose a Python interpreter
+## Choose a toolchain
 
-Select a Python task in the Tasks panel, then pick an interpreter in **Use:**. Sorite offers `.venv`, `venv` and `env` folders in and above the project, and `python3` on `PATH`. It does not create environments or install packages: make the environment yourself (`python3 -m venv .venv`) and install pytest and debugpy into it.
-
-The .NET SDK follows the project's `global.json`. Rust uses the toolchain `rustup` selects.
+Each project's interpreter, SDK, JDK, Node.js or compiler is chosen in the [Development Environment view](./setup-and-capabilities.md), from what Sorite found and what the project asks for (`.python-version`, `global.json`, `.nvmrc`, `rust-toolchain.toml` and the others). Builds, tests, runs and debugging of that project all use the same choice. Sorite never creates environments or installs packages on its own; see the [language guides](../languages/index.md).
 
 ## Your own commands
 

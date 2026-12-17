@@ -36,7 +36,7 @@ Two independent builds of the same commit have not been compared. Rust embeds bu
 
 1. Check out the commit in `BUILD-INFO.json` and install the toolchain in `reproducibility.rust_toolchain_file`.
 2. Confirm the lockfile digests in `reproducibility.lockfiles` match.
-3. Build with `SORITE_COMMIT=<commit>`: `cargo build --release --locked -p axiom-desktop --target <target>`, or for the WebView `npm ci && npm run build`, then the same in `apps/desktop-web/src-tauri`.
+3. Build with `SORITE_COMMIT=<commit>`: `cargo build --release --locked -p sorite-desktop --target <target>`, or for the WebView `npm ci && npm run build`, then the same in `apps/desktop-web/src-tauri`.
 4. Package with the script above and `SOURCE_DATE_EPOCH` from `reproducibility.source_date_epoch`.
 
 ## Redistribution review
@@ -74,8 +74,8 @@ Each step after "now" needs an explicit owner decision under ADR 0029. Nothing i
 
 A first preview of Sorite, a free, modern IDE with a shared Rust core.
 
-- **Frontends:** the WebView workbench (default) and the native workbench (in verification). Both read the same settings.
-- **Settings:** now in a `sorite` folder, copied once from an older `axiom` folder. `SORITE_CONFIG_DIR` replaces `AXIOM_CONFIG_DIR` (still accepted).
+- **Frontends:** the native workbench (the default desktop IDE) and the WebView workbench (the foundation for a browser or cloud version). Both read the same settings.
+- **Breaking: one name everywhere.** The executable is `sorite`, settings live in a `sorite` folder and are overridden by `SORITE_CONFIG_DIR`, and extension, provider and tool ids are `sorite.*`. Folders, variables and ids of the earlier working name are not read any more; nothing is deleted. To keep settings from a pre-rename build, follow [Moving from a pre-rename build](naming.md#moving-from-a-pre-rename-build).
 - **Startup:** a Sorite splash for slow starts (`startup.splash`, `--no-splash`), and a one-time first-launch page.
 
 Known limitations: unsigned, no installers or updates; performance not yet measured on physical hardware; screen reader and IME verification of the native workbench pending; binary reproducibility not verified; Linux `perf` profiling needs a capable machine.

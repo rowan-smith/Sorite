@@ -196,4 +196,4 @@ Constraints on any adapter:
 | `ProviderKind` and `default_factory` | Provider registry keyed by id (done) |
 | `AiSession` held and polled by each frontend | Owned and polled by the core session (done, PF-015) |
 | `ToolAccess`, `Operation` | The shared access classes |
-| Tool ids `axiom.*` | `sorite.*` with aliases |
+| Tool ids of the working name | `sorite.*` (aliases removed by the 2026-12-17 hard rename) |

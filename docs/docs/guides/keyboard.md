@@ -12,6 +12,8 @@ The default shortcuts of every command that has one, as both workbenches resolve
 A text field keeps its own keys, except for the command palette; the find bar also keeps find and replace. Editing commands act on the editor only. A focused terminal keeps Ctrl+letter. A dialog keeps every key.
 :::
 
+![The Keymap page of Settings with Base keymap set to Sorite (default).](/img/docs/guides/keyboard/keymap-dark.png)
+
 ## Moving around the native workbench
 
 These keys belong to the controls themselves, not to commands, so they cannot be rebound.
