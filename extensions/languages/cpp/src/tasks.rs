@@ -826,7 +826,8 @@ impl CppParser {
             )
             .expect("valid"),
             frame: Regex::new(
-                r"^\s*#\d+ (?:0x[0-9a-fA-F]+ in )?(.+?) ((?:/|[A-Za-z]:[\\/])[^:]+?):(\d+)(?::(\d+))?(?: \(.*\))?\s*$",
+                // macOS prints only the file name (`in fill overflow.c:5`).
+                r"^\s*#\d+ (?:0x[0-9a-fA-F]+ in )?(.+?) ((?:/|[A-Za-z]:[\\/])[^:]+?|[^\s:/(][^\s:(]*):(\d+)(?::(\d+))?(?: \(.*\))?\s*$",
             )
             .expect("valid"),
             gtest: Regex::new(r"^\[\s+(OK|FAILED|SKIPPED)\s+\] (\S+) \(\d+ ms\)$").expect("valid"),
@@ -900,8 +901,15 @@ impl OutputParser for CppParser {
             if !s.done
                 && let Some(c) = self.frame.captures(line)
             {
-                let path = PathBuf::from(&c[2]);
-                if path.starts_with(&self.root) {
+                let printed = Path::new(&c[2]);
+                let path = if printed.is_absolute() {
+                    printed.to_path_buf()
+                } else {
+                    // A bare file name is the compiled file's, in the
+                    // folder the program ran in.
+                    self.cwd.join(printed)
+                };
+                if path.starts_with(&self.root) && (printed.is_absolute() || path.is_file()) {
                     s.done = true;
                     out.push(ParsedItem::Diagnostic(TaskDiagnostic {
                         path,

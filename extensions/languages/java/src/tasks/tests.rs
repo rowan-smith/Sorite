@@ -350,3 +350,17 @@ fn stale_reports_and_doctypes_are_not_read() {
     assert_eq!(out.len(), 1, "{out:?}");
     assert!(matches!(&out[0], ParsedItem::Malformed(m) if m.contains("TEST-evil.xml")));
 }
+
+/// Maven on Windows prints `/C:/…` (MV-3 Windows run); the drive path is
+/// what the file is.
+#[test]
+fn maven_windows_paths_lose_the_uri_slash() {
+    let d = super::maven_problem(
+        "[ERROR] /C:/w/app/src/main/java/a/Main.java:[7,9] cannot find symbol",
+    )
+    .unwrap();
+    assert_eq!(d.path, PathBuf::from("C:/w/app/src/main/java/a/Main.java"));
+    assert_eq!((d.line, d.column), (7, Some(9)));
+    let unix = super::maven_problem("[ERROR] /w/a/Main.java:[1,1] x").unwrap();
+    assert_eq!(unix.path, PathBuf::from("/w/a/Main.java"));
+}

@@ -593,8 +593,14 @@ fn maven_problem(line: &str) -> Option<TaskDiagnostic> {
     let (path, rest) = rest.split_once(".java:[")?;
     let (position, message) = rest.split_once(']')?;
     let (line_no, column) = position.split_once(',').unwrap_or((position, ""));
+    // On Windows Maven prints a URI-style path: `/C:/p/A.java`.
+    let path = path.trim();
+    let path = match path.strip_prefix('/') {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => rest,
+        _ => path,
+    };
     Some(TaskDiagnostic {
-        path: PathBuf::from(format!("{}.java", path.trim())),
+        path: PathBuf::from(format!("{path}.java")),
         line: line_no.trim().parse().ok()?,
         column: column.trim().parse().ok(),
         severity,

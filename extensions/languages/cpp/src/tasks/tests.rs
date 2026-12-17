@@ -378,3 +378,26 @@ fn macos_sdk_follows_the_selected_developer_folder() {
         Some(clt_sdk)
     );
 }
+
+/// macOS sanitizer frames name only the file (`in fill overflow.c:5`):
+/// it is the compiled file in the compiler's folder, when it exists there.
+#[test]
+fn sanitizer_frames_with_a_bare_file_name_resolve_in_the_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_path_buf();
+    std::fs::create_dir_all(root.join("loose")).unwrap();
+    std::fs::write(root.join("loose/overflow.c"), "").unwrap();
+    let mut parser = CppParser::new(root.clone());
+    parser.cwd = root.join("loose");
+    let items = parse(
+        &mut parser,
+        "==9834==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x602000000100 at pc 0x1 bp 0x2 sp 0x3\nWRITE of size 4 at 0x602000000100 thread T0\n    #0 0x000104728828 in fill overflow.c:5\n    #1 0x000104728948 in main overflow.c:12\n    #2 0x0001861eab4c  (<unknown module>)\nSUMMARY: AddressSanitizer: heap-buffer-overflow overflow.c:5 in fill\n",
+    );
+    let d = diagnostics(&items);
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(
+        (Path::new(&d[0].0), d[0].1),
+        (root.join("loose/overflow.c").as_path(), 5)
+    );
+    assert_eq!(d[0].4, "AddressSanitizer: heap-buffer-overflow (in fill)");
+}

@@ -432,6 +432,9 @@ fn meson_and_make_projects_build_test_and_run() {
 
     let check = ok(&mut ide, "make:check");
     assert!(output(&ide, check).contains("make ok"));
+    // macOS ships GNU Make 3.81, which compares whole seconds: a source
+    // written in the same second as the build looks up to date.
+    std::thread::sleep(Duration::from_millis(1100));
     f.write("mk/app.c", "int main(void) { return undeclared; }\n");
     let (broken, state) = run(&mut ide, "make:all");
     assert!(failed(&state), "{state:?}");
