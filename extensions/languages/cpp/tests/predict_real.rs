@@ -20,14 +20,20 @@ use ide_language_api::predict::testing::input;
 use ide_language_api::predict::{PredictEnd, Value};
 use ide_language_api::prelude::{CancelToken, LanguageProvider, ProviderRole};
 
-/// Extra flags for the platform: on Windows, Clang's UBSan runtime is
-/// built for the DLL C runtime, so the program links that one too.
-fn platform_flags() -> &'static [&'static str] {
+/// Extra flags: `PREDICT_FLAGS` (split on spaces; Windows CI points the
+/// linker at Clang's own sanitizer runtime, which MSVC's library folder
+/// would otherwise shadow), and on Windows the DLL C runtime that Clang's
+/// UBSan runtime is built for.
+fn platform_flags() -> Vec<String> {
+    let mut flags: Vec<String> = std::env::var("PREDICT_FLAGS")
+        .unwrap_or_default()
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect();
     if cfg!(windows) {
-        &["-fms-runtime-lib=dll"]
-    } else {
-        &[]
+        flags.push("-fms-runtime-lib=dll".into());
     }
+    flags
 }
 
 /// The compiler named by `var`, else `default` from PATH.

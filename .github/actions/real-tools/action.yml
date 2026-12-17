@@ -203,6 +203,10 @@ runs:
         # no UBSan; MinGW GCC, first on PATH as c++, ships no runtime).
         echo "PREDICT_CC=$LLVM_22\\bin\\clang.exe" >> "$GITHUB_ENV"
         echo "PREDICT_CXX=$LLVM_22\\bin\\clang++.exe" >> "$GITHUB_ENV"
+        # Its own UBSan runtime: the MSVC library folder on LIB holds
+        # Visual Studio's build of the same file name, which does not link.
+        echo "PREDICT_FLAGS=-Wl,/libpath:$LLVM_22\\lib\\clang\\22\\lib\\windows" >> "$GITHUB_ENV"
+        ls "$(cygpath -u "$LLVM_22")/lib/clang/22/lib/windows" | grep -i ubsan || echo "no UBSan runtime in LLVM 22.1.8"
 
     # Debug adapters
     - name: Debug adapters available on this platform
