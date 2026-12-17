@@ -269,6 +269,18 @@ fn rust_tests(theme: &str) {
 
 /// Rust: paused at a breakpoint in lldb-dap, with locals and the stack.
 fn rust_debug(theme: &str) {
+    debug_at(theme, 11, "guides/debugging/stopped-debugger");
+}
+
+/// Paused before the discount's arithmetic: the prediction shows the
+/// values the next statements would produce.
+fn rust_prediction(theme: &str) {
+    debug_at(theme, 16, "guides/debugging/predictions");
+}
+
+/// The shop binary built, then debugged to a breakpoint on `line` of
+/// the library, Locals open.
+fn debug_at(theme: &str, line: u32, page: &str) {
     let ws = example(theme, "rust");
     let mut h = launch_trusted_sized(&ws, egui::vec2(1280.0, 1080.0));
     let lib = ws.path("src/lib.rs");
@@ -276,7 +288,7 @@ fn rust_debug(theme: &str) {
     open_file(&mut h, &main);
     run_to_end(&mut h, ids::BUILD_TASK);
     let build = h.state().ide.task_runs().last().unwrap().id;
-    h.state_mut().ide.toggle_breakpoint(&lib, 11).unwrap();
+    h.state_mut().ide.toggle_breakpoint(&lib, line).unwrap();
     let target = h
         .state()
         .debug_targets()
@@ -287,7 +299,7 @@ fn rust_debug(theme: &str) {
     h.state_mut().toasts.clear();
     h.key_press(Key::F5);
     wait_long(&mut h, "the breakpoint", |app| {
-        app.ide.debug_position() == Some((lib.as_path(), 11))
+        app.ide.debug_position() == Some((lib.as_path(), line))
             && app
                 .ide
                 .debug_session()
@@ -308,7 +320,7 @@ fn rust_debug(theme: &str) {
         })
     });
     h.state_mut().toasts.clear();
-    shoot(&mut h, "guides/debugging/stopped-debugger", theme);
+    shoot(&mut h, page, theme);
     h.key_press_modifiers(Modifiers::SHIFT, Key::F5);
     frames(&mut h, 10);
 }
@@ -1133,6 +1145,7 @@ const DARK: &[&str] = &["dark"];
 
 const SCENES: &[(&str, Scene, &[&str])] = &[
     ("reference/data", reference, DARK),
+    ("guides/debugging/predictions", rust_prediction, DARK),
     ("guides/version-control/merge", vcs_merge, DARK),
     ("guides/editor/multi-caret", multi_caret, DARK),
     ("guides/editor-appearance/rainbow", rainbow, BOTH),
