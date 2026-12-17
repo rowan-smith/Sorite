@@ -529,6 +529,124 @@ fn cpp_editor(theme: &str) {
     language_editor(theme, "cpp", "src/prices.cpp", cmake_configure, "cpp");
 }
 
+/// The workspace trust question, on a folder opened for the first time.
+fn trust_prompt(theme: &str) {
+    let ws = example(theme, "rust");
+    let mut h = launch(&ws, ws.root.clone(), SIZE);
+    frames(&mut h, 6);
+    shoot(&mut h, "getting-started/running/trust", theme);
+}
+
+/// Rust completion after `shop::w`.
+fn rust_completion(theme: &str) {
+    let ws = example(theme, "rust");
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/main.rs"));
+    wait_for_server(&mut h);
+    caret_on(&mut h, 4, "let");
+    h.key_press(Key::End);
+    h.key_press(Key::Enter);
+    h.event(egui::Event::Text("let vat = shop::w".into()));
+    frames(&mut h, 2);
+    let deadline = Instant::now() + std::time::Duration::from_secs(300);
+    loop {
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Space);
+        let until = Instant::now() + std::time::Duration::from_secs(5);
+        while Instant::now() < until
+            && !h.state().ide.completion().is_some_and(|c| {
+                !c.loading && c.entries.iter().any(|e| e.label.contains("with_vat"))
+            })
+        {
+            h.step();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        if h.state()
+            .ide
+            .completion()
+            .is_some_and(|c| !c.loading && c.entries.iter().any(|e| e.label.contains("with_vat")))
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "no completion");
+        h.key_press(Key::Escape);
+    }
+    frames(&mut h, 3);
+    shoot(&mut h, "guides/editor/completion", theme);
+}
+
+/// A tool window beside the Rust example's library.
+fn tool_window(theme: &str, view: &str, page: &str) {
+    tool_window_in(theme, "rust", "src/lib.rs", view, page);
+}
+
+fn tool_window_in(theme: &str, workspace: &str, file: &str, view: &str, page: &str) {
+    tool_window_expanded(theme, workspace, file, view, None, page);
+}
+
+/// `expand`: a tree row to open first, with the keyboard.
+fn tool_window_expanded(
+    theme: &str,
+    workspace: &str,
+    file: &str,
+    view: &str,
+    expand: Option<&str>,
+    page: &str,
+) {
+    let ws = example(theme, workspace);
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path(file));
+    wait_for_server(&mut h);
+    h.state_mut().show_view(view);
+    for _ in 0..25 {
+        h.step();
+        std::thread::sleep(std::time::Duration::from_millis(40));
+    }
+    if let Some(row) = expand {
+        // The tool window's row: the Project tree may show the same name.
+        h.get_all_by_label(row)
+            .max_by(|a, b| a.rect().left().total_cmp(&b.rect().left()))
+            .unwrap()
+            .focus();
+        frames(&mut h, 1);
+        h.key_press(Key::ArrowRight);
+        frames(&mut h, 4);
+    }
+    h.state_mut().toasts.clear();
+    shoot(&mut h, page, theme);
+}
+
+fn tasks_view(theme: &str) {
+    tool_window(theme, "tasks", "guides/tasks/tasks");
+}
+
+fn ai_no_provider(theme: &str) {
+    tool_window(theme, "ai", "guides/ai/no-provider");
+}
+
+fn notifications_view(theme: &str) {
+    tool_window(theme, "notifications", "guides/notifications/notifications");
+}
+
+fn resources_view(theme: &str) {
+    tool_window(
+        theme,
+        "resources",
+        "guides/profiling-and-resources/resources",
+    );
+}
+
+fn dependencies_view(theme: &str) {
+    // The .NET example: a test project with three NuGet packages.
+    tool_window_expanded(
+        theme,
+        "dotnet",
+        "Shop.Tests/PricesTests.cs",
+        "dependencies",
+        Some("Shop.Tests"),
+        "guides/dependencies/dependencies",
+    );
+}
+
 /// The reference pages' data: every command and setting of the running
 /// application, as `docs/docs/reference/data/{commands,settings}.json`.
 /// Sorted and pretty-printed so a change shows as a small diff.
@@ -715,6 +833,21 @@ const DARK: &[&str] = &["dark"];
 
 const SCENES: &[(&str, Scene, &[&str])] = &[
     ("reference/data", reference, DARK),
+    ("getting-started/running/trust", trust_prompt, DARK),
+    ("guides/editor/completion", rust_completion, BOTH),
+    ("guides/tasks/tasks", tasks_view, DARK),
+    ("guides/ai/no-provider", ai_no_provider, DARK),
+    (
+        "guides/notifications/notifications",
+        notifications_view,
+        DARK,
+    ),
+    (
+        "guides/profiling-and-resources/resources",
+        resources_view,
+        DARK,
+    ),
+    ("guides/dependencies/dependencies", dependencies_view, DARK),
     ("languages/rust/editor", rust_editor, BOTH),
     ("languages/csharp/editor", csharp_editor, DARK),
     ("languages/python/editor", python_editor, DARK),

@@ -301,6 +301,10 @@ pub fn origin_text(o: &Origin) -> String {
     }
 }
 
+fn counted(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
 /// The project's state in one line.
 pub fn project_text(p: &DependencyProject) -> String {
     let mut s = match &p.state {
@@ -308,9 +312,9 @@ pub fn project_text(p: &DependencyProject) -> String {
         ReadState::Reading => "reading the files".to_owned(),
         ReadState::Failed(why) => format!("could not be read: {why}"),
         ReadState::Ready => format!(
-            "{} packages, {} dependencies{}",
-            p.packages,
-            p.edges,
+            "{}, {}{}",
+            counted(p.packages, "package", "packages"),
+            counted(p.edges, "dependency", "dependencies"),
             p.facts
                 .map_or(String::new(), |f| format!(" ({})", f.label()))
         ),
@@ -457,6 +461,13 @@ mod tests {
             locations: Vec::new(),
             info: PackageInfo::default(),
         }
+    }
+
+    #[test]
+    fn counts_read_as_english() {
+        assert_eq!(counted(1, "package", "packages"), "1 package");
+        assert_eq!(counted(0, "dependency", "dependencies"), "0 dependencies");
+        assert_eq!(counted(5, "package", "packages"), "5 packages");
     }
 
     fn edge(from: usize, to: usize) -> Edge {
