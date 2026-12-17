@@ -291,6 +291,14 @@ fn have(tool: &str) -> bool {
 /// the real-toolchains CI slice sets, that fails the test; otherwise the
 /// leg is skipped and says so (independent review RC-2: no silent skips).
 fn missing(tool: &str) {
+    // A tool the platform has no build of is named by the job (for
+    // example netcoredbg on arm64 macOS) and reported, never silently
+    // dropped: the platform matrix records it as unsupported.
+    let unsupported = std::env::var("TESTS_REAL_UNSUPPORTED").unwrap_or_default();
+    if unsupported.split_whitespace().any(|t| t == tool) {
+        eprintln!("{tool}: unsupported on this platform (TESTS_REAL_UNSUPPORTED); not run");
+        return;
+    }
     assert!(
         std::env::var_os("TESTS_REAL_REQUIRED").is_none_or(|v| v != "1"),
         "{tool} is required here (TESTS_REAL_REQUIRED=1) but was not found"

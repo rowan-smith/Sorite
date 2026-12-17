@@ -928,13 +928,20 @@ jobs:
         run: cargo test --locked -p ide-artifacts-native --test native_real -- --ignored
       - name: Debugging with real adapters (all ecosystems)
         if: ${{ !cancelled() && matrix.slice == 'tests-debug' }}
-        run: cargo test --locked -p ide-core --test debug_real -- --ignored --test-threads=1
+        run: |
+          # netcoredbg has no arm64 macOS build: .NET debugging is
+          # unsupported there (MV-3 matrix), named here, not skipped silently.
+          skip=""
+          if [ "$RUNNER_OS" = macOS ]; then skip="--skip netcoredbg"; echo "::notice::netcoredbg: unsupported on arm64 macOS, not run"; fi
+          cargo test --locked -p ide-core --test debug_real -- --ignored --test-threads=1 $skip
       - name: Test explorer against each ecosystem's test tools
         if: ${{ !cancelled() && matrix.slice == 'tests-debug' }}
         env:
           TESTS_GRADLE_JDK: "17"
-          # A missing tool fails instead of skipping (review RC-2).
+          # A missing tool fails instead of skipping (review RC-2), except
+          # one the platform has no build of (MV-3 matrix).
           TESTS_REAL_REQUIRED: "1"
+          TESTS_REAL_UNSUPPORTED: ${{ runner.os == 'macOS' && 'netcoredbg' || '' }}
         run: cargo test --locked -p ide-core --test tests_real -- --ignored --test-threads=1
       - name: One mixed multi-root workspace end to end
         if: ${{ !cancelled() && matrix.slice == 'tests-debug' }}

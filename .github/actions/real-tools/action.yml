@@ -200,25 +200,28 @@ runs:
           # The Windows runner has no unzip; 7-Zip is preinstalled.
           7z x -y -bd "-o$RUNNER_TEMP" "$RUNNER_TEMP/netcoredbg.zip" > /dev/null
           echo "$RUNNER_TEMP/netcoredbg" >> "$GITHUB_PATH"
-          # LLVM's Windows liblldb links one Python DLL by version; without
-          # it lldb-dap cannot start. Put the tool cache's matching Python
-          # on PATH (a folder, not a tool choice: Sorite still resolves
-          # lldb-dap from LLVM).
+          # LLVM's Windows liblldb links python310.dll; without it lldb-dap
+          # cannot start (exit 127). The runner has no Python 3.10, so the
+          # pinned official embeddable package goes beside liblldb: its
+          # python310._pth finds the zipped standard library next to the
+          # DLL. No python.exe is copied, so PATH's Python is unchanged.
           llvm_bin="/c/Program Files/LLVM/bin"
           if [ -f "$llvm_bin/liblldb.dll" ]; then
             dll=$("$llvm_bin/llvm-objdump.exe" -p "$llvm_bin/liblldb.dll" | grep -io 'python3[0-9]*\.dll' | head -1 || true)
             echo "liblldb.dll needs: ${dll:-no Python DLL}"
-            if [ -n "$dll" ]; then
-              minor=$(echo "$dll" | sed -E 's/[Pp]ython3([0-9]+)\.dll/\1/')
-              py=$(ls -d /c/hostedtoolcache/windows/Python/3.$minor.*/x64 2>/dev/null | sort -V | tail -1)
-              if [ -n "$py" ]; then
-                echo "$(cygpath -w "$py")" >> "$GITHUB_PATH"
-                echo "PYTHONHOME=$(cygpath -w "$py")" >> "$GITHUB_ENV"
-                code=0; PATH="$py:$PATH" PYTHONHOME="$(cygpath -w "$py")" "$llvm_bin/lldb-dap.exe" --help > /dev/null 2>&1 || code=$?
-                echo "lldb-dap --help with Python 3.$minor: exit code $code"
-              else
-                echo "no Python 3.$minor in the tool cache:"; ls /c/hostedtoolcache/windows/Python/
-              fi
-            fi
+            case "$dll" in
+              "") ;;
+              python310.dll)
+                curl -sSfL --retry 6 --retry-delay 20 --retry-all-errors -o "$RUNNER_TEMP/py310.zip" \
+                  https://www.python.org/ftp/python/3.10.11/python-3.10.11-embed-amd64.zip
+                echo "608619f8619075629c9c69f361352a0da6ed7e62f83a0e19c63e0ea32eb7629d  $RUNNER_TEMP/py310.zip" | sha256-check
+                7z x -y -bd "-o$RUNNER_TEMP/py310" "$RUNNER_TEMP/py310.zip" > /dev/null
+                (cd "$RUNNER_TEMP/py310" && cp python310.dll python310.zip python310._pth *.pyd \
+                  libcrypto-1_1.dll libssl-1_1.dll libffi-7.dll sqlite3.dll "$llvm_bin/")
+                code=0; "$llvm_bin/lldb-dap.exe" --help > /dev/null 2>&1 || code=$?
+                echo "lldb-dap --help with Python 3.10 beside liblldb: exit code $code"
+                ;;
+              *) echo "::error::liblldb.dll needs $dll; pin its embeddable Python here"; exit 1 ;;
+            esac
           fi
         fi
