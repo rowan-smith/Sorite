@@ -461,6 +461,74 @@ fn git(root: &Path, args: &[&str]) {
     assert!(out.status.success(), "git {args:?}: {out:?}");
 }
 
+/// One language's editor: the shop example's prices file with its
+/// server running, the deliberate warning in the Problems window.
+fn language_editor(theme: &str, workspace: &str, file: &str, prepare: fn(&Path), page: &str) {
+    let ws = example(theme, workspace);
+    prepare(&ws.root);
+    let path = ws.path(file);
+    let mut h = launch_trusted_sized(&ws, TALL);
+    open_file(&mut h, &path);
+    wait_for_server(&mut h);
+    wait_long(&mut h, "the deliberate warning", |app| {
+        app.ide.problems().iter().any(|f| f.path == path)
+    });
+    h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::M);
+    frames(&mut h, 3);
+    h.state_mut().toasts.clear();
+    // Late semantic colouring and inlay hints settle.
+    for _ in 0..50 {
+        h.step();
+        std::thread::sleep(std::time::Duration::from_millis(40));
+    }
+    shoot(&mut h, &format!("languages/{page}/editor"), theme);
+}
+
+fn nothing(_: &Path) {}
+
+/// CMake writes the compile database clangd reads, as the CMake
+/// configure task would.
+fn cmake_configure(root: &Path) {
+    let ok = std::process::Command::new("cmake")
+        .args(["-S", ".", "-B", "build"])
+        .current_dir(root)
+        .output()
+        .expect("cmake")
+        .status
+        .success();
+    assert!(ok, "cmake configure failed");
+}
+
+fn rust_editor(theme: &str) {
+    language_editor(theme, "rust", "src/lib.rs", nothing, "rust");
+}
+
+fn csharp_editor(theme: &str) {
+    language_editor(theme, "dotnet", "Shop/Prices.cs", nothing, "csharp");
+}
+
+fn python_editor(theme: &str) {
+    language_editor(theme, "python", "shop/prices.py", nothing, "python");
+}
+
+fn java_editor(theme: &str) {
+    language_editor(
+        theme,
+        "java",
+        "src/main/java/shop/Prices.java",
+        nothing,
+        "java",
+    );
+}
+
+fn typescript_editor(theme: &str) {
+    language_editor(theme, "typescript", "src/prices.ts", nothing, "javascript");
+}
+
+fn cpp_editor(theme: &str) {
+    language_editor(theme, "cpp", "src/prices.cpp", cmake_configure, "cpp");
+}
+
 /// The reference pages' data: every command and setting of the running
 /// application, as `docs/docs/reference/data/{commands,settings}.json`.
 /// Sorted and pretty-printed so a change shows as a small diff.
@@ -647,6 +715,12 @@ const DARK: &[&str] = &["dark"];
 
 const SCENES: &[(&str, Scene, &[&str])] = &[
     ("reference/data", reference, DARK),
+    ("languages/rust/editor", rust_editor, BOTH),
+    ("languages/csharp/editor", csharp_editor, DARK),
+    ("languages/python/editor", python_editor, DARK),
+    ("languages/java/editor", java_editor, DARK),
+    ("languages/javascript/editor", typescript_editor, DARK),
+    ("languages/cpp/editor", cpp_editor, DARK),
     ("getting-started/running/welcome", welcome, BOTH),
     ("languages/sql/problems", sql_problems, DARK),
     ("languages/sql/completion", sql_completion, DARK),
