@@ -1,0 +1,180 @@
+name: Real language tools (macOS and Windows)
+description: >-
+  Installs the real language tools of the manual macOS and Windows jobs
+  (review MV-3), at the versions the Linux real-toolchains job pins where
+  the platform has them. One place for the core and native-workbench
+  jobs, so both test against the same tools.
+inputs:
+  tools:
+    description: >-
+      Space-separated with a space at each end, like the Linux job:
+      ra dotnet python node java cpp debug
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Rust toolchain pinned in rust-toolchain.toml
+      shell: bash
+      run: |
+        rustup toolchain install
+        if [[ "${{ inputs.tools }}" == *" ra "* ]]; then rustup component add rust-analyzer; fi
+    - name: Checksum helper
+      shell: bash
+      run: |
+        # macOS has shasum but not always sha256sum.
+        mkdir -p "$RUNNER_TEMP/ci-bin"
+        printf '#!/bin/sh\nif command -v sha256sum >/dev/null 2>&1; then exec sha256sum -c -; else exec shasum -a 256 -c -; fi\n' > "$RUNNER_TEMP/ci-bin/sha256-check"
+        chmod +x "$RUNNER_TEMP/ci-bin/sha256-check"
+        echo "$RUNNER_TEMP/ci-bin" >> "$GITHUB_PATH"
+
+    # .NET
+    - if: ${{ contains(inputs.tools, ' dotnet ') }}
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: "10.0.x"
+    - name: csharp-ls and ilspycmd
+      if: ${{ contains(inputs.tools, ' dotnet ') }}
+      shell: bash
+      run: |
+        dotnet tool install --global csharp-ls --version 0.28.0
+        dotnet tool install --global ilspycmd --version 11.2.0.10050
+        echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
+
+    # Node.js (also for Pyright)
+    - if: ${{ contains(inputs.tools, ' node ') || contains(inputs.tools, ' python ') }}
+      uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+    - name: pnpm, Yarn 1 and typescript-language-server
+      if: ${{ contains(inputs.tools, ' node ') }}
+      shell: bash
+      run: npm install --global pnpm@10.34.10 yarn@1.22.22 typescript-language-server@5.3.0 typescript@5.9.3
+
+    # Python
+    - if: ${{ contains(inputs.tools, ' python ') }}
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.13"
+    - name: pytest, debugpy and Pyright
+      if: ${{ contains(inputs.tools, ' python ') }}
+      shell: bash
+      run: |
+        python -m pip install pytest==9.1.1 debugpy==1.8.22 poetry==2.4.3 coverage==7.18.0 uv==0.11.32
+        npm install --global pyright@1.1.414
+        # Sorite prefers a package manager's Python to the one on PATH
+        # (toolchain precedence), so on macOS it uses Homebrew's newest
+        # python3.x: that interpreter needs the same packages.
+        if [ "$RUNNER_OS" = macOS ]; then
+          for py in /opt/homebrew/opt/python@3.*/bin/python3.*; do
+            case "$py" in *-config) continue ;; esac
+            [ -x "$py" ] || continue
+            "$py" -m pip install --quiet --break-system-packages pytest==9.1.1 debugpy==1.8.22
+            "$py" -c 'import debugpy, pytest, sys; print(sys.executable, debugpy.__version__, pytest.__version__)'
+          done
+        fi
+
+    # Java
+    - if: ${{ contains(inputs.tools, ' java ') }}
+      uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: |
+          17
+          25
+    - if: ${{ contains(inputs.tools, ' java ') }}
+      uses: gradle/actions/setup-gradle@v4
+      with:
+        gradle-version: "9.2.0"
+    - name: Eclipse JDT LS 1.64.0, java-debug 0.53.1 and Vineflower 1.12.0 (checksums pinned)
+      if: ${{ contains(inputs.tools, ' java ') }}
+      shell: bash
+      run: |
+        set -e
+        curl -sSfL --retry 6 --retry-delay 20 --retry-all-errors -o "$RUNNER_TEMP/jdtls.tar.gz" \
+          https://download.eclipse.org/jdtls/milestones/1.64.0/jdt-language-server-1.64.0-202612071418.tar.gz
+        echo "3621cbc4649c676873676bfde8bcf07bf3ed08da19e04bd98ab8aff5debdf6fd  $RUNNER_TEMP/jdtls.tar.gz" | sha256-check
+        mkdir -p "$RUNNER_TEMP/jdtls" "$RUNNER_TEMP/java-debug" "$RUNNER_TEMP/vineflower/bin"
+        tar -xzf "$RUNNER_TEMP/jdtls.tar.gz" -C "$RUNNER_TEMP/jdtls"
+        echo "JDTLS_HOME=$RUNNER_TEMP/jdtls" >> "$GITHUB_ENV"
+        jar="$RUNNER_TEMP/java-debug/com.microsoft.java.debug.plugin-0.53.1.jar"
+        curl -sSfL --retry 6 --retry-delay 20 --retry-all-errors -o "$jar" \
+          https://repo1.maven.org/maven2/com/microsoft/java/com.microsoft.java.debug.plugin/0.53.1/com.microsoft.java.debug.plugin-0.53.1.jar
+        echo "4f4778d452a6a0665536f43ce4e32403a24be6593336b80dc85a322912859e24  $jar" | sha256-check
+        echo "JAVA_DEBUG_HOME=$RUNNER_TEMP/java-debug" >> "$GITHUB_ENV"
+        vf="$RUNNER_TEMP/vineflower/vineflower.jar"
+        curl -sSfL --retry 6 --retry-delay 20 --retry-all-errors -o "$vf" \
+          https://repo1.maven.org/maven2/org/vineflower/vineflower/1.12.0/vineflower-1.12.0.jar
+        echo "1dfcfe974395734fa467ce620661c7623d05ba83670de0529b1fbd63ff548b9d  $vf" | sha256-check
+        # The `vineflower` command a person would install.
+        printf '#!/bin/sh\nexec "${JAVA_HOME:-/usr}/bin/java" -jar "%s" "$@"\n' "$vf" > "$RUNNER_TEMP/vineflower/bin/vineflower"
+        chmod +x "$RUNNER_TEMP/vineflower/bin/vineflower"
+        printf '@"%%JAVA_HOME%%\\bin\\java.exe" -jar "%s" %%*\r\n' "$(cygpath -w "$vf" 2>/dev/null || echo "$vf")" > "$RUNNER_TEMP/vineflower/bin/vineflower.cmd"
+        echo "$RUNNER_TEMP/vineflower/bin" >> "$GITHUB_PATH"
+        mvn --version
+
+    # js-debug (Node debugging), with node
+    - name: js-debug 1.105.0 (checksum pinned)
+      if: ${{ contains(inputs.tools, ' node ') }}
+      shell: bash
+      run: |
+        set -e
+        archive="$RUNNER_TEMP/js-debug-dap.tar.gz"
+        curl -sSfL --retry 6 --retry-delay 20 --retry-all-errors -o "$archive" \
+          https://github.com/microsoft/vscode-js-debug/releases/download/v1.105.0/js-debug-dap-v1.105.0.tar.gz
+        echo "5c3ccc47ee77d82ba796787de452e670478d331719d9332abd49bbde8e5d479c  $archive" | sha256-check
+        mkdir -p "$RUNNER_TEMP/js-debug"
+        tar -xzf "$archive" -C "$RUNNER_TEMP/js-debug"
+        test -f "$RUNNER_TEMP/js-debug/js-debug/src/dapDebugServer.js"
+        echo "JS_DEBUG_HOME=$RUNNER_TEMP/js-debug" >> "$GITHUB_ENV"
+
+    # C and C++
+    - name: C and C++ tools (macOS)
+      if: ${{ contains(inputs.tools, ' cpp ') && runner.os == 'macOS' }}
+      shell: bash
+      run: |
+        set -e
+        brew install ninja meson googletest catch2 llvm
+        # Only clangd from Homebrew's LLVM: its clang would shadow Xcode's.
+        mkdir -p "$RUNNER_TEMP/cpp-tools"
+        ln -sf "$(brew --prefix llvm)/bin/clangd" "$RUNNER_TEMP/cpp-tools/clangd"
+        echo "$RUNNER_TEMP/cpp-tools" >> "$GITHUB_PATH"
+        # CMake's find_package searches Homebrew's prefix through this.
+        echo "CMAKE_PREFIX_PATH=$(brew --prefix)" >> "$GITHUB_ENV"
+        cmake --version; ninja --version; meson --version; "$RUNNER_TEMP/cpp-tools/clangd" --version
+    - name: C and C++ tools (Windows)
+      if: ${{ contains(inputs.tools, ' cpp ') && runner.os == 'Windows' }}
+      shell: bash
+      run: |
+        set -e
+        # The image's LLVM (clang, clangd) and CMake; GoogleTest and Catch2
+        # through the image's vcpkg, found by CMake through
+        # CMAKE_TOOLCHAIN_FILE (an environment variable since CMake 3.21).
+        echo "C:\\Program Files\\LLVM\\bin" >> "$GITHUB_PATH"
+        command -v ninja || choco install --no-progress -y ninja
+        "$VCPKG_INSTALLATION_ROOT/vcpkg" install gtest catch2 --triplet x64-windows
+        echo "CMAKE_TOOLCHAIN_FILE=$VCPKG_INSTALLATION_ROOT\\scripts\\buildsystems\\vcpkg.cmake" >> "$GITHUB_ENV"
+        "/c/Program Files/LLVM/bin/clangd.exe" --version
+        ls "/c/Program Files/LLVM/bin" | grep -i -E "lldb|dap" || echo "no lldb-dap in the image's LLVM"
+
+    # Debug adapters
+    - name: Debug adapters available on this platform
+      if: ${{ contains(inputs.tools, ' debug ') }}
+      shell: bash
+      run: |
+        # macOS: lldb-dap ships with Xcode. netcoredbg has no arm64 macOS
+        # build, so .NET debugging is not attempted there.
+        # Windows: netcoredbg's win64 build; lldb-dap only if the image's
+        # LLVM ships it.
+        if [ "$RUNNER_OS" = macOS ]; then
+          # Only lldb-dap: Xcode's tool folder also holds a python3.
+          mkdir -p "$RUNNER_TEMP/lldb"
+          ln -sf "$(xcrun --find lldb-dap)" "$RUNNER_TEMP/lldb/lldb-dap"
+          echo "$RUNNER_TEMP/lldb" >> "$GITHUB_PATH"
+        else
+          curl -sSfL --retry 6 --retry-delay 20 --retry-all-errors -o "$RUNNER_TEMP/netcoredbg.zip" \
+            https://github.com/Samsung/netcoredbg/releases/download/3.1.3-1062/netcoredbg-win64.zip
+          echo "c67ae052e0bcb9ce37000f261e2d397a0d5b6615cafe30c868239a78598dfb37  $RUNNER_TEMP/netcoredbg.zip" | sha256-check
+          # The Windows runner has no unzip; 7-Zip is preinstalled.
+          7z x -y -bd "-o$RUNNER_TEMP" "$RUNNER_TEMP/netcoredbg.zip" > /dev/null
+          echo "$RUNNER_TEMP/netcoredbg" >> "$GITHUB_PATH"
+        fi

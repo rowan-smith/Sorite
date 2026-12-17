@@ -829,14 +829,28 @@ jobs:
 
   real-tools-other-os:
     # Manual only (input real_tools_other_os), never part of CI result: a
-    # failure here is evidence to record, not a merge gate. Tools are the
-    # versions the Linux job pins, where the platform has a package.
-    name: Real tools (${{ matrix.os }}, manual)
+    # failure here is evidence to record, not a merge gate. Review MV-3,
+    # reopened by the owner on 2026-12-17: every ecosystem's real-tool
+    # workflows on macOS and Windows. Tools come from the shared action
+    # (.github/actions/real-tools), at the versions the Linux job pins.
+    name: Real tools (${{ matrix.os }}, ${{ matrix.slice }}, manual)
     if: github.event_name == 'workflow_dispatch' && inputs.real_tools_other_os
     strategy:
       fail-fast: false
       matrix:
         os: [macos-latest, windows-latest]
+        slice: [langs, java, javascript, cpp, tests-debug]
+        include:
+          - slice: langs
+            tools: ' ra dotnet python '
+          - slice: java
+            tools: ' java python '
+          - slice: javascript
+            tools: ' node dotnet '
+          - slice: cpp
+            tools: ' cpp '
+          - slice: tests-debug
+            tools: ' ra dotnet python node java cpp debug '
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     env:
@@ -844,102 +858,89 @@ jobs:
       DOTNET_NOLOGO: "1"
     steps:
       - uses: actions/checkout@v4
-      - name: Install the toolchain pinned in rust-toolchain.toml and rust-analyzer
-        shell: bash
-        run: |
-          rustup toolchain install
-          rustup component add rust-analyzer
-      - name: Install the .NET SDK
-        uses: actions/setup-dotnet@v4
+      - uses: ./.github/actions/real-tools
         with:
-          dotnet-version: "10.0.x"
-      - name: Install csharp-ls and ilspycmd
-        shell: bash
-        run: |
-          dotnet tool install --global csharp-ls --version 0.28.0
-          dotnet tool install --global ilspycmd --version 11.2.0.10050
-          echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
-      - name: Install Python, pytest, debugpy and Pyright
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
-      - shell: bash
-        run: |
-          python -m pip install pytest==9.1.1 debugpy==1.8.22 poetry==2.4.3
-          npm install --global pyright@1.1.414
-          # Sorite prefers a package manager's Python to the one on PATH
-          # (toolchain precedence), so on macOS it debugs with Homebrew's
-          # newest python3.x: that interpreter needs debugpy too.
-          if [ "$RUNNER_OS" = macOS ]; then
-            for py in /opt/homebrew/opt/python@3.*/bin/python3.*; do
-              case "$py" in *-config) continue ;; esac
-              [ -x "$py" ] || continue
-              "$py" -m pip install --quiet --break-system-packages debugpy==1.8.22
-              "$py" -c 'import debugpy, sys; print(sys.executable, debugpy.__version__)'
-            done
-          fi
-      - name: Debug adapters available on this platform
-        shell: bash
-        run: |
-          # macOS: lldb-dap ships with Xcode. netcoredbg has no arm64 macOS
-          # build, so .NET debugging is not attempted there.
-          # Windows: netcoredbg's win64 build. No pinned lldb-dap package, so
-          # Rust debugging is not attempted there.
-          if [ "$RUNNER_OS" = macOS ]; then
-            # Only lldb-dap: Xcode's tool folder also holds a python3 that
-            # would shadow the one set up above.
-            mkdir -p "$RUNNER_TEMP/lldb"
-            ln -s "$(xcrun --find lldb-dap)" "$RUNNER_TEMP/lldb/lldb-dap"
-            echo "$RUNNER_TEMP/lldb" >> "$GITHUB_PATH"
-          else
-            curl -sSfL -o "$RUNNER_TEMP/netcoredbg.zip" \
-              https://github.com/Samsung/netcoredbg/releases/download/3.1.3-1062/netcoredbg-win64.zip
-            echo "c67ae052e0bcb9ce37000f261e2d397a0d5b6615cafe30c868239a78598dfb37  $RUNNER_TEMP/netcoredbg.zip" | sha256sum -c -
-            # The Windows runner has no unzip; 7-Zip is preinstalled.
-            7z x -y -bd "-o$RUNNER_TEMP" "$RUNNER_TEMP/netcoredbg.zip" > /dev/null
-            echo "$RUNNER_TEMP/netcoredbg" >> "$GITHUB_PATH"
-          fi
+          tools: ${{ matrix.tools }}
       - name: Tool versions
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
-          rustc --version; rust-analyzer --version; dotnet --version
-          python --version; pyright --version
-          if [ "$RUNNER_OS" = macOS ]; then lldb-dap --version || true; else netcoredbg --version || true; fi
+          for t in rustc rust-analyzer dotnet python node tsc typescript-language-server java mvn gradle cmake ninja clangd clang++ lldb-dap netcoredbg; do
+            printf '%-28s' "$t"; (command -v "$t" >/dev/null && "$t" --version 2>&1 | head -1) || echo "(not on PATH)"
+          done
       - uses: Swatinem/rust-cache@v2
-      - name: Build the tests
-        run: cargo test --locked -p ide-core -p axiom-desktop --no-run
+        with:
+          shared-key: real-other-os
+          save-if: ${{ matrix.slice == 'langs' }}
+          cache-on-failure: true
       - name: Rust against real Cargo and rust-analyzer
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 'langs' }}
         run: cargo test --locked -p ide-core --test rust_real -- --ignored
       - name: .NET against the real SDK and csharp-ls
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 'langs' }}
         run: cargo test --locked -p ide-core --test dotnet_real -- --ignored
       - name: Python against a real interpreter and Pyright
-        if: ${{ !cancelled() }}
-        run: cargo test --locked -p ide-core --test python_real -- --ignored
+        if: ${{ !cancelled() && matrix.slice == 'langs' }}
+        shell: bash
+        run: |
+          cargo test --locked -p ide-core --test python_real -- --ignored
+          cargo test --locked -p ide-lang-python --test bytecode_real -- --ignored
       - name: Managed installs from the bundled catalogue (macOS; Unix-only test)
-        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        if: ${{ !cancelled() && matrix.slice == 'langs' && runner.os == 'macOS' }}
         run: cargo test --locked -p ide-core --test managed_toolchains -- --ignored --nocapture
-      - name: Debugging with debugpy
-        if: ${{ !cancelled() }}
-        run: cargo test --locked -p ide-core --test debug_real -- --ignored debugpy
-      - name: Debugging with lldb-dap (macOS)
-        if: ${{ !cancelled() && runner.os == 'macOS' }}
-        run: cargo test --locked -p ide-core --test debug_real -- --ignored lldb_dap
-      - name: Debugging with netcoredbg (Windows)
-        if: ${{ !cancelled() && runner.os == 'Windows' }}
-        run: cargo test --locked -p ide-core --test debug_real -- --ignored netcoredbg
       - name: Launch the desktop app and draw a first frame
         # A native window on the runner's own display (no Xvfb). Windows
         # runners have no OpenGL 2 driver; the automatic renderer there is
         # wgpu (NF-004, ADR 0045), with glow as the fallback.
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.slice == 'langs' }}
         shell: bash
         run: |
           cargo build --locked -p axiom-desktop
           # No `timeout` on macOS: perl's alarm bounds the run instead.
           AXIOM_CONFIG_DIR="$RUNNER_TEMP/axiom-config" perl -e 'alarm shift; exec @ARGV' 120 \
             target/debug/axiom --perf-startup README.md
+      - name: Java against a real JDK, Maven, Gradle and JDT LS
+        if: ${{ !cancelled() && matrix.slice == 'java' }}
+        shell: bash
+        run: |
+          cargo test --locked -p ide-core --test java_real -- --ignored --test-threads=1
+          cargo test --locked -p ide-lang-java --test jvm_real -- --ignored
+          cargo test --locked -p ide-lang-java --test predict_real -- --ignored
+          cargo test --locked -p ide-lang-java --test bytecode_real -- --ignored
+      - name: JavaScript and TypeScript against Node.js, pnpm and typescript-language-server
+        if: ${{ !cancelled() && matrix.slice == 'javascript' }}
+        shell: bash
+        run: |
+          cargo test --locked -p ide-core --test javascript_real -- --ignored --test-threads=1
+          cargo test --locked -p ide-lang-javascript --test predict_real -- --ignored
+          cargo test --locked -p ide-lang-javascript --test generated_real -- --ignored
+      - name: Run configurations against .NET and Node.js
+        if: ${{ !cancelled() && matrix.slice == 'javascript' }}
+        run: cargo test --locked -p ide-core --test run_configs_real -- --ignored --test-threads=1
+      - name: C and C++ against the platform compiler, CMake, Meson, Make, GoogleTest and clangd
+        if: ${{ !cancelled() && matrix.slice == 'cpp' }}
+        shell: bash
+        run: |
+          cargo test --locked -p ide-core --test cpp_real -- --ignored --test-threads=1
+          cargo test --locked -p ide-lang-cpp --test predict_real -- --ignored
+      - name: Native artifacts of a real build
+        if: ${{ !cancelled() && matrix.slice == 'cpp' }}
+        run: cargo test --locked -p ide-artifacts-native --test native_real -- --ignored
+      - name: Debugging with real adapters (all ecosystems)
+        if: ${{ !cancelled() && matrix.slice == 'tests-debug' }}
+        run: cargo test --locked -p ide-core --test debug_real -- --ignored --test-threads=1
+      - name: Test explorer against each ecosystem's test tools
+        if: ${{ !cancelled() && matrix.slice == 'tests-debug' }}
+        env:
+          TESTS_GRADLE_JDK: "17"
+          # A missing tool fails instead of skipping (review RC-2).
+          TESTS_REAL_REQUIRED: "1"
+        run: cargo test --locked -p ide-core --test tests_real -- --ignored --test-threads=1
+      - name: One mixed multi-root workspace end to end
+        if: ${{ !cancelled() && matrix.slice == 'tests-debug' }}
+        env:
+          ACCEPTANCE_REAL_REQUIRED: "1"
+        run: cargo test --locked -p ide-core --test acceptance_real -- --ignored --nocapture
 
   dependencies:
     name: Licences and advisories

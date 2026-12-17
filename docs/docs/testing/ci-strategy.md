@@ -109,7 +109,7 @@ Until 2026-12-15 this was one job, and its hosted runner was shut down mid-run f
 
 ### Real tools on macOS and Windows (manual)
 
-The **Real tools (macOS / Windows, manual)** jobs run only in a manual run of `ci.yml` with `real_tools_other_os` ticked. It installs the same pinned tool versions where the platform has a package, runs the opt-in real-tool tests one step at a time, and launches the desktop app on the runner's own display. It is not part of **CI result** and uses no secrets: a failure is evidence to record, not a gate. Debug adapters without a package for the platform are not attempted (netcoredbg on arm64 macOS, lldb-dap on Windows), and the job says so in its steps.
+The **Real tools (macOS / Windows, manual)** jobs run only in a manual run of `ci.yml` with `real_tools_other_os` ticked. One job per system and slice (`langs`, `java`, `javascript`, `cpp`, `tests-debug`) installs the same pinned tool versions where the platform has a package, through the shared action `.github/actions/real-tools` (also used by the native workflows job), runs every ecosystem's opt-in real-tool suites, and launches the desktop app on the runner's own display (review MV-3). It is not part of **CI result** and uses no secrets: a failure is evidence to record, not a gate. Debug adapters without a package for the platform are not attempted (netcoredbg on arm64 macOS, lldb-dap on Windows), and the job says so in its steps.
 
 ### WebView development builds (manual)
 
