@@ -8,7 +8,9 @@
 //! same arguments, and the value it returns must match. The stepped
 //! comparison through lldb-dap is in `ide-core/tests/debug_real.rs`.
 //!
-//! Needs `c++` and `cc` (GCC or Clang with UBSan) on PATH. Opt-in:
+//! Needs `c++` and `cc` (GCC or Clang with UBSan) on PATH, or other
+//! compilers named by `PREDICT_CXX` and `PREDICT_CC` (Windows CI: LLVM's
+//! Clang, since MinGW GCC ships no UBSan runtime). Opt-in:
 //! `cargo test -p ide-lang-cpp --test predict_real -- --ignored`.
 
 use std::process::Command;
@@ -17,6 +19,14 @@ use std::sync::Arc;
 use ide_language_api::predict::testing::input;
 use ide_language_api::predict::{PredictEnd, Value};
 use ide_language_api::prelude::{CancelToken, LanguageProvider, ProviderRole};
+
+/// The compiler named by `var`, else `default` from PATH.
+fn compiler(var: &str, default: &str) -> String {
+    std::env::var(var)
+        .ok()
+        .filter(|c| !c.is_empty())
+        .unwrap_or_else(|| default.to_owned())
+}
 
 type Param = (&'static str, &'static str, &'static str);
 
@@ -177,9 +187,11 @@ fn predictions_match_the_compiled_program() {
     );
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("cases.cpp");
-    let exe = dir.path().join("cases");
+    let exe = dir
+        .path()
+        .join(format!("cases{}", std::env::consts::EXE_SUFFIX));
     std::fs::write(&file, &source).unwrap();
-    let compiled = Command::new("c++")
+    let compiled = Command::new(compiler("PREDICT_CXX", "c++"))
         .args([
             "-std=c++17",
             "-O0",
@@ -231,9 +243,11 @@ fn c_comparisons_are_ints() {
     };
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("cases.c");
-    let exe = dir.path().join("cases");
+    let exe = dir
+        .path()
+        .join(format!("cases{}", std::env::consts::EXE_SUFFIX));
     std::fs::write(&file, source).unwrap();
-    let compiled = Command::new("cc")
+    let compiled = Command::new(compiler("PREDICT_CC", "cc"))
         .args([
             "-std=c11",
             "-fsanitize=undefined",
