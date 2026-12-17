@@ -302,6 +302,15 @@ fn label_of(line: &str) -> Option<&str> {
     (rest.is_empty() || rest.starts_with(['#', ';', '/', '@'])).then_some(label)
 }
 
+/// A label without the quotes an assembler needs around some names;
+/// `None` for an unbalanced quote.
+fn unquote(label: &str) -> Option<&str> {
+    match label.strip_prefix('"') {
+        Some(rest) => rest.strip_suffix('"').filter(|r| !r.contains('"')),
+        None => Some(label),
+    }
+}
+
 /// Functions of a listing and the (1-based) line each starts on.
 pub fn function_lines(kind: ListingKind, text: &str) -> Vec<(String, u32)> {
     scan(kind, text)
@@ -313,14 +322,20 @@ pub fn function_lines(kind: ListingKind, text: &str) -> Vec<(String, u32)> {
 fn scan(kind: ListingKind, text: &str) -> Vec<(String, usize, u32)> {
     let mut out: Vec<(String, usize, u32)> = Vec::new();
     let mut open = false;
+    // Mach-O (Apple targets): every label that starts with `L` or `l` is
+    // assembler-local, and every C-level name has a leading underscore.
+    let mach_o = kind == ListingKind::Assembly && text.contains("__TEXT,");
     for (index, line) in text.lines().enumerate() {
         let number = u32::try_from(index + 1).unwrap_or(u32::MAX);
         match kind {
             ListingKind::Assembly => {
                 if !line.starts_with([' ', '\t'])
                     && let Some(label) = label_of(line)
+                    // MSVC targets quote names that need it (`"?f@@YAHH@Z":`).
+                    && let Some(label) = unquote(label)
                     && !label.is_empty()
                     && !label.starts_with(['.', '"', '#'])
+                    && !(mach_o && label.starts_with(['L', 'l']))
                     && !(label.starts_with('L')
                         && label
                             .chars()
@@ -329,16 +344,15 @@ fn scan(kind: ListingKind, text: &str) -> Vec<(String, usize, u32)> {
                     && !label.starts_with("Ltmp")
                     && !label.contains(char::is_whitespace)
                 {
-                    out.push((
-                        names::demangle(
-                            label
-                                .strip_prefix('_')
-                                .filter(|l| l.starts_with("_Z") || l.starts_with("_R"))
-                                .unwrap_or(label),
-                        ),
-                        0,
-                        number,
-                    ));
+                    let name = if mach_o {
+                        label.strip_prefix('_').unwrap_or(label)
+                    } else {
+                        label
+                            .strip_prefix('_')
+                            .filter(|l| l.starts_with("_Z") || l.starts_with("_R"))
+                            .unwrap_or(label)
+                    };
+                    out.push((names::demangle(name), 0, number));
                     open = true;
                 } else if open {
                     let t = line.trim_start();
@@ -501,6 +515,33 @@ mod tests {
     use super::*;
 
     const ASM: &str = "\t.file\t\"a.c\"\n\t.file\t0 \"/w\" \"a.c\" md5 0x1\n_Z2sqi:\n\t.loc\t0 1 0\n\tpushq\t%rbp\n\t.loc\t0 2 10 prologue_end\n\timull\t%edi, %edi\n.Ltmp0:\n\tretq\n";
+
+    /// Apple targets (Mach-O): `L`/`l` labels are assembler-local and C
+    /// names carry a leading underscore.
+    #[test]
+    fn mach_o_locals_are_not_functions() {
+        let text = "\t.section\t__TEXT,__text,regular,pure_instructions\n\t.globl\t__ZN6shapes4areaERKNS_4RectE\n__ZN6shapes4areaERKNS_4RectE:           ; @_ZN6shapes4areaERKNS_4RectE\nLfunc_begin0:\n\tsub\tsp, sp, #16\nLtmp1:\n\tret\nLfunc_end0:\n_main:\n\tmov\tw0, #0\n\tret\nltmp0:\nLdebug_info_start0:\n";
+        assert_eq!(
+            functions(ListingKind::Assembly, text),
+            [
+                ("shapes::area(shapes::Rect const&)".into(), 2),
+                ("main".into(), 2)
+            ]
+        );
+    }
+
+    /// MSVC targets quote decorated names; they are listed as written.
+    #[test]
+    fn quoted_msvc_names_are_functions() {
+        let text = "\"?area@shapes@@YAHAEBURect@1@@Z\":       # @\"?area@shapes@@YAHAEBURect@1@@Z\"\n\tmovl\t(%rcx), %eax\n\tretq\nmain:                                   # @main\n\txorl\t%eax, %eax\n\tretq\n\"bad:\n";
+        assert_eq!(
+            functions(ListingKind::Assembly, text),
+            [
+                ("?area@shapes@@YAHAEBURect@1@@Z".into(), 2),
+                ("main".into(), 2)
+            ]
+        );
+    }
 
     #[test]
     fn assembly_lines_map_through_loc() {

@@ -175,6 +175,18 @@ fn compiler_listings_name_functions_and_map_lines() {
         ListingKind::Assembly,
     );
     maps_line_11(&document);
+    // Apple targets (Mach-O labels and names), on every system.
+    let (functions, document) = listing_of(
+        "clang",
+        &["-O0", "--target=arm64-apple-macos11"],
+        ListingKind::Assembly,
+    );
+    assert!(functions.iter().any(|f| f == area), "Mach-O: {functions:?}");
+    assert!(
+        !functions.iter().any(|f| f.starts_with(['L', 'l'])),
+        "Mach-O: {functions:?}"
+    );
+    maps_line_11(&document);
     // Debug against release: the optimiser changes `sum`'s loop.
     let (_, debug) = listing_of("clang", &["-O0"], ListingKind::Assembly);
     let (_, release) = listing_of("clang", &["-O2"], ListingKind::Assembly);
