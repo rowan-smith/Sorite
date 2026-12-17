@@ -2836,6 +2836,14 @@ impl Ide {
                     self.mark(crate::invalidations::Invalidation::Diagnostics { doc: None });
                 }
             }
+            Err(ide_languages::lsp::ServiceError::Client(
+                ide_languages::lsp::ClientError::Disconnected,
+            )) => {
+                // The server process ended (it may never have started): the
+                // service's own Crashed or Failed state reports that once,
+                // with the reason, so the closed connection adds nothing.
+                log::debug!("didOpen on an ended language server: {}", key.server_id);
+            }
             Err(err) => {
                 if self.reported_failures.insert(key) {
                     self.notices.push(Notice::Warning(format!(
@@ -2918,10 +2926,15 @@ impl Ide {
                             "{} crashed and will restart: {message}",
                             key.server_id
                         ))),
-                        ServiceState::Failed { message } => Some(Notice::Error(format!(
-                            "{} stopped: {message}. Use \"Restart Language Servers\" to try again.",
-                            key.server_id
-                        ))),
+                        ServiceState::Failed { message } => {
+                            // Reported here; documents opened later on this
+                            // service add no second notice.
+                            self.reported_failures.insert(key.clone());
+                            Some(Notice::Error(format!(
+                                "{} stopped: {message}. Use \"Restart Language Servers\" to try again.",
+                                key.server_id
+                            )))
+                        }
                         _ => None,
                     };
                     if let Some(notice) = notice {
