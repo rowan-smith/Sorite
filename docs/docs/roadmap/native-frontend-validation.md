@@ -2928,7 +2928,7 @@ The owner reopened MV-3 (2026-12-17 11:16Z): real-tool workflows for six ecosyst
 | Workflow (native workbench) | Windows | macOS (arm64) |
 |---|---|---|
 | Rust: LS, diagnostics, completion, build, tests | Pass up to debugging | Pass |
-| Rust: debugging (lldb-dap) | **Fail**: in [50068430834](https://github.com/rowan-smith/Sorite/actions/runs/50068430834), with lldb-dap starting (`--help` exits 0 once Python 3.10 is beside liblldb), the adapter still stops before the first breakpoint of the MSVC-built program, with nothing on stderr. Under investigation | Pass |
+| Rust: debugging (lldb-dap) | **Fail (LLDB defect)**: with lldb-dap's own log ([50092706818](https://github.com/rowan-smith/Sorite/actions/runs/50092706818)), lldb-dap verifies the breakpoint, stops, answers `threads` and `stackTrace`, then exits on the first `scopes` request for the Rust frame of the MSVC (PDB) build. LLDB 20.1.8 in batch prints the same frame's locals; a cl-built C++ program (also PDB) debugs fine. So the defect is lldb-dap's handling of Rust PDB frames, not Sorite's launch; Phase 3 is narrowing it | Pass |
 | .NET (C#): LS, diagnostics, completion, build, tests | Pass | Pass up to debugging |
 | .NET (C#): debugging (netcoredbg) | Pass | **Unsupported**: netcoredbg publishes no arm64 macOS build. The job names it (`TESTS_REAL_UNSUPPORTED=netcoredbg`, as the core's `tests_real` does), and the test checks the refusal instead: F5 shows "netcoredbg was not found" and starts no session. In 50063973224, before that change, the test failed waiting for the breakpoint |
 | Python full workflow | Pass | Pass |
