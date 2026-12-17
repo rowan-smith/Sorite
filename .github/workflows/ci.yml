@@ -974,6 +974,44 @@ jobs:
           done
           echo "--- end of lldb-dap's log from the failing tests ---"
           tail -c 6000 "$RUNNER_TEMP/lldb-dap.log" 2>/dev/null || echo "no lldb-dap log"
+      - name: Reproduce the Rust lldb-dap failure without Sorite, then with the newest stable LLVM (Windows)
+        # Evidence for MV-3 (owner decision 2026-12-17): a plain DAP client
+        # (tools/ci/dap_scopes_repro.py) sends the requests Sorite sends.
+        if: ${{ failure() && runner.os == 'Windows' && matrix.slice == 'tests-debug' }}
+        shell: bash
+        run: |
+          d="$RUNNER_TEMP/lldb-rust"
+          exe="$d/calc/target/debug/calc.exe"; src="$d/calc/src/main.rs"
+          echo "== image LLVM: $("/c/Program Files/LLVM/bin/lldb.exe" --version | head -1)"
+          code=0; timeout 300 python -I tools/ci/dap_scopes_repro.py "C:/Program Files/LLVM/bin/lldb-dap.exe" "$exe" "$src" 3 || code=$?
+          echo "image lldb-dap without Sorite: exit $code"
+          # The newest stable LLVM release (diagnosis only; pinned in the
+          # real-tools action if it is used for verification).
+          tag=$(curl -sSf --retry 4 -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/repos/llvm/llvm-project/releases/latest | python -c "import json,sys; print(json.load(sys.stdin)['tag_name'])")
+          ver=${tag#llvmorg-}
+          echo "== newest stable LLVM: $ver"
+          new="$RUNNER_TEMP/llvm-new"; mkdir -p "$new"
+          curl -sSfL --retry 6 --retry-delay 20 --retry-all-errors -o "$RUNNER_TEMP/llvm-new.tar.xz" \
+            "https://github.com/llvm/llvm-project/releases/download/$tag/clang+llvm-$ver-x86_64-pc-windows-msvc.tar.xz"
+          sha256sum "$RUNNER_TEMP/llvm-new.tar.xz"
+          (cd "$RUNNER_TEMP" && tar -xJf llvm-new.tar.xz -C llvm-new --strip-components=1 --wildcards '*/bin/lldb*' '*/bin/liblldb.dll')
+          bin="$new/bin"; ls "$bin"
+          dll=$("/c/Program Files/LLVM/bin/llvm-objdump.exe" -p "$bin/liblldb.dll" | grep -io 'python3[0-9]*\.dll' | head -1 || true)
+          echo "new liblldb.dll needs: ${dll:-no Python DLL}"
+          case "$dll" in
+            python310.dll) py=3.10.11 ;; python311.dll) py=3.11.9 ;; python312.dll) py=3.12.10 ;;
+            python313.dll) py=3.13.9 ;; python314.dll) py=3.14.2 ;; *) py= ;;
+          esac
+          if [ -n "$py" ]; then
+            curl -sSfL --retry 4 -o "$RUNNER_TEMP/py-new.zip" "https://www.python.org/ftp/python/$py/python-$py-embed-amd64.zip"
+            7z x -y -bd "-o$RUNNER_TEMP/py-new" "$RUNNER_TEMP/py-new.zip" > /dev/null
+            (cd "$RUNNER_TEMP/py-new" && cp python3*.dll python3*.zip python3*._pth *.pyd lib*.dll sqlite3.dll "$bin/" 2>/dev/null || true)
+          fi
+          "$bin/lldb.exe" --version | head -1 || true
+          code=0; timeout 300 python -I tools/ci/dap_scopes_repro.py "$(cygpath -m "$bin/lldb-dap.exe")" "$exe" "$src" 3 || code=$?
+          echo "newest lldb-dap ($ver) without Sorite: exit $code"
+        env:
+          GH_TOKEN: ${{ github.token }}
       - name: Test explorer against each ecosystem's test tools
         if: ${{ !cancelled() && matrix.slice == 'tests-debug' }}
         env:
