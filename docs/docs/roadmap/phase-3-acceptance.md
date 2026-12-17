@@ -12,9 +12,9 @@ The owner accepted the 039 report as the implementation queue's completed accept
 
 :::
 
-:::tip[039 closed (2026-12-17)]
+:::warning[039 reopened (2026-12-17, 11:16Z)]
 
-With real-tool runs on macOS and Windows passing ([MV-3](#mv-3)), every remaining 039 item is either done, an approved deferral (P4-026, P4H-012, P4H-014, Phase 4H) or an owner-run or hardware check deferred, not waived, to the end of Phase 5 ([ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md), FINAL-000). Under the owner's standing decision of 2026-12-17 the package is closed. Declaring Phase 3 finally accepted remains the owner's statement.
+The owner reopened 039 and MV-3: the macOS and Windows results for Rust, .NET and Python are valid but partial. Every ecosystem (Rust, .NET, Python, Java, JavaScript/TypeScript, C/C++) must be verified on macOS and Windows with its applicable real-tool workflows (language server, diagnostics, build, run, tests, debugging), including representative workflows through the native workbench. Existing evidence is kept; acceptance criteria are not narrowed. MV-3 stays **partially verified** until then. Hardware, physical-interaction and owner-run checks stay deferred to the end of Phase 5.
 
 :::
 
@@ -53,7 +53,7 @@ These items were carried from owner decisions. Mandatory owner-run and hardware 
 | Independent requirements-to-evidence reconciliation | 038 decision | **Report accepted 2026-12-16** ([review](./phase-3-independent-review.md)); corrections in [Review corrections](#review-decisions). The focused follow-up review of `18d34f33` was done and accepted by the owner on 2026-12-17. |
 | One reconciled revision (core and native frontend) with full extended CI and all eight dev builds | Review CB-2, owner decision | **Done.** `18d34f33`, run [49898027119](https://github.com/rowan-smith/Sorite/actions/runs/49898027119), all eight dev builds verified ([CI evidence](#ci)); follow-up review accepted the corrections. |
 | Linux Secret Service against a real service | Review MV-9, owner decision | **Done on CI:** passed in run 49898027119 with `SYSTEM_STORE_REQUIRED=1` ([Secret Service](#secret-service)). Physical unlock flows: **Deferred to the end of Phase 5 (owner decision 2026-12-17)** ([below](#hardware-deferral)). |
-| Real-tool workflows on macOS and Windows | Review MV-3, owner decision | **Done on CI runners.** Run [50027591970](https://github.com/rowan-smith/Sorite/actions/runs/50027591970) on `56aa82d5`: Rust, .NET and Python against their real tools, debugpy, lldb-dap (Rust and C++, macOS), netcoredbg (Windows), managed installs (macOS) and the desktop first frame all passed ([details](#mv-3)). |
+| Real-tool workflows on macOS and Windows | Review MV-3, owner decision | **Partially verified (reopened 2026-12-17).** Rust, .NET and Python passed in run [50027591970](https://github.com/rowan-smith/Sorite/actions/runs/50027591970) on `56aa82d5`: Rust, .NET and Python against their real tools, debugpy, lldb-dap (Rust and C++, macOS), netcoredbg (Windows), managed installs (macOS) and the desktop first frame all passed. Java, JS/TS, C/C++ and native-workbench workflows on these systems are outstanding ([details](#mv-3)). |
 | `x86_64-apple-darwin` builds executed | Review MV-5, owner decision | Not executed (built on arm64 runners). Running on Intel hardware: **Deferred to the end of Phase 5 (owner decision 2026-12-17)** ([below](#hardware-deferral)). A Rosetta run on a CI runner, if added earlier, would be recorded as Rosetta, not hardware. |
 | Real Java debugging and stepped Java prediction | Review MV-2, owner decision D2 | **Approved deferral to P4-026.** |
 | macOS IPC fuzz timeout (backlog P2-8) | 036 decision; 039 amendment | **Moved to P4H-014 by the owner**, still unresolved and intermittent. See [P2-8](#p2-8). |
@@ -293,7 +293,7 @@ Review MV-3 asked for the real-tool workflows on the other two systems. The manu
 | Debugging: netcoredbg | Not run (no arm64 macOS build) | Passed |
 | Desktop app first frame | Passed | Passed |
 
-The fixes in `56aa82d5` change tests and CI setup only, not product code: the .NET fixture names the real installation through `DOTNET_ROOT`, the C++ step stays between two statements of one function, debugpy is installed into Homebrew's Pythons, and netcoredbg is unpacked with 7-Zip against a pinned SHA-256. Java, JS/TS and C/C++ language servers on these systems were not part of MV-3 and remain Linux CI evidence.
+The fixes in `56aa82d5` change tests and CI setup only, not product code: the .NET fixture names the real installation through `DOTNET_ROOT`, the C++ step stays between two statements of one function, debugpy is installed into Homebrew's Pythons, and netcoredbg is unpacked with 7-Zip against a pinned SHA-256. **Outstanding (owner decision 2026-12-17, 11:16Z):** Java, JavaScript/TypeScript and C/C++ on both systems, and representative real-tool workflows through the native workbench. The platform-by-ecosystem matrix will replace this table.
 
 
 ## Development archives {#archives}

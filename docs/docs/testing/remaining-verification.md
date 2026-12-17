@@ -80,7 +80,7 @@ python3 tools/native-frontend/owner_results.py new --platform <windows|macos|lin
 
 ### Real tools on macOS and Windows (MV-3)
 
-**R1 is done:** run [50027591970](https://github.com/rowan-smith/Sorite/actions/runs/50027591970) on `56aa82d5` passed on both systems ([Phase 3 acceptance, MV-3](../roadmap/phase-3-acceptance.md#mv-3)). R2 on physical machines stays deferred to the end of Phase 5 with the rest.
+**R1 passed for Rust, .NET and Python:** run [50027591970](https://github.com/rowan-smith/Sorite/actions/runs/50027591970) on `56aa82d5` passed on both systems ([Phase 3 acceptance, MV-3](../roadmap/phase-3-acceptance.md#mv-3)). The owner reopened MV-3: Java, JS/TS, C/C++ and native-workbench workflows must also run on both systems on CI now. R2 on physical machines stays deferred to the end of Phase 5.
 
 | Route | Covers | How |
 |---|---|---|
