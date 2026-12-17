@@ -647,6 +647,161 @@ fn dependencies_view(theme: &str) {
     );
 }
 
+/// The Rust example as a small Git repository: three commits on main and
+/// a merged branch, so history, blame and diffs have something to show.
+fn shop_repo(theme: &str) -> Workspace {
+    let ws = example(theme, "rust").file(".gitignore", "/target\n");
+    let lib = ws.path("src/lib.rs");
+    let full = std::fs::read_to_string(&lib).unwrap();
+    // A committed lock file, as a real Rust project has.
+    let ok = std::process::Command::new("cargo")
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(&ws.root)
+        .status()
+        .expect("cargo")
+        .success();
+    assert!(ok, "cargo generate-lockfile");
+    git(&ws.root, &["init", "-q"]);
+    std::fs::write(&lib, full.replace("net * 12 / 10", "net * 11 / 10")).unwrap();
+    git(&ws.root, &["add", "."]);
+    git(&ws.root, &["commit", "-q", "-m", "Prices with 10% VAT"]);
+    std::fs::write(&lib, &full).unwrap();
+    git(&ws.root, &["commit", "-qam", "Raise VAT to 20%"]);
+    git(&ws.root, &["switch", "-qc", "readme"]);
+    std::fs::write(ws.path("README.md"), "# Shop\n\nPrices for the shop.\n").unwrap();
+    git(&ws.root, &["add", "README.md"]);
+    git(&ws.root, &["commit", "-qm", "Add a README"]);
+    git(&ws.root, &["switch", "-q", "main"]);
+    std::fs::write(
+        &lib,
+        full.replace(
+            "/// The total of a basket",
+            "/// The total of a basket of prices",
+        ),
+    )
+    .unwrap();
+    git(&ws.root, &["commit", "-qam", "Say what a basket holds"]);
+    git(&ws.root, &["merge", "-q", "--no-edit", "--no-ff", "readme"]);
+    ws
+}
+
+fn settle(h: &mut Harness<'static, AxiomApp>) {
+    for _ in 0..25 {
+        h.step();
+        std::thread::sleep(std::time::Duration::from_millis(40));
+    }
+    h.state_mut().toasts.clear();
+}
+
+/// The repository's history with its graph.
+fn vcs_history(theme: &str) {
+    let ws = shop_repo(theme);
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/lib.rs"));
+    command(&mut h, "vcs.history");
+    settle(&mut h);
+    shoot(&mut h, "guides/version-control/history", theme);
+}
+
+/// Line annotations (blame) on the library.
+fn vcs_blame(theme: &str) {
+    let ws = shop_repo(theme);
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/lib.rs"));
+    command(&mut h, "vcs.annotate");
+    settle(&mut h);
+    shoot(&mut h, "guides/version-control/blame", theme);
+}
+
+/// An uncommitted change opened as a diff.
+fn vcs_diff(theme: &str) {
+    let ws = shop_repo(theme);
+    let lib = ws.path("src/lib.rs");
+    std::fs::write(
+        &lib,
+        std::fs::read_to_string(&lib)
+            .unwrap()
+            .replace("net * 12 / 10", "net * 6 / 5"),
+    )
+    .unwrap();
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &lib);
+    h.state_mut().show_view("vcs");
+    wait_until(&mut h, "the change", |app| {
+        !app.ide
+            .vcs_changes("git", app.ide.workspace().unwrap().root())
+            .is_empty()
+    });
+    command(&mut h, "vcs.openChanges");
+    settle(&mut h);
+    shoot(&mut h, "guides/version-control/diff", theme);
+}
+
+/// The run configuration editor.
+fn run_configurations(theme: &str) {
+    let ws = example(theme, "rust");
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/main.rs"));
+    command(&mut h, ids::EDIT_CONFIGURATIONS);
+    frames(&mut h, 3);
+    h.get_by_label("Add Configuration").click();
+    frames(&mut h, 3);
+    // Start from what the Rust module found: the shop binary.
+    h.get_by_label("From Your Projects").click();
+    frames(&mut h, 3);
+    h.get_all_by_label_contains("·  Launch")
+        .next()
+        .unwrap()
+        .click();
+    settle(&mut h);
+    shoot(&mut h, "guides/debugging/run-configurations", theme);
+}
+
+/// Local History after two saves.
+fn local_history(theme: &str) {
+    let ws = example(theme, "rust");
+    let lib = ws.path("src/lib.rs");
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &lib);
+    // Local History is off for a new folder; switch it on as a user would.
+    command(&mut h, "view.toggleHistory");
+    frames(&mut h, 3);
+    h.get_by_label("Keep local copies for project").click();
+    frames(&mut h, 3);
+    open_file(&mut h, &lib);
+    for edit in ["// Prices in cents.", "// All prices in cents."] {
+        // The empty second line.
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Home);
+        h.key_press(Key::ArrowDown);
+        h.event(egui::Event::Text(format!("{edit}\n")));
+        frames(&mut h, 2);
+        command(&mut h, ids::SAVE);
+        frames(&mut h, 4);
+    }
+    settle(&mut h);
+    shoot(&mut h, "guides/local-history/local-history", theme);
+}
+
+/// A page of the Settings dialog, chosen by its category title.
+fn settings_page(theme: &str, category: &str, page: &str) {
+    let ws = example(theme, "rust");
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/main.rs"));
+    command(&mut h, ide_workbench::model::toolbar::SETTINGS);
+    frames(&mut h, 3);
+    h.get_by_label(category).click();
+    settle(&mut h);
+    shoot(&mut h, page, theme);
+}
+
+fn appearance(theme: &str) {
+    settings_page(theme, "Appearance", "guides/editor-appearance/appearance");
+}
+
+fn keyboard(theme: &str) {
+    settings_page(theme, "Keymap", "guides/keyboard/keymap");
+}
+
 /// The reference pages' data: every command and setting of the running
 /// application, as `docs/docs/reference/data/{commands,settings}.json`.
 /// Sorted and pretty-printed so a change shows as a small diff.
@@ -833,6 +988,17 @@ const DARK: &[&str] = &["dark"];
 
 const SCENES: &[(&str, Scene, &[&str])] = &[
     ("reference/data", reference, DARK),
+    ("guides/version-control/history", vcs_history, DARK),
+    ("guides/version-control/blame", vcs_blame, DARK),
+    ("guides/version-control/diff", vcs_diff, BOTH),
+    (
+        "guides/debugging/run-configurations",
+        run_configurations,
+        DARK,
+    ),
+    ("guides/local-history/local-history", local_history, DARK),
+    ("guides/editor-appearance/appearance", appearance, BOTH),
+    ("guides/keyboard/keymap", keyboard, DARK),
     ("getting-started/running/trust", trust_prompt, DARK),
     ("guides/editor/completion", rust_completion, BOTH),
     ("guides/tasks/tasks", tasks_view, DARK),
