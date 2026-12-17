@@ -35,6 +35,13 @@ const MAX_FAILURE_LINES: usize = 12;
 
 const SANITIZE: &str = "-fsanitize=address,undefined";
 
+/// A path as a CMake `-D` value: forward slashes, since CMake reads some
+/// cache values (`CMAKE_RC_COMPILER`) as CMake code, where `\P` in
+/// `C:\Program Files` is an invalid escape.
+fn cmake_path(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
 #[derive(Debug)]
 pub(crate) struct CppTasks {
     id: ProviderId,
@@ -322,19 +329,19 @@ impl LanguageProvider for CppTasks {
                 if let Some(ninja) = &m.ninja {
                     args.push("-G".into());
                     args.push("Ninja".into());
-                    args.push(format!("-DCMAKE_MAKE_PROGRAM={}", ninja.display()));
+                    args.push(format!("-DCMAKE_MAKE_PROGRAM={}", cmake_path(ninja)));
                 }
-                args.push(format!("-DCMAKE_C_COMPILER={}", m.cl.display()));
-                args.push(format!("-DCMAKE_CXX_COMPILER={}", m.cl.display()));
+                args.push(format!("-DCMAKE_C_COMPILER={}", cmake_path(&m.cl)));
+                args.push(format!("-DCMAKE_CXX_COMPILER={}", cmake_path(&m.cl)));
                 if let Some(rc) = &m.rc {
-                    args.push(format!("-DCMAKE_RC_COMPILER={}", rc.display()));
+                    args.push(format!("-DCMAKE_RC_COMPILER={}", cmake_path(rc)));
                 }
                 if let Some(mt) = &m.mt {
-                    args.push(format!("-DCMAKE_MT={}", mt.display()));
+                    args.push(format!("-DCMAKE_MT={}", cmake_path(mt)));
                 }
             } else if let Some(c) = &selected {
-                args.push(format!("-DCMAKE_C_COMPILER={}", c.display()));
-                args.push(format!("-DCMAKE_CXX_COMPILER={}", cxx_for(c).display()));
+                args.push(format!("-DCMAKE_C_COMPILER={}", cmake_path(c)));
+                args.push(format!("-DCMAKE_CXX_COMPILER={}", cmake_path(&cxx_for(c))));
             }
             if config == "ASan" && msvc.is_some() {
                 // MSVC's AddressSanitizer: no UBSan, and not with /RTC1,
@@ -636,6 +643,19 @@ impl LanguageProvider for CppTasks {
                 .parent()
                 .map(Path::to_path_buf)
                 .unwrap_or(root.clone());
+            if let Some(m) = &msvc {
+                // MSVC's AddressSanitizer runtime is a DLL beside cl, which a
+                // Developer Command Prompt puts on PATH; a sanitized program
+                // does not start without it.
+                let launch = std::env::var_os("PATH").unwrap_or_default();
+                let dirs = m.path.iter().cloned().chain(std::env::split_paths(&launch));
+                if let Some(path) = std::env::join_paths(dirs)
+                    .ok()
+                    .and_then(|p| p.into_string().ok())
+                {
+                    env.insert("PATH".into(), path);
+                }
+            }
             (program, Vec::new(), parser.cwd.clone())
         } else {
             return Err(unknown());
