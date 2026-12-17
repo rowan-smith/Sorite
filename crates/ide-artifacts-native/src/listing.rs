@@ -530,14 +530,15 @@ mod tests {
         );
     }
 
-    /// MSVC targets quote decorated names; they are listed as written.
+    /// MSVC targets quote decorated names; they are unquoted and
+    /// demangled like any other.
     #[test]
     fn quoted_msvc_names_are_functions() {
         let text = "\"?area@shapes@@YAHAEBURect@1@@Z\":       # @\"?area@shapes@@YAHAEBURect@1@@Z\"\n\tmovl\t(%rcx), %eax\n\tretq\nmain:                                   # @main\n\txorl\t%eax, %eax\n\tretq\n\"bad:\n";
         assert_eq!(
             functions(ListingKind::Assembly, text),
             [
-                ("?area@shapes@@YAHAEBURect@1@@Z".into(), 2),
+                ("shapes::area(shapes::Rect const&)".into(), 2),
                 ("main".into(), 2)
             ]
         );
