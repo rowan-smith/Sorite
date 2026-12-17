@@ -405,8 +405,9 @@ fn untrusted_folders_refuse_tasks_and_a_vanished_node_is_reported_missing() {
     let node = which_node();
     let gone = f.config.parent().unwrap().join("gone-node/bin");
     fs::create_dir_all(&gone).unwrap();
-    fs::copy(&node, gone.join("node")).unwrap();
-    ide.select_toolchain(project, Some(&gone.join("node")))
+    let exe = format!("node{}", std::env::consts::EXE_SUFFIX);
+    fs::copy(&node, gone.join(&exe)).unwrap();
+    ide.select_toolchain(project, Some(&gone.join(&exe)))
         .unwrap();
     fs::remove_dir_all(gone.parent().unwrap()).unwrap();
     match ide.toolchain_status(project).unwrap() {

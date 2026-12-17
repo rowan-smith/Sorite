@@ -41,7 +41,10 @@ impl JavaTasks {
 
 /// The project's wrapper when it has one, else the installed tool.
 pub(crate) fn program(root: &Path, wrapper: &str, tool: &str) -> PathBuf {
-    let script = if cfg!(windows) {
+    // Maven's Windows wrapper is `mvnw.cmd`, Gradle's `gradlew.bat`.
+    let script = if cfg!(windows) && wrapper == "gradlew" {
+        format!("{wrapper}.bat")
+    } else if cfg!(windows) {
         format!("{wrapper}.cmd")
     } else {
         wrapper.to_owned()
