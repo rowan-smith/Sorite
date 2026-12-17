@@ -33,24 +33,28 @@ Each requirement gets one of these statuses:
 
 ## Outstanding verification {#outstanding}
 
-These items are mandatory and open. Each one was carried from an owner decision.
+These items were carried from owner decisions. Mandatory owner-run and hardware checks are deferred to the end of Phase 5 ([owner decision 2026-12-17](#hardware-deferral)); they stay required, and are not waived.
 
 | Item | Source | State |
 |---|---|---|
 | Successful extended CI on the reconciled checkpoint revision | 038 decision | **Done.** Run 49787961323 on `2bbe6e47` passed completely, including the java leg with the pinned dependencies and unchanged assertions, and all eight dev builds. See [CI evidence](#ci). |
 | Verify all eight development archives: checksums, build metadata, notices, version and launch smoke | 038 decision | **Done** for the CI-built archives. See [development archives](#archives). Physical install-and-launch on each system is a kit check. |
 | Archive reproducibility kept apart from binary reproducibility | 038 decision | Archive reproducibility is verified locally: two packagings of the same binaries give the same SHA-256. Independent binary reproducibility (building twice from source and comparing) is **not verified**. |
-| Physical-hardware performance | 2.5H, NF-027, 038 | Outstanding. It is part of the [owner-run kit](https://github.com/rowan-smith/Sorite/blob/claude/project-thread-i1tcbp/docs/docs/testing/owner-run-kit.md). Every figure in this page is advisory and comes from a VM. |
+| Physical-hardware performance | 2.5H, NF-027, 038 | **Deferred to the end of Phase 5 (owner decision 2026-12-17)** ([below](#hardware-deferral)). VM figures stay advisory. |
 | Real Linux perf on a capable machine | 035 and 036 decisions; 039 amendment | **Done for functional verification (owner decision).** The three perf tests passed on the development VM with `PERF_CAPABLE_REQUIRED=1`; conditions in [Owner decisions](#decision). This does not cover physical-hardware performance or hardware counters. |
-| Cross-platform integration and correctness | 038 decision | Fixture suites pass on the three CI runner systems. Real tools on macOS and Windows, and every physical-machine check (IME, screen readers, DPI, multi-monitor, GPU), are outstanding. |
-| Security and resource lifecycle verification | 038 decision | Partly verified. See [Security and resource lifecycle](#security). The open parts are the hostile-panel containment on Windows and macOS (PV-13, deliberately disabled) and the physical Windows console check of the P0 fix. |
+| Cross-platform integration and correctness | 038 decision | Fixture suites pass on the three CI runner systems. Physical-machine checks (IME, screen readers, DPI, multi-monitor, GPU): **Deferred to the end of Phase 5 (owner decision 2026-12-17)** ([below](#hardware-deferral)). |
+| Security and resource lifecycle verification | 038 decision | Verified on CI (see [Security and resource lifecycle](#security)). Hostile-panel containment on Windows and macOS stays disabled (PV-13, approved limitation). The physical Windows console check of the P0 fix: **Deferred to the end of Phase 5 (owner decision 2026-12-17)** ([below](#hardware-deferral)). |
 | Independent requirements-to-evidence reconciliation | 038 decision | **Report accepted 2026-12-16** ([review](./phase-3-independent-review.md)); corrections in [Review corrections](#review-decisions). A focused follow-up review of the reconciled revision is outstanding. |
-| One reconciled revision (core and native frontend) with full extended CI and all eight dev builds | Review CB-2, owner decision | Outstanding. The revision and its runs are recorded in [CI evidence](#ci) when done. |
-| Linux Secret Service against a real service | Review MV-9, owner decision | CI leg added ([Secret Service](#secret-service)); passes locally. Outstanding until it passes in CI. Physical unlock flows stay kit checks. |
+| One reconciled revision (core and native frontend) with full extended CI and all eight dev builds | Review CB-2, owner decision | **Done.** `18d34f33`, run [49898027119](https://github.com/rowan-smith/Sorite/actions/runs/49898027119), all eight dev builds verified ([CI evidence](#ci)); follow-up review accepted the corrections. |
+| Linux Secret Service against a real service | Review MV-9, owner decision | **Done on CI:** passed in run 49898027119 with `SYSTEM_STORE_REQUIRED=1` ([Secret Service](#secret-service)). Physical unlock flows: **Deferred to the end of Phase 5 (owner decision 2026-12-17)** ([below](#hardware-deferral)). |
 | Real-tool workflows on macOS and Windows | Review MV-3, owner decision | Outstanding. Real tools run on Linux only. |
-| `x86_64-apple-darwin` builds executed | Review MV-5, owner decision | Outstanding: built on an arm64 runner, never run. Needs an Intel Mac or Rosetta, recorded as which. |
+| `x86_64-apple-darwin` builds executed | Review MV-5, owner decision | Not executed (built on arm64 runners). Running on Intel hardware: **Deferred to the end of Phase 5 (owner decision 2026-12-17)** ([below](#hardware-deferral)). A Rosetta run on a CI runner, if added earlier, would be recorded as Rosetta, not hardware. |
 | Real Java debugging and stepped Java prediction | Review MV-2, owner decision D2 | **Approved deferral to P4-026.** |
 | macOS IPC fuzz timeout (backlog P2-8) | 036 decision; 039 amendment | **Moved to P4H-014 by the owner**, still unresolved and intermittent. See [P2-8](#p2-8). |
+
+### Owner and hardware checks deferred to the end of Phase 5 {#hardware-deferral}
+
+On 2026-12-17 the owner removed every mandatory owner-run or physical-hardware check from the acceptance path until the end of Phase 5: the owner-run kit, physical-hardware performance and hardware counters, screen readers, input methods, real-window, DPI, multi-monitor and GPU checks, physical keychain, DPAPI and Secret Service unlock flows, the physical Windows console check, and execution on Intel macOS hardware. The checks are **deferred, not waived**: they remain requirements of the final acceptance at the end of Phase 5. Results that come from CI runners or the development VM stay labelled as such and are never reported as hardware results. The same decision makes the native workbench the default frontend, with the WebView build kept as the browser and cloud version; that switch is recorded by the native frontend queue.
 
 ## Package trace {#trace}
 
