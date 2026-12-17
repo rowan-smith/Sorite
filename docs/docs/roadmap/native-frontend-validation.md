@@ -2914,6 +2914,14 @@ What the workflows found:
 - **clangd prefixes completion labels with a space** (its header-insertion marker); the workflow matches the trimmed label.
 - **jdtls 1.64.0 on JDK 21** fails to start: the JVM's "Using incubator modules" warning reaches its standard output before the first LSP header. CI and the local run use JDK 25. Reported to Phase 3.
 
+### MV-3: native workflows on macOS and Windows, and SQL (2026-12-17) {#nf-mv3}
+
+The owner reopened MV-3 (2026-12-17 11:16Z): real-tool workflows for six ecosystems on macOS and Windows, including representative workflows through the native workbench, and (11:16Z) SQL and database tooling.
+
+- **CI leg.** "Native workflows (os, manual)" runs on macos-latest and windows-latest with `real_tools_other_os`. It uses the shared tool action (`.github/actions/real-tools`, the Linux job's versions) and runs `acceptance_tests.rs` (Rust, .NET, Python) and `acceptance_tools_tests.rs` (Java, TypeScript, C++) unchanged. A missing tool fails a test; nothing is skipped. The results go into the Phase 3 platform-by-ecosystem matrix ([Phase 3 acceptance](./phase-3-acceptance.md)).
+- **SQL (`sql_tests.rs`, an ordinary test on all three systems).** A `.sql` file's analyser diagnostic appears in Problems, and its row moves the caret. Keyword completion, and Format Document as one undo step. A saved PostgreSQL `EXPLAIN (FORMAT JSON)` opens as a read-only plan tab. Database connections, schema introspection, query execution and cancellation are **not implemented** (P4-028, P4-029), so they have no native workflow to verify.
+- **Bug found and fixed.** After a completion was accepted with Enter or Tab, the next key typed in the same session went to the caret's old place. The core had moved the caret past the inserted word, but the view kept its own caret: the native editor recorded the core's selections as agreed without taking them. The view now takes the core's caret when a popup key changes it. `sql_tests.rs` fails without the fix (`ord by a;er`).
+
 ### NF-027 closed: native default, checks deferred (2026-12-17) {#nf-027-switch}
 
 Owner decision, quoted (Rowan, 2026-12-17 08:52Z, repeated 08:55Z, thread "Implement native frontend migration"):

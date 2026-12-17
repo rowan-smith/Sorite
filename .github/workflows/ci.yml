@@ -942,6 +942,48 @@ jobs:
           ACCEPTANCE_REAL_REQUIRED: "1"
         run: cargo test --locked -p ide-core --test acceptance_real -- --ignored --nocapture
 
+  native-workflows-other-os:
+    # Manual only, with real_tools_other_os; evidence for MV-3, not a merge
+    # gate. The native workbench driven as a person would (egui_kittest),
+    # with real tools: Rust, .NET and Python (acceptance_tests.rs), Java,
+    # TypeScript and C++ (acceptance_tools_tests.rs). Tools come from the
+    # shared action at the Linux job's versions. Each test fails when a
+    # tool it needs is missing; nothing is skipped.
+    name: Native workflows (${{ matrix.os }}, manual)
+    if: github.event_name == 'workflow_dispatch' && inputs.real_tools_other_os
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/real-tools
+        with:
+          tools: ' ra dotnet python node java cpp debug '
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the native tests
+        run: cargo test --locked -p axiom-desktop --no-run
+      - name: Rust, .NET and Python through the native workbench
+        if: ${{ !cancelled() }}
+        run: "cargo test --locked -p axiom-desktop ui_tests::acceptance:: -- --ignored --test-threads=1"
+      - name: Java through the native workbench
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p axiom-desktop acceptance_tools::java -- --ignored --test-threads=1 --nocapture
+      - name: TypeScript through the native workbench
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p axiom-desktop acceptance_tools::typescript -- --ignored --test-threads=1 --nocapture
+      - name: C++ through the native workbench
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p axiom-desktop acceptance_tools::cpp -- --ignored --test-threads=1 --nocapture
+      - name: SQL through the native workbench (no database)
+        if: ${{ !cancelled() }}
+        run: "cargo test --locked -p axiom-desktop ui_tests::sql:: -- --test-threads=1"
+
   dependencies:
     name: Licences and advisories
     needs: plan

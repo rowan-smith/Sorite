@@ -3512,6 +3512,9 @@ mod acceptance;
 #[path = "acceptance_tools_tests.rs"]
 mod acceptance_tools;
 
+#[path = "sql_tests.rs"]
+mod sql;
+
 #[path = "editor_tests.rs"]
 mod editor;
 
@@ -3589,6 +3592,7 @@ fn views_reach_files_only_through_the_core() {
         "editor_tests.rs",
         "acceptance_tests.rs",
         "acceptance_tools_tests.rs",
+        "sql_tests.rs",
         "shell_tests.rs",
         "startup_tests.rs",
         "explorer_tests.rs",

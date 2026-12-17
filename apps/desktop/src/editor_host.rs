@@ -1401,7 +1401,14 @@ pub fn show(
                     }
                     // The semantic popups own keys first; then the inline
                     // suggestion; then the editor.
+                    let before = doc::selection_state(ide, id);
                     if popup_key(ide, id, key, modifiers, &mut output).is_some() {
+                        // An accepted completion edits in the core and puts
+                        // the caret after the inserted text: the view takes
+                        // that caret now, before the next key of this frame.
+                        if doc::selection_state(ide, id) != before {
+                            doc::pull_selections(ide, id, &mut view);
+                        }
                         state.scroll_to_caret = true;
                         continue;
                     }
