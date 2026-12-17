@@ -106,3 +106,15 @@ The ledger's region-discovery figures are the advisory baseline.
 ## Amendment 2026-12-17: Phase 3 advisory measurements not yet taken (owner decision, review MV-7)
 
 The owner deferred the outstanding advisory measurements of Phase 3 039 to the Phase 4H packages. This package measures: profiler and resource-monitor overhead beyond the Phase 3 030 measurements. Advisory only, no numerical gate; VM and CI figures are labelled as such. This does not waive the physical-hardware verification, which is deferred to the end of Phase 5 (FINAL-000).
+
+## Amendment 2026-12-17: language-server start under contention (owner decision, MV-3)
+
+On a Windows x64 CI runner, csharp-ls missed Sorite's 60 s initialisation limit in 4 of 7 runs while other .NET builds ran beside it. Run alone, it started and the test passed in about 13 s. The owner approved running that test on its own for MV-3. The 60 s limit is unchanged, and the result under contention is recorded as a known limitation, not as verification ([MV-3](../../docs/docs/roadmap/phase-3-acceptance.md#mv-3-limits)). Production behaviour is not changed just to fit CI resource contention. Running the test on its own is not the permanent fix.
+
+This package must:
+
+- **Startup priority.** Prioritise language-server start-up, so the servers for open and visible documents start before background work.
+- **Bounded background concurrency.** Bound background builds, indexing and restores so they cannot starve a starting server. Coordinate with P4H-009.
+- **Adaptive initialisation.** Replace the fixed initialisation limit with a policy that tells a slow start under load from a hung server. For example: progress-aware deadlines, a load-scaled grace period, and a visible "still starting" state with retry. Every limit stays bounded.
+- **Never block editing.** Language-server initialisation must never block the workbench. Editing stays available, and semantic features appear progressively as servers become ready. Add tests for this.
+- **Contention benchmark.** Add a separate resource-contention benchmark: language-server start, first diagnostics and first completion while concurrent builds, indexing and other workloads run, on each OS. Like other benchmarks it is advisory (ADR 0098), and its conditions are recorded.

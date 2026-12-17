@@ -86,3 +86,7 @@ Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-workbench.md#own
 ## Amendment 2026-12-17: Phase 3 advisory measurements not yet taken (owner decision, review MV-7)
 
 The owner deferred the outstanding advisory measurements of Phase 3 039 to the Phase 4H packages. This package measures: file watcher, search and Git costs in a large mixed workspace. Advisory only, no numerical gate; VM and CI figures are labelled as such. This does not waive the physical-hardware verification, which is deferred to the end of Phase 5 (FINAL-000).
+
+## Amendment 2026-12-17: language-server start under contention (MV-3)
+
+Background builds, indexing and restores must stay within a bounded concurrency budget, so a starting language server is not starved. P4H-010 (amendment of the same date) owns the startup priority, the adaptive initialisation and the contention benchmark. This package provides the bounded background scheduling they rely on.
