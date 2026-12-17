@@ -802,6 +802,84 @@ fn keyboard(theme: &str) {
     settings_page(theme, "Keymap", "guides/keyboard/keymap");
 }
 
+/// The HTTP Requests window: a request from an `.http` file sent to a
+/// small loopback service, with its response.
+fn http_client(theme: &str) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut got = Vec::new();
+        let mut buf = [0u8; 1024];
+        while !got.windows(4).any(|w| w == b"\r\n\r\n") {
+            let n = stream.read(&mut buf).unwrap();
+            if n == 0 {
+                break;
+            }
+            got.extend_from_slice(&buf[..n]);
+        }
+        let body =
+            r#"{"items":[{"name":"tea","net":1250},{"name":"biscuits","net":2034}],"total":3940}"#;
+        let _ = write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+    });
+    let ws = example(theme, "rust").file(
+        "api.http",
+        &format!(
+            "### Basket total\nGET http://127.0.0.1:{port}/basket/total\nAccept: application/json\n"
+        ),
+    );
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("api.http"));
+    h.state_mut().show_view("http");
+    wait_until(&mut h, "the file's requests", |app| {
+        app.http
+            .file
+            .as_ref()
+            .is_some_and(|(_, f)| f.requests.len() == 1)
+    });
+    frames(&mut h, 3);
+    h.get_by_label_contains("Preview Basket total").click();
+    frames(&mut h, 3);
+    h.get_by_label("Send").click();
+    wait_until(&mut h, "the response", |app| {
+        app.ide
+            .http_history()
+            .last()
+            .is_some_and(|e| e.state == ide_core::http_client::HttpState::Done)
+    });
+    settle(&mut h);
+    shoot(&mut h, "guides/http-client/response", theme);
+}
+
+/// A saved PostgreSQL execution plan inspected as an artifact.
+fn sql_plan(theme: &str) {
+    use ide_core::artifacts::DocumentView;
+    let ws = example(theme, "sql");
+    let plan =
+        ide_core::workspace::canonicalize(&ws.path("plans/recent-orders.plan.json")).unwrap();
+    let mut h = launch_trusted_sized(&ws, TALL);
+    h.state_mut().inspect_artifact_path(&plan);
+    let id = match h.state().shell.active_tab() {
+        Some(ide_workbench::model::shell::TabKey::Artifact(id)) => id,
+        other => panic!("the plan's tab is active: {other:?}"),
+    };
+    wait_until(&mut h, "the plan", |app| {
+        let page = app.artifact_tabs.pages.get(id);
+        let entry = app.ide.artifact(id);
+        matches!(
+            (page.and_then(|p| p.document.clone()), entry),
+            (Some(key), Some(e)) if matches!(e.document(&key), Some(DocumentView::Ready(_)))
+        )
+    });
+    settle(&mut h);
+    shoot(&mut h, "languages/sql/plan", theme);
+}
+
 /// The reference pages' data: every command and setting of the running
 /// application, as `docs/docs/reference/data/{commands,settings}.json`.
 /// Sorted and pretty-printed so a change shows as a small diff.
@@ -988,6 +1066,8 @@ const DARK: &[&str] = &["dark"];
 
 const SCENES: &[(&str, Scene, &[&str])] = &[
     ("reference/data", reference, DARK),
+    ("languages/sql/plan", sql_plan, DARK),
+    ("guides/http-client/response", http_client, DARK),
     ("guides/version-control/history", vcs_history, DARK),
     ("guides/version-control/blame", vcs_blame, DARK),
     ("guides/version-control/diff", vcs_diff, BOTH),
