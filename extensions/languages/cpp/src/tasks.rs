@@ -339,6 +339,13 @@ impl LanguageProvider for CppTasks {
                 if let Some(mt) = &m.mt {
                     args.push(format!("-DCMAKE_MT={}", cmake_path(mt)));
                 }
+                // Errors with columns: CMake starts a new build folder's
+                // flags from CFLAGS and CXXFLAGS (a user's are kept). Not
+                // through `CL`, which ccache refuses.
+                for var in ["CFLAGS", "CXXFLAGS"] {
+                    let user = std::env::var(var).ok();
+                    env.insert(var.into(), msvc::with_columns(user.as_deref()));
+                }
             } else if let Some(c) = &selected {
                 args.push(format!("-DCMAKE_C_COMPILER={}", cmake_path(c)));
                 args.push(format!("-DCMAKE_CXX_COMPILER={}", cmake_path(&cxx_for(c))));
@@ -347,7 +354,10 @@ impl LanguageProvider for CppTasks {
                 // MSVC's AddressSanitizer: no UBSan, and not with /RTC1,
                 // which CMake's Debug flags have.
                 for lang in ["C", "CXX"] {
-                    args.push(format!("-DCMAKE_{lang}_FLAGS=/fsanitize=address"));
+                    args.push(format!(
+                        "-DCMAKE_{lang}_FLAGS=/fsanitize=address {}",
+                        msvc::COLUMNS
+                    ));
                     args.push(format!("-DCMAKE_{lang}_FLAGS_DEBUG=/Zi /Ob0 /Od"));
                 }
             } else if config == "ASan" {
@@ -594,7 +604,13 @@ impl LanguageProvider for CppTasks {
             };
             let msvc = msvc::is_cl(&compiler);
             let mut args: Vec<String> = if msvc {
-                vec!["/nologo".into(), "/Zi".into(), "/EHsc".into(), "/W4".into()]
+                vec![
+                    "/nologo".into(),
+                    "/Zi".into(),
+                    "/EHsc".into(),
+                    "/W4".into(),
+                    msvc::COLUMNS.into(),
+                ]
             } else {
                 vec!["-g".into(), "-O0".into(), "-Wall".into(), "-Wextra".into()]
             };
@@ -656,7 +672,7 @@ impl LanguageProvider for CppTasks {
         if let Some(m) = &msvc {
             // What the compiler, CMake, Meson and the linker read; a run
             // of a sanitized program finds its runtime next to cl.
-            for (name, value) in m.variables(std::env::var("CL").ok().as_deref()) {
+            for (name, value) in m.variables() {
                 env.entry(name).or_insert(value);
             }
         }
