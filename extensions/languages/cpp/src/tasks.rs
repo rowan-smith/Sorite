@@ -977,14 +977,18 @@ impl OutputParser for CppParser {
                 && let Some(c) = self.frame.captures(line)
             {
                 let printed = Path::new(&c[2]);
-                let path = if printed.is_absolute() {
+                // Rooted counts as printed in full: on Windows a path such
+                // as `/w/src/a.c` has a root but no drive, so it is not
+                // "absolute", yet it is not a bare file name either.
+                let rooted = printed.is_absolute() || printed.has_root();
+                let path = if rooted {
                     printed.to_path_buf()
                 } else {
                     // A bare file name is the compiled file's, in the
                     // folder the program ran in.
                     self.cwd.join(printed)
                 };
-                if path.starts_with(&self.root) && (printed.is_absolute() || path.is_file()) {
+                if path.starts_with(&self.root) && (rooted || path.is_file()) {
                     s.done = true;
                     out.push(ParsedItem::Diagnostic(TaskDiagnostic {
                         path,

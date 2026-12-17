@@ -258,10 +258,11 @@ fn cmake_tasks_need_a_configure_and_ask_for_the_codemodel() {
     let args = plan.invocation.args.join(" ");
     assert!(args.contains("-DCMAKE_BUILD_TYPE=Debug"), "{args}");
     assert!(args.contains("-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"));
-    assert!(args.contains(&format!(
-        "-DCMAKE_CXX_COMPILER={}",
-        Path::new("/usr/bin").join("g++-13").display()
-    )));
+    // CMake paths always use forward slashes (also on Windows).
+    assert!(
+        args.contains("-DCMAKE_CXX_COMPILER=/usr/bin/g++-13"),
+        "{args}"
+    );
     assert!(args.contains("-fsanitize=address,undefined"));
     assert!(model::file_api_query(&root.join("build-asan")).is_file());
 

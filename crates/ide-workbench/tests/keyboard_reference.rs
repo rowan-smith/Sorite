@@ -38,6 +38,7 @@ fn page() -> String {
          A text field keeps its own keys, except for the command palette; the find bar also keeps find and replace. \
          Editing commands act on the editor only. A focused terminal keeps Ctrl+letter. A dialog keeps every key.\n\
          :::\n\n\
+         ![The Keymap page of Settings with Base keymap set to Sorite (default).](/img/docs/guides/keyboard/keymap-dark.png)\n\n\
          ## Moving around the native workbench\n\n\
          These keys belong to the controls themselves, not to commands, so they cannot be rebound.\n\n\
          | Key | What it does |\n|---|---|\n\
