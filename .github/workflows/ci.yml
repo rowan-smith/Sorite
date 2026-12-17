@@ -987,7 +987,7 @@ jobs:
           echo "image lldb-dap without Sorite: exit $code"
           # The newest stable LLVM release (diagnosis only; pinned in the
           # real-tools action if it is used for verification).
-          # The newest stable release that has a Windows x64 archive (the
+          # The newest stable release that has a Windows x64 installer (the
           # latest tag can be published before its Windows build).
           curl -sSf --retry 4 -H "Authorization: Bearer $GH_TOKEN" \
             "https://api.github.com/repos/llvm/llvm-project/releases?per_page=20" > "$RUNNER_TEMP/llvm-releases.json"
@@ -997,15 +997,17 @@ jobs:
               if r['prerelease'] or r['draft']:
                   continue
               for a in r['assets']:
-                  if re.fullmatch(r'clang\+llvm-[0-9.]+-x86_64-pc-windows-msvc\.tar\.xz', a['name']):
+                  if re.fullmatch(r'LLVM-[0-9.]+-win64\.exe', a['name']):
                       print(r['tag_name'], a['browser_download_url']); sys.exit()
           " "$RUNNER_TEMP/llvm-releases.json" | tr -d '\r')
           ver=${tag#llvmorg-}
-          echo "== newest stable LLVM with a Windows x64 archive: $ver ($url)"
+          echo "== newest stable LLVM with a Windows x64 installer: $ver ($url)"
           new="$RUNNER_TEMP/llvm-new"; mkdir -p "$new"
-          curl -sSfL --retry 6 --retry-delay 20 --retry-all-errors -o "$RUNNER_TEMP/llvm-new.tar.xz" "$url"
-          sha256sum "$RUNNER_TEMP/llvm-new.tar.xz"
-          (cd "$RUNNER_TEMP" && tar -xJf llvm-new.tar.xz -C llvm-new --strip-components=1 --wildcards '*/bin/lldb*' '*/bin/liblldb.dll')
+          # The installer, not the clang+llvm archive: only the installer
+          # carries lldb. 7-Zip unpacks it without running it.
+          curl -sSfL --retry 6 --retry-delay 20 --retry-all-errors -o "$RUNNER_TEMP/llvm-new.exe" "$url"
+          sha256sum "$RUNNER_TEMP/llvm-new.exe"
+          7z x -y -bd "-o$new" "$RUNNER_TEMP/llvm-new.exe" 'bin/lldb*' 'bin/liblldb.dll' > /dev/null
           bin="$new/bin"; ls "$bin"
           dll=$("/c/Program Files/LLVM/bin/llvm-objdump.exe" -p "$bin/liblldb.dll" | grep -io 'python3[0-9]*\.dll' | head -1 || true)
           echo "new liblldb.dll needs: ${dll:-no Python DLL}"

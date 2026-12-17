@@ -30,14 +30,8 @@ pub(crate) struct Msvc {
 }
 
 impl Msvc {
-    /// The environment variables a task gets: `INCLUDE`, `LIB` and `CL`.
-    /// `CL` (the options `cl` reads before its command line) gains
-    /// `/diagnostics:column`, so errors carry their column as GCC's and
-    /// Clang's do; `cl`'s own default prints only the line. `user_cl` is
-    /// the launch environment's `CL`, kept; one that already chooses a
-    /// diagnostics format is left as it is, and a project's own
-    /// `/diagnostics:` flag wins over it on the command line.
-    pub(crate) fn variables(&self, user_cl: Option<&str>) -> Vec<(String, String)> {
+    /// The environment variables a task gets: `INCLUDE` and `LIB`.
+    pub(crate) fn variables(&self) -> Vec<(String, String)> {
         let join = |dirs: &[PathBuf]| {
             std::env::join_paths(dirs)
                 .ok()
@@ -50,20 +44,24 @@ impl Msvc {
         if let Some(v) = join(&self.lib) {
             out.push(("LIB".to_owned(), v));
         }
-        out.push(("CL".to_owned(), cl_options(user_cl)));
         out
     }
 }
 
-/// `CL` with `/diagnostics:column` added unless it already names a
-/// diagnostics format (`/diagnostics:` or `-diagnostics:`, any case).
-fn cl_options(user: Option<&str>) -> String {
-    match user.map(str::trim).filter(|u| !u.is_empty()) {
-        None => "/diagnostics:column".to_owned(),
+/// `flags` (a `CFLAGS`/`CXXFLAGS` value) with `/diagnostics:column`, so
+/// `cl`'s errors carry their column as GCC's and Clang's do (its default
+/// prints only the line). Flags that already choose a diagnostics format
+/// (`/diagnostics:` or `-diagnostics:`, any case) are kept as they are.
+pub(crate) fn with_columns(flags: Option<&str>) -> String {
+    match flags.map(str::trim).filter(|u| !u.is_empty()) {
+        None => COLUMNS.to_owned(),
         Some(u) if u.to_ascii_lowercase().contains("diagnostics:") => u.to_owned(),
-        Some(u) => format!("{u} /diagnostics:column"),
+        Some(u) => format!("{u} {COLUMNS}"),
     }
 }
+
+/// The `cl` option for errors with columns.
+pub(crate) const COLUMNS: &str = "/diagnostics:column";
 
 /// `PATH` for running a program built with `m`: `cl`'s folder first (the
 /// AddressSanitizer runtime DLL lives beside `cl`, and a sanitized program
@@ -311,10 +309,10 @@ mod tests {
         assert_eq!(m.mt, Some(bin.join("mt.exe")));
         assert_eq!(m.path, [bin]);
         assert!(m.ninja.as_ref().is_some_and(|n| n.is_file()), "{m:?}");
-        let vars = m.variables(None);
+        let vars = m.variables();
         assert_eq!(vars[0].0, "INCLUDE");
         assert_eq!(vars[1].0, "LIB");
-        assert_eq!(vars[2], ("CL".into(), "/diagnostics:column".into()));
+        assert_eq!(vars.len(), 2);
         // The ASan runtime folder (cl's) comes first on a run's PATH.
         let path = run_path(&m).unwrap();
         let first = std::env::split_paths(&path).next().unwrap();
@@ -322,12 +320,12 @@ mod tests {
     }
 
     #[test]
-    fn cl_options_keep_the_users_and_their_diagnostics_choice() {
-        assert_eq!(cl_options(None), "/diagnostics:column");
-        assert_eq!(cl_options(Some("  ")), "/diagnostics:column");
-        assert_eq!(cl_options(Some("/MP")), "/MP /diagnostics:column");
+    fn flags_gain_columns_unless_they_choose_a_format() {
+        assert_eq!(with_columns(None), "/diagnostics:column");
+        assert_eq!(with_columns(Some("  ")), "/diagnostics:column");
+        assert_eq!(with_columns(Some("/MP")), "/MP /diagnostics:column");
         assert_eq!(
-            cl_options(Some("/MP -Diagnostics:Caret")),
+            with_columns(Some("/MP -Diagnostics:Caret")),
             "/MP -Diagnostics:Caret"
         );
     }
