@@ -27,6 +27,19 @@ The owner accepted this report and its findings on 2026-12-16 (16:56Z). Phase 3 
 | Outstanding verification | The owner-run kit and every hardware, accessibility, input-method, real-window and cross-platform check stay mandatory. Added: Linux Secret Service with a real service in an isolated session (MV-9); real-tool workflows on macOS and Windows (MV-3); Intel macOS execution on compatible hardware or Rosetta, with the distinction recorded (MV-5). Approved deferrals and performance investigations are kept. |
 | Close-out | This reviewer does a focused follow-up review of the reconciled revision and the corrective work. 039, NF-027, NF-028 and NF-029 stay open until their requirements are met. No Phase 4, frontend switch, merge into `main`, tag or publication without separate approval. |
 
+## Owner decision on the follow-up (2026-12-17) {#follow-up-decision}
+
+The owner accepted the follow-up review and the corrective work. **`18d34f33` is the authoritative reconciled engineering acceptance baseline**, supported by extended run 49898027119 and its eight development builds.
+
+| Item | Decision |
+|---|---|
+| FU-1 | Resolved by `593f02e0` (native trace points at `18d34f33` and run 49898027119), integrated into `yyz7ay` in `beb9a5bf` |
+| FU-2 | No history rewrite; existing hashes and evidence are kept. Every future commit and merge uses the Rono identity |
+| MV-3, MV-4, MV-5 | Required. The owner's later message the same day defers every mandatory owner-run and hardware check to **the end of Phase 5** (not waived), and makes the native workbench the default with the WebView build as the browser and cloud version. Consolidated list: [remaining manual verification](../testing/remaining-verification.md) |
+| MV-6 | Independent binary reproducibility deferred to P4H-012 |
+| MV-7 | Outstanding advisory performance measurements deferred to the existing Phase 4H packages; hardware verification is not waived |
+| Unchanged | Java debugging exception (P4-026) and all earlier approved deferrals. No further feature work on the baseline. No Phase 4 start, merge into `main` or public release without separate approval |
+
 ## Follow-up review of the reconciled revision (2026-12-16) {#follow-up}
 
 **Result: the corrective work is accepted. `18d34f33` is a valid single acceptance revision for the engineering evidence.** Final acceptance of Phase 3 and the native frontend still waits on the mandatory physical and cross-platform verification below, as the owner decided. 039, NF-027, NF-028 and NF-029 stay open.
