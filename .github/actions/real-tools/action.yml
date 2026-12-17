@@ -157,6 +157,27 @@ runs:
         for c in cc "$(xcrun --find clang)" "$(brew --prefix llvm)/bin/clang"; do
           echo "== $c"; "$c" -o "$RUNNER_TEMP/hello" "$RUNNER_TEMP/hello.c" && "$RUNNER_TEMP/hello" || echo "FAILED: $c"
         done
+    - name: LLVM 22.1.8 from the official installer (Windows, checksum pinned)
+      if: ${{ runner.os == 'Windows' && (contains(inputs.tools, ' cpp ') || contains(inputs.tools, ' debug ')) }}
+      shell: bash
+      run: |
+        set -e
+        # The image's LLVM is 20.1.8. Its lldb-dap exits on the first
+        # `scopes` request for a Rust (MSVC, PDB) frame, reproduced without
+        # Sorite by tools/ci/dap_scopes_repro.py; 22.1.8's answers it. Its
+        # Clang 20 is also older than the image's MSVC STL accepts (STL1000
+        # wants Clang 22), which the C/C++ prediction ground truth needs.
+        # Only the installer carries lldb; 7-Zip unpacks the files without
+        # running it.
+        llvm="$RUNNER_TEMP/llvm-22"
+        curl -sSfL --retry 6 --retry-delay 20 --retry-all-errors -o "$RUNNER_TEMP/llvm-22.exe" \
+          https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.8/LLVM-22.1.8-win64.exe
+        echo "16e5709785fef73c854646241c4a92c5cd574318d1b33c63330dd7721903e55c  $RUNNER_TEMP/llvm-22.exe" | sha256-check
+        7z x -y -bd "-o$llvm" "$RUNNER_TEMP/llvm-22.exe" 'bin/lldb*' 'bin/liblldb.dll' \
+          'bin/clang.exe' 'bin/clang++.exe' 'lib/clang' > /dev/null
+        rm "$RUNNER_TEMP/llvm-22.exe"
+        "$llvm/bin/clang.exe" --version | head -1
+        echo "LLVM_22=$(cygpath -w "$llvm")" >> "$GITHUB_ENV"
     - name: C and C++ tools (Windows)
       if: ${{ contains(inputs.tools, ' cpp ') && runner.os == 'Windows' }}
       shell: bash
@@ -178,6 +199,10 @@ runs:
         code=0; "/c/Program Files/LLVM/bin/lldb-dap.exe" --help > /dev/null 2>&1 || code=$?
         echo "lldb-dap --help exit code: $code"
         "/c/Program Files/LLVM/bin/lldb.exe" --version || echo "lldb exit code: $?"
+        # The C/C++ prediction ground truth needs UBSan: Clang 22 (MSVC has
+        # no UBSan; MinGW GCC, first on PATH as c++, ships no runtime).
+        echo "PREDICT_CC=$LLVM_22\\bin\\clang.exe" >> "$GITHUB_ENV"
+        echo "PREDICT_CXX=$LLVM_22\\bin\\clang++.exe" >> "$GITHUB_ENV"
 
     # Debug adapters
     - name: Debug adapters available on this platform
@@ -203,15 +228,12 @@ runs:
           # lldb-dap from LLVM 22.1.8, pinned: the image's LLVM 20.1.8
           # lldb-dap exits on the first `scopes` request for a Rust (MSVC,
           # PDB) frame; 22.1.8 answers it (MV-3, reproduced without Sorite
-          # by tools/ci/dap_scopes_repro.py). Only the installer carries
-          # lldb; 7-Zip unpacks the lldb files without running it. Its
-          # folder goes first on PATH, ahead of the image's LLVM.
+          # by tools/ci/dap_scopes_repro.py). Unpacked by the step above;
+          # its folder goes first on PATH, ahead of the image's LLVM.
+          # Only lldb's files go on PATH (not LLVM 22's Clang).
           lldb_dir="$RUNNER_TEMP/lldb-22"
-          curl -sSfL --retry 6 --retry-delay 20 --retry-all-errors -o "$RUNNER_TEMP/llvm-22.exe" \
-            https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.8/LLVM-22.1.8-win64.exe
-          echo "16e5709785fef73c854646241c4a92c5cd574318d1b33c63330dd7721903e55c  $RUNNER_TEMP/llvm-22.exe" | sha256-check
-          7z x -y -bd "-o$lldb_dir" "$RUNNER_TEMP/llvm-22.exe" 'bin/lldb*' 'bin/liblldb.dll' > /dev/null
-          rm "$RUNNER_TEMP/llvm-22.exe"
+          mkdir -p "$lldb_dir/bin"
+          cp "$(cygpath -u "$LLVM_22")"/bin/lldb* "$(cygpath -u "$LLVM_22")/bin/liblldb.dll" "$lldb_dir/bin/"
           # Its liblldb links python311.dll. The runner has no Python 3.11,
           # so the pinned official embeddable package goes beside liblldb:
           # its python311._pth finds the zipped standard library next to

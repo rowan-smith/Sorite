@@ -256,9 +256,13 @@ fn c_comparisons_are_ints() {
         .arg(&file)
         .arg("-o")
         .arg(&exe)
-        .status()
+        .output()
         .expect("cc on PATH");
-    assert!(compiled.success());
+    assert!(
+        compiled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
     let out = Command::new(&exe).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), value);
 }

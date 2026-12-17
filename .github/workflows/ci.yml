@@ -934,11 +934,7 @@ jobs:
         shell: bash
         run: |
           cargo test --locked -p ide-core --test cpp_real -- --ignored --test-threads=1
-          # The prediction ground truth needs UBSan: on Windows, LLVM's
-          # Clang (MinGW GCC ships no UBSan runtime; MSVC has none).
-          if [ "$RUNNER_OS" = Windows ]; then
-            export PREDICT_CC=clang PREDICT_CXX=clang++
-          fi
+          # Windows: PREDICT_CC/PREDICT_CXX name Clang 22 (real-tools action).
           cargo test --locked -p ide-lang-cpp --test predict_real -- --ignored
       - name: Native artifacts of a real build
         if: ${{ !cancelled() && matrix.slice == 'cpp' }}
