@@ -94,7 +94,8 @@ runs:
           https://download.eclipse.org/jdtls/milestones/1.64.0/jdt-language-server-1.64.0-202612071418.tar.gz
         echo "3621cbc4649c676873676bfde8bcf07bf3ed08da19e04bd98ab8aff5debdf6fd  $RUNNER_TEMP/jdtls.tar.gz" | sha256-check
         mkdir -p "$RUNNER_TEMP/jdtls" "$RUNNER_TEMP/java-debug" "$RUNNER_TEMP/vineflower/bin"
-        tar -xzf "$RUNNER_TEMP/jdtls.tar.gz" -C "$RUNNER_TEMP/jdtls"
+        # Relative names: GNU tar on Windows reads `D:` as a remote host.
+        (cd "$RUNNER_TEMP" && tar -xzf jdtls.tar.gz -C jdtls)
         echo "JDTLS_HOME=$RUNNER_TEMP/jdtls" >> "$GITHUB_ENV"
         jar="$RUNNER_TEMP/java-debug/com.microsoft.java.debug.plugin-0.53.1.jar"
         curl -sSfL --retry 6 --retry-delay 20 --retry-all-errors -o "$jar" \
@@ -123,7 +124,7 @@ runs:
           https://github.com/microsoft/vscode-js-debug/releases/download/v1.105.0/js-debug-dap-v1.105.0.tar.gz
         echo "5c3ccc47ee77d82ba796787de452e670478d331719d9332abd49bbde8e5d479c  $archive" | sha256-check
         mkdir -p "$RUNNER_TEMP/js-debug"
-        tar -xzf "$archive" -C "$RUNNER_TEMP/js-debug"
+        (cd "$RUNNER_TEMP" && tar -xzf js-debug-dap.tar.gz -C js-debug)
         test -f "$RUNNER_TEMP/js-debug/js-debug/src/dapDebugServer.js"
         echo "JS_DEBUG_HOME=$RUNNER_TEMP/js-debug" >> "$GITHUB_ENV"
 
@@ -140,7 +141,14 @@ runs:
         echo "$RUNNER_TEMP/cpp-tools" >> "$GITHUB_PATH"
         # CMake's find_package searches Homebrew's prefix through this.
         echo "CMAKE_PREFIX_PATH=$(brew --prefix)" >> "$GITHUB_ENV"
+        echo "LLVM_OBJDUMP=$(brew --prefix llvm)/bin/llvm-objdump" >> "$GITHUB_ENV"
         cmake --version; ninja --version; meson --version; "$RUNNER_TEMP/cpp-tools/clangd" --version
+        # Which compiler a bare `cc` is, and whether it finds the SDK.
+        xcode-select -p; xcrun --show-sdk-path; command -v cc clang
+        printf '#include <stdio.h>\nint main(void){puts("ok");return 0;}\n' > "$RUNNER_TEMP/hello.c"
+        for c in cc "$(xcrun --find clang)" "$(brew --prefix llvm)/bin/clang"; do
+          echo "== $c"; "$c" -o "$RUNNER_TEMP/hello" "$RUNNER_TEMP/hello.c" && "$RUNNER_TEMP/hello" || echo "FAILED: $c"
+        done
     - name: C and C++ tools (Windows)
       if: ${{ contains(inputs.tools, ' cpp ') && runner.os == 'Windows' }}
       shell: bash
@@ -151,6 +159,9 @@ runs:
         # CMAKE_TOOLCHAIN_FILE (an environment variable since CMake 3.21).
         echo "C:\\Program Files\\LLVM\\bin" >> "$GITHUB_PATH"
         command -v ninja || choco install --no-progress -y ninja
+        # Meson (Python) and GNU Make for the Meson and Make projects.
+        python -m pip install --quiet meson==1.12.1
+        command -v make || choco install --no-progress -y make
         "$VCPKG_INSTALLATION_ROOT/vcpkg" install gtest catch2 --triplet x64-windows
         echo "CMAKE_TOOLCHAIN_FILE=$VCPKG_INSTALLATION_ROOT\\scripts\\buildsystems\\vcpkg.cmake" >> "$GITHUB_ENV"
         "/c/Program Files/LLVM/bin/clangd.exe" --version
