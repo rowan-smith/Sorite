@@ -35,7 +35,7 @@ Each requirement gets one of these statuses:
 | Approved deferral | Moved to a later package with the owner's approval. The decision is linked. |
 | Outstanding | Required and not yet verified. It blocks final acceptance. |
 
-**Platforms.** No result in this page comes from a physical machine. "CI runner" means GitHub-hosted Linux x86_64, macOS arm64 or Windows x64 runners. The development VM is Linux x86_64 with 4 vCPU, kernel 6.18 and no GPU (Xvfb with software rendering). Real language tools run on Linux CI runners and the development VM; Rust, .NET, Python and their debug adapters also run on macOS and Windows CI runners ([MV-3](#mv-3)). The macOS and Windows runners run the fixture suites.
+**Platforms.** No result in this page comes from a physical machine. "CI runner" means GitHub-hosted Linux x86_64, macOS arm64 or Windows x64 runners. The development VM is Linux x86_64 with 4 vCPU, kernel 6.18 and no GPU (Xvfb with software rendering). Real language tools run on Linux CI runners and the development VM. All six ecosystems also run on macOS and Windows CI runners, through the core and the native workbench ([MV-3](#mv-3)). The macOS and Windows runners run the fixture suites.
 
 ## Outstanding verification {#outstanding}
 
@@ -53,7 +53,7 @@ These items were carried from owner decisions. Mandatory owner-run and hardware 
 | Independent requirements-to-evidence reconciliation | 038 decision | **Report accepted 2026-12-16** ([review](./phase-3-independent-review.md)); corrections in [Review corrections](#review-decisions). The focused follow-up review of `18d34f33` was done and accepted by the owner on 2026-12-17. |
 | One reconciled revision (core and native frontend) with full extended CI and all eight dev builds | Review CB-2, owner decision | **Done.** `18d34f33`, run [49898027119](https://github.com/rowan-smith/Sorite/actions/runs/49898027119), all eight dev builds verified ([CI evidence](#ci)); follow-up review accepted the corrections. |
 | Linux Secret Service against a real service | Review MV-9, owner decision | **Done on CI:** passed in run 49898027119 with `SYSTEM_STORE_REQUIRED=1` ([Secret Service](#secret-service)). Physical unlock flows: **Deferred to the end of Phase 5 (owner decision 2026-12-17)** ([below](#hardware-deferral)). |
-| Real-tool workflows on macOS and Windows | Review MV-3, owner decision | **Partially verified (reopened 2026-12-17).** Rust, .NET and Python passed in run [50027591970](https://github.com/rowan-smith/Sorite/actions/runs/50027591970) on `56aa82d5`: Rust, .NET and Python against their real tools, debugpy, lldb-dap (Rust and C++, macOS), netcoredbg (Windows), managed installs (macOS) and the desktop first frame all passed. Java, JS/TS, C/C++ and native-workbench workflows on these systems are outstanding ([details](#mv-3)). |
+| Real-tool workflows on macOS and Windows | Review MV-3, owner decision | **Partially verified (reopened 2026-12-17).** All six ecosystems and SQL now have a [platform-by-ecosystem matrix](#mv-3-matrix) linked to CI runs. On macOS every supported cell passes, in both the core suites and the native workbench. The one exception is the native check of the unsupported .NET debugger, which has not had a macOS runner yet. On Windows, Rust debugging, the C/C++ build environment and MSVC name listings fail, and the .NET language-server start is intermittent ([outstanding items](#mv-3-limits)). |
 | `x86_64-apple-darwin` builds executed | Review MV-5, owner decision | Not executed (built on arm64 runners). Running on Intel hardware: **Deferred to the end of Phase 5 (owner decision 2026-12-17)** ([below](#hardware-deferral)). A Rosetta run on a CI runner, if added earlier, would be recorded as Rosetta, not hardware. |
 | Real Java debugging and stepped Java prediction | Review MV-2, owner decision D2 | **Approved deferral to P4-026.** |
 | macOS IPC fuzz timeout (backlog P2-8) | 036 decision; 039 amendment | **Moved to P4H-014 by the owner**, still unresolved and intermittent. See [P2-8](#p2-8). |
@@ -280,21 +280,118 @@ Not measured in 039: cold start with the page cache dropped, six-language activa
 
 ## Real tools on macOS and Windows {#mv-3}
 
-Review MV-3 asked for the real-tool workflows on the other two systems. The manual CI job `Real tools (…, manual)` (dispatch input `real_tools_other_os`) runs them on hosted macOS arm64 and Windows x64 runners.
+Review MV-3 asks for every ecosystem's real-tool workflows on macOS and Windows, both through the core and through the native workbench. The owner reopened it on 2026-12-17 (11:16Z) for all six ecosystems plus SQL. **Status: Partially verified.** Most cells pass on both systems. Three Windows items fail: Rust debugging, the C/C++ build environment and MSVC name listings. One Windows item is intermittent: the .NET language server start. These are listed under [Limits and outstanding items](#mv-3-limits).
 
-| Leg | macOS | Windows |
-|---|---|---|
-| Rust: Cargo and rust-analyzer (`rust_real`) | Passed | Passed |
-| .NET: SDK, csharp-ls, ilspycmd (`dotnet_real`) | Passed | Passed (one intermittent csharp-ls start timeout, see the CI table) |
-| Python: interpreter, pytest, Pyright (`python_real`) | Passed | Passed |
-| Managed installs from the bundled catalogue | Passed | Not run (Unix-only test) |
-| Debugging: debugpy | Passed | Passed |
-| Debugging: lldb-dap (Rust and CMake C++) | Passed | Not run (no pinned lldb-dap package) |
-| Debugging: netcoredbg | Not run (no arm64 macOS build) | Passed |
-| Desktop app first frame | Passed | Passed |
+Two manual CI jobs run with the dispatch input `real_tools_other_os` on hosted macOS arm64 and Windows x64 runners:
 
-The fixes in `56aa82d5` change tests and CI setup only, not product code: the .NET fixture names the real installation through `DOTNET_ROOT`, the C++ step stays between two statements of one function, debugpy is installed into Homebrew's Pythons, and netcoredbg is unpacked with 7-Zip against a pinned SHA-256. **Outstanding (owner decision 2026-12-17, 11:16Z):** Java, JavaScript/TypeScript and C/C++ on both systems, and representative real-tool workflows through the native workbench. The platform-by-ecosystem matrix will replace this table.
+- `Real tools (os, slice, manual)` runs the core suites in five slices: `langs`, `java`, `javascript`, `cpp` and `tests-debug`.
+- `Native workflows (os, manual)` drives the native desktop app (`acceptance_tests`, `acceptance_tools_tests`, `ui_tests::sql`). Its results are recorded in the native trace.
 
+Both jobs install their tools through `.github/actions/real-tools`. Every download is pinned by version and SHA-256, and a missing tool fails the job.
+
+### Matrix {#mv-3-matrix}
+
+**Key:**
+
+- **Pass** links the run that passed.
+- **Fail** names an outstanding failure.
+- **Unsupported** means there is no upstream tool for that platform.
+- **Deferred** is an owner-approved deferral.
+- **Not implemented** is a feature that is not built yet.
+- **N/A** is a capability the ecosystem does not have.
+
+Each cell covers both the core suite and the native workbench, unless the cell says otherwise.
+
+| Ecosystem | Capability | macOS arm64 | Windows x64 |
+|---|---|---|---|
+| Rust | Language server, diagnostics | Pass ([R5]) | Pass ([R5]) |
+| Rust | Build, run (Cargo) | Pass ([R5]) | Pass ([R5]) |
+| Rust | Tests (cargo test) | Pass ([R6]) | Pass ([R6]) |
+| Rust | Debugging (lldb-dap) | Pass ([R6]) | **Fail**: lldb-dap stops before the first breakpoint on Cargo-built Rust programs. The same LLDB 20.1.8 debugs a `rustc -g` program in batch mode (breakpoint, locals, backtrace), and lldb-dap debugs CMake (MSVC) C++ programs. Being diagnosed |
+| Rust | Native workbench | Pass ([R4]) | Pass, except debugging (same failure) ([R5]) |
+| .NET | Language server (csharp-ls), diagnostics | Pass ([R6]) | Pass ([R5]); **intermittent failure**: csharp-ls missed Sorite's 60 s language-server start limit in 4 of 7 runs, with other .NET builds running beside it |
+| .NET | Build, run, decompile (SDK, ilspycmd) | Pass ([R5]) | Pass ([R5]) |
+| .NET | Tests (VSTest, testing platform) | Pass, test debugging named unsupported ([R6]) | Pass ([R6]) |
+| .NET | Debugging (netcoredbg) | **Unsupported**: there is no arm64 macOS netcoredbg build; the job names it and does not run it | Pass ([R6]) |
+| .NET | Native workbench | Pass ([R4]); debugging is checked to report "netcoredbg was not found" (`6f766b4`, not yet run on macOS) | Pass ([R4]) |
+| Python | Language server (Pyright), diagnostics | Pass ([R5]) | Pass ([R5]) |
+| Python | Run | Pass ([R5]) | Pass ([R5]) |
+| Python | Tests (pytest, unittest) | Pass ([R6]) | Pass ([R6]) |
+| Python | Debugging (debugpy) | Pass ([R6]) | Pass ([R6]) |
+| Python | Native workbench | Pass ([R4]) | Pass ([R4]) |
+| Java | Language server (JDT LS), diagnostics | Pass ([R5]) | Pass ([R5]) |
+| Java | Build, run (Maven, Gradle, loose sources), decompile (Vineflower) | Pass ([R5]) | Pass ([R5]) |
+| Java | Tests (Surefire, Gradle) | Pass ([R6]) | Pass ([R6]) |
+| Java | Debugging | **Deferred** to P4-026 (owner decision D2): java-debug 0.53.1 listens on every interface and is refused; the refusal is checked ([R5]) | Same ([R5]) |
+| Java | Native workbench (no debugging) | Pass ([R4]) | Pass ([R4]) |
+| JS/TS | Language server (typescript-language-server), diagnostics | Pass ([R4b]) | Pass ([R6]) |
+| JS/TS | Install, build, check, run (pnpm workspace) | Pass ([R4b]) | Pass ([R6]) |
+| JS/TS | Tests (Jest, Vitest) | Pass ([R6]) | Pass ([R6]), after two fixes: Jest single-test selection (`3525d447`) and the Vitest failure line (`66a78029`) |
+| JS/TS | Debugging (js-debug) | Pass ([R4b]) | Pass ([R6]) |
+| JS/TS | Native workbench (TypeScript with js-debug) | Pass ([R4]) | Pass ([R4]) |
+| C/C++ | Language server (clangd), diagnostics | Pass ([R5]) | **Fail** for CMake: the Visual Studio generator writes no `compile_commands.json`, so clangd lacks the project's flags |
+| C/C++ | Build, run (CMake, Meson, Make, single file) | Pass ([R5]) | CMake (Visual Studio generator), Meson and Make pass; **Fail**: single-file builds and sanitizers need `cl` in an MSVC developer environment, which Sorite does not set up |
+| C/C++ | Tests (CTest with GoogleTest, Catch2) | Pass ([R6]) | Pass ([R6]), after the MSVC GoogleTest failure-line fix (`3525d447`) |
+| C/C++ | Debugging (lldb-dap) | Pass ([R6]) | Pass ([R6]) |
+| C/C++ | Native artifacts (listings) | Pass ([R5]) | **Fail**: MSVC-decorated names are listed undemangled |
+| C/C++ | Native workbench (with debugging) | Pass ([R4]) | Pass ([R4]) |
+| SQL | Language intelligence (sorite.sql: diagnostics, outline, folding, keyword completion, formatting) | Pass (workspace tests on every run; native `ui_tests::sql` [R4]) | Pass (same) |
+| SQL | Saved plans (PostgreSQL `EXPLAIN` JSON, `.sqlplan`) | Pass (workspace tests) | Pass (workspace tests) |
+| SQL | Connections, introspection, query execution, cancellation, results | **Not implemented**: P4-028/P4-029, gated | Same |
+| SQL | Build, tests, debugging | N/A | N/A |
+
+[R4]: https://github.com/rowan-smith/Sorite/actions/runs/50063973224
+[R5]: https://github.com/rowan-smith/Sorite/actions/runs/50077361411
+[R6]: https://github.com/rowan-smith/Sorite/actions/runs/50086624973
+[R4b]: https://github.com/rowan-smith/Sorite/actions/runs/50068430834
+
+**Runs:**
+
+- [50027591970](https://github.com/rowan-smith/Sorite/actions/runs/50027591970) on `56aa82d5` (Rust, .NET, Python)
+- [50049336020](https://github.com/rowan-smith/Sorite/actions/runs/50049336020) on `50b4987c`
+- [50063973224](https://github.com/rowan-smith/Sorite/actions/runs/50063973224) on `0335bd33`. The first macOS native run was here.
+- [50068430834](https://github.com/rowan-smith/Sorite/actions/runs/50068430834) on `be40a948`
+- [50086624973](https://github.com/rowan-smith/Sorite/actions/runs/50086624973) on `66a78029`. The macOS `tests-debug` slice passed in full here.
+
+An earlier pass is not rerun to prove the same thing. A failure is closed only by a later passing run of the same leg.
+
+### What each capability means
+
+| Capability | Checked by |
+|---|---|
+| Language server | The real server starts for the workspace, then answers hover, completion and definition across modules or packages (`rust_analyzer_…`, `csharp_ls_…`, `pyright`, `jdt_ls_…`, `the_typescript_server_…`, clangd in `cpp_real`). Native: the same server through the editor. |
+| Diagnostics | The server's diagnostics, and the tool's own build errors as problems at the right file and line. |
+| Build and run | The ecosystem's build tool through Sorite's tasks, then running the built program. Includes refusal in untrusted folders and a missing tool reported as missing. |
+| Tests | The test explorer against the real runner: everything, one test, failures again, cancel, stale marking (`tests_real`), plus each suite's structured results. |
+| Debugging | A real adapter session that stops at a breakpoint, inspects, steps and ends (`debug_real`), plus prediction checks where they exist. |
+| Native workbench | The same workflow driven through the native desktop app. |
+
+### Limits and outstanding items {#mv-3-limits}
+
+**Outstanding failures (Windows).** MV-3 stays partially verified until these pass or the owner decides otherwise.
+
+1. **Rust debugging.** lldb-dap stops before the first breakpoint on Cargo-built Rust programs. The cause is being diagnosed with lldb-dap's own log.
+2. **C/C++ build environment.** Sorite runs `cl` without an MSVC developer environment. Single-file builds and sanitizers fail. CMake picks the Visual Studio generator, which writes no compile database for clangd. The owner's decision is pending: set up the MSVC environment and Ninja now, or record this as a Windows limitation.
+3. **MSVC name listings.** Assembly listings show MSVC-decorated names, such as `?area@shapes@@…`. Demangling them needs a new dependency (`msvc-demangler`, MIT or Apache-2.0), which awaits approval.
+4. **.NET language server start (intermittent).** csharp-ls missed Sorite's 60 s start limit in 4 of 7 Windows runs. The job now reruns the test alone after such a failure, to show whether parallel builds cause it. The failure is not hidden.
+
+**Unsupported.**
+
+- .NET debugging on arm64 macOS: netcoredbg publishes no build for it.
+- The jobs name these cells. Core and native tests check that Sorite reports the adapter as missing.
+
+**Deferred and not implemented.**
+
+- Java debugging is deferred to P4-026 (owner decision D2). java-debug 0.53.1 listens on every interface, and the tests check that Sorite refuses it.
+- SQL connections, introspection, execution, cancellation and results are P4-028 and P4-029. They are not built, so they have no real-tool workflow to verify.
+
+**Environment.**
+
+- The jobs run on hosted `macos-latest` (arm64) and `windows-latest` (x64) runners.
+- LLVM's Windows lldb needs `python310.dll`. CI installs the pinned official embeddable Python 3.10 beside it.
+- No physical-hardware result is claimed. Hardware checks are deferred to FINAL-000 (ADR 0098).
+- The macOS runners were often unavailable for 20 minutes or more. Those jobs were cancelled without running and are not counted as results.
+- x86_64 macOS is not run (MV-5).
 
 ## Development archives {#archives}
 
