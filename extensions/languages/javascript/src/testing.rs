@@ -622,10 +622,13 @@ pub(crate) fn parse_report(text: &str, root: &Path) -> Result<Vec<TestResult>, S
     Ok(out)
 }
 
-/// `at … (/abs/file.test.ts:12:5)` naming `file`.
+/// `at … (/abs/file.test.ts:12:5)` naming `file`. On Windows the report
+/// may name `C:/…` while the stack names `C:\…`, so separators are
+/// compared as one.
 fn frame_in(line: &str, file: &Path) -> Option<(PathBuf, u32)> {
-    let text = file.to_string_lossy();
-    let at = line.find(text.as_ref())?;
+    let text = file.to_string_lossy().replace('\\', "/");
+    let line = line.replace('\\', "/");
+    let at = line.find(text.as_str())?;
     let rest = line[at + text.len()..].strip_prefix(':')?;
     let number: u32 = rest.split(':').next()?.parse().ok()?;
     Some((file.to_path_buf(), number))
@@ -755,6 +758,22 @@ foo.test("not a test", () => {});
         assert_eq!(
             results[1].location,
             Some((PathBuf::from("/w/src/cart.test.ts"), 12))
+        );
+    }
+
+    #[test]
+    fn windows_frames_match_a_forward_slash_report_path() {
+        let file = Path::new("C:/w/calc/calc.test.js");
+        assert_eq!(
+            frame_in("    at C:\\w\\calc\\calc.test.js:9:19", file),
+            Some((file.to_path_buf(), 9))
+        );
+        assert_eq!(
+            frame_in(
+                "    at /w/calc/calc.test.js:9:19",
+                Path::new("/w/calc/calc.test.js")
+            ),
+            Some((PathBuf::from("/w/calc/calc.test.js"), 9))
         );
     }
 

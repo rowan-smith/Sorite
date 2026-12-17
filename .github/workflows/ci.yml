@@ -935,6 +935,19 @@ jobs:
           skip=""
           if [ "$RUNNER_OS" = macOS ]; then skip="--skip netcoredbg"; echo "::notice::netcoredbg: unsupported on arm64 macOS, not run"; fi
           cargo test --locked -p ide-core --test debug_real -- --ignored --test-threads=1 $skip
+      - name: Diagnose lldb on a Rust (MSVC) program (Windows, after a failure)
+        # Evidence for MV-3: what LLDB itself says about a Rust PDB program.
+        if: ${{ failure() && runner.os == 'Windows' && matrix.slice == 'tests-debug' }}
+        shell: bash
+        run: |
+          d="$RUNNER_TEMP/lldb-rust"; mkdir -p "$d"
+          printf 'fn main() {\n    let a = 41;\n    let b = a + 1;\n    println!("{b}");\n}\n' > "$d/main.rs"
+          (cd "$d" && rustc -g main.rs -o main.exe)
+          ls "$d"
+          lldb="/c/Program Files/LLVM/bin/lldb.exe"
+          "$lldb" --version || true
+          code=0; timeout 120 "$lldb" -b -o "breakpoint set -f main.rs -l 3" -o run -o "frame variable" -o "thread backtrace" -o kill "$d/main.exe" 2>&1 | tail -40 || code=$?
+          echo "lldb batch exit code: $code"
       - name: Test explorer against each ecosystem's test tools
         if: ${{ !cancelled() && matrix.slice == 'tests-debug' }}
         env:
