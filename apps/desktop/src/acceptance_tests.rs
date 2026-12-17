@@ -784,6 +784,9 @@ fn language_acceptance(lang: &'static Lang) {
     // ---- AI edit: proposal, review, accept, undo as one change ----------
     open(&mut h, &library);
     let library_text = active_text(h.state());
+    // The file as it is on disk: a Windows checkout has CRLF endings, which
+    // the buffer keeps aside, so the disk is compared with itself.
+    let library_on_disk = fs::read_to_string(&library).unwrap();
     // Go to Line (Ctrl+G) moves the caret; the selection is made with keys.
     go_to_line(&mut h, lang.vat_line);
     keyboard_to_line(&mut h, lang.vat_line);
@@ -800,7 +803,7 @@ fn language_acceptance(lang: &'static Lang) {
     assert!(edited.contains(lang.vat_new.trim()), "{edited}");
     assert_eq!(
         fs::read_to_string(&library).unwrap(),
-        library_text,
+        library_on_disk,
         "applied to the buffer only"
     );
     command(&mut h, ids::UNDO_TRANSACTION);
