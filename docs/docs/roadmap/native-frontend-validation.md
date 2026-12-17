@@ -2928,15 +2928,15 @@ The owner reopened MV-3 (2026-12-17 11:16Z): real-tool workflows for six ecosyst
 | Workflow (native workbench) | Windows | macOS (arm64) |
 |---|---|---|
 | Rust: LS, diagnostics, completion, build, tests | Pass up to debugging | Pass |
-| Rust: debugging (lldb-dap) | **Fail**: the adapter stops at start (the image's lldb-dap needs `python310.dll`; Phase 3 is fixing the tool set-up) | Pass |
+| Rust: debugging (lldb-dap) | **Fail**: in [50068430834](https://github.com/rowan-smith/Sorite/actions/runs/50068430834), with lldb-dap starting (`--help` exits 0 once Python 3.10 is beside liblldb), the adapter still stops before the first breakpoint of the MSVC-built program, with nothing on stderr. Under investigation | Pass |
 | .NET (C#): LS, diagnostics, completion, build, tests | Pass | Pass up to debugging |
 | .NET (C#): debugging (netcoredbg) | Pass | **Unsupported**: netcoredbg publishes no arm64 macOS build. The job names it (`TESTS_REAL_UNSUPPORTED=netcoredbg`, as the core's `tests_real` does), and the test checks the refusal instead: F5 shows "netcoredbg was not found" and starts no session. In 50063973224, before that change, the test failed waiting for the breakpoint |
 | Python full workflow | Pass | Pass |
 | Mixed workspace | Pass | Pass |
 | Java (no debugging: P4-026, D2) | Pass | Pass |
 | TypeScript, with js-debug | Pass | Pass |
-| C++: build, tests, LS | Pass up to debugging | Pass |
-| C++: debugging (lldb-dap) | **Fail**: as Rust | Pass |
+| C++: build, tests, LS | Pass ([50068430834](https://github.com/rowan-smith/Sorite/actions/runs/50068430834)) | Pass |
+| C++: debugging (lldb-dap) | Pass ([50068430834](https://github.com/rowan-smith/Sorite/actions/runs/50068430834); the MinGW g++ build) | Pass |
 | SQL (analyser, completion, format, saved plan) | Pass | Pass |
 
 Earlier runs [50043228116](https://github.com/rowan-smith/Sorite/actions/runs/50043228116), [50049336020](https://github.com/rowan-smith/Sorite/actions/runs/50049336020) and [50056255789](https://github.com/rowan-smith/Sorite/actions/runs/50056255789) failed on core and set-up issues since fixed by Phase 3: `.cmd` and `.bat` launchers, `\\?\` tool homes breaking `mvn.cmd`, and the tool-cache Python lacking pytest. In those three runs no macOS runner started within the job's queue limit (infrastructure, not a pass).

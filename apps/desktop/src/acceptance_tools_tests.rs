@@ -45,7 +45,14 @@ fn wait_for(h: &mut H, what: &str, limit: Duration, done: impl Fn(&AxiomApp) -> 
         if let Some(SessionState::Failed(message)) =
             h.state().ide.debug_session().map(|s| s.state().clone())
         {
-            panic!("debugging failed while waiting for {what}: {message}");
+            // The console holds the adapter's own words, if it said any.
+            let console: Vec<String> = h
+                .state()
+                .ide
+                .debug_session()
+                .map(|s| s.console().map(|l| l.text.clone()).collect())
+                .unwrap_or_default();
+            panic!("debugging failed while waiting for {what}: {message}; console: {console:?}");
         }
         assert!(
             Instant::now() < deadline,
