@@ -269,6 +269,18 @@ fn rust_tests(theme: &str) {
 
 /// Rust: paused at a breakpoint in lldb-dap, with locals and the stack.
 fn rust_debug(theme: &str) {
+    debug_at(theme, 11, "guides/debugging/stopped-debugger");
+}
+
+/// Paused before the discount's arithmetic: the prediction shows the
+/// values the next statements would produce.
+fn rust_prediction(theme: &str) {
+    debug_at(theme, 16, "guides/debugging/predictions");
+}
+
+/// The shop binary built, then debugged to a breakpoint on `line` of
+/// the library, Locals open.
+fn debug_at(theme: &str, line: u32, page: &str) {
     let ws = example(theme, "rust");
     let mut h = launch_trusted_sized(&ws, egui::vec2(1280.0, 1080.0));
     let lib = ws.path("src/lib.rs");
@@ -276,7 +288,7 @@ fn rust_debug(theme: &str) {
     open_file(&mut h, &main);
     run_to_end(&mut h, ids::BUILD_TASK);
     let build = h.state().ide.task_runs().last().unwrap().id;
-    h.state_mut().ide.toggle_breakpoint(&lib, 11).unwrap();
+    h.state_mut().ide.toggle_breakpoint(&lib, line).unwrap();
     let target = h
         .state()
         .debug_targets()
@@ -287,7 +299,7 @@ fn rust_debug(theme: &str) {
     h.state_mut().toasts.clear();
     h.key_press(Key::F5);
     wait_long(&mut h, "the breakpoint", |app| {
-        app.ide.debug_position() == Some((lib.as_path(), 11))
+        app.ide.debug_position() == Some((lib.as_path(), line))
             && app
                 .ide
                 .debug_session()
@@ -308,7 +320,7 @@ fn rust_debug(theme: &str) {
         })
     });
     h.state_mut().toasts.clear();
-    shoot(&mut h, "guides/debugging/stopped-debugger", theme);
+    shoot(&mut h, page, theme);
     h.key_press_modifiers(Modifiers::SHIFT, Key::F5);
     frames(&mut h, 10);
 }
@@ -439,7 +451,12 @@ fn welcome(theme: &str) {
 }
 
 fn git(root: &Path, args: &[&str]) {
-    let out = std::process::Command::new("git")
+    let out = git_output(root, args);
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+}
+
+fn git_output(root: &Path, args: &[&str]) -> std::process::Output {
+    std::process::Command::new("git")
         .current_dir(root)
         .args([
             "-c",
@@ -457,8 +474,7 @@ fn git(root: &Path, args: &[&str]) {
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("HOME", root)
         .output()
-        .expect("git on PATH");
-    assert!(out.status.success(), "git {args:?}: {out:?}");
+        .expect("git on PATH")
 }
 
 /// One language's editor: the shop example's prices file with its
@@ -910,6 +926,39 @@ fn rainbow(theme: &str) {
     shoot(&mut h, "guides/editor-appearance/rainbow", theme);
 }
 
+/// A merge conflict on the VAT line, in the merge editor.
+fn vcs_merge(theme: &str) {
+    let ws = shop_repo(theme);
+    let lib = ws.path("src/lib.rs");
+    let text = std::fs::read_to_string(&lib).unwrap();
+    git(&ws.root, &["switch", "-qc", "exact-vat"]);
+    std::fs::write(&lib, text.replace("net * 12 / 10", "net * 6 / 5")).unwrap();
+    git(&ws.root, &["commit", "-qam", "Write VAT as 6/5"]);
+    git(&ws.root, &["switch", "-q", "main"]);
+    std::fs::write(&lib, text.replace("net * 12 / 10", "(net * 12 + 5) / 10")).unwrap();
+    git(
+        &ws.root,
+        &["commit", "-qam", "Round VAT to the nearest cent"],
+    );
+    let out = git_output(&ws.root, &["merge", "-q", "exact-vat"]);
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("CONFLICT"),
+        "the merge conflicts: {out:?}"
+    );
+    let mut h = launch_trusted_sized(&ws, TALL);
+    h.state_mut().show_view("vcs");
+    wait_until(&mut h, "the conflict", |app| {
+        app.ide.vcs_repositories().iter().any(|r| r.changes >= 1)
+    });
+    open_file(&mut h, &lib);
+    command(&mut h, "vcs.merge");
+    wait_until(&mut h, "the merge to load", |app| {
+        app.merge_ready_blocks() == Some(1)
+    });
+    settle(&mut h);
+    shoot(&mut h, "guides/version-control/merge", theme);
+}
+
 /// The reference pages' data: every command and setting of the running
 /// application, as `docs/docs/reference/data/{commands,settings}.json`.
 /// Sorted and pretty-printed so a change shows as a small diff.
@@ -1096,6 +1145,8 @@ const DARK: &[&str] = &["dark"];
 
 const SCENES: &[(&str, Scene, &[&str])] = &[
     ("reference/data", reference, DARK),
+    ("guides/debugging/predictions", rust_prediction, DARK),
+    ("guides/version-control/merge", vcs_merge, DARK),
     ("guides/editor/multi-caret", multi_caret, DARK),
     ("guides/editor-appearance/rainbow", rainbow, BOTH),
     ("languages/sql/plan", sql_plan, DARK),
