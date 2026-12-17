@@ -96,3 +96,7 @@ Rules for every package named below:
 - Assessment stays advisory: no numerical gate.
 
 **This package:** carry the two 039 builds and the `compare.py` workloads into the benchmark corpus as named baselines, with their conditions. Add a cold run (page cache dropped) and physical-hardware runs on Linux, Windows and macOS.
+
+## Amendment 2026-12-17: Phase 3 advisory measurements not yet taken (owner decision, review MV-7)
+
+The owner deferred the outstanding advisory measurements of Phase 3 039 to the Phase 4H packages. This package measures: a 2.5H-comparable baseline for the native workbench, and at least 10 interleaved runs per workload for any before/after comparison (review AD-1). Advisory only, no numerical gate; VM and CI figures are labelled as such. This does not waive the physical-hardware verification, which is deferred to the end of Phase 5 (FINAL-000).

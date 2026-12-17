@@ -79,3 +79,7 @@ All caches in ide-core, ide-vcs, ide-languages, the index store and the frontend
 ## Amendment 2026-12-11: appearance and icon packs
 
 Requested by the owner on 2026-12-11; ADR 0065 accepted with conditions the same day (/docs/docs/adr/0065-appearance-packs-and-semantic-icons.md). Specification /docs/docs/architecture/appearance-packs.md; order of work /docs/docs/roadmap/appearance-packs.md#4-order-of-work-in-the-queues. Register the icon caches (parsed trees 1 MiB, CPU rasters 2 MiB, GPU textures 2 MiB by default; ceilings 4, 8 and 8 MiB; 64 pending jobs) with the cache sizing and eviction policy.
+
+## Amendment 2026-12-17: Phase 3 advisory measurements not yet taken (owner decision, review MV-7)
+
+The owner deferred the outstanding advisory measurements of Phase 3 039 to the Phase 4H packages. This package measures: cache cleanup: what is reclaimed, when, and at what cost. Advisory only, no numerical gate; VM and CI figures are labelled as such. This does not waive the physical-hardware verification, which is deferred to the end of Phase 5 (FINAL-000).

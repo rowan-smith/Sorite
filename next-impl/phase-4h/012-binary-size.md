@@ -104,3 +104,7 @@ Rules for every package named below:
 - Assessment stays advisory: no numerical gate.
 
 **This package:** attribute the growth of the stripped binary from 33.5 to 61.9 MB per crate and section, for example with `cargo bloat` and the linker map. Report the executable footprint separately from resident memory, because a larger file need not mean more resident pages.
+
+## Amendment 2026-12-17: independent binary reproducibility (owner decision, review MV-6)
+
+Approved by the owner on 2026-12-17 after the independent follow-up review of `18d34f33`. Phase 3 verified archive reproducibility only (packaging the same binaries twice gives identical archives). This package adds **independent binary reproducibility**: build the same revision twice on independent runners or machines from a clean checkout, with the pinned toolchain and `SOURCE_DATE_EPOCH`, and compare the binaries per target; record every difference and its cause (paths, timestamps, build IDs, codegen nondeterminism) and fix or justify it. **Acceptance:** identical binaries for each Linux target, or each remaining difference recorded with its cause; the result kept apart from archive reproducibility and from size measurements.

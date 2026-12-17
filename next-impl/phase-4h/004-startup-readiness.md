@@ -93,3 +93,7 @@ Rules for every package named below:
 - Assessment stays advisory: no numerical gate.
 
 **This package:** attribute the startup regression per stage and per subsystem: core construction, registries, bundled extensions (13 at 039), schemas, language analysers, session restore and the WebView bridge. Do this for the WebView build and for the native workbench (warm first frame 96–104 ms at 039, same VM). Each saving is claimed only with before and after measurements on the same baselines.
+
+## Amendment 2026-12-17: Phase 3 advisory measurements not yet taken (owner decision, review MV-7)
+
+The owner deferred the outstanding advisory measurements of Phase 3 039 to the Phase 4H packages. This package measures: cold start with the page cache dropped (separately from warm start), and the cost of activating all six language ecosystems in one workspace. Advisory only, no numerical gate; VM and CI figures are labelled as such. This does not waive the physical-hardware verification, which is deferred to the end of Phase 5 (FINAL-000).

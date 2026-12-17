@@ -82,3 +82,7 @@ Index coordinator; watch.rs budgets; search service; background pools.
 ## Amendment 2026-12-12: unified agentic workbench (ADRs 0080, 0081, 0082)
 
 Approved by the owner on 2026-12-12 (/docs/docs/roadmap/agentic-workbench.md#owner-decision-2026-12-12, queue /next-impl/agentic-workbench/). Workloads include two concurrent agent runs with agent-owned test runs, measured over the whole process tree.
+
+## Amendment 2026-12-17: Phase 3 advisory measurements not yet taken (owner decision, review MV-7)
+
+The owner deferred the outstanding advisory measurements of Phase 3 039 to the Phase 4H packages. This package measures: file watcher, search and Git costs in a large mixed workspace. Advisory only, no numerical gate; VM and CI figures are labelled as such. This does not waive the physical-hardware verification, which is deferred to the end of Phase 5 (FINAL-000).

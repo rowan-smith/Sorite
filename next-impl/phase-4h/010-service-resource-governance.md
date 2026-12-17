@@ -102,3 +102,7 @@ Include embedded regions in the aggregate workspace resource and lifecycle verif
 - clean-up when documents close or extensions are disabled.
 
 The ledger's region-discovery figures are the advisory baseline.
+
+## Amendment 2026-12-17: Phase 3 advisory measurements not yet taken (owner decision, review MV-7)
+
+The owner deferred the outstanding advisory measurements of Phase 3 039 to the Phase 4H packages. This package measures: profiler and resource-monitor overhead beyond the Phase 3 030 measurements. Advisory only, no numerical gate; VM and CI figures are labelled as such. This does not waive the physical-hardware verification, which is deferred to the end of Phase 5 (FINAL-000).
