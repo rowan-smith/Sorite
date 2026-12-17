@@ -965,6 +965,12 @@ jobs:
           (cd "$d" && cargo new -q --vcs none calc && cd calc && cp ../main.rs src/main.rs && cargo build -q)
           code=0; timeout 120 "$lldb" -b -o "breakpoint set -f main.rs -l 3" -o run -o "frame variable" -o kill "$d/calc/target/debug/calc.exe" 2>&1 | tail -20 || code=$?
           echo "lldb batch (cargo build) exit code: $code"
+          # lldb-dap's log ends at its scopes request (locals, globals,
+          # registers): the same three, one at a time.
+          for cmd in "frame variable --no-args" "frame variable --show-globals" "register read"; do
+            code=0; timeout 120 "$lldb" -b -o "breakpoint set -f main.rs -l 3" -o run -o "$cmd" -o kill "$d/calc/target/debug/calc.exe" > "$d/out.txt" 2>&1 || code=$?
+            echo "lldb '$cmd': exit code $code"; tail -5 "$d/out.txt"
+          done
           echo "--- end of lldb-dap's log from the failing tests ---"
           tail -c 6000 "$RUNNER_TEMP/lldb-dap.log" 2>/dev/null || echo "no lldb-dap log"
       - name: Test explorer against each ecosystem's test tools
