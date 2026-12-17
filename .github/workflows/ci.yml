@@ -877,8 +877,19 @@ jobs:
         if: ${{ !cancelled() && matrix.slice == 'langs' }}
         run: cargo test --locked -p ide-core --test rust_real -- --ignored
       - name: .NET against the real SDK and csharp-ls
+        id: dotnet
         if: ${{ !cancelled() && matrix.slice == 'langs' }}
         run: cargo test --locked -p ide-core --test dotnet_real -- --ignored
+      - name: Diagnose csharp-ls start alone (after a failure)
+        # Evidence for MV-3: whether csharp-ls misses the 60 s start limit
+        # only beside parallel .NET builds. The step above stays failed.
+        if: ${{ !cancelled() && steps.dotnet.outcome == 'failure' && matrix.slice == 'langs' }}
+        continue-on-error: true
+        shell: bash
+        run: |
+          start=$(date +%s)
+          code=0; cargo test --locked -p ide-core --test dotnet_real -- --ignored --exact csharp_ls_serves_the_solution || code=$?
+          echo "csharp-ls alone: exit $code after $(( $(date +%s) - start )) s (including the fixture restore)"
       - name: Python against a real interpreter and Pyright
         if: ${{ !cancelled() && matrix.slice == 'langs' }}
         shell: bash
