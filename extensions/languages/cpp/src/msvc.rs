@@ -30,8 +30,14 @@ pub(crate) struct Msvc {
 }
 
 impl Msvc {
-    /// The environment variables a task gets: `INCLUDE` and `LIB`.
-    pub(crate) fn variables(&self) -> Vec<(String, String)> {
+    /// The environment variables a task gets: `INCLUDE`, `LIB` and `CL`.
+    /// `CL` (the options `cl` reads before its command line) gains
+    /// `/diagnostics:column`, so errors carry their column as GCC's and
+    /// Clang's do; `cl`'s own default prints only the line. `user_cl` is
+    /// the launch environment's `CL`, kept; one that already chooses a
+    /// diagnostics format is left as it is, and a project's own
+    /// `/diagnostics:` flag wins over it on the command line.
+    pub(crate) fn variables(&self, user_cl: Option<&str>) -> Vec<(String, String)> {
         let join = |dirs: &[PathBuf]| {
             std::env::join_paths(dirs)
                 .ok()
@@ -44,8 +50,33 @@ impl Msvc {
         if let Some(v) = join(&self.lib) {
             out.push(("LIB".to_owned(), v));
         }
+        out.push(("CL".to_owned(), cl_options(user_cl)));
         out
     }
+}
+
+/// `CL` with `/diagnostics:column` added unless it already names a
+/// diagnostics format (`/diagnostics:` or `-diagnostics:`, any case).
+fn cl_options(user: Option<&str>) -> String {
+    match user.map(str::trim).filter(|u| !u.is_empty()) {
+        None => "/diagnostics:column".to_owned(),
+        Some(u) if u.to_ascii_lowercase().contains("diagnostics:") => u.to_owned(),
+        Some(u) => format!("{u} /diagnostics:column"),
+    }
+}
+
+/// `PATH` for running a program built with `m`: `cl`'s folder first (the
+/// AddressSanitizer runtime DLL lives beside `cl`, and a sanitized program
+/// does not start without it), then the SDK tools, then the launch `PATH`.
+pub(crate) fn run_path(m: &Msvc) -> Option<String> {
+    let launch = std::env::var_os("PATH").unwrap_or_default();
+    let dirs =
+        m.cl.parent()
+            .map(Path::to_path_buf)
+            .into_iter()
+            .chain(m.path.iter().cloned())
+            .chain(std::env::split_paths(&launch));
+    std::env::join_paths(dirs).ok()?.into_string().ok()
 }
 
 /// The installations to search: `selected` when it is a `cl`, else the
@@ -280,9 +311,25 @@ mod tests {
         assert_eq!(m.mt, Some(bin.join("mt.exe")));
         assert_eq!(m.path, [bin]);
         assert!(m.ninja.as_ref().is_some_and(|n| n.is_file()), "{m:?}");
-        let vars = m.variables();
+        let vars = m.variables(None);
         assert_eq!(vars[0].0, "INCLUDE");
         assert_eq!(vars[1].0, "LIB");
+        assert_eq!(vars[2], ("CL".into(), "/diagnostics:column".into()));
+        // The ASan runtime folder (cl's) comes first on a run's PATH.
+        let path = run_path(&m).unwrap();
+        let first = std::env::split_paths(&path).next().unwrap();
+        assert_eq!(first, m.cl.parent().unwrap());
+    }
+
+    #[test]
+    fn cl_options_keep_the_users_and_their_diagnostics_choice() {
+        assert_eq!(cl_options(None), "/diagnostics:column");
+        assert_eq!(cl_options(Some("  ")), "/diagnostics:column");
+        assert_eq!(cl_options(Some("/MP")), "/MP /diagnostics:column");
+        assert_eq!(
+            cl_options(Some("/MP -Diagnostics:Caret")),
+            "/MP -Diagnostics:Caret"
+        );
     }
 
     #[test]
