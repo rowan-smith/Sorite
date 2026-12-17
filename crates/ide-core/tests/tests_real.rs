@@ -279,10 +279,13 @@ fn have(tool: &str) -> bool {
     else {
         return false;
     };
-    std::process::Command::new(program)
-        .arg("--version")
-        .output()
-        .is_ok_and(|o| o.status.success())
+    // Some tools (Windows LLVM's lldb-dap) have `--help` but no `--version`.
+    ["--version", "--help"].iter().any(|flag| {
+        std::process::Command::new(&program)
+            .arg(flag)
+            .output()
+            .is_ok_and(|o| o.status.success())
+    })
 }
 
 // ---- Rust ---------------------------------------------------------------------------------
@@ -1145,10 +1148,12 @@ TEST(Cart, Slow) {{
         listing: true,
     });
     let node = ide.test_node(&project, "Cart.Wrong").unwrap();
+    // The assertion's own line: `file:12: Failure`, or with MSVC
+    // `file(12): error: Expected …`.
     assert!(
         node.message
             .as_deref()
-            .is_some_and(|m| m.contains("Failure")),
+            .is_some_and(|m| m.contains(":12: Failure") || m.contains("(12): error:")),
         "{node:?}"
     );
     assert!(

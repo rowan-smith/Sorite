@@ -831,7 +831,9 @@ impl CppParser {
             )
             .expect("valid"),
             gtest: Regex::new(r"^\[\s+(OK|FAILED|SKIPPED)\s+\] (\S+) \(\d+ ms\)$").expect("valid"),
-            gtest_failure: Regex::new(r"^(.+?):(\d+): Failure$").expect("valid"),
+            // `file:line: Failure`; MSVC builds print `file(line): error: …`.
+            gtest_failure: Regex::new(r"^(?:(.+?):(\d+): Failure|(.+?)\((\d+)\): error: .*)$")
+                .expect("valid"),
             make_dir: Regex::new(r"^\w*make(?:\[\d+\])?: Entering directory [`'](.+)'$")
                 .expect("valid"),
         }
@@ -934,7 +936,11 @@ impl OutputParser for CppParser {
         }
         if self.tests_from_output {
             if let Some(c) = self.gtest_failure.captures(line) {
-                let location = Some((self.path(&c[1]), c[2].parse().unwrap_or(1)));
+                let (file, number) = match (c.get(1), c.get(2)) {
+                    (Some(f), Some(n)) => (f.as_str(), n.as_str()),
+                    _ => (&c[3], &c[4]),
+                };
+                let location = Some((self.path(file), number.parse().unwrap_or(1)));
                 let failure = self.failure.get_or_insert_with(Failure::default);
                 if failure.location.is_none() {
                     failure.location = location;
@@ -1092,13 +1098,25 @@ impl OutputParser for CppParser {
     }
 }
 
-/// The first `file:line` a failure's output names (GoogleTest's
-/// `file:line: Failure`, Catch2's `file:line: FAILED:`, an assertion).
-fn location_in(text: &str, cwd: &Path) -> Option<(PathBuf, u32)> {
-    let re = Regex::new(
-        r"((?:/|[A-Za-z]:[\\/]|\w)[^\s:()]*\.(?:c|cc|cpp|cxx|h|hpp|hh)):(\d+)(?::\d+)?:? (?:Failure|FAILED|error|Assertion)",
+/// A failure's `file:line` line: GoogleTest's `file:line: Failure`
+/// (`file(line): error:` with MSVC), Catch2's `file:line: FAILED:`, an
+/// assertion.
+fn failure_line_re() -> Regex {
+    Regex::new(
+        r"((?:/|[A-Za-z]:[\\/]|\w)[^\s:()]*\.(?:c|cc|cpp|cxx|h|hpp|hh))(?::(\d+)(?::\d+)?:?|\((\d+)\):) (?:Failure|FAILED|error|Assertion)",
     )
-    .expect("valid");
+    .expect("valid")
+}
+
+/// The first line of a failure's output that names its `file:line`.
+pub(crate) fn failure_line(text: &str) -> Option<&str> {
+    let re = failure_line_re();
+    text.lines().map(str::trim).find(|l| re.is_match(l))
+}
+
+/// The first `file:line` a failure's output names.
+fn location_in(text: &str, cwd: &Path) -> Option<(PathBuf, u32)> {
+    let re = failure_line_re();
     text.lines().find_map(|l| {
         let c = re.captures(l.trim())?;
         let p = Path::new(&c[1]);
@@ -1107,7 +1125,8 @@ fn location_in(text: &str, cwd: &Path) -> Option<(PathBuf, u32)> {
         } else {
             cwd.join(p)
         };
-        Some((p, c[2].parse().ok()?))
+        let line = c.get(2).or_else(|| c.get(3))?;
+        Some((p, line.as_str().parse().ok()?))
     })
 }
 

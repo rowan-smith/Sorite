@@ -473,9 +473,11 @@ impl OutputParser for TestsParser {
                 // is kept as details.
                 ParsedItem::Test(mut result) => {
                     if let Some(text) = result.message.take() {
-                        result.message = text
-                            .lines()
-                            .find(|l| l.contains("Failure") || l.contains("FAILED"))
+                        result.message = crate::tasks::failure_line(&text)
+                            .or_else(|| {
+                                text.lines()
+                                    .find(|l| l.contains("Failure") || l.contains("FAILED"))
+                            })
                             .or_else(|| text.lines().find(|l| !l.trim().is_empty()))
                             .map(|l| l.trim().to_owned());
                         result.details = Some(text);

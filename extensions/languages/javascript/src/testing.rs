@@ -359,11 +359,10 @@ fn selection_plan(
             } else {
                 &f[rel.len() + 1..]
             };
-            match runner {
-                // Jest's paths are patterns.
-                "jest" => literal(inside),
-                _ => inside.to_owned(),
-            }
+            // Jest takes them as exact paths (`--runTestsByPath`), not
+            // patterns: an escaped pattern's `\/` never matched a
+            // Windows path.
+            inside.to_owned()
         })
         .collect();
     Ok((rel, runner, files, pattern))
@@ -407,10 +406,10 @@ fn runner_args(
         args.extend(["-t".to_owned(), pattern.to_owned()]);
     }
     if !files.is_empty() {
-        // Jest: everything after `--` is a path pattern. Vitest: file
-        // filters are positional.
+        // Jest: exact paths after `--`. Vitest: file filters are
+        // positional.
         if runner == "jest" {
-            args.push("--".to_owned());
+            args.extend(["--runTestsByPath".to_owned(), "--".to_owned()]);
         }
         args.extend(files.iter().cloned());
     }
@@ -516,7 +515,7 @@ pub(crate) fn debug_plan(
     }
     if !files.is_empty() {
         if runner == "jest" {
-            args.push("--".to_owned());
+            args.extend(["--runTestsByPath".to_owned(), "--".to_owned()]);
         }
         args.extend(files);
     }
@@ -770,12 +769,12 @@ foo.test("not a test", () => {});
         let args = runner_args(
             "jest",
             Path::new("/tmp/r.json"),
-            &["x\\.test\\.js".into()],
+            &["src/x.test.js".into()],
             Some("^A b$"),
         );
         assert_eq!(
-            &args[args.len() - 4..],
-            ["-t", "^A b$", "--", "x\\.test\\.js"]
+            &args[args.len() - 5..],
+            ["-t", "^A b$", "--runTestsByPath", "--", "src/x.test.js"]
         );
     }
 }

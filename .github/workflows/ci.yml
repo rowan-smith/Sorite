@@ -928,6 +928,7 @@ jobs:
         run: cargo test --locked -p ide-artifacts-native --test native_real -- --ignored
       - name: Debugging with real adapters (all ecosystems)
         if: ${{ !cancelled() && matrix.slice == 'tests-debug' }}
+        shell: bash
         run: |
           # netcoredbg has no arm64 macOS build: .NET debugging is
           # unsupported there (MV-3 matrix), named here, not skipped silently.

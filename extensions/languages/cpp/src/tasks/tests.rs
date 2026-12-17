@@ -401,3 +401,33 @@ fn sanitizer_frames_with_a_bare_file_name_resolve_in_the_folder() {
     );
     assert_eq!(d[0].4, "AddressSanitizer: heap-buffer-overflow (in fill)");
 }
+
+#[test]
+fn msvc_googletest_failures_name_their_line() {
+    // MSVC builds of GoogleTest print `file(line): error: …` instead of
+    // `file:line: Failure`.
+    let text = "Running main()\n[ RUN      ] Cart.Wrong\nC:\\w\\tests\\cart_test.cpp(12): error: Expected equality of these values:\n  2 + 2\n[  FAILED  ] Cart.Wrong (0 ms)";
+    assert_eq!(
+        failure_line(text),
+        Some("C:\\w\\tests\\cart_test.cpp(12): error: Expected equality of these values:")
+    );
+    #[cfg(windows)]
+    assert_eq!(
+        location_in(text, Path::new("C:\\w")),
+        Some((PathBuf::from("C:\\w\\tests\\cart_test.cpp"), 12))
+    );
+    assert_eq!(
+        location_in("tests/cart_test.cpp(12): error: Expected", Path::new("/w")),
+        Some((PathBuf::from("/w/tests/cart_test.cpp"), 12))
+    );
+    // The Unix form is unchanged.
+    let unix = "/w/tests/ops_test.cpp:12: Failure\nExpected equality";
+    assert_eq!(
+        failure_line(unix),
+        Some("/w/tests/ops_test.cpp:12: Failure")
+    );
+    assert_eq!(
+        location_in(unix, Path::new("/w")),
+        Some((PathBuf::from("/w/tests/ops_test.cpp"), 12))
+    );
+}
