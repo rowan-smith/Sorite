@@ -880,6 +880,36 @@ fn sql_plan(theme: &str) {
     shoot(&mut h, "languages/sql/plan", theme);
 }
 
+/// Three carets made with Ctrl+Alt+Down, typing at once.
+fn multi_caret(theme: &str) {
+    let ws = example(theme, "rust");
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/main.rs"));
+    wait_for_server(&mut h);
+    caret_on(&mut h, 2, "let");
+    h.key_press(Key::End);
+    for _ in 0..2 {
+        h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::ALT), Key::ArrowDown);
+    }
+    h.key_press(Key::End);
+    h.event(egui::Event::Text(" // in cents".into()));
+    settle(&mut h);
+    shoot(&mut h, "guides/editor/multi-caret", theme);
+}
+
+/// The bundled Rainbow Brackets and Rainbow Indents extensions, switched on.
+fn rainbow(theme: &str) {
+    let ws = example(theme, "rust").settings(&format!(
+        "theme = \"builtin.{theme}\"\nenabled_extensions = [\"sorite.rainbow-brackets\", \"sorite.rainbow-indents\"]\n"
+    ));
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/lib.rs"));
+    wait_for_server(&mut h);
+    caret_on(&mut h, 26, "assert_eq");
+    settle(&mut h);
+    shoot(&mut h, "guides/editor-appearance/rainbow", theme);
+}
+
 /// The reference pages' data: every command and setting of the running
 /// application, as `docs/docs/reference/data/{commands,settings}.json`.
 /// Sorted and pretty-printed so a change shows as a small diff.
@@ -1066,6 +1096,8 @@ const DARK: &[&str] = &["dark"];
 
 const SCENES: &[(&str, Scene, &[&str])] = &[
     ("reference/data", reference, DARK),
+    ("guides/editor/multi-caret", multi_caret, DARK),
+    ("guides/editor-appearance/rainbow", rainbow, BOTH),
     ("languages/sql/plan", sql_plan, DARK),
     ("guides/http-client/response", http_client, DARK),
     ("guides/version-control/history", vcs_history, DARK),
