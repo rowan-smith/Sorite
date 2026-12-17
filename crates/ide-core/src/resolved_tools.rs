@@ -60,9 +60,12 @@ fn runtime_requirement(runtime: &str) -> (&str, Constraint) {
 }
 
 /// The folder above the folder of `executable`, links resolved
-/// (`/usr/bin/java` -> `/usr/lib/jvm/java-21-openjdk-amd64`).
+/// (`/usr/bin/java` -> `/usr/lib/jvm/java-21-openjdk-amd64`). Without the
+/// Windows verbatim prefix: `mvn.cmd` and `gradle.bat` cannot use a
+/// `JAVA_HOME` of `\\?\C:\…` ("The system cannot find the path
+/// specified", MV-3 Windows run).
 fn tool_home(executable: &Path) -> Option<PathBuf> {
-    let real = std::fs::canonicalize(executable).ok()?;
+    let real = crate::workspace::canonicalize(executable).ok()?;
     Some(real.parent()?.parent()?.to_path_buf())
 }
 
@@ -349,6 +352,24 @@ impl Ide {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A tool home is a plain path on Windows (no `\\?\` prefix), which
+    /// `mvn.cmd` and `gradle.bat` need in `JAVA_HOME`.
+    #[test]
+    fn a_tool_home_is_a_plain_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("jdk").join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let java = bin.join(format!("java{}", std::env::consts::EXE_SUFFIX));
+        std::fs::write(&java, "").unwrap();
+        let home = tool_home(&java).unwrap();
+        assert!(
+            !home.to_string_lossy().starts_with(r"\\?\"),
+            "{}",
+            home.display()
+        );
+        assert!(home.ends_with("jdk"), "{}", home.display());
+    }
 
     #[test]
     fn a_server_runtime_may_carry_a_minimum_version() {

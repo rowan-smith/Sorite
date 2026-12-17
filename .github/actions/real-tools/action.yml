@@ -175,7 +175,8 @@ runs:
         "/c/Program Files/LLVM/bin/clangd.exe" --version
         ls "/c/Program Files/LLVM/bin" | grep -i -E "lldb|dap" || echo "no lldb-dap in the image's LLVM"
         # Whether that lldb-dap starts (it may need a Python DLL).
-        "/c/Program Files/LLVM/bin/lldb-dap.exe" --help > /dev/null 2>&1; echo "lldb-dap --help exit code: $?"
+        code=0; "/c/Program Files/LLVM/bin/lldb-dap.exe" --help > /dev/null 2>&1 || code=$?
+        echo "lldb-dap --help exit code: $code"
         "/c/Program Files/LLVM/bin/lldb.exe" --version || echo "lldb exit code: $?"
 
     # Debug adapters

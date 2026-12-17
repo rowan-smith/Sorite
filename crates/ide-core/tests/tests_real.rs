@@ -244,7 +244,13 @@ fn shared_checks(slice: Slice<'_>) -> (Ide, String) {
 }
 
 fn have(tool: &str) -> bool {
-    std::process::Command::new(tool)
+    // Found as Sorite finds it: on Windows npm, Maven and Gradle are
+    // `.cmd`/`.bat` launchers, which `Command::new("mvn")` does not try.
+    let Some(program) = ide_toolchains::find_on_path(tool, std::env::var_os("PATH").as_deref())
+    else {
+        return false;
+    };
+    std::process::Command::new(program)
         .arg("--version")
         .output()
         .is_ok_and(|o| o.status.success())

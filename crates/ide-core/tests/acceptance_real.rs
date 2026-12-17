@@ -49,7 +49,12 @@ use ide_core::{Ide, IdeOptions, ProjectsState};
 use ide_vcs::OperationRequest;
 
 fn have(tool: &str, arg: &str) -> bool {
-    Command::new(tool)
+    // Found as Sorite finds it (`.cmd`/`.bat` launchers on Windows).
+    let Some(program) = ide_toolchains::find_on_path(tool, std::env::var_os("PATH").as_deref())
+    else {
+        return false;
+    };
+    Command::new(program)
         .arg(arg)
         .output()
         .is_ok_and(|o| o.status.success())

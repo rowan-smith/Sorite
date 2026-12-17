@@ -603,6 +603,15 @@ impl LanguageProvider for CppTasks {
         } else {
             return Err(unknown());
         };
+        if cfg!(target_os = "macos")
+            && std::env::var_os("SDKROOT").is_none()
+            && let Some(sdk) = macos_sdk(
+                std::env::var_os("DEVELOPER_DIR").map(PathBuf::from),
+                Path::new(XCODE_SELECT_LINK),
+            )
+        {
+            env.insert("SDKROOT".into(), sdk.to_string_lossy().into_owned());
+        }
         Ok(TaskPlan {
             invocation: Invocation {
                 program,
@@ -613,6 +622,33 @@ impl LanguageProvider for CppTasks {
             parser: Box::new(parser),
         })
     }
+}
+
+/// What `xcode-select -p` reads: a link to the selected developer folder.
+const XCODE_SELECT_LINK: &str = "/var/db/xcode_select_link";
+
+/// The macOS SDK of the selected developer folder (`DEVELOPER_DIR`, else
+/// the `xcode-select` choice, else Xcode, else the Command Line Tools).
+/// Compilers Sorite resolves inside a toolchain folder are not the
+/// `/usr/bin` launchers that find the SDK through `xcrun`: without
+/// `SDKROOT` they find no system headers (MV-3, macOS runners). Nothing
+/// runs: only the file system is read.
+fn macos_sdk(developer_dir: Option<PathBuf>, select_link: &Path) -> Option<PathBuf> {
+    let developer = developer_dir
+        .into_iter()
+        .chain(std::fs::read_link(select_link).ok())
+        .chain([
+            PathBuf::from("/Applications/Xcode.app/Contents/Developer"),
+            PathBuf::from("/Library/Developer/CommandLineTools"),
+        ]);
+    developer
+        .flat_map(|d| {
+            [
+                d.join("Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"),
+                d.join("SDKs/MacOSX.sdk"),
+            ]
+        })
+        .find(|sdk| sdk.is_dir())
 }
 
 /// The build folder of a configured CMake configuration.

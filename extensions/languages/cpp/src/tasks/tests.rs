@@ -352,3 +352,29 @@ fn meson_junit_names_lose_the_project_prefix() {
         "ops:adds"
     );
 }
+
+/// The SDK of the selected developer folder: `DEVELOPER_DIR` first, then
+/// the `xcode-select` link; Xcode's and the Command Line Tools' layouts.
+#[cfg(unix)]
+#[test]
+fn macos_sdk_follows_the_selected_developer_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let xcode = dir.path().join("Xcode.app/Contents/Developer");
+    let xcode_sdk = xcode.join("Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk");
+    let clt = dir.path().join("CommandLineTools");
+    let clt_sdk = clt.join("SDKs/MacOSX.sdk");
+    std::fs::create_dir_all(&xcode_sdk).unwrap();
+    std::fs::create_dir_all(&clt_sdk).unwrap();
+    let link = dir.path().join("xcode_select_link");
+    std::os::unix::fs::symlink(&clt, &link).unwrap();
+    assert_eq!(super::macos_sdk(None, &link), Some(clt_sdk.clone()));
+    assert_eq!(
+        super::macos_sdk(Some(xcode.clone()), &link),
+        Some(xcode_sdk)
+    );
+    // A developer folder without an SDK falls through to the link's.
+    assert_eq!(
+        super::macos_sdk(Some(dir.path().join("none")), &link),
+        Some(clt_sdk)
+    );
+}
