@@ -330,3 +330,25 @@ fn a_compile_database_project_has_no_tasks() {
     let p = project(dir.path(), vec![package(System::Database)]);
     assert!(CppTasks::new().tasks(&p).unwrap().is_empty());
 }
+
+/// Meson 1.12 names a JUnit case `<project>:<test>` (seen on Windows and
+/// macOS, MV-3); older Meson writes the bare test name. Both read the same.
+#[test]
+fn meson_junit_names_lose_the_project_prefix() {
+    let new = r#"<testsuites><testsuite name="mcalc"><testcase name="mcalc:runs" classname="mcalc" time="0.01" /><testcase name="mcalc:fails" classname="mcalc"><failure /></testcase></testsuite></testsuites>"#;
+    let old = r#"<testsuites><testsuite name="mcalc"><testcase name="runs" classname="mcalc" /><testcase name="fails" classname="mcalc"><failure /></testcase></testsuite></testsuites>"#;
+    for text in [new, old] {
+        let names: Vec<String> = super::parse_junit(text, std::path::Path::new("/w"))
+            .unwrap()
+            .into_iter()
+            .map(|r| r.name)
+            .collect();
+        assert_eq!(names, ["runs", "fails"]);
+    }
+    // CTest: the class is the test's own name; nothing is stripped.
+    let ctest = r#"<testsuite><testcase name="ops:adds" classname="ops:adds" /></testsuite>"#;
+    assert_eq!(
+        super::parse_junit(ctest, std::path::Path::new("/w")).unwrap()[0].name,
+        "ops:adds"
+    );
+}

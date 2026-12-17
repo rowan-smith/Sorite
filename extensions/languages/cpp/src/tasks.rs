@@ -1082,6 +1082,13 @@ pub(crate) fn parse_junit(text: &str, cwd: &Path) -> Result<Vec<TestResult>, Str
             break;
         }
         let name = case.attribute("name").unwrap_or("?");
+        // Newer Meson (1.12 seen) names a case `<project>:<test>`, with the
+        // project as its class; the test is the part after it.
+        let name = case
+            .attribute("classname")
+            .and_then(|class| name.strip_prefix(class)?.strip_prefix(':'))
+            .filter(|rest| !rest.is_empty())
+            .unwrap_or(name);
         let failure = case
             .children()
             .find(|c| c.has_tag_name("failure") || c.has_tag_name("error"));
