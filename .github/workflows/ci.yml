@@ -999,7 +999,7 @@ jobs:
               for a in r['assets']:
                   if re.fullmatch(r'clang\+llvm-[0-9.]+-x86_64-pc-windows-msvc\.tar\.xz', a['name']):
                       print(r['tag_name'], a['browser_download_url']); sys.exit()
-          " "$RUNNER_TEMP/llvm-releases.json")
+          " "$RUNNER_TEMP/llvm-releases.json" | tr -d '\r')
           ver=${tag#llvmorg-}
           echo "== newest stable LLVM with a Windows x64 archive: $ver ($url)"
           new="$RUNNER_TEMP/llvm-new"; mkdir -p "$new"

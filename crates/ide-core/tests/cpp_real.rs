@@ -384,6 +384,12 @@ fn sanitizer_reports_point_at_the_source_line() {
         "{message}"
     );
 
+    if cfg!(windows) {
+        // MSVC (the Windows compiler) has AddressSanitizer only: no
+        // UndefinedBehaviorSanitizer. Recorded as unsupported in the MV-3
+        // matrix rather than tested here.
+        return;
+    }
     ok(&mut ide, "cc:asan:ub.c");
     let ub = ok(&mut ide, "cc:run:ub.c");
     let (path, line, _, message) = first_error(&ide, ub);

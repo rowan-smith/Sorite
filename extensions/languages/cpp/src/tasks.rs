@@ -456,6 +456,9 @@ impl LanguageProvider for CppTasks {
                 .map(Path::to_path_buf)
                 .unwrap_or(root.clone());
             parser.cwd = cwd.clone();
+            if let Some(path) = msvc.as_ref().and_then(msvc::run_path) {
+                env.insert("PATH".into(), path);
+            }
             (program, Vec::new(), cwd)
         } else if let Some(name) = task.id.strip_prefix("cmake:preset:") {
             preset_exists(&root, name, |p| {
@@ -643,18 +646,8 @@ impl LanguageProvider for CppTasks {
                 .parent()
                 .map(Path::to_path_buf)
                 .unwrap_or(root.clone());
-            if let Some(m) = &msvc {
-                // MSVC's AddressSanitizer runtime is a DLL beside cl, which a
-                // Developer Command Prompt puts on PATH; a sanitized program
-                // does not start without it.
-                let launch = std::env::var_os("PATH").unwrap_or_default();
-                let dirs = m.path.iter().cloned().chain(std::env::split_paths(&launch));
-                if let Some(path) = std::env::join_paths(dirs)
-                    .ok()
-                    .and_then(|p| p.into_string().ok())
-                {
-                    env.insert("PATH".into(), path);
-                }
+            if let Some(path) = msvc.as_ref().and_then(msvc::run_path) {
+                env.insert("PATH".into(), path);
             }
             (program, Vec::new(), parser.cwd.clone())
         } else {
@@ -663,7 +656,7 @@ impl LanguageProvider for CppTasks {
         if let Some(m) = &msvc {
             // What the compiler, CMake, Meson and the linker read; a run
             // of a sanitized program finds its runtime next to cl.
-            for (name, value) in m.variables() {
+            for (name, value) in m.variables(std::env::var("CL").ok().as_deref()) {
                 env.entry(name).or_insert(value);
             }
         }
