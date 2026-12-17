@@ -835,7 +835,7 @@ fn remove_results(dir: &Path) {
     if dir.starts_with(std::env::temp_dir())
         && dir
             .file_name()
-            .is_some_and(|n| n.to_string_lossy().starts_with("axiom-trx-"))
+            .is_some_and(|n| n.to_string_lossy().starts_with("sorite-trx-"))
     {
         let _ = std::fs::remove_dir_all(dir);
     }

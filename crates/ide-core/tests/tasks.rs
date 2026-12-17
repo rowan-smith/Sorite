@@ -173,17 +173,17 @@ fn environment_overrides_apply_and_secrets_stay_out_of_debug_and_snapshots() {
     let id = custom(
         &mut ide,
         "env",
-        &["getenv", "AXIOM_PLAIN", "AXIOM_TOKEN", "AXIOM_UNSET"],
+        &["getenv", "SORITE_PLAIN", "SORITE_TOKEN", "SORITE_UNSET"],
     );
     let mut config = ide.task_config(&id).unwrap().clone();
     config.env = vec![
         EnvOverride {
-            name: "AXIOM_PLAIN".into(),
+            name: "SORITE_PLAIN".into(),
             value: "visible".into(),
             secret: false,
         },
         EnvOverride {
-            name: "AXIOM_TOKEN".into(),
+            name: "SORITE_TOKEN".into(),
             value: "s3cr3t-value".into(),
             secret: true,
         },
@@ -193,15 +193,15 @@ fn environment_overrides_apply_and_secrets_stay_out_of_debug_and_snapshots() {
     let run = ide.run_task(&id).unwrap();
     wait_finished(&mut ide, run);
     let out = stdout(&ide, run);
-    assert!(out.contains("AXIOM_PLAIN=visible"), "{out}");
+    assert!(out.contains("SORITE_PLAIN=visible"), "{out}");
     // The child gets it exactly (the whole value printed is what is
     // masked), and the kept output never holds it (Phase 3 018).
     assert!(
-        out.lines().any(|l| l == "AXIOM_TOKEN=******"),
+        out.lines().any(|l| l == "SORITE_TOKEN=******"),
         "the child gets it: {out}"
     );
     assert!(!out.contains("s3cr3t-value"), "{out}");
-    assert!(out.contains("AXIOM_UNSET unset"));
+    assert!(out.contains("SORITE_UNSET unset"));
     // The program printed it, so redaction is the only defence here: the
     // snapshot never contains configured values, and redacts the output.
     let snapshot = ide.task_result_snapshot(run).unwrap();
@@ -222,7 +222,7 @@ fn environment_overrides_apply_and_secrets_stay_out_of_debug_and_snapshots() {
 
 #[test]
 fn short_secrets_and_secrets_cut_by_the_line_limit_are_masked() {
-    // A 4-byte line limit keeps "AXIOM_TOKEN=s3cr3t-value" in parts, so
+    // A 4-byte line limit keeps "SORITE_TOKEN=s3cr3t-value" in parts, so
     // a part may end inside the value; a two-byte secret is masked too
     // (ADR 0063 amendment 1).
     let f = fixture(&[]);
@@ -232,16 +232,16 @@ fn short_secrets_and_secrets_cut_by_the_line_limit_are_masked() {
     };
     let mut ide = ide(&f, limits, Vec::new(), Vec::new());
     ide.set_workspace_trust(true).unwrap();
-    let id = custom(&mut ide, "env", &["getenv", "AXIOM_TOKEN", "AXIOM_PIN"]);
+    let id = custom(&mut ide, "env", &["getenv", "SORITE_TOKEN", "SORITE_PIN"]);
     let mut config = ide.task_config(&id).unwrap().clone();
     config.env = vec![
         EnvOverride {
-            name: "AXIOM_TOKEN".into(),
+            name: "SORITE_TOKEN".into(),
             value: "s3cr3t-value".into(),
             secret: true,
         },
         EnvOverride {
-            name: "AXIOM_PIN".into(),
+            name: "SORITE_PIN".into(),
             value: "42".into(),
             secret: true,
         },
@@ -250,8 +250,8 @@ fn short_secrets_and_secrets_cut_by_the_line_limit_are_masked() {
     let run = ide.run_task(&id).unwrap();
     wait_finished(&mut ide, run);
     let out = stdout(&ide, run);
-    assert!(out.contains("AXIOM_TOKEN=******"), "{out}");
-    assert!(out.contains("AXIOM_PIN=******"), "{out}");
+    assert!(out.contains("SORITE_TOKEN=******"), "{out}");
+    assert!(out.contains("SORITE_PIN=******"), "{out}");
     for part in ["s3cr", "3t-value", "42"] {
         assert!(!out.contains(part), "{part} in {out}");
     }
@@ -433,7 +433,7 @@ fn programs_and_working_directories_are_checked() {
         .add_custom_task(TaskConfig::custom(
             "missing",
             TaskAction::Build,
-            "definitely-not-an-axiom-program",
+            "definitely-not-an-sorite-program",
         ))
         .unwrap();
     let run = ide.run_task(&missing).unwrap();

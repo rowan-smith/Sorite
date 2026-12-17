@@ -11,7 +11,7 @@ use ide_core::commands::ids;
 use ide_core::recent_projects::{Availability, RecentKind};
 use ide_workbench::model::welcome::{self as model, NewProject, Step};
 
-use super::{AxiomApp, Dialog, Notice};
+use super::{Dialog, Notice, SoriteApp};
 use crate::style;
 
 enum Act {
@@ -27,7 +27,7 @@ enum Act {
     Menu(String, usize),
 }
 
-impl AxiomApp {
+impl SoriteApp {
     pub(super) fn follow_welcome(&mut self) {
         let shown = self.ide.workspace().is_none();
         self.welcome.follow(&self.ide, shown);

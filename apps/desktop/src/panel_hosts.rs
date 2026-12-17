@@ -97,7 +97,7 @@ impl PanelHosts {
                 .clone()
                 .or_else(|| host_program().map(|p| (p, Vec::new())))
                 .ok_or(
-                    "The panel host program (axiom-preview-host) is not installed beside Sorite.",
+                    "The panel host program (sorite-preview-host) is not installed beside Sorite.",
                 )?;
             args.extend(["--panel".to_owned(), extension.to_owned()]);
             let host = PreviewHost::start(&self.supervisor, &program, &args, self.timing, wake)

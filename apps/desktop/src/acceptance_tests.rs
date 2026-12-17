@@ -8,7 +8,7 @@
 //!
 //! Opt-in, because each test needs the tools installed (CI's real-toolchains
 //! job installs them):
-//! `cargo test -p axiom-desktop acceptance -- --ignored --test-threads=1`.
+//! `cargo test -p sorite-desktop acceptance -- --ignored --test-threads=1`.
 
 use std::path::Path;
 use std::process::Command;
@@ -21,14 +21,14 @@ use ide_core::tasks::RunState;
 
 use super::*;
 
-type H = Harness<'static, AxiomApp>;
+type H = Harness<'static, SoriteApp>;
 
 /// Language servers index, builds restore packages and adapters start
 /// slowly on a cold CI runner.
 const SLOW: Duration = Duration::from_secs(300);
 const STEP: Duration = Duration::from_secs(60);
 
-fn wait_for(h: &mut H, what: &str, limit: Duration, done: impl Fn(&AxiomApp) -> bool) {
+fn wait_for(h: &mut H, what: &str, limit: Duration, done: impl Fn(&SoriteApp) -> bool) {
     let deadline = Instant::now() + limit;
     loop {
         h.step();
@@ -130,7 +130,7 @@ fn tool_version(program: &str, args: &[&str]) -> String {
     }
 }
 
-fn editor_label(app: &AxiomApp) -> String {
+fn editor_label(app: &SoriteApp) -> String {
     let name = active_path(app).unwrap();
     format!("Editor: {}", name.file_name().unwrap().to_string_lossy())
 }
@@ -217,7 +217,7 @@ fn save(h: &mut H) {
     });
 }
 
-fn service_running(app: &AxiomApp) -> bool {
+fn service_running(app: &SoriteApp) -> bool {
     use ide_core::languages::lsp::ServiceState;
     let status = app.ide.language_status(app.active().unwrap()).semantic;
     if let ide_core::SemanticStatus::Service {
@@ -414,7 +414,7 @@ fn run_and_wait(h: &mut H, id: &str) -> ide_core::tasks::RunId {
     run
 }
 
-fn run_text(app: &AxiomApp, run: ide_core::tasks::RunId) -> String {
+fn run_text(app: &SoriteApp, run: ide_core::tasks::RunId) -> String {
     use ide_core::languages::provider::OutputStream;
     format!(
         "{:?}\n{}\n{}",
@@ -424,14 +424,14 @@ fn run_text(app: &AxiomApp, run: ide_core::tasks::RunId) -> String {
     )
 }
 
-fn succeeded(app: &AxiomApp, run: ide_core::tasks::RunId) -> bool {
+fn succeeded(app: &SoriteApp, run: ide_core::tasks::RunId) -> bool {
     matches!(
         app.ide.task_run(run).unwrap().state,
         RunState::Exited { success: true, .. }
     )
 }
 
-fn paused_at(app: &AxiomApp, path: &Path, line: u32) -> bool {
+fn paused_at(app: &SoriteApp, path: &Path, line: u32) -> bool {
     app.ide.debug_position() == Some((path, line))
         && app
             .ide
@@ -1259,7 +1259,7 @@ fn service_of<'a>(
     statuses.iter().find(|s| s.key.server_id.contains(server))
 }
 
-fn running(app: &AxiomApp, server: &str) -> bool {
+fn running(app: &SoriteApp, server: &str) -> bool {
     service_of(&app.ide.service_statuses(), server)
         .is_some_and(|s| s.state == ide_core::languages::lsp::ServiceState::Running)
 }
@@ -1581,7 +1581,7 @@ fn the_mixed_workspace_through_the_desktop_app() {
     wait_for(&mut h, "the request to run tests", STEP, |app| {
         agent_state(app).starts_with("waiting for approval to run")
     });
-    let doc_text = |app: &AxiomApp, path: &Path| {
+    let doc_text = |app: &SoriteApp, path: &Path| {
         app.ide
             .documents()
             .find(|d| d.path == path)

@@ -26,7 +26,7 @@ use ide_workbench::model::ai::{
 };
 use ide_workbench::model::terminal::LinkTarget;
 
-use super::{AxiomApp, Dialog, to_shortcut};
+use super::{Dialog, SoriteApp, to_shortcut};
 use crate::components;
 use crate::editor_host::GhostText;
 use crate::labels::Labels;
@@ -457,7 +457,7 @@ fn agent_top(ui: &mut egui::Ui, labels: &mut Labels, agent: &AgentView, acts: &m
     }
 }
 
-impl AxiomApp {
+impl SoriteApp {
     pub(super) fn ensure_ai_service(&mut self) -> Result<(), String> {
         self.ide.with_ai(|ai, ide| ai.ensure_service(ide))
     }

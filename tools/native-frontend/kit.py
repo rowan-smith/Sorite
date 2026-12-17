@@ -3,7 +3,7 @@
 the native application and the WebView application and writes one result
 file with the machine's conditions. Advisory; nothing here is a CI gate.
 
-    python3 tools/native-frontend/kit.py run --native target/release/axiom \
+    python3 tools/native-frontend/kit.py run --native target/release/sorite \
         [--web apps/desktop-web/src-tauri/target/release/sorite-web] \
         [--tools DIR_WITH_xlatency_AND_xready] [--fake-lsp PATH] \
         [--workloads open50,split,...] [--runs 3] [--machine physical] --out result.json
@@ -297,7 +297,7 @@ RUST_LINE = "    let value = compute(alpha, beta, gamma); // a line of ordinary 
 def app_argv(kind: str, binary: str, cfg: Path, *args: str) -> tuple[list[str], dict]:
     env = dict(os.environ)
     if kind == "native":
-        env["AXIOM_CONFIG_DIR"] = str(cfg)
+        env["SORITE_CONFIG_DIR"] = str(cfg)
         return [binary, *args], env
     return [binary, "--config", str(cfg), *args], env
 
@@ -407,7 +407,7 @@ def portable_windows(binary: str, folder: Path, provider, wl, tmp: Path) -> dict
     for i, ws in enumerate([folder, folder.parent / "ws2"]):
         cfg = tmp / f"cfg-portable-win{i}-{time.monotonic_ns()}"
         wl.make_config(cfg, ws, provider, False)
-        env = dict(os.environ, AXIOM_CONFIG_DIR=str(cfg))
+        env = dict(os.environ, SORITE_CONFIG_DIR=str(cfg))
         target = ws / ("main.rs" if i == 0 else "f00.rs")
         procs.append(subprocess.Popen([binary, "--perf-idle-memory", "15", str(target)], stdout=subprocess.PIPE,
                                       stderr=subprocess.DEVNULL, text=True, env=env))
@@ -496,7 +496,7 @@ def portable_workloads(apps: dict, names: list[str], runs: int, tmp: Path,
             cfg = tmp / f"cfg-portable-{name}-{time.monotonic_ns()}"
             uses_server = name == "language" and wl.toolchain_settings(binary)
             wl.make_config(cfg, folder, provider, name in wl.TRUSTED, server if uses_server else None)
-            env = dict(os.environ, AXIOM_CONFIG_DIR=str(cfg))
+            env = dict(os.environ, SORITE_CONFIG_DIR=str(cfg))
             if server is not None:
                 env["PATH"] = f"{server.parent}{os.pathsep}{env.get('PATH', '')}"
             proc = subprocess.Popen([binary, "--perf-workload", name, str(folder)], stdout=subprocess.PIPE,
@@ -656,7 +656,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run")
-    r.add_argument("--native", required=True, help="the native application (axiom)")
+    r.add_argument("--native", required=True, help="the native application (sorite)")
     r.add_argument("--web", help="the WebView application (sorite-web)")
     r.add_argument("--tools", help="folder with xready and xlatency (X11)")
     r.add_argument("--fake-lsp", help="ide-fake-lsp, for the language workload")

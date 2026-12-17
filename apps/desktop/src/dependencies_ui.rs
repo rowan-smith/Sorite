@@ -13,7 +13,7 @@ use ide_workbench::model::dependencies_view::{self as model, DependenciesView, R
 use ide_workbench::model::icons::Icon;
 use ide_workbench::model::tests_view;
 
-use super::AxiomApp;
+use super::SoriteApp;
 use crate::components::{self, ToolItem, TreeKey, paint_texts, row_height};
 use crate::labels::Labels;
 use crate::{icons, style};
@@ -36,7 +36,7 @@ enum Act {
     Open(Spot),
 }
 
-impl AxiomApp {
+impl SoriteApp {
     pub(super) fn follow_dependencies(&mut self) {
         let shown = self.shell_view_shown("dependencies");
         self.dependencies.follow(&mut self.ide, shown);

@@ -11,10 +11,6 @@
 //! leaves both the file and the running state unchanged. Each applied
 //! write marks one `Invalidation::ExtensionSettings` naming only the
 //! changed keys. Settings never change grants, trust or access.
-//!
-//! Values stored under an old extension id (see
-//! [`ide_extensions::aliases`]) are read for the new id and moved to it
-//! on the next write.
 
 use std::collections::BTreeMap;
 
@@ -40,7 +36,7 @@ impl Ide {
         language: Option<&str>,
         search: &str,
     ) -> Option<ExtensionSettingsView> {
-        let id = ide_extensions::aliases::resolve(id).0;
+        let id = id.to_owned();
         let workspace = self.extension_workspace_key();
         let theme = self.theme_role_colours();
         let cx = self.settings_context(&workspace, language, &theme);
@@ -62,7 +58,7 @@ impl Ide {
         key: &str,
         language: Option<&str>,
     ) -> Option<Effective> {
-        let id = ide_extensions::aliases::resolve(extension).0;
+        let id = extension.to_owned();
         let declaration = self.setting_declaration(&id, key).ok()?;
         let workspace = self.extension_workspace_key();
         let theme = self.theme_role_colours();
@@ -85,7 +81,7 @@ impl Ide {
         layer: SettingLayer,
         value: SettingData,
     ) -> Result<(), SettingError> {
-        let id = ide_extensions::aliases::resolve(extension).0;
+        let id = extension.to_owned();
         let declaration = self.setting_declaration(&id, key)?;
         let workspace = self.extension_workspace_key();
         {
@@ -126,7 +122,7 @@ impl Ide {
         key: &str,
         layer: SettingLayer,
     ) -> Result<bool, SettingError> {
-        let id = ide_extensions::aliases::resolve(extension).0;
+        let id = extension.to_owned();
         let declaration = self.setting_declaration(&id, key)?;
         let roles = settings::bound_roles(&declaration);
         let workspace = self.extension_workspace_key();
@@ -159,7 +155,7 @@ impl Ide {
     /// the roles its colour settings own. Nothing else changes. The
     /// frontend asks for confirmation first.
     pub fn reset_extension_settings(&mut self, extension: &str) -> Result<(), SettingError> {
-        let id = ide_extensions::aliases::resolve(extension).0;
+        let id = extension.to_owned();
         let record = self
             .extensions
             .get(&id)
@@ -173,17 +169,12 @@ impl Ide {
         let has_roles = roles
             .iter()
             .any(|r| self.settings.appearance.overrides.colours.contains_key(r));
-        let has_values = self
-            .settings
-            .extensions
-            .keys()
-            .any(|k| ide_extensions::aliases::resolve(k).0 == id);
+        let has_values = self.settings.extensions.keys().any(|k| *k == id);
         if !has_roles && !has_values {
             return Ok(());
         }
         self.write_settings(&id, &[], has_roles, |next| {
-            next.extensions
-                .retain(|k, _| ide_extensions::aliases::resolve(k).0 != id);
+            next.extensions.retain(|k, _| *k != id);
             for role in &roles {
                 next.appearance.overrides.colours.remove(role);
             }
@@ -252,7 +243,6 @@ impl Ide {
         change: impl FnOnce(&mut Settings) -> Result<(), SettingError>,
     ) -> Result<(), SettingError> {
         let mut next = self.settings.clone();
-        migrate_alias(&mut next, id);
         change(&mut next)?;
         next.extensions.retain(|_, v| !v.is_empty());
         save_hook(&next, &self.paths.settings())?;
@@ -279,30 +269,9 @@ impl Ide {
     }
 }
 
-/// The stored values of `id`, under its id or an old one.
+/// The stored values of `id`.
 fn stored<'a>(settings: &'a Settings, id: &str) -> Option<&'a ExtensionSettingValues> {
-    settings.extensions.get(id).or_else(|| {
-        settings
-            .extensions
-            .iter()
-            .find(|(k, _)| ide_extensions::aliases::resolve(k).0 == id)
-            .map(|(_, v)| v)
-    })
-}
-
-/// Move values stored under an old id to `id` (values under `id` win).
-fn migrate_alias(settings: &mut Settings, id: &str) {
-    let old: Vec<String> = settings
-        .extensions
-        .keys()
-        .filter(|k| k.as_str() != id && ide_extensions::aliases::resolve(k).0 == id)
-        .cloned()
-        .collect();
-    for key in old {
-        if let Some(values) = settings.extensions.remove(&key) {
-            settings.extensions.entry(id.to_owned()).or_insert(values);
-        }
-    }
+    settings.extensions.get(id)
 }
 
 /// The values of `id`, created within the bound.

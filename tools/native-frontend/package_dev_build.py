@@ -9,7 +9,7 @@ and BUILD-INFO.json, and archives them: .zip on Windows, .tar.gz elsewhere.
 Nothing is signed and nothing is published; the name and BUILD-INFO say so.
 
 With --preview-host, the isolated preview host (ADR 0084) goes beside it
-as `axiom-preview-host`, where the workbench looks for it, and its crates
+as `sorite-preview-host`, where the workbench looks for it, and its crates
 join the notices.
 
 Usage: package_dev_build.py --binary PATH --target TRIPLE --out DIR
@@ -30,8 +30,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/packaging"))
 import devarchive  # noqa: E402
-PACKAGE = "axiom-desktop"
-HOST_PACKAGE = "axiom-preview-host"
+PACKAGE = "sorite-desktop"
+HOST_PACKAGE = "sorite-preview-host"
 
 README = """# Sorite native workbench: experimental development build
 
@@ -55,7 +55,7 @@ Run `sorite-native` (or `sorite-native.exe`) with a folder or file. Set
 - macOS: the Markdown preview and extension panels open in a window of
   their own beside the workbench.
 
-`axiom-preview-host` must stay next to `sorite-native`: it is the separate
+`sorite-preview-host` must stay next to `sorite-native`: it is the separate
 process that shows web content, so the workbench never loads a browser
 engine itself.
 
@@ -142,7 +142,7 @@ def main() -> int:
     ap.add_argument("--binary", required=True)
     ap.add_argument("--target", required=True)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--preview-host", help="the release axiom-preview-host for the same target")
+    ap.add_argument("--preview-host", help="the release sorite-preview-host for the same target")
     ap.add_argument("--smoke", choices=["passed", "failed", "not-run"], default="not-run")
     ap.add_argument("--smoke-note", default="")
     a = ap.parse_args()
@@ -184,7 +184,7 @@ def main() -> int:
         exe = "sorite-native.exe" if "windows" in a.target else "sorite-native"
         shutil.copy2(a.binary, root / exe)
         if a.preview_host:
-            host = "axiom-preview-host.exe" if "windows" in a.target else "axiom-preview-host"
+            host = "sorite-preview-host.exe" if "windows" in a.target else "sorite-preview-host"
             shutil.copy2(a.preview_host, root / host)
         (root / "README-EXPERIMENTAL.md").write_text(README, encoding="utf-8")
         shutil.copy2(ROOT / "LICENSE", root / "LICENSE")

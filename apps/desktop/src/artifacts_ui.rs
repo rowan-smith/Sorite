@@ -18,7 +18,7 @@ use ide_editor_view::{Pos, Sel, View};
 use ide_workbench::model::artifacts::{self as model, DocumentSource, Follow, Pages};
 use ide_workbench::model::shell::TabKey;
 
-use super::{AxiomApp, Dialog};
+use super::{Dialog, SoriteApp};
 use crate::text_view;
 use crate::workflows::{Picked, Picker};
 
@@ -62,7 +62,7 @@ impl ArtifactChoice {
     }
 }
 
-impl AxiomApp {
+impl SoriteApp {
     /// The artifact of the active tab, if it shows one.
     fn active_artifact(&self) -> Option<ArtifactId> {
         self.shell.active_tab().and_then(TabKey::artifact)

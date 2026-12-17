@@ -438,33 +438,6 @@ fn safety_roles_and_unknown_roles_cannot_be_overridden() {
 }
 
 #[test]
-fn values_under_an_old_id_are_read_and_moved_on_write() {
-    let f = fixture("[extensions.\"axiom.generic\".settings]\nlevel = 3\n");
-    let mut ide = ide(&f);
-    let level = ide
-        .extension_setting("axiom.generic", "level", None)
-        .unwrap();
-    assert_eq!(level.value, SettingData::Integer(3));
-    let level = ide
-        .extension_setting("sorite.generic", "level", None)
-        .unwrap();
-    assert_eq!(level.value, SettingData::Integer(3));
-    ide.set_extension_setting(
-        "sorite.generic",
-        "level",
-        SettingLayer::User,
-        SettingData::Integer(4),
-    )
-    .unwrap();
-    let text = settings_text(&f);
-    assert!(!text.contains("axiom.generic"), "{text}");
-    assert!(
-        text.contains("[extensions.\"sorite.generic\".settings]"),
-        "{text}"
-    );
-}
-
-#[test]
 fn a_stored_value_that_no_longer_fits_is_ignored_with_a_note() {
     let f = fixture("[extensions.\"sorite.guides\".settings]\nopacity = 500\nremoved = true\n");
     let ide = ide(&f);

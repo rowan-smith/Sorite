@@ -90,8 +90,8 @@ mod tests {
         for bad in [
             "",
             "read_range",
-            "Axiom.read",
-            "axiom.",
+            "Sorite.read",
+            "sorite.",
             ".x",
             "a.b-c",
             "a.1b",

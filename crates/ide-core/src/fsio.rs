@@ -862,7 +862,7 @@ pub(crate) fn replace_owned_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     };
     fs::create_dir_all(parent)?;
     let mut temp = tempfile::Builder::new()
-        .prefix(".axiom-")
+        .prefix(".sorite-")
         .suffix(".tmp")
         .tempfile_in(parent)?;
     temp.as_file_mut().write_all(bytes)?;
@@ -886,7 +886,7 @@ pub(crate) fn replace_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> 
     };
     fs::create_dir_all(parent)?;
     let mut temp = tempfile::Builder::new()
-        .prefix(".axiom-")
+        .prefix(".sorite-")
         .suffix(".tmp")
         .make_in(parent, |path| {
             fs::OpenOptions::new()
@@ -1474,7 +1474,7 @@ mod tests {
         // The old implementation's predictable temp name, pre-planted.
         let planted = dir
             .path()
-            .join(format!(".a.txt.axiom-save-{}", std::process::id()));
+            .join(format!(".a.txt.sorite-save-{}", std::process::id()));
         std::os::unix::fs::symlink(&sentinel, &planted).unwrap();
         save_checked(&path, b"mine", &[present(&path)], LIMIT).unwrap();
         assert_eq!(fs::read_to_string(&sentinel).unwrap(), "untouched");

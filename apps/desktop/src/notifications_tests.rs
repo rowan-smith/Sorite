@@ -15,14 +15,14 @@ use ide_core::notifications::{
     NotificationTarget,
 };
 
-use super::super::AxiomApp;
+use super::super::SoriteApp;
 use super::kit::{Workspace, frames, press, wait_until};
 
 fn workspace() -> Workspace {
     Workspace::new().file("src/main.rs", "fn main() {\n    helper();\n}\n")
 }
 
-fn opened(ws: &Workspace) -> Harness<'static, AxiomApp> {
+fn opened(ws: &Workspace) -> Harness<'static, SoriteApp> {
     let mut h = ws.open();
     wait_until(&mut h, "the folder to open", |app| {
         app.ide.workspace().is_some()
@@ -31,7 +31,7 @@ fn opened(ws: &Workspace) -> Harness<'static, AxiomApp> {
     h
 }
 
-fn command(h: &mut Harness<'static, AxiomApp>, id: &str) {
+fn command(h: &mut Harness<'static, SoriteApp>, id: &str) {
     let ctx = h.ctx.clone();
     h.state_mut().run_command(id, &ctx);
     frames(h, 2);
@@ -41,19 +41,19 @@ fn spec(level: NotificationLevel, title: &str) -> NotificationSpec {
     NotificationSpec::new(level, NotificationSource::Subsystem("tasks"), title, "")
 }
 
-fn notify(h: &mut Harness<'static, AxiomApp>, spec: NotificationSpec) -> u64 {
+fn notify(h: &mut Harness<'static, SoriteApp>, spec: NotificationSpec) -> u64 {
     let id = h.state_mut().ide.notify(spec);
     frames(h, 2);
     id
 }
 
-fn transient_count(h: &Harness<'static, AxiomApp>) -> usize {
+fn transient_count(h: &Harness<'static, SoriteApp>) -> usize {
     // Rows of the centre have no dismiss button named like this while it
     // is hidden: every one found is a transient notification.
     h.query_all_by_label("Dismiss notification").count()
 }
 
-fn rows(h: &Harness<'static, AxiomApp>) -> Vec<String> {
+fn rows(h: &Harness<'static, SoriteApp>) -> Vec<String> {
     h.query_all_by_role(Role::ListItem)
         .filter_map(|n| n.accesskit_node().label())
         .collect()
@@ -199,7 +199,7 @@ fn the_centre_works_from_the_keyboard() {
     }
     frames(&mut h, 3);
     let focused = || {
-        move |h: &Harness<'static, AxiomApp>| {
+        move |h: &Harness<'static, SoriteApp>| {
             h.query_by(|n| n.is_focused())
                 .and_then(|n| n.accesskit_node().label())
                 .unwrap_or_default()

@@ -7,7 +7,7 @@ use eframe::egui::{self, Role, WidgetInfo};
 use ide_workbench::model::icons::Icon;
 use ide_workbench::model::tests_view::{self as model, Row, TestsView, Tone};
 
-use super::AxiomApp;
+use super::SoriteApp;
 use crate::components::{self, ToolItem, TreeKey, paint_texts, row_height};
 use crate::labels::Labels;
 use crate::{icons, style};
@@ -27,7 +27,7 @@ enum Act {
     Open(std::path::PathBuf, Option<u32>),
 }
 
-impl AxiomApp {
+impl SoriteApp {
     /// A test run mark's menu: Run and Debug through the core's
     /// at-cursor commands, after the caret moves to the test's line.
     pub(super) fn test_mark_menu(&mut self, ctx: &egui::Context) {

@@ -81,10 +81,14 @@ jobs:
         run: python3 -m unittest discover -s tools/ci
       # Every push: a renamed or removed test must not leave a language
       # compatibility cell pointing at nothing (013E).
-      - name: Language compatibility matrices
+      - name: Language matrices and reference pages
         run: |
           python3 -m unittest discover -s tools/docs
           python3 tools/docs/language_matrix.py --check
+          python3 tools/docs/reference.py --check
+      # Every push: no new use of the earlier working name (2026-12-17 rename).
+      - name: Legacy branding
+        run: python3 tools/ci/legacy_branding.py
       - name: Select validation
         id: plan
         env:
@@ -199,22 +203,22 @@ jobs:
       - name: Smoke test - launch the desktop app
         if: needs.plan.outputs.desktop_smoke == 'true'
         run: |
-          cargo build -p axiom-desktop --locked
+          cargo build -p sorite-desktop --locked
           # Software rendering (Mesa llvmpipe): the automatic choice (glow),
           # then wgpu asked for (it may fall back to glow; the log says).
-          export RUST_LOG=axiom=info AXIOM_CONFIG_DIR="$RUNNER_TEMP/axiom-config"
-          timeout 120 xvfb-run -a -s "-screen 0 1280x800x24" target/debug/axiom --perf-startup README.md
-          timeout 120 xvfb-run -a -s "-screen 0 1280x800x24" target/debug/axiom --renderer wgpu --perf-startup README.md
+          export RUST_LOG=sorite=info SORITE_CONFIG_DIR="$RUNNER_TEMP/sorite-config"
+          timeout 120 xvfb-run -a -s "-screen 0 1280x800x24" target/debug/sorite --perf-startup README.md
+          timeout 120 xvfb-run -a -s "-screen 0 1280x800x24" target/debug/sorite --renderer wgpu --perf-startup README.md
       - name: Accessibility tree the screen readers read (AT-SPI, NF-005)
         if: needs.plan.outputs.desktop_smoke == 'true'
         run: |
           sudo apt-get install -y --no-install-recommends at-spi2-core gir1.2-atspi-2.0 python3-gi dbus-x11
-          dbus-run-session -- xvfb-run -a -s "-screen 0 1280x800x24" /usr/bin/python3 tools/native-frontend/a11y_tree_check.py target/debug/axiom
+          dbus-run-session -- xvfb-run -a -s "-screen 0 1280x800x24" /usr/bin/python3 tools/native-frontend/a11y_tree_check.py target/debug/sorite
       - name: Keyboard, input method and clipboard in a real window (X11, NF-006)
         if: needs.plan.outputs.desktop_smoke == 'true'
         run: |
           sudo apt-get install -y --no-install-recommends xdotool x11-xkb-utils xclip
-          xvfb-run -a -s "-screen 0 1280x800x24" python3 tools/native-frontend/keyboard_check.py target/debug/axiom
+          xvfb-run -a -s "-screen 0 1280x800x24" python3 tools/native-frontend/keyboard_check.py target/debug/sorite
       - name: Measurement kit self-test (NF-009)
         if: needs.plan.outputs.desktop_smoke == 'true'
         run: python3 tools/native-frontend/kit.py selftest
@@ -228,7 +232,7 @@ jobs:
         if: needs.plan.outputs.desktop_smoke == 'true' && needs.plan.outputs.tier == 'extended'
         run: |
           xvfb-run -a -s "-screen 0 1280x800x24" python3 tools/native-frontend/kit.py run \
-            --native target/debug/axiom --only self,workloads --workloads open50,split,multiselect,idle \
+            --native target/debug/sorite --only self,workloads --workloads open50,split,multiselect,idle \
             --runs 1 --out "$RUNNER_TEMP/kit-linux.json"
       - uses: actions/upload-artifact@v4
         if: needs.plan.outputs.desktop_smoke == 'true' && needs.plan.outputs.tier == 'extended'
@@ -289,11 +293,11 @@ jobs:
         if: ${{ !cancelled() && needs.plan.outputs.other_os == 'true' }}
         shell: bash
         env:
-          RUST_LOG: axiom=info
+          RUST_LOG: sorite=info
         run: |
           # No `timeout` on macOS: perl's alarm bounds the run instead.
-          AXIOM_CONFIG_DIR="$RUNNER_TEMP/axiom-config" perl -e 'alarm shift; exec @ARGV' 120 \
-            target/debug/axiom --perf-startup README.md
+          SORITE_CONFIG_DIR="$RUNNER_TEMP/sorite-config" perl -e 'alarm shift; exec @ARGV' 120 \
+            target/debug/sorite --perf-startup README.md
       - name: Accessibility tree the screen readers read (UI Automation / AX, NF-005)
         # Only after "Build workspace and tests" built the app.
         if: ${{ !cancelled() && needs.plan.outputs.other_os == 'true' }}
@@ -304,7 +308,7 @@ jobs:
             "$py" -m pip install --quiet --break-system-packages pyobjc-framework-ApplicationServices || "$py" -m pip install --quiet pyobjc-framework-ApplicationServices
           fi
           status=0
-          "$py" tools/native-frontend/a11y_tree_check.py target/debug/axiom || status=$?
+          "$py" tools/native-frontend/a11y_tree_check.py target/debug/sorite || status=$?
           if [ "$status" = 3 ]; then
             # The AX API needs a permission this runner may not grant; the
             # ledger keeps a pending verification row until it is checked.
@@ -317,7 +321,7 @@ jobs:
         shell: bash
         run: |
           py="$(command -v python3 || command -v python)"
-          exe=target/debug/axiom; [ "$RUNNER_OS" = Windows ] && exe=target/debug/axiom.exe
+          exe=target/debug/sorite; [ "$RUNNER_OS" = Windows ] && exe=target/debug/sorite.exe
           "$py" tools/native-frontend/kit.py run --native "$exe" --only self --runs 1 --out "$RUNNER_TEMP/kit-${{ matrix.os }}.json"
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && needs.plan.outputs.other_os_tests == 'true' }}
@@ -762,7 +766,7 @@ jobs:
         env:
           DOTNET_CLI_TELEMETRY_OPTOUT: "1"
           DOTNET_NOLOGO: "1"
-        run: cargo test --locked -p axiom-desktop acceptance -- --ignored --test-threads=1
+        run: cargo test --locked -p sorite-desktop acceptance -- --ignored --test-threads=1
       - name: WebKitGTK headers and the frontend for the WebView workbench
         if: ${{ !cancelled() && matrix.slice == 'webview-acceptance' }}
         run: |
@@ -907,10 +911,10 @@ jobs:
         if: ${{ !cancelled() && matrix.slice == 'langs' }}
         shell: bash
         run: |
-          cargo build --locked -p axiom-desktop
+          cargo build --locked -p sorite-desktop
           # No `timeout` on macOS: perl's alarm bounds the run instead.
-          AXIOM_CONFIG_DIR="$RUNNER_TEMP/axiom-config" perl -e 'alarm shift; exec @ARGV' 120 \
-            target/debug/axiom --perf-startup README.md
+          SORITE_CONFIG_DIR="$RUNNER_TEMP/sorite-config" perl -e 'alarm shift; exec @ARGV' 120 \
+            target/debug/sorite --perf-startup README.md
       - name: Java against a real JDK, Maven, Gradle and JDT LS
         if: ${{ !cancelled() && matrix.slice == 'java' }}
         shell: bash
@@ -1066,7 +1070,7 @@ jobs:
           tools: ' ra dotnet python node java cpp debug '
       - uses: Swatinem/rust-cache@v2
       - name: Build the native tests
-        run: cargo test --locked -p axiom-desktop --no-run
+        run: cargo test --locked -p sorite-desktop --no-run
       - name: Rust, .NET and Python through the native workbench
         if: ${{ !cancelled() }}
         env:
@@ -1074,19 +1078,19 @@ jobs:
           # workbench reports it missing and starts nothing (MV-3 matrix:
           # unsupported), as the core's tests_real does.
           TESTS_REAL_UNSUPPORTED: ${{ runner.os == 'macOS' && 'netcoredbg' || '' }}
-        run: "cargo test --locked -p axiom-desktop ui_tests::acceptance:: -- --ignored --test-threads=1"
+        run: "cargo test --locked -p sorite-desktop ui_tests::acceptance:: -- --ignored --test-threads=1"
       - name: Java through the native workbench
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p axiom-desktop acceptance_tools::java -- --ignored --test-threads=1 --nocapture
+        run: cargo test --locked -p sorite-desktop acceptance_tools::java -- --ignored --test-threads=1 --nocapture
       - name: TypeScript through the native workbench
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p axiom-desktop acceptance_tools::typescript -- --ignored --test-threads=1 --nocapture
+        run: cargo test --locked -p sorite-desktop acceptance_tools::typescript -- --ignored --test-threads=1 --nocapture
       - name: C++ through the native workbench
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p axiom-desktop acceptance_tools::cpp -- --ignored --test-threads=1 --nocapture
+        run: cargo test --locked -p sorite-desktop acceptance_tools::cpp -- --ignored --test-threads=1 --nocapture
       - name: SQL through the native workbench (no database)
         if: ${{ !cancelled() }}
-        run: "cargo test --locked -p axiom-desktop ui_tests::sql:: -- --test-threads=1"
+        run: "cargo test --locked -p sorite-desktop ui_tests::sql:: -- --test-threads=1"
 
   dependencies:
     name: Licences and advisories
@@ -1198,13 +1202,13 @@ jobs:
         run: |
           id
           cargo build --locked
-          BIN="$PWD/target/debug/axiom-preview-host"
+          BIN="$PWD/target/debug/sorite-preview-host"
           # Ubuntu 24.04 confines unprivileged user namespaces with
           # AppArmor: the same profile the WebView job gives its binary.
           if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ]; then
-            printf 'abi <abi/4.0>,\ninclude <tunables/global>\n\nprofile axiom-preview-host %s flags=(unconfined) {\n  userns,\n}\n' \
-              "$BIN" | sudo tee /etc/apparmor.d/axiom-preview-host
-            sudo apparmor_parser -r /etc/apparmor.d/axiom-preview-host
+            printf 'abi <abi/4.0>,\ninclude <tunables/global>\n\nprofile sorite-preview-host %s flags=(unconfined) {\n  userns,\n}\n' \
+              "$BIN" | sudo tee /etc/apparmor.d/sorite-preview-host
+            sudo apparmor_parser -r /etc/apparmor.d/sorite-preview-host
           fi
           xvfb-run -a -s "-screen 0 1280x900x24" cargo test --locked -- --ignored --nocapture
       - name: The real host on the runner's desktop
@@ -1227,11 +1231,11 @@ jobs:
           "$py" -m venv "$RUNNER_TEMP/venv"
           if [ "$RUNNER_OS" = Windows ]; then py="$RUNNER_TEMP/venv/Scripts/python.exe"; else py="$RUNNER_TEMP/venv/bin/python"; fi
           "$py" -m pip install --quiet psutil
-          cargo build --release --locked -p axiom-desktop
+          cargo build --release --locked -p sorite-desktop
           cargo build --release --locked --manifest-path apps/preview-host/Cargo.toml
           exe="${{ runner.os == 'Windows' && '.exe' || '' }}"
-          AXIOM_PREVIEW_HOST="$PWD/apps/preview-host/target/release/axiom-preview-host$exe" \
-            "$py" tools/perf/preview_reclamation.py "target/release/axiom$exe" | tee "$RUNNER_TEMP/preview-reclamation.json"
+          SORITE_PREVIEW_HOST="$PWD/apps/preview-host/target/release/sorite-preview-host$exe" \
+            "$py" tools/perf/preview_reclamation.py "target/release/sorite$exe" | tee "$RUNNER_TEMP/preview-reclamation.json"
       - uses: actions/upload-artifact@v4
         if: runner.os != 'Linux' && always()
         with:
@@ -1403,7 +1407,7 @@ jobs:
     if: >-
       always() && needs.result.result == 'success' &&
       ((github.event_name == 'push' && endsWith(github.event.head_commit.message, '[dev-build]') &&
-        (needs.plan.outputs.web == 'true' || contains(format(' {0} ', needs.plan.outputs.packages), ' axiom-desktop '))) ||
+        (needs.plan.outputs.web == 'true' || contains(format(' {0} ', needs.plan.outputs.packages), ' sorite-desktop '))) ||
        (github.event_name == 'workflow_dispatch' && inputs.dev_builds))
     strategy:
       fail-fast: false
@@ -1522,7 +1526,7 @@ jobs:
     if: >-
       always() && needs.result.result == 'success' &&
       ((github.event_name == 'push' && endsWith(github.event.head_commit.message, '[dev-build]') &&
-        (needs.plan.outputs.web == 'true' || contains(format(' {0} ', needs.plan.outputs.packages), ' axiom-desktop '))) ||
+        (needs.plan.outputs.web == 'true' || contains(format(' {0} ', needs.plan.outputs.packages), ' sorite-desktop '))) ||
        (github.event_name == 'workflow_dispatch' && inputs.dev_builds))
     strategy:
       fail-fast: false
@@ -1538,7 +1542,7 @@ jobs:
       run:
         shell: bash
     env:
-      BIN: target/${{ matrix.target }}/release/axiom${{ contains(matrix.target, 'windows') && '.exe' || '' }}
+      BIN: target/${{ matrix.target }}/release/sorite${{ contains(matrix.target, 'windows') && '.exe' || '' }}
     steps:
       - uses: actions/checkout@v4
       - name: Install the toolchain pinned in rust-toolchain.toml
@@ -1559,12 +1563,12 @@ jobs:
         env:
           SORITE_COMMIT: ${{ github.sha }}
         run: |
-          cargo build --release --locked -p axiom-desktop --target ${{ matrix.target }}
+          cargo build --release --locked -p sorite-desktop --target ${{ matrix.target }}
           cargo build --release --locked --manifest-path apps/preview-host/Cargo.toml --target ${{ matrix.target }}
       - name: Smoke test (first frame presented)
         id: smoke
         env:
-          AXIOM_CONFIG_DIR: ${{ runner.temp }}/axiom-config
+          SORITE_CONFIG_DIR: ${{ runner.temp }}/sorite-config
         run: |
           if [ "${{ matrix.target }}" = x86_64-apple-darwin ] && ! arch -x86_64 /usr/bin/true 2>/dev/null; then
             echo "result=not-run" >> "$GITHUB_OUTPUT"
@@ -1585,7 +1589,7 @@ jobs:
       - name: Package (README, licence, third-party notices, build info)
         run: |
           py="$(command -v python3 || command -v python)"
-          host="apps/preview-host/target/${{ matrix.target }}/release/axiom-preview-host${{ contains(matrix.target, 'windows') && '.exe' || '' }}"
+          host="apps/preview-host/target/${{ matrix.target }}/release/sorite-preview-host${{ contains(matrix.target, 'windows') && '.exe' || '' }}"
           "$py" tools/native-frontend/package_dev_build.py --binary "$BIN" --target ${{ matrix.target }} \
             --preview-host "$host" \
             --out "$RUNNER_TEMP/dev-build" --smoke "${{ steps.smoke.outputs.result }}" \

@@ -16,7 +16,7 @@ use ide_workbench::model::change_requests::{
 };
 use ide_workbench::model::icons::Icon;
 
-use super::{AxiomApp, Dialog};
+use super::{Dialog, SoriteApp};
 use crate::components;
 use crate::icons;
 use crate::labels::Labels;
@@ -466,7 +466,7 @@ fn patch(ui: &mut egui::Ui, labels: &mut Labels, file: &ChangedFile, asks: &mut 
     }
 }
 
-impl AxiomApp {
+impl SoriteApp {
     /// The section under the Version Control tool window's changes.
     pub(super) fn change_requests_section(&mut self, ui: &mut egui::Ui) {
         let view = self.change_requests.view(&mut self.ide);

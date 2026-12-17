@@ -120,7 +120,7 @@ mod tests {
     fn splits_a_tree_into_budget_scopes() {
         let tree = ProcessTreeMemory {
             processes: vec![
-                p(1, "axiom", 120_000, Some(100_000)),
+                p(1, "sorite", 120_000, Some(100_000)),
                 p(2, "rust-analyzer", 60_000, Some(50_000)),
                 p(3, "proc-macro-srv", 9_000, Some(8_000)),
                 p(4, "bash", 4_000, Some(3_000)),
@@ -146,7 +146,7 @@ mod tests {
     #[test]
     fn falls_back_to_rss_when_a_process_has_no_pss() {
         let tree = ProcessTreeMemory {
-            processes: vec![p(1, "axiom", 100, Some(90)), p(2, "x", 50, None)],
+            processes: vec![p(1, "sorite", 100, Some(90)), p(2, "x", 50, None)],
         };
         let s = split(&tree, &[], 0).unwrap();
         assert_eq!((s.measure, s.whole_tree_kib), ("rss", 150));

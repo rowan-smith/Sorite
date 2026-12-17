@@ -206,6 +206,7 @@ Follow-ups recorded by the [Phase 2 hardening](./phase-2-hardening.md) pass:
 
 ### P2-6 Migrate internal identifiers to Sorite
 
+- **Done 2026-12-17 (owner decision: hard rename before final Phase 3 acceptance).** Every project-owned name now uses Sorite, with no aliases or migration; see [Names and identifiers](../development/naming.md) and [ADR 0097](../adr/0097-distribution-and-first-launch.md#hard-rename). The plan below is kept as it was decided.
 - **Outcome:** config directory, environment variables and ids renamed with the migration in [Names and identifiers](../development/naming.md), if and when the name is final.
 - **Owner decision, 2026-12-16:** a dedicated branding cleanup before the first public release, scheduled in Phase 5 final readiness. The settings folder already moved in Phase 3 038.
   - Rename the remaining internal executable (`axiom`) and application identifiers where appropriate.

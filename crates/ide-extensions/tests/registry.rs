@@ -37,27 +37,10 @@ fn every_existing_manifest_still_loads() {
         let text = fs::read_to_string(&path).unwrap();
         let manifest = Manifest::parse(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         assert!(manifest.manifest_version < 4, "{}", path.display());
-        // Upgraded: no permissions, eager activation, old ids rewritten.
+        // Upgraded: no permissions, eager activation.
         assert!(manifest.permissions.is_empty());
         assert_eq!(manifest.activation, [ActivationEvent::Startup]);
         assert!(manifest.is_compatible().is_ok());
-        assert!(!manifest.id.starts_with("axiom."), "{}", manifest.id);
-        assert!(
-            manifest
-                .capability_bindings()
-                .iter()
-                .all(|b| !b.provider.starts_with("axiom.")),
-            "{}",
-            path.display()
-        );
-        if text.contains("\"axiom.") {
-            assert!(!manifest.renamed.is_empty());
-            assert!(
-                ide_extensions::validate(&text)
-                    .iter()
-                    .all(|d| d.severity == ide_extensions::Severity::Warning)
-            );
-        }
         seen += 1;
     }
     assert!(seen >= 9);
@@ -550,7 +533,6 @@ fn identity_is_the_installation_not_the_declared_name() {
 fn a_file_on_disk_cannot_claim_a_built_in() {
     let dir = tempfile::tempdir().unwrap();
     install(dir.path(), "fake", &v4("sorite.rust", "9.0.0", ""));
-    install(dir.path(), "old", &v4("axiom.rust", "9.0.0", ""));
     let mut r = ExtensionRegistry::new();
     r.add(
         ExtensionSource::Bundled,
@@ -563,7 +545,7 @@ fn a_file_on_disk_cannot_claim_a_built_in() {
         .iter()
         .filter(|r| matches!(r.source, ExtensionSource::User(_)))
         .collect();
-    assert_eq!(user.len(), 2);
+    assert_eq!(user.len(), 1);
     for record in user {
         assert!(
             matches!(&record.state, ExtensionState::Invalid(m) if m.contains("Sorite's own")),
@@ -573,10 +555,8 @@ fn a_file_on_disk_cannot_claim_a_built_in() {
         assert!(!record.is_built_in());
     }
     assert!(r.get("sorite.rust").unwrap().is_built_in());
-    // Old ids still find built-ins (settings written before the rename).
-    assert!(r.get("axiom.rust").unwrap().is_built_in());
-    assert_eq!(r.set_enabled("axiom.rust", false), Ok(true));
-    assert_eq!(state(&r, "sorite.rust"), ExtensionState::Disabled);
+    // The working name's `axiom.*` ids are not aliases (2026-12-17 rename).
+    assert!(r.get("axiom.rust").is_none());
 }
 
 /// A format 4 manifest with a `zz` language and one adapter table body.

@@ -7,7 +7,7 @@ use eframe::egui::{self, Role, Sense, WidgetInfo};
 use ide_core::profiling::{BenchmarkId, ProfileId, ProfileState};
 use ide_workbench::model::profiler::{self as model, ProfilerView, Tab};
 
-use super::AxiomApp;
+use super::SoriteApp;
 use crate::components::row_height;
 use crate::labels::Labels;
 use crate::style;
@@ -27,7 +27,7 @@ enum Act {
     Frame(ProfileId, u32),
 }
 
-impl AxiomApp {
+impl SoriteApp {
     pub(super) fn follow_profiler(&mut self) {
         let shown = self.shell_view_shown("profiler");
         self.profiler.follow(&self.ide, shown);

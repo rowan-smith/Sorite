@@ -20,7 +20,7 @@ New or updated tests and commands run, with results.
 
 ## Performance
 
-Hot paths, memory or background work affected; measurements if relevant (`axiom-perf`, `--perf-typing`).
+Hot paths, memory or background work affected; measurements if relevant (`sorite-perf`, `--perf-typing`).
 
 ## Security
 

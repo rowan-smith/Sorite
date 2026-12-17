@@ -13,7 +13,7 @@ real window (X11), through XTEST (xdotool):
 It does not drive a real CJK input method (IBus, Fcitx) or candidate
 windows: see the manual protocol (docs/docs/testing/input-method-protocol.md).
 
-    xvfb-run -a -s "-screen 0 1280x800x24" python3 tools/native-frontend/keyboard_check.py target/debug/axiom
+    xvfb-run -a -s "-screen 0 1280x800x24" python3 tools/native-frontend/keyboard_check.py target/debug/sorite
 
 Needs xdotool, setxkbmap and xclip. Restores the "us" layout afterwards.
 """
@@ -40,7 +40,7 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         target = Path(tmp) / "a.txt"
         target.write_bytes(b"alpha beta gamma\nsecond line\n")
-        env = dict(os.environ, AXIOM_CONFIG_DIR=str(Path(tmp) / "config"))
+        env = dict(os.environ, SORITE_CONFIG_DIR=str(Path(tmp) / "config"))
         # First launch is done (Phase 3 038): this check drives the editor,
         # and the first-launch dialog would take its keys.
         (Path(tmp) / "config").mkdir(exist_ok=True)

@@ -1005,7 +1005,7 @@ static RESULTS: AtomicU64 = AtomicU64::new(0);
 /// A fresh folder for one run's TRX files, outside the workspace.
 pub(crate) fn results_dir() -> PathBuf {
     std::env::temp_dir().join(format!(
-        "axiom-trx-{}-{}",
+        "sorite-trx-{}-{}",
         std::process::id(),
         RESULTS.fetch_add(1, Ordering::Relaxed)
     ))
@@ -1416,7 +1416,7 @@ impl OutputParser for DotnetParser {
         if dir.starts_with(std::env::temp_dir())
             && dir
                 .file_name()
-                .is_some_and(|n| n.to_string_lossy().starts_with("axiom-trx-"))
+                .is_some_and(|n| n.to_string_lossy().starts_with("sorite-trx-"))
         {
             let _ = std::fs::remove_dir_all(&dir);
         }

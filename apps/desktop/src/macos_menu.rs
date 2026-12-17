@@ -6,7 +6,7 @@
 //! in-window menu draws the same structure. This module only mirrors that
 //! value into an `NSMenu` when it changes and hands picked entries back as
 //! [`app_menu::Action`]s, which the app carries out through the same calls
-//! as the in-window menu (`AxiomApp::apply_bar_action`): no command
+//! as the in-window menu (`SoriteApp::apply_bar_action`): no command
 //! handler, shortcut table or state of its own.
 //!
 //! Key equivalents. A menu key equivalent takes the key before the window

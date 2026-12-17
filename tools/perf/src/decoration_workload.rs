@@ -5,8 +5,8 @@
 //! owner turns that fill checkpoints, rapid edits a key a frame,
 //! go-to-line navigation, and the checkpoints kept.
 //!
-//! `cargo run --release -p axiom-perf -- --decorations [--iterations N] [--json]`.
-//! Memory is per process: set `AXIOM_DECORATIONS_ONLY` to one of
+//! `cargo run --release -p sorite-perf -- --decorations [--iterations N] [--json]`.
+//! Memory is per process: set `SORITE_DECORATIONS_ONLY` to one of
 //! `neither`, `brackets`, `indents` or `both` to run one configuration.
 //! Core side only; drawing is the frontends'. Advisory numbers.
 
@@ -61,7 +61,7 @@ pub fn run(iterations: usize) -> Result<Workload, String> {
         text.lines().count()
     ));
     memory.push(memory_json("before any session"));
-    let only = std::env::var("AXIOM_DECORATIONS_ONLY").ok();
+    let only = std::env::var("SORITE_DECORATIONS_ONLY").ok();
     for (name, enabled) in CONFIGS
         .iter()
         .filter(|(name, _)| only.as_deref().is_none_or(|o| o == *name))

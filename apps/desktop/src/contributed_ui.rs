@@ -18,13 +18,13 @@ use ide_workbench::model::declarative::{
 use ide_workbench::model::icons::Icon;
 use ide_workbench::model::views;
 
-use super::AxiomApp;
+use super::SoriteApp;
 use crate::components::{self, TreeKey};
 use crate::icons;
 use crate::labels::Labels;
 use crate::style;
 
-impl AxiomApp {
+impl SoriteApp {
     /// Once per frame, after the core's changes were routed: follow the
     /// registry, refresh shown views whose data changed, take answers.
     pub(super) fn follow_contributed(
@@ -295,7 +295,7 @@ fn user_text(ui: &mut egui::Ui, labels: &mut Labels, text: &str, color: egui::Co
     labels.paint(ui.painter(), rect.min, &l);
 }
 
-impl AxiomApp {
+impl SoriteApp {
     /// Run a command an extension contributed to a surface through the
     /// one command path: the core judges it for the surface's `scene` and
     /// runs it as its contributor; a frontend command comes back here.

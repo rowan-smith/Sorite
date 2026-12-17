@@ -19,7 +19,7 @@ use ide_workbench::model::run_configs::{
     self as model, ComponentRow, Confirm, Editor, EnvRow, Field, ReadyChoice, Row, StatusItem,
 };
 
-use super::AxiomApp;
+use super::SoriteApp;
 use crate::{components, icons, style};
 
 /// What the toolbar and the status bar show of the run configurations,
@@ -66,7 +66,7 @@ enum Act {
     Close,
 }
 
-impl AxiomApp {
+impl SoriteApp {
     /// The selector's list: configurations with favourites first, then
     /// Edit Configurations. Returns a configuration the person picked.
     pub(super) fn configuration_menu(&mut self, ui: &mut egui::Ui) -> Option<String> {

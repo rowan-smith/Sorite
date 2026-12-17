@@ -17,7 +17,7 @@ use ide_editor_view::{Pos, Sel, View};
 use ide_workbench::model::diff::{self as model, Colours, Column, DiffSource, Layout, Page, Row};
 use ide_workbench::model::shell::TabKey;
 
-use super::{AxiomApp, Notice};
+use super::{Notice, SoriteApp};
 use crate::labels::Labels;
 use crate::present::DIFF_SLOT;
 use crate::text_view;
@@ -145,7 +145,7 @@ fn user_text(
     response
 }
 
-impl AxiomApp {
+impl SoriteApp {
     /// Open a comparison of `path` in the active editor group: the
     /// provider's comparison `choice`, or with `None` the first one that
     /// shows a change.

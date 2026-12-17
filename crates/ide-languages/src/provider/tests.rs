@@ -21,8 +21,8 @@ fn provider_ids_are_qualified_and_lowercase() {
     );
     for bad in [
         "rust",
-        "axiom/project",
-        "Axiom.rust/x",
+        "sorite/project",
+        "Sorite.rust/x",
         "sorite.rust/",
         "/usr/bin/cargo",
         "a.b/c/d",
@@ -334,7 +334,7 @@ fn root_lookup_uses_file_and_suffix_markers_within_bounds() {
 
 #[test]
 fn root_lookup_resolves_a_bare_relative_name() {
-    // `axiom README.md` passes a name whose parent is the empty path; the
+    // `sorite README.md` passes a name whose parent is the empty path; the
     // folder to open must be the current directory, not "".
     let cwd = std::env::current_dir().unwrap();
     let markers = [RootMarker::File("no-such-marker-file")];

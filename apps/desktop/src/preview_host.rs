@@ -1,7 +1,7 @@
 //! `PreviewHost`: one isolated preview host process (ADR 0044 section 5).
 //!
 //! The arrangement is hidden here. On every platform the preview runs in
-//! a separate host process (`axiom-preview-host`) that owns the WebView;
+//! a separate host process (`sorite-preview-host`) that owns the WebView;
 //! the workbench never loads a browser engine. On X11 the host's window is
 //! placed inside the workbench window; elsewhere it is a window of its own
 //! beside the workbench (the accepted fallback).
@@ -27,7 +27,7 @@ use ide_preview_channel::{
 use ide_process::{EnvPolicy, Input, OutputMode, Owner, ProcessHandle, ProcessSpec, Supervisor};
 
 /// The host program's name, beside the workbench's own executable.
-pub(crate) const HOST_PROGRAM: &str = "axiom-preview-host";
+pub(crate) const HOST_PROGRAM: &str = "sorite-preview-host";
 
 /// Overrides where the host program is (tests use a fake host).
 /// Display variables the host needs that the secrets filter drops.
@@ -43,7 +43,7 @@ fn display_access(
         .collect()
 }
 
-pub(crate) const HOST_ENV: &str = "AXIOM_PREVIEW_HOST";
+pub(crate) const HOST_ENV: &str = "SORITE_PREVIEW_HOST";
 
 /// What happened to a host, delivered to the view.
 #[derive(Debug, Clone, PartialEq, Eq)]

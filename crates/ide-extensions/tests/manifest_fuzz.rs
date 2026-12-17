@@ -55,7 +55,7 @@ const DICTIONARY: &[&str] = &[
     "value = { colour_sequence = { role = \"editor.bracketNesting\", default = [\"#000000\"] } }\n",
     "value = { colour_sequence = { default = [\"#000000\", \"#ffffff\", \"#ffffff\", \"#ffffff\", \"#ffffff\", \"#ffffff\", \"#ffffff\", \"#ffffff\", \"#ffffff\", \"#ffffff\", \"#ffffff\", \"#ffffff\", \"#ffffff\"] } }\n",
     "value = { list = { max_items = 2, max_length = 2, reorderable = true } }\n",
-    "\"axiom.rust/cargo\"",
+    "\"acme.rust/cargo\"",
     "\"sorite.\"",
     "[[[[",
     "]]",

@@ -12,7 +12,7 @@ use ide_core::notifications::{NotificationLevel, NotificationSource, Notificatio
 use ide_workbench::model::icons::Icon;
 use ide_workbench::model::notifications::{self as model, Entry, Level, Source, Target};
 
-use super::AxiomApp;
+use super::SoriteApp;
 use crate::labels::Labels;
 use crate::{components, icons, style};
 
@@ -27,7 +27,7 @@ enum RowAction {
     Cancel(u64),
 }
 
-impl AxiomApp {
+impl SoriteApp {
     /// Report a message of this window through the core's notification
     /// service (source `workbench`). `awaited`: the outcome of something
     /// the person did here (a transient candidate). Repeats of the same

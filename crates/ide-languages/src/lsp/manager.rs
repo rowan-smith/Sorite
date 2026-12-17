@@ -1750,7 +1750,7 @@ fn initialize_params(
             ..Default::default()
         },
         client_info: Some(lsp_types::ClientInfo {
-            name: "axiom".into(),
+            name: "sorite".into(),
             version: Some(env!("CARGO_PKG_VERSION").into()),
         }),
         initialization_options: options,

@@ -7,7 +7,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use ide_workbench::model::explorer::View;
 
-use super::super::AxiomApp;
+use super::super::SoriteApp;
 use super::kit::{Workspace, assert_every_control_named, frames, wait_until};
 
 fn workspace() -> Workspace {
@@ -21,7 +21,7 @@ fn workspace() -> Workspace {
         .file("notes.md", "# Notes\n")
 }
 
-fn opened(ws: &Workspace) -> Harness<'static, AxiomApp> {
+fn opened(ws: &Workspace) -> Harness<'static, SoriteApp> {
     let mut h = ws.open();
     wait_until(&mut h, "the folder to open", |app| {
         app.ide.workspace().is_some()
@@ -30,7 +30,7 @@ fn opened(ws: &Workspace) -> Harness<'static, AxiomApp> {
     h
 }
 
-fn wait_for_row(h: &mut Harness<'static, AxiomApp>, name: &str) {
+fn wait_for_row(h: &mut Harness<'static, SoriteApp>, name: &str) {
     let deadline = std::time::Instant::now() + super::kit::WAIT;
     while h.query_by_role_and_label(Role::TreeItem, name).is_none() {
         assert!(std::time::Instant::now() < deadline, "no row {name}");
@@ -39,7 +39,7 @@ fn wait_for_row(h: &mut Harness<'static, AxiomApp>, name: &str) {
     }
 }
 
-fn pressed(h: &Harness<'static, AxiomApp>, name: &str) -> bool {
+fn pressed(h: &Harness<'static, SoriteApp>, name: &str) -> bool {
     h.get_by_role_and_label(Role::Button, name)
         .accesskit_node()
         .data()

@@ -45,6 +45,15 @@ Phase 3 038 asks for Sorite branding, a splash, first launch, development packag
 
 Startup: the conditional splash, settings migration, first launch and build identity are accepted; instant interaction and progressive intelligence are preserved (no artificial splash duration, no eager optional services, no unnecessary startup work).
 
+## Amendment 2026-12-17: hard rename {#hard-rename}
+
+The owner brought the branding clean-up (backlog P2-6) forward to before final Phase 3 acceptance and replaced decision 4 and the "Native binary name" row above:
+
+- Every project-owned name uses Sorite: the executable `sorite`, packages `sorite-desktop`, `sorite-preview-host`, `sorite-perf`, the Linux app id, `SORITE_*` variables, temporary-file prefixes, client ids and the `sorite.*` ids.
+- No compatibility aliases and no migration: the earlier working name's settings folder and variable are no longer read or copied (the copy and `migrated-from.toml` are removed), and its `axiom.*` ids are no longer aliases.
+- Nothing is deleted: an old folder stays untouched. The breaking change and the manual transition are in [Names and identifiers](../development/naming.md#moving-from-a-pre-rename-build) and the draft release notes.
+- Third-party names, licences and historical records keep the names used at the time. `tools/ci/legacy_branding.py` refuses the old name elsewhere.
+
 ## Validation
 
-Tests `ide-core/tests/startup.rs` (migration, build identity, splash precedence, stages, first launch) and `tools/ci/test_devarchive.py` (reproducible bytes in both formats, tamper and honesty checks, schema notices). Results in the [validation ledger](../roadmap/phase-3-validation.md#038).
+Tests `ide-core/tests/startup.rs` (no copy into a new settings folder since the hard rename, build identity, splash precedence, stages, first launch) and `tools/ci/test_devarchive.py` (reproducible bytes in both formats, tamper and honesty checks, schema notices). Results in the [validation ledger](../roadmap/phase-3-validation.md#038).

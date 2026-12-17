@@ -5,14 +5,14 @@ id = "example.tools"
 name = "Tools"
 version = "1.0.0"
 engine = "^0.1"
-requires = ["axiom.rust"]
+requires = ["sorite.rust"]
 
 [[contributes.languages]]
 id = "lang"
 name = "Lang"
 extensions = ["lang"]
 provider_contract = 3
-providers = { tasks = "axiom.rust/cargo" }
+providers = { tasks = "sorite.rust/cargo" }
 
 [[contributes.capabilities]]
 contract = "sorite.testing"

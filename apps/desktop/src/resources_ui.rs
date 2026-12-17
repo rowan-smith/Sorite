@@ -10,7 +10,7 @@ use ide_workbench::model::resource_monitor::{self as model, Monitor};
 
 use ide_workbench::model::icons::Icon;
 
-use super::AxiomApp;
+use super::SoriteApp;
 use crate::labels::Labels;
 use crate::style;
 
@@ -21,7 +21,7 @@ enum Act {
     Do(ResourceAction),
 }
 
-impl AxiomApp {
+impl SoriteApp {
     /// Tell the core whether the window shows (it samples only then) and
     /// read its view when a sample arrived. Once per frame.
     pub(super) fn follow_resources(&mut self) {

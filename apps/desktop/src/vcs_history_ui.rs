@@ -20,7 +20,7 @@ use ide_workbench::model::explorer::change_mark;
 use ide_workbench::model::shell::TabKey;
 use ide_workbench::model::vcs_history::{self as model, AnnotatedText, Move};
 
-use super::{AxiomApp, Notice};
+use super::{Notice, SoriteApp};
 use crate::components::{self, TreeKey};
 use crate::labels::Labels;
 use crate::text_view;
@@ -116,7 +116,7 @@ fn text_line(
     response
 }
 
-impl AxiomApp {
+impl SoriteApp {
     /// The labels the annotation column of `doc` shows, one per run.
     #[cfg(test)]
     pub(super) fn annotation_texts(&self, doc: DocumentId) -> Vec<String> {

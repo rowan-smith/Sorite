@@ -31,7 +31,7 @@ use ide_workbench::model::declarative::Data;
 use ide_workbench::model::status;
 use serde_json::{Value, json};
 
-use super::super::AxiomApp;
+use super::super::SoriteApp;
 use super::kit::{Workspace, assert_every_control_named, frames, press, wait_until};
 
 fn start_tree(
@@ -123,11 +123,11 @@ fn acme() -> Origin {
     }
 }
 
-fn launch() -> (Harness<'static, AxiomApp>, Workspace) {
+fn launch() -> (Harness<'static, SoriteApp>, Workspace) {
     launch_in(Workspace::new().file("src/main.rs", "fn main() {}\n"))
 }
 
-fn launch_in(ws: Workspace) -> (Harness<'static, AxiomApp>, Workspace) {
+fn launch_in(ws: Workspace) -> (Harness<'static, SoriteApp>, Workspace) {
     let mut h = ws.open();
     wait_until(&mut h, "the folder to open", |app| {
         app.ide.workspace().is_some()
@@ -147,14 +147,14 @@ fn launch_in(ws: Workspace) -> (Harness<'static, AxiomApp>, Workspace) {
 }
 
 /// Whether a text label reads `text` (queries by label skip labels).
-fn shows_text(h: &Harness<'static, AxiomApp>, text: &str) -> bool {
+fn shows_text(h: &Harness<'static, SoriteApp>, text: &str) -> bool {
     h.query_all_by_role(Role::Label).any(|n| {
         let node = n.accesskit_node();
         node.label().as_deref() == Some(text) || node.value().as_deref() == Some(text)
     })
 }
 
-fn ready(app: &AxiomApp, view: &str) -> bool {
+fn ready(app: &SoriteApp, view: &str) -> bool {
     matches!(
         app.contributed.get(view).map(|p| &p.data),
         Some(Data::Ready(_))
@@ -322,7 +322,7 @@ fn an_extensions_commands_join_the_toolbar_explorer_and_tab_menus() {
     h.state_mut().open_file(&main);
     frames(&mut h, 4);
     let doc = h.state().active().expect("main.rs is open");
-    let text = |h: &Harness<'static, AxiomApp>| {
+    let text = |h: &Harness<'static, SoriteApp>| {
         h.state().ide.document(doc).unwrap().text.text().to_string()
     };
 
@@ -592,7 +592,7 @@ fn a_slow_contributed_view_shows_loading_never_blocks_and_then_says_why() {
 
 /// The contributed tree in both themes as a scene summary (roles, names
 /// and fills; text runs left out). After an intended change:
-/// `UPDATE_SNAPSHOTS=1 xvfb-run -a cargo test -p axiom-desktop contributed::the_contributed_view_scene`.
+/// `UPDATE_SNAPSHOTS=1 xvfb-run -a cargo test -p sorite-desktop contributed::the_contributed_view_scene`.
 #[test]
 fn the_contributed_view_scene_in_both_themes() {
     for theme in ["dark", "light"] {

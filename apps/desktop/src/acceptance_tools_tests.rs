@@ -14,7 +14,7 @@
 //!
 //! Opt-in, because each test needs its tools (CI's debug-acceptance leg
 //! installs them; a missing tool fails the test, it is never skipped):
-//! `cargo test -p axiom-desktop acceptance_tools -- --ignored --test-threads=1`.
+//! `cargo test -p sorite-desktop acceptance_tools -- --ignored --test-threads=1`.
 
 use std::path::Path;
 use std::process::Command;
@@ -27,14 +27,14 @@ use ide_workbench::model::debug::DebugTarget;
 
 use super::*;
 
-type H = Harness<'static, AxiomApp>;
+type H = Harness<'static, SoriteApp>;
 
 /// Language servers index, installs download and builds compile slowly
 /// on a cold CI runner.
 const SLOW: Duration = Duration::from_secs(300);
 const STEP: Duration = Duration::from_secs(60);
 
-fn wait_for(h: &mut H, what: &str, limit: Duration, done: impl Fn(&AxiomApp) -> bool) {
+fn wait_for(h: &mut H, what: &str, limit: Duration, done: impl Fn(&SoriteApp) -> bool) {
     let deadline = Instant::now() + limit;
     loop {
         h.step();
@@ -111,7 +111,7 @@ fn tools(list: &[(&str, &[&str])]) {
     }
 }
 
-fn editor_label(app: &AxiomApp) -> String {
+fn editor_label(app: &SoriteApp) -> String {
     let name = active_path(app).unwrap();
     format!("Editor: {}", name.file_name().unwrap().to_string_lossy())
 }
@@ -159,7 +159,7 @@ fn undo_to(h: &mut H, original: &str) {
     assert_eq!(active_text(h.state()), original, "undone");
 }
 
-fn service_running(app: &AxiomApp) -> bool {
+fn service_running(app: &SoriteApp) -> bool {
     use ide_core::languages::lsp::ServiceState;
     let status = app.ide.language_status(app.active().unwrap()).semantic;
     if let ide_core::SemanticStatus::Service {
@@ -178,7 +178,7 @@ fn service_running(app: &AxiomApp) -> bool {
     )
 }
 
-fn run_text(app: &AxiomApp, run: ide_core::tasks::RunId) -> String {
+fn run_text(app: &SoriteApp, run: ide_core::tasks::RunId) -> String {
     use ide_core::languages::provider::OutputStream;
     format!(
         "{:?}\n{}\n{}",
@@ -188,7 +188,7 @@ fn run_text(app: &AxiomApp, run: ide_core::tasks::RunId) -> String {
     )
 }
 
-fn succeeded(app: &AxiomApp, run: ide_core::tasks::RunId) -> bool {
+fn succeeded(app: &SoriteApp, run: ide_core::tasks::RunId) -> bool {
     matches!(
         app.ide.task_run(run).unwrap().state,
         RunState::Exited { success: true, .. }

@@ -362,7 +362,7 @@ def plan(
         "reason": reason,
         "rust": rust,
         "packages": " ".join(selected),
-        "desktop_smoke": rust and tier in ("main", "deep", "extended") and "axiom-desktop" in selected,
+        "desktop_smoke": rust and tier in ("main", "deep", "extended") and "sorite-desktop" in selected,
         "other_os": rust and tier in ("deep", "extended"),
         "other_os_tests": rust and tier == "extended",
         # Clippy on Windows and macOS for every Rust change, whatever the

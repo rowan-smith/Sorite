@@ -13,12 +13,12 @@ use ide_core::config::ConfigPaths;
 use ide_core::startup::{StartupStage, StartupTracker, build_info, splash_decision};
 use ide_workbench::model::shell::TabKey;
 
-use super::super::AxiomApp;
+use super::super::SoriteApp;
 use super::super::startup_ui::Startup;
 use super::kit::{Workspace, assert_every_control_named, frames, wait_until};
 use crate::Args;
 
-fn launch(ws: &Workspace, splash: Option<bool>, started: Instant) -> Harness<'static, AxiomApp> {
+fn launch(ws: &Workspace, splash: Option<bool>, started: Instant) -> Harness<'static, SoriteApp> {
     let args = Args {
         path: Some(ws.path("src/main.rs")),
         config: Some(ws.config.clone()),
@@ -27,10 +27,10 @@ fn launch(ws: &Workspace, splash: Option<bool>, started: Instant) -> Harness<'st
     };
     Harness::builder()
         .with_size(egui::vec2(1280.0, 800.0))
-        .build_eframe(move |cc| AxiomApp::new(cc, args, started))
+        .build_eframe(move |cc| SoriteApp::new(cc, args, started))
 }
 
-fn splash_on_screen(h: &Harness<'static, AxiomApp>) -> bool {
+fn splash_on_screen(h: &Harness<'static, SoriteApp>) -> bool {
     h.query_by_label("Intelligence by design").is_some()
 }
 
@@ -133,7 +133,7 @@ fn the_setting_turns_the_splash_off() {
     assert!(!h.state().startup.tracker.report().splash_shown);
 }
 
-fn first_launch(ws: &Workspace) -> Harness<'static, AxiomApp> {
+fn first_launch(ws: &Workspace) -> Harness<'static, SoriteApp> {
     let args = Args {
         path: Some(ws.path("src/main.rs")),
         config: Some(ws.config.clone()),
@@ -142,7 +142,7 @@ fn first_launch(ws: &Workspace) -> Harness<'static, AxiomApp> {
     };
     let mut h = Harness::builder()
         .with_size(egui::vec2(1280.0, 800.0))
-        .build_eframe(move |cc| AxiomApp::new(cc, args, Instant::now()));
+        .build_eframe(move |cc| SoriteApp::new(cc, args, Instant::now()));
     wait_until(&mut h, "first launch", |app| {
         matches!(app.dialog, Some(super::super::Dialog::FirstLaunch(_)))
     });
@@ -171,7 +171,6 @@ fn first_launch_offers_settings_and_is_shown_once() {
     );
     assert!(h.query_all_by_label_contains("On startup").next().is_some());
     assert!(h.query_by_label("Splash screen").is_some());
-    assert!(h.query_by_label("Your settings were copied from").is_none());
     assert_every_control_named(h.root().accesskit_node());
     h.get_by_label("Splash screen").click();
     frames(&mut h, 2);
@@ -193,26 +192,17 @@ fn first_launch_offers_settings_and_is_shown_once() {
     };
     let mut h = Harness::builder()
         .with_size(egui::vec2(1280.0, 800.0))
-        .build_eframe(move |cc| AxiomApp::new(cc, args, Instant::now()));
+        .build_eframe(move |cc| SoriteApp::new(cc, args, Instant::now()));
     wait_until(&mut h, "usable", |app| app.startup.tracker.is_interactive());
     frames(&mut h, 3);
     assert!(h.state().dialog.is_none());
 }
 
-/// Skip changes nothing but the record; a copied settings folder is named.
+/// Skip changes nothing but the record.
 #[test]
-fn first_launch_skip_keeps_settings_and_names_a_migration() {
+fn first_launch_skip_keeps_settings() {
     let ws = Workspace::new().file("src/main.rs", "fn main() {}\n");
-    std::fs::write(
-        ConfigPaths::at(ws.config.clone()).migration_record(),
-        "from = \"/old/axiom\"\nat = 1\nfiles = 3\nbytes = 10\n",
-    )
-    .unwrap();
     let mut h = first_launch(&ws);
-    assert!(
-        h.query_by_label_contains("Your settings were copied from /old/axiom (3 files)")
-            .is_some()
-    );
     h.get_by_label("Splash screen").click();
     frames(&mut h, 2);
     h.get_by_label("Skip").click();
@@ -261,7 +251,7 @@ fn a_long_session_reopens_every_tab() {
     });
     // Reads finish in any order; the tabs keep the session's order and
     // the active tab is the one that was active.
-    let shown = |app: &AxiomApp| -> Vec<PathBuf> {
+    let shown = |app: &SoriteApp| -> Vec<PathBuf> {
         let group = app.shell.groups.active_group();
         group
             .tabs
@@ -302,7 +292,7 @@ fn unattended_runs_leave_first_launch_alone() {
     };
     let mut h = Harness::builder()
         .with_size(egui::vec2(1280.0, 800.0))
-        .build_eframe(move |cc| AxiomApp::new(cc, args, Instant::now()));
+        .build_eframe(move |cc| SoriteApp::new(cc, args, Instant::now()));
     wait_until(&mut h, "usable", |app| app.startup.tracker.is_interactive());
     frames(&mut h, 3);
     assert!(h.state().dialog.is_none());

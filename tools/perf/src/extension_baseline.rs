@@ -4,9 +4,9 @@
 //! enable and disable cycles, workspace switching, idle memory and idle CPU.
 //!
 //! Run in a fresh process:
-//! `cargo run --release -p axiom-perf -- --extension-baseline [--iterations N] [--json]`.
+//! `cargo run --release -p sorite-perf -- --extension-baseline [--iterations N] [--json]`.
 //! The GUI side (window start, whole-app idle memory) is measured by the
-//! desktop binary (`axiom --perf-startup`, `--perf-idle-memory`). Numbers are
+//! desktop binary (`sorite --perf-startup`, `--perf-idle-memory`). Numbers are
 //! advisory and only comparable on the same machine.
 
 use std::fs;

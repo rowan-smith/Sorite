@@ -15,7 +15,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::Ide;
-use crate::config::{ConfigMigration, ConfigPaths};
+use crate::config::ConfigPaths;
 
 /// The product name and line shown on the splash and in About.
 pub const PRODUCT: &str = "Sorite";
@@ -273,8 +273,6 @@ pub struct FirstLaunchRecord {
 /// What first launch shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FirstLaunch {
-    /// Settings were copied from the working name's folder.
-    pub migrated: Option<ConfigMigration>,
     /// Setting keys to offer (catalogued; see [`Ide::setting_descriptors`]).
     pub settings: Vec<&'static str>,
 }
@@ -293,15 +291,14 @@ pub struct ToolchainSummary {
 impl Ide {
     /// First-launch setup, or `None` once it was finished or skipped
     /// (`first-launch.toml`). A folder that already had settings before
-    /// this record existed (an earlier build) still gets it once: the
-    /// migration note and the new choices are worth one look.
+    /// this record existed (an earlier build) still gets it once: the new
+    /// choices are worth one look.
     pub fn first_launch(&self) -> Option<FirstLaunch> {
         let paths = self.config_paths();
         if paths.first_launch_record().exists() {
             return None;
         }
         Some(FirstLaunch {
-            migrated: ConfigMigration::read(paths),
             settings: FIRST_LAUNCH_SETTINGS
                 .iter()
                 .copied()

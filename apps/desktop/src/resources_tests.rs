@@ -6,10 +6,10 @@
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 
-use super::super::AxiomApp;
+use super::super::SoriteApp;
 use super::kit::{Workspace, assert_every_control_named, frames, wait_until};
 
-fn launch() -> (Harness<'static, AxiomApp>, Workspace) {
+fn launch() -> (Harness<'static, SoriteApp>, Workspace) {
     let ws = Workspace::new().file("src/main.rs", "fn main() {}\n");
     let mut h = ws.open();
     wait_until(&mut h, "the folder to open", |app| {

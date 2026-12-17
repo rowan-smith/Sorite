@@ -44,10 +44,10 @@ fn runs_commands_and_reports_the_exit_code() {
     let term = start(TerminalLimits::default());
     // Quotes keep the echoed command line from matching the output.
     #[cfg(unix)]
-    term.write(b"echo axiom''-ok\r").unwrap();
+    term.write(b"echo sorite''-ok\r").unwrap();
     #[cfg(windows)]
-    term.write(b"echo axiom^-ok\r\n").unwrap();
-    wait("the output", || term.contents().contains("axiom-ok"));
+    term.write(b"echo sorite^-ok\r\n").unwrap();
+    wait("the output", || term.contents().contains("sorite-ok"));
     #[cfg(unix)]
     term.write(b"exit 3\r").unwrap();
     #[cfg(windows)]

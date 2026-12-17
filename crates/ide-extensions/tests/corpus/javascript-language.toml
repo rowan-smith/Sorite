@@ -3,11 +3,11 @@
 # TypeScript and typescript-language-server are programs the user
 # installs.
 manifest_version = 2
-id = "axiom.javascript"
+id = "sorite.javascript"
 name = "JavaScript and TypeScript"
 version = "0.1.0"
 engine = "^0.1"
-publisher = "axiom"
+publisher = "sorite"
 description = "JavaScript, JSX, TypeScript and TSX files, Tree-sitter highlighting, npm, pnpm and Yarn workspaces, Node.js selection, script, TypeScript, Vitest and Jest tasks, and typescript-language-server."
 
 [[contributes.languages]]
@@ -18,10 +18,10 @@ grammar = "typescript"
 provider_contract = 3
 
 [contributes.languages.providers]
-project = "axiom.javascript/project"
-toolchain = "axiom.javascript/toolchain"
-semantic = "axiom.javascript/typescript-language-server"
-tasks = "axiom.javascript/tasks"
+project = "sorite.javascript/project"
+toolchain = "sorite.javascript/toolchain"
+semantic = "sorite.javascript/typescript-language-server"
+tasks = "sorite.javascript/tasks"
 
 [[contributes.languages]]
 id = "typescriptreact"
@@ -31,10 +31,10 @@ grammar = "tsx"
 provider_contract = 3
 
 [contributes.languages.providers]
-project = "axiom.javascript/project"
-toolchain = "axiom.javascript/toolchain"
-semantic = "axiom.javascript/typescript-language-server"
-tasks = "axiom.javascript/tasks"
+project = "sorite.javascript/project"
+toolchain = "sorite.javascript/toolchain"
+semantic = "sorite.javascript/typescript-language-server"
+tasks = "sorite.javascript/tasks"
 
 [[contributes.languages]]
 id = "javascript"
@@ -44,7 +44,7 @@ grammar = "javascript"
 provider_contract = 3
 
 [contributes.languages.providers]
-project = "axiom.javascript/project"
-toolchain = "axiom.javascript/toolchain"
-semantic = "axiom.javascript/typescript-language-server"
-tasks = "axiom.javascript/tasks"
+project = "sorite.javascript/project"
+toolchain = "sorite.javascript/toolchain"
+semantic = "sorite.javascript/typescript-language-server"
+tasks = "sorite.javascript/tasks"

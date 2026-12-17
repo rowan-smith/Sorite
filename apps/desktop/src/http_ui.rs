@@ -10,7 +10,7 @@ use ide_workbench::model::http_requests::{
     self as model, HttpRequestsView, Outcome, Pane, StatusClass,
 };
 
-use super::{AxiomApp, Notice};
+use super::{Notice, SoriteApp};
 use crate::components::row_height;
 use crate::labels::Labels;
 use crate::style;
@@ -29,7 +29,7 @@ enum Act {
     Clear,
 }
 
-impl AxiomApp {
+impl SoriteApp {
     pub(super) fn follow_http(&mut self) {
         let shown = self.shell_view_shown("http");
         let active = self.active();

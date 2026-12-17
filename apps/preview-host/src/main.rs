@@ -58,7 +58,7 @@ fn mode() -> Mode {
             Mode::Panel(id.clone())
         }
         _ => {
-            eprintln!("preview host: usage: axiom-preview-host [--panel <extension id>]");
+            eprintln!("preview host: usage: sorite-preview-host [--panel <extension id>]");
             std::process::exit(64);
         }
     }

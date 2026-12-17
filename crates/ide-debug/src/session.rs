@@ -792,7 +792,7 @@ impl Session {
             version: 0,
         };
         let arguments = json!({
-            "clientID": "axiom",
+            "clientID": "sorite",
             "clientName": "Sorite",
             "adapterID": spec.adapter_id,
             "locale": "en",

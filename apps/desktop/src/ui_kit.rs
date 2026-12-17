@@ -16,7 +16,7 @@ use eframe::egui::{self, Key, Modifiers};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{AccessKitNode, NodeT, Queryable};
 
-use super::super::AxiomApp;
+use super::super::SoriteApp;
 use crate::Args;
 
 /// How long any wait of the kit lasts before it fails.
@@ -64,12 +64,12 @@ impl Workspace {
     }
 
     /// The application with the project folder open.
-    pub fn open(&self) -> Harness<'static, AxiomApp> {
+    pub fn open(&self) -> Harness<'static, SoriteApp> {
         self.launch(self.root.clone())
     }
 
     /// The application with `rel` open in the editor and focused.
-    pub fn open_file(&self, rel: &str) -> Harness<'static, AxiomApp> {
+    pub fn open_file(&self, rel: &str) -> Harness<'static, SoriteApp> {
         let file = self.path(rel);
         let mut h = self.launch(file.clone());
         wait_until(&mut h, "the file to open", |app| {
@@ -83,7 +83,7 @@ impl Workspace {
 
     /// The application with no folder open (the welcome page), on this
     /// workspace's configuration.
-    pub fn open_empty(&self) -> Harness<'static, AxiomApp> {
+    pub fn open_empty(&self) -> Harness<'static, SoriteApp> {
         let args = Args {
             path: None,
             config: Some(self.config.clone()),
@@ -92,16 +92,16 @@ impl Workspace {
         };
         Harness::builder()
             .with_size(egui::vec2(1280.0, 800.0))
-            .build_eframe(move |cc| AxiomApp::new(cc, args, Instant::now()))
+            .build_eframe(move |cc| SoriteApp::new(cc, args, Instant::now()))
     }
 
     /// The application on this folder in a window of `size`.
-    pub fn open_sized(&self, size: egui::Vec2) -> Harness<'static, AxiomApp> {
+    pub fn open_sized(&self, size: egui::Vec2) -> Harness<'static, SoriteApp> {
         self.launch_sized(self.root.clone(), size)
     }
 
     /// Open the sub-folder `rel` of the workspace in a `size` window.
-    pub fn open_folder_sized(&self, rel: &str, size: egui::Vec2) -> Harness<'static, AxiomApp> {
+    pub fn open_folder_sized(&self, rel: &str, size: egui::Vec2) -> Harness<'static, SoriteApp> {
         self.launch_sized(self.path(rel), size)
     }
 
@@ -110,15 +110,15 @@ impl Workspace {
     pub fn open_with_vcs(
         &self,
         providers: Vec<std::sync::Arc<dyn ide_vcs::VcsProvider>>,
-    ) -> Harness<'static, AxiomApp> {
+    ) -> Harness<'static, SoriteApp> {
         self.launch_args(self.root.clone(), egui::vec2(1280.0, 800.0), providers)
     }
 
-    fn launch(&self, path: PathBuf) -> Harness<'static, AxiomApp> {
+    fn launch(&self, path: PathBuf) -> Harness<'static, SoriteApp> {
         self.launch_sized(path, egui::vec2(1280.0, 800.0))
     }
 
-    fn launch_sized(&self, path: PathBuf, size: egui::Vec2) -> Harness<'static, AxiomApp> {
+    fn launch_sized(&self, path: PathBuf, size: egui::Vec2) -> Harness<'static, SoriteApp> {
         self.launch_args(path, size, Vec::new())
     }
 
@@ -127,7 +127,7 @@ impl Workspace {
         path: PathBuf,
         size: egui::Vec2,
         vcs_providers: Vec<std::sync::Arc<dyn ide_vcs::VcsProvider>>,
-    ) -> Harness<'static, AxiomApp> {
+    ) -> Harness<'static, SoriteApp> {
         let args = Args {
             path: Some(path),
             config: Some(self.config.clone()),
@@ -138,15 +138,15 @@ impl Workspace {
         };
         Harness::builder()
             .with_size(size)
-            .build_eframe(move |cc| AxiomApp::new(cc, args, Instant::now()))
+            .build_eframe(move |cc| SoriteApp::new(cc, args, Instant::now()))
     }
 }
 
 /// Run frames until `done` holds; background work runs on real threads.
 pub fn wait_until(
-    h: &mut Harness<'static, AxiomApp>,
+    h: &mut Harness<'static, SoriteApp>,
     what: &str,
-    done: impl Fn(&AxiomApp) -> bool,
+    done: impl Fn(&SoriteApp) -> bool,
 ) {
     let deadline = Instant::now() + WAIT;
     loop {
@@ -166,7 +166,7 @@ pub fn wait_until(
 
 /// The notifications, for a timed-out wait: what the core reported often
 /// says why (a failed Git command, a server that did not start).
-pub fn notices(app: &AxiomApp) -> String {
+pub fn notices(app: &SoriteApp) -> String {
     let page = app.ide.notifications_since(0);
     let mut out = String::new();
     for n in page.changed.iter().rev().take(8) {
@@ -179,7 +179,7 @@ pub fn notices(app: &AxiomApp) -> String {
 }
 
 /// Run frames until a node labelled `label` is in the tree.
-pub fn wait_for_label(h: &mut Harness<'static, AxiomApp>, label: &str) {
+pub fn wait_for_label(h: &mut Harness<'static, SoriteApp>, label: &str) {
     let deadline = Instant::now() + WAIT;
     while h.query_by_label(label).is_none() {
         assert!(Instant::now() < deadline, "no node labelled {label:?}");
@@ -188,19 +188,19 @@ pub fn wait_for_label(h: &mut Harness<'static, AxiomApp>, label: &str) {
     }
 }
 
-pub fn frames(h: &mut Harness<'static, AxiomApp>, n: usize) {
+pub fn frames(h: &mut Harness<'static, SoriteApp>, n: usize) {
     for _ in 0..n {
         h.step();
     }
 }
 
-pub fn active_file(app: &AxiomApp) -> Option<PathBuf> {
+pub fn active_file(app: &SoriteApp) -> Option<PathBuf> {
     app.active()
         .and_then(|d| app.ide.document(d))
         .map(|d| d.path.clone())
 }
 
-pub fn active_text(app: &AxiomApp) -> String {
+pub fn active_text(app: &SoriteApp) -> String {
     app.active()
         .and_then(|d| app.ide.document(d))
         .map(|d| d.text.text())
@@ -210,26 +210,26 @@ pub fn active_text(app: &AxiomApp) -> String {
 // Keys and pointer.
 
 /// Press a key with modifiers and run a frame.
-pub fn press(h: &mut Harness<'static, AxiomApp>, modifiers: Modifiers, key: Key) {
+pub fn press(h: &mut Harness<'static, SoriteApp>, modifiers: Modifiers, key: Key) {
     h.key_press_modifiers(modifiers, key);
     h.step();
 }
 
 /// Type text as the platform delivers it (one text event).
-pub fn type_text(h: &mut Harness<'static, AxiomApp>, text: &str) {
+pub fn type_text(h: &mut Harness<'static, SoriteApp>, text: &str) {
     h.event(egui::Event::Text(text.into()));
     h.step();
 }
 
 /// Click the node labelled `label` and run a frame.
-pub fn click(h: &mut Harness<'static, AxiomApp>, label: &str) {
+pub fn click(h: &mut Harness<'static, SoriteApp>, label: &str) {
     h.get_by_label(label).click();
     h.step();
 }
 
 /// Press at `from`, move in `steps` and release at `to`.
 pub fn drag(
-    h: &mut Harness<'static, AxiomApp>,
+    h: &mut Harness<'static, SoriteApp>,
     from: egui::Pos2,
     to: egui::Pos2,
     steps: usize,
@@ -255,7 +255,7 @@ pub fn drag(
 
 /// The window point of character `ch` of the editor's `line`-th line in
 /// the accessibility tree.
-pub fn char_point(h: &Harness<'static, AxiomApp>, line: usize, ch: usize) -> egui::Pos2 {
+pub fn char_point(h: &Harness<'static, SoriteApp>, line: usize, ch: usize) -> egui::Pos2 {
     let editor = h.get_by_role(Role::MultilineTextInput).accesskit_node();
     let run = editor
         .children()
@@ -332,7 +332,7 @@ pub fn assert_every_control_named(root: AccessKitNode<'_>) {
 
 /// The editor's last scene in a font-independent text form (positions in
 /// quarter cells), for comparing two states of the application.
-pub fn editor_scene(h: &Harness<'static, AxiomApp>) -> String {
+pub fn editor_scene(h: &Harness<'static, SoriteApp>) -> String {
     let editor = &h.state().editor;
     let (char_w, row_h) = editor.metrics().expect("the editor has not painted");
     ide_editor_view::testing::scene_summary(editor.scene(), char_w, row_h)

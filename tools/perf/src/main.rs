@@ -1,12 +1,12 @@
-//! `axiom-perf`: reproducible, headless measurements of the IDE core.
+//! `sorite-perf`: reproducible, headless measurements of the IDE core.
 //!
 //! It generates a deterministic sample workspace in a temporary directory,
 //! drives `ide_core::Ide` exactly as the desktop app does (minus painting),
 //! and reports timing distributions and process-tree memory. GUI startup
 //! and frame timings are measured by the desktop binary itself
-//! (`axiom --perf-startup`, `axiom --perf-typing`).
+//! (`sorite --perf-startup`, `sorite --perf-typing`).
 //!
-//! Usage: `cargo run --release -p axiom-perf -- [--iterations N] [--json] [--rust-analyzer]`
+//! Usage: `cargo run --release -p sorite-perf -- [--iterations N] [--json] [--rust-analyzer]`
 //!
 //! With `--polyglot fixtures/polyglot` it measures the committed polyglot
 //! fixture with the real language tools instead (see `polyglot.rs`).
@@ -82,7 +82,7 @@ fn parse_options() -> Result<Options, String> {
             }
             "-h" | "--help" => {
                 println!(
-                    "axiom-perf [--iterations N] [--json] [--rust-analyzer] [--polyglot fixtures/polyglot] [--extensions N] [--extension-baseline] [--decorations]"
+                    "sorite-perf [--iterations N] [--json] [--rust-analyzer] [--polyglot fixtures/polyglot] [--extensions N] [--extension-baseline] [--decorations]"
                 );
                 std::process::exit(0);
             }
@@ -531,7 +531,7 @@ fn main() -> Result<(), String> {
             }
             results.push(summarize("lsp_activation_fake_server_to_running", &mut samples));
         }
-        None => notes.push("fake server binary not found next to axiom-perf; build it with `cargo build --release -p ide-languages --bin ide-fake-lsp`".into()),
+        None => notes.push("fake server binary not found next to sorite-perf; build it with `cargo build --release -p ide-languages --bin ide-fake-lsp`".into()),
     }
 
     if options.rust_analyzer {
@@ -605,7 +605,7 @@ fn report(
 ) -> Result<(), String> {
     let n = options.iterations;
     let report = json!({
-        "tool": "axiom-perf",
+        "tool": "sorite-perf",
         "version": env!("CARGO_PKG_VERSION"),
         "build": if cfg!(debug_assertions) { "debug" } else { "release" },
         "iterations": n,
@@ -623,7 +623,7 @@ fn report(
         );
     } else {
         println!(
-            "axiom-perf {} ({} build, {} iterations, {} CPUs)",
+            "sorite-perf {} ({} build, {} iterations, {} CPUs)",
             env!("CARGO_PKG_VERSION"),
             report["build"].as_str().unwrap_or("?"),
             n,

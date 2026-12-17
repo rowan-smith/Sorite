@@ -1,9 +1,9 @@
 manifest_version = 1
-id = "axiom.solarized"
+id = "sorite.solarized"
 name = "Solarized Editor Themes"
 version = "0.1.0"
 engine = "^0.1"
-publisher = "axiom"
+publisher = "sorite"
 description = "Solarized light and dark editor colours (palette by Ethan Schoonover, MIT)."
 
 [[contributes.themes]]

@@ -1,5 +1,5 @@
 [package]
-name = "axiom-preview-host"
+name = "sorite-preview-host"
 description = "The isolated preview host (ADR 0044 section 5): a separate process that owns one WebView, speaks only the preview channel and can always be ended."
 version = "0.1.0"
 edition = "2024"
@@ -14,7 +14,7 @@ publish = false
 [workspace]
 
 [[bin]]
-name = "axiom-preview-host"
+name = "sorite-preview-host"
 path = "src/main.rs"
 
 [dependencies]

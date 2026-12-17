@@ -23,7 +23,7 @@ use ide_workbench::model::shell::{ShellRun, TabKey, offered};
 use ide_workbench::model::status;
 use ide_workbench::model::views::{self, Dock};
 
-use super::{AxiomApp, NameKind};
+use super::{NameKind, SoriteApp};
 use crate::components;
 use crate::explorer::{self, ExplorerAction};
 use crate::icons;
@@ -245,7 +245,7 @@ enum ViewAction {
     Back(&'static str, usize),
 }
 
-impl AxiomApp {
+impl SoriteApp {
     /// Frontend capabilities the core's view conditions ask about.
     /// Local history is drawn natively (NF-012). The AI view is always
     /// offered: without a provider it explains the setup (as the

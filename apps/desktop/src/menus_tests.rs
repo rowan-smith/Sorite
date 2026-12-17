@@ -11,13 +11,17 @@ use ide_core::commands::ids;
 use super::super::Dialog;
 use super::kit::{Workspace, assert_every_control_named, frames, notices, wait_until};
 
-fn run(h: &mut egui_kittest::Harness<'static, super::super::AxiomApp>, id: &str) {
+fn run(h: &mut egui_kittest::Harness<'static, super::super::SoriteApp>, id: &str) {
     let ctx = h.ctx.clone();
     h.state_mut().run_command(id, &ctx);
     frames(h, 3);
 }
 
-fn open(h: &mut egui_kittest::Harness<'static, super::super::AxiomApp>, ws: &Workspace, rel: &str) {
+fn open(
+    h: &mut egui_kittest::Harness<'static, super::super::SoriteApp>,
+    ws: &Workspace,
+    rel: &str,
+) {
     let path = ws.path(rel);
     h.state_mut().open_file(&path);
     wait_until(h, "the file to open", |app| {
@@ -25,7 +29,7 @@ fn open(h: &mut egui_kittest::Harness<'static, super::super::AxiomApp>, ws: &Wor
     });
 }
 
-fn tab_count(h: &egui_kittest::Harness<'static, super::super::AxiomApp>) -> usize {
+fn tab_count(h: &egui_kittest::Harness<'static, super::super::SoriteApp>) -> usize {
     h.state().shell.groups.groups[h.state().shell.groups.active]
         .tabs
         .len()
@@ -255,7 +259,7 @@ fn coverage_marks_import_compare_and_clear() {
     let first = report("first.info", [1, 0, 0]);
     let second = report("second.info", [1, 1, 0]);
     let mut h = ws.open_file("src/lib.rs");
-    let ready = |h: &mut egui_kittest::Harness<'static, super::super::AxiomApp>, n: usize| {
+    let ready = |h: &mut egui_kittest::Harness<'static, super::super::SoriteApp>, n: usize| {
         wait_until(h, "coverage to be read", |app| {
             app.ide
                 .coverage_runs()

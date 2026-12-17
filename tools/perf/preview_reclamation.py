@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """NF-021: Markdown preview reclamation in the native window.
 
-Runs `axiom --perf-workload preview` on a folder with a Markdown file and
+Runs `sorite --perf-workload preview` on a folder with a Markdown file and
 samples the whole process tree (workbench, preview host and its web
 processes) from /proc at each of the workload's marks:
 
@@ -23,10 +23,10 @@ children of the preview host, so the WebKit processes started after the
 workbench are counted with its tree.
 
 Needs a display (on Linux run it under `xvfb-run -a`) and the preview host
-next to the binary (`axiom-preview-host`, built from apps/preview-host) or
-in AXIOM_PREVIEW_HOST. Windows and macOS need `pip install psutil`.
+next to the binary (`sorite-preview-host`, built from apps/preview-host) or
+in SORITE_PREVIEW_HOST. Windows and macOS need `pip install psutil`.
 
-    xvfb-run -a python3 tools/perf/preview_reclamation.py target/perf/release/axiom
+    xvfb-run -a python3 tools/perf/preview_reclamation.py target/perf/release/sorite
 """
 
 from __future__ import annotations
@@ -136,7 +136,7 @@ def run(binary: str, tmp: Path, timeout: float) -> dict:
     cfg = tmp / "cfg"
     cfg.mkdir()
     (cfg / "trust.toml").write_text(f"trusted = [{json.dumps(str(folder.resolve()))}]\n")
-    env = dict(os.environ, AXIOM_CONFIG_DIR=str(cfg))
+    env = dict(os.environ, SORITE_CONFIG_DIR=str(cfg))
     proc = subprocess.Popen(
         [binary, "--perf-workload", "preview", str(folder)],
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env,
@@ -194,7 +194,7 @@ def run(binary: str, tmp: Path, timeout: float) -> dict:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("binary", help="the native axiom binary")
+    parser.add_argument("binary", help="the native sorite binary")
     parser.add_argument("--timeout", type=float, default=900.0)
     args = parser.parse_args()
     if not LINUX:

@@ -21,7 +21,7 @@ use ide_workbench::model::documentation_view as model_doc;
 use ide_workbench::model::markdown_preview::{self as model, Action, Preview, Stage};
 use ide_workbench::model::shell::TabKey;
 
-use super::{AxiomApp, Notice};
+use super::{Notice, SoriteApp};
 use crate::labels::Labels;
 use crate::preview_host::{HIDDEN_END, HostEvent, HostTiming, PreviewHost, host_program};
 
@@ -123,7 +123,7 @@ fn user_text(
     response
 }
 
-impl AxiomApp {
+impl SoriteApp {
     /// `markdown.preview`: open the active Markdown document's preview in
     /// a tab beside it, keeping the editor focused.
     pub(super) fn open_markdown_preview(&mut self) {
@@ -265,7 +265,7 @@ impl AxiomApp {
             {
                 None => {
                     tab.model.greeted(&ide_preview_channel::Sandbox::Refused {
-                        reason: "The preview host program (axiom-preview-host) is not installed beside Sorite.".into(),
+                        reason: "The preview host program (sorite-preview-host) is not installed beside Sorite.".into(),
                     });
                 }
                 Some((program, args)) => {

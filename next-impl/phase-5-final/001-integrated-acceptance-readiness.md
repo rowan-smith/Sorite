@@ -87,4 +87,6 @@ Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundati
 
 ## Amendment 2026-12-16: branding cleanup before the first public release
 
+**Superseded 2026-12-17:** the owner brought this forward; the hard rename was done in Phase 3 ([ADR 0097](../../docs/docs/adr/0097-distribution-and-first-launch.md#hard-rename)). Final readiness only confirms that `tools/ci/legacy_branding.py` passes.
+
 The owner scheduled backlog P2-6 here (docs/docs/roadmap/backlog.md#p2-6-migrate-internal-identifiers-to-sorite). Before the first public release, rename the remaining internal executable and application identifiers where appropriate (the native `axiom` binary and `axiom-preview-host`). Change command-line help, packaging, CI, benchmark scripts, preview-host discovery and owner-run tooling in the same change. Keep existing configuration folders and environment variables working. Don't rename internal Rust types and modules only for branding. Until then, the internal name stays unchanged while NF-027 is verified.

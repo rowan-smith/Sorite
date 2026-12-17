@@ -219,8 +219,10 @@ fn activation_events_register_behaviour_and_disabling_removes_everything() {
     assert!(ide.extensions().get("acme.zz").unwrap().is_active());
 }
 
+/// The earlier working name's `axiom.*` ids are not aliases (2026-12-17
+/// hard rename): settings naming them select nothing, and nothing fails.
 #[test]
-fn settings_written_before_the_rename_keep_working() {
+fn ids_of_the_working_name_are_not_aliases() {
     let f = fixture();
     fs::create_dir_all(&f.config).unwrap();
     fs::write(
@@ -229,32 +231,20 @@ fn settings_written_before_the_rename_keep_working() {
     )
     .unwrap();
     let mut ide = ide(&f);
-    assert_eq!(
+    assert_ne!(
         ide.extensions()
             .get("sorite.todo-highlights")
             .unwrap()
             .state,
         ExtensionState::Disabled
     );
-    assert_eq!(ide.theme().id, "sorite.solarized/dark");
-    ide.set_theme("axiom.solarized/light").unwrap();
-    assert_eq!(ide.theme().id, "sorite.solarized/light");
-    // Enabling under the new id clears the old entry too.
-    ide.set_extension_enabled("sorite.todo-highlights", true)
-        .unwrap();
-    assert!(
-        ide.extensions()
-            .get("sorite.todo-highlights")
-            .unwrap()
-            .is_active()
-    );
+    assert_ne!(ide.theme().id, "sorite.solarized/dark");
+    assert!(ide.set_theme("axiom.solarized/light").is_err());
     assert!(
         ide.commands()
             .get("axiom.todo-highlights/insert-todo")
-            .is_some()
+            .is_none()
     );
-    let saved = fs::read_to_string(f.config.join("settings.toml")).unwrap();
-    assert!(!saved.contains("axiom.todo-highlights"), "{saved}");
 }
 
 #[test]

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""NF-004 renderer evaluation: the native application (axiom) under each
+"""NF-004 renderer evaluation: the native application (sorite) under each
 renderer and presenter, measured from outside the process.
 
     DISPLAY=:99 python3 tools/native-frontend/measure_renderers.py \
-        --glow /tmp/axiom-glow --wgpu /tmp/axiom-wgpu \
+        --glow /tmp/sorite-glow --wgpu /tmp/sorite-wgpu \
         --tools target/perf/release --out runs.json
 
 Candidates (name: binary, environment):
@@ -106,7 +106,7 @@ def main() -> int:
             env = dict(os.environ)
             env.update(env_over)
             env.update(extra)
-            env["AXIOM_CONFIG_DIR"] = str(cfg)
+            env["SORITE_CONFIG_DIR"] = str(cfg)
             cmd = [bins[build]]
             size = size or args.window_size
             if size:

@@ -18,7 +18,7 @@ use ide_workbench::model::shell::TabKey;
 use ide_workbench::model::toolbar::Slot;
 
 use super::shell_ui::TabAction;
-use super::{AxiomApp, Dialog, NameKind};
+use super::{Dialog, NameKind, SoriteApp};
 use crate::workflows::{self, Picked, Picker};
 
 /// A dialog of these commands.
@@ -44,7 +44,7 @@ pub(super) enum Choice {
     Indentation,
 }
 
-impl AxiomApp {
+impl SoriteApp {
     /// The core registry's menu at `location`, in its groups, without the
     /// entries the surface draws itself.
     pub(super) fn registry_entries(

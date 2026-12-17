@@ -7,7 +7,7 @@ use std::process::Command;
 #[test]
 fn version_prints_the_build_summary_without_a_window() {
     let dir = tempfile::tempdir().unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_axiom"))
+    let out = Command::new(env!("CARGO_BIN_EXE_sorite"))
         .arg("--version")
         // No display and an empty configuration folder: nothing may need them.
         .env_remove("DISPLAY")

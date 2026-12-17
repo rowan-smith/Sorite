@@ -11,7 +11,7 @@ use ide_core::startup::FirstLaunch;
 use ide_workbench::model::settings::Settings;
 
 use super::settings_ui::{Act, field_row};
-use super::{AxiomApp, Dialog};
+use super::{Dialog, SoriteApp};
 use crate::style;
 
 /// The first-launch dialog's state.
@@ -33,7 +33,7 @@ enum End {
     Skipped,
 }
 
-impl AxiomApp {
+impl SoriteApp {
     /// Once the workbench takes input: first launch, if it was never
     /// finished or skipped.
     pub(super) fn offer_first_launch(&mut self) {
@@ -82,15 +82,6 @@ impl AxiomApp {
                 ui.label(egui::RichText::new(ide_workbench::model::icons::TAGLINE).weak());
             });
             ui.add_space(sp.m);
-            if let Some(m) = &f.info.migrated {
-                let files = if m.files == 1 { "file" } else { "files" };
-                ui.label(format!(
-                    "Your settings were copied from {} ({} {files}). The old folder was left as it was.",
-                    m.from.display(),
-                    m.files
-                ));
-                ui.add_space(sp.s);
-            }
             ui.label("A few choices to start with. They are ordinary settings: change them any time in Settings.");
             ui.add_space(sp.s);
             for field in &fields {

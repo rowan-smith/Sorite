@@ -232,7 +232,7 @@ fn environment_is_minimal_unless_set_explicitly() {
     let supervisor = Supervisor::new();
     let mut s = spec(&["env"]);
     s.stdout = OutputMode::Capture { limit: 1 << 16 };
-    s.env.push(("AXIOM_EXPLICIT".into(), "1".into()));
+    s.env.push(("SORITE_EXPLICIT".into(), "1".into()));
     let report = supervisor
         .spawn(s, None)
         .unwrap()
@@ -240,7 +240,7 @@ fn environment_is_minimal_unless_set_explicitly() {
         .unwrap();
     let names = String::from_utf8(report.stdout).unwrap();
     let names: Vec<&str> = names.lines().collect();
-    assert!(names.contains(&"AXIOM_EXPLICIT"));
+    assert!(names.contains(&"SORITE_EXPLICIT"));
     for name in &names {
         let upper = name.to_ascii_uppercase();
         assert!(
@@ -259,7 +259,7 @@ fn environment_is_minimal_unless_set_explicitly() {
 fn missing_programs_are_reported() {
     let supervisor = Supervisor::new();
     let s = ProcessSpec::new(
-        PathBuf::from("definitely-not-a-real-program-axiom"),
+        PathBuf::from("definitely-not-a-real-program-sorite"),
         std::env::temp_dir(),
         owner(),
     );

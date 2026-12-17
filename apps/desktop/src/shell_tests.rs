@@ -15,7 +15,7 @@ use ide_workbench::model::layouts::Layouts;
 use ide_workbench::model::shell::TabKey;
 use ide_workbench::model::views::{Dock, dock_of};
 
-use super::super::AxiomApp;
+use super::super::SoriteApp;
 use super::kit::{Workspace, assert_every_control_named, frames, press, type_text, wait_until};
 
 fn workspace() -> Workspace {
@@ -25,7 +25,7 @@ fn workspace() -> Workspace {
         .file("notes.md", "# Notes\n")
 }
 
-fn opened(ws: &Workspace) -> Harness<'static, AxiomApp> {
+fn opened(ws: &Workspace) -> Harness<'static, SoriteApp> {
     let mut h = ws.open();
     wait_until(&mut h, "the folder to open", |app| {
         app.ide.workspace().is_some()
@@ -34,7 +34,7 @@ fn opened(ws: &Workspace) -> Harness<'static, AxiomApp> {
     h
 }
 
-fn open(h: &mut Harness<'static, AxiomApp>, ws: &Workspace, rel: &str) {
+fn open(h: &mut Harness<'static, SoriteApp>, ws: &Workspace, rel: &str) {
     let path = ws.path(rel);
     let ctx = h.ctx.clone();
     h.state_mut().open_file(&path);
@@ -46,13 +46,13 @@ fn open(h: &mut Harness<'static, AxiomApp>, ws: &Workspace, rel: &str) {
     });
 }
 
-fn command(h: &mut Harness<'static, AxiomApp>, id: &str) {
+fn command(h: &mut Harness<'static, SoriteApp>, id: &str) {
     let ctx = h.ctx.clone();
     h.state_mut().run_command(id, &ctx);
     frames(h, 2);
 }
 
-fn focused_label(h: &Harness<'static, AxiomApp>) -> Option<String> {
+fn focused_label(h: &Harness<'static, SoriteApp>) -> Option<String> {
     h.query_by(|n| n.is_focused())
         .and_then(|n| n.accesskit_node().label())
 }
@@ -315,7 +315,7 @@ fn tabs_pin_split_close_reopen_and_drag() {
     open(&mut h, &ws, "notes.md");
     command(&mut h, "view.togglePinEditor");
     h.get_by_role_and_label(Role::Tab, "notes.md, pinned");
-    let tabs = |h: &Harness<'static, AxiomApp>| -> Vec<String> {
+    let tabs = |h: &Harness<'static, SoriteApp>| -> Vec<String> {
         h.state().shell.groups.groups[0]
             .tabs
             .iter()
@@ -331,7 +331,7 @@ fn tabs_pin_split_close_reopen_and_drag() {
     // Drag main.rs onto notes.md: pinned tabs stay first.
     open(&mut h, &ws, "src/helper.rs");
     assert_eq!(tabs(&h), ["notes.md", "main.rs", "helper.rs"]);
-    let centre = |h: &Harness<'static, AxiomApp>, label: &str| {
+    let centre = |h: &Harness<'static, SoriteApp>, label: &str| {
         let b = h
             .get_by_role_and_label(Role::Tab, label)
             .accesskit_node()
@@ -492,13 +492,13 @@ fn tab_titles_are_laid_out_by_the_editor_layout() {
 /// (panels, bars, the editor) with their colours, in 4-point steps. Text
 /// widths of user labels depend on the system's fonts and are left out.
 /// Snapshots live in `apps/desktop/snapshots/`; after an intended change:
-/// `UPDATE_SNAPSHOTS=1 xvfb-run -a cargo test -p axiom-desktop shell::the_shell_scene`.
+/// `UPDATE_SNAPSHOTS=1 xvfb-run -a cargo test -p sorite-desktop shell::the_shell_scene`.
 #[test]
 fn the_shell_scene_in_both_themes() {
     // (name, window, set-up): the default layout with the dock open
     // (NF-011's scene), everything collapsed, and a small window with
     // every tool window open (UI-004).
-    type Setup = fn(&mut Harness<'static, AxiomApp>);
+    type Setup = fn(&mut Harness<'static, SoriteApp>);
     let cases: [(&str, egui::Vec2, Setup); 3] = [
         ("", egui::vec2(1280.0, 800.0), |h| {
             command(h, "view.togglePanel")
@@ -549,7 +549,7 @@ fn the_shell_scene_in_both_themes() {
 /// The Extensions tool window (EM-005) in both themes as a scene summary:
 /// the list filtered to the rainbow extensions, and Rainbow Brackets'
 /// settings shown in its frame. After an intended change:
-/// `UPDATE_SNAPSHOTS=1 xvfb-run -a cargo test -p axiom-desktop shell::the_extensions_scene`.
+/// `UPDATE_SNAPSHOTS=1 xvfb-run -a cargo test -p sorite-desktop shell::the_extensions_scene`.
 #[test]
 fn the_extensions_scene_in_both_themes() {
     for theme in ["dark", "light"] {
@@ -676,7 +676,7 @@ impl ide_vcs::VcsProvider for SlowProvider {
 /// index on each read) redraws the list and can drop the menu, so the
 /// menu is opened again after the read settles, a few times at most. The
 /// menu's items are asserted by the caller as before.
-fn open_change_menu(h: &mut Harness<'static, AxiomApp>, row: &str, item: &str) {
+fn open_change_menu(h: &mut Harness<'static, SoriteApp>, row: &str, item: &str) {
     for _ in 0..5 {
         wait_until(h, "the status read to settle", |app| {
             app.ide.vcs_repositories().iter().all(|r| !r.refreshing)
@@ -698,9 +698,9 @@ fn open_change_menu(h: &mut Harness<'static, AxiomApp>, row: &str, item: &str) {
 /// Frames for `wanted`, each well under the provider's delay: the view
 /// never waits on it. Returns once `done` holds.
 fn frames_until(
-    h: &mut Harness<'static, AxiomApp>,
+    h: &mut Harness<'static, SoriteApp>,
     what: &str,
-    done: impl Fn(&Harness<'static, AxiomApp>) -> bool,
+    done: impl Fn(&Harness<'static, SoriteApp>) -> bool,
 ) {
     let deadline = Instant::now() + Duration::from_secs(15);
     while !done(h) {
@@ -835,7 +835,7 @@ fn git_fixed(root: &Path, args: &[&str]) -> Option<String> {
 /// The version control views (NF-019) in both themes as scene summaries:
 /// a comparison tab, the history tab and the merge pane. After an
 /// intended change:
-/// `UPDATE_SNAPSHOTS=1 xvfb-run -a cargo test -p axiom-desktop shell::the_version_control_scenes`.
+/// `UPDATE_SNAPSHOTS=1 xvfb-run -a cargo test -p sorite-desktop shell::the_version_control_scenes`.
 #[test]
 fn the_version_control_scenes_in_both_themes() {
     for theme in ["dark", "light"] {
@@ -964,7 +964,7 @@ fn the_version_control_scenes_in_both_themes() {
     }
 }
 
-pub(super) fn scene_summary(h: &Harness<'static, AxiomApp>, ws: &Workspace) -> String {
+pub(super) fn scene_summary(h: &Harness<'static, SoriteApp>, ws: &Workspace) -> String {
     let root_name = ws.root.file_name().unwrap().to_string_lossy().into_owned();
     // The AI view names the settings file, in a temporary folder.
     let temp = ws
@@ -1237,7 +1237,7 @@ fn shell_operations_keep_the_editor_view_and_running_work() {
     let doc = h.state().active().unwrap();
     type_text(&mut h, "// kept\n");
     frames(&mut h, 2);
-    let before = |h: &Harness<'static, AxiomApp>| {
+    let before = |h: &Harness<'static, SoriteApp>| {
         let app = h.state();
         let d = app.ide.document(doc).unwrap();
         (
@@ -1426,7 +1426,7 @@ fn waiting_task() -> ide_core::tasks::TaskConfig {
     task
 }
 
-fn active_runs(app: &AxiomApp) -> Vec<ide_core::tasks::RunId> {
+fn active_runs(app: &SoriteApp) -> Vec<ide_core::tasks::RunId> {
     app.ide
         .task_runs()
         .iter()
@@ -1826,7 +1826,7 @@ fn an_interactive_plan_is_edited_reviewed_and_run() {
     form.set("base", base);
     h.state_mut().dialog = Some(super::super::Dialog::VcsOperation(Box::new(form)));
     let deadline = Instant::now() + Duration::from_secs(15);
-    let has = |h: &Harness<'static, AxiomApp>, a: &str, b: &str| {
+    let has = |h: &Harness<'static, SoriteApp>, a: &str, b: &str| {
         h.query_all(by().label_contains(a))
             .any(|n| n.accesskit_node().label().is_some_and(|l| l.contains(b)))
     };
@@ -1899,7 +1899,7 @@ fn the_editors_version_control_commands() {
             .get(&id)
             .is_some_and(|v| v.change_marks().len() == 2)
     });
-    let line = |h: &Harness<'static, AxiomApp>| {
+    let line = |h: &Harness<'static, SoriteApp>| {
         let d = h.state().ide.document(id).unwrap();
         d.text.char_to_line(d.selection.head)
     };
@@ -2019,7 +2019,7 @@ fn keyboard_shortcuts_edit_the_key_map() {
     assert!(h.state().ide.task_runs().is_empty(), "the key ran nothing");
     // The toolbar shows the new key, written as the application names
     // keys (the kit fixes the names so scenes match on every OS).
-    let run_title = |h: &Harness<'static, AxiomApp>| {
+    let run_title = |h: &Harness<'static, SoriteApp>| {
         let key = h
             .state()
             .keymap
@@ -2072,7 +2072,7 @@ fn keyboard_shortcuts_choose_the_intellij_keymap() {
     h.get_by_label(&id.1).click_accesskit();
     frames(&mut h, 3);
     assert_eq!(h.state().ide.selected_keymap(), Some(id.0.as_str()));
-    let chord = |h: &Harness<'static, AxiomApp>| {
+    let chord = |h: &Harness<'static, SoriteApp>| {
         h.state()
             .keymap
             .current()
@@ -2236,7 +2236,7 @@ fn the_working_side_of_a_comparison_is_edited_in_place() {
     });
     h.state_mut().open_comparison(&path, None);
     let ready = |hunks: usize| {
-        move |app: &AxiomApp| {
+        move |app: &SoriteApp| {
             app.shell
                 .active_tab()
                 .and_then(|t| t.comparison())
@@ -2327,7 +2327,7 @@ fn the_history_tab_lists_revisions_and_opens_their_changes() {
     });
     frames(&mut h, 3);
     h.get_by_label("History").click();
-    let loaded = |app: &AxiomApp| {
+    let loaded = |app: &SoriteApp| {
         app.shell.active_tab().and_then(|t| match t {
             TabKey::History(id) => app
                 .ide

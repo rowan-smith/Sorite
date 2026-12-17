@@ -14,7 +14,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use ide_workbench::model::markdown_preview::Stage;
 use ide_workbench::model::shell::TabKey;
 
-use super::super::AxiomApp;
+use super::super::SoriteApp;
 use super::kit::{Workspace, assert_every_control_named, frames, type_text, wait_until};
 use crate::preview_host::HostTiming;
 
@@ -53,7 +53,7 @@ fn workspace() -> Workspace {
 }
 
 struct Preview {
-    h: Harness<'static, AxiomApp>,
+    h: Harness<'static, SoriteApp>,
     ws: Workspace,
     log: PathBuf,
     doc: ide_core::documents::DocumentId,
@@ -81,20 +81,20 @@ fn launch(mode: &str, timing: HostTiming) -> Preview {
     Preview { h, ws, log, doc }
 }
 
-fn set_mode(h: &mut Harness<'static, AxiomApp>, mode: &str, log: &Path) {
+fn set_mode(h: &mut Harness<'static, SoriteApp>, mode: &str, log: &Path) {
     h.state_mut().previews.program = Some((
         fake_host(),
         vec![mode.to_owned(), log.display().to_string()],
     ));
 }
 
-fn command(h: &mut Harness<'static, AxiomApp>, id: &str) {
+fn command(h: &mut Harness<'static, SoriteApp>, id: &str) {
     let ctx = h.ctx.clone();
     h.state_mut().run_command(id, &ctx);
     frames(h, 2);
 }
 
-fn stage(app: &AxiomApp, doc: ide_core::documents::DocumentId) -> Option<Stage> {
+fn stage(app: &SoriteApp, doc: ide_core::documents::DocumentId) -> Option<Stage> {
     app.previews
         .tabs
         .get(&TabKey::Preview(doc))
@@ -109,7 +109,7 @@ fn logged(log: &Path) -> Vec<String> {
         .collect()
 }
 
-fn wait_logged(h: &mut Harness<'static, AxiomApp>, log: &Path, line: &str) {
+fn wait_logged(h: &mut Harness<'static, SoriteApp>, log: &Path, line: &str) {
     let start = Instant::now();
     while !logged(log).iter().any(|l| l == line) {
         assert!(
@@ -389,7 +389,7 @@ fn clicks_and_links_in_the_page_move_the_caret_and_open_files() {
     let _ = ws;
 }
 
-fn doc_stage(app: &AxiomApp, key: u64) -> Option<Stage> {
+fn doc_stage(app: &SoriteApp, key: u64) -> Option<Stage> {
     app.previews
         .tabs
         .get(&TabKey::Documentation(key))

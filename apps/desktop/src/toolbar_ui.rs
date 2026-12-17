@@ -19,7 +19,7 @@ use ide_workbench::model::run::{self, Controls, Running};
 use ide_workbench::model::toolbar::{self, Entry, Slot};
 use ide_workbench::model::vcs_form::{self, OperationForm};
 
-use super::{AxiomApp, Dialog};
+use super::{Dialog, SoriteApp};
 use crate::icons::Tone;
 use crate::{components, icons, style};
 
@@ -46,7 +46,7 @@ struct Frame {
     configurations: bool,
 }
 
-impl AxiomApp {
+impl SoriteApp {
     fn toolbar_frame(&mut self) -> Frame {
         let workspace = self.ide.workspace().map(|w| w.name().to_owned());
         let roots = self
@@ -331,7 +331,7 @@ impl AxiomApp {
 
     /// The content of an item's popup.
     fn slot_popup(&mut self, ui: &mut egui::Ui, slot: Slot, f: &Frame, out: &mut Vec<Action>) {
-        fn command(ui: &mut egui::Ui, app: &mut AxiomApp, id: &str, out: &mut Vec<Action>) {
+        fn command(ui: &mut egui::Ui, app: &mut SoriteApp, id: &str, out: &mut Vec<Action>) {
             // An entry appears only when its command exists.
             if !app.ide.commands().iter().any(|c| c.id == id) {
                 return;
@@ -707,7 +707,7 @@ fn search_field(ui: &mut egui::Ui, hint: &str, name: &str) -> egui::Response {
     response.on_hover_text(name)
 }
 
-impl AxiomApp {
+impl SoriteApp {
     /// The branch selector's operation dialog: arguments, then the core's
     /// plan for review, then run (the review is the confirmation the core
     /// asks the host for). Returns the form while it stays open.
@@ -1076,7 +1076,7 @@ impl AxiomApp {
     }
 }
 
-impl AxiomApp {
+impl SoriteApp {
     /// The results of a finished operation: each listed item, with what
     /// it leads to (a submodule's history, a worktree added as a folder,
     /// a conflicted file's merge pane). Returns the dialog while open.

@@ -14,7 +14,7 @@ use ide_core::toolchains::model::Snapshot;
 use ide_workbench::model::settings::{self as model, Category, Field, Set, Settings, Value};
 use ide_workbench::model::toolchains::{self as tc, Offer, State};
 
-use super::AxiomApp;
+use super::SoriteApp;
 use crate::{components, style};
 
 /// What the dialog's controls asked for this frame.
@@ -46,7 +46,7 @@ pub(super) enum Act {
     Cancel,
 }
 
-impl AxiomApp {
+impl SoriteApp {
     /// Open the settings dialog on `category` (or the first one).
     pub(super) fn open_settings(&mut self, category: Option<Category>) {
         self.dialog = Some(super::Dialog::Settings(Box::new(Settings::open(

@@ -410,7 +410,7 @@ static OUTPUTS: AtomicU64 = AtomicU64::new(0);
 /// workspace.
 fn output_dir() -> PathBuf {
     std::env::temp_dir().join(format!(
-        "axiom-javac-{}-{}",
+        "sorite-javac-{}-{}",
         std::process::id(),
         OUTPUTS.fetch_add(1, Ordering::Relaxed)
     ))

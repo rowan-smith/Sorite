@@ -1,5 +1,5 @@
 //! The editor of the application (the host-independent editor view over
-//! the core, NF-003), driven through the real `AxiomApp`: typing rules,
+//! the core, NF-003), driven through the real `SoriteApp`: typing rules,
 //! selections of record, multi-caret, splits, gutter, input method and the
 //! accessibility tree.
 
@@ -12,7 +12,7 @@ use std::ops::Range;
 use super::*;
 
 /// The application with `doc.txt` holding `text`, open and focused.
-fn editor_with(text: &str, settings: &str) -> (tempfile::TempDir, Harness<'static, AxiomApp>) {
+fn editor_with(text: &str, settings: &str) -> (tempfile::TempDir, Harness<'static, SoriteApp>) {
     editor_in("doc.txt", text, settings, None)
 }
 
@@ -22,7 +22,7 @@ fn editor_in(
     text: &str,
     settings: &str,
     editorconfig: Option<&str>,
-) -> (tempfile::TempDir, Harness<'static, AxiomApp>) {
+) -> (tempfile::TempDir, Harness<'static, SoriteApp>) {
     let dir = tempfile::tempdir().unwrap();
     let base = ide_core::workspace::canonicalize(dir.path()).unwrap();
     let root = base.join("project");
@@ -41,7 +41,7 @@ fn editor_in(
     };
     let mut h = Harness::builder()
         .with_size(egui::vec2(1280.0, 800.0))
-        .build_eframe(move |cc| AxiomApp::new(cc, args, Instant::now()));
+        .build_eframe(move |cc| SoriteApp::new(cc, args, Instant::now()));
     wait_until(&mut h, "the file to open", |app| {
         active_path(app).as_deref() == Some(&file)
     });
@@ -50,22 +50,22 @@ fn editor_in(
     (dir, h)
 }
 
-fn doc_id(h: &Harness<'static, AxiomApp>) -> ide_core::documents::DocumentId {
+fn doc_id(h: &Harness<'static, SoriteApp>) -> ide_core::documents::DocumentId {
     h.state().active().unwrap()
 }
 
-fn caret(h: &mut Harness<'static, AxiomApp>, at: usize) {
+fn caret(h: &mut Harness<'static, SoriteApp>, at: usize) {
     let id = doc_id(h);
     h.state_mut().ide.set_selection(id, Selection::caret(at));
     frames(h, 1);
 }
 
-fn core_selection(h: &Harness<'static, AxiomApp>) -> (usize, usize) {
+fn core_selection(h: &Harness<'static, SoriteApp>) -> (usize, usize) {
     let d = h.state().ide.document(doc_id(h)).unwrap();
     (d.selection.anchor, d.selection.head)
 }
 
-fn view_heads(h: &Harness<'static, AxiomApp>, pane: usize) -> Vec<Pos> {
+fn view_heads(h: &Harness<'static, SoriteApp>, pane: usize) -> Vec<Pos> {
     let id = doc_id(h);
     h.state().views[&id]
         .view(pane)
@@ -86,7 +86,7 @@ fn preedit(text: &str) -> egui::Event {
 /// The editor's lines as assistive technology reads them: its text runs
 /// joined, cut after each line break. A line whose end is not in the tree
 /// comes last without a break.
-fn editor_lines(h: &Harness<'static, AxiomApp>) -> Vec<String> {
+fn editor_lines(h: &Harness<'static, SoriteApp>) -> Vec<String> {
     let text: String = h
         .get_by_role(Role::MultilineTextInput)
         .accesskit_node()
@@ -97,7 +97,7 @@ fn editor_lines(h: &Harness<'static, AxiomApp>) -> Vec<String> {
 }
 
 /// The editor's text runs: (value, characters).
-fn editor_runs(h: &Harness<'static, AxiomApp>) -> Vec<(String, usize)> {
+fn editor_runs(h: &Harness<'static, SoriteApp>) -> Vec<(String, usize)> {
     h.get_by_role(Role::MultilineTextInput)
         .accesskit_node()
         .children()
@@ -107,7 +107,7 @@ fn editor_runs(h: &Harness<'static, AxiomApp>) -> Vec<(String, usize)> {
 
 /// Ask, as an assistive client would, for the caret at character `ch` of
 /// the editor's `line_index`-th line in the tree.
-fn client_caret_at(h: &mut Harness<'static, AxiomApp>, line_index: usize, ch: usize) {
+fn client_caret_at(h: &mut Harness<'static, SoriteApp>, line_index: usize, ch: usize) {
     use egui::accesskit::{Action, ActionData, ActionRequest, TextSelection, TreeId};
     let editor = h.get_by_role(Role::MultilineTextInput).accesskit_node();
     let mut at = editor.line_range_from_index(line_index).unwrap().start();
@@ -128,7 +128,7 @@ fn client_caret_at(h: &mut Harness<'static, AxiomApp>, line_index: usize, ch: us
 }
 
 /// The core's caret as (line, character in line).
-fn core_caret(h: &Harness<'static, AxiomApp>) -> (usize, usize) {
+fn core_caret(h: &Harness<'static, SoriteApp>) -> (usize, usize) {
     let doc = h.state().ide.document(doc_id(h)).unwrap();
     let at = core_selection(h).1;
     let line = doc.text.char_to_line(at);
@@ -347,7 +347,7 @@ fn blocks_fold_by_key_and_gutter_and_stay_folded_through_edits() {
     caret(&mut h, 12); // in "one"
     h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::OpenBracket);
     frames(&mut h, 2);
-    let folds = |h: &Harness<'static, AxiomApp>| {
+    let folds = |h: &Harness<'static, SoriteApp>| {
         let id = doc_id(h);
         h.state().views[&id].view(0).unwrap().folds().to_vec()
     };
@@ -405,7 +405,7 @@ fn a_click_in_the_gutter_sets_and_clears_a_breakpoint() {
     let (_dir, mut h) = editor_with("one\ntwo\nthree\n", "");
     let id = doc_id(&h);
     let path = h.state().ide.document(id).unwrap().path.clone();
-    let line_y = |h: &Harness<'static, AxiomApp>, line: usize| {
+    let line_y = |h: &Harness<'static, SoriteApp>, line: usize| {
         let editor = h.get_by_role(Role::MultilineTextInput).accesskit_node();
         let run = editor.children().nth(line).unwrap();
         let b = run.bounding_box().unwrap();
@@ -857,7 +857,7 @@ fn a_composition_with_several_carets_is_drawn_and_committed_at_each() {
     assert_eq!(active_text(h.state()), "aa\nbb\ncc\n");
 }
 
-fn copied(h: &Harness<'static, AxiomApp>) -> Option<String> {
+fn copied(h: &Harness<'static, SoriteApp>) -> Option<String> {
     h.output()
         .platform_output
         .commands
@@ -926,7 +926,7 @@ fn several_selections_copy_as_lines_and_paste_one_line_each() {
 
 /// Screen point of character `ch` of line `line` (its left edge plus a
 /// pixel), from the accessibility tree.
-fn char_point(h: &Harness<'static, AxiomApp>, line: usize, ch: usize) -> egui::Pos2 {
+fn char_point(h: &Harness<'static, SoriteApp>, line: usize, ch: usize) -> egui::Pos2 {
     let editor = h.get_by_role(Role::MultilineTextInput).accesskit_node();
     let run = editor.children().nth(line).unwrap();
     let b = run.bounding_box().unwrap();
@@ -935,7 +935,7 @@ fn char_point(h: &Harness<'static, AxiomApp>, line: usize, ch: usize) -> egui::P
 }
 
 fn pointer(
-    h: &mut Harness<'static, AxiomApp>,
+    h: &mut Harness<'static, SoriteApp>,
     at: egui::Pos2,
     pressed: Option<bool>,
     modifiers: Modifiers,
@@ -1135,10 +1135,10 @@ fn rainbow_extensions_draw_the_cores_computed_decorations() {
     let both = "enabled_extensions = [\"sorite.rainbow-brackets\", \"sorite.rainbow-indents\"]\n";
     let (_dir, mut h) = editor_in("doc.rs", text, both, None);
     let id = doc_id(&h);
-    let role = |h: &Harness<'static, AxiomApp>, name: &str| {
+    let role = |h: &Harness<'static, SoriteApp>, name: &str| {
         h.state().ide.colour_role(name).expect("a known role").0
     };
-    let bracket = |h: &Harness<'static, AxiomApp>, line: usize, byte: usize| {
+    let bracket = |h: &Harness<'static, SoriteApp>, line: usize, byte: usize| {
         let app = h.state();
         let deco = app.views[&id].line_deco(&app.ide, id, line);
         deco.spans
@@ -1164,7 +1164,7 @@ fn rainbow_extensions_draw_the_cores_computed_decorations() {
     // column is not a guide); the ordinary single-colour guides give way.
     let theme = ide_workbench::model::tokens::editor_theme(h.state().ide.theme());
     let ordinary = crate::editor_host::guide_color(&theme);
-    let rects = |h: &Harness<'static, AxiomApp>, color: [u8; 4]| {
+    let rects = |h: &Harness<'static, SoriteApp>, color: [u8; 4]| {
         h.state()
             .editor
             .scene()
@@ -1174,7 +1174,7 @@ fn rainbow_extensions_draw_the_cores_computed_decorations() {
             .map(|r| r.w)
             .collect::<Vec<f32>>()
     };
-    let level = |h: &Harness<'static, AxiomApp>, n: usize, share: f32| {
+    let level = |h: &Harness<'static, SoriteApp>, n: usize, share: f32| {
         let c = role(h, &format!("editor.indentNesting.{n}"));
         [c[0], c[1], c[2], (f32::from(c[3]) * share).round() as u8]
     };
@@ -1277,7 +1277,7 @@ fn sticky_scroll_is_on_and_toggles_for_every_editor() {
         .unwrap()
         .scroll_to_line(100);
     frames(&mut h, 2);
-    let pinned = |h: &Harness<'static, AxiomApp>| {
+    let pinned = |h: &Harness<'static, SoriteApp>| {
         h.state().views[&id]
             .view(0)
             .unwrap()
@@ -1399,7 +1399,7 @@ fn change_marks_show_beside_lines_changed_since_the_index() {
     };
     let mut h = Harness::builder()
         .with_size(egui::vec2(1280.0, 800.0))
-        .build_eframe(move |cc| AxiomApp::new(cc, args, Instant::now()));
+        .build_eframe(move |cc| SoriteApp::new(cc, args, Instant::now()));
     wait_until(&mut h, "the folder to open", |app| {
         app.ide.workspace().is_some()
     });
@@ -1453,7 +1453,7 @@ fn change_marks_show_beside_lines_changed_since_the_index() {
 }
 
 /// What showing, hiding and resizing tool windows must not change.
-fn editor_state(h: &Harness<'static, AxiomApp>) -> (String, (usize, usize), usize, u64, bool) {
+fn editor_state(h: &Harness<'static, SoriteApp>) -> (String, (usize, usize), usize, u64, bool) {
     let id = doc_id(h);
     let view = &h.state().views[&id];
     let focused = h
@@ -1539,7 +1539,7 @@ fn find_marks_every_match_and_counts_the_selected_one() {
     if mark[3] == 255 {
         mark[3] = 64;
     }
-    let marked = |h: &Harness<'static, AxiomApp>| {
+    let marked = |h: &Harness<'static, SoriteApp>| {
         let s = h.state().editor.scene();
         s.below
             .iter()
@@ -1618,7 +1618,7 @@ fn the_bracket_at_the_caret_and_its_partner_are_marked() {
     let theme = ide_workbench::model::tokens::editor_theme(h.state().ide.theme());
     let tinted = |c: [u8; 4]| [c[0], c[1], c[2], (f32::from(c[3]) * 0.4).round() as u8];
     let (matched, unmatched) = (tinted(theme.highlight.0), tinted(theme.error.0));
-    let count = |h: &Harness<'static, AxiomApp>, color: [u8; 4]| {
+    let count = |h: &Harness<'static, SoriteApp>, color: [u8; 4]| {
         let s = h.state().editor.scene();
         s.below
             .iter()

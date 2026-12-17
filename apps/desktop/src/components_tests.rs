@@ -242,7 +242,7 @@ fn a_grid_of_a_million_rows_builds_only_what_is_in_view() {
 
 /// The gallery as a scene summary (the accessibility tree and the large
 /// fills), in both themes at 100 and 200 per cent. After an intended
-/// change: `UPDATE_SNAPSHOTS=1 cargo test -p axiom-desktop components::the_gallery`.
+/// change: `UPDATE_SNAPSHOTS=1 cargo test -p sorite-desktop components::the_gallery`.
 #[test]
 fn the_gallery_scene_in_both_themes_and_two_scales() {
     for (dark, name) in [(true, "dark"), (false, "light")] {

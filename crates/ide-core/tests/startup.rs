@@ -5,92 +5,22 @@
 use std::fs;
 use std::time::{Duration, Instant};
 
-use ide_core::config::{ConfigMigration, ConfigPaths, MIGRATION_RECORD, migrate_config_dir};
+use ide_core::config::ConfigPaths;
 use ide_core::startup::{
     self, Channel, SPLASH_SHOW_AFTER, SplashReason, StartupStage, StartupTracker,
 };
 use ide_core::{Ide, IdeOptions};
 
+/// Nothing is copied into a new settings folder (2026-12-17 hard rename:
+/// the earlier working name's folder is not read).
 #[test]
-fn the_old_folder_is_copied_once_and_left_as_it_was() {
+fn a_new_settings_folder_is_used_as_it_is() {
     let dir = tempfile::tempdir().unwrap();
-    let legacy = dir.path().join("axiom");
-    let new = dir.path().join("sorite");
-    fs::create_dir_all(legacy.join("history/files")).unwrap();
-    fs::create_dir_all(legacy.join("schemas")).unwrap();
-    fs::write(legacy.join("settings.toml"), "[startup]\nsplash = false\n").unwrap();
-    fs::write(legacy.join("history/files/one.snap"), "copy").unwrap();
-    fs::write(legacy.join("schemas/cached.json"), "{}").unwrap();
-    fs::write(legacy.join("recent-projects.lock"), "1234").unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(legacy.join("history"), fs::Permissions::from_mode(0o700)).unwrap();
-        fs::write(legacy.join("credentials-private.toml"), "x").unwrap();
-        fs::set_permissions(
-            legacy.join("credentials-private.toml"),
-            fs::Permissions::from_mode(0o600),
-        )
-        .unwrap();
-        std::os::unix::fs::symlink("/etc", legacy.join("link")).unwrap();
-    }
-
-    assert_eq!(migrate_config_dir(&legacy, &new), new);
-    assert_eq!(
-        fs::read_to_string(new.join("settings.toml")).unwrap(),
-        "[startup]\nsplash = false\n"
-    );
-    assert_eq!(
-        fs::read_to_string(new.join("history/files/one.snap")).unwrap(),
-        "copy"
-    );
-    assert!(
-        !new.join("schemas").exists(),
-        "caches are rebuilt, not copied"
-    );
-    assert!(
-        !new.join("recent-projects.lock").exists(),
-        "an older build owns its locks"
-    );
-    let record = ConfigMigration::read(&ConfigPaths::at(&new)).unwrap();
-    assert_eq!(record.from, legacy);
-    assert!(record.skipped.iter().any(|s| s.contains("lock")));
-    assert!(record.skipped.iter().any(|s| s.contains("caches")));
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = |p: &std::path::Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode(&new.join("history")), 0o700);
-        assert_eq!(mode(&new.join("credentials-private.toml")), 0o600);
-        assert_eq!(mode(&new), 0o700);
-        assert!(
-            fs::symlink_metadata(new.join("link")).is_err(),
-            "links are not copied"
-        );
-        assert!(record.skipped.iter().any(|s| s.contains("links")));
-    }
-    // The old folder is unchanged, and nothing is left half-made.
-    assert!(legacy.join("schemas/cached.json").exists());
-    assert!(legacy.join("recent-projects.lock").exists());
-    let leftovers: Vec<_> = fs::read_dir(dir.path())
-        .unwrap()
-        .flatten()
-        .filter(|e| e.file_name().to_string_lossy().contains("migrating"))
-        .collect();
-    assert!(leftovers.is_empty());
-
-    // Once the new folder exists it is used as it is.
-    fs::write(legacy.join("settings.toml"), "changed later").unwrap();
-    assert_eq!(migrate_config_dir(&legacy, &new), new);
-    assert_ne!(
-        fs::read_to_string(new.join("settings.toml")).unwrap(),
-        "changed later"
-    );
-
-    // No old folder: the new one, created later, with no record.
-    let fresh = dir.path().join("fresh");
-    assert_eq!(migrate_config_dir(&dir.path().join("none"), &fresh), fresh);
-    assert!(!fresh.join(MIGRATION_RECORD).exists());
+    // A fresh folder is used as it is; nothing is copied into it.
+    let fresh = dir.path().join("sorite");
+    let ide = Ide::new(IdeOptions::new(ConfigPaths::at(&fresh)));
+    assert!(ide.first_launch().is_some());
+    assert!(!fresh.join("migrated-from.toml").exists());
 }
 
 #[test]
@@ -186,15 +116,13 @@ fn stages_are_reported_as_they_run_and_the_splash_is_skipped_when_ready() {
 }
 
 #[test]
-fn first_launch_is_offered_once_with_real_settings_and_the_migration() {
+fn first_launch_is_offered_once_with_real_settings() {
     let dir = tempfile::tempdir().unwrap();
-    let legacy = dir.path().join("axiom");
-    fs::create_dir_all(&legacy).unwrap();
-    fs::write(legacy.join("settings.toml"), "").unwrap();
-    let new = migrate_config_dir(&legacy, &dir.path().join("sorite"));
+    let new = dir.path().join("sorite");
+    fs::create_dir_all(&new).unwrap();
+    fs::write(new.join("settings.toml"), "").unwrap();
     let mut ide = Ide::new(IdeOptions::new(ConfigPaths::at(&new)));
     let first = ide.first_launch().expect("offered");
-    assert_eq!(first.migrated.unwrap().from, legacy);
     assert_eq!(
         first.settings,
         startup::FIRST_LAUNCH_SETTINGS.to_vec(),

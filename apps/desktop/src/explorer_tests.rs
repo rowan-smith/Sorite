@@ -10,7 +10,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use ide_workbench::model::explorer::Key as TreeKey;
 
-use super::super::AxiomApp;
+use super::super::SoriteApp;
 use super::kit::{Workspace, assert_every_control_named, frames, press, wait_until};
 
 fn workspace() -> Workspace {
@@ -23,7 +23,7 @@ fn workspace() -> Workspace {
 /// The folder open in the All Files view: these tests are about the file
 /// tree itself (UI-007 made the focused project view the default; its
 /// rows have their own tests in `project_window_tests`).
-fn opened(ws: &Workspace) -> Harness<'static, AxiomApp> {
+fn opened(ws: &Workspace) -> Harness<'static, SoriteApp> {
     let mut h = ws.open();
     wait_until(&mut h, "the folder to open", |app| {
         app.ide.workspace().is_some()
@@ -36,7 +36,7 @@ fn opened(ws: &Workspace) -> Harness<'static, AxiomApp> {
     h
 }
 
-fn wait_for_row(h: &mut Harness<'static, AxiomApp>, name: &str) {
+fn wait_for_row(h: &mut Harness<'static, SoriteApp>, name: &str) {
     let deadline = std::time::Instant::now() + Duration::from_secs(20);
     while h.query_by_role_and_label(Role::TreeItem, name).is_none() {
         assert!(std::time::Instant::now() < deadline, "no row {name}");
@@ -45,7 +45,7 @@ fn wait_for_row(h: &mut Harness<'static, AxiomApp>, name: &str) {
     }
 }
 
-fn focused(h: &Harness<'static, AxiomApp>) -> Option<String> {
+fn focused(h: &Harness<'static, SoriteApp>) -> Option<String> {
     h.query_by(|n| n.is_focused())
         .and_then(|n| n.accesskit_node().label())
 }
@@ -236,7 +236,7 @@ fn duplicate_and_move_to_show_the_steps_before_running() {
     assert!(!ws.path("notes.md").exists());
 }
 
-fn by_prefix<'a>(h: &'a Harness<'static, AxiomApp>, prefix: &'a str) -> egui_kittest::Node<'a> {
+fn by_prefix<'a>(h: &'a Harness<'static, SoriteApp>, prefix: &'a str) -> egui_kittest::Node<'a> {
     h.query_all_by(move |n| n.label().is_some_and(|l| l.starts_with(prefix)))
         .next()
         .unwrap_or_else(|| panic!("no control named {prefix}…"))
@@ -315,7 +315,7 @@ fn local_history_compares_and_restores_through_review() {
 }
 
 /// Copies of the active file the core lists (0 while off or loading).
-fn wait_for_copies(h: &mut Harness<'static, AxiomApp>, what: &str, done: impl Fn(usize) -> bool) {
+fn wait_for_copies(h: &mut Harness<'static, SoriteApp>, what: &str, done: impl Fn(usize) -> bool) {
     use ide_workbench::model::history::{Copies, file_state};
     let deadline = std::time::Instant::now() + Duration::from_secs(20);
     loop {

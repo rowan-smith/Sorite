@@ -1,5 +1,5 @@
 //! The component gallery (UI-003): every shared component on one page,
-//! in the current theme, for developers (`axiom --gallery` in a debug
+//! in the current theme, for developers (`sorite --gallery` in a debug
 //! build) and for the gallery snapshots and component tests. Its data is
 //! made up by design and never reaches a workspace: the gallery opens no
 //! folder and runs no command; a control's result is shown as text.

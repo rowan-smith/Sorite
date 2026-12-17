@@ -10,8 +10,8 @@ import selection as ci
 WS = ci.load_workspace()
 EVERY = sorted(WS)
 # Plans also include the packages whose tests scan every crate.
-TEXT_DEPENDANTS = ["axiom-desktop", "axiom-perf", "ide-core", "ide-languages", "ide-schemas", "ide-text", "ide-toolchains", "ide-workbench"]
-AI_DEPENDANTS = ["axiom-desktop", "axiom-perf", "ide-ai", "ide-core", "ide-toolchains", "ide-workbench"]
+TEXT_DEPENDANTS = ["ide-core", "ide-languages", "ide-schemas", "ide-text", "ide-toolchains", "ide-workbench", "sorite-desktop", "sorite-perf"]
+AI_DEPENDANTS = ["ide-ai", "ide-core", "ide-toolchains", "ide-workbench", "sorite-desktop", "sorite-perf"]
 
 
 def plan(event, changed, **kw):
@@ -56,7 +56,7 @@ class Events(unittest.TestCase):
     def test_main_push_is_affected_smoke(self):
         p = plan("push", ["apps/desktop/src/app.rs"], ref="refs/heads/main")
         self.assertEqual(p["tier"], "main")
-        self.assertEqual(p["packages"], "axiom-desktop ide-toolchains")
+        self.assertEqual(p["packages"], "ide-toolchains sorite-desktop")
         self.assertTrue(p["desktop_smoke"])
         self.assertFalse(p["other_os"])
         self.assertFalse(plan("push", ["docs/a.md"], ref="refs/heads/main")["docs"], "docs.yml publishes main")
@@ -153,40 +153,40 @@ class Impact(unittest.TestCase):
 
     def test_transitive_dependants(self):
         self.assertEqual(sorted(ci.dependants(WS, {"ide-process"})),
-                         ["axiom-desktop", "axiom-perf", "ide-ai", "ide-core", "ide-debug", "ide-http", "ide-lang-cpp", "ide-lang-dotnet",
+                         ["ide-ai", "ide-core", "ide-debug", "ide-http", "ide-lang-cpp", "ide-lang-dotnet",
                           "ide-lang-java", "ide-lang-javascript", "ide-lang-python", "ide-lang-rust", "ide-languages", "ide-process",
-                          "ide-schemas", "ide-terminal", "ide-toolchains", "ide-vcs", "ide-vcs-git", "ide-workbench"])
-        self.assertEqual(sorted(ci.dependants(WS, {"axiom-perf"})), ["axiom-perf"])
+                          "ide-schemas", "ide-terminal", "ide-toolchains", "ide-vcs", "ide-vcs-git", "ide-workbench", "sorite-desktop", "sorite-perf"])
+        self.assertEqual(sorted(ci.dependants(WS, {"sorite-perf"})), ["sorite-perf"])
         # The shared contract crate is a leaf under most of the workspace.
         self.assertEqual(sorted(ci.dependants(WS, {"ide-contracts"})),
-                         ["axiom-desktop", "axiom-perf", "ide-ai", "ide-artifacts", "ide-artifacts-native", "ide-contracts", "ide-core", "ide-debug",
+                         ["ide-ai", "ide-artifacts", "ide-artifacts-native", "ide-contracts", "ide-core", "ide-debug",
                           "ide-editor-decorations", "ide-extensions", "ide-hosting", "ide-hosting-github", "ide-hosting-gitlab", "ide-http", "ide-lang-cpp", "ide-lang-dotnet", "ide-lang-java", "ide-lang-javascript", "ide-lang-python", "ide-lang-regex", "ide-lang-rust", "ide-lang-sql",
                           "ide-language-api", "ide-languages", "ide-process", "ide-schemas", "ide-terminal",
-                          "ide-toolchains", "ide-vcs", "ide-vcs-git", "ide-workbench"])
+                          "ide-toolchains", "ide-vcs", "ide-vcs-git", "ide-workbench", "sorite-desktop", "sorite-perf"])
         # The language provider contract sits under the language registry.
         self.assertEqual(sorted(ci.dependants(WS, {"ide-language-api"})),
-                         ["axiom-desktop", "axiom-perf", "ide-core", "ide-lang-cpp", "ide-lang-dotnet",
+                         ["ide-core", "ide-lang-cpp", "ide-lang-dotnet",
                           "ide-lang-java", "ide-lang-javascript", "ide-lang-python", "ide-lang-regex", "ide-lang-rust", "ide-lang-sql",
-                          "ide-language-api", "ide-languages", "ide-schemas", "ide-workbench"])
+                          "ide-language-api", "ide-languages", "ide-schemas", "ide-workbench", "sorite-desktop", "sorite-perf"])
         # The artifact contract sits under the .NET, Java, JavaScript, Python and
         # SQL modules (their inspectors and listings), the native inspector, the
         # registry and the core.
         self.assertEqual(sorted(ci.dependants(WS, {"ide-artifacts"})),
-                         ["axiom-desktop", "axiom-perf", "ide-artifacts", "ide-artifacts-native", "ide-core",
+                         ["ide-artifacts", "ide-artifacts-native", "ide-core",
                           "ide-lang-dotnet", "ide-lang-java", "ide-lang-javascript", "ide-lang-python",
-                          "ide-lang-sql", "ide-languages", "ide-schemas", "ide-workbench"])
+                          "ide-lang-sql", "ide-languages", "ide-schemas", "ide-workbench", "sorite-desktop", "sorite-perf"])
         # The native inspector sits under the core only.
         self.assertEqual(sorted(ci.dependants(WS, {"ide-artifacts-native"})),
-                         ["axiom-desktop", "axiom-perf", "ide-artifacts-native", "ide-core", "ide-workbench"])
+                         ["ide-artifacts-native", "ide-core", "ide-workbench", "sorite-desktop", "sorite-perf"])
         # An ecosystem crate affects only the registry and what sits above it.
         self.assertEqual(sorted(ci.dependants(WS, {"ide-lang-rust"})),
-                         ["axiom-desktop", "axiom-perf", "ide-core", "ide-lang-rust",
-                          "ide-languages", "ide-schemas", "ide-workbench"])
+                         ["ide-core", "ide-lang-rust",
+                          "ide-languages", "ide-schemas", "ide-workbench", "sorite-desktop", "sorite-perf"])
         # The native editor view depends on no core crate (ADR 0044): a change
         # to it tests itself, the toolkit-free workbench model and the egui
         # application that hosts it (NF-003).
         self.assertEqual(sorted(ci.dependants(WS, {"ide-editor-view"})),
-                         ["axiom-desktop", "ide-editor-view", "ide-workbench"])
+                         ["ide-editor-view", "ide-workbench", "sorite-desktop"])
         self.assertFalse(plan("push", ["crates/ide-editor-view/src/view.rs"], ref="refs/heads/x")["web"],
                          "the WebView build does not use the native editor view")
         self.assertTrue(plan("push", ["crates/ide-contracts/src/lib.rs"], ref="refs/heads/x")["web"],
@@ -392,7 +392,7 @@ class Tiers(unittest.TestCase):
             ci.load_tiers(ws)
 
     def test_fast_commands_are_unit_plus_fast_targets(self):
-        cmds = ci.test_commands("fast", ["ide-core", "axiom-desktop"], WS)
+        cmds = ci.test_commands("fast", ["ide-core", "sorite-desktop"], WS)
         tiers = ci.load_tiers(WS)["ide-core"]
         core = next(c for c in cmds if "ide-core" in c)
         self.assertEqual(core[:7], ["cargo", "test", "--locked", "-p", "ide-core", "--lib", "--bins"])
@@ -400,7 +400,7 @@ class Tiers(unittest.TestCase):
         self.assertIn("session", tiers["fast"])
         for deep in tiers["deep"]:
             self.assertNotIn(deep, core)
-        desktop = next(c for c in cmds if "axiom-desktop" in c)
+        desktop = next(c for c in cmds if "sorite-desktop" in c)
         self.assertNotIn("--lib", desktop, "binary-only package")
 
     def test_deep_runs_every_target(self):

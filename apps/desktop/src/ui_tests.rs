@@ -1,4 +1,4 @@
-//! Headless tests of the real application: the full `AxiomApp` runs in an
+//! Headless tests of the real application: the full `SoriteApp` runs in an
 //! egui test harness and is driven like a user would, through clicks,
 //! keystrokes and accessibility (AccessKit) nodes. No window or GPU is
 //! needed.
@@ -11,7 +11,7 @@ use eframe::egui::{self, Key, Modifiers};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 
-use super::{AxiomApp, Dialog};
+use super::{Dialog, SoriteApp};
 use crate::Args;
 
 struct Fixture {
@@ -35,7 +35,7 @@ fn fixture() -> Fixture {
     }
 }
 
-fn launch(f: &Fixture) -> Harness<'static, AxiomApp> {
+fn launch(f: &Fixture) -> Harness<'static, SoriteApp> {
     let args = Args {
         path: Some(f.root.clone()),
         config: Some(f.config.clone()),
@@ -43,11 +43,11 @@ fn launch(f: &Fixture) -> Harness<'static, AxiomApp> {
     };
     Harness::builder()
         .with_size(egui::vec2(1280.0, 800.0))
-        .build_eframe(move |cc| AxiomApp::new(cc, args, Instant::now()))
+        .build_eframe(move |cc| SoriteApp::new(cc, args, Instant::now()))
 }
 
 /// Run frames until `done` holds; background work runs on real threads.
-fn wait_until(h: &mut Harness<'static, AxiomApp>, what: &str, done: impl Fn(&AxiomApp) -> bool) {
+fn wait_until(h: &mut Harness<'static, SoriteApp>, what: &str, done: impl Fn(&SoriteApp) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
         h.step();
@@ -65,7 +65,7 @@ fn wait_until(h: &mut Harness<'static, AxiomApp>, what: &str, done: impl Fn(&Axi
 }
 
 /// Run frames until a node whose label contains `text` is in the tree.
-fn wait_for_label_containing(h: &mut Harness<'static, AxiomApp>, text: &str) {
+fn wait_for_label_containing(h: &mut Harness<'static, SoriteApp>, text: &str) {
     let deadline = Instant::now() + Duration::from_secs(15);
     while h.query_by_label_contains(text).is_none() {
         assert!(Instant::now() < deadline, "no node labelled with {text:?}");
@@ -79,13 +79,13 @@ fn native(path: &str) -> String {
     path.replace('/', std::path::MAIN_SEPARATOR_STR)
 }
 
-fn frames(h: &mut Harness<'static, AxiomApp>, n: usize) {
+fn frames(h: &mut Harness<'static, SoriteApp>, n: usize) {
     for _ in 0..n {
         h.step();
     }
 }
 
-fn active_text(app: &AxiomApp) -> String {
+fn active_text(app: &SoriteApp) -> String {
     app.active()
         .and_then(|d| app.ide.document(d))
         .map(|d| d.text.text())
@@ -94,7 +94,7 @@ fn active_text(app: &AxiomApp) -> String {
 
 /// Text drawn by an editor view (task output, a terminal) is in the
 /// accessibility tree as text runs: whether one contains `needle`.
-fn text_run_contains(h: &Harness<'static, AxiomApp>, needle: &str) -> bool {
+fn text_run_contains(h: &Harness<'static, SoriteApp>, needle: &str) -> bool {
     use egui::accesskit::Role;
     use egui_kittest::kittest::by;
     h.query_all(
@@ -106,13 +106,13 @@ fn text_run_contains(h: &Harness<'static, AxiomApp>, needle: &str) -> bool {
     .is_some()
 }
 
-fn active_path(app: &AxiomApp) -> Option<PathBuf> {
+fn active_path(app: &SoriteApp) -> Option<PathBuf> {
     app.active()
         .and_then(|d| app.ide.document(d))
         .map(|d| d.path.clone())
 }
 
-fn open_from_explorer(h: &mut Harness<'static, AxiomApp>, f: &Fixture, rel: &str) {
+fn open_from_explorer(h: &mut Harness<'static, SoriteApp>, f: &Fixture, rel: &str) {
     let name = Path::new(rel)
         .file_name()
         .unwrap()
@@ -526,14 +526,14 @@ fn fake_server() -> PathBuf {
     path
 }
 
-fn caret(app: &AxiomApp) -> (usize, usize) {
+fn caret(app: &SoriteApp) -> (usize, usize) {
     let doc = app.ide.document(app.active().unwrap()).unwrap();
     let p = doc.text.char_to_position(doc.selection.head);
     (p.line, p.column)
 }
 
 /// The app with the fake language server (semantic mode) for Rust.
-fn launch_with_server(f: &Fixture) -> Harness<'static, AxiomApp> {
+fn launch_with_server(f: &Fixture) -> Harness<'static, SoriteApp> {
     let args = Args {
         path: Some(f.root.clone()),
         config: Some(f.config.clone()),
@@ -556,7 +556,7 @@ fn launch_with_server(f: &Fixture) -> Harness<'static, AxiomApp> {
     };
     let mut h = Harness::builder()
         .with_size(egui::vec2(1280.0, 800.0))
-        .build_eframe(move |cc| AxiomApp::new(cc, args, Instant::now()));
+        .build_eframe(move |cc| SoriteApp::new(cc, args, Instant::now()));
     wait_until(&mut h, "the folder to open", |app| {
         app.ide.workspace().is_some()
     });
@@ -592,7 +592,7 @@ fn language_results_are_drawn_in_the_text() {
         app.ide
             .set_selection(id, ide_core::text::Selection::caret(at));
     }
-    let deco = |app: &AxiomApp, line| {
+    let deco = |app: &SoriteApp, line| {
         let id = app.active().unwrap();
         app.views[&id].line_deco(&app.ide, id, line)
     };
@@ -705,7 +705,7 @@ fn the_references_window_groups_by_file_and_opens_from_the_keyboard() {
     for _ in 0..4 {
         h.step();
     }
-    let line_of = |h: &Harness<'static, AxiomApp>| {
+    let line_of = |h: &Harness<'static, SoriteApp>| {
         let doc = h.state().ide.document(id).unwrap();
         doc.text.char_to_line(doc.selection.head)
     };
@@ -741,7 +741,7 @@ fn the_references_window_groups_by_file_and_opens_from_the_keyboard() {
     h.step();
     let first = h.state().ide.locations().unwrap().items[0].position.line as usize;
     assert_ne!(first, 2, "the first reference is elsewhere");
-    let line = move |app: &AxiomApp| {
+    let line = move |app: &SoriteApp| {
         let doc = app.ide.document(id).unwrap();
         doc.text.char_to_line(doc.selection.head)
     };
@@ -1020,7 +1020,7 @@ fn semantic_features_through_the_real_ui() {
     };
     let mut h = Harness::builder()
         .with_size(egui::vec2(1280.0, 800.0))
-        .build_eframe(move |cc| AxiomApp::new(cc, args, Instant::now()));
+        .build_eframe(move |cc| SoriteApp::new(cc, args, Instant::now()));
     wait_until(&mut h, "the folder to open", |app| {
         app.ide.workspace().is_some()
     });
@@ -1157,7 +1157,7 @@ fn fake_proc() -> PathBuf {
     path
 }
 
-fn run_state(app: &AxiomApp) -> Option<ide_core::tasks::RunState> {
+fn run_state(app: &SoriteApp) -> Option<ide_core::tasks::RunState> {
     app.ide.task_runs().last().map(|r| r.state.clone())
 }
 
@@ -1368,12 +1368,12 @@ fn debugging_through_the_debug_panel_and_gutter() {
 
 /// Start the fake adapter on `program` (it pauses at the first
 /// breakpoint) and wait for the stop with its scopes.
-fn debug_with_fake(h: &mut Harness<'static, AxiomApp>, f: &Fixture, program: &Path, line: u32) {
+fn debug_with_fake(h: &mut Harness<'static, SoriteApp>, f: &Fixture, program: &Path, line: u32) {
     debug_with_fake_args(h, f, program, line, &[]);
 }
 
 fn debug_with_fake_args(
-    h: &mut Harness<'static, AxiomApp>,
+    h: &mut Harness<'static, SoriteApp>,
     f: &Fixture,
     program: &Path,
     line: u32,
@@ -1798,7 +1798,7 @@ api = "^0.1"
     h.state_mut().run_command(ids::MANAGE_EXTENSIONS, &ctx);
     frames(&mut h, 3);
     let width = h.state().shell.layout().sidebar_width;
-    let panel_right = |h: &Harness<'static, AxiomApp>| {
+    let panel_right = |h: &Harness<'static, SoriteApp>| {
         h.get(by().label("Search extensions").role(Role::SearchInput))
             .rect()
             .right()
@@ -1864,7 +1864,7 @@ api = "^0.1"
     h.get(by().label("Parentheses ( )").role(Role::CheckBox))
         .click();
     frames(&mut h, 3);
-    let round = |app: &AxiomApp| {
+    let round = |app: &SoriteApp| {
         app.ide
             .extension_setting("sorite.rainbow-brackets", "round", None)
             .unwrap()
@@ -1983,7 +1983,7 @@ fn run_configurations_are_edited_selected_and_run_from_the_toolbar() {
     frames(&mut h, 2);
     h.get_by_label("Command").click();
     frames(&mut h, 2);
-    let fill = |h: &mut Harness<'static, AxiomApp>, label: &str, role: Role, text: &str| {
+    let fill = |h: &mut Harness<'static, SoriteApp>, label: &str, role: Role, text: &str| {
         h.get(by().label(label).role(role)).click();
         frames(h, 2);
         h.key_press_modifiers(Modifiers::COMMAND, Key::A);
@@ -2080,7 +2080,7 @@ fn tasks_run_from_the_keyboard_with_separate_output_and_cancel() {
     frames(&mut h, 2);
     use egui::accesskit::Role;
     use egui_kittest::kittest::by;
-    let fill = |h: &mut Harness<'static, AxiomApp>, label: &str, role: Role, text: &str| {
+    let fill = |h: &mut Harness<'static, SoriteApp>, label: &str, role: Role, text: &str| {
         h.get(by().label(label).role(role)).click();
         frames(h, 2);
         h.event(egui::Event::Text(text.into()));
@@ -2225,7 +2225,7 @@ fn the_terminal_runs_the_shell_in_the_folder() {
         }
     }
     h.key_press(Key::Enter);
-    let contents = |app: &AxiomApp| app.ide.terminal(id).unwrap().contents();
+    let contents = |app: &SoriteApp| app.ide.terminal(id).unwrap().contents();
     wait_until(&mut h, "the shell output", |app| {
         contents(app).contains("ui-term:")
     });
@@ -2273,7 +2273,7 @@ fn the_terminal_shows_colours_and_opens_file_links() {
         r"printf '\033[31mred\033[0m src/util.rs:1\n'".into(),
     ));
     h.key_press(Key::Enter);
-    let row_of = |app: &AxiomApp| {
+    let row_of = |app: &SoriteApp| {
         let snap = app.ide.terminal(id).unwrap().snapshot();
         snap.rows
             .iter()
@@ -2320,7 +2320,7 @@ fn the_terminal_shows_colours_and_opens_file_links() {
 /// The terminal's picture in both themes as a scene summary (cells and
 /// colours, font-independent): the program's colours and attributes as
 /// the editor view draws them. After an intended change:
-/// `UPDATE_SNAPSHOTS=1 xvfb-run -a cargo test -p axiom-desktop the_terminal_scene`.
+/// `UPDATE_SNAPSHOTS=1 xvfb-run -a cargo test -p sorite-desktop the_terminal_scene`.
 #[cfg(unix)]
 #[test]
 fn the_terminal_scene_in_both_themes() {
@@ -2344,7 +2344,7 @@ fn the_terminal_scene_in_both_themes() {
             r"clear; printf '\033[31mred \033[1;32mbold\033[0m \033[4munder\033[0m \033[7minv\033[0m \033[38;5;208mx256\033[0m\n'; exec sleep 600".into(),
         ));
         h.key_press(Key::Enter);
-        let shown = |app: &AxiomApp| {
+        let shown = |app: &SoriteApp| {
             let snap = app.ide.terminal(id).unwrap().snapshot();
             snap.rows.first().is_some_and(|r| r.starts_with("red bold"))
                 && snap.rows.iter().skip(1).all(String::is_empty)
@@ -2503,17 +2503,17 @@ fn ai_settings(f: &Fixture, url: &str, extra: &str) {
     .unwrap();
 }
 
-fn command(h: &mut Harness<'static, AxiomApp>, id: &str) {
+fn command(h: &mut Harness<'static, SoriteApp>, id: &str) {
     let ctx = h.ctx.clone();
     h.state_mut().run_command(id, &ctx);
     h.step();
 }
 
-fn chat_status(app: &AxiomApp) -> String {
+fn chat_status(app: &SoriteApp) -> String {
     app.ide.ai().chat.status.clone()
 }
 
-fn last_answer(app: &AxiomApp) -> String {
+fn last_answer(app: &SoriteApp) -> String {
     app.ide
         .ai()
         .chat
@@ -2525,7 +2525,7 @@ fn last_answer(app: &AxiomApp) -> String {
         .unwrap_or_default()
 }
 
-fn notes(app: &AxiomApp) -> String {
+fn notes(app: &SoriteApp) -> String {
     app.ide
         .ai()
         .chat
@@ -2718,7 +2718,7 @@ fn plan_reply(body: &str, path: &str, new_file: &str) -> Vec<String> {
     vec![plan[..split].to_owned(), plan[split..].to_owned()]
 }
 
-fn edit_selection(h: &mut Harness<'static, AxiomApp>, instruction: &str) {
+fn edit_selection(h: &mut Harness<'static, SoriteApp>, instruction: &str) {
     use ide_core::commands::ids;
     command(h, ids::AI_EDIT_SELECTION);
     frames(h, 2);
@@ -2901,7 +2901,7 @@ fn ghost_text_needs_the_opt_in_yields_to_completion_and_is_invalidated() {
     };
     let mut h = Harness::builder()
         .with_size(egui::vec2(1280.0, 800.0))
-        .build_eframe(move |cc| AxiomApp::new(cc, args, Instant::now()));
+        .build_eframe(move |cc| SoriteApp::new(cc, args, Instant::now()));
     wait_until(&mut h, "the folder to open", |app| {
         app.ide.workspace().is_some()
     });
@@ -2939,7 +2939,7 @@ fn ghost_text_needs_the_opt_in_yields_to_completion_and_is_invalidated() {
     frames(&mut h, 2);
     assert!(h.state().dialog.is_none());
 
-    let ghost = |app: &AxiomApp| {
+    let ghost = |app: &SoriteApp| {
         app.ide
             .ai()
             .inline
@@ -3055,7 +3055,7 @@ fn agent_settings(f: &Fixture, url: &str) {
     .unwrap();
 }
 
-fn agent_state(app: &AxiomApp) -> String {
+fn agent_state(app: &SoriteApp) -> String {
     app.ide
         .ai()
         .agent
@@ -3379,7 +3379,7 @@ fn the_ai_window_shows_a_slow_or_lost_provider_and_never_blocks_typing() {
     h.get_by_label("Retry");
 }
 
-fn notes_text(app: &AxiomApp) -> String {
+fn notes_text(app: &SoriteApp) -> String {
     app.notifications
         .rows()
         .map(|e| format!("{:?} {} {}", e.item.level, e.title, e.text))
@@ -3457,7 +3457,7 @@ fn keyboard_hover_is_not_replaced_by_a_resting_pointer() {
     };
     let mut h = Harness::builder()
         .with_size(egui::vec2(1280.0, 800.0))
-        .build_eframe(move |cc| AxiomApp::new(cc, args, Instant::now()));
+        .build_eframe(move |cc| SoriteApp::new(cc, args, Instant::now()));
     wait_until(&mut h, "the folder to open", |app| {
         app.ide.workspace().is_some()
     });
@@ -3842,7 +3842,7 @@ fn save_formats_first_when_format_on_save_is_on() {
     };
     let mut h = Harness::builder()
         .with_size(egui::vec2(1280.0, 800.0))
-        .build_eframe(move |cc| AxiomApp::new(cc, args, Instant::now()));
+        .build_eframe(move |cc| SoriteApp::new(cc, args, Instant::now()));
     wait_until(&mut h, "the folder to open", |app| {
         app.ide.workspace().is_some()
     });

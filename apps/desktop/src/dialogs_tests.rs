@@ -117,7 +117,7 @@ fn an_external_change_is_shown_and_reloading_asks_first() {
     assert!(matches!(h.state().dialog, Some(Dialog::ConfirmReload(_))));
     press(&mut h, Modifiers::NONE, Key::Enter);
     frames(&mut h, 3);
-    let text = |h: &egui_kittest::Harness<'static, super::super::AxiomApp>| {
+    let text = |h: &egui_kittest::Harness<'static, super::super::SoriteApp>| {
         let app = h.state();
         app.active()
             .and_then(|d| app.ide.document(d))

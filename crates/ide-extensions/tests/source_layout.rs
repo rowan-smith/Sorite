@@ -219,8 +219,7 @@ fn forbidden_for_extensions(dep: &str) -> bool {
     matches!(
         dep,
         "ide-core" | "ide-languages" | "ide-extensions" | "ide-ai" | "ide-workbench"
-    ) || dep.starts_with("axiom")
-        || dep.starts_with("sorite")
+    ) || dep.starts_with("sorite")
         || dep.starts_with("ide-desktop")
 }
 
@@ -327,7 +326,7 @@ fn seeded_breaks_are_found() {
                 "ide-vcs",
                 "ide-ai",
                 "ide-languages",
-                "axiom-desktop",
+                "sorite-desktop",
             ]
             .iter(),
         )
@@ -380,8 +379,8 @@ fn seeded_breaks_are_found() {
         ),
         pkg("ide-lang-stray", "crates/ide-lang-stray", &[]),
         pkg(
-            "axiom-tool",
-            "tools/axiom-tool",
+            "sorite-tool",
+            "tools/sorite-tool",
             &[("ide-lang-ok", "normal")],
         ),
         pkg("ide-core", "crates/ide-core", &[("ide-lang-ok", "normal")]),

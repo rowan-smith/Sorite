@@ -12,7 +12,7 @@ use ide_workbench::model::icons::Icon;
 use ide_workbench::model::vcs::{Intent, MessageOperation, VcsView};
 use ide_workbench::model::vcs_form::OperationForm;
 
-use super::{AxiomApp, Dialog};
+use super::{Dialog, SoriteApp};
 use crate::components;
 use crate::icons;
 use crate::labels::Labels;
@@ -26,7 +26,7 @@ enum Ask {
     Message(MessageOperation),
 }
 
-impl AxiomApp {
+impl SoriteApp {
     pub(super) fn vcs_view(&mut self, ui: &mut egui::Ui) {
         let workspace = self.ide.workspace().map(|w| w.root().to_path_buf());
         let view = self.vcs.view(&mut self.ide, workspace.as_deref());
@@ -76,7 +76,7 @@ impl AxiomApp {
     }
 }
 
-impl AxiomApp {
+impl SoriteApp {
     /// What the explorer asks version control about `path` (NF-019).
     pub(super) fn explorer_vcs(&mut self, path: &Path, is_dir: bool, ask: crate::explorer::VcsAsk) {
         use crate::explorer::VcsAsk;
@@ -383,7 +383,7 @@ fn draw(
         });
 }
 
-impl AxiomApp {
+impl SoriteApp {
     /// The active document's file.
     pub(super) fn active_path(&self) -> Option<std::path::PathBuf> {
         self.active()
@@ -449,7 +449,7 @@ impl AxiomApp {
 /// Base lines a change's preview shows at most.
 const PREVIEW_LINES: usize = 20;
 
-impl AxiomApp {
+impl SoriteApp {
     /// `vcs.revertChange`: the change at the caret back to the base's
     /// lines (one undoable edit).
     pub(super) fn revert_change_at_caret(&mut self) {

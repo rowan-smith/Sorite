@@ -302,7 +302,7 @@ def run_one(frontend: str, binary: str, workload: str, folder: Path, provider: P
     make_config(cfg, folder, provider, workload in TRUSTED,
                 wrapper if workload == "language" and toolchain_settings(binary) else None)
     if frontend == "egui":
-        env["AXIOM_CONFIG_DIR"] = str(cfg)
+        env["SORITE_CONFIG_DIR"] = str(cfg)
         argv = [binary, "--perf-workload", workload, str(folder)]
     else:
         argv = [binary, "--config", str(cfg), "--perf-workload", workload, str(folder)]
@@ -390,7 +390,7 @@ def run_windows(frontend: str, binary: str, folder: Path, provider: Provider, tm
         env = dict(os.environ)
         target = ws / ("main.rs" if i == 0 else "f00.rs")
         if frontend == "egui":
-            env["AXIOM_CONFIG_DIR"] = str(cfg)
+            env["SORITE_CONFIG_DIR"] = str(cfg)
             argv = [binary, "--perf-idle-memory", "15", str(target)]
         else:
             argv = [binary, "--config", str(cfg), "--perf-idle-memory", "15", str(target)]

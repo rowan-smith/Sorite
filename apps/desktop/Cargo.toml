@@ -1,5 +1,5 @@
 [package]
-name = "axiom-desktop"
+name = "sorite-desktop"
 description = "Desktop IDE application (egui/eframe presentation layer)."
 version.workspace = true
 edition.workspace = true
@@ -9,7 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "axiom"
+name = "sorite"
 path = "src/main.rs"
 
 [features]

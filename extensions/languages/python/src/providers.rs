@@ -702,7 +702,7 @@ static RESULTS: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) fn results_file() -> PathBuf {
     std::env::temp_dir().join(format!(
-        "axiom-junit-{}-{}.xml",
+        "sorite-junit-{}-{}.xml",
         std::process::id(),
         RESULTS.fetch_add(1, Ordering::Relaxed)
     ))
@@ -1061,7 +1061,7 @@ impl OutputParser for PythonParser {
         if report.starts_with(std::env::temp_dir())
             && report
                 .file_name()
-                .is_some_and(|n| n.to_string_lossy().starts_with("axiom-junit-"))
+                .is_some_and(|n| n.to_string_lossy().starts_with("sorite-junit-"))
         {
             let _ = std::fs::remove_file(&report);
         }

@@ -223,7 +223,7 @@ struct Perf {
     renderer: String,
 }
 
-pub struct AxiomApp {
+pub struct SoriteApp {
     ide: Ide,
     /// Whose names shortcut hints outside menus use: this platform's, or
     /// one fixed by UI tests so recorded scenes read the same on every OS.
@@ -338,7 +338,7 @@ pub struct AxiomApp {
     menu_bar: Option<crate::macos_menu::MenuBar>,
 }
 
-impl AxiomApp {
+impl SoriteApp {
     pub fn new(cc: &eframe::CreationContext<'_>, args: Args, process_start: Instant) -> Self {
         let ctx = cc.egui_ctx.clone();
         match crate::symbol_font() {
@@ -3661,7 +3661,7 @@ impl AxiomApp {
                     return;
                 }
                 println!(
-                    "{{\"metric\":\"typing\",\"error\":\"open a file: axiom --perf-typing N FILE\"}}"
+                    "{{\"metric\":\"typing\",\"error\":\"open a file: sorite --perf-typing N FILE\"}}"
                 );
                 self.perf.reported = true;
                 self.allow_close = true;
@@ -3841,12 +3841,12 @@ fn expand_home(path: &str) -> PathBuf {
     }
 }
 
-impl eframe::App for AxiomApp {
+impl eframe::App for SoriteApp {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.perf_before_frame();
         self.startup_frame(&ctx);
-        if std::env::var_os("AXIOM_DEBUG_REPAINT").is_some() {
+        if std::env::var_os("SORITE_DEBUG_REPAINT").is_some() {
             eprintln!(
                 "frame {} at {:.0} ms causes {:?}",
                 self.perf.frames,

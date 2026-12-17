@@ -12,7 +12,7 @@ use ide_workbench::model::documentation_view::{self as model, DocumentationView,
 use ide_workbench::model::markdown_preview::Action;
 use ide_workbench::model::shell::TabKey;
 
-use super::{AxiomApp, Notice};
+use super::{Notice, SoriteApp};
 use crate::labels::Labels;
 use crate::style;
 
@@ -27,7 +27,7 @@ enum Act {
     DismissOffer,
 }
 
-impl AxiomApp {
+impl SoriteApp {
     pub(super) fn follow_documentation(&mut self, ctx: &egui::Context) {
         let shown = self.shell_view_shown("documentation");
         self.documentation.follow(&mut self.ide, shown);

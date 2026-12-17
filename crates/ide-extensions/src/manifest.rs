@@ -30,7 +30,6 @@ use semver::{Version, VersionReq};
 use serde::Deserialize;
 
 use crate::activation::{ActivationEvent, MAX_ACTIVATION_EVENTS};
-use crate::aliases;
 use crate::permissions::{MAX_PERMISSION_REASON, MAX_PERMISSIONS, Permission};
 
 /// The extension API version implemented by this build. Manifests declare a
@@ -81,8 +80,6 @@ pub enum ManifestError {
     InvalidMetadata(String),
     #[error("{0}")]
     Replaced(&'static str),
-    #[error("{0}")]
-    OldId(String),
     #[error("missing `{0}`")]
     Missing(&'static str),
     #[error("invalid dependency `{0}`: {1}")]
@@ -216,8 +213,6 @@ pub struct Manifest {
     pub activation: Vec<ActivationEvent>,
     pub limits: Limits,
     pub contributes: Contributes,
-    /// Old ids that were rewritten (see [`aliases`]), as `(old, new)`.
-    pub renamed: Vec<(String, String)>,
     /// Discovery metadata (format 5; empty for older formats).
     pub metadata: crate::metadata::Metadata,
 }
@@ -417,7 +412,7 @@ pub struct LanguageContribution {
     #[serde(default)]
     pub provider_contract: Option<u32>,
     /// Trusted providers by role (format 2). Values are qualified ids such
-    /// as `axiom.rust/project`; they name code compiled into the IDE.
+    /// as `sorite.rust/project`; they name code compiled into the IDE.
     #[serde(default)]
     pub providers: ProviderRefs,
     /// File-type icon (format 4): `icon = { badge = "RS", tone = "orange" }`.
@@ -890,18 +885,7 @@ impl RawManifest {
             p.error("manifest_version", ManifestError::UnsupportedFormat(format));
             return None;
         }
-        let mut renamed = Vec::new();
-        let mut rename = |path: String, id: &str, p: &mut Problems| -> String {
-            match aliases::current(id) {
-                Some(new) => {
-                    p.warn(path, ManifestError::OldId(aliases::note(id, &new)));
-                    renamed.push((id.to_owned(), new.clone()));
-                    new
-                }
-                None => id.to_owned(),
-            }
-        };
-        let id = rename("id".into(), &self.id, p);
+        let id = self.id.clone();
         for (field, text) in [
             ("name", &self.name),
             ("description", &self.description),
@@ -1078,24 +1062,15 @@ impl RawManifest {
         let requires = self
             .requires
             .into_iter()
-            .enumerate()
-            .map(|(i, d)| {
+            .map(|d| {
                 let (id, version) = match d {
                     RawDependency::Id(id) => (id, None),
                     RawDependency::Ranged(r) => (r.id, r.version),
                 };
-                Dependency {
-                    id: rename(format!("requires.{i}"), &id, p),
-                    version,
-                }
+                Dependency { id, version }
             })
             .collect();
-        let conflicts = self
-            .conflicts
-            .iter()
-            .enumerate()
-            .map(|(i, id)| rename(format!("conflicts.{i}"), id, p))
-            .collect();
+        let conflicts = self.conflicts.clone();
         let mut permissions = Vec::new();
         if self.permissions.len() > MAX_PERMISSIONS {
             p.error(
@@ -1140,32 +1115,7 @@ impl RawManifest {
             activation.push(ActivationEvent::Startup);
         }
 
-        let mut contributes = self.contributes;
-        for (i, language) in contributes.languages.iter_mut().enumerate() {
-            for (role, slot) in [
-                ("project", &mut language.providers.project),
-                ("toolchain", &mut language.providers.toolchain),
-                ("semantic", &mut language.providers.semantic),
-                ("tasks", &mut language.providers.tasks),
-                ("debug", &mut language.providers.debug),
-                ("prediction", &mut language.providers.prediction),
-                ("ai_context", &mut language.providers.ai_context),
-                ("tests", &mut language.providers.tests),
-                ("dependencies", &mut language.providers.dependencies),
-                ("profiling", &mut language.providers.profiling),
-                ("analysis", &mut language.providers.analysis),
-                ("literals", &mut language.providers.literals),
-            ] {
-                if let Some(old) = slot.as_deref() {
-                    let path = format!("contributes.languages.{i}.providers.{role}");
-                    *slot = Some(rename(path, old, p));
-                }
-            }
-        }
-        for (i, capability) in contributes.capabilities.iter_mut().enumerate() {
-            let path = format!("contributes.capabilities.{i}.provider");
-            capability.provider = rename(path, &capability.provider, p);
-        }
+        let contributes = self.contributes;
 
         Some(Manifest {
             manifest_version: format,
@@ -1181,7 +1131,6 @@ impl RawManifest {
             activation,
             limits: self.limits.unwrap_or_default(),
             contributes,
-            renamed,
             metadata,
         })
     }
@@ -2267,7 +2216,7 @@ id = "lang"
 name = "Lang"
 extensions = ["lang"]
 provider_contract = 1
-providers = { project = "axiom.rust/project", semantic = "axiom.rust/rust-analyzer" }
+providers = { project = "sorite.rust/project", semantic = "sorite.rust/rust-analyzer" }
 
 [[contributes.settings]]
 id = "level"
@@ -2301,8 +2250,6 @@ value = { integer = { default = 3, min = 0, max = 10 } }
                 ("semantic", "sorite.rust/rust-analyzer")
             ]
         );
-        // The old ids were accepted and reported.
-        assert_eq!(manifest.renamed.len(), 2);
         assert_eq!(
             manifest.requires,
             [Dependency {
@@ -2336,13 +2283,13 @@ value = { integer = { default = 3, min = 0, max = 10 } }
     fn format_2_rejects_bad_references_dependencies_and_settings() {
         let cases = [
             (
-                "project = \"axiom.rust/project\"",
+                "project = \"sorite.rust/project\"",
                 "project = \"/usr/bin/cargo\"",
             ),
-            ("project = \"axiom.rust/project\"", "project = \"rust\""),
+            ("project = \"sorite.rust/project\"", "project = \"rust\""),
             (
-                "project = \"axiom.rust/project\"",
-                "launcher = \"axiom.rust/project\"",
+                "project = \"sorite.rust/project\"",
+                "launcher = \"sorite.rust/project\"",
             ),
             ("provider_contract = 1", "provider_contract = 0"),
             (
@@ -2384,7 +2331,7 @@ id = "lang"
 name = "Lang"
 extensions = ["lang"]
 provider_contract = 3
-providers = { tasks = "axiom.rust/project" }
+providers = { tasks = "sorite.rust/project" }
 
 [[contributes.capabilities]]
 contract = "sorite.testing"

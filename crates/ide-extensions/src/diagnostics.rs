@@ -177,19 +177,23 @@ icon = "skull"
     }
 
     #[test]
-    fn syntax_errors_and_old_ids_have_positions() {
+    fn syntax_errors_have_positions_and_old_ids_are_not_rewritten() {
         let broken = validate("manifest_version = 4\nid = \n");
         assert_eq!(broken.len(), 1);
         assert_eq!(broken[0].line, 2);
+        // The `axiom.*` ids of the working name are not aliases any more
+        // (2026-12-17 rename): nothing rewrites them or points at the new id.
         let old = V4
             .replace(", \"onTimer:5\"", "")
             .replace("reason = \"\"", "reason = \"Lists packages\"")
             .replace("icon = \"skull\"", "")
             + "\n[[contributes.capabilities]]\ncontract = \"sorite.testing\"\nversion = 1\nprovider = \"axiom.rust/cargo\"\n";
-        let found = validate(&old);
-        assert_eq!(found.len(), 1, "{found:#?}");
-        assert_eq!(found[0].severity, Severity::Warning);
-        assert_eq!(&old[found[0].range.clone()], "\"axiom.rust/cargo\"");
-        assert!(found[0].message.contains("sorite.rust/cargo"));
+        assert!(
+            validate(&old)
+                .iter()
+                .all(|d| !d.message.contains("sorite.rust/cargo")),
+            "{:#?}",
+            validate(&old)
+        );
     }
 }

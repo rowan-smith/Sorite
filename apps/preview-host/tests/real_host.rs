@@ -243,7 +243,7 @@ fn ended(pids: &[(u32, String)], limit: Duration) {
 #[ignore = "needs the platform's engine (WebKitGTK and bubblewrap on Linux) and a display"]
 fn the_real_host_sandboxes_the_page_serves_only_it_and_ends_with_its_input() {
     let before: Vec<u32> = processes().into_iter().map(|(p, _, _, _)| p).collect();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_axiom-preview-host"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_sorite-preview-host"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -356,7 +356,7 @@ fn panel_host(
     std::process::ChildStdin,
     mpsc::Receiver<FromHost>,
 ) {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_axiom-preview-host"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_sorite-preview-host"))
         .args(["--panel", extension])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -384,7 +384,7 @@ fn panel_host(
 #[test]
 #[ignore = "needs the platform's engine and a display"]
 fn extension_panels_are_refused_with_a_reason_where_webrtc_escapes() {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_axiom-preview-host"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_sorite-preview-host"))
         .args(["--panel", "acme.one"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

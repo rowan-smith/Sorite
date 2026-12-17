@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """NF-005: the native editor as assistive technology sees it.
 
-Launches the native app (axiom) on a file of 400 lines, then reads the
+Launches the native app (sorite) on a file of 400 lines, then reads the
 platform accessibility tree, the one screen readers use:
 
   Linux    AT-SPI (accessibility bus, python3-gi with Atspi 2.0); run under
@@ -259,7 +259,7 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         file = Path(tmp) / NAME
         file.write_text(text, encoding="utf-8", newline="\n")
-        env = dict(os.environ, AXIOM_CONFIG_DIR=str(Path(tmp) / "config"))
+        env = dict(os.environ, SORITE_CONFIG_DIR=str(Path(tmp) / "config"))
         # First launch is done (Phase 3 038): this check drives the editor,
         # and the first-launch dialog would take its keys.
         (Path(tmp) / "config").mkdir(exist_ok=True)

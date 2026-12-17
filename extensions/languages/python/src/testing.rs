@@ -765,7 +765,7 @@ impl OutputParser for TestsParser {
         if report.starts_with(std::env::temp_dir())
             && report
                 .file_name()
-                .is_some_and(|n| n.to_string_lossy().starts_with("axiom-junit-"))
+                .is_some_and(|n| n.to_string_lossy().starts_with("sorite-junit-"))
         {
             let _ = std::fs::remove_file(&report);
         }

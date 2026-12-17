@@ -517,7 +517,7 @@ mod tests {
         let missing = OpenAiCompatibleProvider::from_config(OpenAiCompatibleConfig {
             base_url: "https://example.invalid/v1".into(),
             model: "m".into(),
-            api_key_env: Some("AXIOM_TEST_KEY_THAT_IS_NOT_SET".into()),
+            api_key_env: Some("SORITE_TEST_KEY_THAT_IS_NOT_SET".into()),
         })
         .unwrap_err();
         assert!(matches!(missing, AiError::NotConfigured(_)));

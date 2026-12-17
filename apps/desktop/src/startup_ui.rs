@@ -12,7 +12,7 @@ use ide_core::startup::{SPLASH_SHOW_AFTER, StartupStage, StartupTracker, build_i
 use ide_workbench::model::icons::TAGLINE;
 use ide_workbench::model::shell::TabKey;
 
-use super::AxiomApp;
+use super::SoriteApp;
 use crate::style;
 
 /// How often the splash redraws while it waits for a stage (it shows only
@@ -67,7 +67,7 @@ impl Startup {
     }
 }
 
-impl AxiomApp {
+impl SoriteApp {
     /// A folder or workspace opens as part of startup.
     pub(super) fn startup_project(&mut self, path: &std::path::Path, open: impl FnOnce(&mut Self)) {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned());

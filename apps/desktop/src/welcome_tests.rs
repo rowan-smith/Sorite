@@ -37,7 +37,7 @@ fn the_welcome_page_lists_recent_projects_and_opens_one() {
 
 /// The template whose kind is `kind` and whose provider is Rust's.
 fn rust_template(
-    h: &egui_kittest::Harness<'static, super::super::AxiomApp>,
+    h: &egui_kittest::Harness<'static, super::super::SoriteApp>,
     kind: TemplateKind,
 ) -> String {
     h.state()
@@ -50,7 +50,7 @@ fn rust_template(
 }
 
 fn form<'a>(
-    h: &'a mut egui_kittest::Harness<'static, super::super::AxiomApp>,
+    h: &'a mut egui_kittest::Harness<'static, super::super::SoriteApp>,
 ) -> &'a mut ide_workbench::model::welcome::NewProject {
     match h.state_mut().dialog.as_mut() {
         Some(Dialog::NewProject(f)) => f,

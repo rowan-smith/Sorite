@@ -306,7 +306,7 @@ impl Ide {
 
     /// What `id`'s adapters would start, for the consent prompt.
     pub fn extension_adapters(&self, id: &str) -> Vec<AdapterDisclosure> {
-        let id = ide_extensions::aliases::resolve(id).0;
+        let id = id.to_owned();
         let Some(index) = self
             .extensions
             .records()

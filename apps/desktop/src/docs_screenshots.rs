@@ -8,7 +8,7 @@
 //! Run on demand, not in CI (pictures depend on fonts and tool versions):
 //!
 //! ```text
-//! cargo test -p axiom-desktop --bin axiom docs_screenshots -- --ignored --test-threads=1
+//! cargo test -p sorite-desktop --bin sorite docs_screenshots -- --ignored --test-threads=1
 //! ```
 //!
 //! The PNGs go to `docs/static/img/docs/<page>/<shot>-<theme>.png`, where
@@ -43,7 +43,7 @@ fn wanted(scene: &str) -> bool {
 
 /// The application on `open` (a folder or a file of `ws`), rendering
 /// through wgpu so that `render` gives pixels.
-fn launch(ws: &Workspace, open: PathBuf, size: egui::Vec2) -> Harness<'static, AxiomApp> {
+fn launch(ws: &Workspace, open: PathBuf, size: egui::Vec2) -> Harness<'static, SoriteApp> {
     let args = Args {
         path: Some(open),
         config: Some(ws.config.clone()),
@@ -54,16 +54,16 @@ fn launch(ws: &Workspace, open: PathBuf, size: egui::Vec2) -> Harness<'static, A
         .with_size(size)
         .with_pixels_per_point(SCALE)
         .wgpu()
-        .build_eframe(move |cc| AxiomApp::new(cc, args, Instant::now()))
+        .build_eframe(move |cc| SoriteApp::new(cc, args, Instant::now()))
 }
 
 /// The application on the workspace's root folder, trusted (the pictures
 /// show the workbench as a user who trusts their own project sees it).
-fn launch_trusted(ws: &Workspace) -> Harness<'static, AxiomApp> {
+fn launch_trusted(ws: &Workspace) -> Harness<'static, SoriteApp> {
     launch_trusted_sized(ws, SIZE)
 }
 
-fn launch_trusted_sized(ws: &Workspace, size: egui::Vec2) -> Harness<'static, AxiomApp> {
+fn launch_trusted_sized(ws: &Workspace, size: egui::Vec2) -> Harness<'static, SoriteApp> {
     let mut h = launch(ws, ws.root.clone(), size);
     frames(&mut h, 2);
     h.state_mut().ide.set_workspace_trust(true).unwrap();
@@ -71,7 +71,7 @@ fn launch_trusted_sized(ws: &Workspace, size: egui::Vec2) -> Harness<'static, Ax
     h
 }
 
-fn shoot(h: &mut Harness<'static, AxiomApp>, scene: &str, theme: &str) {
+fn shoot(h: &mut Harness<'static, SoriteApp>, scene: &str, theme: &str) {
     // No pointer in the picture (a click leaves one where it happened).
     h.event(egui::Event::PointerGone);
     frames(h, 4);
@@ -86,7 +86,7 @@ fn themed(theme: &str) -> Workspace {
     Workspace::new().settings(&format!("theme = \"builtin.{theme}\"\n"))
 }
 
-fn open_file(h: &mut Harness<'static, AxiomApp>, path: &Path) {
+fn open_file(h: &mut Harness<'static, SoriteApp>, path: &Path) {
     h.state_mut().open_file(path);
     wait_until(h, "the file to open", |app| {
         active_file(app).as_deref() == Some(path)
@@ -122,7 +122,7 @@ fn copy_dir(from: &Path, to: &Path) {
 }
 
 /// Run frames until the active file's language server is running.
-fn wait_for_server(h: &mut Harness<'static, AxiomApp>) {
+fn wait_for_server(h: &mut Harness<'static, SoriteApp>) {
     use ide_core::languages::lsp::ServiceState;
     wait_long(h, "the language server", |app| {
         matches!(
@@ -136,7 +136,7 @@ fn wait_for_server(h: &mut Harness<'static, AxiomApp>) {
 }
 
 /// Like `wait_until`, for real tools on a cold machine (5 minutes).
-fn wait_long(h: &mut Harness<'static, AxiomApp>, what: &str, done: impl Fn(&AxiomApp) -> bool) {
+fn wait_long(h: &mut Harness<'static, SoriteApp>, what: &str, done: impl Fn(&SoriteApp) -> bool) {
     let deadline = Instant::now() + std::time::Duration::from_secs(300);
     while !done(h.state()) {
         assert!(Instant::now() < deadline, "timed out waiting for {what}");
@@ -147,7 +147,7 @@ fn wait_long(h: &mut Harness<'static, AxiomApp>, what: &str, done: impl Fn(&Axio
 }
 
 /// Put the caret on the first `needle` of 1-based `line`, with keys.
-fn caret_on(h: &mut Harness<'static, AxiomApp>, line: usize, needle: &str) {
+fn caret_on(h: &mut Harness<'static, SoriteApp>, line: usize, needle: &str) {
     let text = super::kit::active_text(h.state());
     let row = text.lines().nth(line - 1).unwrap().to_owned();
     let column = row[..row.find(needle).unwrap()].chars().count() + 1;
@@ -162,7 +162,7 @@ fn caret_on(h: &mut Harness<'static, AxiomApp>, line: usize, needle: &str) {
 }
 
 /// Run `id` (a Build or Test command) and wait for the run to end.
-fn run_to_end(h: &mut Harness<'static, AxiomApp>, id: &str) {
+fn run_to_end(h: &mut Harness<'static, SoriteApp>, id: &str) {
     let before = h.state().ide.task_runs().len();
     command(h, id);
     wait_long(h, "the run to end", |app| {
@@ -445,7 +445,7 @@ fn welcome(theme: &str) {
         .with_size(SIZE)
         .with_pixels_per_point(SCALE)
         .wgpu()
-        .build_eframe(move |cc| AxiomApp::new(cc, args, Instant::now()));
+        .build_eframe(move |cc| SoriteApp::new(cc, args, Instant::now()));
     frames(&mut h, 6);
     shoot(&mut h, "getting-started/running/welcome", theme);
 }
@@ -701,7 +701,7 @@ fn shop_repo(theme: &str) -> Workspace {
     ws
 }
 
-fn settle(h: &mut Harness<'static, AxiomApp>) {
+fn settle(h: &mut Harness<'static, SoriteApp>) {
     for _ in 0..25 {
         h.step();
         std::thread::sleep(std::time::Duration::from_millis(40));

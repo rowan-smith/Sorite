@@ -22,7 +22,6 @@
 
 pub mod activation;
 pub mod adapters;
-pub mod aliases;
 pub mod categories;
 pub mod contracts;
 mod diagnostics;
@@ -274,7 +273,6 @@ impl ExtensionRegistry {
 
     /// The enabled record for `id` first, else the first one.
     pub fn get(&self, id: &str) -> Option<&ExtensionRecord> {
-        let id = aliases::resolve(id).0;
         self.records
             .iter()
             .find(|r| r.id == id && r.is_enabled())
@@ -419,11 +417,7 @@ impl ExtensionRegistry {
         } else {
             None
         };
-        // Settings written before the rename name the old id.
-        let wanted = !disabled.contains(&id)
-            && !disabled
-                .iter()
-                .any(|d| aliases::current(d).as_deref() == Some(id.as_str()));
+        let wanted = !disabled.contains(&id);
         ExtensionRecord {
             id,
             manifest: Some(manifest),
@@ -778,7 +772,6 @@ impl ExtensionRegistry {
     /// Invalid and incompatible extensions cannot be enabled. Returns
     /// whether anything changed.
     pub fn set_enabled(&mut self, id: &str, enabled: bool) -> Result<bool, String> {
-        let id = aliases::resolve(id).0;
         let mut found = false;
         let mut changed = false;
         for record in self.records.iter_mut().filter(|r| r.id == id) {
@@ -807,7 +800,6 @@ impl ExtensionRegistry {
     /// What the user must approve before `id` may be enabled here, if
     /// anything.
     pub fn consent_request(&self, id: &str) -> Option<ConsentRequest> {
-        let id = aliases::resolve(id).0;
         let record = self
             .records
             .iter()
@@ -817,7 +809,7 @@ impl ExtensionRegistry {
         };
         let manifest = record.manifest.as_ref()?;
         Some(ConsentRequest {
-            extension: id,
+            extension: id.to_owned(),
             name: manifest.name.clone(),
             install: record.install.clone()?,
             permissions: manifest.permissions.clone(),

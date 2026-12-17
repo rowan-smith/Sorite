@@ -10,10 +10,10 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use ide_core::theme::{BUILTIN_DARK, BUILTIN_LIGHT};
 
-use super::super::{AxiomApp, Dialog};
+use super::super::{Dialog, SoriteApp};
 use super::kit::{Workspace, assert_every_control_named, frames, press, type_text, wait_until};
 
-fn launch() -> (Harness<'static, AxiomApp>, Workspace) {
+fn launch() -> (Harness<'static, SoriteApp>, Workspace) {
     let ws = Workspace::new().file("src/main.rs", "fn main() {}\n");
     let mut h = ws.open();
     wait_until(&mut h, "the folder to open", |app| {
@@ -22,19 +22,19 @@ fn launch() -> (Harness<'static, AxiomApp>, Workspace) {
     (h, ws)
 }
 
-fn open(h: &mut Harness<'static, AxiomApp>) {
+fn open(h: &mut Harness<'static, SoriteApp>) {
     let ctx = h.ctx.clone();
     h.state_mut().run_command("app.settings", &ctx);
     frames(h, 4);
 }
 
-fn is_open(app: &AxiomApp) -> bool {
+fn is_open(app: &SoriteApp) -> bool {
     matches!(app.dialog, Some(Dialog::Settings(_)))
 }
 
 /// The dialog's categories, as listed (each is a named tab, checked by
 /// `assert_every_control_named` and by clicking them by name).
-fn tabs(h: &Harness<'static, AxiomApp>) -> Vec<String> {
+fn tabs(h: &Harness<'static, SoriteApp>) -> Vec<String> {
     let app = h.state();
     let Some(Dialog::Settings(s)) = &app.dialog else {
         return Vec::new();
@@ -204,7 +204,7 @@ fn an_embedded_extension_page_follows_a_change_made_elsewhere() {
 fn the_development_environment_pages_read_only_while_shown() {
     let (mut h, _ws) = launch();
     open(&mut h);
-    let reads = |h: &Harness<'static, AxiomApp>| match &h.state().dialog {
+    let reads = |h: &Harness<'static, SoriteApp>| match &h.state().dialog {
         Some(Dialog::Settings(s)) => s.toolchains.reads,
         _ => panic!("open"),
     };
@@ -222,7 +222,7 @@ fn the_development_environment_pages_read_only_while_shown() {
     // Background work (a requirements probe, the managed list) can still
     // move a version after discovery settles; a read then is right. What
     // must hold: five frames in which neither version moves read nothing.
-    let versions = |h: &Harness<'static, AxiomApp>| {
+    let versions = |h: &Harness<'static, SoriteApp>| {
         let ide = &h.state().ide;
         (ide.toolchains_version(), ide.managed_version())
     };
@@ -451,7 +451,7 @@ fn the_dialog_colours_pass_contrast_in_both_themes() {
 
 /// The Appearance page in both themes as a scene summary (roles, names
 /// and fills; text runs left out). After an intended change:
-/// `UPDATE_SNAPSHOTS=1 xvfb-run -a cargo test -p axiom-desktop settings::the_settings_scene`.
+/// `UPDATE_SNAPSHOTS=1 xvfb-run -a cargo test -p sorite-desktop settings::the_settings_scene`.
 #[test]
 fn the_settings_scene_in_both_themes() {
     for theme in ["dark", "light"] {

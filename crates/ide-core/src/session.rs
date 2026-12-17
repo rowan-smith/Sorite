@@ -2493,7 +2493,7 @@ impl Ide {
         &'static str,
         Vec<ide_contracts::decorations::ComputedDecoration>,
     )> {
-        let id = ide_extensions::aliases::resolve(extension).0;
+        let id = extension.to_owned();
         let provider = self.decorations.preview_provider(&id)?;
         let (language, text) = provider.preview()?;
         let lookup = |key: &str| self.decoration_setting(&id, key, language);
@@ -3975,7 +3975,7 @@ impl Ide {
     }
 
     pub fn set_theme(&mut self, id: &str) -> Result<(), String> {
-        let id = ide_extensions::aliases::resolve(id).0;
+        let id = id.to_owned();
         let id = id.as_str();
         let theme = self
             .themes
@@ -4012,7 +4012,7 @@ impl Ide {
         settings.overrides.check_colours()?;
         let theme = match &settings.color_theme {
             Some(id) => {
-                let id = ide_extensions::aliases::resolve(id).0;
+                let id = id.to_owned();
                 Some(
                     self.themes
                         .iter()
@@ -4102,21 +4102,12 @@ impl Ide {
     /// activates on its events. An extension that asks for permissions
     /// stays waiting until [`Ide::grant_extension`].
     pub fn set_extension_enabled(&mut self, id: &str, enabled: bool) -> Result<(), String> {
-        let id = ide_extensions::aliases::resolve(id).0;
+        let id = id.to_owned();
         if self.extensions.set_enabled(&id, enabled)? {
             if enabled {
                 self.settings.disabled_extensions.remove(&id);
                 if crate::config::DEFAULT_DISABLED_EXTENSIONS.contains(&id.as_str()) {
                     self.settings.enabled_extensions.insert(id.clone());
-                }
-                if let Some(old) = self
-                    .settings
-                    .disabled_extensions
-                    .iter()
-                    .find(|d| ide_extensions::aliases::current(d).as_deref() == Some(&id))
-                    .cloned()
-                {
-                    self.settings.disabled_extensions.remove(&old);
                 }
             } else {
                 self.settings.enabled_extensions.remove(&id);
@@ -4295,7 +4286,7 @@ impl Ide {
         let wanted = self
             .settings
             .color_theme()
-            .map(|t| ide_extensions::aliases::resolve(t).0)
+            .map(|t| t.to_owned())
             .unwrap_or_else(|| self.profile.theme.clone());
         self.theme = self
             .themes

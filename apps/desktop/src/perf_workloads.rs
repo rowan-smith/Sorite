@@ -18,7 +18,7 @@ use eframe::egui;
 use ide_ai::commands::AiCommand;
 use ide_core::text::{EditCommand, Selection};
 
-use super::{AxiomApp, Dialog};
+use super::{Dialog, SoriteApp};
 
 const TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -696,7 +696,7 @@ impl Workload {
     }
 }
 
-impl AxiomApp {
+impl SoriteApp {
     fn relative(&self, path: &str) -> Option<PathBuf> {
         self.ide.workspace().map(|w| w.root().join(path))
     }

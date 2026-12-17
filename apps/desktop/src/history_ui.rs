@@ -12,7 +12,7 @@ use ide_core::vcs::diff::DiffSide;
 use ide_workbench::model::files;
 use ide_workbench::model::history::{self, Copies, Ready, Then};
 
-use super::AxiomApp;
+use super::SoriteApp;
 
 /// What a click in the view asks for (carried out after drawing).
 enum Ask {
@@ -23,7 +23,7 @@ enum Ask {
     Undo(ide_core::resources::ResourceTxnId),
 }
 
-impl AxiomApp {
+impl SoriteApp {
     pub(super) fn history_view(&mut self, ui: &mut egui::Ui) {
         let now = SystemTime::now();
         let active = self.active();

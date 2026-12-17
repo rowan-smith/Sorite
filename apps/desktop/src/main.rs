@@ -52,7 +52,7 @@ pub struct Args {
     pub perf_typing: Option<usize>,
     /// Run one benchmark workload (Phase 2.5 task 013) and print its report.
     pub perf_workload: Option<String>,
-    /// Configuration directory; `None` uses `AXIOM_CONFIG_DIR` or the
+    /// Configuration directory; `None` uses `SORITE_CONFIG_DIR` or the
     /// platform default (tests pass a temporary one).
     pub config: Option<PathBuf>,
     /// Renderer, presenter and caret asked for on the command line.
@@ -93,7 +93,7 @@ impl Args {
 }
 
 const USAGE: &str = "\
-Usage: axiom [OPTIONS] [PATH]
+Usage: sorite [OPTIONS] [PATH]
 
 Open PATH (a folder, or a file whose folder becomes the workspace).
 
@@ -115,7 +115,7 @@ Options:
 
 Environment:
   SORITE_CONFIG_DIR         Configuration directory (default: platform config dir/sorite;
-                            AXIOM_CONFIG_DIR is still accepted)
+                            SORITE_CONFIG_DIR is still accepted)
   SORITE_RENDERER           As --renderer (the command line wins)
   SORITE_PRESENTER          As --presenter
   SORITE_CARET              As --caret
@@ -289,7 +289,7 @@ fn install_panic_hint() {
             || message.contains("libGL")
         {
             eprintln!(
-                "\naxiom: a system graphics library is missing. On Debian/Ubuntu install \
+                "\nsorite: a system graphics library is missing. On Debian/Ubuntu install \
                  libxkbcommon-x11-0 libx11-6 libgl1 (see the Getting started documentation)."
             );
         }
@@ -354,7 +354,7 @@ fn main() -> std::process::ExitCode {
         let options = eframe::NativeOptions {
             viewport: eframe::egui::ViewportBuilder::default()
                 .with_title("Sorite")
-                .with_app_id("axiom")
+                .with_app_id("sorite")
                 .with_inner_size(window_size)
                 .with_min_inner_size([480.0, 320.0]),
             renderer: backend.eframe(),
@@ -369,7 +369,7 @@ fn main() -> std::process::ExitCode {
                 let mut args = args.borrow_mut().take().expect("created once");
                 args.renderer_note =
                     format!("{} [running: {}]", args.renderer_note, backend.name());
-                Ok(Box::new(app::AxiomApp::new(cc, args, process_start)))
+                Ok(Box::new(app::SoriteApp::new(cc, args, process_start)))
             }),
         );
         match result {
@@ -385,7 +385,7 @@ fn main() -> std::process::ExitCode {
     match (result, late_error) {
         (Ok(_), None) => std::process::ExitCode::SUCCESS,
         (Ok(_), Some(err)) | (Err(err), _) => {
-            eprintln!("axiom: could not start the window: {err}");
+            eprintln!("sorite: could not start the window: {err}");
             std::process::ExitCode::FAILURE
         }
     }

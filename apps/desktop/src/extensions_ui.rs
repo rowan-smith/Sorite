@@ -16,7 +16,7 @@ use ide_workbench::model::extensions::{
 use ide_workbench::model::frames::Crumb;
 use ide_workbench::model::icons::Icon;
 
-use super::AxiomApp;
+use super::SoriteApp;
 use crate::{components, icons, style};
 
 /// What a frame of the list page asks for, applied after drawing.
@@ -46,7 +46,7 @@ enum SetAct {
     Enable(bool),
 }
 
-impl AxiomApp {
+impl SoriteApp {
     /// The frame header's crumbs of a view showing a page over its root.
     pub(super) fn frame_crumbs(&self, id: &str) -> Option<Vec<Crumb>> {
         match id {

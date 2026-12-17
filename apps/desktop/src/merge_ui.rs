@@ -17,7 +17,7 @@ use ide_editor_view::{Pos, View};
 use ide_vcs::merge::{Role as SideRole, Take};
 use ide_workbench::model::merge::{self as model, SideSource};
 
-use super::{AxiomApp, Notice};
+use super::{Notice, SoriteApp};
 use crate::labels::Labels;
 use crate::present::MERGE_SLOT;
 use crate::text_view;
@@ -75,7 +75,7 @@ fn user_text(
     response
 }
 
-impl AxiomApp {
+impl SoriteApp {
     /// The conflict blocks of the shown merge, once it has loaded.
     #[cfg(test)]
     pub(super) fn merge_ready_blocks(&self) -> Option<usize> {

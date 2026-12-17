@@ -270,10 +270,10 @@ fn direct_build(f: &Fixture) -> String {
     };
     let fresh = tempfile::tempdir().unwrap();
     copy_sources(&f.root, fresh.path());
-    let like_axiom_env = tempfile::tempdir().unwrap();
-    copy_sources(&f.root, like_axiom_env.path());
-    let like_axiom_group = tempfile::tempdir().unwrap();
-    copy_sources(&f.root, like_axiom_group.path());
+    let like_sorite_env = tempfile::tempdir().unwrap();
+    copy_sources(&f.root, like_sorite_env.path());
+    let like_sorite_group = tempfile::tempdir().unwrap();
+    copy_sources(&f.root, like_sorite_group.path());
     let dropped: Vec<String> = std::env::vars_os()
         .filter_map(|(name, _)| name.to_str().map(str::to_owned))
         .filter(|name| looks_secret(name))
@@ -284,8 +284,8 @@ fn direct_build(f: &Fixture) -> String {
         run(&f.root, &["--list-sdks"]),
         run(fresh.path(), &["build", "Shop.slnx", "-nologo", "-v:m"]),
         run(&f.root, &["build", "Shop.slnx", "-nologo", "-v:m"]),
-        like_axiom(like_axiom_env.path(), true),
-        like_axiom(like_axiom_group.path(), false),
+        like_sorite(like_sorite_env.path(), true),
+        like_sorite(like_sorite_group.path(), false),
     )
 }
 
@@ -312,7 +312,7 @@ fn looks_secret(name: &str) -> bool {
 /// `dotnet build Shop.slnx -nologo` started the way the task runner starts
 /// it: its own process group, no stdin, the provider's variables, and (when
 /// `filtered`) the inherited environment without secret-like names.
-fn like_axiom(cwd: &std::path::Path, filtered: bool) -> String {
+fn like_sorite(cwd: &std::path::Path, filtered: bool) -> String {
     let mut command = std::process::Command::new("dotnet");
     command
         .args(["build", "Shop.slnx", "-nologo"])
