@@ -33,7 +33,7 @@ Prepared 2026-12-10 after the owner approved ADR 0044 and the migration specific
 - Run cargo fmt --all -- --check, cargo clippy --locked with warnings denied and cargo test --locked for the affected workspace and crates (flags as CI uses them); the WebView checks (npm ci, npm run check, npm test, npm run build, locked cargo checks in src-tauri and session-host) whenever a shared crate changed; docs: cd docs && npm ci && npm run build. Follow tools/ci classification and docs/docs/testing/ci-strategy.md; deeper cross-platform runs at checkpoints. No generated output committed.
 - Append the ledger entry: task id, changed files, commit subject, requirement-to-evidence trace, exact commands and outcomes with tool versions and operating systems, measurements with their full conditions, parity lines closed, pending verification rows, unverified cases and blockers. Never fabricate; virtual-machine figures are labelled and never stand in for hardware.
 - Delete only the completed current task file, in the same commit as code, tests, docs and ledger (`nf(NNN): ...`). A blocked task stays with a blocker note; stop dependent work. Deferring a requirement needs the owner's approval. No merges, force pushes, tags, publishing or security-setting changes. Push only if authorised by the owner.
-- Stop for owner review after 010, 018, 026, 027 and 029 with the checkpoint protocol of /next-impl/README.md. 027 additionally needs the owner's explicit approval before the default changes.
+- Stop for owner review after 010, 018, 026, 027 and 029 with the checkpoint protocol of /next-impl/README.md. 027, 028 and 029 are closed (ledger: nf-027-switch, nf-028-029-closed): the owner switched the default on 2026-12-17 and moved its physical verification to /next-impl/phase-5-final/000-deferred-owner-hardware-verification.md.
 - Remove this README only with the owner's final approval; the specification and ledger stay.
 
 ## Order
@@ -56,9 +56,8 @@ Prepared 2026-12-10 after the owner approved ADR 0044 and the migration specific
 - 016 — Terminal and tasks
 - 017 — Debugger and prediction
 - 018 — Checkpoint B: daily editing
-- 027 — Production verification and default switch (owner approval required)
-- 028 — WebView workbench disposition; workspace contract kept
-- 029 — Hardening and final acceptance (checkpoint D)
+
+All packages are done (NF-027 to NF-029 closed 2026-12-17). This README stays until the owner's final approval removes the queue.
 
 ## Amendment 2026-12-11: unified UI integration
 

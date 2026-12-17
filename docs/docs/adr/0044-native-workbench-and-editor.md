@@ -1,8 +1,8 @@
 # 0044: Native workbench and host-independent editor, with WebViews on demand
 
-- Status: **Accepted in direction by the owner on 2026-12-10, with amendments** (all included below; listed under [Owner decisions](#owner-decisions-2026-12-10)). Implementation has not started and starts only on the owner's instruction. The WebView workbench remains the production default, buildable and available, until the owner explicitly approves the switch.
+- Status: **Accepted in direction by the owner on 2026-12-10, with amendments** (all included below; listed under [Owner decisions](#owner-decisions-2026-12-10)). Implementation has not started and starts only on the owner's instruction. The owner approved the default switch on 2026-12-17: the native workbench is the default desktop frontend and the WebView workbench is the browser and cloud version ([amendment](#amendment-2026-12-17-native-default-checks-deferred)).
 - Date: 2026-12-10
-- Supersedes in part: [0029](./0029-frontend-roles-after-phase-2-5h.md), namely "no other rendering framework migration" and the WebView as the frontend for new user-interface work after the Phase 3 freeze. The WebView's role as production default in 0029 stays in force until the default switch. Amended 2026-12-15/16: both frontends are kept for good ([below](#amendment-2026-12-15-both-frontends-are-kept)). Will amend the page-side parts of [0040](./0040-docked-views-and-workspace-layout.md) when the native shell exists.
+- Supersedes in part: [0029](./0029-frontend-roles-after-phase-2-5h.md), namely "no other rendering framework migration" and the WebView as the frontend for new user-interface work after the Phase 3 freeze. The WebView's role as production default in 0029 ended with the default switch on 2026-12-17. Amended 2026-12-15/16: both frontends are kept for good ([below](#amendment-2026-12-15-both-frontends-are-kept)). Will amend the page-side parts of [0040](./0040-docked-views-and-workspace-layout.md) when the native shell exists.
 - Builds on [0002](./0002-ui-framework.md) (egui), [0027](./0027-webview-frontend-candidate.md), [0028](./0028-rendering-runtime-independence.md), [0033](./0033-capability-and-command-contracts.md)
 - Evidence: [Stage F and B ledger](../roadmap/frontend-feasibility-ledger.md), [Stage C ledger](../roadmap/frontend-feasibility-stage-c.md). Plan: [native frontend migration specification](../roadmap/native-frontend-migration.md)
 
@@ -205,3 +205,23 @@ The owner approved the native frontend migration (NF packages) as a coordinated 
 ## Amendment 2026-12-15: both frontends are kept
 
 Owner decision at checkpoint C (NF-026), reconciled with this record on 2026-12-16 (NF-027 checkpoint review). The native workbench is intended to become the preferred local desktop frontend, subject to production verification (NF-027) and the owner's separate approval of the default switch. The WebView workbench is **not** retired: it stays maintained, buildable, tested and available, with development artifacts, and may become the base for future browser and cloud work (separate future plan). Both use the shared core and service contracts; neither duplicates business logic. Where this record speaks of retiring the WebView bridge or of the WebView's fate as open, this amendment replaces it. ADRs 0027 and 0028 stay in force for the WebView workbench and the preview host.
+
+## Amendment 2026-12-17: native default, checks deferred {#amendment-2026-12-17-native-default-checks-deferred}
+
+The owner (2026-12-17):
+
+> Remove any mandatory owner or hardware check until end of phase 5.
+>
+> Make native default, and webview as browser / cloud version
+
+- The default switch of NF-027 is made: the native workbench is the default desktop frontend ([ADR 0029 amendment](./0029-frontend-roles-after-phase-2-5h.md#amendment-2026-12-17-native-default)).
+- The WebView workbench becomes the browser and cloud version. It stays maintained, buildable and tested (amendment 2026-12-15 still holds).
+- Physical hardware, real screen readers and real input methods are no longer a precondition of the switch or of any checkpoint before the end of Phase 5. They are run in FINAL-000, before final acceptance, and are never cleared by VM or CI evidence. Pending rows PV-1 to PV-15 stay open in the [ledger](../roadmap/native-frontend-validation.md#pending-verification).
+
+The owner's standing decision the same day (Rowan, 2026-12-17 08:56Z, recorded in full in [ADR 0098](./0098-verification-policy-and-frontend-roles.md)):
+
+- **Native workbench:** Sorite's default desktop IDE and the primary local workbench.
+- **WebView workbench:** the architectural foundation for the future browser-based and cloud-hosted IDE. That IDE will reuse the WebView frontend's components, adapted to a browser-compatible transport and remote workspace services. The existing WebView desktop host is **not** assumed to be cloud-ready, and authentication, workspace isolation, permissions and security boundaries are designed for it, not inherited.
+- **Both frontends:** both stay maintained, buildable and tested over the same authoritative core and versioned contracts. Neither duplicates business logic or language intelligence.
+- **Deferred checks:** owner-run, manual hardware and physical-machine checks are deferred, not waived. They gate no intermediate phase and are collected in the final Phase 5 production qualification checkpoint (FINAL-000). Automated correctness, security, integration and CI verification stay mandatory.
+- **No release:** no public release is authorised.

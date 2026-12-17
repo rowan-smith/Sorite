@@ -23,6 +23,7 @@ Canonical requirements: /docs/docs/roadmap/remaining-roadmap.md. Evidence ledger
 
 ## Order
 
+- 000: Deferred owner-run and physical-hardware verification (`000-deferred-owner-hardware-verification.md`; depends: P5-020 accepted by the owner; owner decision 2026-12-17)
 - 001: Final integrated acceptance and daily-driver readiness review (`001-integrated-acceptance-readiness.md`; depends: P5-020 accepted by the owner)
   - **Checkpoint: stop for owner review.** End of the planned programme. Further work is ticket-driven.
 

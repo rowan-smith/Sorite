@@ -1,6 +1,6 @@
 # 0084: Preview host arrangement per platform
 
-- Status: Proposed (2026-12-14), implemented in NF-021, for the owner's review at checkpoint C (NF-026). **Amended 2026-12-16** after the NF-027 checkpoint review: Windows and macOS arrangements chosen on measured evidence ([below](#amendment-2026-12-16-windows-and-macos)). **Accepted by the owner on 2026-12-16** with the amendment ([owner decision](#owner-decision-2026-12-16)).
+- Status: Proposed (2026-12-14), implemented in NF-021, for the owner's review at checkpoint C (NF-026). **Amended 2026-12-16** after the NF-027 checkpoint review: Windows and macOS arrangements chosen on measured evidence ([below](#amendment-2026-12-16-windows-and-macos)). **Accepted by the owner on 2026-12-16** with the amendment ([owner decision](#owner-decision-2026-12-16)). **Amended 2026-12-17:** physical-machine checks deferred to the end of Phase 5 ([below](#amendment-2026-12-17-checks-deferred)).
 - Date: 2026-12-14
 - Builds on [0044 §5](./0044-native-workbench-and-editor.md#5-webviews-on-demand) (WebViews on demand) and [0028](./0028-rendering-runtime-independence.md) (the pinned Wry sandbox patch); design: [Preview host](../architecture/preview-host.md)
 
@@ -76,3 +76,17 @@ The owner accepted the completed work, the automated validation and this amended
 - Refusing third-party extension panels on Windows and macOS is accepted as a **deliberate security limitation**. They stay disabled until a properly reviewed containment mechanism passes the hostile-content tests. That work is scheduled with the Phase 4 executable extension runtime (P4-036, `next-impl/phase-4/036-executable-extension-runtime-evaluation.md`, amended). PV-13 stays an outstanding requirement and is not marked verified.
 - **The dead proxy is not a general-purpose security boundary.** It closes the one observed leak (a refused navigation requested before the refusal) for a page that runs no script; nothing else may rely on it.
 - Preview start-up optimisation is a Phase 4H follow-up (P4H-004). No permanently warm preview processes.
+
+## Amendment 2026-12-17: checks deferred {#amendment-2026-12-17-checks-deferred}
+
+Under the owner's standing verification policy of 2026-12-17 ([ADR 0098](./0098-verification-policy-and-frontend-roles.md)), the physical-machine parts of this decision are no longer a gate before the end of Phase 5. They are run in the final Phase 5 production qualification checkpoint (FINAL-000):
+
+- the Markdown preview in a real window on Wayland, Windows and macOS (PV-12);
+- memory reclamation and start-up measured on physical machines.
+
+The arrangement itself is unchanged: an isolated host on every platform, with CI-runner measurements recorded above.
+
+These are **not** deferred:
+
+- **Extension web panels on Windows and macOS stay refused.** Enabling them still needs a reviewed containment that passes the hostile-page test (PV-13). That is a security requirement, not a hardware check, and stays scheduled with the Phase 4 executable extension runtime.
+- **The dead proxy is still not a general security boundary.**

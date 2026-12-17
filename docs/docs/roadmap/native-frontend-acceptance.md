@@ -1,13 +1,13 @@
 ---
-title: Native frontend acceptance trace (draft)
+title: Native frontend acceptance trace
 sidebar_label: Native frontend acceptance trace
 ---
 
-# Native frontend acceptance trace (draft)
+# Native frontend acceptance trace
 
-:::warning[Draft for NF-029, not an acceptance]
+:::info[NF-029 closing trace]
 
-This page prepares the independent requirements-to-evidence trace that NF-029 (checkpoint D) closes the migration with. It was started on 2026-12-16, while NF-027 waits for physical verification, as the owner authorised. **Nothing here declares production verification complete.** Rows that need hardware, a screen reader, an input method or a real window stay open until the [owner-run kit](../testing/owner-run-kit.md) results arrive. NF-027, NF-028 and NF-029 stay open.
+This is the requirements-to-evidence trace that closes NF-029 (checkpoint D), presented for the owner's review. The native workbench is the default desktop IDE since 2026-12-17. By the owner's decision of that day ([ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md)), owner-run and physical-machine checks are **deferred, not waived**, to the final Phase 5 production qualification checkpoint ([FINAL-000](https://github.com/rowan-smith/Sorite/blob/claude/project-thread-yyz7ay/next-impl/phase-5-final/000-deferred-owner-hardware-verification.md)). Rows marked "deferred to FINAL-000" are met on automated CI evidence and still need that check. No row is cleared by VM or CI evidence where it needs a physical machine.
 
 :::
 
@@ -16,7 +16,7 @@ This page prepares the independent requirements-to-evidence trace that NF-029 (c
 Each row names a requirement of [ADR 0044](../adr/0044-native-workbench-and-editor.md) or the [migration specification](./native-frontend-migration.md), where its evidence is, and its status:
 
 - **Met (CI)**: implemented, with tests that pass on Linux, Windows and macOS CI runners. CI runners are virtual machines; this is engineering evidence, not hardware evidence.
-- **Met (CI), hardware pending**: as above, with a pending-verification row (PV-n) that must still pass on a physical machine.
+- **Met (CI), hardware pending** or **deferred to FINAL-000**: as above, with a pending-verification row (PV-n) that must still pass on a physical machine at the end of Phase 5.
 - **Limited**: implemented with a recorded limit the owner has accepted or deferred.
 - **Open**: not met yet.
 
@@ -54,10 +54,10 @@ From the specification's [correctness table](./native-frontend-migration.md#corr
 | Soft wrap | Continuous across borders; stable scroll position | [NF-002](./native-frontend-validation.md#nf-002-editor-view-text-correctness) | Met (CI) |
 | Accessibility | Document-relative stable positions; rectangles on request; long lines in pieces; inlay mapping | [NF-005](./native-frontend-validation.md#nf-005-accessibility-foundation-and-document-relative-text) | Limited: off-screen rectangles and long-line reading are reassessed after real screen-reader evidence (owner, 2026-12-16); PV-5 open |
 | Multi-caret | Core typing rules for every selection in one transaction; affinity survives undo, redo and external edits | [NF-013](./native-frontend-validation.md#nf-013-editor-features-and-multi-caret-correctness) | Met (CI) |
-| Input | Real input methods on each platform | Injected-event tests only | Open: PV-6 |
+| Input | Real input methods on each platform | Injected-event tests only | Deferred to FINAL-000 (PV-6): injected events only until then |
 | Terminal | Colours and attributes from the core's snapshot | [NF-016](./native-frontend-validation.md#nf-016-terminal-and-tasks) | Met (CI) |
 | Comparison | Side by side with aligned scrolling, staging and editing | [NF-019](./native-frontend-validation.md#nf-019-version-control-views) | Met (CI). Compare with Saved and local history copies show the core's hunks in both frontends |
-| Popups | A popup may leave the window where the platform allows | Deferred by the owner until screen-reader evidence | Open (deferred) |
+| Popups | A popup may leave the window where the platform allows | Deferred by the owner until screen-reader evidence | Deferred to FINAL-000, with the screen-reader sessions |
 
 ## Specification rules, security, accessibility, platforms, budgets
 
@@ -71,31 +71,31 @@ From the specification's [correctness table](./native-frontend-migration.md#corr
 | Security | NF-025 review; S-4 and S-5 accepted residual risks | [NF-025](./native-frontend-validation.md#nf-025-security), [S-4/S-5](./native-frontend-validation.md#nf-026-s4-s5) | Met (CI); fuzzing on Windows and macOS pending (PV-15) |
 | Security | Dead proxy is not a general boundary | ADR 0084 owner decision | Recorded |
 | Accessibility | Every control named; the platform tree readable | Two different checks (corrected after the independent review, RC-3d). Every control having a role and a name is checked **in process**, on the AccessKit tree the app builds (`assert_every_control_named`), not on the platform tree. The platform tree check (`a11y_tree_check.py`: AT-SPI on Linux, UI Automation on Windows, AX on macOS, in CI) checks **only the editor's text node**: its name, its text, a line far outside the viewport, and one character's screen rectangle | Met (CI) as stated; no platform-tree check of other controls; real screen readers open (PV-5, PV-8 to PV-14) |
-| Cross-platform | Linux X11 and Wayland, Windows x64, macOS arm64 and x64 build and test | Extended runs test on Linux x64, Windows x64 and macOS arm64. Dev builds for 4 targets per frontend | Met (CI) for those three. Open: Wayland in a real session; the `x86_64-apple-darwin` build is cross-built on an arm64 runner and has never been run (MV-5: Intel Mac or Rosetta, to be recorded as which) |
+| Cross-platform | Linux X11 and Wayland, Windows x64, macOS arm64 and x64 build and test | Extended runs test on Linux x64, Windows x64 and macOS arm64. Dev builds for 4 targets per frontend | Met (CI) for those three. Deferred to FINAL-000: Wayland in a real session; the `x86_64-apple-darwin` build is cross-built on an arm64 runner and has never been run (MV-5: Intel Mac or Rosetta, to be recorded as which) |
 | Budgets | Measured by scope with full conditions; advisory | [NF-026 performance](./native-frontend-validation.md#nf-026-perf), kit FORMAT 2 | VM figures only; hardware measurement open (PV-2, PV-7) |
 
 ## Register of uncertainties
 
-From the specification's [register](./native-frontend-migration.md#register-of-uncertainties). NF-029 must leave each entry resolved, accepted by the owner, or handed to a named later package.
+From the specification's [register](./native-frontend-migration.md#register-of-uncertainties). Each entry is resolved, accepted by the owner, or handed to a named later package. FINAL-000 is the final Phase 5 production qualification checkpoint.
 
-| Uncertainty | State now | Proposed disposition |
+| Uncertainty | State now | Disposition |
 |---|---|---|
-| Hardware memory, latency, start-up, idle CPU | VM and CI figures only | Owner-run kit (M session); then Phase 4H P4H-003 |
-| Initial renderer; software rendering at 4K; caret blink on hardware | Defaults chosen on VM evidence (ADR 0045) | Owner-run kit; P4H-016 rendering reassessment |
-| Real input methods | Injected events only | Owner-run kit (I session) |
-| Real screen readers; document-relative positions over a moving window | Tree checks in CI only | Owner-run kit (S session); popups and rectangles reassessed then |
+| Hardware memory, latency, start-up, idle CPU | VM and CI figures only | FINAL-000 (kit M sessions); advisory figures earlier in P4H-003 |
+| Initial renderer; software rendering at 4K; caret blink on hardware | Defaults chosen on VM evidence (ADR 0045) | P4H-016 rendering reassessment; hardware runs in FINAL-000 |
+| Real input methods | Injected events only | FINAL-000 (kit I session) |
+| Real screen readers; document-relative positions over a moving window | Tree checks in CI only | FINAL-000 (kit S session); popups and rectangles reassessed then |
 | Complex text in labels | Resolved in NF-011 | Resolved |
-| Preview embedding on Wayland; focus hand-over | Separate window built, not exercised in a real Wayland session | Owner-run kit (W10) |
+| Preview embedding on Wayland; focus hand-over | Separate window built, not exercised in a real Wayland session | FINAL-000 (kit W10) |
 | In-process control for extension content on macOS | Resolved: isolated host chosen; panels refused on macOS (WebRTC) | Containment with P4-036; PV-13 |
-| In-process WebView memory on Windows and macOS | Resolved: isolated host on both, reclamation measured on CI runners | Hardware figures in the kit |
-| HiDPI, mixed DPI, fractional scaling | Tests at scale factors; no real monitors | Owner-run kit (W1) |
+| In-process WebView memory on Windows and macOS | Resolved: isolated host on both, reclamation measured on CI runners | Hardware figures in FINAL-000 |
+| HiDPI, mixed DPI, fractional scaling | Tests at scale factors; no real monitors | FINAL-000 (kit W1) |
 | egui, Parley, AccessKit, winit churn | Versions pinned; upgrades recorded | Continues per release |
 | CPU backend for egui at 0.0.2 | Not relied on | Resolved (not used) |
 | Slint licence and capability | Not needed | Closed unless egui meets a stop condition |
 | Architect design artefacts | Not in the repository | Phase 5 P5-001 |
 | Remote workspace boundary and transport | Frontend side fixed in NF-008 | Phase 4 P4-039 |
 | Foundational review decisions (events, registration, contracts) | Consumed through PF-004 to PF-011 | Resolved |
-| Who runs the manual protocols, on which machines | Owner | Owner (kit sessions) |
+| Who runs the manual protocols, on which machines | Owner | Owner, in FINAL-000 |
 | Terminal colours; multi-caret core rules | Resolved in NF-016 and NF-013 | Resolved |
 
 ## Bounds and hidden views (NF-029 preparation)
@@ -131,9 +131,9 @@ Two kinds of entry still need wording before the final trace:
 - Per-tab state is bounded only by the number of open tabs. Tabs have no limit today. Measured cost, `open50` and `open100` workloads (150-line Rust files), release build at 9a3e7aa, three runs each: PSS rises from 119 MiB to 148 MiB with 50 tabs and to 167 MiB with 100 tabs, about 0.5 MiB a tab. Opening stays at a median of 16 to 17 ms a file (p95 under 20 ms) at the 100th tab. These are VM figures (4 vCPU Xeon 2.30 GHz, 16 GiB, Xvfb 1280x800, glow software rendering), not hardware figures. **Owner decision (2026-12-16):** no fixed tab limit. Per-tab resource optimisation is deferred to Phase 4H P4H-007, which is extended to design a memory-budgeted, adaptive document and editor-view lifecycle (requirements in its amendment of 2026-12-16). These figures are its baseline. NF-029 adds no resource-management implementation.
 - The software presenter's test rasteriser keeps every texture. It is test-only and not in the product.
 
-## Hand-over notes (draft)
+## Hand-over notes
 
-These notes say what the native workbench gives each later package to start from, so that no evidence is gathered twice. They are drafts until NF-029 closes.
+These notes say what the native workbench gives each later package to start from, so that no evidence is gathered twice. 
 
 **Phase 4H P4H-003, hardware benchmarks.** Start from the owner-run kit, not new scripts. `tools/native-frontend/kit.py` writes FORMAT 2 result files: every timed figure says whether it is `internal` (a clock in the app) or `external` (`xready`, `xlatency`, X11 only). It records the display, scale, refresh rate, renderer, build digest and machine kind with each figure. `kit.py check` refuses a file without them. `slow_start.py` (M4) covers a slow session start. All figures so far are VM or CI runner figures. None of them is hardware evidence.
 
@@ -145,8 +145,11 @@ These notes say what the native workbench gives each later package to start from
 
 **P5-003, visual regression.** The native suite renders through egui_kittest. `components_tests.rs` already keeps scene snapshots of the component gallery in both themes at 100 and 200 per cent. The screenshots in `/unified-ui/` were taken on Xvfb with software rendering. They show layout, not colour accuracy or sharpness on a real display. A visual regression suite can start from the gallery's snapshot harness.
 
-## What NF-029 still has to do
+## NF-029 closed
 
-- Take in the owner-run kit results, fix what they find and update each row above; never clear a pending row with VM or CI evidence.
-- Final measurements by scope on hardware, and a proposal for steady-state budgets.
-- Hand-over notes for Phase 4H (benchmarks, P4H-004 preview start-up, P4H-016 rendering) and Phase 5 (tokens, visual regression).
+NF-029 closes on this trace (owner decision 2026-12-17: close packages whose only remaining blockers were deferred manual or hardware checks). Its remaining hardware items move to [FINAL-000](https://github.com/rowan-smith/Sorite/blob/claude/project-thread-yyz7ay/next-impl/phase-5-final/000-deferred-owner-hardware-verification.md):
+
+- **Owner-run kit:** run it, fix what it finds, and update the rows above; VM and CI evidence never clears a pending row.
+- **Measurements:** final measurements by scope on hardware, and a proposal for steady-state budgets (advisory; P4H-003 may take advisory figures earlier).
+
+The hand-over notes above are final.

@@ -4,18 +4,18 @@ title: Architecture overview
 
 # Architecture overview
 
-Sorite's default desktop app is a Rust process hosting a WebView frontend (React and CodeMirror 6 in Tauri 2 + Wry), plus one child process per *active* language server. Everything language-, file- and policy-related lives in a UI-independent core. The frontend shows core state and turns input into core calls through `sorite-session-host`; see [WebView desktop app](architecture/desktop-web.md). The native workbench (`apps/desktop`, an egui shell with Sorite's own editor view) uses the same core ([ADR 0044](adr/0044-native-workbench-and-editor.md)).
+Sorite's default desktop app is the native workbench (`apps/desktop`): an egui shell with Sorite's own editor view ([ADR 0044](adr/0044-native-workbench-and-editor.md), [native frontend](architecture/native-frontend.md)), plus one child process per *active* language server. Everything language-, file- and policy-related lives in a UI-independent core. The WebView workbench (`apps/desktop-web`: React and CodeMirror 6, today in Tauri 2 + Wry, through `sorite-session-host`) uses the same core and is the foundation for the future browser and cloud IDE; see [WebView desktop app](architecture/desktop-web.md).
 
 :::info[Two frontends, one core]
 
-The native workbench in `apps/desktop` is being built to become the preferred local desktop frontend, subject to production verification ([native frontend migration](roadmap/native-frontend-migration.md), NF-027). The default changes only with the owner's approval. The WebView workbench stays maintained after that, as a possible foundation for future browser-based and cloud work. Browser deployment is separate future work: the Tauri app is a local desktop process and is not cloud-ready. Both frontends use the same core and service contracts, and neither holds business logic or language intelligence of its own.
+The native workbench is the default desktop IDE since 2026-12-17 ([ADR 0029 amendment](adr/0029-frontend-roles-after-phase-2-5h.md#amendment-2026-12-17-native-default)). The WebView workbench stays maintained as the foundation for the future browser-based and cloud-hosted IDE. Browser deployment is separate future work: the Tauri app is a local desktop process and is not cloud-ready. Both frontends use the same core and service contracts, and neither holds business logic or language intelligence of its own.
 
 :::
 
 ```mermaid
 flowchart TB
   subgraph Process["Sorite process"]
-    UI["apps/desktop-web (default, via sorite-session-host)<br/>or apps/desktop (native workbench)"]
+    UI["apps/desktop (native workbench, default)<br/>or apps/desktop-web (via sorite-session-host)"]
     Core["ide-core<br/>session, workspace, documents, trust,<br/>settings, commands, VCS, tasks, toolchains"]
     Text["ide-text<br/>rope, edits, undo"]
     Lang["ide-languages + ide-schemas<br/>registry, Tree-sitter, structured formats,<br/>LSP client + lifecycle"]
