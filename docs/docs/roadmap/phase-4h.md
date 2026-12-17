@@ -4,6 +4,16 @@ title: Phase 4H — Performance and hardening
 
 # Sorite — Phase 4H: performance, resource efficiency and distribution hardening
 
+:::info[Standing owner decisions (2026-12-17)]
+
+Recorded in [ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md).
+
+**Verification policy.** No intermediate phase is gated on owner-run, manual hardware or physical-machine verification. Those checks (hardware performance, manual accessibility and screen readers, input methods, GPU, scaling, HiDPI and multi-monitor, physical install and launch, manual OS integration, the owner-run kit) are deferred, not waived, to the final Phase 5 production qualification checkpoint (FINAL-000). Automated correctness, security, integration and applicable CI verification stay mandatory and are not weakened.
+
+**Frontend roles.** The native frontend is the default desktop IDE. The WebView frontend is the foundation for the future browser and cloud IDE (its desktop host is not assumed cloud-ready). Both stay maintained, buildable and tested on the same shared core and contracts. No public release is authorised.
+
+:::
+
 Status: planned. Requested by the owner on 2026-12-09; nothing on this page is implemented. Phase 4H starts after the owner accepts [Phase 4](./phase-4.md). The work queue is `/next-impl/phase-4h/`.
 
 ## Objective

@@ -4,6 +4,16 @@ title: Proposed backlog
 
 # Proposed backlog
 
+:::info[Standing owner decisions (2026-12-17)]
+
+Recorded in [ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md).
+
+**Verification policy.** No intermediate phase is gated on owner-run, manual hardware or physical-machine verification. Those checks (hardware performance, manual accessibility and screen readers, input methods, GPU, scaling, HiDPI and multi-monitor, physical install and launch, manual OS integration, the owner-run kit) are deferred, not waived, to the final Phase 5 production qualification checkpoint (FINAL-000). Automated correctness, security, integration and applicable CI verification stay mandatory and are not weakened.
+
+**Frontend roles.** The native frontend is the default desktop IDE. The WebView frontend is the foundation for the future browser and cloud IDE (its desktop host is not assumed cloud-ready). Both stay maintained, buildable and tested on the same shared core and contracts. No public release is authorised.
+
+:::
+
 Prioritised, independently mergeable tickets derived from the MVP's [limitations](./limitations.md) and [measurements](../performance.md). They have **not** been filed as GitHub issues yet; each section is written so it can be copied into the matching issue template.
 
 | Priority | Meaning |

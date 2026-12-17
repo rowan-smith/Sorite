@@ -47,3 +47,7 @@ Canonical requirements: /docs/docs/roadmap/phase-4h.md. Evidence ledger: /docs/d
 ## Amendment 2026-12-11: unified UI integration
 
 Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md). P4H-001, P4H-002 and P4H-017 include the unified UI's measures (U20) and compare them with the UI-001 baseline.
+
+## Amendment 2026-12-17: verification policy and frontend roles (ADR 0098)
+
+Standing owner decisions ([ADR 0098](/docs/docs/adr/0098-verification-policy-and-frontend-roles.md)). No package in this queue stays open solely because owner-run, manual hardware or physical-machine evidence is unavailable. Such checks (hardware performance, manual accessibility and screen readers, input methods, GPU, scaling, HiDPI and multi-monitor, physical install and launch, manual OS integration, owner-run kit items) are deferred, not waived, to the final Phase 5 production qualification checkpoint (FINAL-000, `next-impl/phase-5-final/000-deferred-owner-hardware-verification.md`); a package lists any such item there and closes on its automated evidence. Automated correctness, security, integration and applicable CI verification remain mandatory and are not weakened. The native frontend is the default desktop IDE; the WebView frontend is the foundation for the future browser and cloud IDE. No public release is authorised.

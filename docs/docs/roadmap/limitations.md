@@ -4,6 +4,16 @@ title: Known limitations
 
 # Known limitations
 
+:::info[Standing owner decisions (2026-12-17)]
+
+Recorded in [ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md).
+
+**Verification policy.** No intermediate phase is gated on owner-run, manual hardware or physical-machine verification. Those checks (hardware performance, manual accessibility and screen readers, input methods, GPU, scaling, HiDPI and multi-monitor, physical install and launch, manual OS integration, the owner-run kit) are deferred, not waived, to the final Phase 5 production qualification checkpoint (FINAL-000). Automated correctness, security, integration and applicable CI verification stay mandatory and are not weakened.
+
+**Frontend roles.** The native frontend is the default desktop IDE. The WebView frontend is the foundation for the future browser and cloud IDE (its desktop host is not assumed cloud-ready). Both stay maintained, buildable and tested on the same shared core and contracts. No public release is authorised.
+
+:::
+
 Sorite's default frontend is the WebView workbench (`apps/desktop-web`, [ADR 0029](../adr/0029-frontend-roles-after-phase-2-5h.md)). The egui app is a lightweight fallback over the same core and does not receive new UI features; its own limits are listed separately below.
 
 ## Platform

@@ -81,3 +81,7 @@ ci.yml extended and other-platform jobs; native-benchmarks.md; compatibility dat
 ## Amendment 2026-12-11: unified UI integration
 
 Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundation queue /next-impl/unified-ui/). The rules for every package (unified-ui.md#rules) apply: build on the shared shell, tokens and components; one command path; register rather than hard-code; real state only; shared progress and error feedback; editor state preserved; record the unified-UI paragraph in this package's ledger entry. Validation includes the unified shell on every platform: layout, scaling, keyboard and accessibility tree of the Phase 4 views.
+
+## Amendment 2026-12-17: physical-hardware parts deferred (ADR 0098)
+
+Standing owner decision ([ADR 0098](/docs/docs/adr/0098-verification-policy-and-frontend-roles.md)). The physical-machine and owner-run parts of this package's acceptance move to the final Phase 5 production qualification checkpoint (FINAL-000). This package closes on its automated and CI evidence (CI runners and virtual machines, labelled as such). The deferred parts are deferred, not waived.

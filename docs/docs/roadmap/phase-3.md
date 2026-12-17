@@ -4,6 +4,16 @@ title: Phase 3 — Developer productivity and language expansion
 
 # Sorite — Phase 3
 
+:::info[Standing owner decisions (2026-12-17)]
+
+Recorded in [ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md).
+
+**Verification policy.** No intermediate phase is gated on owner-run, manual hardware or physical-machine verification. Those checks (hardware performance, manual accessibility and screen readers, input methods, GPU, scaling, HiDPI and multi-monitor, physical install and launch, manual OS integration, the owner-run kit) are deferred, not waived, to the final Phase 5 production qualification checkpoint (FINAL-000). Automated correctness, security, integration and applicable CI verification stay mandatory and are not weakened.
+
+**Frontend roles.** The native frontend is the default desktop IDE. The WebView frontend is the foundation for the future browser and cloud IDE (its desktop host is not assumed cloud-ready). Both stay maintained, buildable and tested on the same shared core and contracts. No public release is authorised.
+
+:::
+
 Status: scope requested by the owner on 2026-12-09; implementation not yet verified. Baseline: `77b2f9398066446c4978b8052d33bad625fdb9dc` (main after Phase 2.5H). This specification consolidates the original Phase 3 scope, supporting-file amendment and application-shell addendum; all prior requirements remain represented. Numbering is normalised to 001–039. Requirements are not claims of implemented functionality.
 
 ## Objectives and invariants

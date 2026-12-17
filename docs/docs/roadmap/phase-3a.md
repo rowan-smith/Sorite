@@ -5,6 +5,16 @@ sidebar_label: Phase 3A (platform foundations)
 
 # Phase 3A: platform foundations
 
+:::info[Standing owner decisions (2026-12-17)]
+
+Recorded in [ADR 0098](../adr/0098-verification-policy-and-frontend-roles.md).
+
+**Verification policy.** No intermediate phase is gated on owner-run, manual hardware or physical-machine verification. Those checks (hardware performance, manual accessibility and screen readers, input methods, GPU, scaling, HiDPI and multi-monitor, physical install and launch, manual OS integration, the owner-run kit) are deferred, not waived, to the final Phase 5 production qualification checkpoint (FINAL-000). Automated correctness, security, integration and applicable CI verification stay mandatory and are not weakened.
+
+**Frontend roles.** The native frontend is the default desktop IDE. The WebView frontend is the foundation for the future browser and cloud IDE (its desktop host is not assumed cloud-ready). Both stay maintained, buildable and tested on the same shared core and contracts. No public release is authorised.
+
+:::
+
 :::info[Status: complete; PF-016 checkpoint approved 2026-12-11, extended CI green]
 
 The owner approved Phase 3A on 2026-12-10, accepted ADRs 0050 to 0054 and 0058, and accepted 0055 to 0057 at the 013E checkpoint; Stage B was approved on 2026-12-11. PF-001 to PF-015 are done and the [PF-016 checkpoint](./phase-3a-validation.md#pf-016-phase-3a-checkpoint) compares the result with the baseline. The owner approved it on 2026-12-11 ([decisions](./phase-3a-validation.md#owner-decisions-2026-12-11)): Extended CI passed (run 48718077579), so Phase 3 018 and the dependent native frontend packages proceed. No executable extension runtime, remote transport, external AI protocol or SDK licence may be selected without separate approval. Specification: [platform foundations](../architecture/platform/overview.md). Queue: `/next-impl/platform-foundations/`.

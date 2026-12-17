@@ -86,3 +86,7 @@ Requested by the owner on 2026-12-11 (/docs/docs/roadmap/unified-ui.md; foundati
 ## Amendment 2026-12-11: Docker services and Services foundations
 
 Approved by the owner on 2026-12-11 (/docs/docs/roadmap/docker-services.md; ADRs 0067, 0068, 0069; queue /next-impl/docker-services/). Final acceptance records the Docker services queue's status: DS-022 outcome, deferred DS packages and where they move, and that ADR 0069 hosting remains interim (install, uninstall and runtime containment not claimed until DS-023).
+
+## Amendment 2026-12-17: physical-hardware parts deferred (ADR 0098)
+
+Standing owner decision ([ADR 0098](/docs/docs/adr/0098-verification-policy-and-frontend-roles.md)). The physical-machine and owner-run parts of this package's acceptance move to the final Phase 5 production qualification checkpoint (FINAL-000). This package closes on its automated and CI evidence (CI runners and virtual machines, labelled as such). The deferred parts are deferred, not waived.
