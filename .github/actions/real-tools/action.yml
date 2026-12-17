@@ -186,8 +186,8 @@ runs:
       run: |
         # macOS: lldb-dap ships with Xcode. netcoredbg has no arm64 macOS
         # build, so .NET debugging is not attempted there.
-        # Windows: netcoredbg's win64 build; lldb-dap only if the image's
-        # LLVM ships it.
+        # Windows: netcoredbg's win64 build and the pinned LLVM 22.1.8
+        # lldb-dap.
         if [ "$RUNNER_OS" = macOS ]; then
           # Only lldb-dap: Xcode's tool folder also holds a python3.
           mkdir -p "$RUNNER_TEMP/lldb"
@@ -200,28 +200,31 @@ runs:
           # The Windows runner has no unzip; 7-Zip is preinstalled.
           7z x -y -bd "-o$RUNNER_TEMP" "$RUNNER_TEMP/netcoredbg.zip" > /dev/null
           echo "$RUNNER_TEMP/netcoredbg" >> "$GITHUB_PATH"
-          # LLVM's Windows liblldb links python310.dll; without it lldb-dap
-          # cannot start (exit 127). The runner has no Python 3.10, so the
-          # pinned official embeddable package goes beside liblldb: its
-          # python310._pth finds the zipped standard library next to the
-          # DLL. No python.exe is copied, so PATH's Python is unchanged.
-          llvm_bin="/c/Program Files/LLVM/bin"
-          if [ -f "$llvm_bin/liblldb.dll" ]; then
-            dll=$("$llvm_bin/llvm-objdump.exe" -p "$llvm_bin/liblldb.dll" | grep -io 'python3[0-9]*\.dll' | head -1 || true)
-            echo "liblldb.dll needs: ${dll:-no Python DLL}"
-            case "$dll" in
-              "") ;;
-              python310.dll)
-                curl -sSfL --retry 6 --retry-delay 20 --retry-all-errors -o "$RUNNER_TEMP/py310.zip" \
-                  https://www.python.org/ftp/python/3.10.11/python-3.10.11-embed-amd64.zip
-                echo "608619f8619075629c9c69f361352a0da6ed7e62f83a0e19c63e0ea32eb7629d  $RUNNER_TEMP/py310.zip" | sha256-check
-                7z x -y -bd "-o$RUNNER_TEMP/py310" "$RUNNER_TEMP/py310.zip" > /dev/null
-                (cd "$RUNNER_TEMP/py310" && cp python310.dll python310.zip python310._pth *.pyd \
-                  libcrypto-1_1.dll libssl-1_1.dll libffi-7.dll sqlite3.dll "$llvm_bin/")
-                code=0; "$llvm_bin/lldb-dap.exe" --help > /dev/null 2>&1 || code=$?
-                echo "lldb-dap --help with Python 3.10 beside liblldb: exit code $code"
-                ;;
-              *) echo "::error::liblldb.dll needs $dll; pin its embeddable Python here"; exit 1 ;;
-            esac
-          fi
+          # lldb-dap from LLVM 22.1.8, pinned: the image's LLVM 20.1.8
+          # lldb-dap exits on the first `scopes` request for a Rust (MSVC,
+          # PDB) frame; 22.1.8 answers it (MV-3, reproduced without Sorite
+          # by tools/ci/dap_scopes_repro.py). Only the installer carries
+          # lldb; 7-Zip unpacks the lldb files without running it. Its
+          # folder goes first on PATH, ahead of the image's LLVM.
+          lldb_dir="$RUNNER_TEMP/lldb-22"
+          curl -sSfL --retry 6 --retry-delay 20 --retry-all-errors -o "$RUNNER_TEMP/llvm-22.exe" \
+            https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.8/LLVM-22.1.8-win64.exe
+          echo "16e5709785fef73c854646241c4a92c5cd574318d1b33c63330dd7721903e55c  $RUNNER_TEMP/llvm-22.exe" | sha256-check
+          7z x -y -bd "-o$lldb_dir" "$RUNNER_TEMP/llvm-22.exe" 'bin/lldb*' 'bin/liblldb.dll' > /dev/null
+          rm "$RUNNER_TEMP/llvm-22.exe"
+          # Its liblldb links python311.dll. The runner has no Python 3.11,
+          # so the pinned official embeddable package goes beside liblldb:
+          # its python311._pth finds the zipped standard library next to
+          # the DLL. No python.exe is copied, so PATH's Python is unchanged.
+          curl -sSfL --retry 6 --retry-delay 20 --retry-all-errors -o "$RUNNER_TEMP/py311.zip" \
+            https://www.python.org/ftp/python/3.11.9/python-3.11.9-embed-amd64.zip
+          echo "009d6bf7e3b2ddca3d784fa09f90fe54336d5b60f0e0f305c37f400bf83cfd3b  $RUNNER_TEMP/py311.zip" | sha256-check
+          7z x -y -bd "-o$RUNNER_TEMP/py311" "$RUNNER_TEMP/py311.zip" > /dev/null
+          (cd "$RUNNER_TEMP/py311" && cp python311.dll python311.zip python311._pth *.pyd \
+            libcrypto-3.dll libssl-3.dll libffi-8.dll sqlite3.dll "$lldb_dir/bin/")
+          "$lldb_dir/bin/lldb.exe" --version
+          code=0; "$lldb_dir/bin/lldb-dap.exe" --help > /dev/null 2>&1 || code=$?
+          echo "lldb-dap 22.1.8 --help: exit code $code"
+          [ "$code" = 0 ]
+          echo "$(cygpath -w "$lldb_dir/bin")" >> "$GITHUB_PATH"
         fi
