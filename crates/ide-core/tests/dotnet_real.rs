@@ -687,6 +687,18 @@ fn csharp_ls_serves_the_solution() {
     });
 }
 
+/// The folder of the installation the `dotnet` on PATH belongs to, links
+/// followed (`/usr/bin/dotnet` -> `/usr/lib/dotnet`).
+#[cfg(unix)]
+fn real_dotnet_root() -> Option<std::path::PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|dir| dir.join("dotnet"))
+        .find(|candidate| candidate.is_file())
+        .and_then(|found| fs::canonicalize(found).ok())
+        .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf))
+}
+
 /// The SDK feature band of the `dotnet` on PATH (`10.0.115` -> 10).
 #[cfg(unix)]
 fn installed_major() -> u32 {
@@ -726,7 +738,14 @@ fn ide_with_home(f: &Fixture, home: &std::path::Path) -> Ide {
     let mut options = IdeOptions::new(ConfigPaths::at(&f.config));
     let mut env: std::collections::BTreeMap<String, String> = std::env::vars().collect();
     env.insert("HOME".into(), home.display().to_string());
-    env.remove("DOTNET_ROOT");
+    // The real installation stays findable as it is for its owner: hosted
+    // macOS runners keep it in the real `~/.dotnet` (behind the
+    // `/usr/local/bin/dotnet` link), which the stand-in home hides. Name
+    // it the way an installer does, through DOTNET_ROOT.
+    match real_dotnet_root() {
+        Some(root) => env.insert("DOTNET_ROOT".into(), root.display().to_string()),
+        None => env.remove("DOTNET_ROOT"),
+    };
     options.toolchain_host = Some(ide_toolchains::Host::new(
         ide_toolchains::Os::current(),
         ide_toolchains::Arch::current(),

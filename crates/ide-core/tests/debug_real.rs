@@ -308,12 +308,16 @@ fn lldb_dap_verifies_sources_when_the_build_lands_outside_the_project() {
     step_resume_and_end(&mut f.ide, &main, 6, 7);
 }
 
+// The step stays inside `total`: stepping over its last statement leaves
+// the function, and where it lands is the compiler's line table (Linux
+// clang stops at the `}`, Apple clang back in `main`).
 const CPP_MAIN: &str = "#include <cstdio>
 
 int total(const int *items, int count) {
     int result = 0;
     for (int i = 0; i < count; i++) result += items[i];
-    return result;
+    int doubled = result * 2;
+    return doubled / 2;
 }
 
 int main() {
