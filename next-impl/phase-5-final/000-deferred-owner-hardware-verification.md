@@ -28,6 +28,8 @@ P5-020 accepted by the owner. A physical Linux, Windows and macOS (arm64; Intel 
 
 ## What is collected here
 
+The step-by-step checklist (machines, tools, artifacts and commands) is /docs/docs/testing/remaining-verification.md; run it from there. The lists below say where each item comes from.
+
 From the native frontend (ledger /docs/docs/roadmap/native-frontend-validation.md, "Pending verification", and the [owner-run kit](/docs/docs/testing/owner-run-kit.md), 28 checks):
 
 - PV-1 to PV-15: shaping and emoji on Windows and macOS system fonts; physical-hardware memory, start-up, key-to-pixels and idle CPU (PV-2, PV-7); renderer defaults and caret cost with a GPU (PV-4); real screen readers (NVDA, Narrator, VoiceOver, Orca) and real input methods (IBus, Fcitx, Windows IME, macOS input sources, dead keys, AltGr) (PV-3, PV-5, PV-6); the shell and its windows at 100, 150 and 200 % in a real window on each system (PV-8 to PV-11, PV-14); Markdown preview and extension panels on Wayland, Windows and macOS with the hostile-page test (PV-12, PV-13); the long fuzz campaigns on Windows and macOS (PV-15).
