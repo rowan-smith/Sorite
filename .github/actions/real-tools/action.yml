@@ -61,9 +61,17 @@ runs:
       run: |
         python -m pip install pytest==9.1.1 debugpy==1.8.22 poetry==2.4.3 coverage==7.18.0 uv==0.11.32
         npm install --global pyright@1.1.414
-        # Sorite prefers a package manager's Python to the one on PATH
-        # (toolchain precedence), so on macOS it uses Homebrew's newest
-        # python3.x: that interpreter needs the same packages.
+        # Sorite picks by toolchain precedence and version, not the one
+        # setup-python puts on PATH: Homebrew's newest python3.x on macOS,
+        # the newest of the image's tool cache on Windows. Those
+        # interpreters need the same packages.
+        if [ "$RUNNER_OS" = Windows ]; then
+          for py in /c/hostedtoolcache/windows/Python/3.*/x64/python.exe; do
+            [ -x "$py" ] || continue
+            "$py" -m pip install --quiet pytest==9.1.1 debugpy==1.8.22 || echo "pip failed for $py"
+            "$py" -c 'import debugpy, pytest, sys; print(sys.executable, debugpy.__version__, pytest.__version__)' || true
+          done
+        fi
         if [ "$RUNNER_OS" = macOS ]; then
           for py in /opt/homebrew/opt/python@3.*/bin/python3.*; do
             case "$py" in *-config) continue ;; esac
