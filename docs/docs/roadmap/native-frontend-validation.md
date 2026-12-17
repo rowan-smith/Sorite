@@ -2923,22 +2923,23 @@ The owner reopened MV-3 (2026-12-17 11:16Z): real-tool workflows for six ecosyst
 - **Bug found and fixed.** After a completion was accepted with Enter or Tab, the next key typed in the same session went to the caret's old place. The core had moved the caret past the inserted word, but the view kept its own caret: the native editor recorded the core's selections as agreed without taking them. The view now takes the core's caret when a popup key changes it. `sql_tests.rs` fails without the fix (`ord by a;er`).
 
 - **Windows CRLF.** A Windows checkout has CRLF files. The AI-edit step checked that the disk was unchanged by comparing it with the LF buffer text; it now compares the file with its earlier self (`1b75611`, also run locally on CRLF fixtures).
-- **Results so far (interim; the row stays partial until both systems pass).**
+- **Results so far (interim; the row stays partial until both systems pass).** Latest run [50063973224](https://github.com/rowan-smith/Sorite/actions/runs/50063973224) on `0335bd33`.
 
-| Workflow (native workbench) | Windows | macOS |
+| Workflow (native workbench) | Windows | macOS (arm64) |
 |---|---|---|
-| Rust: LS, diagnostics, completion, build, tests | Pass ([50056255789](https://github.com/rowan-smith/Sorite/actions/runs/50056255789)) up to debugging | Not run (no runner) |
-| Rust: debugging (lldb-dap) | **Fail**: the adapter stops at start (LLVM 20 lldb-dap on the image; Phase 3 diagnosing) | Not run |
-| .NET (C#) full workflow | Pass (50056255789) | Not run |
-| Python full workflow | Pass (50056255789) | Not run |
-| Mixed workspace | Pass (50056255789) | Not run |
-| Java (no debugging: P4-026, D2) | Pass (50056255789) | Not run |
-| TypeScript, with js-debug | Pass (50056255789) | Not run |
-| C++: build, tests, LS | Reached debugging (50056255789) | Not run |
-| C++: debugging (lldb-dap) | **Fail**: as Rust | Not run |
-| SQL (analyser, completion, format, saved plan) | Pass (50056255789) | Not run |
+| Rust: LS, diagnostics, completion, build, tests | Pass up to debugging | Pass |
+| Rust: debugging (lldb-dap) | **Fail**: the adapter stops at start (the image's lldb-dap needs `python310.dll`; Phase 3 is fixing the tool set-up) | Pass |
+| .NET (C#): LS, diagnostics, completion, build, tests | Pass | Pass up to debugging |
+| .NET (C#): debugging (netcoredbg) | Pass | **Unsupported**: netcoredbg publishes no arm64 macOS build. The job names it (`TESTS_REAL_UNSUPPORTED=netcoredbg`, as the core's `tests_real` does), and the test checks the refusal instead: F5 shows "netcoredbg was not found" and starts no session. In 50063973224, before that change, the test failed waiting for the breakpoint |
+| Python full workflow | Pass | Pass |
+| Mixed workspace | Pass | Pass |
+| Java (no debugging: P4-026, D2) | Pass | Pass |
+| TypeScript, with js-debug | Pass | Pass |
+| C++: build, tests, LS | Pass up to debugging | Pass |
+| C++: debugging (lldb-dap) | **Fail**: as Rust | Pass |
+| SQL (analyser, completion, format, saved plan) | Pass | Pass |
 
-Earlier runs [50043228116](https://github.com/rowan-smith/Sorite/actions/runs/50043228116) and [50049336020](https://github.com/rowan-smith/Sorite/actions/runs/50049336020) failed on core issues since fixed by Phase 3: `.cmd` and `.bat` launchers, `\\?\` tool homes breaking `mvn.cmd`, and the tool-cache Python lacking pytest. macOS jobs were cancelled in all three runs because no runner started within the job's queue limit; that is an infrastructure failure, not a pass.
+Earlier runs [50043228116](https://github.com/rowan-smith/Sorite/actions/runs/50043228116), [50049336020](https://github.com/rowan-smith/Sorite/actions/runs/50049336020) and [50056255789](https://github.com/rowan-smith/Sorite/actions/runs/50056255789) failed on core and set-up issues since fixed by Phase 3: `.cmd` and `.bat` launchers, `\\?\` tool homes breaking `mvn.cmd`, and the tool-cache Python lacking pytest. In those three runs no macOS runner started within the job's queue limit (infrastructure, not a pass).
 
 ### NF-027 closed: native default, checks deferred (2026-12-17) {#nf-027-switch}
 

@@ -978,6 +978,11 @@ jobs:
         run: cargo test --locked -p axiom-desktop --no-run
       - name: Rust, .NET and Python through the native workbench
         if: ${{ !cancelled() }}
+        env:
+          # No upstream arm64 macOS netcoredbg: the test checks that the
+          # workbench reports it missing and starts nothing (MV-3 matrix:
+          # unsupported), as the core's tests_real does.
+          TESTS_REAL_UNSUPPORTED: ${{ runner.os == 'macOS' && 'netcoredbg' || '' }}
         run: "cargo test --locked -p axiom-desktop ui_tests::acceptance:: -- --ignored --test-threads=1"
       - name: Java through the native workbench
         if: ${{ !cancelled() }}
