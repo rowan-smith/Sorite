@@ -436,7 +436,9 @@ fn msvc_googletest_failures_name_their_line() {
 fn cmake_values_use_forward_slashes() {
     // CMake reads CMAKE_RC_COMPILER as code: `\P` would be an invalid escape.
     assert_eq!(
-        super::cmake_path(Path::new(r"C:\Program Files (x86)\Windows Kits\10\bin\x64\rc.exe")),
+        super::cmake_path(Path::new(
+            r"C:\Program Files (x86)\Windows Kits\10\bin\x64\rc.exe"
+        )),
         "C:/Program Files (x86)/Windows Kits/10/bin/x64/rc.exe"
     );
     assert_eq!(super::cmake_path(Path::new("/usr/bin/cc")), "/usr/bin/cc");

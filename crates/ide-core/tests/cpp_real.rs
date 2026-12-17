@@ -243,7 +243,14 @@ fn first_error(ide: &Ide, run: RunId) -> (PathBuf, u32, Option<u32>, String) {
         .problems
         .iter()
         .find(|p| p.diagnostic.severity == TaskSeverity::Error)
-        .unwrap_or_else(|| panic!("{:?}\n{:?}\n{}", view.problems, view.state, output(ide, run)));
+        .unwrap_or_else(|| {
+            panic!(
+                "{:?}\n{:?}\n{}",
+                view.problems,
+                view.state,
+                output(ide, run)
+            )
+        });
     (
         problem.location.clone().unwrap_or_default(),
         problem.diagnostic.line,
