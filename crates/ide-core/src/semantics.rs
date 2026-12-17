@@ -524,9 +524,16 @@ fn truncate(mut text: String) -> String {
 /// dropped (their content kept), emphasis and inline-code markers removed.
 pub fn markdown_to_text(markdown: &str) -> String {
     let mut out: Vec<String> = Vec::new();
+    let mut in_fence = false;
     for line in markdown.lines() {
         let trimmed = line.trim();
         if trimmed.starts_with("```") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            // Code is kept as written: no markup, no blank-line folding.
+            out.push(line.to_owned());
             continue;
         }
         // A thematic break (`---`, `***`, `___`) separates sections; plain
@@ -3542,6 +3549,15 @@ mod markdown_tests {
         assert_eq!(
             markdown_to_text(hover),
             "pub fn with_vat(net: u64) -> u64\n\nAdds VAT.\n\nMore."
+        );
+    }
+
+    #[test]
+    fn fenced_content_is_kept_as_written() {
+        let hover = "```yaml\n---\nname: shop\n\n\nkind: `x`\n```\n---\nText.";
+        assert_eq!(
+            markdown_to_text(hover),
+            "---\nname: shop\n\n\nkind: `x`\n\nText."
         );
     }
 

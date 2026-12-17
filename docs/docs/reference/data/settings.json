@@ -1,0 +1,683 @@
+[
+  {
+    "default": 1.0,
+    "description": "Most an agent run may cost, in the currency of the configured prices (applies only when prices are configured).",
+    "group": "AI Assistance",
+    "key": "ai.budgets.agent_cost",
+    "max": 1000.0,
+    "min": 0.0,
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Cost per agent run",
+    "type": "number"
+  },
+  {
+    "default": 10,
+    "description": "Longest an agent run may take, in minutes.",
+    "group": "AI Assistance",
+    "key": "ai.budgets.agent_minutes",
+    "max": 120,
+    "min": 1,
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Minutes per agent run",
+    "type": "integer"
+  },
+  {
+    "default": 200000,
+    "description": "Most tokens (input and output) over one agent run.",
+    "group": "AI Assistance",
+    "key": "ai.budgets.agent_tokens",
+    "max": 2000000,
+    "min": 1000,
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Tokens per agent run",
+    "type": "integer"
+  },
+  {
+    "default": 24,
+    "description": "Most tool calls in one agent run.",
+    "group": "AI Assistance",
+    "key": "ai.budgets.agent_tool_calls",
+    "max": 200,
+    "min": 1,
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Tool calls per agent run",
+    "type": "integer"
+  },
+  {
+    "default": 16,
+    "description": "Most pieces of context in one request.",
+    "group": "AI Assistance",
+    "key": "ai.budgets.context_items",
+    "max": 64,
+    "min": 1,
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Context pieces per request",
+    "type": "integer"
+  },
+  {
+    "default": 24000,
+    "description": "Most estimated tokens of context in one request.",
+    "group": "AI Assistance",
+    "key": "ai.budgets.context_tokens",
+    "max": 200000,
+    "min": 1000,
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Context per request (tokens)",
+    "type": "integer"
+  },
+  {
+    "default": 0,
+    "description": "Most tokens over the whole session, across every request (actual where the provider reports usage, otherwise estimated). 0 means no limit.",
+    "group": "AI Assistance",
+    "key": "ai.budgets.session_tokens",
+    "max": 100000000,
+    "min": 0,
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Tokens per session (0: no limit)",
+    "type": "integer"
+  },
+  {
+    "description": "Colour theme id; unset uses the profile's default theme.",
+    "group": "Appearance",
+    "key": "appearance.color_theme",
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Colour theme",
+    "type": "string"
+  },
+  {
+    "description": "File icon pack id.",
+    "group": "Appearance",
+    "key": "appearance.file_icons",
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "File icons",
+    "type": "string"
+  },
+  {
+    "default": false,
+    "description": "Draw tones in the text colour and coloured assets as built-ins.",
+    "group": "Appearance",
+    "key": "appearance.high_contrast",
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "High-contrast icons",
+    "type": "boolean"
+  },
+  {
+    "default": "medium",
+    "description": "Icon size, scaled with the interface scale.",
+    "group": "Appearance",
+    "key": "appearance.icon_size",
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Icon size",
+    "type": "enum",
+    "values": [
+      "small",
+      "medium",
+      "large"
+    ]
+  },
+  {
+    "description": "Project icon pack id.",
+    "group": "Appearance",
+    "key": "appearance.project_icons",
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Project icons",
+    "type": "string"
+  },
+  {
+    "description": "Symbol icon pack id.",
+    "group": "Appearance",
+    "key": "appearance.symbol_icons",
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Symbol icons",
+    "type": "string"
+  },
+  {
+    "description": "Workbench icon pack id.",
+    "group": "Appearance",
+    "key": "appearance.workbench_icons",
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Workbench icons",
+    "type": "string"
+  },
+  {
+    "description": "Ids of extensions that are turned off.",
+    "group": "Advanced",
+    "key": "disabled_extensions",
+    "readOnly": true,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Disabled extensions",
+    "type": "list"
+  },
+  {
+    "default": true,
+    "description": "Insert the closing bracket or quote.",
+    "group": "Editor",
+    "key": "editor.auto_close_brackets",
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Close brackets and quotes",
+    "type": "boolean"
+  },
+  {
+    "default": true,
+    "description": "Ask for completions while typing.",
+    "group": "Editor",
+    "key": "editor.auto_completion",
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Complete while typing",
+    "type": "boolean"
+  },
+  {
+    "default": true,
+    "description": "Copy indentation on new lines.",
+    "group": "Editor",
+    "key": "editor.auto_indent",
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Auto-indent",
+    "type": "boolean"
+  },
+  {
+    "description": "Typing pause before automatic completion.",
+    "group": "Editor",
+    "key": "editor.completion_delay_ms",
+    "max": 2000,
+    "min": 0,
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Completion delay (ms)",
+    "type": "integer"
+  },
+  {
+    "default": false,
+    "description": "Format with the language server before saving.",
+    "group": "Editor",
+    "key": "editor.format_on_save",
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application",
+      "language"
+    ],
+    "title": "Format on save",
+    "type": "boolean"
+  },
+  {
+    "description": "Vertical guides at each indentation level.",
+    "group": "Editor",
+    "key": "editor.indent_guides",
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Indent guides",
+    "type": "boolean"
+  },
+  {
+    "default": true,
+    "description": "Indent with spaces instead of tabs.",
+    "group": "Editor",
+    "key": "editor.insert_spaces",
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application",
+      "language"
+    ],
+    "title": "Indent with spaces",
+    "type": "boolean"
+  },
+  {
+    "default": 4,
+    "description": "Indentation width in columns.",
+    "group": "Editor",
+    "key": "editor.tab_size",
+    "max": 16,
+    "min": 1,
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application",
+      "language"
+    ],
+    "title": "Tab size",
+    "type": "integer"
+  },
+  {
+    "description": "Ids of bundled extensions that are off by default (Rainbow Brackets, Rainbow Indents) and turned on.",
+    "group": "Advanced",
+    "key": "enabled_extensions",
+    "readOnly": true,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Enabled optional extensions",
+    "type": "list"
+  },
+  {
+    "default": [],
+    "description": "The six colours, outermost first. Defaults come from the theme.",
+    "extension": "sorite.rainbow-brackets",
+    "extensionEnabledByDefault": false,
+    "group": "Colours",
+    "key": "extensions.\"sorite.rainbow-brackets\".colours",
+    "scopes": [
+      "user"
+    ],
+    "title": "Nesting colours",
+    "type": "colourSequence"
+  },
+  {
+    "default": true,
+    "description": "",
+    "extension": "sorite.rainbow-brackets",
+    "extensionEnabledByDefault": false,
+    "group": "Bracket pairs",
+    "key": "extensions.\"sorite.rainbow-brackets\".curly",
+    "scopes": [
+      "user"
+    ],
+    "title": "Braces { }",
+    "type": "boolean"
+  },
+  {
+    "default": true,
+    "description": "",
+    "extension": "sorite.rainbow-brackets",
+    "extensionEnabledByDefault": false,
+    "group": "Bracket pairs",
+    "key": "extensions.\"sorite.rainbow-brackets\".round",
+    "scopes": [
+      "user"
+    ],
+    "title": "Parentheses ( )",
+    "type": "boolean"
+  },
+  {
+    "default": true,
+    "description": "",
+    "extension": "sorite.rainbow-brackets",
+    "extensionEnabledByDefault": false,
+    "group": "Bracket pairs",
+    "key": "extensions.\"sorite.rainbow-brackets\".square",
+    "scopes": [
+      "user"
+    ],
+    "title": "Square brackets [ ]",
+    "type": "boolean"
+  },
+  {
+    "default": true,
+    "description": "Closing brackets with no opening bracket use the error colour.",
+    "extension": "sorite.rainbow-brackets",
+    "extensionEnabledByDefault": false,
+    "key": "extensions.\"sorite.rainbow-brackets\".unmatched",
+    "scopes": [
+      "user"
+    ],
+    "title": "Mark unmatched brackets",
+    "type": "boolean"
+  },
+  {
+    "default": false,
+    "description": "Draw the guide of the block around the caret more strongly.",
+    "extension": "sorite.rainbow-indents",
+    "extensionEnabledByDefault": false,
+    "group": "Guides",
+    "key": "extensions.\"sorite.rainbow-indents\".active_scope",
+    "scopes": [
+      "user"
+    ],
+    "title": "Highlight the active scope",
+    "type": "boolean"
+  },
+  {
+    "default": [],
+    "description": "The six colours, outermost first. Defaults come from the theme.",
+    "extension": "sorite.rainbow-indents",
+    "extensionEnabledByDefault": false,
+    "group": "Colours",
+    "key": "extensions.\"sorite.rainbow-indents\".colours",
+    "scopes": [
+      "user"
+    ],
+    "title": "Nesting colours",
+    "type": "colourSequence"
+  },
+  {
+    "default": 40,
+    "description": "",
+    "extension": "sorite.rainbow-indents",
+    "extensionEnabledByDefault": false,
+    "group": "Guides",
+    "key": "extensions.\"sorite.rainbow-indents\".opacity",
+    "scopes": [
+      "user"
+    ],
+    "title": "Band opacity",
+    "type": "integer"
+  },
+  {
+    "default": "line",
+    "description": "",
+    "extension": "sorite.rainbow-indents",
+    "extensionEnabledByDefault": false,
+    "group": "Guides",
+    "key": "extensions.\"sorite.rainbow-indents\".style",
+    "scopes": [
+      "user",
+      "workspace",
+      "language"
+    ],
+    "title": "Guide style",
+    "type": "enum",
+    "values": [
+      "line",
+      "band"
+    ]
+  },
+  {
+    "default": "generic",
+    "description": "How SQL files are read: quoting, comments, parameters, batch separators and keywords. Generic SQL reports only what every dialect agrees on.",
+    "extension": "sorite.sql",
+    "extensionEnabledByDefault": true,
+    "key": "extensions.\"sorite.sql\".dialect",
+    "scopes": [
+      "user",
+      "workspace",
+      "language"
+    ],
+    "title": "SQL dialect",
+    "type": "enum",
+    "values": [
+      "generic",
+      "postgresql",
+      "sqlserver",
+      "sqlite",
+      "mysql"
+    ]
+  },
+  {
+    "default": 14,
+    "description": "Editor font size in points.",
+    "group": "Editor",
+    "key": "font_size",
+    "max": 72.0,
+    "min": 6.0,
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Font size",
+    "type": "number"
+  },
+  {
+    "default": true,
+    "description": "Offer pull and merge requests for repositories whose remotes are on github.com, gitlab.com or an instance listed below.",
+    "group": "Version Control",
+    "key": "hosting.enabled",
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Pull and merge requests (GitHub, GitLab)",
+    "type": "boolean"
+  },
+  {
+    "description": "Active inspection profile.",
+    "group": "Editor",
+    "key": "inspections.profile",
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Inspection profile",
+    "type": "string"
+  },
+  {
+    "description": "Base keymap, `publisher.extension/id` of a contributed keymap, such as `sorite.keymap-intellij/intellij`; unset uses Sorite's keys. `[keybindings]` still win.",
+    "group": "General",
+    "key": "keymap",
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Base keymap",
+    "type": "string"
+  },
+  {
+    "default": "auto",
+    "description": "`auto` (blinks for 10 s after input on a GPU, steady on software rendering), `blink`, or `steady`.",
+    "group": "Appearance",
+    "key": "native.caret",
+    "readOnly": false,
+    "restartNeeded": true,
+    "scopes": [
+      "application"
+    ],
+    "title": "Caret",
+    "type": "string"
+  },
+  {
+    "default": "auto",
+    "description": "`auto`, `glow` or `wgpu`. Anything else is treated as `auto`, with a diagnostic.",
+    "group": "Advanced",
+    "key": "native.renderer",
+    "readOnly": false,
+    "restartNeeded": true,
+    "scopes": [
+      "application"
+    ],
+    "title": "Renderer",
+    "type": "string"
+  },
+  {
+    "default": [
+      "error",
+      "warning",
+      "success",
+      "info"
+    ],
+    "description": "Notification levels that may appear briefly over the workbench; the others only go to the notification centre. Even then only errors and results you are waiting for appear.",
+    "group": "General",
+    "key": "native.transient_notifications",
+    "readOnly": false,
+    "restartNeeded": true,
+    "scopes": [
+      "application"
+    ],
+    "title": "Notifications shown briefly",
+    "type": "list",
+    "values": [
+      "info",
+      "success",
+      "warning",
+      "error"
+    ]
+  },
+  {
+    "default": "generic",
+    "description": "Active profile id, such as `generic` or `rust`.",
+    "group": "General",
+    "key": "profile",
+    "readOnly": false,
+    "restartNeeded": true,
+    "scopes": [
+      "application"
+    ],
+    "title": "Profile",
+    "type": "string"
+  },
+  {
+    "description": "Keep sampling processes while the Resources view is hidden. Off by default: a hidden monitor takes no samples.",
+    "group": "Performance",
+    "key": "resources.sample_when_hidden",
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Sample resources while the view is hidden",
+    "type": "boolean"
+  },
+  {
+    "default": true,
+    "description": "Validate, complete and describe files with their schemas.",
+    "group": "Languages and Frameworks",
+    "key": "schemas.enabled",
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Validate with schemas",
+    "type": "boolean"
+  },
+  {
+    "default": "welcome",
+    "description": "`welcome` shows the welcome page; `reopenLast` opens the most recent project; `restoreSession` also reopens its editor tabs. A folder named on the command line always wins. Running tasks, debug sessions, terminals and agents are never restored.",
+    "group": "General",
+    "key": "startup.mode",
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "On startup",
+    "type": "enum",
+    "values": [
+      "welcome",
+      "reopenLast",
+      "restoreSession"
+    ]
+  },
+  {
+    "default": true,
+    "description": "Show the Sorite splash while starting, with the stages actually running. It is skipped when Sorite is ready before it would appear, and `--no-splash` or `--splash` on the command line wins. Applies from the next start.",
+    "group": "General",
+    "key": "startup.splash",
+    "readOnly": false,
+    "restartNeeded": true,
+    "scopes": [
+      "application"
+    ],
+    "title": "Splash screen",
+    "type": "boolean"
+  },
+  {
+    "description": "Run the affected tests after files change (experimental). Off by default.",
+    "group": "Build, Execution and Deployment",
+    "key": "tests.continuous",
+    "readOnly": false,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Continuous testing",
+    "type": "boolean"
+  },
+  {
+    "default": false,
+    "description": "Read PATH from your login shell once per session, to find tools that only shell profiles put on PATH. Off by default.",
+    "group": "Build, Execution and Deployment",
+    "key": "toolchains.import_login_shell",
+    "readOnly": false,
+    "restartNeeded": true,
+    "scopes": [
+      "application"
+    ],
+    "title": "Use the login shell's PATH",
+    "type": "boolean"
+  },
+  {
+    "default": [],
+    "description": "Catalogue sources Sorite may download tools from, such as `nodejs` or `dotnet`. Empty by default: every download source is off until listed here, and each download still asks for confirmation.",
+    "group": "Security and Workspace Trust",
+    "key": "toolchains.sources",
+    "readOnly": true,
+    "restartNeeded": false,
+    "scopes": [
+      "application"
+    ],
+    "title": "Download sources",
+    "type": "list"
+  }
+]

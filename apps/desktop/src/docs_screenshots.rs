@@ -461,6 +461,184 @@ fn git(root: &Path, args: &[&str]) {
     assert!(out.status.success(), "git {args:?}: {out:?}");
 }
 
+/// The reference pages' data: every command and setting of the running
+/// application, as `docs/docs/reference/data/{commands,settings}.json`.
+/// Sorted and pretty-printed so a change shows as a small diff.
+fn reference(_theme: &str) {
+    use ide_core::extensions::{SettingScope, SettingValue};
+    use ide_core::settings_catalogue::{Editable, ScopeKind, SettingKind};
+    use ide_workbench::keys::Platform;
+    use ide_workbench::model::keymap::shortcut_label;
+    use serde_json::{Value, json};
+
+    let ws = example("dark", "rust");
+    let mut h = launch_trusted(&ws);
+    open_file(&mut h, &ws.path("src/main.rs"));
+    frames(&mut h, 4);
+    let ide = &h.state().ide;
+
+    let keymap = ide.keymap();
+    let mut commands: Vec<Value> = ide
+        .commands()
+        .iter()
+        .map(|c| {
+            let other = shortcut_label(keymap, &c.id, Platform::Other);
+            let mac = shortcut_label(keymap, &c.id, Platform::Mac);
+            let when: Vec<&str> = c.meta.when.iter().map(|w| context_name(*w)).collect();
+            json!({
+                "id": c.id,
+                "title": c.title,
+                "category": c.meta.category,
+                "source": c.source.label(),
+                "shortcut": { "windowsLinux": other, "macos": mac },
+                "when": when,
+            })
+        })
+        .collect();
+    commands.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+
+    let mut settings: Vec<Value> = ide
+        .settings_catalogue()
+        .iter()
+        .filter(|d| !d.secret)
+        .map(|d| {
+            let (kind, values, min, max) = match &d.kind {
+                SettingKind::Bool => ("boolean", None, None, None),
+                SettingKind::Integer { min, max } => {
+                    ("integer", None, min.map(Value::from), max.map(Value::from))
+                }
+                SettingKind::Number { min, max } => {
+                    ("number", None, min.map(Value::from), max.map(Value::from))
+                }
+                SettingKind::Text { .. } => ("string", None, None, None),
+                SettingKind::Choice { values } => (
+                    "enum",
+                    Some(values.iter().map(|(v, _)| v.clone()).collect::<Vec<_>>()),
+                    None,
+                    None,
+                ),
+                SettingKind::List { values } => ("list", values.clone(), None, None),
+                SettingKind::Colour => ("colour", None, None, None),
+            };
+            let scopes: Vec<&str> = d
+                .scopes
+                .iter()
+                .map(|s| match s {
+                    ScopeKind::Application => "application",
+                    ScopeKind::Language => "language",
+                })
+                .collect();
+            json!({
+                "key": d.key,
+                "title": d.title,
+                "description": d.description,
+                "group": ide_workbench::model::settings::category_of(d.category).title(),
+                "type": kind,
+                "values": values,
+                "min": min,
+                "max": max,
+                "default": d.default,
+                "scopes": scopes,
+                "restartNeeded": d.restart_needed,
+                "readOnly": !matches!(d.editable, Editable::Yes),
+            })
+        })
+        .collect();
+    // Every bundled extension's settings, also of those off by default
+    // (the rainbow extensions): this is a fresh profile, so the state is
+    // the default one.
+    let mut seen = std::collections::BTreeSet::new();
+    let declared = ide
+        .extensions()
+        .records()
+        .iter()
+        .filter(|r| seen.insert(r.id.clone()))
+        .filter_map(|r| Some((r.id.as_str(), r.is_enabled(), r.manifest.as_ref()?)))
+        .flat_map(|(id, on, m)| {
+            m.contributes
+                .settings
+                .iter()
+                .map(move |s| (id, on, &m.contributes.setting_groups, s))
+        });
+    for (extension_id, enabled, groups, s) in declared {
+        let group = s
+            .group
+            .as_ref()
+            .and_then(|g| groups.iter().find(|x| &x.id == g))
+            .map(|g| g.title.clone());
+        let (kind, default, values) = match &s.value {
+            SettingValue::Bool { default } => ("boolean", json!(default), None),
+            SettingValue::Integer { default, .. } => ("integer", json!(default), None),
+            SettingValue::String { default, .. } => ("string", json!(default), None),
+            SettingValue::Enum {
+                default, values, ..
+            } => ("enum", json!(default), Some(values.clone())),
+            SettingValue::List { default, .. } => ("list", json!(default), None),
+            SettingValue::Colour { default, .. } => ("colour", json!(default), None),
+            SettingValue::ColourSequence { default, .. } => {
+                ("colourSequence", json!(default), None)
+            }
+        };
+        let mut scopes = vec!["user"];
+        for scope in [SettingScope::Workspace, SettingScope::Language] {
+            if s.allows(scope) {
+                scopes.push(if scope == SettingScope::Workspace {
+                    "workspace"
+                } else {
+                    "language"
+                });
+            }
+        }
+        settings.push(json!({
+            "key": format!("extensions.\"{extension_id}\".{}", s.id),
+            "extension": extension_id,
+            "extensionEnabledByDefault": enabled,
+            "title": s.title,
+            "description": s.description,
+            "group": group,
+            "type": kind,
+            "values": values,
+            "default": default,
+            "scopes": scopes,
+        }));
+    }
+    settings.sort_by(|a, b| a["key"].as_str().cmp(&b["key"].as_str()));
+
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/docs/reference/data");
+    std::fs::create_dir_all(&dir).unwrap();
+    for (file, list) in [("commands.json", commands), ("settings.json", settings)] {
+        let text = serde_json::to_string_pretty(&strip_nulls(Value::Array(list))).unwrap();
+        std::fs::write(dir.join(file), text + "\n").unwrap();
+    }
+}
+
+fn context_name(c: ide_core::commands::CommandContext) -> &'static str {
+    use ide_core::commands::CommandContext as C;
+    match c {
+        C::Workspace => "workspace",
+        C::Trusted => "trusted",
+        C::Editor => "editor",
+        C::Selection => "selection",
+        C::ExplorerFile => "explorerFile",
+        C::ExplorerFolder => "explorerFolder",
+    }
+}
+
+/// Leaves out absent fields, so entries list only what applies.
+fn strip_nulls(v: serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    match v {
+        Value::Array(items) => Value::Array(items.into_iter().map(strip_nulls).collect()),
+        Value::Object(map) => Value::Object(
+            map.into_iter()
+                .filter(|(_, v)| !v.is_null())
+                .map(|(k, v)| (k, strip_nulls(v)))
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
 type Scene = fn(&str);
 
 /// Light and dark, or dark only (the default theme).
@@ -468,6 +646,7 @@ const BOTH: &[&str] = &["dark", "light"];
 const DARK: &[&str] = &["dark"];
 
 const SCENES: &[(&str, Scene, &[&str])] = &[
+    ("reference/data", reference, DARK),
     ("getting-started/running/welcome", welcome, BOTH),
     ("languages/sql/problems", sql_problems, DARK),
     ("languages/sql/completion", sql_completion, DARK),

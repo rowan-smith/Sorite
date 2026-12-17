@@ -1,0 +1,2483 @@
+[
+  {
+    "category": "AI",
+    "id": "ai.allowDebuggerSharing",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "AI: Allow Sharing Debugger State…",
+    "when": []
+  },
+  {
+    "category": "AI",
+    "id": "ai.allowInline",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "AI: Allow Inline Suggestions in This Folder…",
+    "when": []
+  },
+  {
+    "category": "AI",
+    "id": "ai.editSelection",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "AI: Edit Selection…",
+    "when": [
+      "editor",
+      "selection"
+    ]
+  },
+  {
+    "category": "AI",
+    "id": "ai.explainArtifact",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "AI: Explain Artifact",
+    "when": []
+  },
+  {
+    "category": "AI",
+    "id": "ai.explainBuildFailure",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "AI: Explain Build Failure",
+    "when": []
+  },
+  {
+    "category": "AI",
+    "id": "ai.explainConflict",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "AI: Explain Merge Conflict",
+    "when": []
+  },
+  {
+    "category": "AI",
+    "id": "ai.explainCoverage",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "AI: Explain Coverage",
+    "when": []
+  },
+  {
+    "category": "AI",
+    "id": "ai.explainDebuggerState",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "AI: Explain Debugger State",
+    "when": []
+  },
+  {
+    "category": "AI",
+    "id": "ai.explainDependencies",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "AI: Explain Dependencies and Vulnerabilities",
+    "when": []
+  },
+  {
+    "category": "AI",
+    "id": "ai.explainDiagnostic",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "AI: Explain Diagnostics",
+    "when": []
+  },
+  {
+    "category": "AI",
+    "id": "ai.explainPrediction",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "AI: Explain Prediction",
+    "when": []
+  },
+  {
+    "category": "AI",
+    "id": "ai.explainProfile",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "AI: Explain Profile",
+    "when": []
+  },
+  {
+    "category": "AI",
+    "id": "ai.explainSelection",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "AI: Explain Selection",
+    "when": [
+      "editor",
+      "selection"
+    ]
+  },
+  {
+    "category": "AI",
+    "id": "ai.explainSymbol",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "AI: Explain Symbol",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "AI",
+    "id": "ai.explainTestFailure",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "AI: Explain Test Failure",
+    "when": []
+  },
+  {
+    "category": "AI",
+    "id": "ai.generateCommitMessage",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "AI: Generate Commit Message",
+    "when": []
+  },
+  {
+    "category": "AI",
+    "id": "ai.generateTests",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "AI: Generate Tests",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "AI",
+    "id": "ai.inlineSuggest",
+    "shortcut": {
+      "macos": "⌥\\",
+      "windowsLinux": "Alt+\\"
+    },
+    "source": "built-in",
+    "title": "AI: Inline Suggestion",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "AI",
+    "id": "ai.reviewChanges",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "AI: Review Changes",
+    "when": []
+  },
+  {
+    "category": "AI",
+    "id": "ai.stopDebuggerSharing",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "AI: Stop Sharing Debugger State",
+    "when": []
+  },
+  {
+    "category": "AI",
+    "id": "ai.stopInline",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "AI: Stop Inline Suggestions",
+    "when": []
+  },
+  {
+    "category": "AI",
+    "id": "ai.suggestDebugFix",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "AI: Suggest Fix from Debugger",
+    "when": []
+  },
+  {
+    "category": "AI",
+    "id": "ai.suggestFix",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "AI: Suggest Fix",
+    "when": []
+  },
+  {
+    "category": "AI",
+    "id": "ai.toggleAgent",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "AI: Toggle Agent",
+    "when": []
+  },
+  {
+    "category": "AI",
+    "id": "ai.toggleChat",
+    "shortcut": {
+      "macos": "⌘⇧I",
+      "windowsLinux": "Ctrl+Shift+I"
+    },
+    "source": "built-in",
+    "title": "AI: Toggle Chat",
+    "when": []
+  },
+  {
+    "category": "File",
+    "id": "app.exit",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Exit",
+    "when": []
+  },
+  {
+    "category": "Preferences",
+    "id": "app.keyboardShortcuts",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Keyboard Shortcuts",
+    "when": []
+  },
+  {
+    "category": "View",
+    "id": "app.menu",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Application Menu",
+    "when": []
+  },
+  {
+    "category": "View",
+    "id": "app.newWindow",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "New Window",
+    "when": []
+  },
+  {
+    "category": "View",
+    "id": "app.nextTab",
+    "shortcut": {
+      "macos": "⌘⇥",
+      "windowsLinux": "Ctrl+Tab"
+    },
+    "source": "built-in",
+    "title": "Next Editor",
+    "when": []
+  },
+  {
+    "category": "Preferences",
+    "id": "app.openSettings",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Open Settings File",
+    "when": []
+  },
+  {
+    "category": "View",
+    "id": "app.previousTab",
+    "shortcut": {
+      "macos": "⌘⇧⇥",
+      "windowsLinux": "Ctrl+Shift+Tab"
+    },
+    "source": "built-in",
+    "title": "Previous Editor",
+    "when": []
+  },
+  {
+    "category": "File",
+    "id": "app.restart",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Restart Sorite",
+    "when": []
+  },
+  {
+    "category": "Preferences",
+    "id": "app.settings",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Settings…",
+    "when": []
+  },
+  {
+    "category": "View",
+    "id": "app.showWelcome",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Welcome",
+    "when": []
+  },
+  {
+    "category": "View",
+    "id": "artifact.cancel",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Cancel Artifact Inspection",
+    "when": []
+  },
+  {
+    "category": "View",
+    "id": "artifact.compare",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Compare Artifacts…",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "View",
+    "id": "artifact.inspect",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Inspect Artifact",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "View",
+    "id": "artifact.showListing",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Show Compiler Listing…",
+    "when": [
+      "editor",
+      "workspace",
+      "trusted"
+    ]
+  },
+  {
+    "category": "Debug",
+    "id": "debug.pause",
+    "shortcut": {
+      "macos": "F6",
+      "windowsLinux": "F6"
+    },
+    "source": "built-in",
+    "title": "Pause",
+    "when": []
+  },
+  {
+    "category": "Debug",
+    "id": "debug.removeAllBreakpoints",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Remove All Breakpoints",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Debug",
+    "id": "debug.startOrContinue",
+    "shortcut": {
+      "macos": "F5",
+      "windowsLinux": "F5"
+    },
+    "source": "built-in",
+    "title": "Start or Continue Debugging",
+    "when": [
+      "workspace",
+      "trusted"
+    ]
+  },
+  {
+    "category": "Debug",
+    "id": "debug.stepInstruction",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Step Instruction",
+    "when": []
+  },
+  {
+    "category": "Debug",
+    "id": "debug.stepInto",
+    "shortcut": {
+      "macos": "F11",
+      "windowsLinux": "F11"
+    },
+    "source": "built-in",
+    "title": "Step Into",
+    "when": []
+  },
+  {
+    "category": "Debug",
+    "id": "debug.stepOut",
+    "shortcut": {
+      "macos": "⇧F11",
+      "windowsLinux": "Shift+F11"
+    },
+    "source": "built-in",
+    "title": "Step Out",
+    "when": []
+  },
+  {
+    "category": "Debug",
+    "id": "debug.stepOver",
+    "shortcut": {
+      "macos": "F10",
+      "windowsLinux": "F10"
+    },
+    "source": "built-in",
+    "title": "Step Over",
+    "when": []
+  },
+  {
+    "category": "Debug",
+    "id": "debug.stop",
+    "shortcut": {
+      "macos": "⇧F5",
+      "windowsLinux": "Shift+F5"
+    },
+    "source": "built-in",
+    "title": "Stop Debugging",
+    "when": []
+  },
+  {
+    "category": "Debug",
+    "id": "debug.stopAll",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Stop All Debug Sessions",
+    "when": []
+  },
+  {
+    "category": "Debug",
+    "id": "debug.toggleBreakpoint",
+    "shortcut": {
+      "macos": "F9",
+      "windowsLinux": "F9"
+    },
+    "source": "built-in",
+    "title": "Toggle Breakpoint",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Workspace",
+    "id": "dependencies.cancel",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Cancel Dependency Resolution",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Workspace",
+    "id": "dependencies.goToCounterpart",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Go to Lockfile Entry or Manifest",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Workspace",
+    "id": "dependencies.refresh",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Refresh Dependencies",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Workspace",
+    "id": "dependencies.resolve",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Resolve Dependency Graph",
+    "when": [
+      "workspace",
+      "trusted"
+    ]
+  },
+  {
+    "category": "View",
+    "id": "documentation.fetchPage",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Documentation: Fetch Web Page…",
+    "when": []
+  },
+  {
+    "category": "View",
+    "id": "documentation.showSymbol",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Documentation: Show for Symbol",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Edit",
+    "id": "edit.copy",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Copy",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Edit",
+    "id": "edit.cut",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Cut",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Edit",
+    "id": "edit.find",
+    "shortcut": {
+      "macos": "⌘F",
+      "windowsLinux": "Ctrl+F"
+    },
+    "source": "built-in",
+    "title": "Find",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Edit",
+    "id": "edit.paste",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Paste",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Edit",
+    "id": "edit.redo",
+    "shortcut": {
+      "macos": "⌘⇧Z",
+      "windowsLinux": "Ctrl+Shift+Z"
+    },
+    "source": "built-in",
+    "title": "Redo",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Edit",
+    "id": "edit.replace",
+    "shortcut": {
+      "macos": "⌘H",
+      "windowsLinux": "Ctrl+H"
+    },
+    "source": "built-in",
+    "title": "Replace",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Edit",
+    "id": "edit.selectAll",
+    "shortcut": {
+      "macos": "⌘A",
+      "windowsLinux": "Ctrl+A"
+    },
+    "source": "built-in",
+    "title": "Select All",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Edit",
+    "id": "edit.undo",
+    "shortcut": {
+      "macos": "⌘Z",
+      "windowsLinux": "Ctrl+Z"
+    },
+    "source": "built-in",
+    "title": "Undo",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Edit",
+    "id": "edit.undoLastChangeSet",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Undo Last Multi-File Change",
+    "when": []
+  },
+  {
+    "category": "Language",
+    "id": "editor.changeIndentation",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Change Indentation…",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Language",
+    "id": "editor.changeLanguage",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Change Language Mode…",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Language",
+    "id": "editor.changeLineEndings",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Change Line Endings…",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Edit",
+    "id": "editor.codeLensActions",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Code Lens Actions…",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Edit",
+    "id": "editor.copyLineUp",
+    "shortcut": {
+      "macos": "⌥⇧↑",
+      "windowsLinux": "Alt+Shift+Up"
+    },
+    "source": "frontend native",
+    "title": "Copy Line Up",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Edit",
+    "id": "editor.deleteLine",
+    "shortcut": {
+      "macos": "⌘⇧K",
+      "windowsLinux": "Ctrl+Shift+K"
+    },
+    "source": "frontend native",
+    "title": "Delete Line",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Edit",
+    "id": "editor.duplicateLine",
+    "shortcut": {
+      "macos": "⌥⇧↓",
+      "windowsLinux": "Alt+Shift+Down"
+    },
+    "source": "frontend native",
+    "title": "Duplicate Line",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "View",
+    "id": "editor.fold",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Fold",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "View",
+    "id": "editor.foldAll",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Fold All",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Edit",
+    "id": "editor.moveLineDown",
+    "shortcut": {
+      "macos": "⌥↓",
+      "windowsLinux": "Alt+Down"
+    },
+    "source": "frontend native",
+    "title": "Move Line Down",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Edit",
+    "id": "editor.moveLineUp",
+    "shortcut": {
+      "macos": "⌥↑",
+      "windowsLinux": "Alt+Up"
+    },
+    "source": "frontend native",
+    "title": "Move Line Up",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Language",
+    "id": "editor.showHover",
+    "shortcut": {
+      "macos": "⌘K",
+      "windowsLinux": "Ctrl+K"
+    },
+    "source": "built-in",
+    "title": "Show Hover",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Language",
+    "id": "editor.signatureHelp",
+    "shortcut": {
+      "macos": "⌘⇧Space",
+      "windowsLinux": "Ctrl+Shift+Space"
+    },
+    "source": "built-in",
+    "title": "Show Parameter Hints",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Edit",
+    "id": "editor.surroundWith",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Surround With Template…",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Language",
+    "id": "editor.triggerSuggest",
+    "shortcut": {
+      "macos": "⌘Space",
+      "windowsLinux": "Ctrl+Space"
+    },
+    "source": "built-in",
+    "title": "Trigger Suggestions",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "View",
+    "id": "editor.unfold",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Unfold",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "View",
+    "id": "editor.unfoldAll",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Unfold All",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Extensions",
+    "id": "extensions.manage",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Manage Extensions",
+    "when": []
+  },
+  {
+    "category": "File",
+    "id": "file.close",
+    "shortcut": {
+      "macos": "⌘W",
+      "windowsLinux": "Ctrl+W"
+    },
+    "source": "built-in",
+    "title": "Close Editor",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "File",
+    "id": "file.compareWithSaved",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Compare with Saved",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "File",
+    "id": "file.copyPath",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Copy Path",
+    "when": []
+  },
+  {
+    "category": "File",
+    "id": "file.copyRelativePath",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Copy Relative Path",
+    "when": []
+  },
+  {
+    "category": "File",
+    "id": "file.delete",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Delete File…",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "File",
+    "id": "file.duplicate",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Duplicate",
+    "when": [
+      "workspace",
+      "explorerFile"
+    ]
+  },
+  {
+    "category": "File",
+    "id": "file.new",
+    "shortcut": {
+      "macos": "⌘N",
+      "windowsLinux": "Ctrl+N"
+    },
+    "source": "built-in",
+    "title": "New File",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "File",
+    "id": "file.newFolder",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "New Folder…",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "File",
+    "id": "file.openFolder",
+    "shortcut": {
+      "macos": "⌘O",
+      "windowsLinux": "Ctrl+O"
+    },
+    "source": "built-in",
+    "title": "Open Folder…",
+    "when": []
+  },
+  {
+    "category": "File",
+    "id": "file.openInTerminal",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Open in Terminal",
+    "when": [
+      "workspace",
+      "trusted"
+    ]
+  },
+  {
+    "category": "File",
+    "id": "file.recover",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Recover Unsaved Changes…",
+    "when": []
+  },
+  {
+    "category": "File",
+    "id": "file.rename",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Rename File…",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "File",
+    "id": "file.revealInOs",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Reveal in File Manager",
+    "when": []
+  },
+  {
+    "category": "File",
+    "id": "file.save",
+    "shortcut": {
+      "macos": "⌘S",
+      "windowsLinux": "Ctrl+S"
+    },
+    "source": "built-in",
+    "title": "Save",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "File",
+    "id": "file.saveAll",
+    "shortcut": {
+      "macos": "⌘⌥S",
+      "windowsLinux": "Ctrl+Alt+S"
+    },
+    "source": "built-in",
+    "title": "Save All",
+    "when": []
+  },
+  {
+    "category": "File",
+    "id": "file.saveAs",
+    "shortcut": {
+      "macos": "⌘⇧S",
+      "windowsLinux": "Ctrl+Shift+S"
+    },
+    "source": "built-in",
+    "title": "Save As…",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Go",
+    "id": "go.quickOpen",
+    "shortcut": {
+      "macos": "⌘P",
+      "windowsLinux": "Ctrl+P"
+    },
+    "source": "built-in",
+    "title": "Go to File…",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Go",
+    "id": "go.toLine",
+    "shortcut": {
+      "macos": "⌘G",
+      "windowsLinux": "Ctrl+G"
+    },
+    "source": "built-in",
+    "title": "Go to Line…",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Go",
+    "id": "go.workspaceSymbol",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Go to Symbol in Workspace…",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Run",
+    "id": "http.cancelRequests",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "HTTP: Cancel Requests",
+    "when": []
+  },
+  {
+    "category": "Run",
+    "id": "http.clearHistory",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "HTTP: Clear History",
+    "when": []
+  },
+  {
+    "category": "Run",
+    "id": "http.copyAsCurl",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "HTTP: Copy Request as cURL",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Run",
+    "id": "http.exportExchange",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "HTTP: Export Exchange…",
+    "when": []
+  },
+  {
+    "category": "Run",
+    "id": "http.selectEnvironment",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "HTTP: Select Environment…",
+    "when": []
+  },
+  {
+    "category": "Run",
+    "id": "http.sendRequest",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "HTTP: Send Request",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Language",
+    "id": "language.extract",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Extract…",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Language",
+    "id": "language.findReferences",
+    "shortcut": {
+      "macos": "⇧F12",
+      "windowsLinux": "Shift+F12"
+    },
+    "source": "built-in",
+    "title": "Find References",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Language",
+    "id": "language.fixAll",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Fix All",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Language",
+    "id": "language.formatDocument",
+    "shortcut": {
+      "macos": "⌥⇧F",
+      "windowsLinux": "Alt+Shift+F"
+    },
+    "source": "built-in",
+    "title": "Format Document",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Language",
+    "id": "language.formatEmbeddedCode",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Format Embedded Code",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Language",
+    "id": "language.formatSelection",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Format Selection",
+    "when": [
+      "editor",
+      "editor",
+      "selection"
+    ]
+  },
+  {
+    "category": "Language",
+    "id": "language.goToImplementations",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Go to Implementations",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Language",
+    "id": "language.gotoDefinition",
+    "shortcut": {
+      "macos": "F12",
+      "windowsLinux": "F12"
+    },
+    "source": "built-in",
+    "title": "Go to Definition",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Language",
+    "id": "language.move",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Move…",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Language",
+    "id": "language.organizeImports",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Organize Imports",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Language",
+    "id": "language.quickFix",
+    "shortcut": {
+      "macos": "⌘.",
+      "windowsLinux": "Ctrl+."
+    },
+    "source": "built-in",
+    "title": "Quick Fix…",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Language",
+    "id": "language.refactor",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Refactor…",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Language",
+    "id": "language.removeUnusedImports",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Remove Unused Imports",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Language",
+    "id": "language.renameSymbol",
+    "shortcut": {
+      "macos": "F2",
+      "windowsLinux": "F2"
+    },
+    "source": "built-in",
+    "title": "Rename Symbol…",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Language",
+    "id": "language.restartServers",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Restart Language Servers",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Language",
+    "id": "language.showIncomingCalls",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Show Incoming Calls",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Language",
+    "id": "language.showOutgoingCalls",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Show Outgoing Calls",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Language",
+    "id": "language.showStatus",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Language Services…",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Language",
+    "id": "language.showSubtypes",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Show Subtypes",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Language",
+    "id": "language.showSupertypes",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Show Supertypes",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "View",
+    "id": "markdown.preview",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Open Markdown Preview",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Workspace",
+    "id": "packages.add",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Add Package…",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Workspace",
+    "id": "packages.audit",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Audit Packages for Vulnerabilities",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Workspace",
+    "id": "packages.cancel",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Cancel Package Operations",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Workspace",
+    "id": "packages.outdated",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Check for Outdated Packages",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Workspace",
+    "id": "packages.remove",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Remove Package…",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Workspace",
+    "id": "packages.restore",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Restore Packages",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Workspace",
+    "id": "packages.search",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Search Packages…",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Workspace",
+    "id": "packages.update",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Update Package…",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Run",
+    "id": "profiling.compareBenchmarks",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Compare Benchmark Runs…",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Run",
+    "id": "profiling.compareProfiles",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Compare Profiles…",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Run",
+    "id": "profiling.exportProfile",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Export Profile…",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Run",
+    "id": "profiling.importBenchmark",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Import Benchmark Results…",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Run",
+    "id": "profiling.importProfile",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Import Profile…",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Run",
+    "id": "profiling.profileSelected",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Profile",
+    "when": [
+      "workspace",
+      "trusted"
+    ]
+  },
+  {
+    "category": "Run",
+    "id": "profiling.stop",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Stop Profiling",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "File",
+    "id": "project.clone",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Clone Repository…",
+    "when": []
+  },
+  {
+    "category": "File",
+    "id": "project.new",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "New Project…",
+    "when": []
+  },
+  {
+    "category": "File",
+    "id": "project.openRecent",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Open Recent…",
+    "when": []
+  },
+  {
+    "category": "File",
+    "id": "recent.clear",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Clear Recent Projects",
+    "when": []
+  },
+  {
+    "category": "File",
+    "id": "recent.copyPath",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Copy Path",
+    "when": []
+  },
+  {
+    "category": "File",
+    "id": "recent.open",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Open",
+    "when": []
+  },
+  {
+    "category": "File",
+    "id": "recent.openInNewWindow",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Open in New Window",
+    "when": []
+  },
+  {
+    "category": "File",
+    "id": "recent.relocate",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Locate…",
+    "when": []
+  },
+  {
+    "category": "File",
+    "id": "recent.remove",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Remove from Recent",
+    "when": []
+  },
+  {
+    "category": "File",
+    "id": "recent.reveal",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Reveal in File Manager",
+    "when": []
+  },
+  {
+    "category": "File",
+    "id": "recent.setLabel",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Set Label…",
+    "when": []
+  },
+  {
+    "category": "File",
+    "id": "recent.togglePin",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Pin or Unpin",
+    "when": []
+  },
+  {
+    "category": "Run",
+    "id": "run.debug",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Debug",
+    "when": [
+      "workspace",
+      "trusted"
+    ]
+  },
+  {
+    "category": "Run",
+    "id": "run.editConfigurations",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Edit Run Configurations…",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Run",
+    "id": "run.rerun",
+    "shortcut": {
+      "macos": "⌘⇧F5",
+      "windowsLinux": "Ctrl+Shift+F5"
+    },
+    "source": "built-in",
+    "title": "Rerun",
+    "when": [
+      "workspace",
+      "trusted"
+    ]
+  },
+  {
+    "category": "Run",
+    "id": "run.run",
+    "shortcut": {
+      "macos": "⌘F5",
+      "windowsLinux": "Ctrl+F5"
+    },
+    "source": "built-in",
+    "title": "Run",
+    "when": [
+      "workspace",
+      "trusted"
+    ]
+  },
+  {
+    "category": "Run",
+    "id": "run.selectConfiguration",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Select Run Configuration…",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Run",
+    "id": "run.selectTarget",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Select Run Configuration…",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Run",
+    "id": "run.stop",
+    "shortcut": {
+      "macos": "⌘F2",
+      "windowsLinux": "Ctrl+F2"
+    },
+    "source": "built-in",
+    "title": "Stop",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Language",
+    "id": "schema.download",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Download Schema",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Go",
+    "id": "search.everywhere",
+    "shortcut": {
+      "macos": "⌘⇧A",
+      "windowsLinux": "Ctrl+Shift+A"
+    },
+    "source": "frontend native",
+    "title": "Search Everywhere",
+    "when": []
+  },
+  {
+    "category": "Search",
+    "id": "search.findInFiles",
+    "shortcut": {
+      "macos": "⌘⇧F",
+      "windowsLinux": "Ctrl+Shift+F"
+    },
+    "source": "built-in",
+    "title": "Find in Files",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Search",
+    "id": "search.findInFolder",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Find in Folder…",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "File",
+    "id": "settings.export",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Export Settings…",
+    "when": []
+  },
+  {
+    "category": "File",
+    "id": "settings.import",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Import Settings…",
+    "when": []
+  },
+  {
+    "category": "Extensions",
+    "id": "sorite.todo-highlights/insert-todo",
+    "shortcut": {},
+    "source": "extension sorite.todo-highlights",
+    "title": "Insert TODO Comment",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "View",
+    "id": "tabs.closeAll",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Close All",
+    "when": []
+  },
+  {
+    "category": "View",
+    "id": "tabs.closeOthers",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Close Others",
+    "when": []
+  },
+  {
+    "category": "View",
+    "id": "tabs.closeSaved",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Close Saved",
+    "when": []
+  },
+  {
+    "category": "View",
+    "id": "tabs.closeToTheRight",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Close to the Right",
+    "when": []
+  },
+  {
+    "category": "View",
+    "id": "tabs.pin",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Pin Tab",
+    "when": []
+  },
+  {
+    "category": "View",
+    "id": "tabs.reopenClosed",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Reopen Closed Editor",
+    "when": []
+  },
+  {
+    "category": "View",
+    "id": "tabs.splitRight",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Split Right",
+    "when": []
+  },
+  {
+    "category": "Run",
+    "id": "tasks.build",
+    "shortcut": {
+      "macos": "⌘⇧B",
+      "windowsLinux": "Ctrl+Shift+B"
+    },
+    "source": "built-in",
+    "title": "Run Build Task",
+    "when": [
+      "workspace",
+      "trusted"
+    ]
+  },
+  {
+    "category": "Run",
+    "id": "tasks.configure",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Configure Tasks…",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Run",
+    "id": "tasks.runTask",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Run Task…",
+    "when": [
+      "workspace",
+      "trusted"
+    ]
+  },
+  {
+    "category": "Run",
+    "id": "tasks.test",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Run Test Task",
+    "when": [
+      "workspace",
+      "trusted"
+    ]
+  },
+  {
+    "category": "Terminal",
+    "id": "terminal.new",
+    "shortcut": {
+      "macos": "⌘⇧`",
+      "windowsLinux": "Ctrl+Shift+`"
+    },
+    "source": "built-in",
+    "title": "New Terminal",
+    "when": [
+      "workspace",
+      "trusted"
+    ]
+  },
+  {
+    "category": "Run",
+    "id": "test.cancel",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Cancel Test Runs",
+    "when": []
+  },
+  {
+    "category": "Run",
+    "id": "test.clearCoverage",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Clear Coverage",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Run",
+    "id": "test.compareCoverage",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Compare Coverage…",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Run",
+    "id": "test.debugAtCursor",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Debug Test at Cursor",
+    "when": [
+      "editor",
+      "workspace",
+      "trusted"
+    ]
+  },
+  {
+    "category": "Run",
+    "id": "test.discover",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Discover Tests",
+    "when": [
+      "workspace",
+      "trusted"
+    ]
+  },
+  {
+    "category": "Run",
+    "id": "test.importCoverage",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Import Coverage Report…",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Run",
+    "id": "test.pauseContinuous",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Pause or Resume Continuous Testing",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Run",
+    "id": "test.rerunFailed",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Rerun Failed Tests",
+    "when": [
+      "workspace",
+      "trusted"
+    ]
+  },
+  {
+    "category": "Run",
+    "id": "test.runAll",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Run All Tests",
+    "when": [
+      "workspace",
+      "trusted"
+    ]
+  },
+  {
+    "category": "Run",
+    "id": "test.runAtCursor",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Run Test at Cursor",
+    "when": [
+      "editor",
+      "workspace",
+      "trusted"
+    ]
+  },
+  {
+    "category": "Run",
+    "id": "test.runWithCoverage",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Run All Tests with Coverage",
+    "when": [
+      "workspace",
+      "trusted"
+    ]
+  },
+  {
+    "category": "Run",
+    "id": "test.toggleContinuous",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Toggle Continuous Testing (Experimental)",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Version Control",
+    "id": "vcs.annotate",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Toggle Line Annotations (Blame)",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Version Control",
+    "id": "vcs.branches",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Branches…",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Workspace",
+    "id": "vcs.commentOnChangeRequest",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Version Control: Comment on Pull or Merge Request…",
+    "when": []
+  },
+  {
+    "category": "Version Control",
+    "id": "vcs.compareWithRevision",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Compare with Revision…",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Version Control",
+    "id": "vcs.fileHistory",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Show File History",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Workspace",
+    "id": "vcs.findHostedRepositories",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Version Control: Find Hosted Repositories",
+    "when": []
+  },
+  {
+    "category": "Version Control",
+    "id": "vcs.history",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Show Repository History",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Version Control",
+    "id": "vcs.merge",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Open in Merge Editor",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Version Control",
+    "id": "vcs.nextChange",
+    "shortcut": {
+      "macos": "⌥F5",
+      "windowsLinux": "Alt+F5"
+    },
+    "source": "frontend native",
+    "title": "Go to Next Change",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Version Control",
+    "id": "vcs.nextConflict",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Go to Next Conflict",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Version Control",
+    "id": "vcs.openChanges",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Open Changes",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Version Control",
+    "id": "vcs.operations",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Version Control Operations…",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Version Control",
+    "id": "vcs.previousChange",
+    "shortcut": {
+      "macos": "⌥⇧F5",
+      "windowsLinux": "Alt+Shift+F5"
+    },
+    "source": "frontend native",
+    "title": "Go to Previous Change",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Version Control",
+    "id": "vcs.previousConflict",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Go to Previous Conflict",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "Version Control",
+    "id": "vcs.refresh",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Refresh Version Control",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Workspace",
+    "id": "vcs.showChangeRequests",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Version Control: Show Pull and Merge Requests",
+    "when": []
+  },
+  {
+    "category": "Workspace",
+    "id": "vcs.signInToHost",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Version Control: Sign In to GitHub or GitLab…",
+    "when": []
+  },
+  {
+    "category": "Workspace",
+    "id": "vcs.signOutOfHost",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Version Control: Sign Out of GitHub or GitLab…",
+    "when": []
+  },
+  {
+    "category": "Workspace",
+    "id": "vcs.switchBranch",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Switch Branch…",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "View",
+    "id": "view.commandPalette",
+    "shortcut": {
+      "macos": "⌘⇧P",
+      "windowsLinux": "Ctrl+Shift+P"
+    },
+    "source": "built-in",
+    "title": "Command Palette",
+    "when": []
+  },
+  {
+    "category": "View",
+    "id": "view.distractionFree",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Toggle Distraction-Free Mode",
+    "when": []
+  },
+  {
+    "category": "View",
+    "id": "view.focusEditor",
+    "shortcut": {
+      "macos": "⌘1",
+      "windowsLinux": "Ctrl+1"
+    },
+    "source": "built-in",
+    "title": "Focus Editor",
+    "when": []
+  },
+  {
+    "category": "View",
+    "id": "view.outline",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Show Structure",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "View",
+    "id": "view.reopenClosedEditor",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Reopen Closed Editor",
+    "when": []
+  },
+  {
+    "category": "View",
+    "id": "view.resetLayout",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Reset Layout",
+    "when": []
+  },
+  {
+    "category": "Preferences",
+    "id": "view.selectTheme",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Select Colour Theme…",
+    "when": []
+  },
+  {
+    "category": "View",
+    "id": "view.showActivity",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Show Notifications and Activity",
+    "when": []
+  },
+  {
+    "category": "View",
+    "id": "view.showExplorer",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Show Project",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "View",
+    "id": "view.showOutput",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Show Output",
+    "when": []
+  },
+  {
+    "category": "View",
+    "id": "view.splitEditor",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Split Editor",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "View",
+    "id": "view.toggleDebug",
+    "shortcut": {
+      "macos": "⌘⇧D",
+      "windowsLinux": "Ctrl+Shift+D"
+    },
+    "source": "built-in",
+    "title": "Toggle Debug Panel",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "View",
+    "id": "view.toggleHistory",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Toggle Local History",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "View",
+    "id": "view.toggleLeftSideBar",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Toggle Left Side Bar",
+    "when": []
+  },
+  {
+    "category": "View",
+    "id": "view.toggleNotifications",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Toggle Notifications",
+    "when": []
+  },
+  {
+    "category": "View",
+    "id": "view.toggleOutput",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Toggle Output",
+    "when": []
+  },
+  {
+    "category": "View",
+    "id": "view.togglePanel",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Toggle Bottom Panel",
+    "when": []
+  },
+  {
+    "category": "View",
+    "id": "view.togglePinEditor",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Pin or Unpin Editor",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "View",
+    "id": "view.toggleProblems",
+    "shortcut": {
+      "macos": "⌘⇧M",
+      "windowsLinux": "Ctrl+Shift+M"
+    },
+    "source": "built-in",
+    "title": "Toggle Problems Panel",
+    "when": []
+  },
+  {
+    "category": "View",
+    "id": "view.toggleProject",
+    "shortcut": {
+      "macos": "⌥1",
+      "windowsLinux": "Alt+1"
+    },
+    "source": "frontend native",
+    "title": "Toggle Project",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "View",
+    "id": "view.toggleReferences",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Toggle References",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "View",
+    "id": "view.toggleRightSideBar",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Toggle Right Side Bar",
+    "when": []
+  },
+  {
+    "category": "View",
+    "id": "view.toggleSearch",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Toggle Search",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "View",
+    "id": "view.toggleStickyScroll",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Toggle Sticky Scroll",
+    "when": [
+      "editor"
+    ]
+  },
+  {
+    "category": "View",
+    "id": "view.toggleTasks",
+    "shortcut": {
+      "macos": "⌘⇧U",
+      "windowsLinux": "Ctrl+Shift+U"
+    },
+    "source": "built-in",
+    "title": "Toggle Tasks Panel",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "View",
+    "id": "view.toggleTerminal",
+    "shortcut": {
+      "macos": "⌥F12",
+      "windowsLinux": "Alt+F12"
+    },
+    "source": "frontend native",
+    "title": "Toggle Terminal",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "View",
+    "id": "view.toggleTheme",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Toggle Light/Dark Theme",
+    "when": []
+  },
+  {
+    "category": "Preferences",
+    "id": "view.toolchains",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Development Environment",
+    "when": []
+  },
+  {
+    "category": "Workspace",
+    "id": "workspace.addFolder",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Add Folder to Workspace…",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Workspace",
+    "id": "workspace.allowSharing",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Allow Sharing This Folder with AI",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Workspace",
+    "id": "workspace.denySharing",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Turn Off Sharing This Folder with AI",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Workspace",
+    "id": "workspace.openFile",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Open Workspace…",
+    "when": []
+  },
+  {
+    "category": "Workspace",
+    "id": "workspace.restrict",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Restrict This Workspace",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Workspace",
+    "id": "workspace.saveAs",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Save Workspace As…",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Workspace",
+    "id": "workspace.selectProject",
+    "shortcut": {},
+    "source": "frontend native",
+    "title": "Switch Project…",
+    "when": []
+  },
+  {
+    "category": "Workspace",
+    "id": "workspace.showTrust",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Workspace Trust…",
+    "when": [
+      "workspace"
+    ]
+  },
+  {
+    "category": "Workspace",
+    "id": "workspace.trust",
+    "shortcut": {},
+    "source": "built-in",
+    "title": "Trust This Workspace",
+    "when": [
+      "workspace"
+    ]
+  }
+]
