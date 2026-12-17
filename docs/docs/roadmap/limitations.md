@@ -113,6 +113,7 @@ Seen in the native app while taking the documentation's screenshots; not yet fix
 - On macOS, Next and Previous Editor are bound to ⌘⇥ and ⌘⇧⇥, which the system's app switcher takes first.
 - In the narrow HTTP Requests panel, the response's Preview tab is partly hidden behind Copy and Export.
 - The merge editor counted "2 conflict marker lines left" with three marker lines on screen; to be checked.
+- In the Version Control window, the "Refreshing the status…" note appears above the change list and moves the rows down while a refresh runs, so a click aimed at a row can land beside it. Found by a test race in CI run 50169233574; a fixed place for the note is a follow-up.
 
 ## Tasks and terminal
 
